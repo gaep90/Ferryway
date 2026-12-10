@@ -1,0 +1,39 @@
+=== init by the central on each destination kind (rclone spawned by restic, env config only)
+PASS: local: restic init through rclone: backend (created restic repository 02655e7dec)
+PASS: local: repository opens (cat config: version 2, chunker polynomial 35293860d0e1d1)
+PASS: local: second init on the same path refused (exit 1)
+PASS: smb: restic init through rclone: backend (created restic repository 7d94f97084)
+PASS: smb: repository opens (cat config: version 2, chunker polynomial 3ff33582f756c9)
+PASS: smb: second init on the same path refused (exit 1)
+PASS: sftp: restic init through rclone: backend (created restic repository 8b6445ef7d)
+PASS: sftp: repository opens (cat config: version 2, chunker polynomial 35b31bb1461191)
+PASS: sftp: second init on the same path refused (exit 1)
+PASS: ftpes: restic init through rclone: backend (created restic repository 31b593f6bc)
+PASS: ftpes: repository opens (cat config: version 2, chunker polynomial 30ea2958f34ef5)
+PASS: ftpes: second init on the same path refused (exit 1)
+PASS: garage: restic init through rclone: backend (created restic repository cef3eeacac)
+PASS: garage: repository opens (cat config: version 2, chunker polynomial 3bfadc17e7b553)
+PASS: garage: second init on the same path refused (exit 1)
+PASS: minio: restic init through rclone: backend (created restic repository dd5bb18d41)
+PASS: minio: repository opens (cat config: version 2, chunker polynomial 218825cb9ff2d7)
+PASS: minio: second init on the same path refused (exit 1)
+=== exit codes (restic 0.20.0)
+PASS: missing repository: exit 10
+PASS: wrong password: exit 12
+  init on an existing repository: exit 1 (config file already exists)
+PASS: second init left the repository untouched (one key)
+=== password: any string
+PASS: password with , : " $ and space (environment variable) creates and opens a repository
+  HKDF password used elsewhere: 43 characters base64url (key-derivation test vector)
+=== chunker parameters for restic copy (phase 3 secondary destinations)
+PASS: init --from-repo --copy-chunker-params copies the polynomial (3ca6303972e047); a plain init gets another (24c3c7709b210f)
+PASS: restic copy primary -> both secondaries (different passwords)
+  direct backup of the same 60 MB into the copied repository: data_added=0 bytes (copied params) vs 62919592 bytes (own params)
+PASS: same chunker params: data deduplicated after promotion; own params: everything uploaded again
+=== layout: catalog outside the root served to nodes
+PASS: catalog repository at <root>/catalog, stack repositories at <root>/repos/<repository-uuid>
+PASS: rclone serve restic, direct (no Caddy): /../catalog/config -> 400
+PASS: rclone serve restic, direct (no Caddy): /%2e%2e/catalog/config -> 400
+PASS: rclone serve restic, direct (no Caddy): /0193a5e0-3333-7000-8000-0000000000e1/../../catalog/config -> 400
+PASS: rclone serve restic, direct (no Caddy): /..%2fcatalog/config -> 400
+PASS: control: /0193a5e0-3333-7000-8000-0000000000e1/config -> 200

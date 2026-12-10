@@ -1,0 +1,47 @@
+== 1. labels and StartedAt after compose up -d
+  /fwprep5-s6-b1-sidecar-1 running StartedAt=2026-12-10T19:43:12.319864625Z depends_on="app:service_started:true" NetworkMode=container:<app id> StopTimeout=<nil> StopSignal=
+  /fwprep5-s6-b1-worker-1 running StartedAt=2026-12-10T19:43:12.349951314Z depends_on="app:service_started:true" NetworkMode=fwprep5-s6-b1_default StopTimeout=3 StopSignal=
+  /fwprep5-s6-b1-app-1 running StartedAt=2026-12-10T19:43:11.860822689Z depends_on="init:service_completed_successfully:false,db:service_healthy:false" NetworkMode=fwprep5-s6-b1_default StopTimeout=<nil> StopSignal=SIGINT
+  /fwprep5-s6-b1-db-1 running StartedAt=2026-12-10T19:43:06.910667569Z depends_on="" NetworkMode=fwprep5-s6-b1_default StopTimeout=<nil> StopSignal=
+  /fwprep5-s6-b1-init-1 exited StartedAt=2026-12-10T19:43:07.206874173Z depends_on="" NetworkMode=fwprep5-s6-b1_default StopTimeout=<nil> StopSignal=
+  /fwprep5-s6-b1-solo-1 running StartedAt=2026-12-10T19:43:06.96542564Z depends_on="" NetworkMode=fwprep5-s6-b1_default StopTimeout=<nil> StopSignal=
+PASS: Compose records network_mode service:app as depends_on app:service_started:true
+  created, never started: StartedAt=0001-01-01T00:00:00Z
+== 2. order computed from labels (order.py)
+  stop: ['fwprep5-s6-b1-worker-1', 'fwprep5-s6-b1-sidecar-1', 'fwprep5-s6-b1-app-1', 'fwprep5-s6-b1-solo-1', 'fwprep5-s6-b1-db-1']
+  start: ['fwprep5-s6-b1-db-1', 'fwprep5-s6-b1-solo-1', 'fwprep5-s6-b1-app-1', 'fwprep5-s6-b1-sidecar-1', 'fwprep5-s6-b1-worker-1']
+  waits: {'fwprep5-s6-b1-db-1': 'healthy', 'fwprep5-s6-b1-app-1': 'running'}
+  not_running: ['fwprep5-s6-b1-init-1']
+  warnings: []
+PASS: stop: sidecar and worker before app, app before db; exited init left out
+== 3. stop in that order through POST /containers/{id}/stop (no t: the container's StopTimeout or 10 s)
+  fwprep5-s6-b1-worker-1: HTTP 204 in 3287 ms, exit code 137
+  fwprep5-s6-b1-sidecar-1: HTTP 204 in 678 ms, exit code 0
+  fwprep5-s6-b1-app-1: HTTP 204 in 646 ms, exit code 0
+  fwprep5-s6-b1-solo-1: HTTP 204 in 1019 ms, exit code 0
+  fwprep5-s6-b1-db-1: HTTP 204 in 817 ms, exit code 0
+PASS: SIGTERM ignored: SIGKILL after StopTimeout=3 (stop_grace_period), exit 137
+PASS: app stopped by its StopSignal SIGINT (trap), exit 0
+== 4. start in reverse order, waiting for the conditions
+  fwprep5-s6-b1-db-1: HTTP 204, waited healthy: 1123 ms
+  fwprep5-s6-b1-solo-1: HTTP 204
+  fwprep5-s6-b1-app-1: HTTP 204, waited running: 50 ms
+  fwprep5-s6-b1-sidecar-1: HTTP 204
+  fwprep5-s6-b1-worker-1: HTTP 204
+PASS: every container that was running is running again (4496 ms incl. db health)
+PASS: one-shot init not started again
+== 5. network_mode service:app: what if app stops while sidecar runs
+  sidecar interfaces before: 2
+  stop app while sidecar runs: HTTP 204; sidecar running, interfaces 1
+  start app again: HTTP 204; sidecar running, interfaces 1 (eth0 gone: still in the old namespace)
+PASS: sidecar keeps a dead namespace (lo only) until restarted: stop it before app, start it after
+  after sidecar restart: interfaces 2
+== 6. stop with an explicit t overrides StopTimeout
+  worker stop?t=1: HTTP 204 in 1519 ms, exit 137
+PASS: t=1 overrides StopTimeout=3
+  stop of an already stopped container: HTTP 304 (304 = not modified)
+== 7. no depends_on: reverse StartedAt
+  {"start": ["fwprep5-s6-b1-first", "fwprep5-s6-b1-second", "fwprep5-s6-b1-third"], "stop": ["fwprep5-s6-b1-third", "fwprep5-s6-b1-second", "fwprep5-s6-b1-first"], "waits": {}, "not_running": [], "warnings": []}
+PASS: without dependencies: stop in reverse StartedAt order
+  after first was restarted by hand, stop order: ['fwprep5-s6-b1-first', 'fwprep5-s6-b1-third', 'fwprep5-s6-b1-second']
+  StartedAt reflects the latest start, not the original deployment order

@@ -1,0 +1,74 @@
+== b1-stop-start-order.sh
+PASS: Compose records network_mode service:app as depends_on app:service_started:true
+PASS: stop: sidecar and worker before app, app before db; exited init left out
+PASS: SIGTERM ignored: SIGKILL after StopTimeout=3 (stop_grace_period), exit 137
+PASS: app stopped by its StopSignal SIGINT (trap), exit 0
+PASS: every container that was running is running again (4496 ms incl. db health)
+PASS: one-shot init not started again
+PASS: sidecar keeps a dead namespace (lo only) until restarted: stop it before app, start it after
+PASS: t=1 overrides StopTimeout=3
+PASS: without dependencies: stop in reverse StartedAt order
+== b2-health-wait.sh
+PASS: restart=always: stays stopped after POST /stop
+PASS: restart=unless-stopped: stays stopped after POST /stop
+PASS: restart=on-failure: stays stopped after POST /stop
+PASS: a crash-looping container reads running=true between crashes: one reading is not enough
+PASS: stop during Restarting ends the loop; it stays exited
+PASS: starting -> healthy inside start_period
+PASS: unhealthy is not final: it turned healthy after the check passed
+PASS: no healthcheck: only State.Running is available
+PASS: events stream health transitions (Action "health_status: <status>")
+== b3-restic-service-container.sh
+PASS: repository created by the central (full access)
+PASS: every mount read-only
+PASS: nested bind and a host path with space, comma and colon accepted through the API
+PASS: unreadable files -> exit 3
+PASS: exit 3 still writes a snapshot (summary.snapshot_id 9a338208)
+PASS: DAC_READ_SEARCH is enough to read every file read-only (exit 0, 1864 ms)
+PASS: run 2 used run 1 as parent (container hostname is random, --host fixes it)
+PASS: new --host without --parent: no parent, every file re-read (data still deduplicated)
+PASS: explicit --parent from another host: files seen as unmodified
+PASS: --tag fw-op=op-3 selects exactly one snapshot
+PASS: comma inside one --tag = AND
+PASS: repeated --tag = OR
+PASS: status lines come with RESTIC_PROGRESS_FPS set; --limit-upload slows the run
+PASS: exit 10
+PASS: exit 12
+PASS: exit 1, no snapshot
+PASS: unknown --parent: exit 1, no snapshot (the agent would see it only after the stop: check it in preparation)
+PASS: exit 11: restic check holds an exclusive lock, a backup cannot start
+PASS: --retry-lock waits for the exclusive lock to go away
+PASS: SIGINT: exit 130, no snapshot, lock removed
+PASS: SIGTERM: exit 130, no snapshot, lock removed
+PASS: SIGKILL leaves a stale lock
+PASS: unlock --remove-all (central) clears it
+PASS: restic keeps retrying (not a quick failure): the agent's own deadline must bound the copy
+PASS: SIGINT does not end restic within 15 s when the repository is gone: SIGKILL is needed
+== b4-single-logical-copy.sh
+PASS: both snapshots written in the same repository
+PASS: fw-op tag returns data + meta
+PASS: dump --tag ... latest /ferryway/manifest.json returns the manifest
+PASS: restore latest --tag ... works for both snapshots
+PASS: restore test: regular file count and bytes per item match the manifest
+PASS: data parent is the previous data snapshot, meta parent the previous meta
+PASS: no raw repository file contains the .env marker
+PASS: a data snapshot with no meta sibling is found from tags alone
+PASS: the central can write the metadata snapshot later (after a restart)
+== b5-journal-recovery.sh
+PASS: spike built with ./dev's Go toolchain (gofmt, vet clean)
+PASS: recovery restarted a and b, left c (stopped before) alone
+PASS: orphan service container stopped (SIGINT, 15 s, SIGKILL) and removed before the restart
+PASS: same operation id on restart refused as duplicate (at most once)
+PASS: after the reboot the agent restarted a; b was already running
+PASS: exited service container removed
+PASS: normal backup: succeeded, stack running
+PASS: op-3 resent after an agent restart: refused
+PASS: 20 kills during rewrites: the journal always parsed (old or new content, never partial)
+== b6-downtime-limit.sh
+PASS: restic interrupted at the deadline: exit 130
+PASS: no snapshot from the interrupted run
+PASS: no lock left
+PASS: stack back up and healthy
+PASS: downtime = limit + interrupt + start/health (bounded)
+PASS: nothing reused: data uploaded before the first index flush is sent again (stage 0 C4)
+PASS: no fwprep5-s6- resources left

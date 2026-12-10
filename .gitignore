@@ -18,6 +18,7 @@ coverage/
 /spikes/stage0/.certs/
 /spikes/stage0/compose/c8-work/
 /spikes/stage4/.work/
+/spikes/stage5/.work/
 
 # Local runtime data
 *.sqlite

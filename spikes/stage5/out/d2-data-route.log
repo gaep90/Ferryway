@@ -1,0 +1,66 @@
+=== unix socket of the destination's rclone
+  socket mode and owner: srwxr-xr-x uid=10001
+PASS: another uid (10002) cannot connect to the socket
+PASS: uid 10001 (app and caddy) can (GET config 200)
+  readiness probe: HEAD /<random>/config over the socket -> 404
+=== identity and per-operation permission
+PASS: no client certificate: 403
+PASS: certificate from another CA refused (tls-error)
+PASS: no operation in progress: node-a cannot read its own repository
+PASS: backup operation: node-a backs up to its repository through Caddy
+PASS: P9: node-a refused on another stack's repository (same destination)
+PASS: node-b backs up to its own repository
+PASS: P9: node-b refused on node-a's repository
+PASS: forged identity/URI/secret headers from the client are dropped (403)
+=== P8: no delete, no overwrite
+PASS: P8: DELETE of a snapshot refused (403, permission endpoint)
+PASS: P8: restic forget refused
+PASS: P8: POST over an existing key file refused (403, append-only rclone: the permission endpoint allowed it)
+  permission endpoint allowed that POST; rclone --append-only refused it
+PASS: node cannot create a repository (?create=true) (403)
+=== restore permission (read-only)
+PASS: restore grant: restic restore with a lock refused (lock POST denied)
+PASS: restore grant: restic --no-lock restore works
+PASS: restore grant: backup refused
+=== path tricks (node-a holds a backup grant on REPO_A only)
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/../0193a5e0-1111-7000-8000-0000000000b1/config -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/%2e%2e/0193a5e0-1111-7000-8000-0000000000b1/config -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/%2E%2E%2F0193a5e0-1111-7000-8000-0000000000b1/config -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1//config -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/config?x=1 -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/../0193a5e0-0000-7000-8000-00000000000b/0193a5e0-1111-7000-8000-0000000000a1/config -> 403
+PASS: path /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/data/../../0193a5e0-1111-7000-8000-0000000000b1/config -> 403
+  permission decisions for those paths:
+    deny query-or-encoding POST /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/?create=true
+    deny path-shape GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/../0193a5e0-1111-7000-8000-0000000000b1/config
+    deny query-or-encoding GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/%2e%2e/0193a5e0-1111-7000-8000-0000000000b1/config
+    deny query-or-encoding GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/%2E%2E%2F0193a5e0-1111-7000-8000-0000000000b1/config
+    deny path-shape GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1//config
+    deny query-or-encoding GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/config?x=1
+    deny path-shape GET /repo/0193a5e0-0000-7000-8000-00000000000a/../0193a5e0-0000-7000-8000-00000000000b/0193a5e0-1111-7000-8000-0000000000a1/config
+    deny path-shape GET /repo/0193a5e0-0000-7000-8000-00000000000a/0193a5e0-1111-7000-8000-0000000000a1/data/../../0193a5e0-1111-7000-8000-0000000000b1/config
+=== a new destination without reloading Caddy; a destination whose rclone is down
+PASS: new destination routed by the placeholder upstream, no reload
+  rclone of the destination stopped: Caddy answers 502
+PASS: stopped rclone -> 502 (restic retries)
+PASS: after a graceful stop (SIGTERM) rclone starts again on the same socket path -> 200
+=== revocation (operation ended) during a backup: P3 data part
+  restic exit code 1, 10s after the grant was removed; last lines:
+    Remove(<lock/5acf6afa34>) failed: unexpected HTTP response (403): 403 Forbidden
+    error while unlocking: unexpected HTTP response (403): 403 Forbidden
+    Fatal: unable to save snapshot: unexpected HTTP response (403): 403 Forbidden
+PASS: backup stops once the operation's grant is gone
+  locks left by the stopped node: 1
+PASS: repository consistent after the interrupted backup (central unlock --remove-all, check)
+=== throughput: restic -> rclone TCP directly vs restic -> Caddy (mTLS, forward_auth) -> unix socket
+PASS: 200 MB random: direct 2.3s, through Caddy 3.3s, permission calls 25
+=== rclone restarted (SIGKILL) while restic uploads: 3 trials
+PASS: after SIGKILL the socket file stays and the new rclone cannot listen (bind: address already in use): the supervisor must remove it first
+  trial 1: killed 5 s into the upload, about 8 s down; restic exit 1, 19 retried requests; Fatal: unable to save snapshot: unexpected HTTP response (403): 403 Forbidden
+  trial 2: killed 7 s into the upload, about 8 s down; restic exit 1, 20 retried requests; Fatal: unable to save snapshot: unexpected HTTP response (403): 403 Forbidden
+  trial 3: killed 9 s into the upload, about 8 s down; restic exit 1, 20 retried requests; Fatal: unable to save snapshot: unexpected HTTP response (403): 403 Forbidden
+  rclone log:       4 file already exists, refusing to overwrite in append-only mode
+PASS: rclone restart during a backup: 0 of 3 backups survived, 3 failed
+  leftover *.partial files on the destination: 0
+PASS: check --read-data after the restarts: no damage
+  check: 16 additional files were found in the repo, which likely contain duplicate data.

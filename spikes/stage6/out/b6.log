@@ -1,0 +1,15 @@
+== 1. backup with a downtime limit of 8 s (upload limited to 1 MiB/s for 30 MB)
+  last progress before the interrupt: bytes_done=30000002 of 30000002
+  stop: 2783 ms | copy until deadline: 5286 ms | restic exit after SIGINT: 714 ms (code 130) | start + health: 3005 ms
+  real downtime: 11788 ms for a limit of 8000 ms (overrun 3788 ms)
+PASS: restic interrupted at the deadline: exit 130
+PASS: no snapshot from the interrupted run
+PASS: no lock left
+PASS: stack back up and healthy
+PASS: downtime = limit + interrupt + start/health (bounded)
+== 2. full run without limits: what the interrupted run left behind
+  packs in the repository after the interrupted run: 1
+  index files after the interrupted run: 0
+  full run: total_bytes_processed=30000002 data_added=30002771 data_added_packed=30003980 duration=0.8s
+  throughput for an estimate: 39.5 MB/s (local, unthrottled; not a benchmark)
+PASS: nothing reused: data uploaded before the first index flush is sent again (stage 0 C4)
