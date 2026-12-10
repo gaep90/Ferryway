@@ -75,9 +75,12 @@ Technical points settled here (no owner decision needed).
 8. **Retention: last 30, by explicit ids.** After a successful copy the central lists the catalog
    snapshots, keeps the 30 newest by time and runs `forget <ids>` then `prune` (the stage 5 rule:
    explicit ids, never a policy). The catalog repository is not reachable by nodes.
-9. **Skip identical copies.** The SHA-256 of the canonical JSON without `created_at` is kept per
+9. **Skip identical copies.** An HMAC-SHA256 (keyed with the catalog key, so the stored value
+   says nothing about the content) of the canonical JSON without `created_at` is kept per
    target; an identical catalog is not written again. Successful copies write no audit entry (it
-   would change the next catalog); failures do (`catalog.copy`, outcome `failure`, reason code).
+   would change the next catalog); failures do (`catalog.copy`, outcome `failure`, reason code),
+   also when the export itself fails (`catalog_unknown_table`, an unmapped column type), which
+   is the likeliest failure after a merge.
 10. **Triggers.** `CatalogCopier.notify_round_finished()` (copy now; called by the scheduler of
     stage 8), `notify_config_change()` (copy 5 minutes after the last change, at most 30 minutes
     after the first pending one), `copy_now()` (admin button and tests). Configuration changes
@@ -91,15 +94,18 @@ Technical points settled here (no owner decision needed).
     (`catalog_too_new`). A `format_version` above 1 is refused too. A known older revision is
     restored by building the empty schema at that revision, loading the rows, then upgrading to
     head.
-12. **Restore is one transaction.** Fetch and validate the whole catalog first. Then, in one
+12. **Restore is one transaction.** Fetch and validate the whole catalog first. Then write the
+    master key file (refused with `master_key_exists` if a different key file is already there;
+    kept if it is the same key; removed again if the next step fails). Then, in one
     database transaction: drop every table, create the schema at the catalog's revision, insert
     the lease row of the running central, load the rows, set `setup.completed`, upgrade to head,
     mark nodes disconnected. A failure rolls everything back (the wizard stays where it was).
-    Then: write the master key file (refused with `master_key_exists` if a different key file
-    is already there; kept if it is the same key), load the keys, leave setup mode, drop the
-    temporary setup key, write the agent-port certificate from the restored CA (this is what
-    lets agents reconnect), mark operations left open as `unknown`, audit `catalog.restore` in
-    the restored database.
+    Then: load the keys, leave setup mode, drop the temporary setup key, audit
+    `catalog.restore` in the restored database, write the agent-port certificate from the
+    restored CA (this is what lets agents reconnect), mark operations left open as `unknown`,
+    run the comparison. A failure after the rebuild does not fail the answer: the
+    installation is restored (the setup code no longer works), so the answer is `ready` and
+    the report says what could not be checked.
 13. **Where the restore is allowed.** Only while setup is not completed, with the setup code,
     at any wizard step: a pending admin of the interrupted wizard is replaced by the catalog's
     users, who sign in with their own passwords and 2FA.

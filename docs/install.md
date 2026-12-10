@@ -378,13 +378,13 @@ There is no supported upgrade procedure yet. What already exists:
 Planned: one version number for central, agent and interface, and agent updates done by the
 central on Portainer nodes.
 
-## Backing up the central
+## Backing up the central (planned)
 
 The central protects itself with an encrypted copy of its catalog (nodes, stacks, schedules,
 destinations, copies, definitions, users, settings, certificate authority) on every destination,
 and "Restore an existing installation" in the setup wizard rebuilds a lost central from it with
-the master key: see the [recovery guide](recovery.md). Copies are written as soon as
-destinations exist (planned: destinations other than a local folder).
+the master key: see the [recovery guide](recovery.md). The restore is available now; the
+copies are written once destinations can be added to the central (planned).
 
 Keep the master key saved outside Ferryway. The `data` volume holds the whole state;
 if you copy it, treat the copy like the master key itself, since it contains the key file.

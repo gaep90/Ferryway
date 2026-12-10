@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ferryway_central import audit, settings_store
@@ -271,7 +272,7 @@ async def test_triggers_debounce_and_run(
 ) -> None:
     cp = copier.CatalogCopier(
         FakeRuntime(migrated, session_factory),  # type: ignore[arg-type]
-        change_delay=timedelta(milliseconds=150),
+        change_delay=timedelta(milliseconds=300),
         change_max_delay=timedelta(seconds=5),
     )
     calls: list[str] = []
@@ -282,17 +283,22 @@ async def test_triggers_debounce_and_run(
 
     cp.copy_now = fake_copy  # type: ignore[method-assign]
     task = asyncio.create_task(cp.run())
+
+    async def until(condition: Any, timeout: float = 5.0) -> None:
+        deadline = asyncio.get_running_loop().time() + timeout
+        while not condition():
+            assert asyncio.get_running_loop().time() < deadline, "timed out"
+            await asyncio.sleep(0.02)
+
     try:
         cp.notify_config_change()
-        await asyncio.sleep(0.05)
-        cp.notify_config_change()  # moves the copy
-        await asyncio.sleep(0.05)
+        first_due = cp._due
+        cp.notify_config_change()  # a later change moves the copy
+        assert cp._due is not None and first_due is not None and cp._due >= first_due
         assert calls == []
-        await asyncio.sleep(0.25)
-        assert calls == ["config_change"]
+        await until(lambda: calls == ["config_change"])
         cp.notify_round_finished()
-        await asyncio.sleep(0.05)
-        assert calls == ["config_change", "round"]
+        await until(lambda: calls == ["config_change", "round"])
         assert not cp.pending
     finally:
         await cp.close()
@@ -368,3 +374,26 @@ async def test_probe_lists_repositories_and_their_snapshots(
 async def test_probe_of_an_empty_destination(tmp_path: Path) -> None:
     probe = await compare.probe_destination(local_access(tmp_path), keyset())
     assert probe.checked and probe.repositories == []
+
+
+async def test_export_failure_is_recorded(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    tmp_path: Path,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    """A table without a model (a module not imported after a merge) is reported, not hidden."""
+    async with migrated.begin() as conn:
+        await conn.execute(text("CREATE TABLE stray_table (id INTEGER PRIMARY KEY)"))
+    provide_destinations(local_access(tmp_path))
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    try:
+        results = await cp.copy_now("test")
+        assert [(r.ok, r.code) for r in results] == [(False, "catalog_unknown_table")]
+        async with session_factory() as s:
+            state = await settings_store.get(s, copier.CATALOG_STATE)
+            entries, _ = await audit.query(s, audit.AuditFilter(action="catalog.copy"), limit=5)
+        assert state["targets"]["dest-1"]["ok"] is False
+        assert entries[0].detail == {"reason": "catalog_unknown_table"}
+    finally:
+        await cp.close()

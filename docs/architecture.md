@@ -354,7 +354,7 @@ The agent restarts the stack in every case: success, error, timeout, cancellatio
 connection, agent or node restart. Only containers that were running are restarted. If the stack
 does not become healthy within the time limit, the most severe alert is raised.
 
-## Losing the central
+## Losing the central (catalog copy planned with destinations)
 
 The central is protected by a copy of its own catalog (nodes, stacks, schedules, destinations,
 copies, definitions, users, settings and the certificate authority), stored in a dedicated

@@ -246,7 +246,18 @@ class CatalogCopier:
             if not targets:
                 log.info("catalog copy (%s): no destination to write to", reason)
                 return []
-            catalog = await catalog_format.read_catalog(runtime.engine)
+            try:
+                catalog = await catalog_format.read_catalog(runtime.engine)
+            except catalog_format.CatalogError as err:
+                log.error("catalog copy (%s): the database cannot be exported: %s", reason, err)
+                async with runtime.session_factory() as session:
+                    state = await settings_store.get(session, CATALOG_STATE)
+                failed = [
+                    TargetResult(t.key, t.label, ok=False, error=str(err), code=err.code)
+                    for t in targets
+                ]
+                await self._save(state, failed, None, reason)
+                return failed
             data = catalog_format.encode(catalog)
             digest = catalog_format.content_digest(catalog, keys.catalog)
             async with runtime.session_factory() as session:
@@ -285,7 +296,7 @@ class CatalogCopier:
         return TargetResult(target.key, target.label, ok=True, snapshot_id=snapshot_id)
 
     async def _save(
-        self, state: dict[str, Any], results: list[TargetResult], digest: str, reason: str
+        self, state: dict[str, Any], results: list[TargetResult], digest: str | None, reason: str
     ) -> None:
         now = clock.utcnow().isoformat()
         targets = dict(state.get("targets") or {})

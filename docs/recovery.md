@@ -3,9 +3,10 @@
 What to do when the central, its database or its machine is lost, and how to get the data of a
 stack back with plain restic when Ferryway itself is not available.
 
-Parts marked **(planned)** depend on stages that are not finished yet: destinations other than a
-local folder in the restore wizard, the scheduled catalog copy after every round, and the layout
-of the backup copies. Everything else is implemented and tested.
+Parts marked **(planned)** depend on stages that are not finished yet: the destinations pages
+(until they exist the central has no destination to write its catalog copy to), destinations
+other than a local folder in the restore wizard, the catalog copy after every backup round, and
+the layout of the backup copies. Everything else is implemented and tested.
 
 All names and addresses below are examples (`example.test`, `/mnt/nas`).
 
@@ -34,6 +35,8 @@ The catalog copy contains nodes, stacks, schedules, destinations (with their cre
 encrypted), copies, stack definitions (encrypted), users with their password hashes and 2FA
 (encrypted), settings, the audit log and the certificate authority of the agents. It does not
 contain sign-in sessions or one-time enrolment tokens.
+
+**(planned: written as soon as destinations can be added to the central.)**
 
 - A new catalog version is written a few minutes after a configuration change (5 minutes after the
   last change, at most 30 minutes after the first one) and **(planned)** after every backup
@@ -98,7 +101,8 @@ Every repository is a normal restic repository. With the master key, the offline
 stack repository or of the catalog. It needs neither the central nor the network, and it reads
 the master key only from a file or a pipe, never from the command line.
 
-The procedure below was run end to end with restic 0.20.0 and a local folder as the destination.
+The commands below (steps 1 to 3) were run end to end with restic 0.20.0 and a local folder as
+the destination; the copy into the volume was run with the busybox `cp` of an Alpine-based image.
 For another kind of destination use the matching restic repository address (for example
 `sftp:backup@nas.example.test:/srv/ferryway/...` or `s3:https://s3.example.test/bucket/...`;
 see the restic documentation, "Preparing a new repository"). Run it as a user whose files
@@ -133,26 +137,25 @@ in `/ferryway/manifest.json`, so a repository can be recognised without the cata
 ### 2. Open the repository
 
 ```sh
+REPO=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
 ferryway-recover repo-password --repository 0190f1a2-0000-7000-8000-00000000abcd \
   < master.key > repo.pass
-export RESTIC_REPOSITORY=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
-export RESTIC_PASSWORD_FILE=$PWD/repo.pass
-restic snapshots
-restic ls latest /data/volumes
+restic -r $REPO --password-file repo.pass snapshots
+restic -r $REPO --password-file repo.pass ls latest /data/volumes
 ```
 
 ### 3. Restore one volume
 
 ```sh
-restic restore latest --target /srv/restore --include /data/volumes/app_data
+restic -r $REPO --password-file repo.pass restore latest --target /srv/restore \
+  --include /data/volumes/app_data
 ```
 
 The files land in `/srv/restore/data/volumes/app_data`. Pick an older copy by replacing `latest`
 with an id from `restic snapshots`. **(planned)** The path of each volume inside a copy is fixed
 by the backup stage (`/data/...`; the manifest lists it as `path_in_snapshot`).
 
-Put the files back into the Docker volume with the stack stopped (`docker compose stop` in the
-stack's folder), then start it again:
+Put the files back into the Docker volume while the stack is stopped, then start it again:
 
 ```sh
 docker run --rm -v app_data:/dst -v /srv/restore/data/volumes/app_data:/src:ro \
@@ -163,7 +166,7 @@ Finally remove the password files and the restored copy:
 
 ```sh
 rm catalog.pass repo.pass catalog.json
-unset RESTIC_PASSWORD_FILE
+rm -r /srv/restore
 ```
 
 ## Checks before you need them

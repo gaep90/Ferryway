@@ -124,26 +124,41 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
             runtime, access, body.master_key, body.snapshot_id, ip=client_ip(request)
         ),
     )
+    # From here on the installation is restored and the setup code no longer works: a failure
+    # below is logged and reported, never answered as an error.
     try:  # the agent port gets a certificate from the restored CA: agents reconnect
         await agent_endpoint.refresh(runtime)
     except Exception:
         log.exception("could not write the agent port certificate; it is retried every hour")
-    if runtime.ops is not None:
-        reopened = await runtime.ops.recover()
-        if reopened:
-            log.warning("%d operations of the catalog were open: state unknown", reopened)
-    if runtime.portainer is not None:
-        runtime.portainer.trigger()
-    async with runtime.session_factory() as session:
-        accesses = await locations.destinations(session, restored.keyset) or [access]
-        report = await compare.run_comparison(
-            session,
-            restored.keyset,
-            accesses,
+    try:
+        if runtime.ops is not None:
+            reopened = await runtime.ops.recover()
+            if reopened:
+                log.warning("%d operations of the catalog were open: state unknown", reopened)
+        if runtime.portainer is not None:
+            runtime.portainer.trigger()
+    except Exception:
+        log.exception("could not mark the restored open operations as unknown")
+    catalog_created_at = restored.catalog.created_at.isoformat()
+    try:
+        async with runtime.session_factory() as session:
+            accesses = await locations.destinations(session, restored.keyset) or [access]
+            report = await compare.run_comparison(
+                session,
+                restored.keyset,
+                accesses,
+                catalog_snapshot=restored.snapshot.id,
+                catalog_created_at=catalog_created_at,
+            )
+            await session.commit()
+    except Exception:
+        log.exception("the comparison of the catalog with the destinations failed")
+        report = compare.build_report(
+            None,
+            [compare.DestinationProbe(None, access.describe(), checked=False)],
             catalog_snapshot=restored.snapshot.id,
-            catalog_created_at=restored.catalog.created_at.isoformat(),
+            catalog_created_at=catalog_created_at,
         )
-        await session.commit()
     return ApplyOut(mode="ready", ca_fingerprint=restored.ca_fingerprint, report=report)
 
 
