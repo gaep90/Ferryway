@@ -169,7 +169,7 @@ The parameters are typed and hold names only. The agent re-reads Docker and refu
   - `ReadonlyRootfs`, `tmpfs` at `/run/fw` (0700) and `/tmp` (restic cache), `no-new-privileges`.
   - `CapDrop: ALL` and `CapAdd: DAC_READ_SEARCH`. Without it, root cannot read `0000` files or other users' `0700` directories, and restic exits 3 (B3).
   - Network: the same networks as the agent container, so the service container reaches the central's agent port wherever the agent does (**stage 5 assumption**; the checks used a test network).
-  - Labels: `ferryway.service=1`, `ferryway.operation=<id>`. Name: `ferryway-svc-<operation id>`.
+  - Labels: `io.ferryway.component=service`, `io.ferryway.operation=<id>`. Name: `ferryway-backup-<operation id>` (`-probe` for the preflight).
 - Secrets reach the container on stdin into the `tmpfs`. restic is started with `exec`, so it is PID 1 and gets the signals (E1, B3).
 - `RESTIC_PROGRESS_FPS=0.5`. Without it a non-TTY `--json` run printed about 10 status lines per second (B3).
 - Parsing:
@@ -196,7 +196,7 @@ The parameters are typed and hold names only. The agent re-reads Docker and refu
   - SIGINT and SIGTERM end restic in under 1 s with exit 130, no snapshot, and the lock removed (B3).
   - SIGKILL leaves a lock (B3).
   - When the repository is unreachable, SIGINT does not end restic within 15 s (B3 §12), so the SIGKILL fallback is required.
-- At the end, the service container is removed. Leftovers labelled `ferryway.service=1` are removed at agent start (see "Recovery").
+- At the end, the service container is removed. Leftovers with that label and name prefix are removed at agent start (see "Recovery").
 
 ### Stop and start order (B1, reference implementation `spikes/stage6/order.py`)
 
@@ -246,7 +246,7 @@ and the last health-check output (truncated to 256 bytes; never environment valu
  "state": "stopping|copying|starting|health|finished", "outcome": "", "failure": "", "detail": "",
  "containers": [{"id": "…", "name": "…", "was_running": true, "stopped_by_agent": true,
                  "restart_policy": "always", "order": 0}],
- "service_container": "ferryway-svc-…", "downtime_deadline": "RFC 3339",
+ "service_container": "ferryway-backup-…", "downtime_deadline": "RFC 3339",
  "stopped_at": "…", "started_at": "…", "healthy_at": "…",
  "result": {"snapshot_id": "…", "summary": {}, "unreadable_count": 0, "restic_exit_code": 0},
  "log_seq": 42, "seq": 17, "updated_at": "…", "reported": false}
@@ -262,7 +262,7 @@ and the last health-check output (truncated to 256 bytes; never environment valu
   2. For each unfinished entry: stop its service container if it is running (SIGINT, 15 s, SIGKILL), then remove it.
   3. Restart the stack (rules above).
   4. Set `outcome=failed`, `failure=INTERRUPTED`.
-  - Then remove any other `ferryway.service=1` container.
+  - Then remove any other container with the service label and the `ferryway-backup-` name prefix.
   - B5: after a `docker kill` of the agent during the copy, the orphan service container was still running. Recovery stopped it before restarting the stack, left a container that had been stopped before the operation alone, and refused the same operation id again.
 - **At most once:** an id present in the journal is answered `DUPLICATE` and never executed again.
   - Ids of fast reads stay in memory (stage 4).
@@ -338,72 +338,172 @@ and the last health-check output (truncated to 256 bytes; never environment valu
 
 ## Protocol additions (`channel.proto`)
 
-Protocol version stays 1. These are additions only. Field numbers are the next free ones after
-stage 4 (which uses `typed_params` 5–6 and `typed_result` 5–6); renumber at implementation if
-another stage took them first.
+Protocol version stays 1. Additions only, inside the ranges reserved for this stage so that
+parallel stages merge cleanly: new `Frame` oneof fields 40–49, new fields of existing messages
+200–299, new message and enum names prefixed `Backup`. The schema file is the reference; summary:
 
 ```proto
-// Operation.typed_params:      BackupParams backup = 7;  StackSizeParams stack_size = 8;
-// OperationResult.typed_result: BackupResult backup = 7;  StackSizeResult stack_size = 8;
-// Frame, agent -> central:      StepEvent step_event = 12;
-// Frame, central -> agent:      ResultAck result_ack = 26;
-// JournalEntry:                 BackupResult backup = 5;  string failure = 6;
-// Progress:                     int64 bytes_done = 4; int64 total_bytes = 5; uint64 files_done = 6;
-//                               uint64 total_files = 7; int64 seconds_remaining = 8;
+// Frame (agent -> central):        BackupStepEvent backup_step_event = 40;
+// Frame (central -> agent):        BackupResultAck backup_result_ack = 41;
+// Operation.typed_params:          BackupParams backup = 200;
+// OperationResult.typed_result:    BackupResult backup = 200;
+// Progress:                        int64 bytes_done = 200; int64 total_bytes = 201; uint64 files_done = 202;
+//                                  uint64 total_files = 203; int64 seconds_remaining = 204;
+// JournalEntry:                    BackupResult backup = 200; string type = 201;
 
 message BackupParams {
-  string stack_key = 1;
-  repeated string volumes = 2;            // names; each must be mounted by the stack
-  repeated string binds = 3;              // host paths; each must be a bind source of the stack
-  repeated string containers = 4;         // the stack as the central knows it
-  string repository_url = 5;              // stage 5 assumption: rest URL on the agent port
-  string repository_password = 6;         // stdin only; never logged, never journaled
-  string host = 7;                        // restic --host (node id)
-  repeated string tags = 8;               // fw-stack=…, fw-op=…, fw-kind=data, fw-node=…
-  string parent_snapshot_id = 9;          // "" for the first copy
-  uint32 downtime_limit_s = 10;
-  uint32 health_timeout_s = 11;
-  uint32 repository_unreachable_grace_s = 12;
+  string stack_key = 1;                    // InvStack.key
+  string stack_id = 2;                     // central stack UUID (fw-stack tag)
+  repeated string volumes = 3;             // names; each mounted by a container of the stack
+  repeated string binds = 4;               // absolute clean host paths; each a bind source of the stack
+  repeated string containers = 5;          // container names of the stack as the central knows it
+  string repository_url = 6;               // https://<agent endpoint>/repo/<destination uuid>/<repository uuid>/
+  string repository_password = 7;          // service container stdin only; never logged, never journaled
+  string parent_snapshot_id = 8;           // 64 hex, "" for the first copy
+  uint32 downtime_limit_s = 9;             // 0 = 1800
+  uint32 health_timeout_s = 10;            // 0 = 300
+  uint32 repository_unreachable_grace_s = 11; // 0 = 300
 }
-message BackupResult {
-  string snapshot_id = 1;
-  BackupFailure failure = 2;
-  bool stack_touched = 3;
-  int64 stopped_at_unix_ms = 4;
-  int64 started_at_unix_ms = 5;
-  int64 healthy_at_unix_ms = 6;           // 0 when not healthy
-  ResticSummary summary = 7;
-  repeated string unreadable = 8;         // first 100
-  uint32 unreadable_count = 9;
-  int32 restic_exit_code = 10;
-  bool stale_lock_possible = 11;
-  repeated ContainerState containers = 12;
-}
-message ResticSummary { uint64 files_new = 1; uint64 files_changed = 2; uint64 files_unmodified = 3;
-  uint64 total_files_processed = 4; uint64 total_bytes_processed = 5; uint64 data_added = 6;
-  uint64 data_added_packed = 7; double total_duration_s = 8; }
-message ContainerState { string name = 1; bool was_running = 2; string status = 3; string health = 4;
-  uint32 restart_count = 5; string last_health_output = 6; bool up = 7; }
-enum BackupFailure { BACKUP_FAILURE_UNSPECIFIED = 0; BACKUP_FAILURE_NONE = 1;
-  BACKUP_FAILURE_PREFLIGHT_REPO_MISSING = 2; BACKUP_FAILURE_PREFLIGHT_LOCKED = 3;
-  BACKUP_FAILURE_PREFLIGHT_PASSWORD = 4; BACKUP_FAILURE_PREFLIGHT_UNREACHABLE = 5;
-  BACKUP_FAILURE_PREFLIGHT_PARENT = 6; BACKUP_FAILURE_STACK_CHANGED = 7; BACKUP_FAILURE_JOURNAL = 8;
-  BACKUP_FAILURE_STOP = 9; BACKUP_FAILURE_COPY = 10; BACKUP_FAILURE_REPOSITORY_UNREACHABLE = 11;
-  BACKUP_FAILURE_DOWNTIME_LIMIT = 12; BACKUP_FAILURE_CANCELLED = 13;
-  BACKUP_FAILURE_RESTART_UNHEALTHY = 14; BACKUP_FAILURE_INTERRUPTED = 15; }
-message StepEvent { string operation_id = 1; string step = 2; string state = 3; int64 at_unix_ms = 4; string detail = 5; }
-message ResultAck { string operation_id = 1; }   // the agent then marks the journal entry reported
-message StackSizeParams { string stack_key = 1; repeated string volumes = 2; repeated string binds = 3; }
-message StackSizeResult { repeated ItemSize items = 1; }
-message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool partial = 4; }
+message BackupResult { snapshot_id, failure, stack_touched, stopped_at/started_at/healthy_at_unix_ms,
+  BackupResticSummary summary, unreadable (first 100), unreadable_count, restic_exit_code (-1: not run
+  or killed), stale_lock_possible, repeated BackupContainerState containers, complete, downtime_ms,
+  repeated BackupStepEvent steps, repeated string warnings }
+message BackupResticSummary { files_new, files_changed, files_unmodified, total_files_processed,
+  total_bytes_processed, data_added, data_added_packed, total_duration_s, backup_start, backup_end }
+message BackupContainerState { name, was_running, status, health, restart_count,
+  last_health_output (<= 256 bytes), up, started_by_agent }
+enum BackupFailure { UNSPECIFIED, NONE, PREFLIGHT_REPO_MISSING, PREFLIGHT_LOCKED, PREFLIGHT_PASSWORD,
+  PREFLIGHT_UNREACHABLE, PREFLIGHT_PARENT, STACK_CHANGED, JOURNAL, STOP, COPY, REPOSITORY_UNREACHABLE,
+  DOWNTIME_LIMIT, CANCELLED, RESTART_UNHEALTHY, INTERRUPTED, SERVICE_CONTAINER, PREFLIGHT_FAILED }
+message BackupStepEvent { operation_id, step, state, at_unix_ms, detail }
+message BackupResultAck { operation_id }
 ```
 
-- **Operation types:** `backup` (long, journaled, one per node) and `stack.size` (fast read, at most 2 per node, deadline 10 min).
-- **Results:**
-  - The agent resends `OperationResult` until it gets `ResultAck`, after each reconnection and as part of `Resync`. `JournalEntry.backup` carries the full result, so an outcome that happened while the central was down arrives complete (P7).
-  - The central applies a result once: idempotent on the operation id.
-- **Secrets:** the password appears only in `BackupParams`. The central never logs frame bodies (stage 4 rule).
-  - **stage 5 assumption:** the data permission is tied server-side to the certificate and the running operation (specification decision of 10 Dec), so no token travels in the repository URL. restic error lines print the URL, so a token there would be logged.
+- **Operation types:** `backup` (long, journaled, one per node). `stack.size` (fast read for the
+  estimate) is **not** implemented yet; see "Agent implementation" below.
+- **Results:** the agent resends `OperationResult` after each reconnection until it gets
+  `BackupResultAck`; `Resync` also carries the full result of the 20 most recent unacknowledged
+  entries. The central applies a result once: idempotent on the operation id.
+- **Secrets:** the password appears only in `BackupParams`. The central never logs frame bodies
+  (stage 4 rule). The data permission is tied server-side to the certificate and the running
+  operation (stage 5, owner decision of 10 Dec), so no token travels in the repository URL.
+
+## Agent implementation (stage 6 agent track)
+
+Code: `agent/internal/backup` (executor, journal, logs, order, health rule, restic parser, Docker
+engine, service-container helper), wired in `internal/ops` (type `backup` goes to a long-operation
+runner), `internal/channel` (Resync content, `LogAck`, `BackupResultAck`, heartbeat
+`current_operation_id`) and `cmd/ferryway-agent` (journal recovery before the channel opens,
+`backup-helper` subcommand). Tests: unit tests with a fake engine; `./dev go-integration-backup`
+(real Docker, restic 0.20.0, append-only `rclone serve restic`, objects named `wa6-it-*`).
+
+### Resolved
+
+Technical points settled while implementing (none changes an owner decision):
+
+1. **Admission order:** invalid id, then DUPLICATE (journal file or unacknowledged result in
+   memory), EXPIRED (delivery deadline), BUSY (one long operation per node), then the parameters.
+   A rejection writes nothing to the journal, so the central may resend the same id after BUSY.
+   The delivery deadline is an admission check only; the backup is never cut by it.
+2. **INVALID vs STACK_CHANGED:** malformed parameters, an unknown stack key, a volume not mounted
+   by the stack, a bind that is not a bind source of the stack or is on the system list are
+   rejected `INVALID` (nothing journaled). A container list that differs from the live one is
+   accepted and ends `FAILED` with `STACK_CHANGED`, stack untouched. Docker unreachable during
+   admission: accepted, `FAILED` with `PREFLIGHT_FAILED` (`docker_unreachable`).
+3. **Host and tags are built by the agent**, not taken from the central: `--host <node id>` (from
+   the enrolment identity) and `--tag fw-stack=<stack_id>,fw-op=<operation id>,fw-kind=data,fw-node=<node id>`.
+   The central sends `stack_id` (UUID) instead of free tags.
+4. **Repository URL check:** same scheme, host and port (443 by default) as the agent's
+   configured central URL, path `/repo/<uuid>/<uuid>/`, no user, query or fragment. restic gets
+   `rest:<url>`.
+5. **Preflight probe:** `restic snapshots --json --tag fw-stack=<id>,fw-kind=data` (all data
+   snapshots of the stack, not `--latest 1`: a parent written by another host is still found);
+   the parent must be one of the returned full ids. Exit 10/11/12 map to `PREFLIGHT_*`, any
+   other non-zero exit to `PREFLIGHT_FAILED`, no answer within 2 min to `PREFLIGHT_UNREACHABLE`.
+6. **Service containers:** label `io.ferryway.component=service` (the existing label the
+   inventory excludes) plus `io.ferryway.operation=<id>`; name `ferryway-backup-<operation id>`
+   (`-probe` suffix for the preflight), a prefix distinct from the stage 4 helpers. The leftover
+   sweep at start removes only containers with that label **and** that name prefix. Image: the
+   agent's own image; networks: the agent container's networks. Mounts read-only, volumes with
+   `NoCopy`. tmpfs `/run/fw` (0700, 1 MiB), `/tmp` (restic cache, 1 GiB) and `/state`.
+7. **Secrets path (E1):** stdin carries one JSON document (password, central CA, node
+   certificate and key). The helper writes the CA and the client PEM to `/run/fw` (0600) and
+   execs restic with `--cacert`, `--tls-client-cert` and `RESTIC_PASSWORD` in the exec'd
+   environment only (not in `Config.Env`, not on the command line). Environment also sets
+   `RESTIC_PROGRESS_FPS=0.5` and `RESTIC_CACHE_DIR=/tmp/cache`.
+8. **Abort causes:** cancel, downtime limit, repository unreachable and agent shutdown all end the
+   copy the same way (SIGINT, 15 s, SIGKILL); start and health then run on a context none of them
+   ends. A copy that finished (exit 0 or 3 with a snapshot) is kept even if a limit fired meanwhile;
+   a cancel still makes the outcome `CANCELLED`. Agent shutdown gives `FAILED`/`INTERRUPTED`; the
+   process waits up to 2 min for the restart (Docker may kill it sooner; recovery then finishes it).
+9. **Repository-unreachable timer:** starts at the first `retrying` line and is reset when a status
+   line shows bytes or files read moving; reaching the grace interrupts the copy (`REPOSITORY_UNREACHABLE`).
+10. **Failure precedence:** the first failure wins (stop, copy, abort cause); a cancel always gives
+    `CANCELLED`. An unhealthy restart adds the warning `restart_unhealthy` and is the failure only
+    when nothing failed before. The central raises the critical alert whenever
+    `stack_touched && healthy_at_unix_ms == 0`, whatever the failure code.
+11. **Unreadable files** are reported as paths inside the snapshot (`/data/volumes/<name>/…`,
+    `/data/binds<host path>/…`), at most 100 (512 bytes each) plus the count; the central maps them
+    with the manifest's `path_in_snapshot`.
+12. **Journal:** `/state/journal/<id>.json` and `<id>.log`; the copy outcome (snapshot id, summary,
+    exit code) is journaled before the restart, so a snapshot made before an agent restart is still
+    reported (outcome `FAILED`/`INTERRUPTED`, snapshot id set). Unreadable entries are kept and
+    logged, never deleted. Recovery stops only the service container named in the entry.
+13. **Logs:** a line is appended to `<id>.log` and fsynced before it is sent, so after a restart
+    the numbering continues from the file; lines not acknowledged 60 s after sending are sent again
+    on the same connection. Batches of at most 200 lines. Text is one line, at most 1 KiB.
+14. **Health polling only:** 1 s polling with the 10 s stability window; the `GET /events`
+    shortcut of the design is not used (it would only shorten the wait by up to 1 s).
+15. **Dependency waits before a start** use the shared health budget; a dependency that does not
+    reach its condition is logged and the container is started anyway (the guaranteed restart
+    comes first).
+16. **restic in the agent image:** `deploy/agent/Dockerfile` copies `/usr/bin/restic` from
+    `restic/restic:0.20.0` (static binary, checked with `ldd`). The image was not built in this
+    track.
+
+Not done in this track (open for the integrator): `stack.size` (the estimate read), the
+`GET /events` health shortcut, and running the service container from the real agent image
+(scratch: the tmpfs mount points under `/run` are created by Docker, not verified on that image).
+
+## Central contract
+
+What the agent sends and expects; the central side of stage 6 (operation catalog, locks, grants,
+scheduling, copy rows, metadata snapshot) must follow it.
+
+- **Sending a backup:** `Operation{operation_id (UUID), type "backup", deadline_unix_ms = send + 5 min,
+  backup = BackupParams}`. The central fills: `stack_key` and `containers` from its latest inventory
+  of the node (every container of the stack, running or not); `volumes` and `binds` from the
+  include list (no system paths, no network volumes); `stack_id`; `repository_url` on the same
+  host and port as the agent's central URL; `repository_password`; `parent_snapshot_id` (full
+  64-hex id of the stack's last data snapshot in the catalog, or ""); the stack settings. The data
+  grant (stage 5) must exist before the frame is sent and last until the result.
+- **Answers to the operation frame:** `OperationAccepted`, or `OperationRejected` with
+  `DUPLICATE` (the id is in the journal: move to `unknown`, resync tells), `EXPIRED`, `BUSY`
+  (retry later with the same id), `INVALID` (detail says why), `UNKNOWN_TYPE` (old agent).
+- **While running:** `BackupStepEvent` for each transition of `prepare`, `stop`, `copy`, `start`,
+  `health` (states `running`, `done`, `failed`, `skipped`; best effort, not resent: the final
+  `BackupResult.steps` holds them all); `Progress{step "copy", percent, bytes_done, total_bytes,
+  files_done, total_files, seconds_remaining}` at most every 2 s (bytes **read**); `LogLines` with
+  `seq` from 1, no gaps, resent until acknowledged — the central stores them (unique on operation
+  and seq) and answers `LogAck{operation_id, seq}` with the highest stored contiguous seq.
+  `Heartbeat.current_operation_id` names the running backup.
+- **Cancel:** `Cancel{operation_id}`; the agent answers through the normal result (outcome
+  `CANCELLED`). A cancel for an id that is not running is ignored.
+- **Result:** `OperationResult{outcome, detail, backup = BackupResult}`. Outcome mapping:
+  `SUCCEEDED` (failure `NONE`; `complete=false` means restic exit 3), `CANCELLED`, `TIMED_OUT`
+  (only `DOWNTIME_LIMIT`), `FAILED` (any other failure). `snapshot_id` may be set on a `FAILED`
+  result (`RESTART_UNHEALTHY`, `INTERRUPTED` after the copy): the copy is valid and gets its
+  Copy row and metadata snapshot. `stale_lock_possible=true` means restic was killed: the central
+  may run `unlock --remove-all` under its own rules. The central answers `BackupResultAck` after
+  storing the result; until then the agent resends it after every reconnection.
+- **Reconnection:** `Welcome.log_acks` must hold the last stored seq of every operation with
+  stored log lines that is not finished on the central side. The agent then sends `Resync`
+  (entries `state` `running` or `finished`, `type "backup"`, outcome and, for the 20 most recent,
+  the full `BackupResult`), resends the logs after the acknowledged seq and every unacknowledged
+  `OperationResult`. An `unknown` operation closes on that result; a `running` entry keeps it
+  `unknown` (or `running`) until the result.
+- **Agent restart:** an unfinished entry is closed at agent start as `FAILED`/`INTERRUPTED` after
+  the stack is restarted; it arrives through `Resync` and the resent result like any other.
 
 ## Central
 
@@ -412,7 +512,7 @@ message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool par
   - Picks the oldest `waiting` operation per node whose locks are free and whose node is connected.
   - Re-checks the stack and the node before sending.
   - One loop per node, woken on enqueue, result and connection.
-- **Channel handler** (stage 3): handles `OperationAccepted`, `OperationRejected`, `Progress`, `StepEvent`, `LogLines` (store, then `LogAck`), `OperationResult` (then `ResultAck`) and `Resync` (close `unknown` operations from journal entries; send pending cancels). A channel close moves `sent` and `running` operations of that node to `unknown`.
+- **Channel handler** (stage 3): handles `OperationAccepted`, `OperationRejected`, `Progress`, `BackupStepEvent`, `LogLines` (store, then `LogAck`), `OperationResult` (then `BackupResultAck`) and `Resync` (close `unknown` operations from journal entries; send pending cancels). A channel close moves `sent` and `running` operations of that node to `unknown`.
 - **Data model** (migrations via `./dev py-migration`; every growing table expires after 180 days, specification):
   - `operation`: id (UUID v7), type, stack_id, node_id, schedule_id (null), requested_by, state, failure_reason, detail, warnings, retry_of, created_at, sent_at, started_at, finished_at, delivery_deadline_at, unknown_since, closed_by.
   - `operation_step`: operation_id, name, state, started_at, finished_at, message.
@@ -450,7 +550,7 @@ message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool par
   - Journal: atomic write, recovery state machine for each state, duplicate ids, temp cleanup.
   - Cancel and deadline timers; repository-unreachable timer.
   - Parameter validation against an inventory fixture; log sequencing, persistence and resend.
-- **Go integration** (real Docker and restic, `fwtest-*` names, run by a new `./dev go-integration`): B1–B6 turned into tests on a small fixture stack, including SIGKILL of the agent process during the copy and recovery.
+- **Go integration** (real Docker and restic, `wa6-it-*` names, run by `./dev go-integration-backup`): two copies (the second with a parent), a wrong-password preflight and a journal recovery on a busybox fixture stack. Killing the agent process during a copy is left to the E2E tests (P6).
 - **Python:**
   - State machine: every row of the lifecycle table, late results, central restart.
   - Locks and the stale-lock retry once; dispatcher re-checks.
