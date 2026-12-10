@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 
 	"ferryway/agent/internal/inventory"
@@ -38,7 +40,7 @@ var (
 	uuidPattern     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	volumePattern   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$`)
 	snapshotPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	repoPathPattern = regexp.MustCompile(`^/repo/([0-9a-f-]{36})/([0-9a-f-]{36})/?$`)
+	repoPathPattern = regexp.MustCompile(`^repo/([0-9a-f-]{36})/([0-9a-f-]{36})/?$`)
 )
 
 // InvalidError rejects an operation as INVALID: the parameters are malformed
@@ -129,7 +131,8 @@ func ValidateShape(p *agentv1.BackupParams, repoBase *url.URL) (Settings, error)
 }
 
 // checkRepositoryURL accepts only <base>/repo/<uuid>/<uuid>/ on the central's
-// own agent endpoint: the node never talks to another host.
+// own agent endpoint: the node never talks to another host. A path in the base
+// URL (a central behind a path prefix) must be the exact start of the path.
 func checkRepositoryURL(raw string, base *url.URL) error {
 	if base == nil {
 		return invalid("no repository endpoint configured")
@@ -141,7 +144,12 @@ func checkRepositoryURL(raw string, base *url.URL) error {
 	if u.Scheme != base.Scheme || !strings.EqualFold(u.Hostname(), base.Hostname()) || port(u) != port(base) {
 		return invalid("repository URL is not on the central's agent endpoint")
 	}
-	m := repoPathPattern.FindStringSubmatch(u.EscapedPath())
+	prefix := strings.TrimSuffix(base.EscapedPath(), "/") + "/"
+	rest, ok := strings.CutPrefix(u.EscapedPath(), prefix)
+	if !ok {
+		return invalid("invalid repository path")
+	}
+	m := repoPathPattern.FindStringSubmatch(rest)
 	if m == nil || !uuidPattern.MatchString(m[1]) || !uuidPattern.MatchString(m[2]) {
 		return invalid("invalid repository path")
 	}
@@ -219,6 +227,9 @@ func BuildPlan(scan *inventory.Scan, p *agentv1.BackupParams, dockerRoot string)
 		if sys, _ := inventory.SystemPath(b, dockerRoot); sys {
 			return nil, invalid("bind path is on the system list")
 		}
+		if holdsDockerData(b, dockerRoot) {
+			return nil, invalid("bind path contains the data directory of Docker or containerd")
+		}
 		plan.Mounts = append(plan.Mounts, Mount{Source: b, Target: BindsRoot + b})
 	}
 	for _, c := range st.Containers {
@@ -255,4 +266,63 @@ func SnapshotPathName(p string) (string, bool) {
 		return p, true
 	}
 	return "", false
+}
+
+// holdsDockerData reports whether host path p contains the data directory of
+// Docker or of containerd: copying it would take in every other stack's
+// volumes and the images. (p itself being one of them, or below one, is on the
+// system list already.)
+func holdsDockerData(p, dockerRoot string) bool {
+	p = filepath.Clean(p)
+	root := inventory.DefaultDockerRootDir
+	if dockerRoot != "" {
+		root = filepath.Clean(dockerRoot)
+	}
+	for _, d := range []string{root, inventory.ContainerdRootDir} {
+		if p == "/" || d == p || strings.HasPrefix(d, p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// VolumeInfo is what the backup reads from a volume inspect. Driver options
+// are never kept: a CIFS password is readable there (stage 4 K4).
+type VolumeInfo struct {
+	Kind   agentv1.VolumeKind
+	Device string // Options.device, bind-backed volumes only
+}
+
+// CheckVolumes inspects every volume of the plan: only local volumes are
+// copied. NFS, CIFS and plugin volumes are not (specification: a network
+// volume is saved as how to recreate it), and a bind-backed volume is copied
+// only when its directory passes the same test as a bind. Errors:
+// *InvalidError, ErrStackChanged (volume gone) or a Docker error.
+func CheckVolumes(ctx context.Context, eng Engine, plan *Plan, dockerRoot string) error {
+	for _, m := range plan.Mounts {
+		if !m.Volume {
+			continue
+		}
+		vi, err := eng.VolumeInfo(ctx, m.Source)
+		if cerrdefs.IsNotFound(err) {
+			return ErrStackChanged
+		}
+		if err != nil {
+			return err
+		}
+		switch vi.Kind {
+		case agentv1.VolumeKind_VOLUME_KIND_LOCAL:
+		case agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED:
+			dev := filepath.Clean(vi.Device)
+			if !filepath.IsAbs(dev) {
+				return invalid("volume %q is bind-backed with no absolute directory", m.Source)
+			}
+			if sys, _ := inventory.SystemPath(dev, dockerRoot); sys || holdsDockerData(dev, dockerRoot) {
+				return invalid("volume %q is backed by a system path", m.Source)
+			}
+		default:
+			return invalid("volume %q is a network or plugin volume: it is not copied", m.Source)
+		}
+	}
+	return nil
 }

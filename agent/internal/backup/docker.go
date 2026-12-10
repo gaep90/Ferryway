@@ -13,6 +13,9 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
 // Labels of the service containers. LabelComponent is the label every
@@ -34,6 +37,7 @@ type DockerAPI interface {
 	ContainerRemove(ctx context.Context, id string, options client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
 	Info(ctx context.Context, options client.InfoOptions) (client.SystemInfoResult, error)
+	VolumeInspect(ctx context.Context, id string, options client.VolumeInspectOptions) (client.VolumeInspectResult, error)
 }
 
 // DockerEngine implements Engine with the moby client (github.com/moby/moby/client v0.6.4).
@@ -276,6 +280,19 @@ func (d *DockerEngine) WaitExit(ctx context.Context, id string) (int, error) {
 	case <-ctx.Done():
 		return -1, ctx.Err()
 	}
+}
+
+// VolumeInfo implements Engine with the stage 4 classification (K4).
+func (d *DockerEngine) VolumeInfo(ctx context.Context, name string) (VolumeInfo, error) {
+	r, err := d.API.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
+	if err != nil {
+		return VolumeInfo{}, err
+	}
+	vi := VolumeInfo{Kind: inventory.VolumeKind(r.Volume.Driver, r.Volume.Options)}
+	if vi.Kind == agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED {
+		vi.Device = r.Volume.Options["device"]
+	}
+	return vi, nil
 }
 
 // Remove implements Engine.

@@ -1,11 +1,18 @@
 package backup
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+
+	"ferryway/agent/internal/inventory"
 	"google.golang.org/protobuf/proto"
 
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
@@ -70,5 +77,182 @@ func TestInvalidUTF8HealthOutputIsReported(t *testing.T) {
 	en, err := h.ex.Journal.Load("op-u")
 	if err != nil || len(en.Result) == 0 {
 		t.Fatalf("result not journaled: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------- plan refresh
+
+// probeThen runs change while the preflight probe runs, then the ok script.
+func probeThen(change func(e *fakeEngine)) func(e *fakeEngine, s *fakeService) {
+	return func(e *fakeEngine, s *fakeService) {
+		if isProbe(s) {
+			e.mu.Lock()
+			change(e)
+			e.mu.Unlock()
+		}
+		okScript(e, s)
+	}
+}
+
+func TestContainerStartedDuringPreflightIsStopped(t *testing.T) {
+	e := newFakeStack()
+	e.script = probeThen(func(e *fakeEngine) { e.ctrs["id-init"].running = true })
+	h := newHarness(t, e)
+	h.handle("op-r1", params())
+	r := h.result("op-r1")
+	if r.GetBackup().GetSnapshotId() != snapID {
+		t.Fatalf("result %v", r)
+	}
+	calls := e.Calls()
+	if !slices.Contains(calls, "stop:wa6-demo-init-1") || !slices.Contains(calls, "start:wa6-demo-init-1") {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+func TestContainerStoppedDuringPreflightIsLeftStopped(t *testing.T) {
+	e := newFakeStack()
+	e.script = probeThen(func(e *fakeEngine) { e.ctrs["id-side"].running = false })
+	h := newHarness(t, e)
+	h.handle("op-r2", params())
+	r := h.result("op-r2")
+	if r.GetBackup().GetSnapshotId() != snapID {
+		t.Fatalf("result %v", r)
+	}
+	if got := filter(e.Calls(), "stop:wa6-demo-side-1", "start:wa6-demo-side-1"); len(got) != 0 {
+		t.Fatalf("side touched: %v", got)
+	}
+	if e.running("wa6-demo-side-1") {
+		t.Fatal("side started")
+	}
+}
+
+func TestContainerRecreatedDuringPreflight(t *testing.T) {
+	e := newFakeStack()
+	e.script = probeThen(func(e *fakeEngine) {
+		c := e.ctrs["id-app"]
+		delete(e.ctrs, "id-app")
+		c.id = "id-app-new"
+		e.ctrs[c.id] = c
+	})
+	h := newHarness(t, e)
+	h.handle("op-r3", params())
+	r := h.result("op-r3")
+	if r.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED || r.GetBackup().GetStackTouched() {
+		t.Fatalf("result %v", r)
+	}
+	if got := filter(e.Calls(), "stop:"); len(got) != 0 {
+		t.Fatalf("stopped %v", got)
+	}
+}
+
+// ---------------------------------------------------------------- volumes and binds
+
+func TestCheckVolumes(t *testing.T) {
+	e := newFakeStack()
+	plan := &Plan{Mounts: []Mount{{Volume: true, Source: testVolume}, {Source: testBind}}}
+	for _, c := range []struct {
+		name string
+		vi   VolumeInfo
+		ok   bool
+	}{
+		{"local", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_LOCAL}, true},
+		{"nfs", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_NFS}, false},
+		{"cifs", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_CIFS}, false},
+		{"plugin", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_PLUGIN}, false},
+		{"bind-backed", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED, Device: "/srv/wa6-demo/db"}, true},
+		{"bind-backed etc", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED, Device: "/etc/hosts"}, false},
+		{"bind-backed proc", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED, Device: "/proc/1"}, false},
+		{"bind-backed var", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED, Device: "/var"}, false},
+		{"bind-backed relative", VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED, Device: "srv"}, false},
+	} {
+		e.volumes = map[string]VolumeInfo{testVolume: c.vi}
+		err := CheckVolumes(context.Background(), e, plan, "/var/lib/docker")
+		var inv *InvalidError
+		if c.ok != (err == nil) || (err != nil && !errors.As(err, &inv)) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+func TestNetworkVolumeRejected(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	e.volumes = map[string]VolumeInfo{testVolume: {Kind: agentv1.VolumeKind_VOLUME_KIND_NFS}}
+	h := newHarness(t, e)
+	h.handle("op-nfs", params())
+	rj := h.rejected("op-nfs")
+	if rj == nil || rj.GetReason() != agentv1.RejectReason_REJECT_REASON_INVALID || h.ex.Journal.Has("op-nfs") {
+		t.Fatalf("rejected %v", rj)
+	}
+}
+
+func TestBindHoldingDockerDataRefused(t *testing.T) {
+	for _, c := range []struct{ bind, root string }{
+		{"/var", "/var/lib/docker"}, {"/var/lib", "/var/lib/docker"}, {"/var/lib", ""},
+		{"/data", "/data/docker"}, {"/var/lib", "/data/docker"}, // containerd's root
+	} {
+		e := newFakeStack()
+		e.ctrs["id-app"].mounts = append(e.ctrs["id-app"].mounts, container.MountPoint{Type: mount.TypeBind, Source: c.bind})
+		scan, _ := e.Scan(context.Background())
+		_, err := BuildPlan(scan, params(func(p *agentv1.BackupParams) { p.Binds = []string{c.bind} }), c.root)
+		var inv *InvalidError
+		if !errors.As(err, &inv) {
+			t.Errorf("bind %s root %q: %v", c.bind, c.root, err)
+		}
+	}
+	if holdsDockerData("/var/lib/dockerx", "/var/lib/docker") || holdsDockerData("/srv", "") {
+		t.Fatal("sibling or unrelated path refused")
+	}
+}
+
+// ---------------------------------------------------------------- cancel during admission
+
+func TestCancelDuringAdmission(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	h := newHarness(t, e)
+	gate := make(chan struct{})
+	h.ex.Scan = func(ctx context.Context) (*inventory.Scan, error) {
+		<-gate
+		return e.Scan(ctx)
+	}
+	go h.handle("op-a", params())
+	deadline := time.Now().Add(5 * time.Second)
+	for !h.ex.Cancel("op-a") {
+		if time.Now().After(deadline) {
+			t.Fatal("cancel not taken during admission")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if h.ex.Cancel("other") {
+		t.Fatal("cancel routing")
+	}
+	close(gate)
+	r := h.result("op-a")
+	if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED || r.GetBackup().GetStackTouched() {
+		t.Fatalf("result %v", r)
+	}
+	if got := filter(e.Calls(), "stop:", "run:"); len(got) != 0 {
+		t.Fatalf("touched %v", got)
+	}
+}
+
+// ---------------------------------------------------------------- repository URL
+
+func TestRepositoryURLWithBasePath(t *testing.T) {
+	tail := "/repo/" + testDestID + "/" + testRepoID + "/"
+	for _, base := range []string{testBase + "/prefix", testBase + "/prefix/"} {
+		b := mustURL(base)
+		if err := checkRepositoryURL(testBase+"/prefix"+tail, b); err != nil {
+			t.Fatalf("base %s: %v", base, err)
+		}
+		for _, bad := range []string{testBase + tail, testBase + "/prefixx" + tail, testBase + "/prefix/.." + tail, testBase + "/other/prefix" + tail} {
+			if err := checkRepositoryURL(bad, b); err == nil {
+				t.Errorf("base %s accepted %s", base, bad)
+			}
+		}
+	}
+	if err := checkRepositoryURL(testBase+tail, mustURL(testBase+"/")); err != nil {
+		t.Fatalf("root base with slash: %v", err)
 	}
 }

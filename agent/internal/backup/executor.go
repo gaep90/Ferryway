@@ -129,8 +129,12 @@ type Executor struct {
 	rootCtx  context.Context
 	current  *run
 	reserved bool
-	results  map[string]*agentv1.OperationResult // finished, not acknowledged
-	wg       sync.WaitGroup
+	// pendingID is the operation being admitted while reserved; a cancel that
+	// arrives then sets pendingCancel and is applied when the run starts.
+	pendingID     string
+	pendingCancel bool
+	results       map[string]*agentv1.OperationResult // finished, not acknowledged
+	wg            sync.WaitGroup
 }
 
 type run struct {
@@ -245,12 +249,12 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		reject(send, id, agentv1.RejectReason_REJECT_REASON_BUSY, "another long operation is running")
 		return
 	}
-	e.reserved = true
+	e.reserved, e.pendingID, e.pendingCancel = true, id, false
 	rootCtx := e.rootCtx
 	e.mu.Unlock()
 	release := func() {
 		e.mu.Lock()
-		e.reserved = false
+		e.reserved, e.pendingID, e.pendingCancel = false, "", false
 		e.mu.Unlock()
 	}
 
@@ -277,6 +281,11 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 	default:
 		plan, planErr = BuildPlan(scan, p, root)
 	}
+	if planErr == nil {
+		vctx, vcancel := context.WithTimeout(rootCtx, e.Timing.ScanTimeout)
+		planErr = CheckVolumes(vctx, e.Engine, plan, root)
+		vcancel()
+	}
 	var inv *InvalidError
 	if errors.As(planErr, &inv) {
 		release()
@@ -294,10 +303,16 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 	}
 	jerr := e.Journal.Create(r.entry)
 	e.mu.Lock()
-	e.reserved = false
+	cancelled := e.pendingCancel
+	e.reserved, e.pendingID, e.pendingCancel = false, "", false
 	e.current = r
 	e.mu.Unlock()
 	e.logs.Open(id, p.GetRepositoryPassword())
+	if cancelled {
+		r.cancelled = true
+		e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "cancel requested by an administrator")
+		r.abort(errCancelled)
+	}
 	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationAccepted{OperationAccepted: &agentv1.OperationAccepted{OperationId: id}}})
 	e.Log.Info("backup accepted", "operation_id", id, "stack", p.GetStackKey())
 
@@ -309,6 +324,9 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		case jerr != nil:
 			e.Log.Error("journal write failed: the stack is not touched", "operation_id", id, "error", jerr.Error())
 			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed", false)
+		case cause(r) != nil:
+			f, detail := abortFailure(cause(r))
+			e.finishEarly(r, f, detail, true)
 		case errors.Is(planErr, ErrStackChanged):
 			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed", true)
 		case planErr != nil:
@@ -337,11 +355,74 @@ func journalContainers(plan *Plan) []JContainer {
 	return out
 }
 
-// Cancel asks the running operation to stop (design "Cancel"). It returns
-// false when id is not the running operation.
+// refreshPlan scans the stack again just before the stop. A container started
+// or stopped since admission is taken as it is now (the cold copy stops what
+// runs, the restart starts only what ran); a container added, removed or
+// recreated (new id), or a mount gone, fails the run with STACK_CHANGED.
+func (e *Executor) refreshPlan(r *run) (agentv1.BackupFailure, string) {
+	ctx, cancel := context.WithTimeout(r.ctx, e.Timing.ScanTimeout)
+	defer cancel()
+	root, rerr := e.Engine.DockerRootDir(ctx)
+	scan, serr := e.Scan(ctx)
+	if c := cause(r); c != nil {
+		return abortFailure(c)
+	}
+	if rerr != nil || serr != nil {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "docker not reachable before the stop")
+		return agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, "docker_unreachable"
+	}
+	plan, err := BuildPlan(scan, r.p, root)
+	if err != nil {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the stack changed during the repository check: %s", short(err))
+		return agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed"
+	}
+	fresh := journalContainers(plan)
+	ids := func(cs []JContainer) []string {
+		out := make([]string, 0, len(cs))
+		for _, c := range cs {
+			out = append(out, c.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	if !slices.Equal(ids(fresh), ids(r.entry.Containers)) {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "a container of the stack was recreated during the repository check")
+		return agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed"
+	}
+	was := map[string]bool{}
+	for _, c := range r.entry.Containers {
+		was[c.ID] = c.WasRunning
+	}
+	for _, c := range fresh {
+		if c.WasRunning != was[c.ID] {
+			state := "stopped"
+			if c.WasRunning {
+				state = "started"
+			}
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "%s was %s during the repository check: following its current state", c.Name, state)
+		}
+	}
+	for _, w := range plan.Order.Warnings {
+		if w = clip(w, maxDetail); !slices.Contains(r.warnings, w) {
+			r.warnings = append(r.warnings, w)
+		}
+	}
+	r.plan = plan
+	r.entry.Containers = fresh // journaled by the save before the first stop
+	return agentv1.BackupFailure_BACKUP_FAILURE_NONE, ""
+}
+
+// Cancel asks the running operation to stop (design "Cancel"). An operation
+// still in admission (the Docker scan) is cancelled as soon as it starts, before
+// anything is touched. It returns false when id is neither running nor admitted.
 func (e *Executor) Cancel(id string) bool {
 	e.mu.Lock()
 	r := e.current
+	if (r == nil || r.id != id) && e.reserved && e.pendingID == id {
+		e.pendingCancel = true
+		e.mu.Unlock()
+		return true
+	}
 	e.mu.Unlock()
 	if r == nil || r.id != id {
 		return false
@@ -438,6 +519,12 @@ func (e *Executor) execute(r *run) {
 	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "stack %s: %d containers, %d running; %d volumes, %d binds",
 		r.p.GetStackKey(), len(plan.Members), len(plan.Order.Start), len(r.p.GetVolumes()), len(r.p.GetBinds()))
 
+	if c := cause(r); c != nil {
+		f, detail := abortFailure(c)
+		e.finishEarly(r, f, detail, true)
+		return
+	}
+
 	// 1. Preflight, stack running.
 	if f, detail := e.preflight(r); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
 		if c := cause(r); c != nil {
@@ -446,11 +533,18 @@ func (e *Executor) execute(r *run) {
 		e.finishEarly(r, f, detail, true)
 		return
 	}
+	// The preflight may have lasted minutes: read the stack again, so the stop
+	// and the restart follow what runs now, not what ran at admission.
+	if f, detail := e.refreshPlan(r); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+		e.finishEarly(r, f, detail, true)
+		return
+	}
 	if c := cause(r); c != nil {
 		f, detail := abortFailure(c)
 		e.finishEarly(r, f, detail, true)
 		return
 	}
+	plan = r.plan
 	e.step(r, StepPrepare, StepDone, "")
 
 	// 2. Stop, in reverse dependency order (B1).

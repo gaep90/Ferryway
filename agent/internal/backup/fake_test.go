@@ -91,7 +91,9 @@ type fakeEngine struct {
 	// script drives each service container; it must end with exit().
 	script func(e *fakeEngine, s *fakeService)
 	runErr error
-	n      int
+	// volumes overrides the kind of a volume (default: local).
+	volumes map[string]VolumeInfo
+	n       int
 }
 
 func (e *fakeEngine) exit(s *fakeService, code int) {
@@ -189,6 +191,15 @@ func (e *fakeEngine) Start(_ context.Context, id string) error {
 	c.running = true
 	c.startedAt = time.Now()
 	return nil
+}
+
+func (e *fakeEngine) VolumeInfo(_ context.Context, name string) (VolumeInfo, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if vi, ok := e.volumes[name]; ok {
+		return vi, nil
+	}
+	return VolumeInfo{Kind: agentv1.VolumeKind_VOLUME_KIND_LOCAL}, nil
 }
 
 func (e *fakeEngine) DockerRootDir(context.Context) (string, error) { return "/var/lib/docker", nil }

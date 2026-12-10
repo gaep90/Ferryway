@@ -28,6 +28,8 @@ type Engine interface {
 	WaitExit(ctx context.Context, id string) (int, error)
 	// Remove force-removes a container and its anonymous volumes.
 	Remove(ctx context.Context, id string) error
+	// VolumeInfo inspects a named volume (kind and bind-backed directory only).
+	VolumeInfo(ctx context.Context, name string) (VolumeInfo, error)
 }
 
 // Mount is one read-only mount of the service container.
