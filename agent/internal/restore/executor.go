@@ -12,8 +12,9 @@
 //
 // These are long operations: one at a time (BUSY otherwise), run on a context detached
 // from the channel (a dropped connection does not stop a restore half-way), bounded by
-// their own timeout; Operation.deadline_unix_ms is only the delivery deadline. A result
-// that could not be delivered is kept in memory and reported in the next Resync.
+// their own timeout; Operation.deadline_unix_ms is only the delivery deadline. Results are
+// kept in memory (24 h, at most 50) and reported in every Resync: without an
+// acknowledgement a sent frame may still be lost; the central ignores a duplicate.
 package restore
 
 import (
@@ -26,6 +27,7 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
 
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
@@ -94,9 +96,8 @@ type Executor struct {
 }
 
 type kept struct {
-	result    *agentv1.OperationResult
-	at        time.Time
-	delivered bool
+	result *agentv1.OperationResult
+	at     time.Time
 }
 
 // opSpec describes one operation type.
@@ -230,6 +231,33 @@ func (e *Executor) release() {
 	e.mu.Unlock()
 }
 
+// Recover removes the restore service containers left by a previous run of the agent
+// (stopped or crashed during an operation): restic must never keep writing into a volume
+// the agent no longer follows. Call it at start, before the channel opens.
+func (e *Executor) Recover(ctx context.Context) (int, error) {
+	list, err := e.API.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, it := range list.Items {
+		c, err := e.API.ContainerInspect(ctx, it.ID, client.ContainerInspectOptions{})
+		if err != nil || c.Container.Config == nil {
+			continue
+		}
+		l := c.Container.Config.Labels
+		if l[inventory.LabelFerryway] != "service" || l[LabelOperation] == "" {
+			continue
+		}
+		if _, err := e.API.ContainerRemove(ctx, it.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
+			return n, err
+		}
+		e.log().Warn("leftover restore service container removed", "operation_id", l[LabelOperation])
+		n++
+	}
+	return n, nil
+}
+
 // Cancel cancels the running operation with that id; other ids are ignored.
 func (e *Executor) Cancel(id string) {
 	e.mu.Lock()
@@ -274,7 +302,7 @@ func (e *Executor) finish(ctx context.Context, id string, res *agentv1.Operation
 }
 
 // deliver sends the result on the operation's connection, else on the latest one; it
-// is kept for the next Resync either way (delivered results are not resent).
+// is kept for the Resync frames of the retention window either way.
 func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
 	frame := &agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}}
 	ok := send(frame) == nil
@@ -291,7 +319,7 @@ func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.kept = append(e.kept, &kept{result: res, at: e.now(), delivered: ok})
+	e.kept = append(e.kept, &kept{result: res, at: e.now()})
 	e.pruneLocked()
 }
 
@@ -310,8 +338,9 @@ func (e *Executor) pruneLocked() {
 }
 
 // ResyncEntries returns the journal entries of restore operations for the Resync frame:
-// the running one, and every finished one whose result was not delivered. send is the
-// new connection's sender: a result produced later goes there.
+// the running one and every kept result (a frame sent without acknowledgement can be
+// lost; the central ignores a late duplicate). send is the new connection's sender: a
+// result produced later goes there.
 func (e *Executor) ResyncEntries(send Sender) []*agentv1.JournalEntry {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -324,10 +353,6 @@ func (e *Executor) ResyncEntries(send Sender) []*agentv1.JournalEntry {
 		out = append(out, &agentv1.JournalEntry{OperationId: e.running, State: "running"})
 	}
 	for _, k := range e.kept {
-		if k.delivered {
-			continue
-		}
-		k.delivered = true // the central closes it from this entry
 		out = append(out, &agentv1.JournalEntry{
 			OperationId: k.result.GetOperationId(), State: "finished", Outcome: k.result.GetOutcome(),
 			Detail: k.result.GetDetail(), RestoreResult: k.result,

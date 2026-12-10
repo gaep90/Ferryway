@@ -4,7 +4,7 @@
 # "up --no-build" with a build-only service whose image is missing. Objects: wa10-r2-*.
 set -euo pipefail
 
-P=wa10-r2; DIR=$(mktemp -d /tmp/wa10-r2.XXXXXX); FAILED=0
+P=wa10-r2; DIR=$(cd "$(dirname "$0")" && pwd)/.work-r2; mkdir -p "$DIR"; FAILED=0
 pass() { echo "PASS: $*"; }; fail() { echo "FAIL: $*"; FAILED=1; }
 compose() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$DIR:$DIR" \
   --entrypoint /docker-compose docker/compose-bin:v5.8.0 -p $P --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"; }

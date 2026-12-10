@@ -160,10 +160,14 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		stopExec()
 		waitExecutor(executor, log)
 	}()
+	restorer := &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, Log: log.With("component", "restore")}
+	if _, err := restorer.Recover(ctx); err != nil {
+		log.Warn("could not check for leftover restore service containers", "error", err.Error())
+	}
 	dispatcher := &ops.Dispatcher{
 		Inventory:   &inventory.Collector{Scanner: scanner},
 		Definitions: &definition.Reader{Scanner: scanner, Runner: &svc.Runner{API: dc}},
-		Restore:     &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, Log: log.With("component", "restore")},
+		Restore:     restorer,
 		Log:         log.With("component", "ops"),
 		Backup:      executor,
 	}

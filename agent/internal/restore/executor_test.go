@@ -131,8 +131,13 @@ func TestBusyCancelAndResync(t *testing.T) {
 	if strings.Contains(r.String(), "test-only-repository-password") {
 		t.Fatal("password in the journal entry")
 	}
-	if again := h.e.ResyncEntries(nil); len(again) != 0 {
-		t.Fatalf("reported twice: %v", again)
+	// Reported again in every Resync of the retention window (no acknowledgement).
+	if again := h.e.ResyncEntries(nil); len(again) != 1 {
+		t.Fatalf("not reported again: %v", again)
+	}
+	h.e.Now = func() time.Time { return time.Now().Add(25 * time.Hour) }
+	if later := h.e.ResyncEntries(nil); len(later) != 0 {
+		t.Fatalf("kept beyond 24 h: %v", later)
 	}
 }
 

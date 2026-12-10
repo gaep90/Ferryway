@@ -59,6 +59,7 @@ type LongOps interface {
 	Handle(ctx context.Context, op *agentv1.Operation, send Sender)
 	Cancel(id string)
 	ResyncEntries(send Sender) []*agentv1.JournalEntry
+	Running() string
 }
 
 // DefinitionReader reads definitions (definition.Reader).
@@ -134,6 +135,14 @@ func (d *Dispatcher) Cancel(id string) {
 	if c, ok := d.running[id]; ok {
 		c()
 	}
+}
+
+// CurrentOperation returns the running long operation for the heartbeat, "" if none.
+func (d *Dispatcher) CurrentOperation() string {
+	if d.Restore == nil {
+		return ""
+	}
+	return d.Restore.Running()
 }
 
 // ResyncEntries returns the journal entries of the long operations for Resync.

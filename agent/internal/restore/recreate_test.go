@@ -1,6 +1,7 @@
 package restore
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -365,5 +366,64 @@ func TestStartOrder(t *testing.T) {
 	}
 	if len(deps["c"]) != 2 {
 		t.Fatalf("deps of c: %v", deps["c"])
+	}
+}
+
+func TestRecreateRemovesWhatItCreatedOnFailure(t *testing.T) {
+	h := newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	h.f.startErr["wa10-app-web-1"] = errors.New("port is already allocated")
+	h.answer = dumpAnswer(bundleJSON(t, nil,
+		descContainer("wa10-app-db-1", "busybox:1.37", projectLabels("wa10-app", "db", ""), nil, nil),
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", "db:service_started:false"), nil, nil)))
+	res, _ := h.do(recreateOp("f1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+	if res.GetRestoreStackRecreate().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_START || strings.Contains(res.GetDetail(), "allocated") {
+		t.Fatalf("got %v", res)
+	}
+	if !slices.Equal(h.f.removed, []string{dockerfake.ID("wa10-app-db-1"), dockerfake.ID("wa10-app-web-1")}) {
+		t.Fatalf("removed %v", h.f.removed)
+	}
+}
+
+func TestRecover(t *testing.T) {
+	h := newHarness(t)
+	leftover := dockerfake.Container{ID: dockerfake.ID("wa10-svc"), Name: "ferryway-svc-rx-000000", Image: "sha256:" + strings.Repeat("cd", 32),
+		Labels: map[string]string{inventory.LabelFerryway: "service", LabelOperation: "op-1"}}
+	helperOfStage4 := dockerfake.Container{ID: dockerfake.ID("wa10-def"), Name: "ferryway-svc-def", Image: "sha256:" + strings.Repeat("cd", 32),
+		Labels: map[string]string{inventory.LabelFerryway: "service"}}
+	h.f.AddContainer(leftover.JSON())
+	h.f.AddContainer(helperOfStage4.JSON())
+	h.f.AddContainer(composeContainer("wa10-app", "web", "running").JSON())
+	n, err := h.e.Recover(context.Background())
+	if err != nil || n != 1 || !slices.Equal(h.f.removed, []string{leftover.ID}) {
+		t.Fatalf("n %d err %v removed %v", n, err, h.f.removed)
+	}
+}
+
+func TestCreateConfigSharedNamespace(t *testing.T) {
+	bd, err := ParseBundle(bundleJSON(t, nil, descContainer("wa10-side", "busybox:1.37", nil,
+		map[string]any{"NetworkMode": "container:wa10-web", "PortBindings": map[string]any{"80/tcp": []any{map[string]any{"HostPort": "8080"}}},
+			"Dns": []string{"192.0.2.53"}, "ExtraHosts": []string{"a:192.0.2.1"}}, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := bd.Docker.Containers[0]
+	c.Config.Hostname, c.Config.Domainname = "wa10-web", "example.test"
+	cfg, hc := createConfig(&c)
+	if cfg.Hostname != "" || cfg.Domainname != "" || hc.PortBindings != nil || hc.DNS != nil || hc.ExtraHosts != nil ||
+		string(hc.NetworkMode) != "container:wa10-web" || cfg.Image != "busybox:1.37" {
+		t.Fatalf("cfg %+v hc %+v", cfg, hc)
+	}
+	if c.Config.Hostname != "wa10-web" {
+		t.Fatal("the description itself must not change")
+	}
+	// Another network mode keeps everything; an empty reference falls back to the image ID.
+	c2 := bd.Docker.Containers[0]
+	cfgCopy, hcCopy := *c2.Config, *c2.HostConfig
+	cfgCopy.Hostname, cfgCopy.Image, hcCopy.NetworkMode = "wa10-host", "", "bridge"
+	c2.Config, c2.HostConfig = &cfgCopy, &hcCopy
+	cfg, hc = createConfig(&c2)
+	if cfg.Hostname != "wa10-host" || hc.DNS == nil || cfg.Image != c2.Image {
+		t.Fatalf("cfg %+v", cfg)
 	}
 }

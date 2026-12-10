@@ -82,6 +82,9 @@ type LongOperations interface {
 	CurrentOperation() string
 }
 
+// currentOperation is implemented by Operations that run long operations (stage 10).
+type currentOperation interface{ CurrentOperation() string }
+
 // resyncer is implemented by Operations that report long operations in Resync (stage 10).
 type resyncer interface {
 	ResyncEntries(send func(*agentv1.Frame) error) []*agentv1.JournalEntry
@@ -575,6 +578,9 @@ func (s *session) heartbeat() *agentv1.Frame {
 	var current string
 	if s.c.o.Long != nil {
 		current = s.c.o.Long.CurrentOperation()
+	}
+	if c, ok := s.c.o.Ops.(currentOperation); ok && current == "" {
+		current = c.CurrentOperation()
 	}
 	return &agentv1.Frame{Body: &agentv1.Frame_Heartbeat{Heartbeat: &agentv1.Heartbeat{
 		Docker:             &agentv1.DockerHealth{Reachable: h.Reachable, Error: h.Error, DockerVersion: h.Version},

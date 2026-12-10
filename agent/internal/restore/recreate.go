@@ -274,23 +274,38 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 	if cycle {
 		e.log().Warn("dependency cycle in the description: name order used for the rest", "operation_id", r.id)
 	}
+	// On a failure before the health wait, what this run created is removed, so a retry
+	// does not stop at stack_exists. Containers that started but are not healthy stay,
+	// for diagnosis (the result lists their states).
+	var created []string
+	ok := false
+	defer func() {
+		if ok {
+			return
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		for _, id := range created {
+			_, _ = e.API.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true})
+		}
+	}()
 	r.progress("create", -1)
 	for _, name := range order {
 		c := byName[name]
-		cfg := *c.Config
-		if cfg.Image == "" {
-			cfg.Image = c.Image
-		}
-		opts := client.ContainerCreateOptions{Name: name, Config: &cfg, HostConfig: c.HostConfig}
+		cfg, hc := createConfig(c)
+		opts := client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: hc}
 		if c.NetworkSettings != nil && len(c.NetworkSettings.Networks) > 0 && !strings.HasPrefix(string(c.HostConfig.NetworkMode), "container:") {
 			opts.NetworkingConfig = &network.NetworkingConfig{EndpointsConfig: c.NetworkSettings.Networks}
 		}
-		if _, err := e.API.ContainerCreate(ctx, opts); err != nil {
+		cr, err := e.API.ContainerCreate(ctx, opts)
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
+			e.log().Warn("container create failed", "operation_id", r.id, "container", name, "error", bound(err.Error()))
 			return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_START, "create "+name)
 		}
+		created = append(created, cr.ID)
 	}
 	r.progress("start", -1)
 	var started []string
@@ -310,11 +325,32 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 			if ctx.Err() != nil {
 				return started, ctx.Err()
 			}
+			e.log().Warn("container start failed", "operation_id", r.id, "container", name, "error", bound(err.Error()))
 			return started, fail(agentv1.RestoreFailure_RESTORE_FAILURE_START, name)
 		}
 		started = append(started, name)
 	}
+	ok = true
 	return started, nil
+}
+
+// createConfig turns a described container into create options. The image is taken by
+// reference (Config.Image), never by the origin's image ID (K8), unless there is none. A
+// container in another container's network namespace shows that container's hostname
+// and image-exposed ports in its inspect document; the Engine refuses them at create
+// ("conflicting options: hostname and the network mode", stage 10 integration test), so
+// the settings owned by the namespace are cleared.
+func createConfig(c *DescContainer) (*container.Config, *container.HostConfig) {
+	cfg, hc := *c.Config, *c.HostConfig
+	if cfg.Image == "" {
+		cfg.Image = c.Image
+	}
+	if strings.HasPrefix(string(hc.NetworkMode), "container:") {
+		cfg.Hostname, cfg.Domainname, cfg.ExposedPorts = "", "", nil
+		hc.PortBindings, hc.PublishAllPorts, hc.Links = nil, false, nil
+		hc.DNS, hc.DNSSearch, hc.DNSOptions, hc.ExtraHosts = nil, nil, nil, nil
+	}
+	return &cfg, &hc
 }
 
 // descNetworks lists the user networks a container joins (not bridge, host, none, or

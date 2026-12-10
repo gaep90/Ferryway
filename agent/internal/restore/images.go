@@ -88,8 +88,11 @@ func (e *Executor) checkImages(ctx context.Context, d *Description, pull bool) [
 		if pull {
 			err = e.pull(ctx, canonical)
 			if err == nil {
-				st.State = agentv1.RestoreImageState_RESTORE_IMAGE_STATE_PULLED
-				continue
+				// The pull stream can end without the image (an error inside the stream).
+				if _, err = e.API.ImageInspect(ctx, canonical); err == nil {
+					st.State = agentv1.RestoreImageState_RESTORE_IMAGE_STATE_PULLED
+					continue
+				}
 			}
 		} else {
 			_, err = e.API.DistributionInspect(ctx, canonical, client.DistributionInspectOptions{})

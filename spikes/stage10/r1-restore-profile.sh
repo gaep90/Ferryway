@@ -15,9 +15,10 @@ CAPS=${CAPS:-"--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add 
 FAILED=0
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; FAILED=1; }
-cleanup() { docker volume rm -f $SRC $DST $REPO >/dev/null 2>&1 || true; }
+T=$(cd "$(dirname "$0")" && pwd)/.work-r1
+cleanup() { docker volume rm -f $SRC $DST $REPO >/dev/null 2>&1 || true; rm -rf "$T"; }
 trap cleanup EXIT
-cleanup
+cleanup; mkdir -p "$T"
 for v in $SRC $DST $REPO; do docker volume create $v >/dev/null; done
 manifest() { # manifest <volume>: type, mode, owner, size, mtime, link target, link count, sha256
   docker run --rm -v "$1":/v:ro alpine:3.22 sh -c 'cd /v && find . | sort | while read -r f; do
@@ -33,7 +34,7 @@ docker run --rm -v $SRC:/v alpine:3.22 sh -c '
   echo g > /v/app/setgid && chown 1234:4321 /v/app/setgid && chmod 2755 /v/app/setgid
   ln -s app/a.txt /v/link && ln /v/app/sub/b.txt /v/hard.txt && touch -d "2020-01-02 03:04:05" /v/app/sub/b.txt
   mkfifo /v/fifo'
-manifest $SRC > /tmp/wa10-r1-src.txt
+manifest $SRC > "$T/src.txt"
 docker run --rm -e RESTIC_PASSWORD=$PW -v $REPO:/repo $IMG -r /repo init -q
 docker run --rm -e RESTIC_PASSWORD=$PW -v $REPO:/repo -v $SRC:/data/volumes/$SRC:ro --cap-add DAC_READ_SEARCH $IMG \
   -r /repo backup -q --host node-example /data >/dev/null
@@ -47,13 +48,13 @@ run_restore() { # run_restore <subfolder> <extra restic args...>
     -r /repo --no-lock --no-cache --json restore "$SNAP:$sub" --target /restore/target "$@"
 }
 set +e
-out=$(run_restore /data/volumes/$SRC --delete 2>/tmp/wa10-r1-err.txt); rc=$?
+out=$(run_restore /data/volumes/$SRC --delete 2>"$T/err.txt"); rc=$?
 set -e
-echo "exit=$rc"; echo "--- stdout (last 2 lines)"; echo "$out" | tail -n 2; echo "--- stderr"; head -c 2000 /tmp/wa10-r1-err.txt; echo
+echo "exit=$rc"; echo "--- stdout (last 2 lines)"; echo "$out" | tail -n 2; echo "--- stderr"; head -c 2000 "$T/err.txt"; echo
 [ $rc = 0 ] && pass "restore exit 0 with the restricted profile" || fail "restore exit $rc"
-manifest $DST > /tmp/wa10-r1-dst.txt
-if diff <(tail -n +2 /tmp/wa10-r1-src.txt) <(tail -n +2 /tmp/wa10-r1-dst.txt); then pass "target identical below the root"; else fail "differences below the root"; fi
-[ "$(head -n 1 /tmp/wa10-r1-src.txt)" != "$(head -n 1 /tmp/wa10-r1-dst.txt)" ] && echo "NOTE: restic left the target root as it was: $(head -n 1 /tmp/wa10-r1-dst.txt)"
+manifest $DST > "$T/dst.txt"
+if diff <(tail -n +2 "$T/src.txt") <(tail -n +2 "$T/dst.txt"); then pass "target identical below the root"; else fail "differences below the root"; fi
+[ "$(head -n 1 "$T/src.txt")" != "$(head -n 1 "$T/dst.txt")" ] && echo "NOTE: restic left the target root as it was: $(head -n 1 "$T/dst.txt")"
 # Root fix: the first node of "ls --json <snap> <dir>" is the directory itself.
 node=$(docker run --rm -e RESTIC_PASSWORD=$PW -v $REPO:/repo:ro $IMG -r /repo --no-lock --no-cache ls --json "$SNAP" /data/volumes/$SRC \
   | grep "\"path\":\"/data/volumes/$SRC\"" | head -n 1)
@@ -63,8 +64,8 @@ mtime=$(echo "$node" | sed 's/.*"mtime":"\([^".]*\)[^"]*".*/\1/' | tr T ' ')
 perm=$(( mode % 512 + ( (mode >> 23) & 1 ) * 2048 + ( (mode >> 22) & 1 ) * 1024 + ( (mode >> 20) & 1 ) * 512 ))
 docker run --rm --read-only --security-opt no-new-privileges --cap-drop ALL $CAPS --network none -v $DST:/t alpine:3.22 \
   sh -c "chown $uid:$gid /t && chmod $(printf %o $perm) /t && touch -d '$mtime' /t"
-manifest $DST > /tmp/wa10-r1-dst.txt
-if diff /tmp/wa10-r1-src.txt /tmp/wa10-r1-dst.txt; then pass "target identical to the source after the root fix"; else fail "differences after the root fix"; fi
+manifest $DST > "$T/dst.txt"
+if diff "$T/src.txt" "$T/dst.txt"; then pass "target identical to the source after the root fix"; else fail "differences after the root fix"; fi
 echo "$out" | grep -q '"message_type":"summary"' && pass "JSON summary line present" || fail "no JSON summary"
 set +e
 q=$(run_restore /data/volumes/$SRC --delete --quiet 2>/dev/null); qrc=$?

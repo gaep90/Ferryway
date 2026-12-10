@@ -21,6 +21,7 @@ func (f *fakeLong) Handle(_ context.Context, op *agentv1.Operation, _ Sender) {
 	f.handled = append(f.handled, op.GetOperationId())
 }
 func (f *fakeLong) Cancel(id string) { f.cancelled = append(f.cancelled, id) }
+func (f *fakeLong) Running() string  { return "r1" }
 func (f *fakeLong) ResyncEntries(Sender) []*agentv1.JournalEntry {
 	f.resync++
 	return []*agentv1.JournalEntry{{OperationId: "r1", State: "running"}}
@@ -46,6 +47,9 @@ func TestLongOpsHook(t *testing.T) {
 	d.Cancel("r1")
 	if len(long.cancelled) != 1 {
 		t.Fatal("cancel not forwarded")
+	}
+	if d.CurrentOperation() != "r1" {
+		t.Fatal("current operation not reported")
 	}
 	if e := d.ResyncEntries(nil); len(e) != 1 || long.resync != 1 {
 		t.Fatalf("resync: %v", e)

@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"log/slog"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -31,8 +32,10 @@ import (
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
+	"ferryway/agent/internal/definition"
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 	"ferryway/agent/internal/state"
@@ -546,6 +549,106 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		rr = r.GetRestoreStackRecreate()
 		if rr.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_FILES_DIFFER || len(rr.GetFilesDiffer()) != 1 || len(rr.GetFilesUnchanged()) != 1 {
 			t.Fatalf("got %v", r)
+		}
+	})
+
+	t.Run("pull test against an unreachable registry", func(t *testing.T) {
+		d := &Description{Containers: []DescContainer{{Name: env.name("x"), Config: &container.Config{Image: "127.0.0.1:9/wa10-it/none:1"},
+			HostConfig: &container.HostConfig{}}}}
+		for _, pull := range []bool{false, true} {
+			st := env.e.checkImages(ctx, d, pull)
+			if len(st) != 1 || st[0].GetState() != agentv1.RestoreImageState_RESTORE_IMAGE_STATE_UNAVAILABLE || st[0].GetReason() != "unreachable" {
+				t.Fatalf("pull=%v: %v", pull, st)
+			}
+		}
+	})
+
+	t.Run("recreate from a real description", func(t *testing.T) {
+		// Fixture: a user network with an alias and a fixed address, a healthcheck, a restart
+		// policy, a published port, and a sidecar in the first container's network namespace.
+		fx := env.name("fx")
+		netName := fx + "-net"
+		if _, err := dc.NetworkCreate(ctx, netName, client.NetworkCreateOptions{Driver: "bridge",
+			IPAM: &network.IPAM{Config: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("203.0.113.0/24")}}}}); err != nil {
+			t.Fatal(err)
+		}
+		labels := func(svc, dep string) map[string]string {
+			return map[string]string{inventory.LabelProject: fx, inventory.LabelService: svc, inventory.LabelOneoff: "False",
+				inventory.LabelDependsOn: dep}
+		}
+		web, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: fx + "-web-1",
+			Config: &container.Config{Image: itBusy, Cmd: []string{"sleep", "600"}, Labels: labels("web", ""), Env: []string{"WA10=1"},
+				Healthcheck: &container.HealthConfig{Test: []string{"CMD", "true"}, Interval: time.Second, StartPeriod: time.Second}},
+			HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode(netName),
+				RestartPolicy: container.RestartPolicy{Name: "unless-stopped"}},
+			NetworkingConfig: &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: {
+				Aliases: []string{"web"}, IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: netip.MustParseAddr("203.0.113.10")}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dc.ContainerStart(ctx, web.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		side, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: fx + "-side-1",
+			Config:     &container.Config{Image: itBusy, Cmd: []string{"sleep", "600"}, Labels: labels("side", "web:service_healthy:false")},
+			HostConfig: &container.HostConfig{NetworkMode: container.NetworkMode("container:" + web.ID)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dc.ContainerStart(ctx, side.ID, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		describe := func() []byte {
+			ids := map[string]string{}
+			var raws [][]byte
+			for _, n := range []string{fx + "-side-1", fx + "-web-1"} {
+				in, err := dc.ContainerInspect(ctx, n, client.ContainerInspectOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids[in.Container.ID] = n
+				raws = append(raws, in.Raw)
+			}
+			d := &definition.Description{}
+			for _, raw := range raws {
+				obj, err := definition.DescribeContainer(raw, ids)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d.Containers = append(d.Containers, obj)
+			}
+			b, err := d.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return b
+		}
+		before := describe()
+		fxBundle, _ := json.Marshal(map[string]any{"format": 1, "compose": nil, "portainer": nil, "docker": json.RawMessage(before)})
+		fxMeta := filepath.Join(env.work, "meta-fx", "ferryway", "definition")
+		if err := os.MkdirAll(fxMeta, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(fxMeta, "bundle.json"), fxBundle, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		env.restic([]string{filepath.Join(env.work, "meta-fx", "ferryway") + ":/ferryway:ro"}, "backup", "--host", "node-example",
+			"--tag", "fw-kind=meta,fw-op=fx", "/ferryway")
+		fxSnap := snapshotID(t, env.restic(nil, "snapshots", "--json", "--tag", "fw-op=fx"))
+		for _, id := range []string{side.ID, web.ID} {
+			if _, err := dc.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r := env.op(&agentv1.Operation{Type: TypeStackRecreate, TypedParams: &agentv1.Operation_RestoreStackRecreate{
+			RestoreStackRecreate: &agentv1.RestoreStackRecreateParams{Repository: repoParams(env), MetaSnapshotId: fxSnap,
+				Source: agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION, HealthTimeoutS: 60}}})
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+			t.Fatalf("got %v", r)
+		}
+		after := describe()
+		if !bytes.Equal(before, after) {
+			t.Fatalf("description changed by the recreate:\nbefore %s\nafter  %s", before, after)
 		}
 	})
 

@@ -41,6 +41,8 @@ type fakeEngine struct {
 	pullErr  map[string]error
 	distErr  map[string]error
 	pulled   []string
+	removed  []string
+	startErr map[string]error
 	// startedHealth is the health given to a started container ("" = no healthcheck).
 	startedHealth map[string]string
 }
@@ -48,7 +50,8 @@ type fakeEngine struct {
 func newFake() *fakeEngine {
 	return &fakeEngine{Engine: dockerfake.New(), networks: map[string]client.NetworkCreateOptions{},
 		updates: map[string]container.RestartPolicy{}, status: map[string]string{}, health: map[string]string{},
-		present: map[string]bool{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{}}
+		present: map[string]bool{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{},
+		startErr: map[string]error{}}
 }
 
 func (f *fakeEngine) ContainerInspect(ctx context.Context, id string, o client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
@@ -133,6 +136,9 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, o client.ContainerCreate
 func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.startErr[id]; err != nil {
+		return client.ContainerStartResult{}, err
+	}
 	f.started = append(f.started, id)
 	f.status[id] = "running"
 	if h, ok := f.startedHealth[id]; ok {
@@ -153,7 +159,10 @@ func (f *fakeEngine) ContainerKill(context.Context, string, client.ContainerKill
 	return client.ContainerKillResult{}, nil
 }
 
-func (f *fakeEngine) ContainerRemove(context.Context, string, client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+func (f *fakeEngine) ContainerRemove(_ context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, id)
 	return client.ContainerRemoveResult{}, nil
 }
 
@@ -181,6 +190,7 @@ func (f *fakeEngine) ImagePull(_ context.Context, ref string, _ client.ImagePull
 		return nil, err
 	}
 	f.pulled = append(f.pulled, ref)
+	f.present[ref] = true
 	return pullResp{io.NopCloser(strings.NewReader(""))}, nil
 }
 
