@@ -15,6 +15,7 @@ coverage/
 # Stage 0 throwaway material
 /spikes/stage0/.certs/
 /spikes/stage0/compose/c8-work/
+/spikes/stage4/.work/
 
 # Local runtime data
 *.sqlite

@@ -1,0 +1,34 @@
+== volumes
+    {"Driver": "local", "Labels": null, "Mountpoint": "/var/lib/docker/volumes/fwprep-k4-local/_data", "Name": "fwprep-k4-local", "Options": null, "Scope": "local"}
+PASS: NFS volume created with no reachable server
+    {"Driver": "local", "Labels": null, "Mountpoint": "/var/lib/docker/volumes/fwprep-k4-nfs/_data", "Name": "fwprep-k4-nfs", "Options": {"device": ":/export/example", "o": "addr=192.0.2.10,nfsvers=4,ro", "type": "nfs"}, "Scope": "local"}
+PASS: CIFS volume created with no reachable server
+    {"Driver": "local", "Labels": null, "Mountpoint": "/var/lib/docker/volumes/fwprep-k4-cifs/_data", "Name": "fwprep-k4-cifs", "Options": {"device": "//192.0.2.11/share", "o": "addr=192.0.2.11,username=example,password=invented-placeholder", "type": "cifs"}, "Scope": "local"}
+  NOTE: CIFS credentials passed in driver options are readable by anyone with volume inspect
+    {"Driver": "local", "Labels": null, "Mountpoint": "/var/lib/docker/volumes/fwprep-k4-bindvol/_data", "Name": "fwprep-k4-bindvol", "Options": {"device": "<work>/fwprep-k4/dir", "o": "bind", "type": "none"}, "Scope": "local"}
+   API GET /volumes/fwprep-k4-nfs keys: ['CreatedAt', 'Driver', 'Labels', 'Mountpoint', 'Name', 'Options', 'Scope']
+== compose volume with driver_opts (labels added by Compose)
+ Container fwprep-k4-holder-1 Created 
+    {"Driver": "local", "Labels": {"com.docker.compose.config-hash": "d535fe98c74fdd902451dc578dc06aff46bf118bc41105e933d8f701eafaccb4", "com.docker.compose.project": "fwprep-k4", "com.docker.compose.version": "5.0.1", "com.docker.compose.volume": "share"}, "Mountpoint": "/var/lib/docker/volumes/fwprep-k4-composenfs/_data", "Name": "fwprep-k4-composenfs", "Options": {"device": ":/export/example", "o": "addr=192.0.2.10,ro", "type": "nfs"}, "Scope": "local"}
+== container mounts
+  HostConfig.Binds:
+    <work>/fwprep-k4/dir:/b-rw
+    <work>/fwprep-k4/file.txt:/b-file.txt:ro
+    <work>/fwprep-k4/auto-created:/b-auto
+    fwprep-k4-local:/named
+    fwprep-k4-bindvol:/bindvol
+  HostConfig.Mounts:
+    {"BindOptions": {"Propagation": "rslave"}, "ReadOnly": true, "Source": "<work>/fwprep-k4/dir", "Target": "/m-ro", "Type": "bind"}
+    {"Target": "/tmpfs", "Type": "tmpfs"}
+  Mounts (top level):
+    {"Destination": "/anon", "Driver": "local", "Mode": "", "Name": "<64-hex anonymous>", "Propagation": "", "RW": true, "Source": "<docker root>/volumes/<64-hex>/_data", "Type": "volume"}
+    {"Destination": "/b-auto", "Mode": "", "Propagation": "rprivate", "RW": true, "Source": "<work>/fwprep-k4/auto-created", "Type": "bind"}
+    {"Destination": "/b-file.txt", "Mode": "ro", "Propagation": "rprivate", "RW": false, "Source": "<work>/fwprep-k4/file.txt", "Type": "bind"}
+    {"Destination": "/b-rw", "Mode": "", "Propagation": "rprivate", "RW": true, "Source": "<work>/fwprep-k4/dir", "Type": "bind"}
+    {"Destination": "/bindvol", "Driver": "local", "Mode": "z", "Name": "fwprep-k4-bindvol", "Propagation": "", "RW": true, "Source": "/var/lib/docker/volumes/fwprep-k4-bindvol/_data", "Type": "volume"}
+    {"Destination": "/m-ro", "Mode": "", "Propagation": "rslave", "RW": false, "Source": "<work>/fwprep-k4/dir", "Type": "bind"}
+    {"Destination": "/named", "Driver": "local", "Mode": "z", "Name": "fwprep-k4-local", "Propagation": "", "RW": true, "Source": "/var/lib/docker/volumes/fwprep-k4-local/_data", "Type": "volume"}
+    {"Destination": "/tmpfs", "Mode": "", "Propagation": "", "RW": true, "Source": "", "Type": "tmpfs"}
+PASS: -v with missing host path: directory auto-created
+PASS: --mount type=bind with missing source refused
+PASS: anonymous volume removed with rm -v

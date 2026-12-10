@@ -1,0 +1,4 @@
+services:
+  worker:
+    labels:
+      io.example.override: "from-override-file"

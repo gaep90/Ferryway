@@ -1,0 +1,13 @@
+# K2 fixture: interpolation from .env, a service env_file, a relative bind
+services:
+  app:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    env_file: ./app.env
+    environment:
+      GREETING: ${GREETING:-unset}
+  web:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    volumes:
+      - ./site:/site:ro

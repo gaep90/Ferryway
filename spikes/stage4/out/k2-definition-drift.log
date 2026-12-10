@@ -1,0 +1,39 @@
+hash runner img = Compose 5.0.1
+hash runner img2 = Compose 5.7.1
+hash runner host = Compose 5.8.0
+ Container fwprep-k2-app-1 Started 
+-- a. just deployed
+   app: files newer than container=no  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=no  img-hash=same  img2-hash=same  host-hash=same
+-- b. touch compose.yaml (no change)
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=yes  img-hash=same  img2-hash=same  host-hash=same
+-- c. comment added
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=yes  img-hash=same  img2-hash=same  host-hash=same
+-- d. .env value changed (interpolated into app)
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=DIFF  host-hash=DIFF
+   web: files newer than container=yes  img-hash=same  img2-hash=same  host-hash=same
+-- e. .env reverted, service env_file (app.env) changed
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=DIFF  host-hash=DIFF
+   web: files newer than container=yes  img-hash=same  img2-hash=same  host-hash=same
+-- f. app.env reverted, web command changed
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=yes  img-hash=DIFF  img2-hash=DIFF  host-hash=DIFF
+    Container fwprep-k2-app-1 Running 
+    Container fwprep-k2-web-1 Recreate 
+    Container fwprep-k2-web-1 Recreated 
+   recreated: > /fwprep-k2-web-1 2026-12-10T15:43:23.766419248Z
+-- g. after up -d
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=no  img-hash=same  img2-hash=same  host-hash=same
+== h. project directory moved
+PASS: config_files label points to a missing file -> 'definition moved'
+   working_dir label=<work>/fwprep-k2
+-- h1. hashes computed from the new location (same -p)
+   app: files newer than container=yes  img-hash=DIFF  img2-hash=same  host-hash=same
+   web: files newer than container=no  img-hash=DIFF  img2-hash=DIFF  host-hash=DIFF
+    Container fwprep-k2-app-1 Running 
+    Container fwprep-k2-web-1 Recreate 
+    Container fwprep-k2-web-1 Recreated 
+   after up -d from new dir: web working_dir=<work>/fwprep-k2-moved app working_dir=<work>/fwprep-k2

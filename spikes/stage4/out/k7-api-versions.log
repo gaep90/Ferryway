@@ -1,0 +1,49 @@
+server: Version=29.10.0 ApiVersion=1.57 MinAPIVersion=1.40
+  GET /v1.24/version -> 400 {"message":"client version 1.24 is too old. Minimum supported API version is 1.40, please upgrade your client to a newer version"}
+  GET /v1.39/version -> 400 {"message":"client version 1.39 is too old. Minimum supported API version is 1.40, please upgrade your client to a newer version"}
+  GET /v1.40/version -> 200 
+  GET /v1.44/version -> 200 
+  GET /v1.48/version -> 200 
+  GET /v1.51/version -> 200 
+  GET /v1.52/version -> 200 
+  GET /v1.57/version -> 200 
+  GET /v1.99/version -> 400 {"message":"client version 1.99 is too new. Maximum supported API version is 1.57"}
+PASS: API 1.48-1.51 (Engine 28.x) accepted by this daemon
+PASS: below MinAPIVersion refused
+== field differences, API 1.48 vs 1.57 (busybox container and image)
+  only in 1.48: containers/fwprep-k7-c: GraphDriver
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.EndpointID
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.Gateway
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.GlobalIPv6Address
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.GlobalIPv6PrefixLen
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.IPAddress
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.IPPrefixLen
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.IPv6Gateway
+  only in 1.48: containers/fwprep-k7-c: NetworkSettings.MacAddress
+  only in 1.57: containers/fwprep-k7-c: Storage
+  only in 1.48: images/busybox:1.37: Author
+  only in 1.48: images/busybox:1.37: Comment
+  only in 1.48: images/busybox:1.37: Config.AttachStderr
+  only in 1.48: images/busybox:1.37: Config.AttachStdin
+  only in 1.48: images/busybox:1.37: Config.AttachStdout
+  only in 1.48: images/busybox:1.37: Config.Domainname
+  only in 1.48: images/busybox:1.37: Config.Entrypoint
+  only in 1.48: images/busybox:1.37: Config.Hostname
+  only in 1.48: images/busybox:1.37: Config.Image
+  only in 1.48: images/busybox:1.37: Config.Labels
+  only in 1.48: images/busybox:1.37: Config.OnBuild
+  only in 1.48: images/busybox:1.37: Config.OpenStdin
+  only in 1.48: images/busybox:1.37: Config.StdinOnce
+  only in 1.48: images/busybox:1.37: Config.Tty
+  only in 1.48: images/busybox:1.37: Config.User
+  only in 1.48: images/busybox:1.37: Config.Volumes
+  only in 1.48: images/busybox:1.37: Config.WorkingDir
+  only in 1.48: images/busybox:1.37: DockerVersion
+  only in 1.48: images/busybox:1.37: GraphDriver
+  only in 1.57: images/busybox:1.37: Identity
+  only in 1.57: images/busybox:1.37: Identity.Pull
+  only in 1.48: images/busybox:1.37: Parent
+== CLI and Compose pinned to API 1.48 (DOCKER_API_VERSION)
+  docker CLI: client API 1.48 -> server 1.57
+ Container fwprep-k7-web-1 Started 
+PASS: Compose 5.0.1 works when limited to API 1.48
