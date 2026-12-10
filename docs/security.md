@@ -23,13 +23,16 @@ Ferryway's security rests on four boundaries.
 2. **Revocable certificates** (in progress). Every node has its own client certificate, issued
    by the central's private CA after enrolment with a one-time token. Node certificates last
    90 days and renew automatically; revocation closes the open channel at once and is checked
-   on every connection and (planned) on every data request. Certificate verification cannot be
+   on every connection and on every data request. Certificate verification cannot be
    turned off from the interface.
-3. **Copies nodes cannot delete** (planned). Data goes through `rclone serve restic
+3. **Copies nodes cannot delete** (built in stage 5). Data goes through `rclone serve restic
    --append-only` on the central. Nodes can add but cannot delete or overwrite (rclone
    documentation, confirmed on rclone 1.76.1 in stage 0 check C1, see
    [the stage 0 report](../spikes/stage0/REPORT.md)). A per-request permission limits each node to
-   its own stacks' repositories, and only while an operation is running.
+   the repository of an operation in progress assigned to it, read-only for a restore; revoking
+   a node refuses its next data request. Tested end to end with real restic, Caddy and rclone
+   (`./dev py-test-data`): another node's repository, deleting a snapshot, `restic forget` and
+   overwriting a file are refused.
 4. **Encrypted secrets** (built for the central's own secrets). Backups are encrypted by restic
    before they leave the node. Secrets in the database are encrypted with AES-256-GCM under a key
    derived from the master key. The master key is shown once and must be kept outside Ferryway.

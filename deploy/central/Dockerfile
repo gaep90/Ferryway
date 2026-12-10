@@ -37,7 +37,14 @@ RUN test -f /usr/share/zoneinfo/Europe/Rome \
  && groupadd --system --gid 10001 ferryway \
  && useradd --system --uid 10001 --gid 10001 --home-dir /data --no-create-home \
       --shell /usr/sbin/nologin ferryway \
- && install -d -o 10001 -g 10001 -m 0700 /data
+ && install -d -o 10001 -g 10001 -m 0700 /data \
+ && install -d -o 10001 -g 10001 -m 0755 /run/ferryway/rclone \
+ && install -d -o 10001 -g 10001 -m 0700 /cache/restic
+# restic and rclone (versions fixed for phase 1, owner decision of 10 Dec), copied from their
+# official images at the paths used by the stage 5 checks. rclone serves each destination
+# (append-only) and is spawned by restic for the central's own maintenance.
+COPY --from=restic/restic:0.20.0 /usr/bin/restic /usr/bin/restic
+COPY --from=rclone/rclone:1.76.1 /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=build /opt/ferryway/venv /opt/ferryway/venv
 COPY --from=web /src/web/dist /opt/ferryway/web
 ENV PATH=/opt/ferryway/venv/bin:$PATH \
@@ -51,6 +58,9 @@ LABEL io.ferryway.component=central
 # Same user and group id as the internal proxy (caddy) in compose.yaml: it reads the agent
 # port key written here with mode 0600.
 USER 10001:10001
+# /run/ferryway/rclone: unix sockets of the rclone processes, shared with the internal proxy.
+# /cache/restic: restic's cache for maintenance. Both are volumes in compose.yaml; the
+# directories exist here so that a new named volume starts with the right owner.
 VOLUME /data
 # Only the web interface: 8081 (agent endpoints) must never be published (it is meant for the
 # internal proxy alone, see compose.yaml), so it is not declared here and "docker run -P"

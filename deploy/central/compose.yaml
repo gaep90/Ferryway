@@ -33,6 +33,12 @@ services:
       FERRYWAY_TRUSTED_PROXIES: 192.0.2.5
     volumes:
       - data:/data
+      # Unix sockets of the rclone processes (one per destination), shared with caddy.
+      - rclone-sockets:/run/ferryway/rclone
+      - restic-cache:/cache/restic
+      # A "local" destination (a folder, or an NFS share mounted on this host) must be bound
+      # in; the path inside the container is the one entered in the web interface. Example:
+      # - /srv/ferryway-backup:/srv/ferryway-backup
     ports:
       - "8080:8080"
     networks:
@@ -69,6 +75,8 @@ services:
         volume:
           subpath: pki/agent-endpoint
       - caddy-data:/data
+      # The data route (/repo/...) reaches each destination's rclone on its unix socket.
+      - rclone-sockets:/run/ferryway/rclone
     ports:
       - "${FERRYWAY_AGENT_PORT:-8443}:8443"
     networks: [internal, agent-endpoint]
@@ -76,6 +84,8 @@ services:
 volumes:
   data:
   caddy-data:
+  rclone-sockets:
+  restic-cache:
 
 networks:
   internal:

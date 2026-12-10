@@ -70,10 +70,10 @@ writes it out.
 | Application (Python, FastAPI) | REST API under `/api/v1`, serves the Vue web UI, users, sessions, 2FA, roles, audit log, settings, master key and derived keys, private certificate authority | Built |
 | Agent endpoints of the application | Enrolment and the WebSocket command channel, on an internal port only | In progress |
 | Agent-port proxy (Caddy) | Terminates mutual TLS on the agent port, forwards the verified node identity to the application | In progress |
-| Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Planned |
-| `rclone serve restic` | One process per destination, listening only inside the central, append-only towards nodes | Planned |
+| Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Built (stage 5) |
+| `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built (stage 5) |
 | Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
-| Scheduler, destinations, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
+| Scheduler, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is
@@ -207,7 +207,7 @@ once and refuses its reconnections. On nodes managed by Portainer, the central c
 agent container through the Portainer API instead of showing a command (in progress; checked
 against Portainer 2.45.5 and 2.39.9 in stage 0, check E3, and stage 4).
 
-## Data path and encryption (planned)
+## Data path and encryption (built in stage 5; operations that use it come next)
 
 restic encrypts on the node and sends data through the central, which alone knows the
 destination credentials.
@@ -246,6 +246,26 @@ stack belongs to that node, an operation is running on that stack, path inside t
 repository. Outside an operation a node can neither read nor write anything.
 
 There is one restic repository per stack. Repositories stay standard restic repositories.
+
+How it is built (stage 5):
+
+- **Destinations.** Several can be registered (folder or NFS mount, SMB, SFTP, FTP/FTPS, S3);
+  each stack uses exactly one, and its repository lives at `<root>/repos/<repository-id>` there
+  (the id, not the stack name, so the destination learns nothing about stacks). Adding one runs
+  a test that writes, reads and deletes a file first; adding, changing and removing ask for a
+  fresh 2FA code. Credentials are stored encrypted and passed to rclone only as environment
+  variables of its process, never on a command line or in a file.
+- **The route.** The proxy matches `/repo/<destination>/<repository>/…`, asks the application
+  (`forward_auth`) on every request, then passes the request to that destination's rclone on
+  its unix socket. A new destination needs no proxy reload.
+- **The permission.** A request passes only with a valid certificate of an active node, a raw
+  path of the restic REST shape (no query, no `..`, no encoding tricks), and a *data grant*: a
+  row tied to an operation in progress, assigned to that node, on that repository. A backup
+  grant allows reading and adding files and deleting lock files; a restore grant allows reading
+  only. A grant ends with its operation, at once when the node is revoked, and at its expiry.
+- **The central's own access.** Repository creation and maintenance (forget by snapshot id,
+  prune, check, unlock) run on the central with restic's `rclone:` backend, never while a grant
+  is in force on that repository.
 
 ### Append-only
 

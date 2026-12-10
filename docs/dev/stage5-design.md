@@ -38,6 +38,58 @@ specification. The sections below follow them.
    (`tls=none`) shows an explicit warning in the UI that the password and the data travel in
    clear.
 
+## Resolved during implementation (10 Dec)
+
+Technical points settled while building stage 5; the sections below are updated to match.
+
+5. **No test-only grant route.** The `FERRYWAY_TEST_GRANTS` endpoint of the first draft is not
+   built (no test backdoor in production code). Tests insert real operation rows in progress and
+   create grants with the production function `destinations.grants.create`, exactly as the
+   backup stage will. P8, P9 and the data part of P3 are closed by `./dev py-test-data`: the
+   node's restic goes through Caddy (the deploy Caddyfile, only paths and port rewritten),
+   `forward_auth` to the real permission endpoint, and append-only rclone; no Docker image is
+   built (binaries copied out of the pinned images). The containerised e2e run comes later.
+6. **The stack's destination is a table of its own** (`stack_destinations`, stack id as primary
+   key): adding a foreign key to `stacks` would rebuild that table on SQLite (see 0003).
+7. **A stack with a repository does not change destination** (409 `stack_has_repository`): its
+   copies live there. Moving copies between destinations is phase 3 (`restic copy`).
+8. **Delete** is refused while repositories (409 `destination_has_repositories`) or stacks
+   (409 `destination_has_stacks`) use the destination. **The root folder** cannot change while
+   repositories live under it. The kind never changes (delete and add again).
+9. **Permission check without a cache.** Every request reads certificate, node, destination and
+   grant from the database (one indexed query each; D2 counted 25 requests for 200 MB). It also
+   requires the operation to be `sent`, `running` or `unknown` (`pending` is refused), so a grant
+   whose ending was missed is still refused. Grants end in `operations.store.transition` (final
+   states except `unknown`), in `nodes.management.revoke` (with an audit entry
+   `data_grant.end_revoked` per grant) and by the one-minute housekeeping (`expired`).
+10. **Grants against maintenance.** One in-memory lock per repository (single instance):
+    `grants.granting(repository_id)` must wrap grant creation and its commit; `repositories.
+    maintenance(...)` refuses while a grant is in force and blocks new grants while it runs.
+11. **SFTP host key.** The test pins the key with `lsf DEST:` (the login folder) and returns the
+    key and its SHA-256 fingerprint; saving needs `params.host_keys` (422 `host_key_required`
+    otherwise), which the form fills only after the administrator ticks "I checked the
+    fingerprint". The edit form shows the pinned fingerprint; re-pinning means a new test of a
+    new form.
+12. **Edit form.** Stored secrets are never sent back to the browser, so the edit form has no
+    form-level test; saving runs the test on the server with the stored secrets merged
+    (422 `test_failed`). The list's "Test" button tests the saved settings.
+13. **Test messages** (the last rclone error line, secrets replaced by `***`) are shown to
+    administrators in the test result; everything else in the UI comes from message keys.
+14. **Tool versions** are served at `GET /api/v1/destinations/tools` (there is no settings
+    "about" endpoint yet).
+15. **Settings** (environment): `FERRYWAY_RCLONE_PROGRAM` (`/usr/local/bin/rclone`),
+    `FERRYWAY_RESTIC_PROGRAM` (`/usr/bin/restic`), `FERRYWAY_RCLONE_SOCKET_DIR`
+    (`/run/ferryway/rclone`, keep it short: a socket path is limited to 107 bytes),
+    `FERRYWAY_RESTIC_CACHE_DIR` (`/cache/restic`). A missing program makes the destination
+    `failing`, never a startup error.
+16. **Caddy.** No `handle /repo/*` fallback next to the data route (handle sorting could put
+    it first); a `/repo/...` path that is not routed answers 404 from the catch-all. Caddy
+    enables strict SNI checks with client authentication: agents must connect by the agent host
+    name (a request by IP without SNI answered 421 in the integration test).
+17. **Obscuring** is implemented in Python and checked both ways against rclone 1.76.1
+    (`rclone obscure` → our reveal in the unit test; our obscure → `rclone reveal` in the
+    integration test).
+
 ## Topology
 
 ```
@@ -74,7 +126,7 @@ app (central) maintenance: restic -r rclone:DEST:<root>/repos/<repository-uuid>
 may exist, and each stack uses exactly one), params (JSON, plain),
 secrets (JSON, encrypted with AES-256-GCM, AAD table/column/row as in stage 2; never returned by
 the API, never logged), root (path inside the remote, default `ferryway`), enabled,
-status (`ok` | `failing` | `disabled`), last_test_at, last_test_result (JSON of step results, no
+status (`ok` | `failing` | `disabled`), status_since, last_error (safe text), last_test_at, last_test_result (JSON of step results, no
 secrets), space_total, space_used, space_free (bytes, nullable), space_at, created_at,
 updated_at.
 
@@ -322,6 +374,8 @@ backup's preparation step. Stored on the destination; `null` when not reported (
 | `POST /destinations/{id}/test` | admin |
 | `GET /repositories?destination_id=&stack_id=` | status, last check |
 | `POST /repositories` | admin; `ensure_repository` |
+| `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination; `PUT` admin, 409 `stack_has_repository` |
+| `GET /destinations/tools` | rclone and restic versions |
 
 Audit: `destination.create|update|delete|test`, `repository.create`, `data_grant.end_revoked`
 (stack, node, operation ids only).
@@ -349,23 +403,22 @@ destination. Repositories tab: stack, path, status. Observers see everything exc
 
 ## Tests
 
-- Python unit: env mapping per kind (snapshot of names, no values), obscure vector, add-test step
-  logic with a fake rclone, supervisor (stale socket removed, backoff, restart on exit, no env
-  leak in logs), permission endpoint table (each check, each path trick from D2, method per mode,
-  revoked node, expired grant, other node's repository), grant lifecycle (end on result, cancel,
-  revoke; unknown outcome keeps until expiry), `ensure_repository` exit-code mapping with a fake
-  restic, destination API (step-up on add, edit and delete; `secondary` refused). SQLite and
-  PostgreSQL.
-- Integration (real binaries in the central image, run by `./dev e2e`): create a `local`
-  destination and an `sftp` destination (pinned `linuxserver/openssh-server` container), failed
-  test with a wrong password, repository creation, supervisor restart after SIGKILL.
-- E2E data path: the runner enrols a test node with its own key (enrolment API, as an agent
-  would), gets grants through a test-only endpoint enabled by `FERRYWAY_TEST_GRANTS=1` (refused
-  unless the e2e overlay sets it, warning in the log at startup), then with plain restic over
-  mutual TLS: P9 (other node's repository → refused), P8 (forget, DELETE, overwrite → refused),
-  P3 data part (revoke the node → next request refused; grant ended), no grant → refused,
-  restore grant → `--no-lock` restore works and backup is refused.
-  Acceptance tests closed: P8, P9, P3 (data part).
+- Python unit (`./dev py-test`, `./dev py-test-pg`): obscuring (rclone vector), validation and
+  environment names per kind, safe error messages, path shape and method table
+  (`test_destinations_units.py`); destination API with fake rclone and restic programs (step-up
+  on add, edit and delete, `secondary` refused, failed test saves nothing, write-only secrets,
+  SFTP host key confirmation, FTPS default and plain FTP warning, roles, repositories and
+  exit-code mapping, stack destination rules, supervisor restart after SIGKILL with the stale
+  socket, leak test of every planted credential in logs, audit, API answers and the database)
+  (`test_destinations_api.py`); permission endpoint with real rows (each check, path tricks,
+  method per mode, other node's repository, unknown outcome until expiry, revocation through
+  the API, maintenance exclusion) (`test_destinations_authz.py`).
+- Integration with the real programs (`./dev py-test-data`, `test_data_path.py`): local
+  destination test and creation, repository creation, maintenance primitives, supervisor
+  restart; the full route through Caddy with restic as the node: P8, P9, P3 data part, no
+  operation no access, restore read-only with `--no-lock`.
+- Not covered yet: SMB, SFTP, FTP and S3 against real servers (D1 covered them for rclone
+  itself); the containerised e2e run.
 
 ## Open questions
 
@@ -379,4 +432,4 @@ Technical:
 4. `--ca-cert` replacing or extending system roots: not checked.
 5. Object lock and versioning on S3 with restic lock files and Ferryway's prune: not tested
    (security guide already says so).
-6. The test-only grant endpoint for e2e, or close P8/P9/P3 data in the backup stage instead.
+6. Closed: no test-only endpoint (see resolved point 5).
