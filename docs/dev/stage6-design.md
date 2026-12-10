@@ -31,6 +31,32 @@ Closes acceptance tests:
 - P6: node restarted during the copy.
 - P7: central off during the copy.
 
+## Resolved decisions (10 Dec)
+
+The owner's answers to the questions of the first draft, and points settled from the
+specification. The sections below follow them; item 3 (the heartbeat part) and item 4 bind the
+scheduling and alerts stages, which own rounds, heartbeat pings and alert delivery.
+
+1. **The downtime limit applies to the copy (owner decision of 10 Dec, as written in the
+   specification).** The limit is per stack, default 30 min, counted from the first stop
+   request. At the deadline restic is interrupted (SIGINT, 15 s, SIGKILL) and the stack is
+   restarted. The restart and the health wait come after the limit and are not cut by it, so
+   the real downtime is the limit plus the restic stop (up to 15 s), the start and the health
+   wait (up to the health timeout).
+2. **Estimate before the first copy (specification).** Before the first copy of a stack, the UI
+   estimates the duration from the sizes of its volumes and binds and warns when the estimate
+   is over the limit. From that warning the user can raise the limit of that stack (the stack
+   setting `downtime_limit_s`), then start the copy.
+3. **Stack not healthy after the restart (specification).** The copy stays valid and is
+   recorded, but the operation is `failed` (`restart_unhealthy`) with the most severe alert. A
+   round pings its external heartbeat only when every stack of the round succeeded, so this
+   round sends no ping.
+4. **Skipped rounds: one alert while the problem lasts (specification: a repeated problem gives a
+   single alert until it is resolved).** A round whose time came while the central was off is
+   skipped and never recovered (owner decision of 10 Dec, no grace). The alert is opened once
+   and lists every skipped round (schedule and planned time) while the problem lasts; it is not
+   repeated for each skipped round, until the problem is resolved.
+
 ## Operation lifecycle
 
 States (specification "Modello dei dati"): `waiting`, `sent`, `running`, then one final state:
@@ -62,7 +88,7 @@ States (specification "Modello dei dati"): `waiting`, `sent`, `running`, then on
   - The downtime limit counts from the first stop request (see "Downtime limit").
 - An operation stays `unknown` until the agent reports or an admin closes it; the central never creates a replacement. After 1 h, the alert hook `alerts.operation_unknown(op)` runs (TODO, alerts stage).
 - **Incomplete copy** (restic exit 3, B3: the snapshot is written, unreadable paths are reported): the operation is `succeeded` with `warnings > 0`, the copy is `complete=false`, and the hook `alerts.copy_incomplete` runs.
-- **Stack not healthy after the restart:** the operation is `failed` with reason `restart_unhealthy`, the copy is recorded as valid (specification: "la copia resta valida"), and the hook `alerts.stack_not_restarted` (critical) runs.
+- **Stack not healthy after the restart:** the operation is `failed` with reason `restart_unhealthy`, the copy is recorded as valid (specification: the copy stays valid), and the hook `alerts.stack_not_restarted` (critical, the most severe level) runs. Because the operation failed, a round that contains it sends no external heartbeat ping (scheduling stage; see "Resolved decisions (10 Dec)", item 3).
 
 ## Locks (specification "Pianificazione", blocchi)
 
@@ -118,7 +144,7 @@ specification's steps map as follows: 1 lock → transition to `sent`; 2 prepara
 | The central falls during the copy | restic keeps retrying (B3: still running 90 s after the repository went away, and SIGINT did not end it within 15 s). The agent cancels when the repository has been unreachable for `repository_unreachable_grace` (default 5 min) or at the downtime limit, whichever comes first, restarts the stack and keeps the outcome in the journal | B3 §12 |
 | restic cannot read some files | snapshot kept, `complete=false`, unreadable paths (first 100 plus a count) | B3 (exit 3) |
 | Repository locked by a stale lock | see "Locks" | B3, stage 0 C4 |
-| Stack not healthy | most severe alert hook; copy valid | B2 |
+| Stack not healthy | most severe alert hook; copy valid; operation `failed`, so no heartbeat ping for the round | B2 |
 | Node restarts mid-way | the agent reads the journal at start and restarts the stack | B5 |
 
 A failed backup is never retried automatically (specification). The only automatic retry is the
@@ -245,17 +271,18 @@ and the last health-check output (truncated to 256 bytes; never environment valu
 ### Downtime limit (B6)
 
 - **Deadline** = time of the first stop request + `downtime_limit` (per stack, default 30 min, specification).
-- **At the deadline:** stop restic (SIGINT, 15 s, SIGKILL), restart, health. The outcome is `TIMED_OUT`, so `failed` with `downtime_limit`.
+- **The limit applies to the copy** (owner decision of 10 Dec): it bounds the stop and the copy, not the restart.
+- **At the deadline:** stop restic (SIGINT, 15 s, SIGKILL), then restart and health as after any copy. The outcome is `TIMED_OUT`, so `failed` with `downtime_limit`.
 - **Real downtime** = `healthy_at − stopped_at` (or `− start finished` when not healthy), recorded on the copy or operation.
   - B6 (final run): 8 s limit, 11.8 s real (stop 2.8 s, copy 5.3 s, restic exit 0.7 s, start and health 3.0 s); earlier runs gave 10.5–11.1 s.
-  - So the real downtime can exceed the limit by up to 15 s plus the health timeout (open owner question 1).
+  - So the real downtime can exceed the limit by up to 15 s plus the start and the health wait (up to the health timeout). This is intended: the restart is never cut short.
 - **What an interrupted copy leaves.**
   - B6, cut after about 5 s: the next run uploaded the full 30 MB again; one unreferenced pack stayed, which only the central's prune removes.
   - Stage 0 C4: data is reused only after an index flush (every 10 min or 50,000 blobs); after a flush the next run added 296 of 403 MiB.
-  - So with the 30-minute default, an interrupted first copy keeps what was uploaded before its last flush. A large first copy can need several runs, each costing a full downtime window (owner question 2).
-- **Estimate** (specification): before the first copy, the UI estimates the duration as the included bytes divided by a throughput.
+  - So with the 30-minute default, an interrupted first copy keeps what was uploaded before its last flush. A large first copy can need several runs, each costing a full downtime window; the estimate below exists to avoid that.
+- **Estimate** (specification): before the first copy, the UI estimates the duration as the included bytes (the sizes of the stack's volumes and binds) divided by a throughput.
   - The throughput is observed from the node's past copies (`total_bytes_processed / total_duration`), or a setting (default 20 MB/s) when there is none.
-  - It warns when the estimate is over the limit.
+  - It warns when the estimate is over the limit, and offers to raise the limit of that stack (`downtime_limit_s`, admin) before the copy starts.
   - Sizes come from a new fast read `stack.size`: a service container with the same read-only mounts walks the tree and sums `lstat` sizes, without reading data and without a stop.
 
 ### Cancel
@@ -409,7 +436,7 @@ message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool par
   - Detail: the step timeline with state and duration of each step; the progress bar labelled "read" (bytes and files read, not uploaded, B3); the live log polled every 2 s with `after_seq` and auto-scroll, with a level filter; the result (snapshot id, size, added, downtime, unreadable files list).
   - Admin actions: "Cancel" with confirmation, and for `unknown` operations "Close as failed" (typed stack name and step-up) with the explanation that the node has not reported.
 - **Stack page:**
-  - "Back up now" (admin), with the estimate and a warning when it exceeds the downtime limit, and a notice when the node is busy ("queued").
+  - "Back up now" (admin), with the estimate and a warning when it exceeds the downtime limit (with a "raise the limit" action for this stack), and a notice when the node is busy ("queued").
   - Copies list: date, size, added, downtime, complete or incomplete, metadata pending.
   - Settings: downtime limit and health timeout.
 - Every error says what happened and what to do, for example "the repository was locked by another process; Ferryway removed the stale lock and retried once".
@@ -446,7 +473,7 @@ message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool par
 | Accepted wait | 30 s; then `unknown` if the channel dropped, otherwise keep waiting | central |
 | Agent preflight | 2 min | agent |
 | Container stop | its `StopTimeout` (Docker default 10 s), then SIGKILL by Docker | Docker (B1) |
-| Downtime limit | per stack, default 30 min, from the first stop | agent (B6) |
+| Downtime limit | per stack, default 30 min, from the first stop until restic is interrupted; restart and health come after it | agent (B6) |
 | Repository unreachable grace | 5 min (setting) | agent (B3 §12) |
 | restic stop | SIGINT, 15 s, SIGKILL | agent (B3) |
 | Health | per stack, default 300 s; 10 s stability window | agent (B2) |
@@ -457,10 +484,7 @@ message ItemSize { string name = 1; uint64 bytes = 2; uint64 files = 3; bool par
 
 ## Open questions
 
-Owner:
-1. Does the 30-minute limit count until the copy stops, or until the stack is back up? Measured: the stack comes back up to 15 s plus the health wait after the limit (B6).
-2. A first backup bigger than the limit is kept only in part each time it is cut (only data written before restic's last internal save, every 10 minutes, is kept; B6, stage 0 C4). It may need several manual runs, each one stopping the stack for the full limit. Accept that, allow a one-off longer limit for the first copy, or refuse it in advance from the estimate?
-3. When the stack does not come back healthy, the backup is marked failed although the copy is kept. Is that the wanted reading in the history?
+Owner: none open; the earlier owner questions are answered under "Resolved decisions (10 Dec)".
 
 Technical:
 1. The 5-minute repository-unreachable grace is a proposal. restic was still retrying 90 s after the repository went away (B3 §12) and, in a manual probe with no kept log, still after 373 s; when it gives up on its own is not measured.

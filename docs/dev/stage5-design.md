@@ -21,6 +21,23 @@ Out: the backup and restore operations themselves and the service container (nex
 create the grants defined here), retention scheduling and the maintenance window, the catalog
 copy, secondary destinations and `restic copy` (phase 3), alerts (stage 7 hooks only).
 
+## Resolved decisions (10 Dec)
+
+The owner's answers to the questions of the first draft, and points settled from the
+specification. The sections below follow them.
+
+1. **Several destinations, one per stack (owner).** Phase 1 lets the admin register several
+   destinations. Each stack uses exactly one of them: its repository lives there and nowhere
+   else. The choice is made per stack.
+2. **Second destination in phase 3 (owner).** The automatic copy of a stack to a second
+   destination (`restic copy`, role `secondary`) is phase 3. Phase 1 refuses `secondary`.
+3. **Step-up also to add a destination (owner).** Adding a destination asks for the 2FA code
+   again, like changing or deleting one: the form carries credentials.
+4. **FTPS by default, plain FTP only with an explicit warning (specification: prefer FTPS,
+   secure defaults).** The FTP form starts on explicit FTPS (`tls=explicit`). Choosing plain FTP
+   (`tls=none`) shows an explicit warning in the UI that the password and the data travel in
+   clear.
+
 ## Topology
 
 ```
@@ -53,7 +70,8 @@ app (central) maintenance: restic -r rclone:DEST:<root>/repos/<repository-uuid>
 ## Destination model
 
 `Destination`: id (uuid7), name (unique, 1–64 chars), kind (`local` | `smb` | `sftp` | `ftp` |
-`s3`), role (`primary`; `secondary` refused with 422 until phase 3), params (JSON, plain),
+`s3`), role (`primary`; `secondary` refused with 422 until phase 3; several primary destinations
+may exist, and each stack uses exactly one), params (JSON, plain),
 secrets (JSON, encrypted with AES-256-GCM, AAD table/column/row as in stage 2; never returned by
 the API, never logged), root (path inside the remote, default `ferryway`), enabled,
 status (`ok` | `failing` | `disabled`), last_test_at, last_test_result (JSON of step results, no
@@ -71,7 +89,7 @@ password in the process command line, readable by any local user (D1).
 | `local` | path (absolute, inside the central container; an NFS share is mounted on the host and bound in) | – | `TYPE=local` | `<path>/<root>` | D1 (local path; NFS itself not tested) |
 | `smb` | host, port (445), user, domain (opt), share | password | `TYPE=smb HOST PORT USER DOMAIN PASS` | `<share>/<root>` | D1, Samba 4.21.9 |
 | `sftp` | host, port (22), user, host_keys (pinned, see below) | password or private key (PEM) | `TYPE=sftp HOST PORT USER PASS` or `KEY_PEM`, `HOST_KEYS`, `SHELL_TYPE=none` | `<root>` (relative to the login dir) or absolute | D1, OpenSSH 10.3 |
-| `ftp` | host, port (21 / 990), user, tls (`explicit` default, `implicit`, `none`), ca_pem (opt), tls12_only (bool) | password | `TYPE=ftp HOST PORT USER PASS EXPLICIT_TLS` or `TLS`, `DISABLE_TLS13` | `<root>` | D1, D1b, vsftpd 3.0.5 |
+| `ftp` | host, port (21 / 990), user, tls (`explicit` default, `implicit`, `none` with a warning), ca_pem (opt), tls12_only (bool) | password | `TYPE=ftp HOST PORT USER PASS EXPLICIT_TLS` or `TLS`, `DISABLE_TLS13` | `<root>` | D1, D1b, vsftpd 3.0.5 |
 | `s3` | provider (`Minio`, `Other` for Garage, or a listed cloud provider), endpoint, region, bucket, force_path_style, ca_pem (opt) | access_key_id, secret_access_key | `TYPE=s3 PROVIDER ENDPOINT REGION ACCESS_KEY_ID SECRET_ACCESS_KEY FORCE_PATH_STYLE` | `<bucket>/<root>` | D1, Garage 2.6.0, MinIO fork (see REPORT) |
 
 Rules (each from a D1 result):
@@ -89,8 +107,9 @@ Rules (each from a D1 result):
   tmpfs (0600, deleted at once); rclone writes `host_keys` there only after a successful login
   (D1). The UI shows the SHA-256 fingerprint and asks the admin to confirm it before saving.
   `SHELL_TYPE=none`: rclone runs no remote shell commands, and `about` still works (D1).
-- FTP: plain FTP is allowed with a warning (the specification prefers FTPS; the password
-  travels in clear). FTPS verifies the server certificate; a private CA is given as `ca_pem`,
+- FTP: explicit FTPS is the default. Plain FTP is allowed only with an explicit warning in the
+  UI (the specification prefers FTPS and secure defaults; the password and the data travel in
+  clear). FTPS verifies the server certificate; a private CA is given as `ca_pem`,
   written to `/run/ferryway/rclone/<destination-uuid>.ca.pem` and passed as `RCLONE_CA_CERT`
   (the ftp backend honours `--ca-cert` and checks the host name; D1). vsftpd 3.0.5 with
   TLS 1.3 loses 4 MB uploads at random ("426 Failure reading network stream", 6 and 9 of 10 in two runs; D1b), and
@@ -100,12 +119,10 @@ Rules (each from a D1 result):
   so probe names never start with a dot (D1).
 - `ca_pem` for `s3` uses the same file. Whether `--ca-cert` replaces or extends the system roots
   was not checked: set it only for private CAs (open question).
-- Role: phase 1 accepts only `primary` (second destination as a copy: phase 3, decided 10 Dec).
-  Whether several primary destinations may exist, each stack on one of them, is open: the
-  specification says "destinations configurable from the web, also more than one" (1 Dec) and
-  "the second destination enters in phase 3" (10 Dec). Provisional until the owner answers
-  (question 2): the model and API allow several destinations and a stack picks one; nothing in
-  this stage depends on the answer except that choice.
+- Role: phase 1 accepts only `primary` (the automatic copy to a second destination is phase 3,
+  owner decision of 10 Dec). Several destinations may be registered; each stack uses exactly one
+  (owner decision of 10 Dec): the stack stores its `destination_id`, and its one repository is
+  on that destination.
 
 ## Add-destination test
 
@@ -299,7 +316,7 @@ backup's preparation step. Stored on the destination; `null` when not reported (
 | --- | --- |
 | `GET /destinations`, `GET /destinations/{id}` | params, `has_secret` flags, status, space, last test; never secrets |
 | `POST /destinations/test` | admin; form not saved; step results |
-| `POST /destinations` | admin; test must pass; step-up: owner question (specification lists only modify and delete) |
+| `POST /destinations` | admin + step-up (owner decision of 10 Dec); test must pass |
 | `PATCH /destinations/{id}` | admin + step-up (specification); secrets write-only (omitted = unchanged); test again; 409 while in use |
 | `DELETE /destinations/{id}` | admin + step-up + typed name; 409 with repositories |
 | `POST /destinations/{id}/test` | admin |
@@ -314,9 +331,11 @@ Audit: `destination.create|update|delete|test`, `repository.create`, `data_grant
 Destinations page (en + it): list with kind, root, status (text + icon), free space or "not
 reported", repositories count, last test. Add/edit form per kind (only that kind's fields;
 secret fields write-only with "unchanged" placeholder); "Test" button showing each step; SFTP
-fingerprint confirmation; warning for plain FTP; "TLS 1.2 only" under advanced FTPS options with
-the reason; warning when the folder already holds Ferryway data. Delete with typed name +
-step-up. Repositories tab: stack, path, status. Observers see everything except the forms.
+fingerprint confirmation; FTP form on explicit FTPS by default, plain FTP only with an explicit
+warning (password and data in clear); "TLS 1.2 only" under advanced FTPS
+options with the reason; warning when the folder already holds Ferryway data. Add and edit ask
+for step-up; delete with typed name + step-up. The stack settings pick the stack's one
+destination. Repositories tab: stack, path, status. Observers see everything except the forms.
 
 ## Central image and deploy
 
@@ -335,7 +354,8 @@ step-up. Repositories tab: stack, path, status. Observers see everything except 
   leak in logs), permission endpoint table (each check, each path trick from D2, method per mode,
   revoked node, expired grant, other node's repository), grant lifecycle (end on result, cancel,
   revoke; unknown outcome keeps until expiry), `ensure_repository` exit-code mapping with a fake
-  restic. SQLite and PostgreSQL.
+  restic, destination API (step-up on add, edit and delete; `secondary` refused). SQLite and
+  PostgreSQL.
 - Integration (real binaries in the central image, run by `./dev e2e`): create a `local`
   destination and an `sftp` destination (pinned `linuxserver/openssh-server` container), failed
   test with a wrong password, repository creation, supervisor restart after SIGKILL.
@@ -349,21 +369,14 @@ step-up. Repositories tab: stack, path, status. Observers see everything except 
 
 ## Open questions
 
-Owner:
-
-1. Adding a destination: ask the 2FA code again? The specification lists only modify and delete;
-   proposal: yes, because the form carries credentials.
-2. Phase 1: one destination only, or several destinations with each stack writing to one of
-   them? (1 Dec: "more than one destination"; 10 Dec: "the second destination in phase 3", read
-   here as the copy to a second place.) The copy itself stays in phase 3.
-3. Plain FTP (password in clear): allowed with a warning, as written, or refused?
+Owner: none open; the earlier owner questions are answered under "Resolved decisions (10 Dec)".
 
 Technical:
 
-4. NFS was not tested: a `local` destination is a path; mounting is the host's job.
-5. MinIO tested only through a community fork (upstream images withdrawn); no cloud S3 tested.
-6. FTPS tested only against vsftpd; QNAP and other NAS FTP servers may behave differently.
-7. `--ca-cert` replacing or extending system roots: not checked.
-8. Object lock and versioning on S3 with restic lock files and Ferryway's prune: not tested
+1. NFS was not tested: a `local` destination is a path; mounting is the host's job.
+2. MinIO tested only through a community fork (upstream images withdrawn); no cloud S3 tested.
+3. FTPS tested only against vsftpd; QNAP and other NAS FTP servers may behave differently.
+4. `--ca-cert` replacing or extending system roots: not checked.
+5. Object lock and versioning on S3 with restic lock files and Ferryway's prune: not tested
    (security guide already says so).
-9. The test-only grant endpoint for e2e, or close P8/P9/P3 data in the backup stage instead.
+6. The test-only grant endpoint for e2e, or close P8/P9/P3 data in the backup stage instead.

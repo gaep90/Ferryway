@@ -308,24 +308,38 @@ def test_any_aware_input_zone_and_utc_output() -> None:
     assert run.tzinfo is UTC
 
 
-# --- missed runs (central off) --------------------------------------------------------------
+# --- missed runs (central off): skipped, never recovered, no grace --------------------------
 
-GRACE = timedelta(minutes=5)
+UP_SINCE = utc(2026, 1, 1)  # the central has been running since well before the runs below
 
 
 def test_run_slightly_late_is_due() -> None:
     schedule = daily("02:30", ROME)
     now = utc(2026, 6, 1, 0, 31)
-    assert check_runs(schedule, utc(2026, 6, 1, 0, 29), now, GRACE) == RunCheck(
+    assert check_runs(schedule, utc(2026, 6, 1, 0, 29), now, UP_SINCE) == RunCheck(
         missed=(), due=(utc(2026, 6, 1, 0, 30),)
     )
-    assert check_runs(schedule, utc(2026, 6, 1, 0, 29), now, GRACE).due[0] <= now
+
+
+def test_a_tick_a_little_late_while_the_central_runs_still_starts_the_run() -> None:
+    # The central was on at run time; the tick came a minute late: not a miss.
+    schedule = daily("02:30", ROME)
+    check = check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 1, 0, 31), UP_SINCE)
+    assert check == RunCheck(missed=(), due=(utc(2026, 6, 1, 0, 30),))
+
+
+def test_runs_during_a_stall_are_missed_when_the_caller_passes_the_resume_instant() -> None:
+    schedule = daily("02:30", ROME)
+    resumed = utc(2026, 6, 1, 2, 0)
+    check = check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 1, 2, 1), resumed)
+    assert check == RunCheck(missed=(utc(2026, 6, 1, 0, 30),), due=())
 
 
 def test_runs_while_the_central_was_off_are_missed() -> None:
     schedule = daily("02:30", ROME)
     # Off from Saturday 28 March to Monday 30 March 2026 03:00 local (01:00 UTC), across the gap.
-    check = check_runs(schedule, utc(2026, 3, 27, 12), utc(2026, 3, 30, 1, 0), GRACE)
+    restart = utc(2026, 3, 30, 1, 0)
+    check = check_runs(schedule, utc(2026, 3, 27, 12), restart, restart)
     assert check == RunCheck(
         missed=(utc(2026, 3, 28, 1, 30), utc(2026, 3, 29, 1, 0), utc(2026, 3, 30, 0, 30)),
         due=(),
@@ -334,47 +348,86 @@ def test_runs_while_the_central_was_off_are_missed() -> None:
 
 def test_missed_and_due_together() -> None:
     schedule = daily("02:30", ROME)
-    check = check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 3, 0, 32), GRACE)
+    restart = utc(2026, 6, 3, 0, 20)
+    check = check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 3, 0, 32), restart)
     assert check.missed == (utc(2026, 6, 1, 0, 30), utc(2026, 6, 2, 0, 30))
     assert check.due == (utc(2026, 6, 3, 0, 30),)
 
 
-def test_grace_boundary() -> None:
+def test_running_since_boundary() -> None:
     schedule = daily("02:30", ROME)
     run = utc(2026, 6, 1, 0, 30)
-    assert check_runs(schedule, run - GRACE, run + GRACE, GRACE).due == (run,)
-    late = run + GRACE + timedelta(seconds=1)
-    assert check_runs(schedule, run - GRACE, late, GRACE).missed == (run,)
+    before = run - timedelta(minutes=1)
+    # A run exactly at the start instant is due; one second before it is missed.
+    assert check_runs(schedule, before, run, run).due == (run,)
+    assert check_runs(schedule, before, run, run + timedelta(seconds=1)).missed == (run,)
+
+
+def test_no_grace_after_a_restart() -> None:
+    # Owner decision: the central was off at 02:30 and back at 02:31; the run is skipped.
+    schedule = daily("02:30", ROME)
+    run = utc(2026, 6, 1, 0, 30)
+    restart = run + timedelta(minutes=1)
+    at_startup = check_runs(schedule, utc(2026, 5, 31, 23), restart, restart)
+    assert at_startup == RunCheck(missed=(run,), due=())
+    # Later ticks of the same process never bring it back.
+    later = check_runs(schedule, restart, restart + timedelta(minutes=5), restart)
+    assert later == RunCheck(missed=(), due=())
 
 
 def test_consecutive_checks_see_each_run_once() -> None:
     schedule = ScheduleTimes.parse("02:30", [5, 6], ROME)
-    # Ticks every 4 minutes, shorter than the grace.
     ticks = [utc(2026, 3, 27) + timedelta(minutes=4 * n) for n in range(1000)]
     seen: list[datetime] = []
     for before, after in itertools.pairwise(ticks):
-        check = check_runs(schedule, before, after, GRACE)
+        check = check_runs(schedule, before, after, ticks[0])
         assert check.missed == ()
         seen.extend(check.due)
     assert seen == runs_between(schedule, ticks[0], ticks[-1])
     assert seen == [utc(2026, 3, 28, 1, 30), utc(2026, 3, 29, 1, 0)]
 
 
-def test_startup_check_with_zero_grace_misses_a_run_just_before_the_restart() -> None:
-    schedule = daily("02:30", ROME)
-    run = utc(2026, 6, 1, 0, 30)
-    restart = run + timedelta(minutes=1)
-    check = check_runs(schedule, utc(2026, 5, 31, 23), restart, timedelta(0))
-    assert check == RunCheck(missed=(run,), due=())
-    assert check_runs(schedule, utc(2026, 5, 31, 23), run, timedelta(0)).due == (run,)
-
-
 def test_nothing_without_a_last_check_or_when_the_clock_went_back() -> None:
     schedule = daily("02:30", ROME)
     empty = RunCheck(missed=(), due=())
-    assert check_runs(schedule, None, utc(2026, 6, 3), GRACE) == empty
-    assert check_runs(schedule, utc(2026, 6, 3), utc(2026, 6, 1), GRACE) == empty
-    assert check_runs(schedule, utc(2026, 6, 3), utc(2026, 6, 3), GRACE) == empty
+    assert check_runs(schedule, None, utc(2026, 6, 3), UP_SINCE) == empty
+    assert check_runs(schedule, utc(2026, 6, 3), utc(2026, 6, 1), UP_SINCE) == empty
+    assert check_runs(schedule, utc(2026, 6, 3), utc(2026, 6, 3), UP_SINCE) == empty
+
+
+# --- time zone of a round -------------------------------------------------------------------
+
+
+def test_round_without_a_zone_uses_the_installation_zone() -> None:
+    schedule = ScheduleTimes.parse("02:30", EVERY_DAY, None, installation_time_zone=NEW_YORK)
+    assert schedule.time_zone == NEW_YORK
+    assert run_on(schedule, date(2026, 6, 1)) == utc(2026, 6, 1, 6, 30)
+    assert ScheduleTimes.parse("02:30", EVERY_DAY, installation_time_zone=ROME).time_zone == ROME
+
+
+def test_round_zone_wins_over_the_installation_zone() -> None:
+    schedule = ScheduleTimes.parse("02:30", EVERY_DAY, ROME, installation_time_zone=NEW_YORK)
+    assert schedule.time_zone == ROME
+    assert run_on(schedule, date(2026, 6, 1)) == utc(2026, 6, 1, 0, 30)
+
+
+def test_round_needs_a_zone() -> None:
+    with pytest.raises(ValueError, match="installation time zone"):
+        ScheduleTimes.parse("02:30", EVERY_DAY)
+    with pytest.raises(ValueError, match="installation time zone"):
+        ScheduleTimes.parse("02:30", EVERY_DAY, None, installation_time_zone=None)
+
+
+@pytest.mark.parametrize("own_zone", [None, ROME])
+@pytest.mark.parametrize("installation", ["Europe/Nowhere", "", "localtime"])
+def test_bad_installation_zone_is_rejected(own_zone: str | None, installation: str) -> None:
+    with pytest.raises(ValueError, match="unknown installation time zone"):
+        ScheduleTimes.parse("02:30", EVERY_DAY, own_zone, installation_time_zone=installation)
+
+
+def test_empty_round_zone_is_not_a_missing_one() -> None:
+    with pytest.raises(ValueError, match="unknown time zone"):
+        ScheduleTimes.parse("02:30", EVERY_DAY, "", installation_time_zone=ROME)
 
 
 # --- validation -----------------------------------------------------------------------------
@@ -427,11 +480,11 @@ def test_naive_datetimes_are_rejected() -> None:
     with pytest.raises(ValueError, match="aware"):
         runs_between(schedule, utc(2026, 6, 1), naive)
     with pytest.raises(ValueError, match="aware"):
-        check_runs(schedule, naive, utc(2026, 6, 2), GRACE)
+        check_runs(schedule, naive, utc(2026, 6, 2), UP_SINCE)
     with pytest.raises(ValueError, match="aware"):
-        check_runs(schedule, utc(2026, 6, 1), naive, GRACE)
-    with pytest.raises(ValueError, match="negative"):
-        check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 2), -GRACE)
+        check_runs(schedule, utc(2026, 6, 1), naive, UP_SINCE)
+    with pytest.raises(ValueError, match="running_since must be an aware"):
+        check_runs(schedule, utc(2026, 6, 1), utc(2026, 6, 2), naive)
 
 
 # --- review: inputs that share one local time zone, fold ------------------------------------
@@ -445,8 +498,13 @@ def test_interval_in_the_repeated_hour_with_same_zone_inputs() -> None:
     start = datetime(2026, 10, 25, 2, 50, tzinfo=rome)
     end = datetime(2026, 10, 25, 2, 10, fold=1, tzinfo=rome)
     assert runs_between(schedule, start, end) == [utc(2026, 10, 25, 0, 55)]
-    assert check_runs(schedule, start, end, GRACE) == RunCheck(
+    # Restarted at ``end``: the run at 00:55 UTC came while the central was off.
+    assert check_runs(schedule, start, end, end) == RunCheck(
         missed=(utc(2026, 10, 25, 0, 55),), due=()
+    )
+    # Running since ``start`` (same-zone wall clock 02:50 > 02:10): the run is due, not missed.
+    assert check_runs(schedule, start, end, start) == RunCheck(
+        missed=(), due=(utc(2026, 10, 25, 0, 55),)
     )
 
 

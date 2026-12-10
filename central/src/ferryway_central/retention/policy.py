@@ -6,19 +6,35 @@ gets back the copies to keep, with every reason, and the copies to forget.
 
 Rules (the specification, section on retention, and the owner decisions of 1 and 10 Dec):
 
-- ``daily`` / ``weekly`` / ``monthly`` count periods THAT HAVE a copy, newest first: "7 daily" is
-  the 7 most recent local days with at least one copy, not the last 7 calendar days. Weeks are
-  ISO weeks (Monday to Sunday, ISO week-year), months are calendar months. Periods are computed
-  in the installation time zone; ``now`` plays no part in them.
-- The copy kept for a period is the LAST complete copy of that period (by UTC instant, then id).
-  An incomplete copy represents a period only when the period has no complete copy.
-- The last successful copy of the stack is never forgotten: the newest complete copy, or the
-  newest copy at all when none is complete.
-- Pinned copies are kept until someone unpins them.
-- Copies made before a restore are kept for 14 days after their creation.
-- Migration copies are kept while their migration waits for confirmation.
-- Hot pre-copies of a migration never count for the periods nor as the last successful copy; they
-  are kept only while their migration waits for confirmation.
+- Only scheduled and manual copies ("regular" copies) fill the count rules. Copies made before a
+  restore and migration copies never count for them: they are kept only by their own rule.
+- Count rules, each configurable per stack (``RetentionPolicy``, defaults 0 / 7 / 4 / 6 / 0):
+
+  - ``keep_last``: the N most recent regular copies, complete or not.
+  - ``daily`` / ``weekly`` / ``monthly`` / ``yearly``: the N most recent periods THAT HAVE a
+    regular copy, newest first. "7 daily" is the 7 most recent local days with at least one
+    copy, not the last 7 calendar days; "4 weekly" is the 4 most recent ISO weeks with a copy,
+    not the last 4 calendar weeks; the same holds for months and years. Weeks are ISO weeks
+    (Monday to Sunday, ISO week-year), months are calendar months, years are calendar years.
+    Periods are computed in the installation time zone; ``now`` plays no part in them.
+  - The copy kept for a period is the LAST complete copy of that period (by UTC instant, then
+    id). An incomplete copy represents a period only when the period has no complete copy.
+
+- Rules that always apply on top of the counts:
+
+  - The most recent copy of the stack is never forgotten, even when incomplete. It is the
+    newest regular copy; only when the stack has no regular copy at all is it the newest copy
+    made before a restore or for a migration (not a hot pre-copy).
+  - The last successful copy is never forgotten: the newest complete regular copy; when no
+    regular copy is complete, the newest complete copy of any other kind (not a hot pre-copy);
+    when no copy is complete, the most recent copy. So the stack never loses its only complete
+    copy, nor every copy it has.
+  - Pinned copies are kept until someone unpins them.
+  - Copies made before a restore are kept for 14 days after their creation.
+  - Migration copies are kept while their migration waits for confirmation.
+  - Hot pre-copies of a migration never count for any other rule; they are kept only while their
+    migration waits for confirmation.
+
 - Copies the catalog does not know are not input here: they are never counted nor forgotten.
 
 Every input copy ends up in exactly one of ``keep`` and ``forget``.
@@ -32,8 +48,10 @@ from enum import StrEnum
 PRE_RESTORE_KEEP = timedelta(days=14)
 """How long a copy made before a restore is kept, from its creation."""
 
-MAX_PERIODS = 10_000
-"""Upper bound for each of daily, weekly and monthly (guards against absurd settings)."""
+MAX_COUNT = 1000
+"""Upper bound for each count of a :class:`RetentionPolicy`."""
+
+_COUNTS = ("keep_last", "daily", "weekly", "monthly", "yearly")
 
 
 class CopyKind(StrEnum):
@@ -45,12 +63,19 @@ class CopyKind(StrEnum):
     MIGRATION = "migration"
 
 
+REGULAR_KINDS = frozenset({CopyKind.SCHEDULED, CopyKind.MANUAL})
+"""Kinds that fill the count rules (keep_last and the periods)."""
+
+
 class Rule(StrEnum):
     """Why a copy is kept."""
 
+    KEEP_LAST = "keep_last"
     DAILY = "daily"
     WEEKLY = "weekly"
     MONTHLY = "monthly"
+    YEARLY = "yearly"
+    MOST_RECENT = "most_recent"
     LAST_SUCCESSFUL = "last_successful"
     PINNED = "pinned"
     PRE_RESTORE = "pre_restore"
@@ -77,26 +102,35 @@ class CopyRecord:
 
 @dataclass(frozen=True, slots=True)
 class RetentionPolicy:
-    """Per-stack retention settings; the defaults are the owner decision of 1 Dec."""
+    """Per-stack retention counts, set by the user; the defaults are the owner decision of 1 Dec.
 
+    Each count is an int from 0 to :data:`MAX_COUNT`, and at least one is above 0. The
+    never-forget rules (most recent, last successful, pinned, pre-restore, migration) apply on
+    top of any policy.
+    """
+
+    keep_last: int = 0
     daily: int = 7
     weekly: int = 4
     monthly: int = 6
+    yearly: int = 0
 
     def __post_init__(self) -> None:
-        for name in ("daily", "weekly", "monthly"):
+        for name in _COUNTS:
             value = getattr(self, name)
             # bool is an int subclass: reject it explicitly.
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError(f"{name} must be an int")
-            if not 0 <= value <= MAX_PERIODS:
-                raise ValueError(f"{name} must be between 0 and {MAX_PERIODS}")
+            if not 0 <= value <= MAX_COUNT:
+                raise ValueError(f"{name} must be between 0 and {MAX_COUNT}")
+        if not any(getattr(self, name) for name in _COUNTS):
+            raise ValueError(f"at least one of {', '.join(_COUNTS)} must be above 0")
 
 
 @dataclass(frozen=True, slots=True, order=True)
 class KeepReason:
-    """A rule that keeps a copy. ``period`` names the day ("2026-12-10"), ISO week ("2026-W50")
-    or month ("2026-12") for the period rules, and is None for the others."""
+    """A rule that keeps a copy. ``period`` names the day ("2026-12-10"), ISO week ("2026-W50"),
+    month ("2026-12") or year ("2026") for the period rules, and is None for the others."""
 
     rule: Rule
     period: str | None = None
@@ -166,6 +200,10 @@ def _month(local: date) -> str:
     return f"{local.year:04d}-{local.month:02d}"
 
 
+def _year(local: date) -> str:
+    return f"{local.year:04d}"
+
+
 def _period_keeps(
     candidates: list[CopyRecord],
     count: int,
@@ -215,20 +253,32 @@ def plan_retention(
     )
 
     reasons: dict[str, set[KeepReason]] = {copy.id: set() for copy in items}
-    counting = [copy for copy in items if not copy.hot]
+    regular = [copy for copy in items if copy.kind in REGULAR_KINDS]
+
+    if policy.keep_last:
+        for copy in regular[-policy.keep_last :]:
+            reasons[copy.id].add(KeepReason(Rule.KEEP_LAST))
 
     for count, key, rule in (
         (policy.daily, _day, Rule.DAILY),
         (policy.weekly, _week, Rule.WEEKLY),
         (policy.monthly, _month, Rule.MONTHLY),
+        (policy.yearly, _year, Rule.YEARLY),
     ):
-        for copy_id, reason in _period_keeps(counting, count, tz, key, rule).items():
+        for copy_id, reason in _period_keeps(regular, count, tz, key, rule).items():
             reasons[copy_id].add(reason)
 
-    if counting:
-        complete = [copy for copy in counting if copy.complete]
-        last = (complete or counting)[-1]
-        reasons[last.id].add(KeepReason(Rule.LAST_SUCCESSFUL))
+    # Fallbacks: never lose the only complete copy, nor every copy the stack has.
+    not_hot = [copy for copy in items if not copy.hot]
+    pool = regular or not_hot
+    if pool:
+        reasons[pool[-1].id].add(KeepReason(Rule.MOST_RECENT))
+        successful = (
+            [copy for copy in regular if copy.complete]
+            or [copy for copy in not_hot if copy.complete]
+            or pool
+        )
+        reasons[successful[-1].id].add(KeepReason(Rule.LAST_SUCCESSFUL))
 
     for copy in items:
         if copy.pinned:

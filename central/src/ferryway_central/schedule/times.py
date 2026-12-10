@@ -1,8 +1,14 @@
 """Run times of a schedule (a backup round), computed with :mod:`zoneinfo` only.
 
 A schedule runs at a local wall-clock time ``HH:MM`` on some days of the week, in an IANA time
-zone. Every function takes aware datetimes and returns aware UTC datetimes. Nothing here reads the
-clock: the caller passes "now".
+zone. Each round has its own time zone; when the user picks none, the round uses the time zone
+chosen at installation (the specification: times are local to that zone). The zone is resolved
+once, when the round is built, and stored with it. Every function takes aware datetimes and
+returns aware UTC datetimes. Nothing here reads the clock: the caller passes "now".
+
+Missed runs (owner decision of 10 Dec): a run whose time came while the central was off is
+skipped and reported (one alert), never run late. There is no grace period after a restart:
+:func:`check_runs` decides by when the central started, not by how late the run is.
 
 Rules at daylight-saving changes (the specification, section on schedules):
 
@@ -71,9 +77,18 @@ def _known_zones() -> frozenset[str]:
     )
 
 
+def _require_zone(name: str, value: str) -> str:
+    if value not in _known_zones():
+        raise ValueError(f"unknown {name}: {value!r}")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ScheduleTimes:
-    """When a schedule runs: local time ``at`` (whole minutes) on ``weekdays`` in ``time_zone``."""
+    """When a schedule runs: local time ``at`` (whole minutes) on ``weekdays`` in ``time_zone``.
+
+    ``time_zone`` is always the resolved IANA name (see :meth:`parse` for the default).
+    """
 
     at: time
     weekdays: frozenset[Weekday]
@@ -90,15 +105,31 @@ class ScheduleTimes:
         if not days:
             raise ValueError("a schedule runs on at least one day of the week")
         object.__setattr__(self, "weekdays", days)
-        if self.time_zone not in _known_zones():
-            raise ValueError(f"unknown time zone: {self.time_zone!r}")
+        _require_zone("time zone", self.time_zone)
 
     @classmethod
-    def parse(cls, at: str, weekdays: Iterable[int], time_zone: str) -> "ScheduleTimes":
-        """Build from ``"HH:MM"`` (24-hour), day numbers (Monday is 0) and an IANA zone name."""
+    def parse(
+        cls,
+        at: str,
+        weekdays: Iterable[int],
+        time_zone: str | None = None,
+        *,
+        installation_time_zone: str | None = None,
+    ) -> "ScheduleTimes":
+        """Build from ``"HH:MM"`` (24-hour), day numbers (Monday is 0) and IANA zone names.
+
+        ``time_zone`` is the round's own zone. When it is None the round takes
+        ``installation_time_zone``, the zone chosen at installation; one of the two is required.
+        Both are checked when given, so a broken installation setting never goes unnoticed.
+        """
         if not _HHMM.fullmatch(at):
             raise ValueError(f"time must be HH:MM (00:00 to 23:59), got {at!r}")
-        return cls(time.fromisoformat(at), _weekdays(weekdays), time_zone)
+        if installation_time_zone is not None:
+            _require_zone("installation time zone", installation_time_zone)
+        zone = time_zone if time_zone is not None else installation_time_zone
+        if zone is None:
+            raise ValueError("a round needs its own time zone or the installation time zone")
+        return cls(time.fromisoformat(at), _weekdays(weekdays), zone)
 
     @property
     def zone(self) -> zoneinfo.ZoneInfo:
@@ -110,9 +141,9 @@ class RunCheck:
     """Runs found by :func:`check_runs`, oldest first."""
 
     missed: tuple[datetime, ...]
-    """Runs whose time passed more than ``grace`` ago: record as skipped and alert, never run."""
+    """Runs whose time came before the central started: record as skipped and alert, never run."""
     due: tuple[datetime, ...]
-    """Runs whose time passed at most ``grace`` ago: start now."""
+    """Runs whose time came while the central was running: start now."""
 
 
 def _require_aware(name: str, value: datetime) -> datetime:
@@ -179,29 +210,32 @@ def runs_between(schedule: ScheduleTimes, start: datetime, end: datetime) -> lis
 
 
 def check_runs(
-    schedule: ScheduleTimes, last_check: datetime | None, now: datetime, grace: timedelta
+    schedule: ScheduleTimes, last_check: datetime | None, now: datetime, running_since: datetime
 ) -> RunCheck:
     """Split the runs in ``(last_check, now]`` into missed and due.
 
-    A run is due when ``now - run <= grace`` (the scheduler is a little late, as on every tick),
-    missed otherwise (the central was off at that time). Missed runs are never recovered.
+    ``running_since`` is the instant the central (this scheduler) started. A run at or after it is
+    due: the central was on at that time, and the scheduler is only a little late, as on every
+    tick. A run before it is missed: the central was off at that time. Missed runs are always
+    skipped, never recovered, also when the restart comes a minute after the run (owner decision
+    of 10 Dec: no grace).
 
-    The periodic tick passes a ``grace`` at least as long as its own interval, or a run between
-    two ticks is reported as missed while the central was on. The check at startup passes
-    ``timedelta(0)``: every run during the stop is missed, also one a minute before the restart.
+    The periodic tick and the check at startup pass the same ``running_since``. At startup
+    ``now`` is close to it, so every run during the stop is missed. After a stall (the host was
+    suspended or the process frozen, so the scheduler did not run), the caller passes the instant
+    it resumed: runs during the stall are missed like runs while the central was off.
 
     ``last_check`` is the last instant the scheduler checked this schedule. None, or a value not
     before ``now`` (the clock went back), finds nothing. The caller clamps ``last_check`` to the
     instant the schedule was created or enabled, so runs from before that are not reported.
     """
     now = _require_aware("now", now)
-    if grace < timedelta(0):
-        raise ValueError("grace must not be negative")
+    running_since = _require_aware("running_since", running_since)
     if last_check is None:
         return RunCheck(missed=(), due=())
     last_check = _require_aware("last_check", last_check)
     runs = runs_between(schedule, last_check, now)
     return RunCheck(
-        missed=tuple(run for run in runs if now - run > grace),
-        due=tuple(run for run in runs if now - run <= grace),
+        missed=tuple(run for run in runs if run < running_since),
+        due=tuple(run for run in runs if run >= running_since),
     )
