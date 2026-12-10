@@ -181,6 +181,9 @@ func (d *DockerEngine) RunService(ctx context.Context, spec ServiceSpec) (Servic
 		_, _ = d.API.ContainerRemove(rctx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
 		return nil, err
 	}
+	// ctx bounds the attach handshake only: the hijacked connection is not tied
+	// to it (client hijack.go, "Cancel the handshake without tying the returned
+	// connection to ctx"), so a copy may outlive ctx.
 	att, err := d.API.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
 		return fail(fmt.Errorf("attach service container: %w", err))
