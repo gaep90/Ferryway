@@ -1,5 +1,5 @@
-// Command ferryway-recover derives repository passwords from the master key so that a
-// backup can be opened with plain restic, without the central.
+// Command ferryway-recover derives restic passwords from the master key so that a backup, or
+// the catalog copy, can be opened with plain restic, without the central.
 //
 // The master key is read from standard input only: never from the command line (it would
 // be visible in the process list and shell history) and never from a terminal (it would be
@@ -21,9 +21,11 @@ const maxKeyInput = 4096
 
 const usage = `Usage:
   ferryway-recover repo-password --repository <uuid> < master.key
+  ferryway-recover catalog-password < master.key
 
 Commands:
-  repo-password   print the restic password of a repository
+  repo-password      print the restic password of a stack repository (folder repos/<uuid>)
+  catalog-password   print the restic password of the catalog repository (folder catalog)
 
 The master key (text form, as written in the master key file or on the recovery sheet)
 is read from standard input, which must be a file or a pipe, not a terminal.
@@ -51,6 +53,8 @@ func run(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer
 	switch args[0] {
 	case "repo-password":
 		return repoPassword(args[1:], stdin, stdinTTY, stdout, stderr)
+	case "catalog-password":
+		return catalogPassword(args[1:], stdin, stdinTTY, stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -101,6 +105,43 @@ func repoPassword(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr 
 	defer clear(masterKey)
 
 	password, err := keys.RepositoryPassword(masterKey, *repository)
+	if err != nil {
+		fmt.Fprintf(stderr, "ferryway-recover: %v\n", err)
+		return 1
+	}
+	if _, err := fmt.Fprintln(stdout, password); err != nil {
+		fmt.Fprintln(stderr, "ferryway-recover: cannot write the password to standard output")
+		return 1
+	}
+	return 0
+}
+
+func catalogPassword(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("catalog-password", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // never echo arguments: one may be a pasted master key
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		fmt.Fprintf(stderr, "ferryway-recover: invalid arguments\n\n%s", usage)
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(stderr, "ferryway-recover: unexpected arguments; the master key is read from standard input only")
+		return 2
+	}
+	if stdinTTY {
+		fmt.Fprintln(stderr, "ferryway-recover: standard input is a terminal (or another character device); pass the master key through a file or a pipe, for example: ferryway-recover catalog-password < master.key")
+		return 2
+	}
+	masterKey, err := readMasterKey(stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "ferryway-recover: %v\n", err)
+		return 1
+	}
+	defer clear(masterKey)
+	password, err := keys.CatalogPassword(masterKey)
 	if err != nil {
 		fmt.Fprintf(stderr, "ferryway-recover: %v\n", err)
 		return 1

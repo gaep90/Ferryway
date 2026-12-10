@@ -226,8 +226,8 @@ Open the address of your reverse proxy, for example `https://ferryway.example.te
 is not finished, every page leads to the wizard. It has seven steps; if it is interrupted, it
 continues from the same step once the setup code is entered again (a restart prints a new code).
 
-1. **Setup code.** Paste the code from the log. "Restore an existing installation" is shown but
-   not available yet (planned).
+1. **Setup code.** Paste the code from the log. To rebuild a lost central instead, choose
+   "Restore an existing installation" here: see the [recovery guide](recovery.md).
 2. **Administrator.** Username (letters, digits, `.`, `_`, `@`, `-`, no spaces; case does not
    matter at sign-in) and a password of at least 12 characters. A sentence of several words works
    well.
@@ -261,9 +261,9 @@ and, later, every backup is protected with keys derived from it.
   outside Ferryway and away from the central machine.
 - The wizard then asks you to type back two of its groups from your saved copy, to check it.
 - Without the master key and without the central, nobody can read the backups, including you.
-  With the master key and access to a destination, everything can be rebuilt (planned recovery
-  procedure). The offline tool [`tools/recover`](../tools/recover/README.md) already derives the
-  repository passwords from it.
+  With the master key and access to a destination, everything can be rebuilt: see the
+  [recovery guide](recovery.md). The offline tool [`tools/recover`](../tools/recover/README.md)
+  derives the repository and catalog passwords from it.
 - On the central the key lives in `master.key` in the `data` volume (mode 0600). If you lost the
   text before saving it, the wizard explains how to read it from that file, or how to delete the
   file and create a new key; this is possible only until setup is finished.
@@ -378,14 +378,15 @@ There is no supported upgrade procedure yet. What already exists:
 Planned: one version number for central, agent and interface, and agent updates done by the
 central on Portainer nodes.
 
-## Backing up the central (planned)
+## Backing up the central
 
-The central will protect itself with an encrypted copy of its catalog (nodes, stacks, schedules,
+The central protects itself with an encrypted copy of its catalog (nodes, stacks, schedules,
 destinations, copies, definitions, users, settings, certificate authority) on every destination,
-and "Restore an existing installation" in the setup wizard will rebuild a lost central from it
-with the master key.
+and "Restore an existing installation" in the setup wizard rebuilds a lost central from it with
+the master key: see the [recovery guide](recovery.md). Copies are written as soon as
+destinations exist (planned: destinations other than a local folder).
 
-Until then: keep the master key saved outside Ferryway. The `data` volume holds the whole state;
+Keep the master key saved outside Ferryway. The `data` volume holds the whole state;
 if you copy it, treat the copy like the master key itself, since it contains the key file.
 
 ## Troubleshooting

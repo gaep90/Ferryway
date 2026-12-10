@@ -8,6 +8,8 @@
 //   - derivation: HKDF-SHA256 (RFC 5869), no salt, 32 bytes, info = UTF-8 label.
 //   - repository password: label "ferryway/v1/repo-password/<uuid-lowercase>", derived bytes
 //     encoded as base64url without padding.
+//   - catalog password (restic password of the catalog repositories): label
+//     "ferryway/v1/catalog", same encoding.
 //
 // Errors never contain key material.
 package keys
@@ -127,6 +129,18 @@ func RepositoryPassword(masterKey []byte, repositoryID string) (string, error) {
 		return "", err
 	}
 	raw, err := Derive(masterKey, label)
+	if err != nil {
+		return "", err
+	}
+	defer clear(raw)
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// CatalogPassword returns the restic password of the catalog repositories (the folder
+// "catalog" under the Ferryway root of every destination): the catalog key encoded as
+// base64url without padding.
+func CatalogPassword(masterKey []byte) (string, error) {
+	raw, err := Derive(masterKey, LabelCatalog)
 	if err != nil {
 		return "", err
 	}

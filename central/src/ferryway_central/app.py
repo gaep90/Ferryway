@@ -55,6 +55,7 @@ from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
+from ferryway_central.recovery.copier import CatalogCopier
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
@@ -175,6 +176,7 @@ def create_app(
         portainer = runtime.portainer = PortainerSync(runtime)
         backups = runtime.backups = BackupService(runtime)
         await backups.recover()
+        catalog = runtime.catalog = CatalogCopier(runtime)
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -192,6 +194,7 @@ def create_app(
             asyncio.create_task(backups.run()),
             asyncio.create_task(portainer.run()),
             asyncio.create_task(rclone_sup.housekeeping()),
+            asyncio.create_task(catalog.run()),
         ]
         portainer.trigger()
         try:
@@ -204,6 +207,7 @@ def create_app(
             await backups.close()
             await portainer.close()
             await rclone_sup.close()
+            await catalog.close()
             for task in tasks:
                 task.cancel()
             for task in tasks:

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
+    from ferryway_central.recovery.copier import CatalogCopier
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)
@@ -81,6 +82,8 @@ class Runtime:
     """Destinations and repositories as the backup sees them (stage 5 adapter goes here)."""
     backup_alerts: BackupAlerts = field(default_factory=LogAlerts, repr=False)
     """Alert hooks of the backup (stage 7 adapter goes here)."""
+    catalog: "CatalogCopier | None" = field(default=None, repr=False)
+    """Catalog copies (stage 11); set by the application lifespan."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

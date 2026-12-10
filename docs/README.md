@@ -9,4 +9,5 @@
 - [Security model](security.md): security boundaries, threat scenarios, design principles,
   operator recommendations.
 
-Recovery guides will live here.
+- [Recovery](recovery.md): the catalog copy, rebuilding a lost central with "Restore an
+  existing installation", and restoring one volume with plain restic and the offline tool.

@@ -582,3 +582,53 @@ export interface BackupSettings {
   max_downtime_minutes: number;
   health_timeout_minutes: number;
 }
+
+// Stage 11: catalog copy and recovery ("restore an existing installation").
+
+/** How to reach a destination in the restore wizard (the destination form of the central). */
+export interface RestoreDestination {
+  kind: string;
+  params: Record<string, unknown>;
+  secrets?: Record<string, string>;
+  root: string;
+}
+
+/** The newest catalog copy found on a destination. */
+export interface RestoreCatalogInfo {
+  snapshot_id: string;
+  created_at: string;
+  snapshot_time: string;
+  schema_revision: string;
+  ferryway_version: string;
+  format_version: number;
+  counts: Record<string, number>;
+  versions: number;
+  compatible: boolean;
+  reason: string | null;
+}
+
+export interface RecoveryDifference {
+  kind: string;
+  repository_id: string | null;
+  destination: string | null;
+  count: number | null;
+  examples: string[];
+  message: string | null;
+}
+
+/** Comparison of the catalog with the repositories on the destinations. */
+export interface RecoveryReport {
+  created_at: string;
+  catalog_snapshot: string | null;
+  catalog_created_at: string | null;
+  catalog_checked: boolean;
+  expected_repositories: number | null;
+  destinations: { label: string; checked: boolean; repositories: number; readable: number }[];
+  differences: RecoveryDifference[];
+}
+
+export interface RestoreApplyResponse {
+  mode: "ready";
+  ca_fingerprint: string | null;
+  report: RecoveryReport;
+}

@@ -40,6 +40,32 @@ func expectedPassword(t *testing.T) string {
 	return ""
 }
 
+// expectedCatalogPassword reads the catalog password of fakeKey from the shared vectors.
+func expectedCatalogPassword(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "key-derivation-vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Vectors []struct {
+			MasterKey        string `json:"master_key"`
+			Label            string `json:"label"`
+			ExpectedPassword string `json:"expected_password"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range file.Vectors {
+		if v.MasterKey == fakeKey && v.Label == "ferryway/v1/catalog" && v.ExpectedPassword != "" {
+			return v.ExpectedPassword
+		}
+	}
+	t.Fatal("catalog vector not found")
+	return ""
+}
+
 func call(args []string, stdin string, tty bool) (code int, stdout, stderr string) {
 	var out, errOut bytes.Buffer
 	code = run(args, strings.NewReader(stdin), tty, &out, &errOut)
@@ -111,6 +137,45 @@ func TestHelp(t *testing.T) {
 		code, out, _ := call(args, "", true)
 		if code != 0 || !strings.Contains(out, "repo-password") {
 			t.Errorf("%v: code %d", args, code)
+		}
+	}
+}
+
+func TestCatalogPassword(t *testing.T) {
+	want := expectedCatalogPassword(t) + "\n"
+	for i, in := range []string{fakeKey + "\n", strings.ToLower(fakeKey)} {
+		code, out, errOut := call([]string{"catalog-password"}, in, false)
+		if code != 0 || out != want || errOut != "" {
+			t.Errorf("input %d: code %d, stdout ok %v, stderr %q", i, code, out == want, errOut)
+		}
+	}
+	if out := expectedPassword(t); out+"\n" == want {
+		t.Error("catalog and repository passwords must differ")
+	}
+}
+
+func TestCatalogPasswordRefusals(t *testing.T) {
+	compact := strings.ReplaceAll(fakeKey, "-", "")
+	cases := []struct {
+		name  string
+		args  []string
+		stdin string
+		tty   bool
+		code  int
+	}{
+		{"key as argument", []string{"catalog-password", fakeKey}, "", false, 2},
+		{"unknown flag is the key", []string{"catalog-password", "--" + compact}, "", false, 2},
+		{"terminal", []string{"catalog-password"}, fakeKey, true, 2},
+		{"empty input", []string{"catalog-password"}, "", false, 1},
+		{"bad key", []string{"catalog-password"}, compact[:51] + "1", false, 1},
+	}
+	for _, tc := range cases {
+		code, out, errOut := call(tc.args, tc.stdin, tc.tty)
+		if code != tc.code || out != "" {
+			t.Errorf("%s: code %d (want %d), stdout %q", tc.name, code, tc.code, out)
+		}
+		if strings.Contains(errOut, compact) || strings.Contains(errOut, fakeKey) || strings.Contains(errOut, compact[:20]) {
+			t.Errorf("%s: stderr echoes the key", tc.name)
 		}
 	}
 }

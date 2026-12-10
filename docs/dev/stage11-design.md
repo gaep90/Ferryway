@@ -1,0 +1,178 @@
+# Stage 11 design – catalog copy and recovery
+
+Contract for stage 11. Behaviour source: the specification, sections "Perdita del centrale e
+recupero", "Percorso dei dati e cifratura" (keys), "Installazione e configurazione" (first
+installation, "restore an existing installation") and "Centrale" (startup). Owner decisions used
+here (1 Dec): Ferryway saves a copy of its own catalog together with the backups (nodes, stacks,
+schedules, existing backups); a new Ferryway is rebuilt from the repository plus the key; the key
+is kept outside Ferryway. Specification proposals followed: the catalog copy holds nodes, stacks,
+rounds, destinations, copies, definitions, users, settings and the certificate authority; it
+lives in a dedicated repository on every destination, encrypted with a key derived from the
+master key; it is refreshed after every round and a few minutes after every configuration
+change; the last 30 versions are kept; agents reconnect on their own when the central's address
+is the same, because the CA comes back with the catalog; the central compares catalog and
+repositories and reports the differences; an offline tool gives repository passwords.
+Evidence: `spikes/stage5/REPORT.md` (D3 exit codes, catalog path), `spikes/stage6/REPORT.md`
+(B4 copy layout), and the restic checks listed under "Verified" below.
+
+In: catalog export (format, consistency, encryption, retention, triggers), catalog repository
+location abstraction, "restore an existing installation" in the setup wizard (API and UI),
+catalog-versus-repositories comparison (engine and probe; catalog-side providers plug in),
+`tools/recover` commands and procedure, `docs/recovery.md`.
+Out: wiring the round trigger to the scheduler (stage 8), destination kinds other than `local`
+for the wizard form and for catalog targets (stage 5 registers them), the "copies" side of the
+comparison (stage 6 registers it), alerts (stage 7 hook only), "verify the key" and its 6-month
+reminder (later stage).
+
+## Resolved
+
+Technical points settled here (no owner decision needed).
+
+1. **Format: portable JSON, not an SQL dump.** One UTF-8 JSON document,
+   `ferryway-catalog.json`, independent of SQLite or PostgreSQL. Envelope: `format`
+   (`ferryway-catalog`), `format_version` (integer, 1), `schema_revision` (Alembic revision of
+   the exporting database), `ferryway_version`, `created_at`, `tables` (list, parent tables
+   first). Each table: `name`, `columns` (`name`, `type`), `rows` (lists in column order).
+   Column types: `uuid` (text), `datetime` (ISO 8601, UTC), `binary` (base64), `json`, `bool`,
+   `int`, `str`. The importer decodes by these declared types, so it does not depend on the
+   current models.
+2. **Every table is exported, except a short deny list.** Tables come from the models at run
+   time (`Base.metadata.sorted_tables`), so tables added by other stages are included without
+   code changes. A table found in the database without a model stops the export (no silent
+   gap). Not exported: `sessions`, `mfa_challenges`, `instance_lease` (restoring it would make
+   the running central lose its own lease and stop), `login_states` (lockout counters),
+   `enrollment_tokens` (15-minute one-time tokens). Settings under `setup.`, `catalog.` and
+   `recovery.` are not exported (wizard state and this installation's copy state). The audit log
+   is exported: it is history the specification wants kept, and it holds no secrets.
+3. **Encrypted columns stay encrypted.** Values sealed with the db-secrets key (TOTP secrets,
+   CA key, Portainer API keys, definitions, destination secrets) are copied as ciphertext with
+   their row ids unchanged; the associated data is `table:column:row-id`, so they open again
+   after a restore with the same master key. A test unseals the CA key and a TOTP secret after a
+   restore made with the typed master key only.
+4. **Consistent snapshot.** All rows are read in one transaction: on PostgreSQL with
+   `REPEATABLE READ` (one snapshot for every statement), on SQLite inside the engine's
+   `BEGIN IMMEDIATE` transaction. restic runs after the transaction has ended.
+5. **Encryption and password.** restic encrypts the repository. Its password is the catalog key
+   (HKDF label `ferryway/v1/catalog`, stage 2) encoded as base64url without padding, the same
+   encoding as repository passwords. Shared vectors gain `expected_password` for the catalog
+   label; `tools/recover catalog-password` prints it.
+6. **Repository location abstraction.** `RepositoryLocation` = restic `-r` value, extra restic
+   options, extra environment (secrets) and a safe label. restic runs with a scrubbed environment
+   (`PATH`, `HOME`, the location's variables, `RESTIC_PASSWORD`), `--no-cache`, and its stderr
+   is reduced to a safe message before it reaches logs or responses (no environment value can
+   appear: values are never passed as arguments). The catalog repository of a destination is
+   `<root>/catalog` (stage 5 layout: the node-facing rclone serves only `<root>/repos`, D3).
+   Built-in kind: `local` (`<path>/<root>/catalog`). Stage 5 registers the other kinds with
+   `locations.register_destination_kind` (a location for `<root>/<folder>` and a folder
+   listing) and the destinations of the running central with
+   `locations.set_destinations_provider` (enabled destinations, secrets decrypted); the catalog
+   targets are derived from them (one per destination).
+7. **Snapshot identity.** `restic backup --stdin --stdin-filename ferryway-catalog.json`, fixed
+   `--host ferryway-central`, tags `ferryway-catalog`, `fw-format=1`, `fw-schema=<revision>`.
+   Readers list `snapshots --json --tag ferryway-catalog` and pick the newest by `time`
+   themselves; they never rely on `latest` or on the host name, so a catalog written by a
+   central with another name is found too.
+8. **Retention: last 30, by explicit ids.** After a successful copy the central lists the catalog
+   snapshots, keeps the 30 newest by time and runs `forget <ids>` then `prune` (the stage 5 rule:
+   explicit ids, never a policy). The catalog repository is not reachable by nodes.
+9. **Skip identical copies.** The SHA-256 of the canonical JSON without `created_at` is kept per
+   target; an identical catalog is not written again. Successful copies write no audit entry (it
+   would change the next catalog); failures do (`catalog.copy`, outcome `failure`, reason code).
+10. **Triggers.** `CatalogCopier.notify_round_finished()` (copy now; called by the scheduler of
+    stage 8), `notify_config_change()` (copy 5 minutes after the last change, at most 30 minutes
+    after the first pending one), `copy_now()` (admin button and tests). Configuration changes
+    are detected without touching other modules: every successful audit entry whose action does
+    not start with `auth.`, `audit.`, `setup.`, `definition.`, `inventory.`, `maintenance.`,
+    `catalog.` or `recovery.`, and is not a `*.test`, counts. A failed copy is retried after 15
+    minutes. State (last attempt, last success, per-target result and hash) is the setting
+    `catalog.state` (not exported): no new table and no migration.
+11. **Schema version on restore.** Alembic revision ids are not ordered across stages, so
+    "newer" means "unknown to this installation's migration scripts": such a catalog is refused
+    (`catalog_too_new`). A `format_version` above 1 is refused too. A known older revision is
+    restored by building the empty schema at that revision, loading the rows, then upgrading to
+    head.
+12. **Restore is one transaction.** Fetch and validate the whole catalog first. Then, in one
+    database transaction: drop every table, create the schema at the catalog's revision, insert
+    the lease row of the running central, load the rows, set `setup.completed`, upgrade to head,
+    mark nodes disconnected. A failure rolls everything back (the wizard stays where it was).
+    Then: write the master key file (refused with `master_key_exists` if a different key file
+    is already there; kept if it is the same key), load the keys, leave setup mode, drop the
+    temporary setup key, write the agent-port certificate from the restored CA (this is what
+    lets agents reconnect), mark operations left open as `unknown`, audit `catalog.restore` in
+    the restored database.
+13. **Where the restore is allowed.** Only while setup is not completed, with the setup code,
+    at any wizard step: a pending admin of the interrupted wizard is replaced by the catalog's
+    users, who sign in with their own passwords and 2FA.
+14. **Comparison.** A pure function compares what the catalog expects (repositories with
+    their destination and snapshot ids, from registered providers) with what the probe finds
+    (repository folders under `<root>/repos/`, whether each opens with its derived password,
+    its snapshot ids). Kinds of difference: `repository_missing`, `repository_unreadable`,
+    `repository_unknown`, `snapshot_missing`, `snapshot_unknown`, `destination_not_checked`.
+    Anything that cannot be checked is reported as not checked, never as missing. Stage 5 and 6
+    register the catalog side (`register_expected_provider`); until then the report lists the
+    repositories found on the destination and says the catalog side is not checked. The
+    report is stored in the setting `recovery.report` and readable by admins after sign-in
+    (`GET /api/v1/recovery/report`); `POST /api/v1/recovery/compare` runs it again.
+15. **Restore API** (setup code required, wizard lock held):
+    `GET /api/v1/setup/restore/kinds` (no code: names of the destination kinds the wizard can
+    open), `POST /api/v1/setup/restore/inspect` {master_key, destination} → newest catalog
+    (snapshot id, date, Ferryway version, schema revision, row counts, compatible or the
+    reason), `POST /api/v1/setup/restore/apply` {master_key, destination, snapshot_id} →
+    `{mode: "ready", ca_fingerprint, report}`. `destination` = {kind, params, secrets, root}
+    (the stage 5 form shape). Errors: `catalog_not_found` (restic exit 10, D3),
+    `master_key_wrong` (exit 12, D3), `destination_unreachable`, `catalog_too_new`,
+    `catalog_invalid`, `kind_unsupported`, `master_key_invalid`, `master_key_exists`,
+    `snapshot_gone`. Admin API: `GET /api/v1/recovery/catalog` (copy state),
+    `POST /api/v1/recovery/catalog/copy` (copy now), `GET /api/v1/recovery/report`,
+    `POST /api/v1/recovery/compare`.
+16. **Offline tool.** `ferryway-recover repo-password --repository <uuid>` (stage 2) and
+    `catalog-password` (new). No extraction command: plain `restic dump` gives the catalog JSON.
+    `docs/recovery.md` documents the procedure with the catalog and without it (the folder names
+    under `repos/` are the repository ids), down to one volume restored with plain restic and
+    copied into a Docker volume; that procedure was run end to end with restic 0.20.0 and a local
+    folder (10 Dec). The data snapshot layout (`/data/...`, stage 6 B4) and the manifest lookup
+    are marked as planned until stage 6 is merged.
+17. **Tests.** Real restic 0.20.0 (binary copied from the official image into `.cache` by the
+    new `./dev py-test-restic`; tests that need it are skipped without `FERRYWAY_TEST_RESTIC`),
+    SQLite and PostgreSQL (`./dev py-test-pg-restic`). `FW_TEST_NAME_PREFIX` names the throwaway
+    containers and network of those two commands.
+18. **Web.** The "Restore an existing installation" button of the setup-code step is enabled:
+    it takes the typed setup code and opens the restore form (master key, kind, folder, Ferryway
+    folder), then the catalog found, then the comparison report and "go to sign-in". Texts live
+    under the `recovery` namespace; the old `setup.code.restoreHint` key is no longer used.
+
+## Verified (restic 0.20.0, `restic/restic:0.20.0`, local repository, 10 Dec)
+
+- Missing repository: `snapshots` exits 10; wrong password: exits 12 (also D3).
+- `backup --stdin --stdin-filename ferryway-catalog.json` stores path `/ferryway-catalog.json`;
+  `dump <id> /ferryway-catalog.json` returns the bytes unchanged.
+- `snapshots --json --tag ferryway-catalog` lists snapshots of every host (a snapshot written
+  with `--host other-host` was listed), each with `id`, `time`, `hostname`, `tags`.
+- `forget <id> <id>` removes exactly those snapshots; `prune` then exits 0 (with `--no-cache` it
+  warns that it may be slow).
+
+## Module layout (`central/src/ferryway_central/recovery/`)
+
+| Module | Content |
+| --- | --- |
+| `restic.py` | `RepositoryLocation`, `Restic` runner, exit-code errors, safe stderr |
+| `catalog_format.py` | export of the database to the JSON document, validation, load into a schema |
+| `locations.py` | destination kinds → location (`local` built in), catalog targets provider |
+| `copier.py` | `CatalogCopier`: copy to every target, retention, triggers, state, audit hook |
+| `restore.py` | find the newest catalog, rebuild the database, post-restore steps |
+| `compare.py` | differences, probe, expected-repository providers, stored report |
+| `api/recovery.py` | wizard restore endpoints and admin recovery endpoints |
+
+Single-line edits outside the new modules: `api/__init__.py` (router), `app.py` (copier task),
+`runtime.py` (copier field), `security/keys.py` (catalog password), `./dev` (two new
+functions).
+
+## Open questions
+
+Owner (defaults adopted, work continues):
+
+1. Should the audit log travel in the catalog? Default: yes (history kept after a loss).
+2. The 5-minute / 30-minute delays for configuration changes. Default as stated.
+
+Technical: none blocking. Stage 5 must register its destination kinds and catalog targets;
+stage 6 the expected copies; stage 8 must call `notify_round_finished()`.

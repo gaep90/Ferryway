@@ -12,7 +12,8 @@
     {
       "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
       "label": "ferryway/v1/catalog",
-      "expected_hex": "c8affbf030484d9e2bf052147b621458e04561496983788b3a17c25c5982255b"
+      "expected_hex": "c8affbf030484d9e2bf052147b621458e04561496983788b3a17c25c5982255b",
+      "expected_password": "yK_78DBITZ4r8FIUe2IUWOBFYUlpg3iLOhfCXFmCJVs"
     },
     {
       "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
@@ -36,7 +37,8 @@
     {
       "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
       "label": "ferryway/v1/catalog",
-      "expected_hex": "c582b64ec864bb4527544c597ebad6894155494e90c4041680b5241f4dca057a"
+      "expected_hex": "c582b64ec864bb4527544c597ebad6894155494e90c4041680b5241f4dca057a",
+      "expected_password": "xYK2Tshku0UnVExZfrrWiUFVSU6QxAQWgLUkH03KBXo"
     },
     {
       "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
@@ -60,7 +62,8 @@
     {
       "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
       "label": "ferryway/v1/catalog",
-      "expected_hex": "d65b96b1acb7cee874027b7ae2f4d18ac23e720d729120adec5fd7fbaa4a4b1d"
+      "expected_hex": "d65b96b1acb7cee874027b7ae2f4d18ac23e720d729120adec5fd7fbaa4a4b1d",
+      "expected_password": "1luWsay3zuh0Ant64vTRisI-cg1ykSCt7F_X-6pKSx0"
     },
     {
       "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",

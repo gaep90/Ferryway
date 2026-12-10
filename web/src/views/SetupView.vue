@@ -16,6 +16,7 @@ import StepMasterKey from "./setup/StepMasterKey.vue";
 import StepRecovery from "./setup/StepRecovery.vue";
 import StepSetupCode from "./setup/StepSetupCode.vue";
 import StepTotp from "./setup/StepTotp.vue";
+import RestoreInstallation from "./setup/RestoreInstallation.vue";
 
 const { t } = useI18n();
 const router = useRouter();
@@ -27,6 +28,8 @@ const step = ref<WizardStep>("code");
 const resume = ref<ResumePoint>({ step: "admin", masterKeyConfirm: false });
 const finished = ref(false);
 const codeRejected = ref(false);
+/** "Restore an existing installation" replaces the steps (stage 11). */
+const restoring = ref(false);
 
 // One-time values of the wizard. Kept in this component only and wiped when the step that shows them ends.
 const setupCode = ref("");
@@ -67,7 +70,25 @@ function onCode(code: string) {
 function onCodeRejected() {
   setupCode.value = "";
   codeRejected.value = true;
+  restoring.value = false;
   step.value = "code";
+}
+
+function onRestore(code: string) {
+  setupCode.value = code;
+  codeRejected.value = false;
+  restoring.value = true;
+}
+
+function onRestoreBack() {
+  setupCode.value = "";
+  restoring.value = false;
+  step.value = "code";
+}
+
+function onRestored() {
+  setupCode.value = "";
+  setup.markReady();
 }
 
 function onAdmin(data: SetupAdminResponse) {
@@ -116,6 +137,21 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
       <UiButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t("common.retry") }}</UiButton>
     </UiAlert>
 
+    <section
+      v-else-if="!loading && restoring"
+      class="mt-6 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900"
+      aria-labelledby="step-title"
+    >
+      <h2 id="step-title" class="mb-4 text-xl font-semibold" data-testid="step-title">{{ t("recovery.title") }}</h2>
+      <RestoreInstallation
+        :setup-code="setupCode"
+        @back="onRestoreBack"
+        @code-rejected="onCodeRejected"
+        @restored="onRestored"
+        @sign-in="router.push({ name: 'login' })"
+      />
+    </section>
+
     <div v-else-if="!loading" class="mt-6 grid gap-6 md:grid-cols-[13rem_1fr]">
       <nav :aria-label="t('setup.stepsLabel')">
         <ol class="flex gap-1 overflow-x-auto md:flex-col md:gap-0.5">
@@ -150,7 +186,13 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
         <h2 id="step-title" class="mt-1 mb-4 text-xl font-semibold" data-testid="step-title">
           {{ t(`setup.steps.${step}`) }}
         </h2>
-        <StepSetupCode v-if="step === 'code'" :resume-label="resumeLabel" :rejected="codeRejected" @next="onCode" />
+        <StepSetupCode
+          v-if="step === 'code'"
+          :resume-label="resumeLabel"
+          :rejected="codeRejected"
+          @next="onCode"
+          @restore="onRestore"
+        />
         <StepAdmin v-else-if="step === 'admin'" :setup-code="setupCode" @next="onAdmin" @code-rejected="onCodeRejected" />
         <StepTotp
           v-else-if="step === 'totp'"

@@ -170,6 +170,13 @@ def repository_password(master_key: bytes, repository_id: UUID) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def catalog_password(master_key: bytes) -> str:
+    """restic password of the catalog repositories: the catalog key, base64url without
+    padding (same encoding as :func:`repository_password`)."""
+    raw = derive(master_key, LABEL_CATALOG)
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class KeySet:
     """The loaded master key and the keys derived from it. ``repr`` hides everything."""
@@ -188,6 +195,10 @@ class KeySet:
     def repository_password(self, repository_id: UUID) -> str:
         """restic password of ``repository_id``."""
         return repository_password(self.master, repository_id)
+
+    def catalog_password(self) -> str:
+        """restic password of the catalog repositories."""
+        return catalog_password(self.master)
 
     def __repr__(self) -> str:
         return "KeySet(<redacted>)"

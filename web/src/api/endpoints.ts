@@ -34,6 +34,10 @@ import type {
   PortainerInstanceInput,
   PortainerTestResult,
   RecoveryCodesResponse,
+  RecoveryReport,
+  RestoreApplyResponse,
+  RestoreCatalogInfo,
+  RestoreDestination,
   StackComponent,
   StackDetail,
   StackSummary,
@@ -272,4 +276,22 @@ export const backupApi = {
   estimate: (stackId: string) => request<BackupEstimate>("GET", `${stackPath(stackId)}/estimate`),
   saveSettings: (stackId: string, settings: BackupSettings) =>
     request<BackupSettings>("PUT", `${stackPath(stackId)}/backup-settings`, { body: settings }),
+};
+
+// Stage 11: "restore an existing installation" (setup code) and the recovery report (admin).
+export const recoveryApi = {
+  kinds: () => request<{ kinds: string[] }>("GET", "/setup/restore/kinds", { allowUnauthorized: true }),
+  inspect: (code: string, masterKey: string, destination: RestoreDestination) =>
+    request<RestoreCatalogInfo>("POST", "/setup/restore/inspect", {
+      setupCode: code,
+      allowUnauthorized: true,
+      body: { master_key: masterKey, destination },
+    }),
+  apply: (code: string, masterKey: string, destination: RestoreDestination, snapshotId: string) =>
+    request<RestoreApplyResponse>("POST", "/setup/restore/apply", {
+      setupCode: code,
+      allowUnauthorized: true,
+      body: { master_key: masterKey, destination, snapshot_id: snapshotId },
+    }),
+  report: () => request<{ report: RecoveryReport | null }>("GET", "/recovery/report"),
 };

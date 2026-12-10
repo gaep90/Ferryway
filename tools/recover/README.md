@@ -1,8 +1,9 @@
 # ferryway-recover
 
-Offline tool: derives the restic password of a repository from the master key, so a backup
-can be opened with plain restic when the central (and its catalog) is gone. It needs neither
-the central nor network access.
+Offline tool: derives restic passwords from the master key, so a backup (or the central's
+catalog copy) can be opened with plain restic when the central is gone. It needs neither the
+central nor network access. The full procedure, from the catalog to one restored volume, is in
+[`docs/recovery.md`](../../docs/recovery.md).
 
 Key format and derivation follow `docs/dev/stage2-design.md` (section "Keys"); the shared test
 vectors are in `testdata/key-derivation-vectors.json`.
@@ -23,7 +24,13 @@ With a local Go toolchain: `cd tools/recover && go build ./cmd/ferryway-recover`
 
 ```sh
 ferryway-recover repo-password --repository <repository-uuid> < master.key
+ferryway-recover catalog-password < master.key
 ```
+
+- `repo-password`: the password of a stack repository (folder `repos/<repository-uuid>` under the
+  Ferryway folder of a destination).
+- `catalog-password`: the password of the catalog repository (folder `catalog`), which holds the
+  encrypted copies of the central's database (HKDF label `ferryway/v1/catalog`, base64url).
 
 - The master key is read from **standard input only**: a file (such as the central's
   `master.key`) or a pipe. It is never taken from the command line (process list, shell

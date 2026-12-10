@@ -37,7 +37,7 @@ describe("setup wizard", () => {
     expect(title(w)).toBe("Setup code");
     expect(w.text()).toContain("Step 1 of 7");
     const restore = w.findAll("button").find((b) => b.text().includes("Restore an existing installation"));
-    expect(restore?.attributes("disabled")).toBeDefined();
+    expect(restore?.attributes("disabled")).toBeUndefined();
     await type(w, "setup-code", SETUP_CODE.toLowerCase());
     await submitForm(w);
 

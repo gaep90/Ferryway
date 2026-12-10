@@ -1,0 +1,310 @@
+"""Restore an existing installation: a first central writes its catalog copy to a local
+destination, a new central (empty database) is rebuilt from it with the master key in the
+setup wizard. Real restic; skipped without it (./dev py-test-restic)."""
+
+import asyncio
+import json
+import logging
+import stat
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+from psycopg import sql
+from sqlalchemy import select
+from sqlalchemy.engine import make_url
+
+from ferryway_central.config import Settings
+from ferryway_central.db.models import AuditEntry, Certificate, Node, User
+from ferryway_central.recovery import copier, locations
+from ferryway_central.recovery.restic import Restic
+from ferryway_central.security import keys
+from tests.agents import add_node, agent_client, channel, connect
+from tests.conftest import PG_URL, _libpq
+from tests.helpers import (
+    Admin,
+    Clock,
+    complete_setup,
+    install_clock,
+    login,
+    running,
+    sc,
+    session_of,
+    wizard_admin,
+    wizard_key,
+)
+from tests.recovery_fixtures import (
+    RESTIC,
+    local_access,
+    needs_restic,
+    provide_destinations,
+    registry_reset,  # noqa: F401 - fixture
+    restic_on_path,  # noqa: F401 - fixture
+)
+
+pytestmark = [needs_restic, pytest.mark.usefixtures("registry_reset", "restic_on_path")]
+
+OTHER_KEY = "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ"
+
+
+@pytest.fixture
+def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    return install_clock(monkeypatch)
+
+
+@pytest.fixture
+def dest(tmp_path: Path) -> Path:
+    path = tmp_path / "nas"
+    path.mkdir()
+    return path
+
+
+def destination(path: Path, root: str = "ferryway") -> dict[str, Any]:
+    return {"kind": "local", "params": {"path": str(path)}, "root": root}
+
+
+class Original:
+    """What the first central left behind."""
+
+    admin: Admin
+    node: Any
+    ca_pem: str
+
+
+def build_original(
+    tmp_path: Path, database_url: str, dest: Path, c: Clock, caplog: pytest.LogCaptureFixture
+) -> Original:
+    settings = Settings(data_dir=tmp_path / "first", database_url=database_url)
+    out = Original()
+    with running(settings, caplog) as (client, code):
+        out.admin = complete_setup(client, code, c)
+        login(client, c, out.admin.username, out.admin.password, out.admin.secret)
+        with agent_client(client) as agent:
+            out.node = add_node(client, agent, c, out.admin)
+        provide_destinations(local_access(dest))
+        r = client.post("/api/v1/recovery/catalog/copy")
+        assert r.status_code == 200, r.text
+        assert [x["ok"] for x in r.json()["results"]] == [True]
+        r = client.get("/api/v1/recovery/catalog")
+        assert r.status_code == 200
+        assert r.json()["state"]["targets"]["dest-1"]["ok"] is True
+        out.ca_pem = (settings.agent_endpoint_dir / "ca.pem").read_text()
+    locations.set_destinations_provider(None)
+    return out
+
+
+@pytest.fixture
+def fresh(tmp_path: Path, database_url: str) -> Iterator[Callable[[str], Settings]]:
+    """Settings of a second central with its own empty database: a SQLite file, or a new
+    database on the test PostgreSQL server (dropped afterwards)."""
+    created: list[str] = []
+
+    def make(name: str) -> Settings:
+        if not PG_URL:
+            url = f"sqlite+aiosqlite:///{tmp_path / (name + '.sqlite')}"
+        else:
+            base = make_url(database_url)
+            db = f"{base.database}_{name}"
+            with psycopg.connect(_libpq(PG_URL), autocommit=True) as conn:
+                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
+            created.append(db)
+            url = base.set(database=db).render_as_string(hide_password=False)
+        return Settings(data_dir=tmp_path / name, database_url=url)
+
+    yield make
+    if PG_URL:
+        with psycopg.connect(_libpq(PG_URL), autocommit=True) as conn:
+            for db in created:
+                conn.execute(
+                    sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(db))
+                )
+
+
+def inspect(client: TestClient, code: str | None, key: str, path: Path) -> Any:
+    return client.post(
+        "/api/v1/setup/restore/inspect",
+        json={"master_key": key, "destination": destination(path)},
+        headers=sc(code),
+    )
+
+
+def test_restore_an_existing_installation(
+    tmp_path: Path,
+    database_url: str,
+    fresh: Callable[[str], Settings],
+    dest: Path,
+    c: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    original = build_original(tmp_path, database_url, dest, c, caplog)
+    key = original.admin.master_key
+    settings = fresh("second")
+    responses: list[str] = []
+    with running(settings, caplog) as (client, code):
+        assert code is not None
+        r = client.get("/api/v1/setup/restore/kinds")
+        assert r.status_code == 200 and "local" in r.json()["kinds"]
+
+        r = inspect(client, "WRONG-CODE", key, dest)
+        assert r.status_code in (401, 403)
+        r = inspect(client, code, "not-a-key", dest)
+        assert (r.status_code, r.json()["code"]) == (422, "master_key_invalid")
+        r = inspect(client, code, OTHER_KEY, dest)
+        assert (r.status_code, r.json()["code"]) == (422, "master_key_wrong")
+        r = inspect(client, code, key, tmp_path / "empty")
+        assert (r.status_code, r.json()["code"]) == (404, "catalog_not_found")
+        r = client.post(
+            "/api/v1/setup/restore/inspect",
+            json={"master_key": key, "destination": {"kind": "smb", "params": {}}},
+            headers=sc(code),
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "kind_unsupported")
+
+        r = inspect(client, code, key, dest)
+        assert r.status_code == 200, r.text
+        info = r.json()
+        responses.append(r.text)
+        assert info["compatible"] is True and info["reason"] is None
+        assert info["counts"]["users"] == 1 and info["counts"]["nodes"] == 1
+        assert info["versions"] == 1
+
+        body = {"master_key": key, "destination": destination(dest), "snapshot_id": "0" * 64}
+        r = client.post("/api/v1/setup/restore/apply", json=body, headers=sc(code))
+        assert (r.status_code, r.json()["code"]) == (404, "snapshot_gone")
+
+        body["snapshot_id"] = info["snapshot_id"]
+        r = client.post("/api/v1/setup/restore/apply", json=body, headers=sc(code))
+        assert r.status_code == 200, r.text
+        responses.append(r.text)
+        out = r.json()
+        assert out["mode"] == "ready"
+        assert out["report"]["catalog_snapshot"] == info["snapshot_id"]
+        assert out["report"]["catalog_checked"] is False  # no provider in this version
+
+        assert client.get("/api/v1/setup/status").json()["mode"] == "ready"
+        r = client.post("/api/v1/setup/restore/inspect", json={}, headers=sc(code))
+        assert r.status_code in (401, 403, 409, 422)
+
+        # The same users sign in with their own password and 2FA.
+        login(client, c, original.admin.username, original.admin.password, original.admin.secret)
+        r = client.get("/api/v1/recovery/report")
+        assert r.status_code == 200 and r.json()["report"] == out["report"]
+        with session_of(client) as db:
+            assert [u.username for u in db(select(User))] == [original.admin.username]
+            assert [str(n.id) for n in db(select(Node))] == [original.node.node_id]
+            assert len(db(select(Certificate))) == 1
+            actions = [e.action for e in db(select(AuditEntry))]
+        assert "catalog.restore" in actions and "node.enroll" in actions
+
+        # The CA came back: same agent-port trust file, and the node's certificate is accepted.
+        assert (settings.agent_endpoint_dir / "ca.pem").read_text() == original.ca_pem
+        with agent_client(client) as agent, channel(agent, original.node.fingerprint) as ws:
+            welcome = connect(ws)
+            assert welcome.node_id == original.node.node_id
+
+    key_file = settings.key_file
+    assert keys.read_master_key_file(key_file) == keys.parse_master_key(key)
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+    # A restart finds a completed installation.
+    with running(settings, caplog) as (client, code):
+        assert code is None
+        login(client, c, original.admin.username, original.admin.password, original.admin.secret)
+
+    # No secret in the logs or answers.
+    ks = keys.KeySet(keys.parse_master_key(key))
+    logged = "\n".join(r.getMessage() for r in caplog.records)
+    for secret in (key, key.replace("-", ""), ks.catalog_password(), original.admin.password):
+        assert secret not in logged
+        for text in responses:
+            assert secret not in text
+
+
+def test_catalog_from_a_newer_schema_is_refused(
+    fresh: Callable[[str], Settings], dest: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    master = keys.parse_master_key(OTHER_KEY)
+    ks = keys.KeySet(master)
+    body = {
+        "format": "ferryway-catalog",
+        "format_version": 1,
+        "schema_revision": "s99_0001",
+        "ferryway_version": "9.0.0",
+        "created_at": "2026-12-10T10:00:00+00:00",
+        "tables": [],
+    }
+    r = Restic(locations.catalog_location(local_access(dest)), ks.catalog_password(), binary=RESTIC)
+
+    async def write() -> str:
+        return await copier.write_catalog(r, json.dumps(body).encode(), "s99_0001")
+
+    snapshot_id = asyncio.run(write())
+    settings = fresh("third")
+    with running(settings, caplog) as (client, code):
+        r2 = inspect(client, code, OTHER_KEY, dest)
+        assert r2.status_code == 200, r2.text
+        assert (r2.json()["compatible"], r2.json()["reason"]) == (False, "catalog_too_new")
+        r2 = client.post(
+            "/api/v1/setup/restore/apply",
+            json={
+                "master_key": OTHER_KEY,
+                "destination": destination(dest),
+                "snapshot_id": snapshot_id,
+            },
+            headers=sc(code),
+        )
+        assert (r2.status_code, r2.json()["code"]) == (422, "catalog_too_new")
+        assert client.get("/api/v1/setup/status").json()["mode"] == "setup"
+    assert not settings.key_file.exists()
+
+
+def test_restore_refused_when_the_wizard_made_another_key(
+    tmp_path: Path,
+    database_url: str,
+    fresh: Callable[[str], Settings],
+    dest: Path,
+    c: Clock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    original = build_original(tmp_path, database_url, dest, c, caplog)
+    settings = fresh("fourth")
+    with running(settings, caplog) as (client, code):
+        wizard_admin(client, code, c)
+        wizard_key(client, code)  # a new master key, different from the saved one
+        info = inspect(client, code, original.admin.master_key, dest).json()
+        r = client.post(
+            "/api/v1/setup/restore/apply",
+            json={
+                "master_key": original.admin.master_key,
+                "destination": destination(dest),
+                "snapshot_id": info["snapshot_id"],
+            },
+            headers=sc(code),
+        )
+        assert (r.status_code, r.json()["code"]) == (409, "master_key_exists")
+        assert client.get("/api/v1/setup/status").json()["mode"] == "setup"
+        with session_of(client) as db:
+            failures = [
+                e.detail for e in db(select(AuditEntry).where(AuditEntry.action == "setup.restore"))
+            ]
+        assert failures == [{"reason": "master_key_exists"}]
+
+
+def test_admin_endpoints_need_an_admin(
+    tmp_path: Path, database_url: str, c: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    settings = Settings(data_dir=tmp_path / "solo", database_url=database_url)
+    with running(settings, caplog) as (client, code):
+        assert client.get("/api/v1/recovery/report").status_code == 503
+        admin = complete_setup(client, code, c)
+        assert client.get("/api/v1/recovery/report").status_code == 401
+        login(client, c, admin.username, admin.password, admin.secret)
+        assert client.get("/api/v1/recovery/report").json() == {"report": None}
+        r = client.post("/api/v1/recovery/catalog/copy")
+        assert r.status_code == 200 and r.json() == {"results": []}  # no destination yet
+        r = client.post("/api/v1/recovery/compare")
+        assert r.status_code == 200
+        assert r.json()["report"]["destinations"] == []

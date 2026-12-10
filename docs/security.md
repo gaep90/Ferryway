@@ -108,12 +108,12 @@ the defence must live on the destination itself, out of the central's reach:
 - Save it outside Ferryway when it is shown during setup: a password manager or a printed copy
   kept somewhere safe. It is shown once only.
 - Without the master key and without the central, the copies cannot be read by anyone, including
-  you. With the master key and access to one destination, everything can be rebuilt (planned
-  recovery procedure).
+  you. With the master key and access to one destination, everything can be rebuilt
+  ([recovery guide](recovery.md)).
 - On the central the key sits in its own file (mode 0600). Include that machine's protection in
   your plan: anyone who can read the file can decrypt every copy.
 - A "verify the key" function and a reminder every six months are planned; try the recovery
-  procedure at least once after installation when it becomes available.
+  procedure ([recovery guide](recovery.md)) at least once after installation.
 
 ### Keep the central dedicated
 

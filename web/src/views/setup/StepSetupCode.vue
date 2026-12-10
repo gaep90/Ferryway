@@ -7,7 +7,7 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 
 defineProps<{ resumeLabel: string | null; rejected: boolean }>();
-const emit = defineEmits<{ next: [code: string] }>();
+const emit = defineEmits<{ next: [code: string]; restore: [code: string] }>();
 const { t } = useI18n();
 
 const code = ref("");
@@ -21,6 +21,18 @@ function submit() {
   }
   error.value = "";
   emit("next", value);
+  code.value = "";
+}
+
+/** "Restore an existing installation" needs the setup code too: every wizard call checks it. */
+function restore() {
+  const value = code.value.trim().toUpperCase();
+  if (!value) {
+    error.value = t("recovery.codeFirst");
+    return;
+  }
+  error.value = "";
+  emit("restore", value);
   code.value = "";
 }
 </script>
@@ -51,11 +63,11 @@ function submit() {
       </UiButton>
     </form>
     <div class="border-t border-zinc-200 pt-4 dark:border-zinc-800">
-      <UiButton variant="secondary" disabled aria-describedby="restore-hint">
+      <UiButton variant="secondary" aria-describedby="restore-hint" data-testid="restore-start" @click="restore">
         <History class="size-4" aria-hidden="true" />
         {{ t("setup.code.restore") }}
       </UiButton>
-      <p id="restore-hint" class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{{ t("setup.code.restoreHint") }}</p>
+      <p id="restore-hint" class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{{ t("recovery.entryHint") }}</p>
     </div>
   </div>
 </template>

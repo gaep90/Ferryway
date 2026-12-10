@@ -291,6 +291,43 @@ cmd_go_test_race() {
   run -e GOCACHE=/src/.cache/go-build-race -e GOMODCACHE=/src/.cache/go-mod -e CGO_ENABLED=1 \
       -e GOFLAGS=-modcacherw "$img" sh -c "set -e; cd agent && go test -race -count=1 ${*:-./...}"
 }
+
+# Catalog copy and recovery tests (stage 11) need restic. The pinned binary is copied out of the
+# official image into .cache (never installed on the host) and given to the tests in
+# FERRYWAY_TEST_RESTIC; without it those tests are skipped. FW_TEST_NAME_PREFIX names the
+# throwaway containers and network (default fw-test).
+restic_for_tests() {
+  local img=restic/restic:0.20.0 out=.cache/restic-0.20.0
+  [ -x "$out/restic" ] && return 0
+  mkdir -p "$out"
+  docker run --rm --name "${FW_TEST_NAME_PREFIX:-fw-test}-restic-$$" -u "$(id -u):$(id -g)" \
+    -v "$ROOT/$out":/out --entrypoint cp "$img" /usr/bin/restic /out/restic
+}
+cmd_py_test_restic() {
+  restic_for_tests
+  PY_ARGS=(-e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic)
+  cmd_py_test "$@"
+}
+# Same as py-test-restic against a throwaway PostgreSQL (removed afterwards).
+cmd_py_test_pg_restic() {
+  local id net pg pw i
+  restic_for_tests
+  id="${FW_TEST_NAME_PREFIX:-fw-test}-$$-$RANDOM"; net="$id"; pg="$id-pg"; pw="test-only-$RANDOM$RANDOM"
+  # shellcheck disable=SC2064
+  trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
+  docker network create "$net" >/dev/null
+  docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+  for i in $(seq 1 60); do
+    docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
+    [ "$i" = 60 ] && { echo "postgres did not start" >&2; docker logs "$pg" >&2; return 1; }
+    sleep 1
+  done
+  PY_ARGS=(--network "$net" -e "FERRYWAY_TEST_DATABASE_URL=postgresql+psycopg://ferryway:$pw@pg:5432/ferryway"
+    -e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic)
+  cmd_py_test "$@"
+}
+
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 

@@ -170,3 +170,30 @@ func TestNormalizeRepositoryID(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogPasswordVectors(t *testing.T) {
+	found := 0
+	for i, v := range loadVectors(t) {
+		if v.Label != LabelCatalog {
+			continue
+		}
+		found++
+		key, err := ParseMasterKey(v.MasterKey)
+		if err != nil {
+			t.Fatalf("vector %d: parse master key: %v", i, err)
+		}
+		pw, err := CatalogPassword(key)
+		if err != nil {
+			t.Fatalf("vector %d: catalog password: %v", i, err)
+		}
+		if v.ExpectedPassword == "" || pw != v.ExpectedPassword {
+			t.Errorf("vector %d: catalog password differs", i)
+		}
+	}
+	if found < 3 {
+		t.Fatalf("%d catalog vectors, want at least 3", found)
+	}
+	if _, err := CatalogPassword(make([]byte, 31)); err == nil {
+		t.Error("a short master key was accepted")
+	}
+}

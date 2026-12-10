@@ -322,8 +322,8 @@ flowchart TD
   never reach an agent.
 - **Offline recovery**: with the master key, a small offline tool
   ([`tools/recover`](../tools/recover/README.md)) gives the password of any repository, which can
-  then be opened with plain restic, without Ferryway. Key derivation is built; the rest of the
-  recovery tool is planned.
+  then be opened with plain restic, without Ferryway; it also gives the catalog password
+  ([recovery guide](recovery.md)).
 
 ## Backup flow (planned)
 
@@ -354,7 +354,7 @@ The agent restarts the stack in every case: success, error, timeout, cancellatio
 connection, agent or node restart. Only containers that were running are restarted. If the stack
 does not become healthy within the time limit, the most severe alert is raised.
 
-## Losing the central (planned)
+## Losing the central
 
 The central is protected by a copy of its own catalog (nodes, stacks, schedules, destinations,
 copies, definitions, users, settings and the certificate authority), stored in a dedicated
@@ -362,7 +362,7 @@ repository on every destination and encrypted with a key derived from the master
 master key and access to one destination, a new central can be rebuilt with "restore an existing
 installation"; agents reconnect on their own if the central keeps the same address. Without the
 central and without the catalog, the offline tool and restic still open every copy. Without the
-master key, copies cannot be read by anyone.
+master key, copies cannot be read by anyone. Procedure: [recovery guide](recovery.md).
 
 ## What runs where
 
