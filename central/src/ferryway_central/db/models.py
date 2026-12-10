@@ -461,9 +461,15 @@ class PortainerInstance(Entity):
 
 
 class Operation(Entity):
-    """An operation sent to an agent (minimal form: fast reads). ``id`` is also the wire id.
-    ``params`` holds what the central needs to resend or check the answer (never secrets);
-    ``detail`` is safe text."""
+    """An operation sent to an agent. ``id`` is also the wire id. ``params`` holds what the
+    central needs to resend or check the answer (never secrets); ``detail`` is safe text.
+
+    Stage 4 uses the minimal form (fast reads). Stage 6 adds the long-operation columns (all
+    nullable, revision ``s6c1``): ``pending`` is the specification's "waiting" state; for a
+    long operation ``deadline_at`` is the queue deadline while it waits and the delivery
+    deadline once sent; ``finished_at`` is set only by a final state (never by ``unknown``,
+    whose start is ``unknown_since``). ``result`` is the safe summary of the agent's result
+    (no secrets, no definition text)."""
 
     __tablename__ = "operations"
     __table_args__ = (CheckConstraint(_in("status", OperationStatus), name="status"),)
@@ -480,6 +486,19 @@ class Operation(Entity):
     started_at: Mapped[datetime | None]
     finished_at: Mapped[datetime | None]
     detail: Mapped[str | None] = mapped_column(String(512))
+    # --- stage 6 (long operations) ---
+    failure_reason: Mapped[str | None] = mapped_column(String(64))
+    warnings: Mapped[int | None] = mapped_column(Integer)
+    retry_of: Mapped[UUID | None]
+    schedule_id: Mapped[UUID | None]
+    repository_id: Mapped[UUID | None]
+    copy_kind: Mapped[str | None] = mapped_column(String(16))
+    sent_at: Mapped[datetime | None]
+    unknown_since: Mapped[datetime | None]
+    unknown_alerted_at: Mapped[datetime | None]
+    cancel_requested_at: Mapped[datetime | None]
+    closed_by: Mapped[str | None] = mapped_column(String(64))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class NodeInventory(Entity):
@@ -618,3 +637,8 @@ class DefinitionVersion(Entity):
     drift: Mapped[str | None] = mapped_column(String(16))
     compose_version: Mapped[str | None] = mapped_column(String(64))
     operation_id: Mapped[UUID | None]
+
+
+# Stage 6 models live in their own modules; importing them here registers their tables on
+# ``Base.metadata`` for migrations and for every user of this module.
+from ferryway_central.db import models_grants, models_operations  # noqa: E402, F401

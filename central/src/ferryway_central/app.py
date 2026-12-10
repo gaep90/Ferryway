@@ -6,7 +6,8 @@ does not exist yet -> take the single-instance lease -> purge expired rows (then
 mark every node disconnected -> load or create the internal proxy secret -> write the
 agent port certificate files (then hourly) -> start the rclone process of every enabled
 destination (stage 5) -> start the node monitor -> mark operations left
-open by a previous run as ``unknown``, start the operation sweeper and the Portainer matching
+open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), start the
+operation sweepers (fast reads and backups) and the Portainer matching
 (every 5 minutes). While setup is not completed a new setup code is generated and logged once
 at WARNING. Shutdown closes the agent channels, stops the operation and Portainer tasks,
 cancels the background tasks and releases the lease.
@@ -42,6 +43,7 @@ from ferryway_central.agent_api import create_agent_app
 from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
 from ferryway_central.auth.csrf import CsrfHeaderMiddleware
+from ferryway_central.backup.service import BackupService
 from ferryway_central.channel.monitor import Monitor
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
@@ -168,6 +170,8 @@ def create_app(
         monitor = Monitor(runtime)
         ops = runtime.ops = Dispatcher(runtime)
         portainer = runtime.portainer = PortainerSync(runtime)
+        backups = runtime.backups = BackupService(runtime)
+        await backups.recover()
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -182,6 +186,7 @@ def create_app(
             asyncio.create_task(agent_endpoint.maintain(runtime)),
             asyncio.create_task(monitor.run()),
             asyncio.create_task(ops.run()),
+            asyncio.create_task(backups.run()),
             asyncio.create_task(portainer.run()),
             asyncio.create_task(rclone_sup.housekeeping()),
         ]
@@ -193,6 +198,7 @@ def create_app(
             agent_app.state.proxy_secret = None
             await runtime.channels.close_all()
             await ops.close()
+            await backups.close()
             await portainer.close()
             await rclone_sup.close()
             for task in tasks:

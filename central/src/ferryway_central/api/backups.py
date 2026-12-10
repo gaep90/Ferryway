@@ -1,0 +1,257 @@
+"""Backups of a stack (``/api/v1/stacks/{id}/…``): "back up now", copies, downtime history,
+the first-copy estimate and the backup settings (downtime limit, health timeout).
+
+Every role reads copies, history and the estimate; starting a backup and changing the
+settings need the admin role. Actions are audited with ids only.
+"""
+
+from datetime import datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from ferryway_central import audit
+from ferryway_central.api.operations import Backups
+from ferryway_central.api.schemas import Input
+from ferryway_central.auth.deps import AdminUser, CurrentUser, Db, client_ip, require_ready
+from ferryway_central.backup import model as m
+from ferryway_central.db.models import Operation, Stack
+from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.stacks.errors import StackError
+
+router = APIRouter(tags=["backups"], dependencies=[Depends(require_ready)])
+
+
+async def _stack(db: Db, stack_id: UUID) -> Stack:
+    stack = await db.get(Stack, stack_id)
+    if stack is None or stack.deleted_at is not None:
+        raise StackError("stack not found", status=404, code="not_found")
+    return stack
+
+
+class BackupStarted(BaseModel):
+    operation_id: UUID
+    queued: bool
+    """True when the node is busy (or offline): the backup waits its turn."""
+
+
+@router.post("/stacks/{stack_id}/backup", status_code=status.HTTP_202_ACCEPTED)
+async def back_up_now(
+    stack_id: UUID, request: Request, admin: AdminUser, db: Db, service: Backups
+) -> BackupStarted:
+    actor, name = admin.id, admin.username
+    await _stack(db, stack_id)
+    await db.commit()
+    op_id, queued = await service.request(stack_id, str(actor))
+    await audit.record(
+        db,
+        action="backup.request",
+        actor=actor,
+        actor_name=name,
+        target=f"stack:{stack_id}",
+        ip=client_ip(request),
+        detail={"operation": str(op_id), "queued": queued},
+    )
+    await db.commit()
+    return BackupStarted(operation_id=op_id, queued=queued)
+
+
+class CopyOut(BaseModel):
+    id: UUID
+    operation_id: UUID | None
+    repository_id: UUID
+    kind: str
+    data_snapshot_id: str
+    meta_snapshot_id: str | None
+    snapshot_time: datetime | None
+    size_bytes: int | None
+    data_added_bytes: int | None
+    file_count: int | None
+    duration_s: float | None
+    complete: bool
+    unreadable_count: int
+    downtime_ms: int | None
+    status: str
+    """``ok`` or ``meta_pending`` (the metadata snapshot is retried every 10 minutes)."""
+    created_at: datetime
+
+
+@router.get("/stacks/{stack_id}/copies")
+async def list_copies(
+    stack_id: UUID,
+    _user: CurrentUser,
+    db: Db,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[CopyOut]:
+    await _stack(db, stack_id)
+    rows = await db.scalars(
+        select(BackupCopy)
+        .where(BackupCopy.stack_id == stack_id)
+        .order_by(BackupCopy.created_at.desc())
+        .limit(limit)
+    )
+    return [
+        CopyOut(
+            id=c.id,
+            operation_id=c.operation_id,
+            repository_id=c.repository_id,
+            kind=c.kind,
+            data_snapshot_id=c.data_snapshot_id,
+            meta_snapshot_id=c.meta_snapshot_id,
+            snapshot_time=c.snapshot_time,
+            size_bytes=c.size_bytes,
+            data_added_bytes=c.data_added_bytes,
+            file_count=c.file_count,
+            duration_s=c.duration_s,
+            complete=c.complete,
+            unreadable_count=c.unreadable_count,
+            downtime_ms=c.downtime_ms,
+            status=c.status,
+            created_at=c.created_at,
+        )
+        for c in rows
+    ]
+
+
+class DowntimeOut(BaseModel):
+    operation_id: UUID
+    state: str
+    failure_reason: str | None
+    at: datetime
+    downtime_ms: int | None
+    limit_reached: bool
+
+
+@router.get("/stacks/{stack_id}/downtime")
+async def downtime_history(
+    stack_id: UUID,
+    _user: CurrentUser,
+    db: Db,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[DowntimeOut]:
+    """Real downtime of every finished backup that stopped the stack (specification: it stays
+    in the stack's history), newest first."""
+    await _stack(db, stack_id)
+    rows = await db.scalars(
+        select(Operation)
+        .where(
+            Operation.stack_id == stack_id,
+            Operation.type == m.TYPE_BACKUP,
+            Operation.status.in_(m.FINAL),
+        )
+        .order_by(Operation.id.desc())
+        .limit(limit)
+    )
+    out: list[DowntimeOut] = []
+    for op in rows:
+        result = op.result or {}
+        if not result.get("stack_touched"):
+            continue
+        downtime = result.get("downtime_ms")
+        out.append(
+            DowntimeOut(
+                operation_id=op.id,
+                state=op.status,
+                failure_reason=op.failure_reason,
+                at=op.finished_at or op.created_at,
+                downtime_ms=downtime if isinstance(downtime, int) else None,
+                limit_reached=op.failure_reason == "downtime_limit",
+            )
+        )
+    return out
+
+
+class EstimateOut(BaseModel):
+    first_copy: bool
+    included_bytes: int | None
+    """Size of the included volumes and binds; null while the node cannot measure it."""
+    throughput_bytes_per_s: float
+    throughput_source: str
+    """``observed`` (the node's past copies) or ``default``."""
+    limit_s: int
+    covered_bytes: int
+    """What the downtime limit covers at that throughput."""
+    estimate_s: float | None
+    over_limit: bool | None
+
+
+@router.get("/stacks/{stack_id}/estimate")
+async def first_copy_estimate(stack_id: UUID, _user: CurrentUser, db: Db) -> EstimateOut:
+    """Before the first copy the stack stays stopped for the whole upload (specification,
+    downtime): the duration is estimated from the node's observed throughput. The sizes of
+    volumes and binds need a size read on the node that the agent does not offer yet, so
+    ``included_bytes`` is null and the page shows what the limit covers instead."""
+    stack = await _stack(db, stack_id)
+    count = int(
+        await db.scalar(
+            select(func.count()).select_from(BackupCopy).where(BackupCopy.stack_id == stack_id)
+        )
+        or 0
+    )
+    recent = (
+        select(BackupCopy.size_bytes, BackupCopy.duration_s)
+        .where(
+            BackupCopy.node_id == stack.node_id,
+            BackupCopy.duration_s > 0,
+            BackupCopy.size_bytes > 0,
+        )
+        .order_by(BackupCopy.created_at.desc())
+        .limit(20)
+        .subquery()
+    )
+    sums = (
+        await db.execute(select(func.sum(recent.c.size_bytes), func.sum(recent.c.duration_s)))
+    ).one()
+    size_sum, duration_sum = sums
+    if size_sum and duration_sum:
+        throughput, source = float(size_sum) / float(duration_sum), "observed"
+    else:
+        throughput, source = float(m.DEFAULT_THROUGHPUT), "default"
+    limit_s = stack.max_downtime_minutes * 60
+    return EstimateOut(
+        first_copy=count == 0,
+        included_bytes=None,
+        throughput_bytes_per_s=throughput,
+        throughput_source=source,
+        limit_s=limit_s,
+        covered_bytes=int(throughput * limit_s),
+        estimate_s=None,
+        over_limit=None,
+    )
+
+
+class BackupSettingsIn(Input):
+    max_downtime_minutes: Annotated[int, Field(ge=1, le=1440)]
+    health_timeout_minutes: Annotated[int, Field(ge=1, le=60)]
+
+
+class BackupSettingsOut(BaseModel):
+    max_downtime_minutes: int
+    health_timeout_minutes: int
+
+
+@router.put("/stacks/{stack_id}/backup-settings")
+async def update_backup_settings(
+    stack_id: UUID, body: BackupSettingsIn, request: Request, admin: AdminUser, db: Db
+) -> BackupSettingsOut:
+    stack = await _stack(db, stack_id)
+    stack.max_downtime_minutes = body.max_downtime_minutes
+    stack.health_timeout_minutes = body.health_timeout_minutes
+    detail: dict[str, Any] = {
+        "max_downtime_minutes": body.max_downtime_minutes,
+        "health_timeout_minutes": body.health_timeout_minutes,
+    }
+    await audit.record(
+        db,
+        action="stack.backup_settings",
+        actor=admin.id,
+        actor_name=admin.username,
+        target=f"stack:{stack.id}",
+        ip=client_ip(request),
+        detail=detail,
+    )
+    await db.commit()
+    return BackupSettingsOut(**detail)

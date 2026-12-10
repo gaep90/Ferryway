@@ -17,7 +17,9 @@
    the in-memory value of an open connection). Heartbeats carry Docker health and the agent
    clock (stored at most every :data:`HEARTBEAT_MIN_GAP`); renewal frames run
    :mod:`.renewal`, at most one per node every :func:`.renewal.min_interval`. Inventory and
-   operation frames go to :mod:`ferryway_central.operations.dispatcher` (stage 4). More than
+   operation frames go to :mod:`ferryway_central.operations.dispatcher` (stage 4); backup
+   frames (progress, logs, steps, Resync) to :mod:`ferryway_central.backup.service` (stage
+   6), which also fills ``Welcome.log_acks``. More than
    :data:`MAX_FRAMES_PER_WINDOW` frames or :data:`MAX_BYTES_PER_WINDOW` bytes in
    :data:`FRAME_WINDOW_SECONDS` close the connection.
 5. On close the node is marked disconnected only if this is still its current connection.
@@ -77,6 +79,7 @@ _ADMISSION_LOG_EVERY = 60.0
 _OPERATION_FRAMES = frozenset(
     {"inventory", "operation_accepted", "operation_rejected", "operation_result"}
 )
+_BACKUP_FRAMES = frozenset({"progress", "log_lines", "backup_step_event"})
 _admission_log = {"last": float("-inf")}
 
 
@@ -270,12 +273,18 @@ class ChannelSession:
             # Check the node's Portainer link (engine ID) now, not at the next periodic run.
             # Triggered before Welcome: once the agent sees Welcome, the run is pending.
             self.runtime.portainer.trigger()
+        log_acks = (
+            await self.runtime.backups.log_acks(conn.node_id)
+            if self.runtime.backups is not None
+            else {}
+        )
         await conn.send(
             pb.Frame(
                 welcome=pb.Welcome(
                     protocol_version=version,
                     central_time_unix_ms=_ms(utcnow()),
                     node_id=str(conn.node_id),
+                    log_acks=log_acks,
                 )
             )
         )
@@ -361,6 +370,16 @@ class ChannelSession:
             await self._installed(conn, frame.certificate_installed.serial, now)
         elif body == "resync":
             log.debug("node %s resync: %d entries", conn.node_name, len(frame.resync.entries))
+            if self.runtime.backups is not None:
+                await self.runtime.backups.on_resync(conn, frame.resync)
+        elif self.runtime.backups is not None and body in _BACKUP_FRAMES:
+            backups = self.runtime.backups
+            if body == "progress":
+                await backups.on_progress(conn, frame.progress)
+            elif body == "log_lines":
+                await backups.on_logs(conn, frame.log_lines)
+            else:
+                await backups.on_step(conn, frame.backup_step_event)
         elif body in (
             "hello",
             "welcome",
@@ -369,6 +388,7 @@ class ChannelSession:
             "cancel",
             "new_certificate",
             "log_ack",
+            "backup_result_ack",
         ):
             await conn.close(protocol.CLOSE_PROTOCOL_ERROR, f"unexpected frame {body}")
             raise _Closed
@@ -383,7 +403,6 @@ class ChannelSession:
             else:
                 await ops.on_result(conn, frame.operation_result)
         else:
-            # Progress and logs of long operations arrive from later stages on.
             log.debug("node %s sent %s; not handled yet", conn.node_name, body)
 
     async def _touch(self, node_id: UUID, now: datetime) -> None:
@@ -472,6 +491,8 @@ class ChannelSession:
         log.info("node %s disconnected", conn.node_name)
         if self.runtime.ops is not None:
             self.runtime.ops.spawn(self.runtime.ops.on_disconnect(conn.node_id))
+        if self.runtime.backups is not None:
+            self.runtime.backups.spawn(self.runtime.backups.on_disconnect(conn.node_id))
         task = asyncio.ensure_future(self._mark_disconnected(conn))
         self.hub.track(task)
         await asyncio.shield(task)

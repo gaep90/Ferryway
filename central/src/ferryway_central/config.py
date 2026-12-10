@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     107 bytes."""
     restic_cache_dir: Path = Path("/cache/restic")
     """restic's cache for the central's maintenance commands (a volume of its own)."""
+    metadata_dir: Path = Path("/ferryway")
+    """Where the central builds the metadata tree of a copy before ``restic backup`` (stage 6).
+    restic records this absolute path in the snapshot, so it is ``/ferryway`` in the container,
+    on a ``tmpfs`` (the tree holds the stack definition in clear for a moment)."""
 
     @model_validator(mode="after")
     def _derive_defaults(self) -> "Settings":

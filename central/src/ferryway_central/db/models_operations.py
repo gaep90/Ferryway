@@ -1,0 +1,155 @@
+"""ORM models of stage 6: operation steps and logs, resource locks, backup copies.
+
+The stage 4 :class:`~ferryway_central.db.models.Operation` is extended in place (nullable
+columns only, see revision ``s6c1``). ``repository_id`` columns carry no foreign key: the
+repository table belongs to stage 5 and the integrator may add the key once both are merged.
+The stand-in data grant of stage 5 lives in :mod:`ferryway_central.db.models_grants`.
+"""
+
+import enum
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Base, Entity, _in
+
+
+class StepState(enum.StrEnum):
+    PENDING = "pending"
+    RUNNING = "running"
+    DONE = "done"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+
+
+class LockMode(enum.StrEnum):
+    SHARED = "shared"
+    EXCLUSIVE = "exclusive"
+
+
+class LockResource(enum.StrEnum):
+    NODE = "node"
+    REPOSITORY = "repository"
+
+
+class CopyKind(enum.StrEnum):
+    SCHEDULED = "scheduled"
+    MANUAL = "manual"
+    PRE_RESTORE = "pre_restore"
+    MIGRATION = "migration"
+    IMAGE = "image"
+
+
+class CopyStatus(enum.StrEnum):
+    OK = "ok"
+    META_PENDING = "meta_pending"
+
+
+class OperationStep(Base):
+    """A step of a long operation (``prepare``, ``stop``, ``copy``, ``start``, ``health``,
+    ``metadata``, ``close``). ``message`` is safe text."""
+
+    __tablename__ = "operation_steps"
+    __table_args__ = (
+        CheckConstraint(_in("state", StepState), name="state"),
+        UniqueConstraint("operation_id", "name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    operation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("operations.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(32))
+    position: Mapped[int] = mapped_column(Integer)
+    state: Mapped[str] = mapped_column(String(16), default=StepState.PENDING.value)
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    message: Mapped[str | None] = mapped_column(String(512))
+
+
+class OperationLog(Base):
+    """A numbered log line of an operation (agent lines from 1; never secrets)."""
+
+    __tablename__ = "operation_logs"
+    __table_args__ = (UniqueConstraint("operation_id", "seq"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    operation_id: Mapped[UUID] = mapped_column(ForeignKey("operations.id", ondelete="CASCADE"))
+    seq: Mapped[int] = mapped_column(BigInteger)
+    at: Mapped[datetime]
+    level: Mapped[str] = mapped_column(String(8))
+    text: Mapped[str] = mapped_column(String(1024))
+
+
+class ResourceLock(Base):
+    """A lock held by an operation until it reaches a final state (never on a timeout)."""
+
+    __tablename__ = "resource_locks"
+    __table_args__ = (
+        CheckConstraint(_in("resource_type", LockResource), name="resource_type"),
+        CheckConstraint(_in("mode", LockMode), name="mode"),
+        UniqueConstraint("resource_type", "resource_id", "operation_id"),
+        Index("ix_resource_locks_resource", "resource_type", "resource_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    resource_type: Mapped[str] = mapped_column(String(16))
+    resource_id: Mapped[UUID]
+    operation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("operations.id", ondelete="CASCADE"), index=True
+    )
+    mode: Mapped[str] = mapped_column(String(16))
+    acquired_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class BackupCopy(Entity):
+    """A copy of a stack: the data snapshot written by the node and the metadata snapshot
+    written by the central, linked by the ``fw-op`` tag. ``status`` is ``meta_pending`` until
+    the metadata snapshot exists."""
+
+    __tablename__ = "backup_copies"
+    __table_args__ = (
+        CheckConstraint(_in("kind", CopyKind), name="kind"),
+        CheckConstraint(_in("status", CopyStatus), name="status"),
+        UniqueConstraint("operation_id"),
+    )
+
+    stack_id: Mapped[UUID] = mapped_column(ForeignKey("stacks.id", ondelete="CASCADE"), index=True)
+    repository_id: Mapped[UUID] = mapped_column(index=True)
+    operation_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("operations.id", ondelete="SET NULL")
+    )
+    """Null once the operation row has expired (copies outlive the operation history)."""
+    node_id: Mapped[UUID | None]
+    kind: Mapped[str] = mapped_column(String(16))
+    data_snapshot_id: Mapped[str] = mapped_column(String(64))
+    meta_snapshot_id: Mapped[str | None] = mapped_column(String(64))
+    snapshot_time: Mapped[datetime | None]
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    data_added_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    file_count: Mapped[int | None] = mapped_column(BigInteger)
+    duration_s: Mapped[float | None] = mapped_column(Float)
+    complete: Mapped[bool] = mapped_column(Boolean, default=True)
+    unreadable_count: Mapped[int] = mapped_column(Integer, default=0)
+    definition_version_id: Mapped[UUID | None]
+    downtime_ms: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16), default=CopyStatus.META_PENDING.value)
+    meta_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    meta_error: Mapped[str | None] = mapped_column(String(512))
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON)

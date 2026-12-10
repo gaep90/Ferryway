@@ -1,0 +1,1510 @@
+"""Backup operations on the central (stage 6 design, "Operation lifecycle", "Locks",
+"Steps", "Central contract"; specification "Backup", "Canale agente-centrale",
+"Pianificazione").
+
+Life of a backup (stored states; ``pending`` is the specification's "waiting"):
+
+1. ``request`` queues it (``pending``; at most one open backup per stack; refused while the
+   stack has one with an unknown outcome: the central never creates a replacement).
+2. One dispatch loop per node (:meth:`BackupService.kick`) starts the oldest queued backup
+   when the node is connected, has sent its ``Resync`` on this connection and holds no long
+   operation. It re-checks stack, node and round, takes the node lock (exclusive) and the
+   repository lock (shared) together, and runs the central preparation with the stack
+   running: inventory refresh, definition read, repository open or created, free space,
+   include list, parent snapshot. Any failure: ``failed``, stack untouched.
+3. Just before the frame leaves, in one transaction: the re-checks again, the data grant
+   (stage 5 interface) and ``sent`` with the delivery deadline (now + 5 min). The repository
+   password is derived from the master key for the frame only and never stored.
+4. ``OperationAccepted`` -> ``running``; ``Progress`` (kept in memory), ``BackupStepEvent``
+   (step rows), ``LogLines`` (stored, then ``LogAck``) while it runs.
+5. ``OperationResult`` (or a ``Resync`` entry carrying it) -> the final state; then
+   ``BackupResultAck``. A result is applied once and acknowledged every time. When it carries
+   a snapshot, the copy row is written and the metadata snapshot follows (the repository
+   lock is kept until that attempt ends); the node lock is released at once.
+6. Channel closed, no frame for 90 s or central restart while ``sent``/``running``:
+   ``unknown``, locks and grant kept, alert hook after one hour. The node's next ``Resync``
+   closes it with the real outcome. An operation that was never accepted and is absent from
+   the ``Resync`` was never journaled by the agent: it returns to the queue and is sent
+   again with the same id (the agent executes an id at most once).
+
+The stale restic lock of the specification's error table (``preflight_locked``) is removed
+with ``unlock --remove-all`` only when nothing else holds or uses the repository, then one
+retry operation is queued (``retry_of``); a retry is never retried.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import Coroutine
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ferryway_central import audit
+from ferryway_central.backup import grants, locks, metadata
+from ferryway_central.backup import model as m
+from ferryway_central.backup.alerting import OperationRef
+from ferryway_central.backup.storage import MIN_FREE_BYTES, RepositoryRef, StorageError
+from ferryway_central.channel.protocol import clean_text
+from ferryway_central.channel.registry import Connection, ConnectionClosedError
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import (
+    Component,
+    ComponentKind,
+    Node,
+    NodeStatus,
+    Operation,
+    OperationStatus,
+    Stack,
+    StackStatus,
+)
+from ferryway_central.db.models_grants import GrantEndReason, GrantMode
+from ferryway_central.db.models_operations import (
+    BackupCopy,
+    CopyKind,
+    CopyStatus,
+    LockMode,
+    LockResource,
+    OperationLog,
+    OperationStep,
+    StepState,
+)
+from ferryway_central.definitions import bundle as bundles
+from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.restic import ResticError
+from ferryway_central.runtime import Runtime
+from ferryway_central.stacks.errors import StackError
+
+log = logging.getLogger(__name__)
+
+SYSTEM = audit.SYSTEM
+_LEVELS = {
+    pb.LOG_LEVEL_DEBUG: "debug",
+    pb.LOG_LEVEL_INFO: "info",
+    pb.LOG_LEVEL_WARN: "warn",
+    pb.LOG_LEVEL_ERROR: "error",
+}
+
+
+class BackupRefusedError(StackError):
+    """A request that cannot be accepted; ``code`` and ``status`` for the API (a
+    :class:`StackError`, so the API's domain error handler answers it)."""
+
+    def __init__(
+        self, message: str, *, code: str, status: int = 409, operation_id: UUID | None = None
+    ) -> None:
+        super().__init__(message, status=status, code=code)
+        self.operation_id = operation_id
+
+
+class PrepareFailedError(Exception):
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _ms(at: datetime) -> int:
+    return int(at.timestamp() * 1000)
+
+
+def _uuid(text: str) -> UUID | None:
+    try:
+        return UUID(text)
+    except ValueError:
+        return None
+
+
+class BackupService:
+    def __init__(self, runtime: Runtime) -> None:
+        self.runtime = runtime
+        self.progress: dict[UUID, dict[str, Any]] = {}
+        """Latest ``Progress`` per running operation (not stored)."""
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._pumps: dict[UUID, asyncio.Lock] = {}
+        self._again: set[UUID] = set()
+        self._resynced: dict[UUID, UUID] = {}
+        """Node id -> id of the connection whose ``Resync`` has been processed."""
+        self._log_last: dict[UUID, int] = {}
+        self._last_meta_retry: datetime | None = None
+        self._last_purge: datetime | None = None
+        self._backup_ids: set[UUID] = set()
+
+    # --- tasks ------------------------------------------------------------------------------
+
+    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        async def guard() -> None:
+            try:
+                await coro
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("backup task failed")
+
+        wrapped = guard()
+        task = asyncio.ensure_future(wrapped)
+        self._tasks.add(task)
+
+        def done(t: asyncio.Task[Any]) -> None:
+            self._tasks.discard(t)
+            if t.cancelled():
+                wrapped.close()
+                coro.close()
+
+        task.add_done_callback(done)
+        return task
+
+    async def idle(self, timeout: float = 5.0) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while self._tasks and loop.time() < deadline:
+            await asyncio.wait(set(self._tasks), timeout=0.05)
+
+    async def close(self) -> None:
+        for task in list(self._tasks):
+            task.cancel()
+        for task in list(self._tasks):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def run(self, every: timedelta = timedelta(seconds=5)) -> None:
+        while True:
+            await asyncio.sleep(every.total_seconds())
+            try:
+                await self.sweep()
+            except Exception:
+                log.exception("backup sweep failed")
+
+    # --- helpers ----------------------------------------------------------------------------
+
+    async def owns(self, op_id: UUID) -> bool:
+        """True when ``op_id`` is a backup operation (frames are routed here)."""
+        if op_id in self._backup_ids:
+            return True
+        async with self.runtime.session_factory() as db:
+            type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
+        if type_ == m.TYPE_BACKUP:
+            self._backup_ids.add(op_id)
+            return True
+        return False
+
+    async def _ref(self, db: AsyncSession, op: Operation) -> OperationRef:
+        stack = await db.get(Stack, op.stack_id) if op.stack_id else None
+        node = await db.get(Node, op.node_id)
+        return OperationRef(
+            operation_id=op.id,
+            stack_id=op.stack_id,
+            stack_name=stack.name if stack else None,
+            node_id=op.node_id,
+            node_name=node.name if node else None,
+        )
+
+    async def _set_step(
+        self,
+        db: AsyncSession,
+        op_id: UUID,
+        name: str,
+        state: StepState,
+        message: str | None = None,
+        at: datetime | None = None,
+    ) -> None:
+        step = await db.scalar(
+            select(OperationStep).where(
+                OperationStep.operation_id == op_id, OperationStep.name == name
+            )
+        )
+        if step is None:
+            return
+        at = at or utcnow()
+        if state == StepState.RUNNING:
+            if step.state in (StepState.DONE.value, StepState.FAILED.value):
+                return
+            step.started_at = step.started_at or at
+        elif state != StepState.PENDING:
+            step.started_at = step.started_at or at
+            step.finished_at = at
+        step.state = state.value
+        if message is not None:
+            step.message = clean_text(message, 512) or None
+
+    async def _close_steps(self, db: AsyncSession, op_id: UUID, *, failed_running: bool) -> None:
+        """Steps still running become failed (or done), pending agent steps skipped."""
+        now = utcnow()
+        for step in await db.scalars(
+            select(OperationStep).where(OperationStep.operation_id == op_id)
+        ):
+            if step.state == StepState.RUNNING.value:
+                step.state = (StepState.FAILED if failed_running else StepState.DONE).value
+                step.finished_at = now
+            elif step.state == StepState.PENDING.value and step.name in m.AGENT_STEPS:
+                step.state = StepState.SKIPPED.value
+
+    def _conn(self, node_id: UUID) -> Connection | None:
+        return self.runtime.channels.get(node_id)
+
+    # --- requests (API) ---------------------------------------------------------------------
+
+    async def request(
+        self,
+        stack_id: UUID,
+        requested_by: str,
+        *,
+        kind: CopyKind = CopyKind.MANUAL,
+        schedule_id: UUID | None = None,
+        retry_of: UUID | None = None,
+    ) -> tuple[UUID, bool]:
+        """Queue a backup of the stack; returns (operation id, queued behind other work)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            stack = await db.get(Stack, stack_id)
+            if stack is None or stack.deleted_at is not None:
+                raise BackupRefusedError("stack not found", code="not_found", status=404)
+            if stack.status != StackStatus.PRESENT.value:
+                raise BackupRefusedError(
+                    "the stack is missing from its node; refresh the inventory",
+                    code="stack_missing",
+                )
+            node = await db.get(Node, stack.node_id)
+            if node is None or node.deleted_at is not None:
+                raise BackupRefusedError("node not found", code="not_found", status=404)
+            if node.status != NodeStatus.ACTIVE.value:
+                raise BackupRefusedError("the node is revoked", code="node_revoked")
+            existing = await db.scalar(
+                select(Operation)
+                .where(
+                    Operation.stack_id == stack_id,
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status.in_(m.ACTIVE),
+                )
+                .order_by(Operation.created_at)
+                .limit(1)
+            )
+            if existing is not None:
+                if existing.status == OperationStatus.UNKNOWN.value:
+                    raise BackupRefusedError(
+                        "the outcome of the previous backup of this stack is unknown; wait "
+                        "for the node to report it, or close it as failed on the Activity page",
+                        code="outcome_unknown",
+                        operation_id=existing.id,
+                    )
+                raise BackupRefusedError(
+                    "a backup of this stack is already queued or running",
+                    code="backup_already_queued",
+                    operation_id=existing.id,
+                )
+            op = Operation(
+                type=m.TYPE_BACKUP,
+                node_id=stack.node_id,
+                stack_id=stack.id,
+                status=OperationStatus.PENDING.value,
+                requested_by=requested_by,
+                params={"queue_deadline": (now + m.QUEUE_DEADLINE).isoformat()},
+                deadline_at=now + m.QUEUE_DEADLINE,
+                created_at=now,
+                copy_kind=kind.value,
+                schedule_id=schedule_id,
+                retry_of=retry_of,
+            )
+            db.add(op)
+            await db.flush()
+            for position, name in enumerate(m.STEPS):
+                db.add(OperationStep(operation_id=op.id, name=name, position=position))
+            busy = bool(await locks.holders(db, LockResource.NODE, stack.node_id))
+            ahead = await db.scalar(
+                select(func.count())
+                .select_from(Operation)
+                .where(
+                    Operation.node_id == stack.node_id,
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status.in_(m.ACTIVE),
+                    Operation.id != op.id,
+                )
+            )
+            node_id, op_id = stack.node_id, op.id
+            await db.commit()
+        self._backup_ids.add(op_id)
+        self.kick(node_id)
+        return op_id, busy or bool(ahead) or self._conn(node_id) is None
+
+    async def cancel(self, op_id: UUID) -> str:
+        """Cancel a backup; returns its state after the request (``cancelled`` at once when
+        it was only queued, otherwise unchanged until the agent reports)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.type != m.TYPE_BACKUP:
+                raise BackupRefusedError("operation not found", code="not_found", status=404)
+            if op.status in m.FINAL:
+                raise BackupRefusedError("the operation has already ended", code="finished")
+            op.cancel_requested_at = op.cancel_requested_at or now
+            held = await locks.held_by(db, op.id)
+            node_id, status = op.node_id, op.status
+            if status == OperationStatus.PENDING.value and not held:
+                await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
+                await db.commit()
+                self.kick(node_id)
+                return OperationStatus.CANCELLED.value
+            await db.commit()
+        if status in (OperationStatus.SENT.value, OperationStatus.RUNNING.value):
+            await self._send_cancel(node_id, op_id)
+        # pending with locks: the preparation sees the request before sending.
+        # unknown: the cancel goes out after the node's Resync if the entry still runs.
+        return status
+
+    async def _send_cancel(self, node_id: UUID, op_id: UUID) -> None:
+        conn = self._conn(node_id)
+        if conn is None:
+            return
+        with contextlib.suppress(ConnectionClosedError):
+            await conn.send(pb.Frame(cancel=pb.Cancel(operation_id=str(op_id))))
+
+    async def close_as_failed(self, op_id: UUID, closed_by: str) -> None:
+        """An administrator closes an ``unknown`` operation as failed; locks and grant end."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.type != m.TYPE_BACKUP:
+                raise BackupRefusedError("operation not found", code="not_found", status=404)
+            if op.status != OperationStatus.UNKNOWN.value:
+                raise BackupRefusedError(
+                    "only an operation with an unknown outcome can be closed", code="not_unknown"
+                )
+            op.closed_by = closed_by
+            await self._finalize(
+                db,
+                op,
+                OperationStatus.FAILED,
+                "closed_by_admin",
+                detail="closed by an administrator",
+                now=now,
+                grant_reason=GrantEndReason.REVOKED,
+            )
+            node_id = op.node_id
+            await db.commit()
+        self.kick(node_id)
+
+    async def _finalize(
+        self,
+        db: AsyncSession,
+        op: Operation,
+        status: OperationStatus,
+        reason: str | None,
+        *,
+        detail: str | None = None,
+        now: datetime,
+        grant_reason: GrantEndReason = GrantEndReason.FINISHED,
+    ) -> None:
+        """Final state for an operation with no agent result: locks and grant end, steps
+        close (caller commits)."""
+        op.status = status.value
+        op.finished_at = now
+        op.failure_reason = reason if status != OperationStatus.SUCCEEDED else None
+        if detail is not None:
+            op.detail = clean_text(detail, 512)
+        op.unknown_since = None
+        await locks.release(db, op.id)
+        await grants.end(
+            db,
+            op.id,
+            GrantEndReason.CANCELLED if status == OperationStatus.CANCELLED else grant_reason,
+            now,
+        )
+        await self._close_steps(db, op.id, failed_running=status != OperationStatus.CANCELLED)
+        for name in ("metadata", "close"):
+            await self._set_step(
+                db, op.id, name, StepState.SKIPPED if name == "metadata" else StepState.DONE
+            )
+        self.progress.pop(op.id, None)
+
+    # --- dispatch ---------------------------------------------------------------------------
+
+    def kick(self, node_id: UUID) -> None:
+        """Look for a backup to start on the node (cheap when there is none)."""
+        self.spawn(self._pump(node_id))
+
+    async def _pump(self, node_id: UUID) -> None:
+        lock = self._pumps.setdefault(node_id, asyncio.Lock())
+        if lock.locked():
+            self._again.add(node_id)
+            return
+        async with lock:
+            while True:
+                self._again.discard(node_id)
+                progressed = await self._dispatch_next(node_id)
+                if not progressed and node_id not in self._again:
+                    return
+
+    async def _dispatch_next(self, node_id: UUID) -> bool:
+        conn = self._conn(node_id)
+        if conn is None or self._resynced.get(node_id) != conn.id:
+            return False
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            if await locks.holders(db, LockResource.NODE, node_id):
+                return False
+            queued = list(
+                await db.scalars(
+                    select(Operation)
+                    .where(
+                        Operation.node_id == node_id,
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status == OperationStatus.PENDING.value,
+                    )
+                    .order_by(Operation.created_at, Operation.id)
+                )
+            )
+        for op in queued:
+            retry_at = (op.params or {}).get("retry_at")
+            if retry_at and datetime.fromisoformat(retry_at) > now:
+                continue
+            return await self._start(op.id)
+        return False
+
+    async def _recheck(self, db: AsyncSession, op: Operation) -> tuple[str, str] | None:
+        """Specification, delivery of operations: before sending, the round is active, the
+        stack exists (on that node) and the node is not revoked."""
+        stack = await db.get(Stack, op.stack_id) if op.stack_id else None
+        if stack is None or stack.deleted_at is not None:
+            return "stack_deleted", "the stack was removed"
+        if stack.node_id != op.node_id:
+            return "stack_moved", "the stack is now on another node"
+        if stack.status != StackStatus.PRESENT.value:
+            return "stack_missing", "the stack is missing from its node"
+        node = await db.get(Node, op.node_id)
+        if node is None or node.deleted_at is not None or node.status != NodeStatus.ACTIVE.value:
+            return "node_revoked", "the node is revoked or removed"
+        if not await self._round_active(db, op):
+            return "round_inactive", "the round of this backup is no longer active"
+        return None
+
+    async def _round_active(self, db: AsyncSession, op: Operation) -> bool:
+        """TODO(scheduling stage): a backup of a round is sent only while the round is
+        active. Manual backups have no round."""
+        return True
+
+    async def _start(self, op_id: UUID) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.status != OperationStatus.PENDING.value:
+                return False
+            if op.cancel_requested_at is not None:
+                await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
+                await db.commit()
+                return True
+            problem = await self._recheck(db, op)
+            if problem is not None:
+                await self._finalize(
+                    db, op, OperationStatus.SKIPPED, problem[0], detail=problem[1], now=now
+                )
+                await self._audit_end(db, op)
+                await db.commit()
+                return True
+            stack_id = op.stack_id
+            assert stack_id is not None
+        try:
+            repo = await self.runtime.backup_storage.repository_for(stack_id)
+        except StorageError as err:
+            await self._fail_unsent(op_id, err.code, str(err))
+            return True
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.status != OperationStatus.PENDING.value:
+                return False
+            taken = await locks.try_acquire(
+                db,
+                op.id,
+                [
+                    (LockResource.NODE, op.node_id, LockMode.EXCLUSIVE),
+                    (LockResource.REPOSITORY, repo.id, LockMode.SHARED),
+                ],
+            )
+            if not taken:
+                await db.rollback()
+                return False  # prune or check on the repository: woken when it ends
+            op.repository_id = repo.id
+            await self._set_step(db, op.id, "prepare", StepState.RUNNING, "central checks")
+            await db.commit()
+        try:
+            plan = await self._prepare(op_id, repo)
+        except PrepareFailedError as err:
+            await self._fail_unsent(op_id, err.code, str(err))
+            return True
+        await self._send(op_id, repo, plan)
+        return True
+
+    async def _wait_final(self, op_id: UUID, timeout: timedelta) -> str | None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout.total_seconds()
+        while loop.time() < deadline:
+            async with self.runtime.session_factory() as db:
+                status = await db.scalar(select(Operation.status).where(Operation.id == op_id))
+            if status is None or status not in m.OPEN:
+                return status
+            await asyncio.sleep(0.05)
+        return None
+
+    async def _prepare(self, op_id: UUID, repo: RepositoryRef) -> dict[str, Any]:
+        """Central preparation, the stack still running (specification, backup step 2)."""
+        from ferryway_central.operations.dispatcher import OperationRefusedError
+
+        ops = self.runtime.ops
+        if ops is None:
+            raise PrepareFailedError("operations are not available", code="unavailable")
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            assert op is not None and op.stack_id is not None
+            node_id, stack_id = op.node_id, op.stack_id
+        try:
+            inventory_id = await ops.request_inventory(node_id, SYSTEM)
+        except OperationRefusedError as err:
+            raise PrepareFailedError(str(err), code=err.code) from None
+        if await self._wait_final(inventory_id, m.READ_WAIT) != OperationStatus.SUCCEEDED.value:
+            raise PrepareFailedError(
+                "the node did not send a fresh inventory; check that its agent runs",
+                code="inventory_failed",
+            )
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            assert op is not None
+            problem = await self._recheck(db, op)
+        if problem is not None:
+            raise PrepareFailedError(problem[1], code=problem[0])
+        read_ok = False
+        try:
+            read_id, _ = await ops.request_definition_read(stack_id, SYSTEM)
+            status = await self._wait_final(read_id, m.READ_WAIT)
+            read_ok = status == OperationStatus.SUCCEEDED.value
+        except OperationRefusedError:
+            read_ok = False
+        notes: list[str] = []
+        async with self.runtime.session_factory() as db:
+            stack = await db.get(Stack, stack_id)
+            assert stack is not None
+            version = await bundles.latest(db, stack_id)
+            if version is None:
+                raise PrepareFailedError(
+                    "the stack definition could not be read; open the stack page and read it again",
+                    code="definition_missing",
+                )
+            if not read_ok:
+                notes.append(f"definition read failed: version {version.version} is used")
+            comps = list(
+                await db.scalars(
+                    select(Component).where(
+                        Component.stack_id == stack_id, Component.present.is_(True)
+                    )
+                )
+            )
+            volumes = sorted(
+                c.key for c in comps if c.kind == ComponentKind.VOLUME.value and c.included
+            )
+            binds = sorted(
+                c.key for c in comps if c.kind == ComponentKind.BIND.value and c.included
+            )
+            containers = sorted(c.key for c in comps if c.kind == ComponentKind.CONTAINER.value)
+            parent = await db.scalar(
+                select(BackupCopy.data_snapshot_id)
+                .where(BackupCopy.stack_id == stack_id, BackupCopy.repository_id == repo.id)
+                .order_by(BackupCopy.created_at.desc())
+                .limit(1)
+            )
+            plan = {
+                "stack_key": stack.key,
+                "volumes": volumes,
+                "binds": binds,
+                "containers": containers,
+                "parent_snapshot_id": parent or "",
+                "downtime_limit_s": max(60, stack.max_downtime_minutes * 60),
+                "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
+                "definition_version_id": str(version.id),
+                "definition_version": version.version,
+            }
+        if not volumes and not binds:
+            raise PrepareFailedError(
+                "nothing to copy: every volume and bind folder of the stack is excluded",
+                code="nothing_to_copy",
+            )
+        if not containers:
+            raise PrepareFailedError("the stack has no container", code="stack_missing")
+        storage = self.runtime.backup_storage
+        try:
+            await storage.ensure_repository(repo.id)
+            space = await storage.space(repo.id)
+        except StorageError as err:
+            raise PrepareFailedError(str(err), code=err.code) from None
+        if space.free_bytes is not None and space.free_bytes < MIN_FREE_BYTES:
+            raise PrepareFailedError(
+                "the destination is almost full; free some space or choose another destination",
+                code="destination_full",
+            )
+        plan["notes"] = notes
+        return plan
+
+    async def _fail_unsent(self, op_id: UUID, code: str, message: str) -> None:
+        """Failure before the frame left: the stack was never touched."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.status != OperationStatus.PENDING.value:
+                return
+            await self._set_step(db, op.id, "prepare", StepState.FAILED, message)
+            await self._finalize(db, op, OperationStatus.FAILED, code, detail=message, now=now)
+            op.result = {"outcome": "failed", "failure": code, "stack_touched": False}
+            ref = await self._ref(db, op)
+            await self._audit_end(db, op)
+            await db.commit()
+        self.runtime.backup_alerts.backup_failed(ref, code, False)
+
+    async def _send(self, op_id: UUID, repo: RepositoryRef, plan: dict[str, Any]) -> None:
+        keys = self.runtime.keys
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.status != OperationStatus.PENDING.value:
+                return
+            if op.cancel_requested_at is not None:
+                await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
+                await db.commit()
+                return
+            problem = await self._recheck(db, op)
+            if problem is not None:
+                await self._finalize(
+                    db, op, OperationStatus.SKIPPED, problem[0], detail=problem[1], now=now
+                )
+                await self._audit_end(db, op)
+                await db.commit()
+                return
+            conn = self._conn(op.node_id)
+            if conn is None or keys is None:
+                # The node went away during the preparation: back in the queue.
+                await locks.release(db, op.id)
+                await self._set_step(db, op.id, "prepare", StepState.PENDING)
+                await db.commit()
+                return
+            delivery = now + m.DELIVERY_DEADLINE
+            await grants.create(
+                db,
+                operation_id=op.id,
+                node_id=op.node_id,
+                repository_id=repo.id,
+                mode=GrantMode.WRITE,
+                expires_at=grants.backup_expiry(
+                    delivery, timedelta(seconds=int(plan["downtime_limit_s"]))
+                ),
+            )
+            notes = plan.pop("notes", [])
+            op.params = {**(op.params or {}), **plan, "retry_at": None}
+            op.status = OperationStatus.SENT.value
+            op.sent_at = now
+            op.deadline_at = delivery
+            if notes:
+                await self._set_step(db, op.id, "prepare", StepState.RUNNING, "; ".join(notes))
+            node_id, stack_id = op.node_id, op.stack_id
+            await db.commit()
+        frame = pb.Operation(
+            operation_id=str(op_id),
+            type=m.TYPE_BACKUP,
+            deadline_unix_ms=_ms(delivery),
+            backup=pb.BackupParams(
+                stack_key=plan["stack_key"],
+                stack_id=str(stack_id),
+                volumes=plan["volumes"],
+                binds=plan["binds"],
+                containers=plan["containers"],
+                repository_url=await self._repository_url(repo),
+                repository_password=keys.repository_password(repo.id),
+                parent_snapshot_id=plan["parent_snapshot_id"],
+                downtime_limit_s=int(plan["downtime_limit_s"]),
+                health_timeout_s=int(plan["health_timeout_s"]),
+            ),
+        )
+        try:
+            await conn.send(pb.Frame(operation=frame))
+        except ConnectionClosedError:
+            await self._to_unknown([op_id], "node_disconnected")
+        del frame
+        log.info("backup %s sent to node %s", op_id, node_id)
+
+    async def _repository_url(self, repo: RepositoryRef) -> str:
+        """``https://<agent endpoint>/repo/<destination>/<repository>/``: the same host and
+        port as the agent's central address (stage 6 central contract)."""
+        from ferryway_central import settings_store
+
+        async with self.runtime.session_factory() as db:
+            host = await settings_store.get(db, settings_store.AGENT_HOST)
+            port = await settings_store.get(db, settings_store.AGENT_PORT)
+        authority = host or "localhost"
+        if ":" in authority and not authority.startswith("["):
+            authority = f"[{authority}]"
+        if port and port != 443:
+            authority = f"{authority}:{port}"
+        return f"https://{authority}/repo/{repo.destination_id}/{repo.id}/"
+
+    # --- frames from the agent --------------------------------------------------------------
+
+    async def _own_op(self, db: AsyncSession, conn: Connection, op_id: UUID) -> Operation | None:
+        op = await db.get(Operation, op_id)
+        if op is None or op.type != m.TYPE_BACKUP or op.node_id != conn.node_id:
+            return None
+        return op
+
+    async def on_accepted(self, conn: Connection, op_id: UUID) -> None:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await self._own_op(db, conn, op_id)
+            if op is None or op.status not in (
+                OperationStatus.SENT.value,
+                OperationStatus.UNKNOWN.value,
+            ):
+                return
+            op.status = OperationStatus.RUNNING.value
+            op.started_at = op.started_at or now
+            op.unknown_since = None
+            cancel = op.cancel_requested_at is not None
+            await db.commit()
+        if cancel:
+            await self._send_cancel(conn.node_id, op_id)
+
+    async def on_rejected(self, conn: Connection, msg: pb.OperationRejected) -> None:
+        op_id = _uuid(msg.operation_id)
+        if op_id is None:
+            return
+        now = utcnow()
+        detail = clean_text(msg.detail, 256)
+        async with self.runtime.session_factory() as db:
+            op = await self._own_op(db, conn, op_id)
+            if op is None or op.status not in (
+                OperationStatus.SENT.value,
+                OperationStatus.UNKNOWN.value,
+            ):
+                return
+            if msg.reason == pb.REJECT_REASON_DUPLICATE:
+                # The agent has the id in its journal: the Resync tells the outcome.
+                op.status = OperationStatus.UNKNOWN.value
+                op.unknown_since = op.unknown_since or now
+                op.detail = "duplicate"
+                await db.commit()
+                return
+            if msg.reason == pb.REJECT_REASON_BUSY:
+                op.status = OperationStatus.PENDING.value
+                op.params = {
+                    **(op.params or {}),
+                    "retry_at": (now + m.BUSY_RETRY).isoformat(),
+                }
+                op.deadline_at = datetime.fromisoformat(
+                    (op.params or {}).get("queue_deadline") or (now + m.QUEUE_DEADLINE).isoformat()
+                )
+                op.sent_at = None
+                await locks.release(db, op.id)
+                await grants.end(db, op.id, GrantEndReason.CANCELLED, now)
+                await self._set_step(db, op.id, "prepare", StepState.PENDING, "the node is busy")
+                await db.commit()
+                return
+            code = {
+                pb.REJECT_REASON_UNKNOWN_TYPE: "agent_outdated",
+                pb.REJECT_REASON_EXPIRED: "expired",
+                pb.REJECT_REASON_INVALID: "invalid",
+            }.get(msg.reason, "rejected")
+            await self._set_step(db, op.id, "prepare", StepState.FAILED, detail or code)
+            await self._finalize(db, op, OperationStatus.FAILED, code, detail=detail, now=now)
+            op.result = {"outcome": "failed", "failure": code, "stack_touched": False}
+            ref = await self._ref(db, op)
+            await self._audit_end(db, op)
+            await db.commit()
+        self.runtime.backup_alerts.backup_failed(ref, code, False)
+        self.kick(conn.node_id)
+
+    async def on_progress(self, conn: Connection, msg: pb.Progress) -> None:
+        op_id = _uuid(msg.operation_id)
+        if op_id is None or not await self.owns(op_id):
+            return
+        async with self.runtime.session_factory() as db:
+            op = await self._own_op(db, conn, op_id)
+            if op is None or op.status in m.FINAL:
+                return
+            if op.status == OperationStatus.UNKNOWN.value:
+                op.status = OperationStatus.RUNNING.value
+                op.unknown_since = None
+                await db.commit()
+        self.progress[op_id] = {
+            "step": clean_text(msg.step, 32),
+            "percent": max(-1, min(100, msg.percent)),
+            "bytes_done": max(0, msg.bytes_done),
+            "total_bytes": max(0, msg.total_bytes),
+            "files_done": msg.files_done,
+            "total_files": msg.total_files,
+            "seconds_remaining": msg.seconds_remaining,
+            "at": utcnow().isoformat(),
+        }
+
+    async def on_step(self, conn: Connection, ev: pb.BackupStepEvent) -> None:
+        op_id = _uuid(ev.operation_id)
+        if op_id is None or ev.step not in m.AGENT_STEPS or ev.state not in m.STEP_STATES:
+            return
+        async with self.runtime.session_factory() as db:
+            op = await self._own_op(db, conn, op_id)
+            if op is None or op.status in m.FINAL:
+                return
+            await self._set_step(
+                db,
+                op_id,
+                ev.step,
+                StepState(ev.state),
+                clean_text(ev.detail, 512) or None,
+                m.ms_time(ev.at_unix_ms),
+            )
+            await db.commit()
+
+    async def _password_of(self, op: Operation) -> str | None:
+        keys = self.runtime.keys
+        if keys is None or op.repository_id is None:
+            return None
+        return keys.repository_password(op.repository_id)
+
+    async def on_logs(self, conn: Connection, msg: pb.LogLines) -> None:
+        """Store the lines that continue the stored sequence, then acknowledge the highest
+        contiguous seq (also for a finished operation, so the agent stops resending)."""
+        op_id = _uuid(msg.operation_id)
+        if op_id is None:
+            return
+        async with self.runtime.session_factory() as db:
+            op = await self._own_op(db, conn, op_id)
+            if op is None:
+                return
+            last = self._log_last.get(op_id)
+            if last is None:
+                last = int(
+                    await db.scalar(
+                        select(func.coalesce(func.max(OperationLog.seq), 0)).where(
+                            OperationLog.operation_id == op_id
+                        )
+                    )
+                    or 0
+                )
+            password = await self._password_of(op)
+            for line in sorted(msg.lines, key=lambda x: x.seq):
+                if line.seq <= last:
+                    continue
+                if line.seq != last + 1:
+                    break  # a gap: the agent resends after the acknowledgement
+                last = line.seq
+                if line.seq > m.MAX_LOG_LINES + 1:
+                    continue  # acknowledged, not stored
+                text = clean_text(line.text, m.MAX_LOG_TEXT)
+                if password and password in line.text:
+                    text = "[line withheld: it contained a secret]"
+                db.add(
+                    OperationLog(
+                        operation_id=op_id,
+                        seq=line.seq,
+                        at=m.ms_time(line.at_unix_ms) or utcnow(),
+                        level=_LEVELS.get(line.level, "info"),
+                        text=text,
+                    )
+                )
+            await db.commit()
+        self._log_last[op_id] = last
+        if last > 0:
+            with contextlib.suppress(ConnectionClosedError):
+                await conn.send(pb.Frame(log_ack=pb.LogAck(operation_id=str(op_id), seq=last)))
+
+    async def on_result(self, conn: Connection, msg: pb.OperationResult) -> None:
+        op_id = _uuid(msg.operation_id)
+        if op_id is None:
+            return
+        br = msg.backup if msg.WhichOneof("typed_result") == "backup" else None
+        acked = await self._apply_result(conn.node_id, op_id, msg.outcome, msg.detail, br)
+        if acked:
+            with contextlib.suppress(ConnectionClosedError):
+                await conn.send(
+                    pb.Frame(backup_result_ack=pb.BackupResultAck(operation_id=str(op_id)))
+                )
+
+    async def _apply_result(
+        self,
+        node_id: UUID,
+        op_id: UUID,
+        outcome: int,
+        detail: str,
+        br: pb.BackupResult | None,
+    ) -> bool:
+        """Store a result once; True when the agent may forget it (stored now or before)."""
+        now = utcnow()
+        copy_id: UUID | None = None
+        alerts: list[tuple[str, Any]] = []
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None:
+                return True  # expired from the catalogue: nothing to store
+            if op.type != m.TYPE_BACKUP or op.node_id != node_id:
+                return False
+            if op.result is not None and op.result.get("from_agent"):
+                return True
+            summary = m.result_summary(outcome, detail, br)
+            summary["from_agent"] = True
+            late = op.status in m.FINAL
+            state = OperationStatus(m.outcome_state(outcome))
+            failure = summary.get("failure")
+            if state == OperationStatus.SUCCEEDED:
+                failure = None
+            elif state == OperationStatus.CANCELLED:
+                failure = "cancelled"
+            elif not failure or failure in ("none", "unspecified"):
+                failure = "timed_out" if outcome == pb.OPERATION_OUTCOME_TIMED_OUT else "failed"
+            if br is not None:
+                for ev in br.steps:
+                    if ev.step in m.AGENT_STEPS and ev.state in m.STEP_STATES and not late:
+                        await self._set_step(
+                            db,
+                            op.id,
+                            ev.step,
+                            StepState(ev.state),
+                            clean_text(ev.detail, 512) or None,
+                            m.ms_time(ev.at_unix_ms),
+                        )
+            snapshot = (br.snapshot_id if br is not None else "").strip()
+            if snapshot and op.repository_id is not None and op.stack_id is not None:
+                existing = await db.scalar(
+                    select(BackupCopy.id).where(BackupCopy.operation_id == op.id)
+                )
+                if existing is None and br is not None:
+                    params = op.params or {}
+                    version_id = _uuid(str(params.get("definition_version_id") or ""))
+                    copy = BackupCopy(
+                        stack_id=op.stack_id,
+                        repository_id=op.repository_id,
+                        operation_id=op.id,
+                        node_id=op.node_id,
+                        kind=op.copy_kind or CopyKind.MANUAL.value,
+                        data_snapshot_id=clean_text(snapshot, 64),
+                        snapshot_time=m.parse_time(br.summary.backup_end) or now,
+                        size_bytes=br.summary.total_bytes_processed,
+                        data_added_bytes=br.summary.data_added,
+                        file_count=br.summary.total_files_processed,
+                        duration_s=br.summary.total_duration_s,
+                        complete=br.complete,
+                        unreadable_count=br.unreadable_count,
+                        definition_version_id=version_id,
+                        downtime_ms=br.downtime_ms if br.stack_touched else None,
+                        status=CopyStatus.META_PENDING.value,
+                        created_at=now,
+                    )
+                    db.add(copy)
+                    await db.flush()
+                    copy_id = copy.id
+                else:
+                    copy_id = existing
+            op.result = summary
+            warnings = len(summary.get("warnings") or []) + (
+                1 if br is not None and br.unreadable_count else 0
+            )
+            ref = await self._ref(db, op)
+            if late:
+                await audit.record(
+                    db,
+                    action="backup.late_result",
+                    target=f"operation:{op.id}",
+                    detail={"state": op.status, "outcome": state.value, "failure": failure},
+                )
+            else:
+                op.status = state.value
+                op.finished_at = now
+                op.failure_reason = failure
+                op.detail = clean_text(detail, 512) or op.detail
+                op.warnings = warnings
+                op.unknown_since = None
+                await self._close_steps(db, op.id, failed_running=True)
+                await locks.release(db, op.id, LockResource.NODE)
+                if copy_id is None:
+                    await locks.release(db, op.id)
+                    await self._set_step(db, op.id, "metadata", StepState.SKIPPED)
+                    await self._set_step(db, op.id, "close", StepState.DONE)
+                else:
+                    await self._set_step(db, op.id, "metadata", StepState.RUNNING)
+                await grants.end(db, op.id, GrantEndReason.FINISHED, now)
+                await self._audit_end(db, op)
+            await db.commit()
+        self.progress.pop(op_id, None)
+        self._log_last.pop(op_id, None)
+        if not late:
+            if state == OperationStatus.FAILED and failure != "preflight_locked":
+                alerts.append(("failed", failure))
+            if br is not None and br.stack_touched and br.healthy_at_unix_ms == 0:
+                down = [c.name for c in br.containers if not c.up]
+                alerts.append(("not_restarted", down))
+            if br is not None and snapshot and not br.complete:
+                alerts.append(("incomplete", br.unreadable_count))
+            for kind, value in alerts:
+                hooks = self.runtime.backup_alerts
+                if kind == "failed":
+                    hooks.backup_failed(ref, str(value), bool(br and br.stack_touched))
+                elif kind == "not_restarted":
+                    hooks.stack_not_restarted(ref, list(value))
+                else:
+                    hooks.copy_incomplete(ref, int(value))
+            if failure == "preflight_locked":
+                self.spawn(self._stale_lock_retry(op_id))
+            elif br is not None and br.stale_lock_possible:
+                self.spawn(self._unlock_if_free(op_id))
+        if copy_id is not None:
+            self.spawn(self._metadata(copy_id, op_id))
+        self.kick(node_id)
+        return True
+
+    async def _audit_end(self, db: AsyncSession, op: Operation) -> None:
+        await audit.record(
+            db,
+            action="backup.finish",
+            outcome="success" if op.status == OperationStatus.SUCCEEDED.value else "failure",
+            target=f"stack:{op.stack_id}",
+            detail={
+                "operation": str(op.id),
+                "state": op.status,
+                "reason": op.failure_reason,
+            },
+        )
+
+    async def _metadata(self, copy_id: UUID, op_id: UUID | None) -> bool:
+        ok = True
+        message: str | None = None
+        try:
+            await metadata.write(self.runtime, copy_id)
+        except metadata.MetadataError as err:
+            ok = False
+            message = str(err)
+            log.warning("metadata snapshot of copy %s not written: %s", copy_id, err)
+        if op_id is None:
+            return ok
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is not None:
+                await self._set_step(
+                    db,
+                    op_id,
+                    "metadata",
+                    StepState.DONE if ok else StepState.FAILED,
+                    None if ok else f"{message}; retried every 10 minutes",
+                )
+                await self._set_step(db, op_id, "close", StepState.DONE)
+                if op.status in m.FINAL:
+                    await locks.release(db, op_id)
+            await db.commit()
+        return ok
+
+    # --- stale locks ------------------------------------------------------------------------
+
+    async def _repository_free(
+        self, db: AsyncSession, repository_id: UUID, except_op: UUID
+    ) -> bool:
+        holders = await locks.holders(db, LockResource.REPOSITORY, repository_id)
+        if any(lock.operation_id != except_op for lock in holders):
+            return False
+        busy = await db.scalar(
+            select(func.count())
+            .select_from(Operation)
+            .where(
+                Operation.repository_id == repository_id,
+                Operation.status.in_(m.IN_FLIGHT),
+                Operation.id != except_op,
+            )
+        )
+        if busy:
+            return False
+        active = await grants.active_on_repository(db, repository_id, utcnow())
+        return not [g for g in active if g != except_op]
+
+    async def _unlock(self, op_id: UUID) -> Operation | None:
+        """``unlock --remove-all`` when no other operation holds or uses the repository;
+        returns the operation when the lock was removed."""
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.repository_id is None:
+                return None
+            if not await self._repository_free(db, op.repository_id, op.id):
+                log.info("stale lock on repository %s kept: it is in use", op.repository_id)
+                return None
+            repository_id = op.repository_id
+        try:
+            await self.runtime.backup_storage.restic(repository_id).unlock_remove_all()
+        except (ResticError, StorageError) as err:
+            log.warning("restic unlock on repository %s failed: %s", repository_id, err)
+            return None
+        return op
+
+    async def _unlock_if_free(self, op_id: UUID) -> None:
+        op = await self._unlock(op_id)
+        if op is not None:
+            async with self.runtime.session_factory() as db:
+                await audit.record(
+                    db,
+                    action="backup.stale_lock_removed",
+                    target=f"repository:{op.repository_id}",
+                    detail={"operation": str(op_id)},
+                )
+                await db.commit()
+
+    async def _stale_lock_retry(self, op_id: UUID) -> None:
+        """Specification, backup errors: a lock left by restic is removed only when no
+        operation runs on that repository, then the backup is tried once more."""
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None:
+                return
+            ref = await self._ref(db, op)
+            is_retry = op.retry_of is not None
+            stack_id, requested_by = op.stack_id, op.requested_by
+            kind = CopyKind(op.copy_kind or CopyKind.MANUAL.value)
+            schedule_id = op.schedule_id
+        unlocked = None if is_retry else await self._unlock(op_id)
+        if unlocked is None or stack_id is None:
+            self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
+            return
+        try:
+            retry_id, _ = await self.request(
+                stack_id, requested_by, kind=kind, schedule_id=schedule_id, retry_of=op_id
+            )
+        except BackupRefusedError as err:
+            log.warning("retry after the stale lock not queued: %s", err)
+            self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
+            return
+        async with self.runtime.session_factory() as db:
+            await db.execute(
+                update(Operation)
+                .where(Operation.id == op_id)
+                .values(
+                    detail="the repository was locked by a stale lock; Ferryway removed it "
+                    "and retried once"
+                )
+            )
+            await audit.record(
+                db,
+                action="backup.stale_lock_removed",
+                target=f"repository:{unlocked.repository_id}",
+                detail={"operation": str(op_id), "retry": str(retry_id)},
+            )
+            await db.commit()
+
+    # --- connection, resync, unknown outcomes -----------------------------------------------
+
+    async def log_acks(self, node_id: UUID) -> dict[str, int]:
+        """``Welcome.log_acks``: last stored seq of every recent backup of the node with
+        stored lines, so the agent resends only the rest."""
+        since = utcnow() - m.ORPHAN_SCAN_WINDOW
+        async with self.runtime.session_factory() as db:
+            rows = await db.execute(
+                select(OperationLog.operation_id, func.max(OperationLog.seq))
+                .join(Operation, Operation.id == OperationLog.operation_id)
+                .where(
+                    Operation.node_id == node_id,
+                    Operation.type == m.TYPE_BACKUP,
+                    or_(Operation.status.in_(m.ACTIVE), Operation.finished_at >= since),
+                )
+                .group_by(OperationLog.operation_id)
+            )
+            out = {str(op_id): int(seq) for op_id, seq in rows.all()}
+        return out
+
+    async def _to_unknown(self, op_ids: list[UUID], detail: str) -> None:
+        if not op_ids:
+            return
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            await db.execute(
+                update(Operation)
+                .where(
+                    Operation.id.in_(op_ids),
+                    Operation.status.in_(
+                        (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
+                    ),
+                )
+                .values(status=OperationStatus.UNKNOWN.value, unknown_since=now, detail=detail)
+            )
+            await db.commit()
+        for op_id in op_ids:
+            self.progress.pop(op_id, None)
+
+    async def on_disconnect(self, node_id: UUID) -> None:
+        self._resynced.pop(node_id, None)
+        async with self.runtime.session_factory() as db:
+            ids = list(
+                await db.scalars(
+                    select(Operation.id).where(
+                        Operation.node_id == node_id,
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status.in_(
+                            (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
+                        ),
+                    )
+                )
+            )
+        await self._to_unknown(ids, "node_disconnected")
+
+    async def on_resync(self, conn: Connection, msg: pb.Resync) -> None:
+        """Close what the journal says; operations never accepted and absent from the
+        journal go back to the queue; then pending cancels and the queue."""
+        entries = {e.operation_id: e for e in msg.entries}
+        for text, entry in entries.items():
+            op_id = _uuid(text)
+            if op_id is None or entry.type not in ("", m.TYPE_BACKUP):
+                continue
+            if entry.state == "finished" and entry.HasField("backup"):
+                await self._apply_result(
+                    conn.node_id, op_id, entry.outcome, entry.detail, entry.backup
+                )
+            elif entry.state == "running":
+                async with self.runtime.session_factory() as db:
+                    op = await self._own_op(db, conn, op_id)
+                    if op is not None and op.status in m.IN_FLIGHT:
+                        op.status = OperationStatus.RUNNING.value
+                        op.started_at = op.started_at or utcnow()
+                        op.unknown_since = None
+                        cancel = op.cancel_requested_at is not None
+                        await db.commit()
+                        if cancel:
+                            await self._send_cancel(conn.node_id, op_id)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            stale = list(
+                await db.scalars(
+                    select(Operation).where(
+                        Operation.node_id == conn.node_id,
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status.in_(m.IN_FLIGHT),
+                    )
+                )
+            )
+            for op in stale:
+                if str(op.id) in entries:
+                    continue
+                if op.started_at is None:
+                    # Never accepted and not in the journal: the agent never ran it.
+                    op.status = OperationStatus.PENDING.value
+                    op.sent_at = None
+                    op.unknown_since = None
+                    op.detail = "resent: the node had not received it"
+                    queue = (op.params or {}).get("queue_deadline")
+                    op.deadline_at = datetime.fromisoformat(queue) if queue else now
+                    await locks.release(db, op.id)
+                    await grants.end(db, op.id, GrantEndReason.CANCELLED, now)
+                    await self._set_step(db, op.id, "prepare", StepState.PENDING)
+                elif op.status != OperationStatus.UNKNOWN.value:
+                    op.status = OperationStatus.UNKNOWN.value
+                    op.unknown_since = op.unknown_since or now
+                    op.detail = "not in the node's journal"
+            await db.commit()
+        self._resynced[conn.node_id] = conn.id
+        self.kick(conn.node_id)
+
+    async def recover(self) -> None:
+        """At startup (specification, central start step 4): operations left sent or
+        running become ``unknown`` and keep their locks; a preparation that was interrupted
+        gives its locks back and stays queued."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            await db.execute(
+                update(Operation)
+                .where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status.in_(
+                        (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
+                    ),
+                )
+                .values(
+                    status=OperationStatus.UNKNOWN.value,
+                    unknown_since=now,
+                    detail="central_restarted",
+                )
+            )
+            for op in await db.scalars(
+                select(Operation).where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status == OperationStatus.PENDING.value,
+                )
+            ):
+                await locks.release(db, op.id)
+                await grants.end(db, op.id, GrantEndReason.CANCELLED, now)
+                await self._set_step(db, op.id, "prepare", StepState.PENDING)
+            await db.commit()
+        self._last_meta_retry = None
+
+    # --- periodic work ----------------------------------------------------------------------
+
+    async def sweep(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        async with self.runtime.session_factory() as db:
+            active = list(
+                await db.scalars(
+                    select(Operation).where(
+                        Operation.type == m.TYPE_BACKUP, Operation.status.in_(m.ACTIVE)
+                    )
+                )
+            )
+        silent: list[UUID] = []
+        alerts: list[tuple[OperationRef, datetime]] = []
+        nodes: set[UUID] = set()
+        for op in active:
+            conn = self._conn(op.node_id)
+            if op.status in (OperationStatus.SENT.value, OperationStatus.RUNNING.value):
+                quiet = conn is None or now - conn.last_frame_at > m.SILENCE
+                undelivered = op.status == OperationStatus.SENT.value and op.deadline_at < now
+                if quiet or undelivered:
+                    silent.append(op.id)
+            elif op.status == OperationStatus.PENDING.value:
+                nodes.add(op.node_id)
+        await self._to_unknown(silent, "node_silent")
+        async with self.runtime.session_factory() as db:
+            for op in await db.scalars(
+                select(Operation).where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status == OperationStatus.UNKNOWN.value,
+                    Operation.unknown_alerted_at.is_(None),
+                    Operation.unknown_since <= now - m.UNKNOWN_ALERT_AFTER,
+                )
+            ):
+                op.unknown_alerted_at = now
+                assert op.unknown_since is not None
+                alerts.append((await self._ref(db, op), op.unknown_since))
+            for op in await db.scalars(
+                select(Operation).where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status == OperationStatus.PENDING.value,
+                    Operation.deadline_at <= now,
+                )
+            ):
+                if await locks.held_by(db, op.id):
+                    continue
+                await self._finalize(
+                    db,
+                    op,
+                    OperationStatus.SKIPPED,
+                    "queue_expired",
+                    detail="the node was not available to start it in time",
+                    now=now,
+                )
+                await self._audit_end(db, op)
+            await db.commit()
+        for ref, since in alerts:
+            self.runtime.backup_alerts.operation_unknown(ref, since)
+        for node_id in nodes:
+            self.kick(node_id)
+        if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
+            self._last_meta_retry = now
+            self.spawn(self.retry_metadata())
+        if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
+
+    async def retry_metadata(self) -> int:
+        """Write the metadata snapshot of every copy still ``meta_pending``; returns how many
+        succeeded."""
+        async with self.runtime.session_factory() as db:
+            pending = list(
+                await db.execute(
+                    select(BackupCopy.id, BackupCopy.operation_id).where(
+                        BackupCopy.status == CopyStatus.META_PENDING.value
+                    )
+                )
+            )
+        done = 0
+        for copy_id, op_id in pending:
+            if await self._metadata(copy_id, op_id):
+                done += 1
+        return done
+
+    async def scan_orphans(self, now: datetime | None = None) -> int:
+        """Data snapshots without a catalogue copy, in repositories written in the last 7
+        days (B4): a known operation gets its copy row (metadata follows); an unknown one
+        raises the "unknown copy" alert. Returns the number of copies added."""
+        now = now or utcnow()
+        async with self.runtime.session_factory() as db:
+            repos = list(
+                await db.scalars(
+                    select(BackupCopy.repository_id)
+                    .where(BackupCopy.created_at >= now - m.ORPHAN_SCAN_WINDOW)
+                    .distinct()
+                )
+            )
+        added = 0
+        for repository_id in repos:
+            try:
+                snaps = await self.runtime.backup_storage.restic(repository_id).snapshots(
+                    ["fw-kind=data"]
+                )
+            except (ResticError, StorageError) as err:
+                log.info("orphan scan of repository %s skipped: %s", repository_id, err)
+                continue
+            for snap in snaps:
+                tag = next(
+                    (
+                        t.split("=", 1)[1]
+                        for t in snap.get("tags") or []
+                        if isinstance(t, str) and t.startswith("fw-op=")
+                    ),
+                    "",
+                )
+                snapshot_id = str(snap.get("id", ""))
+                op_id = _uuid(tag)
+                async with self.runtime.session_factory() as db:
+                    if op_id is not None and await db.scalar(
+                        select(BackupCopy.id).where(BackupCopy.operation_id == op_id)
+                    ):
+                        continue
+                    op = await db.get(Operation, op_id) if op_id is not None else None
+                    if op is None or op.stack_id is None:
+                        self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+                        continue
+                    summary = snap.get("summary") or {}
+                    copy = BackupCopy(
+                        stack_id=op.stack_id,
+                        repository_id=repository_id,
+                        operation_id=op.id,
+                        node_id=op.node_id,
+                        kind=op.copy_kind or CopyKind.MANUAL.value,
+                        data_snapshot_id=snapshot_id[:64],
+                        snapshot_time=m.parse_time(str(snap.get("time", ""))) or now,
+                        size_bytes=int(summary.get("total_bytes_processed") or 0),
+                        data_added_bytes=int(summary.get("data_added") or 0),
+                        file_count=int(summary.get("total_files_processed") or 0),
+                        complete=True,
+                        unreadable_count=0,
+                        status=CopyStatus.META_PENDING.value,
+                        created_at=now,
+                    )
+                    db.add(copy)
+                    await db.commit()
+                    added += 1
+                    self.spawn(self._metadata(copy.id, None))
+        return added
+
+    async def purge(self, now: datetime | None = None) -> int:
+        """Final backup operations older than the retention, with their steps and logs
+        (copies stay: their operation link becomes null)."""
+        now = now or utcnow()
+        cutoff = now - m.RETENTION
+        async with self.runtime.session_factory() as db:
+            ids = list(
+                await db.scalars(
+                    select(Operation.id).where(
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status.in_(m.FINAL),
+                        Operation.finished_at < cutoff,
+                    )
+                )
+            )
+            if ids:
+                await db.execute(delete(OperationLog).where(OperationLog.operation_id.in_(ids)))
+                await db.execute(delete(OperationStep).where(OperationStep.operation_id.in_(ids)))
+                await db.execute(
+                    update(BackupCopy)
+                    .where(BackupCopy.operation_id.in_(ids))
+                    .values(operation_id=None)
+                )
+                await db.execute(delete(Operation).where(Operation.id.in_(ids)))
+                await audit.record(
+                    db, action="maintenance.purge_operations", detail={"operations": len(ids)}
+                )
+            await db.commit()
+        return len(ids)

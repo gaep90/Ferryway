@@ -13,6 +13,8 @@ from ferryway_central.auth.ratelimit import (
     LOGIN_WINDOW,
     FailureLimiter,
 )
+from ferryway_central.backup.alerting import BackupAlerts, LogAlerts
+from ferryway_central.backup.storage import BackupStorage, UnavailableStorage
 from ferryway_central.channel.registry import ChannelHub
 from ferryway_central.config import Settings
 from ferryway_central.instance import Lease
@@ -21,6 +23,7 @@ from ferryway_central.setup.code import SetupCodeGate
 
 if TYPE_CHECKING:
     from ferryway_central.destinations.supervisor import RcloneSupervisor
+    from ferryway_central.backup.service import BackupService
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
 
@@ -72,6 +75,12 @@ class Runtime:
     """Portainer environment and stack matching (stage 4); set by the application lifespan."""
     destinations: "RcloneSupervisor | None" = field(default=None, repr=False)
     """rclone processes of the destinations (stage 5); set by the application lifespan."""
+    backups: "BackupService | None" = field(default=None, repr=False)
+    """Backup operations (stage 6); set by the application lifespan."""
+    backup_storage: BackupStorage = field(default_factory=UnavailableStorage, repr=False)
+    """Destinations and repositories as the backup sees them (stage 5 adapter goes here)."""
+    backup_alerts: BackupAlerts = field(default_factory=LogAlerts, repr=False)
+    """Alert hooks of the backup (stage 7 adapter goes here)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

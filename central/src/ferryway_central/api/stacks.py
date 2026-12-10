@@ -1,5 +1,5 @@
-"""Stacks (``/api/v1/stacks``), their components, definition reads and saved definitions, and
-the status of fast reads (``/api/v1/operations``).
+"""Stacks (``/api/v1/stacks``), their components, definition reads and saved definitions. The
+status of an operation (fast reads included) is read from :mod:`.operations` (stage 6).
 
 Every role lists stacks and reads their components, flags and the database flag; observers
 never see definition versions (every ``/definitions`` route needs the admin role). Changes
@@ -33,7 +33,6 @@ from ferryway_central.db.models import (
     ComponentKind,
     DefinitionVersion,
     Node,
-    Operation,
     Stack,
     StackStatus,
     User,
@@ -387,36 +386,6 @@ async def request_definition_read(
     )
     await db.commit()
     return OperationStarted(operation_id=op_id)
-
-
-class OperationOut(BaseModel):
-    id: UUID
-    type: str
-    status: str
-    detail: str | None
-    node_id: UUID
-    stack_id: UUID | None
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
-
-
-@router.get("/operations/{operation_id}")
-async def get_operation(operation_id: UUID, _user: CurrentUser, db: Db) -> OperationOut:
-    op = await db.get(Operation, operation_id)
-    if op is None:
-        raise StackError("operation not found", status=404, code="not_found")
-    return OperationOut(
-        id=op.id,
-        type=op.type,
-        status=op.status,
-        detail=op.detail,
-        node_id=op.node_id,
-        stack_id=op.stack_id,
-        created_at=op.created_at,
-        started_at=op.started_at,
-        finished_at=op.finished_at,
-    )
 
 
 # --- definitions (administrators only) -----------------------------------------------------

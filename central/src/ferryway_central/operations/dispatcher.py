@@ -125,11 +125,12 @@ class Dispatcher:
     # --- startup and periodic checks -----------------------------------------------------
 
     async def recover(self) -> int:
-        """Open operations left by a previous run become ``unknown``."""
+        """Open fast reads left by a previous run become ``unknown`` (long operations:
+        :meth:`ferryway_central.backup.service.BackupService.recover`)."""
         async with self.runtime.session_factory() as db:
             result = await db.execute(
                 update(Operation)
-                .where(Operation.status.in_(store.OPEN))
+                .where(Operation.status.in_(store.OPEN), Operation.type.in_(store.FAST_TYPES))
                 .values(
                     status=OperationStatus.UNKNOWN.value,
                     finished_at=utcnow(),
@@ -152,7 +153,9 @@ class Dispatcher:
             late = list(
                 await db.scalars(
                     select(Operation.id).where(
-                        Operation.status.in_(store.OPEN), Operation.deadline_at <= now
+                        Operation.status.in_(store.OPEN),
+                        Operation.type.in_(store.FAST_TYPES),
+                        Operation.deadline_at <= now,
                     )
                 )
             )
@@ -321,8 +324,16 @@ class Dispatcher:
 
     # --- frames from agents ---------------------------------------------------------------
 
+    async def _long(self, op_id: UUID | None) -> bool:
+        """True when the frame is about a backup (handled by the backup service)."""
+        backups = self.runtime.backups
+        return op_id is not None and backups is not None and await backups.owns(op_id)
+
     async def on_accepted(self, conn: Connection, msg: pb.OperationAccepted) -> None:
         op_id = _uuid(msg.operation_id)
+        if op_id is not None and self.runtime.backups is not None and await self._long(op_id):
+            await self.runtime.backups.on_accepted(conn, op_id)
+            return
         if op_id is not None:
             await store.transition(
                 self.runtime, op_id, conn.node_id, OperationStatus.RUNNING, from_=("sent",)
@@ -331,6 +342,9 @@ class Dispatcher:
     async def on_rejected(self, conn: Connection, msg: pb.OperationRejected) -> None:
         op_id = _uuid(msg.operation_id)
         if op_id is None:
+            return
+        if self.runtime.backups is not None and await self._long(op_id):
+            await self.runtime.backups.on_rejected(conn, msg)
             return
         reason = msg.reason
         if reason == pb.REJECT_REASON_BUSY:
@@ -410,6 +424,9 @@ class Dispatcher:
         op_id = _uuid(msg.operation_id)
         if op_id is None:
             return
+        if self.runtime.backups is not None and await self._long(op_id):
+            await self.runtime.backups.on_result(conn, msg)
+            return
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
         if op is None or op.node_id != conn.node_id or op.status not in store.OPEN:
@@ -461,6 +478,7 @@ class Dispatcher:
                 update(Operation)
                 .where(
                     Operation.node_id == node_id,
+                    Operation.type.in_(store.FAST_TYPES),
                     Operation.created_at <= at,
                     Operation.status.in_(
                         (OperationStatus.SENT.value, OperationStatus.RUNNING.value)

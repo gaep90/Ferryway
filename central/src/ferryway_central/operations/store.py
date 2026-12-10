@@ -22,6 +22,10 @@ DEADLINES = {
     TYPE_DEFINITION_READ: timedelta(seconds=120),
 }
 OPEN = tuple(s.value for s in OperationStatus.open())
+FAST_TYPES = (TYPE_INVENTORY, TYPE_DEFINITION_READ)
+"""Fast reads: handled by :mod:`.dispatcher`. Long operations (``backup``) have their own
+life cycle in :mod:`ferryway_central.backup.service` and are never touched by the fast-read
+sweep, recovery or disconnection handling."""
 
 
 def _count(result: object) -> int:
