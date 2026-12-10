@@ -66,7 +66,9 @@ func (it *itEnv) runOnce(name, image string, cmd []string, env []string, mounts 
 	if err != nil {
 		it.t.Fatalf("create %s: %v", name, err)
 	}
-	defer func() { _, _ = it.dc.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true}) }()
+	defer func() {
+		_, _ = it.dc.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true})
+	}()
 	w := it.dc.ContainerWait(it.ctx, c.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	if _, err := it.dc.ContainerStart(it.ctx, c.ID, client.ContainerStartOptions{}); err != nil {
 		it.t.Fatalf("start %s: %v", name, err)
