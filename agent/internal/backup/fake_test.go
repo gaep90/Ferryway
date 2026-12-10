@@ -38,6 +38,7 @@ type fakeCtr struct {
 	running           bool
 	health            string // "" = no healthcheck; healthy after start otherwise
 	unhealthyAlways   bool
+	healthOutput      string // replaces "check failed" when set
 	startedAt         time.Time
 	dependsOn         string
 	networkMode       string
@@ -147,6 +148,9 @@ func (e *fakeEngine) Inspect(_ context.Context, id string) (ContainerStatus, err
 			st.Health = "healthy"
 			if c.unhealthyAlways {
 				st.Health, st.LastHealthOutput = "unhealthy", "check failed"
+				if c.healthOutput != "" {
+					st.LastHealthOutput = c.healthOutput
+				}
 			}
 		}
 	}

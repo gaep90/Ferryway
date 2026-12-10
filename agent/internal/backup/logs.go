@@ -145,18 +145,27 @@ func (lb *LogBook) Add(id string, level agentv1.LogLevel, text string) {
 	ol.unsynced++
 }
 
-// clip bounds s to n bytes on a rune boundary and keeps one line.
+// clip keeps one line of valid UTF-8, at most n bytes. Every text that goes
+// into a frame passes here or through truncate: proto3 and protojson refuse a
+// string that is not valid UTF-8, and the frame would then never be sent.
 func clip(s string, n int) string {
 	s = strings.ReplaceAll(s, "\r", "")
 	s = strings.ReplaceAll(s, "\n", " ")
+	return truncate(s, n)
+}
+
+// truncate makes s valid UTF-8 (invalid bytes become U+FFFD), then cuts it to
+// at most n bytes on a rune boundary. The order matters: U+FFFD is 3 bytes.
+func truncate(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	if len(s) <= n {
 		return s
 	}
-	s = s[:n]
-	for !utf8.ValidString(s) && len(s) > 0 {
-		s = s[:len(s)-1]
+	i := n
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
 	}
-	return s
+	return s[:i]
 }
 
 // Flush writes the new lines to disk and sends what the central has not seen.

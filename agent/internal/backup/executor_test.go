@@ -67,6 +67,11 @@ func (h *harness) start() {
 }
 
 func (h *harness) send(f *agentv1.Frame) error {
+	// Encode like the real connection: proto3 refuses invalid UTF-8.
+	if _, err := proto.Marshal(f); err != nil {
+		h.t.Errorf("frame not encodable: %v", err)
+		return err
+	}
 	h.mu.Lock()
 	h.frames = append(h.frames, proto.Clone(f).(*agentv1.Frame))
 	h.mu.Unlock()

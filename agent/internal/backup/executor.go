@@ -215,7 +215,7 @@ func (e *Executor) CurrentOperation() string {
 
 func reject(send Sender, id string, reason agentv1.RejectReason, detail string) {
 	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationRejected{OperationRejected: &agentv1.OperationRejected{
-		OperationId: id, Reason: reason, Detail: detail,
+		OperationId: id, Reason: reason, Detail: clip(detail, maxDetail),
 	}}})
 }
 
@@ -367,6 +367,7 @@ func (e *Executor) step(r *run, name, state, detail string) {
 // stepEntry records a step transition in the entry (journaled with the next
 // save, so a recovered result still lists the steps), sends it and logs it.
 func (e *Executor) stepEntry(en *Entry, name, state, detail string) {
+	detail = clip(detail, maxDetail)
 	at := e.Clock.Now().UnixMilli()
 	en.Steps = append(en.Steps, StepRecord{Step: name, State: state, At: at, Detail: detail})
 	ev := &agentv1.BackupStepEvent{OperationId: en.OperationID, Step: name, State: state, AtUnixMs: at, Detail: detail}
@@ -429,6 +430,7 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 func (e *Executor) execute(r *run) {
 	plan := r.plan
 	for _, w := range plan.Order.Warnings {
+		w = clip(w, maxDetail)
 		r.warnings = append(r.warnings, w)
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "order: %s", w)
 	}
@@ -1161,7 +1163,9 @@ func (e *Executor) finish(r *run, outcome agentv1.OperationOutcome, detail strin
 	r.entry.Failure = br.GetFailure().String()
 	r.entry.Detail = res.Detail
 	if journaled {
-		if err := r.entry.SetResult(res); err == nil {
+		if err := r.entry.SetResult(res); err != nil {
+			e.Log.Error("result not encodable: not journaled", "operation_id", r.id, "error", err.Error())
+		} else {
 			_ = e.save(r)
 		}
 	}
@@ -1365,7 +1369,9 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 	res := &agentv1.OperationResult{OperationId: id, Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED,
 		Detail: "interrupted: the agent restarted during the operation", TypedResult: &agentv1.OperationResult_Backup{Backup: br}}
 	en.State, en.Outcome, en.Failure, en.Detail = StateFinished, res.Outcome.String(), br.Failure.String(), res.Detail
-	if err := en.SetResult(res); err == nil {
+	if err := en.SetResult(res); err != nil {
+		e.Log.Error("result not encodable: not journaled", "operation_id", id, "error", err.Error())
+	} else {
 		e.saveEntry(en)
 	}
 	e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_INFO, "finished: FAILED (INTERRUPTED)")
