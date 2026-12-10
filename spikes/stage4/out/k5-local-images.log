@@ -1,0 +1,25 @@
+image store: driver=overlayfs [["driver-type","io.containerd.snapshotter.v1"]]
+  busybox:1.37
+    Id=sha256:a7dbc319b143  RepoDigests=['fwprep-k5/retag@sha256:a7dbc319b143', 'busybox@sha256:a7dbc319b143']
+    Descriptor=image.index.v1+json sha256:a7dbc319b143  Identity={"Pull": [{"Repository": "docker.io/library/busybox"}]}
+  fwprep-k5/retag:1
+    Id=sha256:a7dbc319b143  RepoDigests=['fwprep-k5/retag@sha256:a7dbc319b143', 'busybox@sha256:a7dbc319b143']
+    Descriptor=image.index.v1+json sha256:a7dbc319b143  Identity={"Pull": [{"Repository": "docker.io/library/busybox"}]}
+  fwprep-k5/commit:1
+    Id=sha256:10600f147f40  RepoDigests=['fwprep-k5/commit@sha256:10600f147f40', 'fwprep-registry.example.test/team/app@sha256:10600f147f40']
+    Descriptor=image.manifest.v1+json sha256:10600f147f40  Identity=null
+  fwprep-k5/import:1
+    Id=sha256:7385847199de  RepoDigests=['fwprep-k5/import@sha256:7385847199de']
+    Descriptor=image.manifest.v1+json sha256:7385847199de  Identity=null
+  fwprep-registry.example.test/team/app:1.0
+    Id=sha256:10600f147f40  RepoDigests=['fwprep-k5/commit@sha256:10600f147f40', 'fwprep-registry.example.test/team/app@sha256:10600f147f40']
+    Descriptor=image.manifest.v1+json sha256:10600f147f40  Identity=null
+PASS: pulled: RepoDigests set
+PASS: retag of pulled image keeps RepoDigests
+PASS: commit/import: RepoDigests NOT empty, one entry per local name (RepoDigests is not a 'local' signal on this store)
+PASS: Identity.Pull present only for pulled content, unaffected by tags
+  Id == Descriptor digest (top-level index/manifest digest) with this image store
+== container side
+  container .Image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec  .Config.Image=busybox:1.37
+  ImageManifestDescriptor=application/vnd.oci.image.manifest.v1+json sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4 {'architecture': 'amd64', 'os': 'linux'}
+  index digest      = sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec

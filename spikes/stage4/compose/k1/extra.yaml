@@ -1,0 +1,4 @@
+services:
+  app:
+    labels:
+      io.example.extra: "from-extra-file"

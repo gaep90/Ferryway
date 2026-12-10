@@ -1,0 +1,44 @@
+ Container fwprep-k3-ext-app-1 Started 
+portainer 2.45.5
+PASS: admin init (200)
+PASS: local environment created (200)
+endpoint id 1
+PASS: create stack 'fwprep-k3' (200)
+PASS: stack container running
+  container name: /fwprep-k3-app-1
+  label com.docker.compose.config-hash=5889f62e80b42afa9cde4f8529160504546caa42613d40cb1bc788aa845792e5
+  label com.docker.compose.container-number=1
+  label com.docker.compose.depends_on=
+  label com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+  label com.docker.compose.oneoff=False
+  label com.docker.compose.project=fwprep-k3
+  label com.docker.compose.project.config_files=/data/compose/1/docker-compose.yml
+  label com.docker.compose.project.working_dir=/data/compose/1
+  label com.docker.compose.service=app
+  label com.docker.compose.version=
+  container env MODE: ['MODE=demo']
+  GET /api/stacks item:
+    {"AdditionalFiles": null, "AutoUpdate": null, "CreatedBy": "admin", "CreationDate": 1796917462, "DeploymentStartStatus": 0, "DeploymentStatus": [{"Status": 3, "Time": 1796917462}, {"Status": 1, "Time": 1796917463}], "EndpointId": 1, "EntryPoint": "docker-compose.yml", "Env": [{"name": "MODE", "value": "demo"}], "FromAppTemplate": false, "GitConfig": null, "Id": 1, "Name": "fwprep-k3", "Namespace": "", "Option": null, "ProjectPath": "/data/compose/1", "ResourceControl": {"AdministratorsOnly": true, "Id": 1, "Public": false, "ResourceId": "1_fwprep-k3", "SubResourceIds": [], "System": false, "TeamAccesses": [], "Type": 6, "UserAccesses": []}, "Status": 1, "SwarmId": "", "Type": 2, "UpdateDate": 0, "UpdatedBy": ""}
+PASS: label project == stack Name
+PASS: stack EndpointId == environment id (1)
+  working_dir label=/data/compose/1  ProjectPath=/data/compose/1  EntryPoint=docker-compose.yml
+PASS: working_dir label matches ProjectPath
+PASS: working_dir contains /compose/<stack Id> (1)
+  path exists on host: False (inside Portainer's /data volume otherwise)
+PASS: GET /api/stacks/{id}
+PASS: GET /api/stacks?filters={EndpointID} works
+  create stack 'fwprep-K3Upper': HTTP 200 
+  upper-case stack: stored Name=fwprep-k3upper container project label=['fwprep-k3upper']
+  second stack named 'fwprep-k3' on same environment: HTTP 409 b'{"message":"A stack with the normalized name \'fwprep-k3\' already exists","details":"A stack with the normalized name \'fwprep-k3\' already exists"}'
+  external project fwprep-k3-ext in GET /api/stacks: False
+PASS: Compose project started outside Portainer is not in GET /api/stacks
+  files in Portainer's data volume (/data/compose):
+    ./1/docker-compose.yml
+    ./1/stack.env
+    ./2/docker-compose.yml
+    ./2/stack.env
+    -- stack.env if any:
+    MODE=demo
+    MODE=demo
+  delete stack 1: 204
+  delete stack 2: 204

@@ -1,0 +1,346 @@
+# Architecture
+
+How Ferryway is put together: the parts, what runs where, how they talk to each other and how
+backup data travels from a Docker node to a destination. Written for operators deciding whether
+to run Ferryway and for contributors who want to find their way around.
+
+For the threat model and the security boundaries, see [security.md](security.md).
+
+> **Status legend.** Ferryway is in early development. Each feature below carries one of these
+> marks:
+>
+> - **Built**: implemented and tested (stage 2: central foundations).
+> - **In progress**: designed and being implemented (stage 3: agent channel, enrolment,
+>   certificates).
+> - **Planned**: described in the specification, not implemented yet.
+>
+> Anything not marked otherwise in a section follows the mark given in its heading.
+
+## Overview
+
+Ferryway has three parts:
+
+- **The central**: one installation per site, on a dedicated machine (VM or LXC container),
+  separate from the Docker nodes it protects. It runs the web interface and the API, holds the
+  catalog, schedules work, issues certificates and is the only part that writes to destinations.
+- **The agent**: a small Go program in a container on each Docker node. It runs a closed list of
+  fixed operations asked for by the central and nothing else.
+- **Destinations**: where backups are stored: a NAS (NFS or local path), SMB, SFTP, FTP(S) or
+  S3-compatible storage. They only ever see encrypted data.
+
+Portainer is optional. When present, the central uses it only to read and recreate stack
+definitions; volume data never goes through Portainer.
+
+```mermaid
+flowchart LR
+  subgraph NODE["Docker node"]
+    AG["Agent<br/>fixed operations only<br/>local journal on disk"]
+    SC["Service container<br/>restic reads and encrypts<br/>volumes mounted read-only"]
+    ST["Stack<br/>containers, volumes, bind folders"]
+    AG --> SC --> ST
+  end
+  subgraph CENTRAL["Central (dedicated machine)"]
+    PX["Agent-port proxy<br/>checks node certificates<br/>asks the app for permission"]
+    APP["Application<br/>API, web UI, catalog,<br/>scheduler, CA"]
+    RC["rclone serve restic<br/>append-only for nodes"]
+    DB["Database and key file<br/>secrets encrypted"]
+    PX --> APP
+    APP --- DB
+  end
+  PT["Portainer (optional)<br/>stack definitions"]
+  AL["Alerts and external monitor"]
+  DS["Destinations<br/>NAS, SMB, SFTP, FTP, S3"]
+  AG <-- "commands: channel opened by the agent" --> PX
+  SC -- "encrypted data" --> PX
+  PX -- "encrypted data" --> RC
+  RC -- "encrypted data" --> DS
+  APP <-- "definitions" --> PT
+  APP --> AL
+```
+
+A node never talks to a destination. Encrypted data enters the central and only the central
+writes it out.
+
+## Components
+
+### Central
+
+| Piece | Role | Status |
+| --- | --- | --- |
+| Application (Python, FastAPI) | REST API under `/api/v1`, serves the Vue web UI, users, sessions, 2FA, roles, audit log, settings, master key and derived keys, private certificate authority | Built |
+| Agent endpoints of the application | Enrolment and the WebSocket command channel, on an internal port only | In progress |
+| Agent-port proxy (Caddy) | Terminates mutual TLS on the agent port, forwards the verified node identity to the application | In progress |
+| Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Planned |
+| `rclone serve restic` | One process per destination, listening only inside the central, append-only towards nodes | Planned |
+| Scheduler, catalog, destinations, Portainer client, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
+| Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
+
+Startup order of the application (built): migrate the schema (a copy of the SQLite database is
+taken first), load the master key or enter setup mode, take the single-instance lease, purge
+expired rows, serve. A second central pointed at the same database refuses to start.
+
+### Agent
+
+The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **in progress**
+for enrolment, channel, certificate renewal and Docker health; **planned** for every operation
+that touches stacks or data.
+
+- It mounts the Docker socket and a small state volume (private key, certificate, CA
+  certificate, operation journal).
+- It opens no listening port, does not use the host network and runs with a read-only root
+  filesystem.
+- It executes only fixed, typed operations (planned): inventory, stop and start a stack, back up,
+  restore, read a definition, create a volume or network, export and import an image,
+  pre-migration checks, change restart policy, cancel, status, recreate a stack. There is no
+  free-form Docker command, no shell, no free path and no image chosen by the central. Names in
+  parameters must belong to the node's inventory.
+- One long operation at a time; the queue lives on the central (planned).
+- A local journal written before a container is stopped and updated at each step, read back at
+  startup, guarantees that stopped containers are restarted even after a crash or a reboot
+  (planned).
+
+Access to the Docker socket is equivalent to root on the node (Docker's own guidance: "only
+trusted users should be allowed to control your Docker daemon", see
+<https://docs.docker.com/engine/security/>). This is why the agent container cannot run as a
+non-root user and why the closed list of operations is the security boundary on the node.
+
+### Service container (planned)
+
+To read or write stack data, the agent does not mount Docker's internal directories. It starts a
+short-lived container from its own image with only that stack's volumes and bind folders
+mounted: read-only for a backup, writable for a restore. The container runs restic and is
+removed at the end. The repository password and the node's client certificate reach it on its
+standard input and live on a `tmpfs`; stage 0 check E1 found them neither in `docker inspect`,
+nor in `docker logs`, nor in `docker diff` (see
+[the stage 0 report](../spikes/stage0/REPORT.md)).
+
+### Web UI
+
+Vue 3, served by the central, using the same public API as scripts. Built: setup wizard, login
+with TOTP, users, audit log, settings; English and Italian. In progress: nodes page.
+
+## The three flows
+
+Commands, data and definitions travel separately, each with its own protection.
+
+| Flow | Between | Carries | Protection | Status |
+| --- | --- | --- | --- | --- |
+| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | In progress (channel); planned (operations) |
+| Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Planned |
+| Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | Planned |
+
+### Command channel
+
+The agent opens one WebSocket over mutual TLS to the agent port and keeps it open. The central
+never connects to a node, so nodes need no inbound port. The message schema is a single
+Protocol Buffers file ([`proto/ferryway/agent/v1/channel.proto`](../proto/ferryway/agent/v1/channel.proto))
+from which Go and Python types are generated; one message per binary frame.
+
+- On connect the agent sends `Hello` (versions, node details); the central picks the highest
+  protocol version both sides know, or refuses with a clear message. The central accepts the
+  current and the previous protocol version, so it can be upgraded before the agents.
+- The agent sends a heartbeat every 30 seconds with Docker health. A node is unreachable after
+  90 seconds without a frame; an alert follows after 10 minutes (alerts planned).
+- A new connection from the same node replaces the old one.
+- Reconnection uses exponential backoff from 1 to 60 seconds with jitter.
+
+Delivery rules for operations (planned), meant to never stop a stack twice:
+
+- Every operation has a unique id created by the central; the agent runs each id at most once.
+- Every operation has a deadline; a late operation is refused.
+- Before sending, the central re-checks that the schedule is enabled, the stack exists and the
+  node is not revoked.
+- If the connection drops mid-operation, the agent finishes the work. The central marks the
+  operation "outcome unknown", keeps node and repository locked and does not create a
+  replacement. On reconnect the agent reports its journal and the central records the real
+  outcome.
+- Log lines carry the operation id and a sequence number and are resent after a reconnect until
+  acknowledged.
+
+## Ports
+
+| Port | Used by | How to publish | Status |
+| --- | --- | --- | --- |
+| 8080 | Browsers and scripts: web UI and API | Behind your own HTTPS reverse proxy; list its address in `FERRYWAY_TRUSTED_PROXIES` | Built |
+| 8443 | Agents: command channel and (planned) backup data | Directly, with no proxy that terminates TLS in front: node certificates must reach the central | In progress |
+| 8081 | Agent endpoints of the application, behind the agent-port proxy | Never published; internal network of the central only | In progress |
+
+The application accepts the node identity forwarded by the proxy only on the internal port,
+never on 8080. Agent endpoints are not served on 8080 and the web API is not served on 8081.
+
+## Node enrolment (in progress)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Admin
+  participant UI as Web UI / API
+  participant C as Central
+  participant A as Agent on node-example
+  Admin->>UI: Add node (with 2FA code)
+  UI->>C: create enrolment token
+  C-->>UI: one-time token (valid 15 min, only its hash stored),<br/>CA fingerprint, docker run command
+  Admin->>A: run the command on the node
+  A->>C: TLS to the agent port
+  Note over A: checks the presented CA against the pinned fingerprint<br/>sends nothing before the check passes
+  A->>A: generates its private key (never leaves the node)
+  A->>C: enrol: token + certificate signing request
+  C->>C: token valid, unused, not expired: burn it,<br/>create the node, issue a 90-day certificate
+  C-->>A: node certificate + CA certificate
+  A->>C: open the command channel with the certificate (mutual TLS)
+  C-->>A: Welcome (chosen protocol version, central time)
+```
+
+From then on the agent presents only its certificate; the token is ignored once a certificate
+exists. Certificates last 90 days and are renewed automatically over the channel after two
+thirds of their lifetime, with a new key each time. Revoking a node closes its open channel at
+once and refuses its reconnections. On nodes managed by Portainer, the central will create the
+agent container through the Portainer API instead of showing a command (planned; checked
+against Portainer 2.45.5 and 2.39.9 in stage 0, check E3).
+
+## Data path and encryption (planned)
+
+restic encrypts on the node and sends data through the central, which alone knows the
+destination credentials.
+
+```mermaid
+flowchart LR
+  subgraph NODE["Docker node"]
+    V["Volumes and bind folders<br/>mounted read-only"]
+    R["restic in the service container<br/>chunks, deduplicates, encrypts"]
+    V --> R
+  end
+  subgraph CENTRAL["Central"]
+    P["Agent-port proxy<br/>mutual TLS"]
+    PERM["Permission check<br/>for every request"]
+    RC["rclone serve restic<br/>--append-only"]
+    P -. "may this pass?" .-> PERM
+    P --> RC
+  end
+  D["Destination<br/>only encrypted files"]
+  R -- "restic REST protocol,<br/>node certificate" --> P
+  RC -- "destination credentials<br/>(known only to the central)" --> D
+```
+
+1. On the node, restic reads volumes and folders, splits them into chunks, removes duplicates
+   and encrypts them.
+2. restic speaks its REST protocol to the agent port with the node's certificate.
+3. The proxy verifies the certificate and asks the application whether to let the request
+   through. The data stream goes from the proxy to rclone without passing through the Python
+   process.
+4. `rclone serve restic --append-only`, one process per destination listening only inside the
+   central, writes to the destination. Its configuration comes from the database; credentials
+   stay in memory.
+
+The permission check makes five tests on every request: valid certificate, node not revoked,
+stack belongs to that node, an operation is running on that stack, path inside that stack's
+repository. Outside an operation a node can neither read nor write anything.
+
+There is one restic repository per stack. Repositories stay standard restic repositories.
+
+### Append-only
+
+In append-only mode rclone refuses every delete except for lock files and refuses to overwrite a
+file that already exists. Source: <https://rclone.org/commands/rclone_serve_restic/>. Stage 0
+check C1 confirmed it on rclone 1.76.1: raw `DELETE` of a snapshot answered 403, overwriting an
+existing key file answered 403, `restic forget` was refused, lock files could be created and
+removed (see [the stage 0 report](../spikes/stage0/REPORT.md)).
+
+| Who | Read | Add | Delete |
+| --- | --- | --- | --- |
+| Agent, on its own stacks' repositories, only during an operation | Yes | Yes | No |
+| Agent, on other nodes' repositories | No | No | No |
+| Central | Yes | Yes | Yes, for pruning |
+| Whoever runs the destination | Encrypted data only | | |
+
+Pruning and retention run only on the central.
+
+### Secondary destination (planned)
+
+A node writes only to the primary destination. The central fills secondary destinations with
+`restic copy` after the stack has restarted, so downtime does not grow. The target repository
+must be created with the same chunker parameters, or deduplication is lost (source:
+<https://restic.readthedocs.io/en/stable/045_working_with_repos.html>).
+
+## Key hierarchy
+
+```mermaid
+flowchart TD
+  MK["Master key<br/>256 random bits<br/>shown once at setup"]
+  DBK["Database secrets key<br/>AES-256-GCM"]
+  RP["Repository password<br/>one per repository"]
+  CK["Catalog key"]
+  MK -- "HKDF-SHA256" --> DBK
+  MK -- "HKDF-SHA256" --> RP
+  MK -- "HKDF-SHA256" --> CK
+  DBK --> ENC["Encrypted columns:<br/>TOTP secrets, CA private key,<br/>later destination and Portainer credentials"]
+  RP --> REPO["restic repository of one stack"]
+  CK --> CAT["Catalog backup repository"]
+```
+
+- **Master key** (built): 32 random bytes, shown once during setup as 13 groups of base32
+  characters; the operator retypes two groups to confirm it was saved. On the central it lives in
+  its own file, separate from the database, readable only by the application (mode 0600; the
+  central refuses to start if the file is readable by group or others). It is needed for
+  unattended work at night.
+- **Derived keys** (built): HKDF-SHA256 with distinct labels gives the database secrets key, one
+  password per repository and the catalog key. Test vectors shared by the Python and Go code are
+  in [`testdata/key-derivation-vectors.json`](../testdata/key-derivation-vectors.json).
+- **Encrypted columns** (built): AES-256-GCM, with the table, column and row id as associated
+  data so a value cannot be moved to another row or column.
+- **What the agent gets** (planned): only the password of the repository it is working on, for
+  the duration of the operation, plus a time-limited data permission. Destination credentials
+  never reach an agent.
+- **Offline recovery**: with the master key, a small offline tool
+  ([`tools/recover`](../tools/recover/README.md)) gives the password of any repository, which can
+  then be opened with plain restic, without Ferryway. Key derivation is built; the rest of the
+  recovery tool is planned.
+
+## Backup flow (planned)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Central
+  participant A as Agent
+  participant S as Service container
+  participant P as Proxy + rclone
+  participant D as Destination
+  C->>C: round due: re-check schedule, stack, node; lock node and repository
+  C->>A: Operation(id, backup, deadline, repository password, data permission)
+  A-->>C: Accepted
+  A->>A: write journal: containers to stop and their state
+  A->>A: stop the stack (reverse dependency order)
+  A->>S: start with stack volumes read-only, secrets on stdin
+  S->>P: restic backup over mutual TLS (each request checked)
+  P->>D: append encrypted files
+  S-->>A: snapshot id, sizes
+  A->>A: restart the containers that were running, wait until healthy
+  A-->>C: Result(snapshot id, sizes) + numbered log lines
+  C->>C: record the copy, release locks
+  C->>D: later: retention, pruning, secondary copy, catalog copy
+```
+
+The agent restarts the stack in every case: success, error, timeout, cancellation, lost
+connection, agent or node restart. Only containers that were running are restarted. If the stack
+does not become healthy within the time limit, the most severe alert is raised.
+
+## Losing the central (planned)
+
+The central is protected by a copy of its own catalog (nodes, stacks, schedules, destinations,
+copies, definitions, users, settings and the certificate authority), stored in a dedicated
+repository on every destination and encrypted with a key derived from the master key. With the
+master key and access to one destination, a new central can be rebuilt with "restore an existing
+installation"; agents reconnect on their own if the central keeps the same address. Without the
+central and without the catalog, the offline tool and restic still open every copy. Without the
+master key, copies cannot be read by anyone.
+
+## What runs where
+
+| Where | What | Holds |
+| --- | --- | --- |
+| Docker node | Agent container (no ports, read-only root, Docker socket, state volume); short-lived service containers during data operations | Its private key and certificate, the CA certificate, the operation journal. No destination credentials, no other node's repositories |
+| Central machine | Application, agent-port proxy, rclone processes, database (SQLite file or PostgreSQL) | Master key file, database with encrypted secrets, CA, destination credentials in memory for rclone |
+| Destination | Storage only | Encrypted restic repositories, catalog backup |
+| Operator | Password manager or printed copy | The master key, kept outside Ferryway |
+| Portainer (optional) | Unchanged | Stack definitions read and written by the central through its API |

@@ -1,0 +1,28 @@
+ Container fwprep-k6-sidecar-1 Created 
+== created, not started
+  db: status=created health=null
+  bad: status=created health=null
+  app: status=created health=null
+  sidecar: status=created health=null
+  sidecar HostConfig.NetworkMode=container:<app container id>
+== start in reverse dependency order with POST /containers/{id}/start
+  sidecar (app not running): HTTP 409 {"message":"cannot join network namespace of a non running container: container fwprep-k6-app-1 is created"}
+PASS: network_mode service:x needs the target running (Engine enforces it)
+  app (db not started): HTTP 204
+PASS: depends_on (service_healthy) is not enforced by the Engine
+  sidecar after app: HTTP 204
+  db right after start: health=starting
+== after 8 s
+  db: Status=healthy FailingStreak=0 last={ExitCode:0, Output:''} log entries=5
+  bad: Status=unhealthy FailingStreak=7 last={ExitCode:1, Output:''} log entries=5
+  app (no healthcheck): State.Health=null
+PASS: db healthy
+PASS: bad unhealthy
+PASS: no healthcheck: State.Health absent (null)
+  unhealthy container keeps running: running (restart policies react to exit, not to health)
+== restart policy fields
+  db: {"Name":"unless-stopped","MaximumRetryCount":0} RestartCount=0 Restarting=false
+  bad: {"Name":"on-failure","MaximumRetryCount":3} RestartCount=0 Restarting=false
+  app: {"Name":"no","MaximumRetryCount":0} RestartCount=0 Restarting=false
+  healthcheck config: {"Test":["CMD","test","-f","/tmp/ready"],"Interval":1000000000,"StartPeriod":1000000000,"Retries":2}
+  docker run --restart always: {"Name":"always","MaximumRetryCount":0}

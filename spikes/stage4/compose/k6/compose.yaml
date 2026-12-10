@@ -1,0 +1,28 @@
+# K6 fixture: healthchecks, restart policies, depends_on, a shared network namespace
+services:
+  db:
+    image: busybox:1.37
+    command: ["sh", "-c", "sleep 3; touch /tmp/ready; sleep 3600"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 1s
+      retries: 2
+      start_period: 1s
+  bad:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    restart: on-failure:3
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 1s
+      retries: 2
+  app:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    depends_on:
+      db: {condition: service_healthy}
+  sidecar:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    network_mode: "service:app"

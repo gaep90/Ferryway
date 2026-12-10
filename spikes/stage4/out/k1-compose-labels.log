@@ -1,0 +1,120 @@
+Docker Compose version v5.0.1
+== 1. single file, no -p (project name from directory), depends_on forms
+ Container fwprep-k1-base-worker-1 Started 
+  [init]
+    com.docker.compose.config-hash=a56065514ff523e934012a4d06d9d063926efb34692c07a0cf837cdcd9b65118
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-base
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=init
+    com.docker.compose.version=5.0.1
+  [db]
+    com.docker.compose.config-hash=ce0ca8eb31a2ac38d2a783edfa900f71c8f050e4f3dff153817ead82dd5581b6
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-base
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=db
+    com.docker.compose.version=5.0.1
+  [app]
+    com.docker.compose.config-hash=dec5bc5312c843b1bbc05dd2c76203ba281f407fc67ba3e80d23320644188621
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=init:service_completed_successfully:false,db:service_healthy:true
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-base
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=app
+    com.docker.compose.version=5.0.1
+  [worker]
+    com.docker.compose.config-hash=9cfc71fe1768947a2b691a875b45da6bc4b9833bf5e6122bd4347347b17a359b
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=db:service_started:false,app:service_started:false
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-base
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=worker
+    com.docker.compose.version=5.0.1
+PASS: project = directory name
+PASS: working_dir = absolute dir of compose file
+PASS: depends_on = 'service:condition:restart' joined by commas (order not stable)
+PASS: depends_on: 'required' not recorded
+PASS: default .env: no environment_file label
+== 2. scale: container-number
+ Container fwprep-k1-base-worker-2 Started 
+  worker-1 container-number=1
+  worker-2 container-number=2
+== 3. compose run -d (one-off container)
+    com.docker.compose.config-hash=23de50a29c2c31bb46e9c4038a21a983e3d5cc5d15550bcdc0ba5e660645f64c
+    com.docker.compose.depends_on=db:service_healthy:true,init:service_completed_successfully:false
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=True
+    com.docker.compose.project=fwprep-k1-base
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=app
+    com.docker.compose.slug=4bf695de6bda96c1263cea56f49d17feb43affa9dbfd46f9cadd055adab5fefa
+    com.docker.compose.version=5.0.1
+PASS: run: oneoff=True
+PASS: up: oneoff=False
+PASS: run: no container-number, has slug
+== 4. -p and two -f files, relative paths
+ Container fwprep-k1-multi-app-1 Started 
+  project=fwprep-k1-multi
+  config_files=<work>/fwprep-k1-base/compose.yaml,<work>/fwprep-k1-base/extra.yaml
+== 5. two -f files, absolute paths, compose CLI started from another directory
+ Container fwprep-k1-abs-app-1 Started 
+  config_files=<work>/fwprep-k1-base/compose.yaml,<work>/fwprep-k1-base/extra.yaml
+  working_dir=<work>/fwprep-k1-base
+== 6. override file auto-loaded
+ Container fwprep-k1-ovr-worker-1 Started 
+  config_files=<work>/fwprep-k1-ovr/compose.yaml,<work>/fwprep-k1-ovr/compose.override.yaml
+== 7. --env-file
+ Container fwprep-k1-envf-app-1 Started 
+  environment_file=<work>/fwprep-k1-base/custom.env
+PASS: --env-file: absolute path in environment_file label
+  GREETING=hello-from-custom-env
+  [no .env file at all]
+ Container fwprep-k1-noenv-app-1 Started 
+  environment_file=''
+== 8. --project-directory different from the compose file directory
+ Container fwprep-k1-pdir-app-1 Started 
+    com.docker.compose.config-hash=dec5bc5312c843b1bbc05dd2c76203ba281f407fc67ba3e80d23320644188621
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=init:service_completed_successfully:false,db:service_healthy:true
+    com.docker.compose.image=sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-pdir
+    com.docker.compose.project.config_files=<work>/fwprep-k1-files/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-pdir
+    com.docker.compose.service=app
+    com.docker.compose.version=5.0.1
+  APP_MODE=example
+  GREETING=hello-from-dotenv
+== 9. plain docker run
+  labels={}
+  with --label: {"io.example.k":"v"}
+PASS: docker run: no compose labels
+== 10. same as case 1 with the host's Compose, if installed (version differs from the image)
+Docker Compose version v5.8.0
+ Container fwprep-k1-host-app-1 Started 
+    com.docker.compose.config-hash=dec5bc5312c843b1bbc05dd2c76203ba281f407fc67ba3e80d23320644188621
+    com.docker.compose.container-number=1
+    com.docker.compose.depends_on=db:service_healthy:true,init:service_completed_successfully:false
+    com.docker.compose.image=sha256:66a6306db78bf2dbf3487f293aa8d6990d8e506fdffab9cc43fe422becf886e4
+    com.docker.compose.oneoff=False
+    com.docker.compose.project=fwprep-k1-host
+    com.docker.compose.project.config_files=<work>/fwprep-k1-base/compose.yaml
+    com.docker.compose.project.working_dir=<work>/fwprep-k1-base
+    com.docker.compose.service=app
+    com.docker.compose.version=5.8.0
