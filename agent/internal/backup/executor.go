@@ -73,6 +73,11 @@ type Timing struct {
 	RetryingLogEvery time.Duration // 30 s
 	DockerCall       time.Duration // 5 min, one stop or start request
 	ScanTimeout      time.Duration // 60 s
+	// RetryQuiet ends an unreachable period when restic printed no "retrying"
+	// line for that long: its backoff between two retries of one blob grew to
+	// 41 s within 2 min (restic 0.20.0, measured), so 2 min of silence means the
+	// repository answers again even when no byte counter moves.
+	RetryQuiet time.Duration // 2 min
 }
 
 func (t *Timing) defaults() {
@@ -90,6 +95,7 @@ func (t *Timing) defaults() {
 	def(&t.RetryingLogEvery, 30*time.Second)
 	def(&t.DockerCall, 5*time.Minute)
 	def(&t.ScanTimeout, 60*time.Second)
+	def(&t.RetryQuiet, 2*time.Minute)
 }
 
 // Abort causes.
@@ -153,6 +159,7 @@ type run struct {
 	copyOK        bool
 	cancelled     bool
 	retryingSince time.Time
+	lastRetryAt   time.Time
 	lastRetryLog  time.Time
 	lastProgress  time.Time
 	progressMark  [2]uint64
@@ -921,10 +928,14 @@ wait:
 			interrupted = true
 			break wait
 		case <-e.Clock.After(e.Timing.Poll):
+			now := e.Clock.Now()
 			r.mu.Lock()
+			if !r.retryingSince.IsZero() && now.Sub(r.lastRetryAt) >= e.Timing.RetryQuiet {
+				r.retryingSince = time.Time{} // no retry for a while: the repository answers
+			}
 			since := r.retryingSince
 			r.mu.Unlock()
-			if !since.IsZero() && e.Clock.Now().Sub(since) >= r.settings.UnreachableGrace {
+			if !since.IsZero() && now.Sub(since) >= r.settings.UnreachableGrace {
 				e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the repository has been unreachable for %s", r.settings.UnreachableGrace)
 				r.abort(errUnreachable)
 			}
@@ -1049,6 +1060,7 @@ func (e *Executor) readStderr(r *run, rd io.Reader, copying bool) {
 			if r.retryingSince.IsZero() {
 				r.retryingSince = now
 			}
+			r.lastRetryAt = now
 			logIt := r.lastRetryLog.IsZero() || now.Sub(r.lastRetryLog) >= e.Timing.RetryingLogEvery
 			if logIt {
 				r.lastRetryLog = now

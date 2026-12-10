@@ -385,3 +385,41 @@ func TestNoDockerScanAfterTheStop(t *testing.T) {
 		t.Fatalf("up %v started %v healthy %v", en.UpAt, en.StartedAt, en.HealthyAt)
 	}
 }
+
+// ---------------------------------------------------------------- unreachable timer
+
+func TestOneRetryThenSlowFinalPhaseIsNotAborted(t *testing.T) {
+	e := newFakeStack()
+	e.script = func(e *fakeEngine, s *fakeService) {
+		if isProbe(s) {
+			okScript(e, s)
+			return
+		}
+		// Reading done, one transient retry, then a long upload with no counter
+		// moving: restic keeps printing the same status line (measured, 0.20.0).
+		s.errLine(`Save(<data/0011223344>) returned error, retrying after 1.49s: connection refused`)
+		for range 60 {
+			s.out(`{"message_type":"status","percent_done":1,"total_files":4,"files_done":4,"total_bytes":2000,"bytes_done":2000}`)
+			time.Sleep(25 * time.Millisecond)
+		}
+		okScript(e, s)
+	}
+	h := newHarness(t, e)
+	h.ex.Timing.RetryQuiet = 200 * time.Millisecond
+	h.handle("op-q", params(func(p *agentv1.BackupParams) { p.RepositoryUnreachableGraceS = 1 }))
+	r := h.result("op-q")
+	if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || r.GetBackup().GetSnapshotId() != snapID {
+		t.Fatalf("result %v", r)
+	}
+}
+
+func TestRepeatedRetriesStillAbort(t *testing.T) {
+	e := newFakeStack()
+	e.script = blockingScript(false, "Save(<data/11b0c25271>) returned error, retrying after 1.2s: connection refused")
+	h := newHarness(t, e)
+	h.ex.Timing.RetryQuiet = 200 * time.Millisecond // retries come every 50 ms
+	h.handle("op-rr", params(func(p *agentv1.BackupParams) { p.RepositoryUnreachableGraceS = 1 }))
+	if f := h.result("op-rr").GetBackup().GetFailure(); f != agentv1.BackupFailure_BACKUP_FAILURE_REPOSITORY_UNREACHABLE {
+		t.Fatalf("failure %v", f)
+	}
+}
