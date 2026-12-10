@@ -30,6 +30,8 @@ Only Docker and bash are needed on the host; toolchains run in pinned containers
 ./dev test        # Python, Go and web tests
 ./dev lint        # ruff, mypy, go vet, gofmt
 ./dev proto       # regenerate protocol code from proto/
+./dev e2e         # end-to-end test with real containers (tests/e2e/README.md)
+./dev e2e-ui      # the same stack driven by a browser (Playwright)
 ```
 
 ## License

@@ -1,4 +1,5 @@
-"""ORM models (stage 2: users, credentials, sessions, settings, audit, CA, lease).
+"""ORM models (stage 2: users, credentials, sessions, settings, audit, CA, lease; stage 3:
+nodes, node certificates, enrolment tokens).
 
 Conventions: UUIDv7 primary keys assigned at construction (so encrypted columns can use the
 row id in their associated data before a flush), aware UTC timestamps (:class:`UTCDateTime`),
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     MetaData,
@@ -26,6 +28,7 @@ from sqlalchemy import (
     UniqueConstraint,
     Uuid,
     event,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, Mapper, mapped_column, validates
 
@@ -61,6 +64,18 @@ class Outcome(enum.StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"
     DENIED = "denied"
+
+
+class NodeStatus(enum.StrEnum):
+    ACTIVE = "active"
+    REVOKED = "revoked"
+
+
+class CertificateStatus(enum.StrEnum):
+    PENDING = "pending"
+    ACTIVE = "active"
+    SUPERSEDED = "superseded"
+    REVOKED = "revoked"
 
 
 def _in(column: str, values: type[enum.StrEnum]) -> str:
@@ -258,3 +273,88 @@ class InstanceLease(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
     holder: Mapped[UUID]
     heartbeat_at: Mapped[datetime]
+
+
+# --- nodes (stage 3) ---------------------------------------------------------------------
+
+
+class Node(Entity):
+    """A Docker node with an enrolled agent. Never deleted from the table: ``deleted_at`` marks
+    a node removed from the interface (its history rows stay). ``name`` is unique among the
+    nodes that are not deleted (partial unique index). Agent and Docker fields come from the
+    agent's Hello and heartbeats; ``connected`` is informational (the live state is the
+    connection registry)."""
+
+    __tablename__ = "nodes"
+    __table_args__ = (
+        CheckConstraint(_in("status", NodeStatus), name="status"),
+        Index(
+            "uq_nodes_name_live",
+            "name",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    name: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16), default=NodeStatus.ACTIVE.value)
+    revoked_at: Mapped[datetime | None]
+    deleted_at: Mapped[datetime | None]
+    agent_version: Mapped[str | None] = mapped_column(String(64))
+    protocol_version: Mapped[int | None] = mapped_column(Integer)
+    docker_version: Mapped[str | None] = mapped_column(String(64))
+    docker_api_version: Mapped[str | None] = mapped_column(String(16))
+    docker_engine_id: Mapped[str | None] = mapped_column(String(128))
+    architecture: Mapped[str | None] = mapped_column(String(16))
+    last_seen_at: Mapped[datetime | None]
+    connected: Mapped[bool] = mapped_column(Boolean, default=False)
+    clock_skew_ms: Mapped[int | None] = mapped_column(BigInteger)
+    docker_reachable: Mapped[bool | None] = mapped_column(Boolean)
+    docker_error: Mapped[str | None] = mapped_column(String(512))
+    # Reserved for stage 4 (Portainer); no foreign key until that table exists.
+    portainer_instance_id: Mapped[UUID | None]
+    portainer_endpoint_id: Mapped[int | None] = mapped_column(Integer)
+
+
+class Certificate(Entity):
+    """A node client certificate. At most one ``active`` per node (partial unique index, and
+    checked in code). ``serial`` is lower-case hex; ``fingerprint_sha256`` the lower-case hex
+    SHA-256 of the DER certificate, as forwarded by the internal proxy."""
+
+    __tablename__ = "certificates"
+    __table_args__ = (
+        CheckConstraint(_in("status", CertificateStatus), name="status"),
+        Index(
+            "uq_certificates_node_active",
+            "node_id",
+            unique=True,
+            sqlite_where=text("status = 'active'"),
+            postgresql_where=text("status = 'active'"),
+        ),
+    )
+
+    node_id: Mapped[UUID] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"), index=True)
+    serial: Mapped[str] = mapped_column(String(64), unique=True)
+    fingerprint_sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    not_before: Mapped[datetime]
+    not_after: Mapped[datetime]
+    status: Mapped[str] = mapped_column(String(16))
+    revoked_at: Mapped[datetime | None]
+
+
+class EnrollmentToken(Entity):
+    """One-time enrolment token. Only the SHA-256 (hex) of the token is stored. ``used_at`` is
+    set by the first enrolment attempt that presents it, successful or not; ``node_id`` by a
+    successful one."""
+
+    __tablename__ = "enrollment_tokens"
+
+    TTL: ClassVar[timedelta] = timedelta(minutes=15)
+
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+    used_at: Mapped[datetime | None]
+    node_id: Mapped[UUID | None] = mapped_column(ForeignKey("nodes.id", ondelete="SET NULL"))

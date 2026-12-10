@@ -1,0 +1,18 @@
+# Overrides of deploy/central/compose.yaml for the end-to-end tests (./dev e2e, ./dev e2e-ui).
+# Nothing is published on the host: the test runner and the agent containers join the
+# project's internal network and use invented names. Not "app": the whole .app top-level
+# domain is on the browsers' HSTS preload list, so Chromium would force HTTPS for http://app:8080.
+services:
+  app:
+    environment:
+      # The browser test talks plain HTTP to the app (no reverse proxy in the test).
+      FERRYWAY_COOKIE_SECURE: "false"
+    ports: !reset []
+    networks:
+      internal:
+        aliases: [central.example.test]
+  caddy:
+    ports: !reset []
+    networks:
+      internal:
+        aliases: [agent.example.test]

@@ -1,0 +1,68 @@
+# Internal proxy of the Ferryway agent port (Caddy 2.11.9, see compose.yaml).
+#
+# Agents connect here directly with mutual TLS; no TLS-terminating proxy may sit in front.
+# The central writes the TLS files into the shared directory /etc/ferryway/agent-endpoint
+# (data volume, pki/agent-endpoint) and reloads Caddy through the admin socket there.
+#
+# - /agent/v1/enroll  -> app:8081, no client certificate needed (one-time token inside)
+# - /agent/v1/channel -> app:8081, WebSocket, verified client certificate required
+# - /repo/*           -> 403 until stage 5
+# - anything else     -> 403 without a client certificate, 404 with one
+#
+# Identity headers for the app are always set here; copies sent by clients are removed first.
+# Every forwarded request also carries X-Ferryway-Proxy-Auth, the secret the central writes to
+# proxy.secret in the shared directory: the app's internal port refuses requests without it, so
+# no other container can reach it with forged identity headers. {file.*} is read on every
+# request (https://caddyserver.com/docs/conventions#placeholders; checked with caddy 2.11.9).
+# Without a client certificate Caddy still renders {http.request.tls.client.fingerprint} (as the
+# SHA-256 of empty input), so a certificate is detected by its DER encoding instead.
+{
+	admin unix//etc/ferryway/agent-endpoint/caddy-admin.sock
+	persist_config off
+	auto_https off
+	servers {
+		protocols h1 h2
+	}
+}
+
+:8443 {
+	tls /etc/ferryway/agent-endpoint/server.pem /etc/ferryway/agent-endpoint/server.key {
+		client_auth {
+			mode verify_if_given
+			trust_pool file /etc/ferryway/agent-endpoint/ca.pem
+		}
+	}
+
+	request_header -X-Ferryway-*
+
+	handle /agent/v1/enroll {
+		reverse_proxy {$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+			header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+			header_up X-Ferryway-Client-Ip {remote_host}
+		}
+	}
+
+	@certified expression `{http.request.tls.client.certificate_der_base64} != ""`
+
+	handle @certified {
+		handle /agent/v1/channel {
+			reverse_proxy {$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+				header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+				header_up X-Ferryway-Client-Verified 1
+				header_up X-Ferryway-Client-Fingerprint {http.request.tls.client.fingerprint}
+				header_up X-Ferryway-Client-Serial {http.request.tls.client.serial}
+				header_up X-Ferryway-Client-Ip {remote_host}
+			}
+		}
+		handle /repo/* {
+			respond 403
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	handle {
+		respond 403
+	}
+}

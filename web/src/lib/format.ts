@@ -9,3 +9,27 @@ export function formatDateTime(value: string | null | undefined, locale: string)
 export function formatNumber(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
 }
+
+/** "5 seconds ago", "2 hours ago"... A time slightly in the future (clock difference) reads as now. */
+export function formatRelative(value: string | null | undefined, now: number, locale: string): string {
+  if (!value) return "";
+  const at = Date.parse(value);
+  if (Number.isNaN(at)) return value;
+  const seconds = Math.max(0, Math.round((now - at) / 1000));
+  const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+  if (seconds < 60) return rtf.format(-seconds, "second");
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return rtf.format(-minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return rtf.format(-hours, "hour");
+  return rtf.format(-Math.round(hours / 24), "day");
+}
+
+/** A duration as "90 seconds" or "3 minutes", in the user's language. */
+export function formatDuration(ms: number, locale: string): string {
+  const seconds = Math.round(Math.abs(ms) / 1000);
+  if (seconds < 120) return new Intl.NumberFormat(locale, { style: "unit", unit: "second", unitDisplay: "long" }).format(seconds);
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 120) return new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "long" }).format(minutes);
+  return new Intl.NumberFormat(locale, { style: "unit", unit: "hour", unitDisplay: "long" }).format(Math.round(minutes / 60));
+}

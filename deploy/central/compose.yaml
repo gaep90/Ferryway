@@ -1,0 +1,81 @@
+# Ferryway central: the application and the internal proxy of the agent port.
+#
+#   ./dev images                      # builds ferryway-central:dev locally (never pushed)
+#   docker compose -f deploy/central/compose.yaml up -d
+#
+# Ports: 8080 web interface and API (put your HTTPS reverse proxy in front of it and list its
+# address in FERRYWAY_TRUSTED_PROXIES); 8443 agent port, published directly (agents use mutual
+# TLS, no proxy may terminate it). The host side of the agent port mapping must be the agent
+# port entered in the setup wizard (FERRYWAY_AGENT_PORT, default 8443), or the enrolment
+# command shown to you points at a port nothing publishes.
+# 8081 (agent endpoints of the app) is never published: it is reached by caddy over the
+# "agent-endpoint" network (internal, only app and caddy), and the app also refuses any request
+# that lacks caddy's shared secret (proxy.secret in the data volume). Do not attach other
+# containers to that network. All values below are examples.
+name: ferryway
+
+services:
+  app:
+    image: ${FERRYWAY_CENTRAL_IMAGE:-ferryway-central:dev}
+    build:
+      context: ../..
+      dockerfile: deploy/central/Dockerfile
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      FERRYWAY_DATA_DIR: /data
+      # Address or network of your reverse proxy (example value).
+      FERRYWAY_TRUSTED_PROXIES: 192.0.2.5
+    volumes:
+      - data:/data
+    ports:
+      - "8080:8080"
+    networks:
+      internal:
+      agent-endpoint:
+        aliases: [app-agent-endpoint]
+
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    # Same ids as the app: the agent port key is written with mode 0600 by the app.
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      app:
+        # The app writes the TLS files before it reports healthy.
+        condition: service_healthy
+    environment:
+      # Alias that exists only on the agent-endpoint network.
+      FERRYWAY_AGENT_UPSTREAM: app-agent-endpoint:8081
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Only the agent-endpoint directory of the data volume (certificates, admin socket);
+      # needs Docker Engine 26 or later (volume subpath).
+      - type: volume
+        source: data
+        target: /etc/ferryway/agent-endpoint
+        volume:
+          subpath: pki/agent-endpoint
+      - caddy-data:/data
+    ports:
+      - "${FERRYWAY_AGENT_PORT:-8443}:8443"
+    networks: [internal, agent-endpoint]
+
+volumes:
+  data:
+  caddy-data:
+
+networks:
+  internal:
+  # Only app and caddy: carries the app's internal port 8081. "internal: true" gives it no
+  # route outside (https://docs.docker.com/reference/compose-file/networks/#internal).
+  agent-endpoint:
+    internal: true

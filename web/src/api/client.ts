@@ -1,6 +1,8 @@
 // Thin fetch wrapper for the central API.
 // - Every request carries `X-Requested-With: ferryway` (CSRF rule of the central).
 // - Optional `X-Setup-Code` (first-install wizard) and `X-Ferryway-Totp` (step-up) headers.
+// - `X-Ferryway-Background: 1` on automatic refreshes: the central does not count them as user
+//   activity, so a page left open does not keep the session alive (30 minutes idle limit).
 // - A 401 outside the login/setup flow calls the registered handler (sends the user to sign in).
 // Error objects never carry request bodies or header values, so secrets cannot leak through them.
 
@@ -44,7 +46,12 @@ export interface RequestOptions {
   totp?: string;
   /** Return 401 to the caller instead of redirecting to the sign-in page. */
   allowUnauthorized?: boolean;
+  /** Automatic refresh, not a user action: does not extend the session. */
+  background?: boolean;
 }
+
+/** Request header marking an automatic refresh (see `RequestOptions.background`). */
+export const BACKGROUND_HEADER = "X-Ferryway-Background";
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -93,6 +100,7 @@ export async function send(method: string, path: string, opts: RequestOptions = 
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.setupCode) headers["X-Setup-Code"] = opts.setupCode;
   if (opts.totp) headers["X-Ferryway-Totp"] = opts.totp;
+  if (opts.background) headers[BACKGROUND_HEADER] = "1";
 
   let res: Response;
   try {

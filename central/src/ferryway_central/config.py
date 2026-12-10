@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     listen_host: str = "0.0.0.0"  # noqa: S104 - the container publishes the port
     listen_port: int = 8080
+    agent_listen_host: str = "0.0.0.0"  # noqa: S104 - reached by the internal proxy only
+    agent_listen_port: int = 8081
+    """Internal port of the agent endpoints (enrolment, channel). Only the internal proxy
+    (Caddy) may reach it: it trusts the client identity headers the proxy sets. Never
+    publish it."""
+    caddy_admin_socket: Path | None = None
+    """Unix socket of the internal proxy's admin API, used to reload it after the agent-port
+    certificate changes. Default: ``{data_dir}/pki/agent-endpoint/caddy-admin.sock``."""
     trusted_proxies: str = "127.0.0.1,::1"
     """Comma-separated addresses or networks (CIDR) of reverse proxies whose
     ``X-Forwarded-For`` / ``X-Forwarded-Proto`` headers are believed. Client addresses (audit
@@ -44,6 +52,8 @@ class Settings(BaseSettings):
                 self.database_url = f"{_DRIVER_ALIASES[scheme]}://{rest}"
         if self.master_key_file is None:
             self.master_key_file = self.data_dir / "master.key"
+        if self.caddy_admin_socket is None:
+            self.caddy_admin_socket = self.agent_endpoint_dir / "caddy-admin.sock"
         return self
 
     @property
@@ -57,6 +67,12 @@ class Settings(BaseSettings):
         """Temporary key that protects the first admin's TOTP secret during the setup wizard,
         until setup finishes; deleted then."""
         return self.key_file.parent / "setup.key"
+
+    @property
+    def agent_endpoint_dir(self) -> Path:
+        """Files the internal proxy needs for the agent port (server certificate and key, CA
+        certificate); shared with the proxy container."""
+        return self.data_dir / "pki" / "agent-endpoint"
 
     @property
     def backup_dir(self) -> Path:

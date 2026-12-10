@@ -8,6 +8,9 @@ import type {
   MasterKeyResponse,
   MfaResponse,
   NewUser,
+  NodeDeleteResponse,
+  NodeEnrollment,
+  NodeInfo,
   RecoveryCodesResponse,
   SetupAdminResponse,
   SetupGlobals,
@@ -89,5 +92,36 @@ export const auditApi = {
   export: async (filters: AuditFilters, format: "csv" | "json") => {
     const res = await send("GET", "/audit/export", { query: { ...auditQuery(filters), format } });
     return res.blob();
+  },
+};
+
+export const nodesApi = {
+  /** `background`: an automatic refresh, which does not extend the session. */
+  list: async (opts: { background?: boolean } = {}) => {
+    const data = await request<NodeInfo[] | { items: NodeInfo[] }>("GET", "/nodes", {
+      background: opts.background,
+    });
+    return Array.isArray(data) ? data : data.items;
+  },
+  /** One-time registration command (admin, step-up). The answer holds a secret token: callers
+   * keep it in component state only and drop it when the dialog closes. */
+  enroll: (name: string, totp: string) =>
+    request<NodeEnrollment>("POST", "/nodes/enrollment", { body: { name }, totp }),
+  /** `name` is the node name typed by the user as confirmation. */
+  /** Returns the command that removes the agent from the node, when the central sends one. */
+  revoke: async (id: string, name: string, totp: string): Promise<string | null> => {
+    const data = await request<{ removal_command?: string } | undefined>(
+      "POST",
+      `/nodes/${encodeURIComponent(id)}/revoke`,
+      { body: { name }, totp },
+    );
+    return data?.removal_command ?? null;
+  },
+  remove: async (id: string, name: string, totp: string): Promise<string | null> => {
+    const data = await request<NodeDeleteResponse | undefined>("DELETE", `/nodes/${encodeURIComponent(id)}`, {
+      body: { name },
+      totp,
+    });
+    return data?.removal_command ?? null;
   },
 };

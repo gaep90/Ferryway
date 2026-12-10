@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LayoutDashboard, LogOut, ScrollText, Settings, Users } from "@lucide/vue";
+import { LayoutDashboard, LogOut, ScrollText, Server, Settings, Users } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -15,6 +15,7 @@ const router = useRouter();
 const links = computed(() =>
   [
     { to: "/", label: t("nav.overview"), icon: LayoutDashboard, show: true },
+    { to: "/nodes", label: t("nav.nodes"), icon: Server, show: true },
     { to: "/users", label: t("nav.users"), icon: Users, show: true },
     { to: "/audit", label: t("nav.audit"), icon: ScrollText, show: auth.isAdmin },
     { to: "/settings", label: t("nav.settings"), icon: Settings, show: true },

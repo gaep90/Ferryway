@@ -1,7 +1,7 @@
 import { fileURLToPath, URL } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import vue from "@vitejs/plugin-vue";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
@@ -14,5 +14,6 @@ export default defineConfig({
     __INTLIFY_PROD_DEVTOOLS__: false,
   },
   server: { proxy: { "/api": "http://localhost:8080" } },
-  test: { environment: "jsdom" },
+  // web/e2e holds the Playwright browser test (./dev e2e-ui), not unit tests.
+  test: { environment: "jsdom", exclude: [...configDefaults.exclude, "e2e/**"] },
 });

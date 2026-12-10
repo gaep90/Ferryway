@@ -1,0 +1,58 @@
+# Ferryway central image: web interface + API (8080) and agent endpoints (8081).
+# Build from the repository root (./dev images does this):
+#   docker build -f deploy/central/Dockerfile -t ferryway-central:dev .
+# Base images match the ./dev toolchain images.
+ARG PYTHON_IMAGE=python:3.13-slim
+ARG NODE_IMAGE=node:24-alpine
+
+# --- web interface ------------------------------------------------------------------------
+FROM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
+# --- Python application in a virtual environment ---------------------------------------------
+FROM ${PYTHON_IMAGE} AS build
+ARG UV_VERSION=0.13.13
+RUN pip install --no-cache-dir --disable-pip-version-check uv==${UV_VERSION}
+ENV UV_PROJECT_ENVIRONMENT=/opt/ferryway/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_NO_CACHE=1
+WORKDIR /src/central
+COPY central/pyproject.toml central/uv.lock ./
+# Dependencies first (cached layer), exact versions from uv.lock; no dev extra.
+RUN uv sync --frozen --no-install-project
+COPY central/src ./src
+RUN uv sync --frozen --no-editable
+
+# --- runtime -------------------------------------------------------------------------------
+FROM ${PYTHON_IMAGE}
+# Time zone data for the IANA zones used by schedules (Debian package tzdata, part of the
+# base image); fail the build if it is ever missing.
+RUN test -f /usr/share/zoneinfo/Europe/Rome \
+ && groupadd --system --gid 10001 ferryway \
+ && useradd --system --uid 10001 --gid 10001 --home-dir /data --no-create-home \
+      --shell /usr/sbin/nologin ferryway \
+ && install -d -o 10001 -g 10001 -m 0700 /data
+COPY --from=build /opt/ferryway/venv /opt/ferryway/venv
+COPY --from=web /src/web/dist /opt/ferryway/web
+ENV PATH=/opt/ferryway/venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    FERRYWAY_DATA_DIR=/data \
+    FERRYWAY_WEB_DIR=/opt/ferryway/web
+# Same user and group id as the internal proxy (caddy) in compose.yaml: it reads the agent
+# port key written here with mode 0600.
+USER 10001:10001
+VOLUME /data
+# Only the web interface: 8081 (agent endpoints) must never be published (it is meant for the
+# internal proxy alone, see compose.yaml), so it is not declared here and "docker run -P"
+# cannot publish it.
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=60s --retries=3 \
+  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"]
+CMD ["ferryway-central"]

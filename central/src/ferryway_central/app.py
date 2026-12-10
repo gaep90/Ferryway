@@ -2,9 +2,15 @@
 
 Startup (lifespan): check that no other central holds the instance lease (read only) ->
 migrate the schema (SQLite copied first) -> load the master key, or enter setup mode when it
-does not exist yet -> take the single-instance lease -> purge expired rows (then hourly).
-While setup is not completed a new setup code is generated and logged once at WARNING.
-Shutdown cancels the background tasks and releases the lease.
+does not exist yet -> take the single-instance lease -> purge expired rows (then hourly) ->
+mark every node disconnected -> load or create the internal proxy secret -> write the
+agent port certificate files (then hourly) -> start the node monitor. While setup is not
+completed a new setup code is generated and logged once at WARNING. Shutdown closes the
+agent channels, cancels the background tasks and releases the lease.
+
+The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
+application (:mod:`ferryway_central.agent_api`, port 8081) available as
+``app.state.agent_app``; both share the runtime built here.
 
 A SQLite database and its ``-wal``/``-shm`` files are kept at mode 0600 (it holds password and
 token hashes), whatever the umask or the existing data directory.
@@ -24,16 +30,20 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response, status
 from fastapi.responses import FileResponse
+from sqlalchemy import update
 from sqlalchemy.engine import make_url
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from ferryway_central import __version__, settings_store
+from ferryway_central import __version__, agent_endpoint, settings_store
+from ferryway_central.agent_api import create_agent_app
 from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
 from ferryway_central.auth.csrf import CsrfHeaderMiddleware
+from ferryway_central.channel.monitor import Monitor
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
 from ferryway_central.db.migrate import upgrade_to_head
+from ferryway_central.db.models import Node
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
 from ferryway_central.runtime import Runtime
@@ -88,6 +98,8 @@ async def start_runtime(settings: Settings) -> Runtime:
         keys = _load_keys(settings, completed=completed)
         await lease.acquire()
         await purge_expired(session_factory)
+        async with session_factory.begin() as session:
+            await session.execute(update(Node).values(connected=False))
     except BaseException:
         await engine.dispose()
         raise
@@ -126,17 +138,40 @@ def create_app(
     """Build the application. ``settings`` defaults to the environment."""
     settings = settings or Settings()
 
+    agent_app = create_agent_app()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         runtime = await start_runtime(settings)
+        try:
+            agent_app.state.proxy_secret = await asyncio.to_thread(
+                agent_endpoint.ensure_proxy_secret, settings.agent_endpoint_dir
+            )
+        except OSError:
+            log.exception(
+                "could not create the internal proxy secret: the agent port refuses every "
+                "request until the central is restarted"
+            )
+        try:
+            await agent_endpoint.refresh(runtime)
+        except Exception:
+            log.exception("could not write the agent port certificate; retried every hour")
+        monitor = Monitor(runtime)
         app.state.runtime = runtime
+        app.state.monitor = monitor
+        agent_app.state.runtime = runtime
         tasks = [
             asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
             asyncio.create_task(purge_loop(runtime.session_factory)),
+            asyncio.create_task(agent_endpoint.maintain(runtime)),
+            asyncio.create_task(monitor.run()),
         ]
         try:
             yield
         finally:
+            agent_app.state.runtime = None
+            agent_app.state.proxy_secret = None
+            await runtime.channels.close_all()
             for task in tasks:
                 task.cancel()
             for task in tasks:
@@ -147,6 +182,7 @@ def create_app(
     app = FastAPI(
         title="Ferryway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
     )
+    app.state.agent_app = agent_app
     app.add_middleware(CsrfHeaderMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)  # also covers CSRF refusals
     # Every layer sees the client address reported by a trusted proxy.

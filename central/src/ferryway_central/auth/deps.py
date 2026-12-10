@@ -2,7 +2,10 @@
 
 - :func:`require_ready`: 503 while the setup wizard has not finished.
 - :func:`current_context` / :func:`current_user`: valid session cookie or 401; refreshes the
-  idle timer.
+  idle timer, except for requests marked ``X-Ferryway-Background: 1`` (automatic refreshes of
+  the web interface, such as the nodes page polling): they need a valid session but do not
+  count as activity, so an open page alone never keeps a session alive (specification,
+  "Sicurezza": a session ends after 30 minutes of inactivity).
 - :func:`require_admin`: 403 for observers (audited as ``auth.forbidden``, outcome denied).
 - :func:`require_step_up`: a fresh TOTP code in ``X-Ferryway-Totp`` (replay protected; wrong
   codes count towards the lockout). Without it, or with a refused code: 403 with header
@@ -30,6 +33,7 @@ from ferryway_central.security.keys import KeySet
 
 STEP_UP_HEADER = "X-Ferryway-Totp"
 STEP_UP_REQUIRED_HEADER = "X-Ferryway-Step-Up"
+BACKGROUND_HEADER = "X-Ferryway-Background"
 
 Db = Annotated[AsyncSession, Depends(get_db)]
 
@@ -62,8 +66,9 @@ async def current_context(
     if found is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not logged in or session expired")
     session, user = found
-    session.last_used_at = now
-    await db.commit()
+    if request.headers.get(BACKGROUND_HEADER) != "1":
+        session.last_used_at = now
+        await db.commit()
     return AuthContext(user, session)
 
 

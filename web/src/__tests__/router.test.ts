@@ -40,4 +40,9 @@ describe("router guards", () => {
     mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: OBSERVER } });
     expect((await navigate("/audit")).name).toBe("overview");
   });
+
+  it("lets observers read the nodes page", async () => {
+    mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: OBSERVER } });
+    expect((await navigate("/nodes")).name).toBe("nodes");
+  });
 });

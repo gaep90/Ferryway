@@ -28,6 +28,13 @@ describe("API client", () => {
     expect(api.calls[0]?.headers["x-requested-with"]).toBe("ferryway");
     expect(api.calls[0]?.headers["x-ferryway-totp"]).toBeUndefined();
     expect(api.calls[0]?.headers["x-setup-code"]).toBeUndefined();
+    expect(api.calls[0]?.headers["x-ferryway-background"]).toBeUndefined();
+  });
+
+  it("marks automatic refreshes so they do not extend the session", async () => {
+    const api = mockApi({ "GET /nodes": { body: [] } });
+    await request("GET", "/nodes", { background: true });
+    expect(api.calls[0]?.headers["x-ferryway-background"]).toBe("1");
   });
 
   it("calls the unauthorized handler on 401, unless the caller handles it", async () => {

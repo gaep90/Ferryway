@@ -1,22 +1,180 @@
 // Command ferryway-agent runs on each Docker node and executes the fixed
 // operations requested by the Ferryway central.
+//
+// Stage 3: enrolment with the one-time token, the channel to the central
+// (handshake, heartbeats, certificate renewal) and the Docker health check.
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
 
+	"ferryway/agent/internal/channel"
+	"ferryway/agent/internal/config"
+	"ferryway/agent/internal/dockerx"
+	"ferryway/agent/internal/enroll"
+	"ferryway/agent/internal/state"
+	"ferryway/agent/internal/tlsclient"
 	"ferryway/agent/internal/version"
 )
 
 func main() {
-	showVersion := flag.Bool("version", false, "print version and exit")
-	flag.Parse()
-	if *showVersion {
-		fmt.Println(version.Version)
-		return
+	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	cfg, err := config.Load(args, getenv)
+	if errors.Is(err, flag.ErrHelp) {
+		return 0
 	}
-	fmt.Fprintln(os.Stderr, "ferryway-agent: not implemented yet")
-	os.Exit(1)
+	if err != nil {
+		fmt.Fprintln(stderr, "ferryway-agent:", err)
+		return 2
+	}
+	if cfg.ShowVersion {
+		fmt.Fprintln(stdout, version.Version)
+		return 0
+	}
+	// Logs: JSON on stdout. Nothing below logs the token, keys or certificates.
+	log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		stop() // a second signal terminates immediately
+	}()
+
+	log.Info("ferryway agent starting", "version", version.Version, "central", cfg.CentralURL.Host,
+		"state_dir", cfg.StateDir, "architecture", runtime.GOARCH)
+	if err := serve(ctx, cfg, log); err != nil {
+		log.Error("agent stopped with an error", "error", err.Error())
+		return 1
+	}
+	log.Info("ferryway agent stopped")
+	return 0
+}
+
+func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
+	store, err := state.Open(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	dc, err := dockerx.NewClient()
+	if err != nil {
+		return fmt.Errorf("docker client: %w", err)
+	}
+	defer dc.Close()
+	mon := dockerx.NewMonitor(dc, log.With("component", "docker"))
+	monCtx, stopMon := context.WithCancel(ctx)
+	monDone := make(chan struct{})
+	go func() {
+		defer close(monDone)
+		mon.Run(monCtx)
+	}()
+	defer func() {
+		stopMon()
+		<-monDone
+	}()
+	firstCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	mon.WaitFirst(firstCtx)
+	cancel()
+
+	nodeName := func() string {
+		if cfg.NodeName != "" {
+			return cfg.NodeName
+		}
+		if n := mon.Snapshot().Name; n != "" {
+			return n
+		}
+		n, _ := os.Hostname()
+		return n
+	}
+
+	if store.Enrolled() {
+		if !cfg.EnrollToken.Empty() {
+			log.Info("enrolment token ignored: this node is already enrolled (remove the state volume to enrol again)")
+		}
+		if err := checkStoredCA(store, cfg.CAFingerprint); err != nil {
+			return err
+		}
+	} else {
+		if err := enrol(ctx, cfg, store, mon, nodeName, log); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+	}
+
+	ch := channel.New(channel.Options{
+		URL:        cfg.ChannelURL(),
+		ServerName: cfg.ServerName(),
+		Store:      store,
+		Docker:     mon,
+		NodeName:   nodeName,
+		Log:        log.With("component", "channel"),
+	})
+	return ch.Run(ctx)
+}
+
+// checkStoredCA refuses to start when the fingerprint given on the command
+// line names a different CA than the one stored at enrolment.
+func checkStoredCA(store *state.Store, pin []byte) error {
+	if pin == nil {
+		return nil
+	}
+	ca, err := store.LoadCA()
+	if err != nil {
+		return fmt.Errorf("read stored CA certificate: %w", err)
+	}
+	if !bytes.Equal(tlsclient.Fingerprint(ca), pin) {
+		return errors.New("the CA fingerprint given does not match the CA stored at enrolment; " +
+			"this state volume belongs to another central: remove it to enrol again")
+	}
+	return nil
+}
+
+func enrol(ctx context.Context, cfg *config.Config, store *state.Store, mon *dockerx.Monitor,
+	nodeName func() string, log *slog.Logger) error {
+	if cfg.EnrollToken.Empty() {
+		return fmt.Errorf("this node is not enrolled and no enrolment token is set (%s)", config.EnvEnrollToken)
+	}
+	if cfg.CAFingerprint == nil {
+		return fmt.Errorf("this node is not enrolled and no CA fingerprint is set (%s)", config.EnvCAFingerprint)
+	}
+	e := &enroll.Enroller{
+		Endpoint:   cfg.Endpoint(enroll.Path),
+		ServerName: cfg.ServerName(),
+		Pin:        cfg.CAFingerprint,
+		Token:      cfg.EnrollToken,
+		Store:      store,
+		Log:        log.With("component", "enroll"),
+	}
+	err := e.Run(ctx, func() enroll.Facts {
+		h := mon.Snapshot()
+		return enroll.Facts{NodeName: nodeName(), AgentVersion: version.Version, DockerVersion: h.Version,
+			DockerEngineID: h.EngineID, Architecture: runtime.GOARCH}
+	})
+	if errors.Is(err, enroll.ErrTokenRejected) {
+		// The token is burnt: retrying or restarting cannot help. Stay idle so a
+		// restart policy does not hammer the central with a dead token.
+		log.Error(err.Error() + ". Create a new enrolment command in the web interface and run it again; this agent stays idle.")
+		<-ctx.Done()
+		return nil
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
 }

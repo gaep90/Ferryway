@@ -1,0 +1,15 @@
+# Build context is the repository root; send only what the central image needs.
+**
+!web/package.json
+!web/package-lock.json
+!web/index.html
+!web/tsconfig.json
+!web/vite.config.ts
+!web/public
+!web/src
+!central/pyproject.toml
+!central/uv.lock
+!central/src
+**/__pycache__
+**/node_modules
+**/.venv

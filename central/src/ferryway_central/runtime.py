@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -11,10 +12,17 @@ from ferryway_central.auth.ratelimit import (
     LOGIN_WINDOW,
     FailureLimiter,
 )
+from ferryway_central.channel.registry import ChannelHub
 from ferryway_central.config import Settings
 from ferryway_central.instance import Lease
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
+
+ENROLL_MAX_PER_CLIENT = 10
+ENROLL_WINDOW = timedelta(minutes=1)
+"""Enrolment requests allowed per client address per minute. There is deliberately no total
+limit: on this unauthenticated port a few addresses could otherwise keep every enrolment
+refused until the tokens expire."""
 
 
 @dataclass
@@ -37,6 +45,17 @@ class Runtime:
             LOGIN_WINDOW,
             global_max=LOGIN_GLOBAL_MAX_FAILURES,
             name="failed sign-ins",
+        ),
+        repr=False,
+    )
+    channels: ChannelHub = field(default_factory=ChannelHub, repr=False)
+    proxy_reload_pending: bool = False
+    """A reload of the internal proxy failed; :mod:`ferryway_central.agent_endpoint` retries."""
+    enroll_limiter: FailureLimiter = field(
+        default_factory=lambda: FailureLimiter(
+            ENROLL_MAX_PER_CLIENT,
+            ENROLL_WINDOW,
+            name="enrolment requests",
         ),
         repr=False,
     )

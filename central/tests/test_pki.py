@@ -144,3 +144,21 @@ async def test_store_and_load(session: AsyncSession, ca: pki.CaMaterial) -> None
     assert loaded.key.private_numbers() == ca.key.private_numbers()
     with pytest.raises(pki.CaAlreadyExistsError):
         await pki.store_ca(session, DB_KEY, pki.create_ca())
+
+
+def test_short_lifetime_not_due_at_once(ca: pki.CaMaterial) -> None:
+    """Regression (stage 3 e2e): with a 120 s lifetime, the 5 minute back-dating made a new
+    node certificate due for renewal as soon as it was issued."""
+    now = datetime.now(UTC)
+    key = ec.generate_private_key(ec.SECP256R1())
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(x509.Name([]))
+        .sign(key, hashes.SHA256())
+        .public_bytes(serialization.Encoding.PEM)
+        .decode()
+    )
+    issued = pki.issue_client_cert(ca, csr, uuid.uuid4(), now=now, validity=timedelta(seconds=120))
+    assert abs((issued.not_after - now).total_seconds() - 120) < 1
+    assert not pki.needs_renewal(issued.cert_pem, now + timedelta(seconds=60))
+    assert pki.needs_renewal(issued.cert_pem, now + timedelta(seconds=80))

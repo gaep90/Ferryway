@@ -2,13 +2,14 @@
 in the ``X-Setup-Code`` header; see :mod:`ferryway_central.setup.wizard` for the steps.
 A refused step is audited (``setup.<step>``, outcome ``failure``, ``reason`` = the error code)."""
 
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from ferryway_central import audit
+from ferryway_central import agent_endpoint, audit
 from ferryway_central.api.schemas import Code, Input, Secret, Username
 from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import Db, client_ip
@@ -17,6 +18,8 @@ from ferryway_central.deps import get_runtime
 from ferryway_central.runtime import Runtime
 from ferryway_central.setup import wizard
 from ferryway_central.setup.code import SetupCodeGate, WrongSetupCodeError
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/setup", tags=["setup"])
 
@@ -208,4 +211,8 @@ async def finish(request: Request, runtime: RuntimeDep, db: Db) -> FinishOut:
     fingerprint = await _audited(
         db, request, "setup.finish", lambda: wizard.finish(db, runtime, ip=client_ip(request))
     )
+    try:  # the agent port now gets a certificate from the new CA
+        await agent_endpoint.refresh(runtime)
+    except Exception:
+        log.exception("could not write the agent port certificate; it is retried every hour")
     return FinishOut(mode="ready", ca_fingerprint=fingerprint)

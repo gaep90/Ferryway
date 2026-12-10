@@ -3,7 +3,9 @@ logs, every API response (body and headers), the audit log and the raw database 
 
 Secrets may appear only in the one-time responses: TOTP secret (setup admin step, enrolment at
 login), recovery codes (setup TOTP step, enrolment at login), master key (setup master key
-step), session token (Set-Cookie of ``/auth/mfa``). The setup code may appear only in the log.
+step), session token (Set-Cookie of ``/auth/mfa``), node enrolment token (``/nodes/enrollment``).
+The internal proxy secret appears nowhere.
+The setup code may appear only in the log.
 """
 
 import asyncio
@@ -20,6 +22,7 @@ from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine
 from ferryway_central.db.models import Base
 from ferryway_central.security import totp
+from tests.agents import agent_client, enroll, new_csr
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -46,6 +49,7 @@ ONE_TIME = {
     "/api/v1/setup/master-key": {"master_key"},
     "/api/v1/auth/login": {"totp_secret"},
     "/api/v1/auth/mfa": {"recovery_code", "session_token"},
+    "/api/v1/nodes/enrollment": {"enrollment_token"},
 }
 
 
@@ -248,6 +252,21 @@ def test_no_secret_leaks(
                 "/api/v1/auth/login", json={"username": USER, "password": USER_PASSWORD}
             )
             secrets.add("totp_secret", totp_secret(expect(200, r).json()["otpauth"]))
+        # --- node enrolment: token shown once, used, reused ---
+        r = client.post(
+            "/api/v1/nodes/enrollment",
+            json={"name": "node-example"},
+            headers=step_up(c, admin_secret),
+        )
+        enrollment_token = expect(201, r).json()["token"]
+        secrets.add("enrollment_token", enrollment_token)
+        secrets.add("proxy_secret", client.app.state.agent_app.state.proxy_secret)  # type: ignore[attr-defined]
+        with agent_client(client) as agent:
+            agent.event_hooks["response"] = [_record(responses)]
+            csr = new_csr()[1]
+            expect(200, enroll(agent, enrollment_token, csr))
+            expect(401, enroll(agent, enrollment_token, csr))
+        expect(200, client.get("/api/v1/nodes"))
         expect(
             422,
             client.post(
@@ -293,6 +312,8 @@ def test_no_secret_leaks(
         "recovery_code",
         "master_key",
         "session_token",
+        "enrollment_token",
+        "proxy_secret",
     }
     assert len(responses) > 30
 

@@ -1,6 +1,9 @@
 // Ferryway agent <-> central channel. Single schema file for every message
 // exchanged on the agent channel; Go and Python code is generated from it
-// (make proto). Stage 1 skeleton: only the opening handshake.
+// (./dev proto). One Frame per binary WebSocket message.
+//
+// Protocol version 1. The central accepts the current and the previous
+// protocol version; the agent announces the versions it speaks in Hello.
 syntax = "proto3";
 
 package ferryway.agent.v1;
@@ -10,28 +13,195 @@ option go_package = "ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agen
 // Envelope for every frame on the channel.
 message Frame {
   oneof body {
+    // agent -> central
     Hello hello = 1;
-    Welcome welcome = 2;
-    Refused refused = 3;
+    Heartbeat heartbeat = 2;
+    Inventory inventory = 3;
+    OperationAccepted operation_accepted = 4;
+    OperationRejected operation_rejected = 5;
+    Progress progress = 6;
+    LogLines log_lines = 7;
+    OperationResult operation_result = 8;
+    Resync resync = 9;
+    CertificateRenewalRequest certificate_renewal_request = 10;
+    CertificateInstalled certificate_installed = 11;
+
+    // central -> agent
+    Welcome welcome = 20;
+    Refused refused = 21;
+    Operation operation = 22;
+    Cancel cancel = 23;
+    NewCertificate new_certificate = 24;
+    LogAck log_ack = 25;
   }
 }
 
-// Agent -> central, first frame after the connection opens.
+// ---------------------------------------------------------------- agent -> central
+
+// First frame after the connection opens.
 message Hello {
   string agent_version = 1;
   // Protocol versions the agent can speak.
   repeated uint32 protocol_versions = 2;
   string node_name = 3;
   string docker_version = 4;
+  // Docker engine ID ("ID" of docker info), used to match Portainer environments.
+  string docker_engine_id = 5;
+  // Docker API version negotiated by the agent's client.
+  string docker_api_version = 6;
+  // amd64 | arm64
+  string architecture = 7;
 }
 
-// Central -> agent: chosen protocol version and central clock.
+// Every 30 seconds.
+message Heartbeat {
+  DockerHealth docker = 1;
+  // Operation currently running on the node, empty if none.
+  string current_operation_id = 2;
+  int64 agent_time_unix_ms = 3;
+}
+
+message DockerHealth {
+  bool reachable = 1;
+  // Short reason when not reachable; never contains secrets.
+  string error = 2;
+  string docker_version = 3;
+}
+
+// Inventory of the node (stage 4 fills the content).
+message Inventory {
+  string inventory_id = 1;
+  int64 taken_at_unix_ms = 2;
+  bytes payload = 3; // reserved for stage 4: replaced by typed messages
+}
+
+message OperationAccepted {
+  string operation_id = 1;
+}
+
+message OperationRejected {
+  string operation_id = 1;
+  RejectReason reason = 2;
+  string detail = 3;
+}
+
+enum RejectReason {
+  REJECT_REASON_UNSPECIFIED = 0;
+  REJECT_REASON_EXPIRED = 1;          // deadline already passed
+  REJECT_REASON_DUPLICATE = 2;        // operation id already executed
+  REJECT_REASON_BUSY = 3;             // another long operation is running
+  REJECT_REASON_INVALID = 4;          // parameters failed validation
+  REJECT_REASON_UNKNOWN_TYPE = 5;     // operation type not supported by this agent
+}
+
+message Progress {
+  string operation_id = 1;
+  string step = 2;
+  // 0..100, -1 when unknown.
+  int32 percent = 3;
+}
+
+// Numbered log lines; resent after a reconnection until acknowledged.
+message LogLines {
+  string operation_id = 1;
+  repeated LogLine lines = 2;
+}
+
+message LogLine {
+  uint64 seq = 1;
+  int64 at_unix_ms = 2;
+  LogLevel level = 3;
+  string text = 4;
+}
+
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  LOG_LEVEL_DEBUG = 1;
+  LOG_LEVEL_INFO = 2;
+  LOG_LEVEL_WARN = 3;
+  LOG_LEVEL_ERROR = 4;
+}
+
+message OperationResult {
+  string operation_id = 1;
+  OperationOutcome outcome = 2;
+  string detail = 3;
+  bytes payload = 4; // typed per operation in later stages
+}
+
+enum OperationOutcome {
+  OPERATION_OUTCOME_UNSPECIFIED = 0;
+  OPERATION_OUTCOME_SUCCEEDED = 1;
+  OPERATION_OUTCOME_FAILED = 2;
+  OPERATION_OUTCOME_CANCELLED = 3;
+  OPERATION_OUTCOME_TIMED_OUT = 4;
+}
+
+// Sent after Welcome on every (re)connection: state of the operations in the local journal.
+message Resync {
+  repeated JournalEntry entries = 1;
+}
+
+message JournalEntry {
+  string operation_id = 1;
+  // running | finished
+  string state = 2;
+  OperationOutcome outcome = 3;
+  string detail = 4;
+}
+
+// Sent at two thirds of the certificate lifetime.
+message CertificateRenewalRequest {
+  string csr_pem = 1;
+}
+
+// The agent stored the new certificate and will use it from the next connection.
+message CertificateInstalled {
+  string serial = 1;
+}
+
+// ---------------------------------------------------------------- central -> agent
+
 message Welcome {
   uint32 protocol_version = 1;
   int64 central_time_unix_ms = 2;
+  string node_id = 3;
+  // Last log sequence acknowledged per operation, so the agent resends the rest.
+  map<string, uint64> log_acks = 4;
 }
 
-// Central -> agent: connection refused, with a reason readable by humans.
+// Connection refused, with a reason readable by humans. The central closes the socket after it.
 message Refused {
-  string reason = 1;
+  RefusedReason reason = 1;
+  string detail = 2;
+}
+
+enum RefusedReason {
+  REFUSED_REASON_UNSPECIFIED = 0;
+  REFUSED_REASON_PROTOCOL_VERSION = 1;
+  REFUSED_REASON_REVOKED = 2;
+  REFUSED_REASON_UNKNOWN_NODE = 3;
+  REFUSED_REASON_SUPERSEDED = 4; // a newer connection of the same node replaced this one
+}
+
+message Operation {
+  string operation_id = 1;
+  string type = 2;
+  int64 deadline_unix_ms = 3;
+  bytes params = 4; // typed per operation in later stages
+}
+
+message Cancel {
+  string operation_id = 1;
+}
+
+message NewCertificate {
+  string certificate_pem = 1;
+  string serial = 2;
+  int64 not_after_unix_ms = 3;
+}
+
+message LogAck {
+  string operation_id = 1;
+  uint64 seq = 2;
 }

@@ -3,6 +3,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useSetupStore } from "@/stores/setup";
 import AuditView from "@/views/AuditView.vue";
 import LoginView from "@/views/LoginView.vue";
+import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import OverviewView from "@/views/OverviewView.vue";
 import SettingsView from "@/views/SettingsView.vue";
@@ -24,6 +25,7 @@ export const routes: RouteRecordRaw[] = [
   { path: "/setup", name: "setup", component: SetupView, meta: { public: true, bare: true } },
   { path: "/login", name: "login", component: LoginView, meta: { public: true, bare: true } },
   { path: "/", name: "overview", component: OverviewView },
+  { path: "/nodes", name: "nodes", component: NodesView },
   { path: "/users", name: "users", component: UsersView },
   { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
   { path: "/settings", name: "settings", component: SettingsView },

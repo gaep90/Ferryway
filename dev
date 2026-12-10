@@ -12,6 +12,9 @@ PG_IMG=postgres:18-alpine
 UV_VERSION=0.13.13
 PROTOC_VERSION=36.2
 PROTOC_GEN_GO_VERSION=v1.36.12
+DOCKER_CLI_IMG=docker:29.10.0-cli
+# Same version as @playwright/test in web/package.json.
+PLAYWRIGHT_IMG=mcr.microsoft.com/playwright:v1.65.2-noble
 
 run() { docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT":/src -w /src "$@"; }
 
@@ -33,7 +36,7 @@ GO_MODULES="agent tools/recover"
 cmd_py_lock() { py "uv lock"; }
 cmd_py_sync() { py "uv sync --frozen --extra dev"; }
 cmd_py_test() { py "uv sync --frozen --extra dev -q && uv run --frozen pytest -q ${*:-}"; }
-cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen mypy src"; }
+cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e && uv run --frozen ruff format --check src tests ../tests/e2e && uv run --frozen mypy src"; }
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {
   local id net pg pw
@@ -58,7 +61,7 @@ cmd_py_migration() {
   PY_ARGS=(-e "FERRYWAY_MIGRATION_MESSAGE=$1")
   py 'uv sync --frozen --extra dev -q && uv run --frozen python -m ferryway_central.db.migrate revision "$FERRYWAY_MIGRATION_MESSAGE"'
 }
-cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests && uv run --frozen ruff format src tests"; }
+cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e && uv run --frozen ruff format src tests ../tests/e2e"; }
 
 cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
 cmd_go_test() { for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
@@ -87,10 +90,62 @@ cmd_proto() {
       --python_out=$py_out --pyi_out=$py_out \$(find proto -name '*.proto')"
 }
 
+# Build the container images locally (never pushed): ferryway-central:dev, and
+# ferryway-agent:dev when deploy/agent/Dockerfile exists. Build context: the repository root.
+# Optional arguments: other tags for the two images (the e2e tests use fw-e2e-<id>-*).
+cmd_images() {
+  local central=${1:-ferryway-central:dev} agent=${2:-ferryway-agent:dev}
+  docker build -f deploy/central/Dockerfile -t "$central" \
+    --build-arg PYTHON_IMAGE="$PY_IMG" --build-arg NODE_IMAGE="$NODE_IMG" \
+    --build-arg UV_VERSION="$UV_VERSION" .
+  if [ -f deploy/agent/Dockerfile ]; then
+    docker build -f deploy/agent/Dockerfile -t "$agent" .
+  fi
+}
+
+# End-to-end tests (tests/e2e/README.md): build the images, compose central + caddy on a private
+# network and drive them from a runner container (Docker CLI + host socket). Every resource,
+# the central and agent images included, is named fw-e2e-<id>-* and removed at the end, also on
+# failure or interrupt.
+e2e_cleanup() { # e2e_cleanup <project>
+  local p=$1
+  docker rm -f "$p-runner" >/dev/null 2>&1 || true
+  docker ps -aq --filter "label=fw-e2e=$p" | xargs -r docker rm -f -v >/dev/null 2>&1 || true
+  FERRYWAY_CENTRAL_IMAGE="$p-central" \
+    docker compose -p "$p" -f deploy/central/compose.yaml -f tests/e2e/compose.e2e.yaml \
+    down -v --remove-orphans -t 5 >/dev/null 2>&1 || true
+  docker volume ls -q --filter "label=fw-e2e=$p" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
+  docker volume ls -q --filter "name=^$p-" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
+  docker rmi "$p-runner" "$p-central" "$p-agent" >/dev/null 2>&1 || true
+}
+e2e_run() { # e2e_run <mode: api | ui> <runner base image>
+  local p sock
+  p="fw-e2e-$$-$RANDOM"
+  sock=/var/run/docker.sock
+  # shellcheck disable=SC2064
+  trap "e2e_cleanup $p" EXIT
+  cmd_images "$p-central" "$p-agent"
+  docker build -q -t "$p-runner" --build-arg BASE_IMAGE="$2" \
+    --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMG" - < tests/e2e/Dockerfile >/dev/null
+  docker run --rm --name "$p-runner" -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
+    -e HOME=/tmp -e FW_PROJECT="$p" -e FW_RUNNER="$p-runner" \
+    -e FERRYWAY_CENTRAL_IMAGE="$p-central" -e FW_AGENT_IMAGE="$p-agent" -v "$sock:$sock" \
+    -v "$ROOT:$ROOT" -w "$ROOT/tests/e2e" "$p-runner" python3 run.py "$1"
+}
+cmd_e2e() { e2e_run api "$PY_IMG"; }
+cmd_e2e_ui() {
+  local pinned
+  pinned=$(grep -o '"@playwright/test": "[^"]*"' web/package.json | cut -d'"' -f4)
+  [ "v$pinned" = "$(echo "$PLAYWRIGHT_IMG" | sed 's/.*:\(v[^-]*\)-.*/\1/')" ] ||
+    { echo "PLAYWRIGHT_IMG ($PLAYWRIGHT_IMG) does not match @playwright/test $pinned" >&2; return 1; }
+  node_ "npm ci --no-audit --no-fund >/dev/null"
+  e2e_run ui "$PLAYWRIGHT_IMG"
+}
+
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 
-cmd_help() { grep -oE '^cmd_[a-z_]+' "$0" | sed 's/^cmd_//; s/_/-/g' | tr '\n' ' '; echo; }
+cmd_help() { grep -oE '^cmd_[a-z0-9_]+' "$0" | sed 's/^cmd_//; s/_/-/g' | tr '\n' ' '; echo; }
 
 c=${1:-help}; shift || true
 "cmd_${c//-/_}" "$@"

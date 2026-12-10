@@ -11,6 +11,8 @@
 /agent/bin/
 /tools/recover/bin/
 coverage/
+/web/test-results/
+/web/playwright-report/
 
 # Stage 0 throwaway material
 /spikes/stage0/.certs/

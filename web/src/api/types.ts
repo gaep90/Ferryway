@@ -103,3 +103,51 @@ export interface AuditPage {
   /** Total number of matching entries, when the server reports it. */
   total: number | null;
 }
+
+// Nodes (docs/dev/stage3-design.md, "Data model" and "Enrolment"). The design fixes the node
+// fields; `reachable` and `agent_outdated` are derived by the central (api/nodes.py, NodeOut).
+
+export type NodeStatus = "active" | "revoked";
+
+export interface NodeInfo {
+  id: string;
+  name: string;
+  status: NodeStatus;
+  agent_version?: string | null;
+  protocol_version?: number | null;
+  docker_version?: string | null;
+  docker_api_version?: string | null;
+  docker_engine_id?: string | null;
+  architecture?: string | null;
+  last_seen_at?: string | null;
+  /** Channel open (informational). */
+  connected?: boolean;
+  /** Channel open and last frame less than 90 s ago, computed by the central. */
+  reachable?: boolean;
+  /** Difference between the agent clock and the central clock, in milliseconds. */
+  clock_skew_ms?: number | null;
+  docker_reachable?: boolean | null;
+  /** Short reason when Docker does not answer on the node (never contains secrets). */
+  docker_error?: string | null;
+  /** The Docker Engine is older than the minimum Ferryway supports (computed by the central). */
+  docker_outdated?: boolean;
+  /** protocol_version is older than the central's current version (computed by the central). */
+  agent_outdated?: boolean;
+  created_at: string;
+}
+
+/** One-time answer of POST /nodes/enrollment: `token` is a secret and appears inside `command`. */
+export interface NodeEnrollment {
+  token: string;
+  expires_at: string;
+  command: string;
+  ca_fingerprint: string;
+  agent_url: string;
+}
+
+/** Answer of DELETE /nodes/{id}: the command to remove the agent container by hand. */
+export interface NodeDeleteResponse {
+  id: string;
+  name: string;
+  removal_command: string;
+}

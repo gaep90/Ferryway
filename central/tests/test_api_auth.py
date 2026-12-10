@@ -190,6 +190,26 @@ def test_session_idle_and_absolute_expiry(env: tuple[TestClient, Admin], c: Cloc
     assert client.get("/api/v1/auth/me").status_code == 401  # 12 h absolute limit
 
 
+def test_background_requests_do_not_refresh_the_idle_timer(
+    env: tuple[TestClient, Admin], c: Clock
+) -> None:
+    client, admin = env
+    login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)
+    background = {"X-Ferryway-Background": "1"}
+    # A page that refreshes itself every few seconds, with nobody using it.
+    for _ in range(29):
+        c.advance(minutes=1)
+        assert client.get("/api/v1/nodes", headers=background).status_code == 200
+    c.advance(minutes=1, microseconds=1)
+    assert client.get("/api/v1/nodes", headers=background).status_code == 401
+    # A request without the mark is user activity and refreshes the timer.
+    login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)
+    c.advance(minutes=29)
+    assert client.get("/api/v1/nodes").status_code == 200
+    c.advance(minutes=29)
+    assert client.get("/api/v1/nodes", headers=background).status_code == 200
+
+
 def test_logout_revokes_session(env: tuple[TestClient, Admin], c: Clock) -> None:
     client, admin = env
     login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1f\x66\x65rryway/agent/v1/channel.proto\x12\x11\x66\x65rryway.agent.v1\"\x98\x01\n\x05\x46rame\x12)\n\x05hello\x18\x01 \x01(\x0b\x32\x18.ferryway.agent.v1.HelloH\x00\x12-\n\x07welcome\x18\x02 \x01(\x0b\x32\x1a.ferryway.agent.v1.WelcomeH\x00\x12-\n\x07refused\x18\x03 \x01(\x0b\x32\x1a.ferryway.agent.v1.RefusedH\x00\x42\x06\n\x04\x62ody\"d\n\x05Hello\x12\x15\n\ragent_version\x18\x01 \x01(\t\x12\x19\n\x11protocol_versions\x18\x02 \x03(\r\x12\x11\n\tnode_name\x18\x03 \x01(\t\x12\x16\n\x0e\x64ocker_version\x18\x04 \x01(\t\"A\n\x07Welcome\x12\x18\n\x10protocol_version\x18\x01 \x01(\r\x12\x1c\n\x14\x63\x65ntral_time_unix_ms\x18\x02 \x01(\x03\"\x19\n\x07Refused\x12\x0e\n\x06reason\x18\x01 \x01(\tB@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1f\x66\x65rryway/agent/v1/channel.proto\x12\x11\x66\x65rryway.agent.v1\"\xc1\x07\n\x05\x46rame\x12)\n\x05hello\x18\x01 \x01(\x0b\x32\x18.ferryway.agent.v1.HelloH\x00\x12\x31\n\theartbeat\x18\x02 \x01(\x0b\x32\x1c.ferryway.agent.v1.HeartbeatH\x00\x12\x31\n\tinventory\x18\x03 \x01(\x0b\x32\x1c.ferryway.agent.v1.InventoryH\x00\x12\x42\n\x12operation_accepted\x18\x04 \x01(\x0b\x32$.ferryway.agent.v1.OperationAcceptedH\x00\x12\x42\n\x12operation_rejected\x18\x05 \x01(\x0b\x32$.ferryway.agent.v1.OperationRejectedH\x00\x12/\n\x08progress\x18\x06 \x01(\x0b\x32\x1b.ferryway.agent.v1.ProgressH\x00\x12\x30\n\tlog_lines\x18\x07 \x01(\x0b\x32\x1b.ferryway.agent.v1.LogLinesH\x00\x12>\n\x10operation_result\x18\x08 \x01(\x0b\x32\".ferryway.agent.v1.OperationResultH\x00\x12+\n\x06resync\x18\t \x01(\x0b\x32\x19.ferryway.agent.v1.ResyncH\x00\x12S\n\x1b\x63\x65rtificate_renewal_request\x18\n \x01(\x0b\x32,.ferryway.agent.v1.CertificateRenewalRequestH\x00\x12H\n\x15\x63\x65rtificate_installed\x18\x0b \x01(\x0b\x32\'.ferryway.agent.v1.CertificateInstalledH\x00\x12-\n\x07welcome\x18\x14 \x01(\x0b\x32\x1a.ferryway.agent.v1.WelcomeH\x00\x12-\n\x07refused\x18\x15 \x01(\x0b\x32\x1a.ferryway.agent.v1.RefusedH\x00\x12\x31\n\toperation\x18\x16 \x01(\x0b\x32\x1c.ferryway.agent.v1.OperationH\x00\x12+\n\x06\x63\x61ncel\x18\x17 \x01(\x0b\x32\x19.ferryway.agent.v1.CancelH\x00\x12<\n\x0fnew_certificate\x18\x18 \x01(\x0b\x32!.ferryway.agent.v1.NewCertificateH\x00\x12,\n\x07log_ack\x18\x19 \x01(\x0b\x32\x19.ferryway.agent.v1.LogAckH\x00\x42\x06\n\x04\x62ody\"\xb0\x01\n\x05Hello\x12\x15\n\ragent_version\x18\x01 \x01(\t\x12\x19\n\x11protocol_versions\x18\x02 \x03(\r\x12\x11\n\tnode_name\x18\x03 \x01(\t\x12\x16\n\x0e\x64ocker_version\x18\x04 \x01(\t\x12\x18\n\x10\x64ocker_engine_id\x18\x05 \x01(\t\x12\x1a\n\x12\x64ocker_api_version\x18\x06 \x01(\t\x12\x14\n\x0c\x61rchitecture\x18\x07 \x01(\t\"v\n\tHeartbeat\x12/\n\x06\x64ocker\x18\x01 \x01(\x0b\x32\x1f.ferryway.agent.v1.DockerHealth\x12\x1c\n\x14\x63urrent_operation_id\x18\x02 \x01(\t\x12\x1a\n\x12\x61gent_time_unix_ms\x18\x03 \x01(\x03\"H\n\x0c\x44ockerHealth\x12\x11\n\treachable\x18\x01 \x01(\x08\x12\r\n\x05\x65rror\x18\x02 \x01(\t\x12\x16\n\x0e\x64ocker_version\x18\x03 \x01(\t\"L\n\tInventory\x12\x14\n\x0cinventory_id\x18\x01 \x01(\t\x12\x18\n\x10taken_at_unix_ms\x18\x02 \x01(\x03\x12\x0f\n\x07payload\x18\x03 \x01(\x0c\")\n\x11OperationAccepted\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\"j\n\x11OperationRejected\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12/\n\x06reason\x18\x02 \x01(\x0e\x32\x1f.ferryway.agent.v1.RejectReason\x12\x0e\n\x06\x64\x65tail\x18\x03 \x01(\t\"?\n\x08Progress\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x0c\n\x04step\x18\x02 \x01(\t\x12\x0f\n\x07percent\x18\x03 \x01(\x05\"K\n\x08LogLines\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12)\n\x05lines\x18\x02 \x03(\x0b\x32\x1a.ferryway.agent.v1.LogLine\"d\n\x07LogLine\x12\x0b\n\x03seq\x18\x01 \x01(\x04\x12\x12\n\nat_unix_ms\x18\x02 \x01(\x03\x12*\n\x05level\x18\x03 \x01(\x0e\x32\x1b.ferryway.agent.v1.LogLevel\x12\x0c\n\x04text\x18\x04 \x01(\t\"~\n\x0fOperationResult\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x34\n\x07outcome\x18\x02 \x01(\x0e\x32#.ferryway.agent.v1.OperationOutcome\x12\x0e\n\x06\x64\x65tail\x18\x03 \x01(\t\x12\x0f\n\x07payload\x18\x04 \x01(\x0c\":\n\x06Resync\x12\x30\n\x07\x65ntries\x18\x01 \x03(\x0b\x32\x1f.ferryway.agent.v1.JournalEntry\"y\n\x0cJournalEntry\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\r\n\x05state\x18\x02 \x01(\t\x12\x34\n\x07outcome\x18\x03 \x01(\x0e\x32#.ferryway.agent.v1.OperationOutcome\x12\x0e\n\x06\x64\x65tail\x18\x04 \x01(\t\",\n\x19\x43\x65rtificateRenewalRequest\x12\x0f\n\x07\x63sr_pem\x18\x01 \x01(\t\"&\n\x14\x43\x65rtificateInstalled\x12\x0e\n\x06serial\x18\x01 \x01(\t\"\xbd\x01\n\x07Welcome\x12\x18\n\x10protocol_version\x18\x01 \x01(\r\x12\x1c\n\x14\x63\x65ntral_time_unix_ms\x18\x02 \x01(\x03\x12\x0f\n\x07node_id\x18\x03 \x01(\t\x12\x39\n\x08log_acks\x18\x04 \x03(\x0b\x32\'.ferryway.agent.v1.Welcome.LogAcksEntry\x1a.\n\x0cLogAcksEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x04:\x02\x38\x01\"K\n\x07Refused\x12\x30\n\x06reason\x18\x01 \x01(\x0e\x32 .ferryway.agent.v1.RefusedReason\x12\x0e\n\x06\x64\x65tail\x18\x02 \x01(\t\"Y\n\tOperation\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x0c\n\x04type\x18\x02 \x01(\t\x12\x18\n\x10\x64\x65\x61\x64line_unix_ms\x18\x03 \x01(\x03\x12\x0e\n\x06params\x18\x04 \x01(\x0c\"\x1e\n\x06\x43\x61ncel\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\"T\n\x0eNewCertificate\x12\x17\n\x0f\x63\x65rtificate_pem\x18\x01 \x01(\t\x12\x0e\n\x06serial\x18\x02 \x01(\t\x12\x19\n\x11not_after_unix_ms\x18\x03 \x01(\x03\"+\n\x06LogAck\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x0b\n\x03seq\x18\x02 \x01(\x04*\xb8\x01\n\x0cRejectReason\x12\x1d\n\x19REJECT_REASON_UNSPECIFIED\x10\x00\x12\x19\n\x15REJECT_REASON_EXPIRED\x10\x01\x12\x1b\n\x17REJECT_REASON_DUPLICATE\x10\x02\x12\x16\n\x12REJECT_REASON_BUSY\x10\x03\x12\x19\n\x15REJECT_REASON_INVALID\x10\x04\x12\x1e\n\x1aREJECT_REASON_UNKNOWN_TYPE\x10\x05*w\n\x08LogLevel\x12\x19\n\x15LOG_LEVEL_UNSPECIFIED\x10\x00\x12\x13\n\x0fLOG_LEVEL_DEBUG\x10\x01\x12\x12\n\x0eLOG_LEVEL_INFO\x10\x02\x12\x12\n\x0eLOG_LEVEL_WARN\x10\x03\x12\x13\n\x0fLOG_LEVEL_ERROR\x10\x04*\xb6\x01\n\x10OperationOutcome\x12!\n\x1dOPERATION_OUTCOME_UNSPECIFIED\x10\x00\x12\x1f\n\x1bOPERATION_OUTCOME_SUCCEEDED\x10\x01\x12\x1c\n\x18OPERATION_OUTCOME_FAILED\x10\x02\x12\x1f\n\x1bOPERATION_OUTCOME_CANCELLED\x10\x03\x12\x1f\n\x1bOPERATION_OUTCOME_TIMED_OUT\x10\x04*\xb0\x01\n\rRefusedReason\x12\x1e\n\x1aREFUSED_REASON_UNSPECIFIED\x10\x00\x12#\n\x1fREFUSED_REASON_PROTOCOL_VERSION\x10\x01\x12\x1a\n\x16REFUSED_REASON_REVOKED\x10\x02\x12\x1f\n\x1bREFUSED_REASON_UNKNOWN_NODE\x10\x03\x12\x1d\n\x19REFUSED_REASON_SUPERSEDED\x10\x04\x42@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,12 +32,58 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'ferryway.agent.v1.channel_p
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1'
+  _globals['_WELCOME_LOGACKSENTRY']._loaded_options = None
+  _globals['_WELCOME_LOGACKSENTRY']._serialized_options = b'8\001'
+  _globals['_REJECTREASON']._serialized_start=2785
+  _globals['_REJECTREASON']._serialized_end=2969
+  _globals['_LOGLEVEL']._serialized_start=2971
+  _globals['_LOGLEVEL']._serialized_end=3090
+  _globals['_OPERATIONOUTCOME']._serialized_start=3093
+  _globals['_OPERATIONOUTCOME']._serialized_end=3275
+  _globals['_REFUSEDREASON']._serialized_start=3278
+  _globals['_REFUSEDREASON']._serialized_end=3454
   _globals['_FRAME']._serialized_start=55
-  _globals['_FRAME']._serialized_end=207
-  _globals['_HELLO']._serialized_start=209
-  _globals['_HELLO']._serialized_end=309
-  _globals['_WELCOME']._serialized_start=311
-  _globals['_WELCOME']._serialized_end=376
-  _globals['_REFUSED']._serialized_start=378
-  _globals['_REFUSED']._serialized_end=403
+  _globals['_FRAME']._serialized_end=1016
+  _globals['_HELLO']._serialized_start=1019
+  _globals['_HELLO']._serialized_end=1195
+  _globals['_HEARTBEAT']._serialized_start=1197
+  _globals['_HEARTBEAT']._serialized_end=1315
+  _globals['_DOCKERHEALTH']._serialized_start=1317
+  _globals['_DOCKERHEALTH']._serialized_end=1389
+  _globals['_INVENTORY']._serialized_start=1391
+  _globals['_INVENTORY']._serialized_end=1467
+  _globals['_OPERATIONACCEPTED']._serialized_start=1469
+  _globals['_OPERATIONACCEPTED']._serialized_end=1510
+  _globals['_OPERATIONREJECTED']._serialized_start=1512
+  _globals['_OPERATIONREJECTED']._serialized_end=1618
+  _globals['_PROGRESS']._serialized_start=1620
+  _globals['_PROGRESS']._serialized_end=1683
+  _globals['_LOGLINES']._serialized_start=1685
+  _globals['_LOGLINES']._serialized_end=1760
+  _globals['_LOGLINE']._serialized_start=1762
+  _globals['_LOGLINE']._serialized_end=1862
+  _globals['_OPERATIONRESULT']._serialized_start=1864
+  _globals['_OPERATIONRESULT']._serialized_end=1990
+  _globals['_RESYNC']._serialized_start=1992
+  _globals['_RESYNC']._serialized_end=2050
+  _globals['_JOURNALENTRY']._serialized_start=2052
+  _globals['_JOURNALENTRY']._serialized_end=2173
+  _globals['_CERTIFICATERENEWALREQUEST']._serialized_start=2175
+  _globals['_CERTIFICATERENEWALREQUEST']._serialized_end=2219
+  _globals['_CERTIFICATEINSTALLED']._serialized_start=2221
+  _globals['_CERTIFICATEINSTALLED']._serialized_end=2259
+  _globals['_WELCOME']._serialized_start=2262
+  _globals['_WELCOME']._serialized_end=2451
+  _globals['_WELCOME_LOGACKSENTRY']._serialized_start=2405
+  _globals['_WELCOME_LOGACKSENTRY']._serialized_end=2451
+  _globals['_REFUSED']._serialized_start=2453
+  _globals['_REFUSED']._serialized_end=2528
+  _globals['_OPERATION']._serialized_start=2530
+  _globals['_OPERATION']._serialized_end=2619
+  _globals['_CANCEL']._serialized_start=2621
+  _globals['_CANCEL']._serialized_end=2651
+  _globals['_NEWCERTIFICATE']._serialized_start=2653
+  _globals['_NEWCERTIFICATE']._serialized_end=2737
+  _globals['_LOGACK']._serialized_start=2739
+  _globals['_LOGACK']._serialized_end=2782
 # @@protoc_insertion_point(module_scope)

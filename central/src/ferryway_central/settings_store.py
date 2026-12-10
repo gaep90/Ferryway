@@ -6,9 +6,9 @@ as JSON. A missing row means the default. Never store secrets here (values are n
 """
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -63,6 +63,28 @@ TIMEZONE = SettingDef[str]("general.timezone", str, "UTC")
 
 LANGUAGE = SettingDef[str]("general.language", str, "en")
 """Default language (new users, notifications)."""
+
+# --- nodes and certificates ---------------------------------------------------------------
+
+CERT_LIFETIME_MIN_SECONDS = 120
+CERT_LIFETIME_MAX_SECONDS = 90 * 86400
+"""Node certificates last 90 days (specification, decided 10 Dec): the setting can only
+shorten them, which is meant for tests."""
+
+NODE_CERT_LIFETIME_SECONDS = SettingDef[int](
+    "nodes.cert_lifetime_seconds",
+    Annotated[int, Field(ge=CERT_LIFETIME_MIN_SECONDS, le=CERT_LIFETIME_MAX_SECONDS)],
+    90 * 86400,
+)
+"""Lifetime of the node client certificates issued from now on (enrolment and renewal).
+Agents renew at two thirds of it. At most 90 days; short values are for tests only."""
+
+AGENT_IMAGE = SettingDef[str](
+    "nodes.agent_image",
+    Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")],
+    "ferryway-agent:dev",
+)
+"""Agent container image used in the enrolment command."""
 
 
 async def get[T](session: AsyncSession, definition: SettingDef[T]) -> T:

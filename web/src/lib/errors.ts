@@ -1,7 +1,16 @@
 import { ApiError, NetworkError, StepUpError } from "@/api/client";
 
 /** Where an error happened: the same status means different things in different flows. */
-export type ErrorContext = "generic" | "setup" | "login" | "mfa" | "stepUp" | "createUser";
+export type ErrorContext =
+  | "generic"
+  | "setup"
+  | "login"
+  | "mfa"
+  | "stepUp"
+  | "createUser"
+  | "createNode"
+  | "revokeNode"
+  | "deleteNode";
 
 /** Message key for each machine code the central sends in error bodies (`code`). */
 const CODE_KEYS: Record<string, string> = {
@@ -31,6 +40,14 @@ const CODE_KEYS: Record<string, string> = {
   host_invalid: "errors.hostFormat",
   port_invalid: "errors.portRange",
   timezone_invalid: "errors.timezoneInvalid",
+  // Nodes (stage 3): codes of NodeError in central/src/ferryway_central/nodes and api/nodes.py
+  // (not_found is shared, above).
+  name_taken: "errors.nodeNameTaken",
+  not_configured: "errors.nodeSetupMissing",
+  already_revoked: "errors.nodeAlreadyRevoked",
+  name_invalid: "errors.nodeNameFormat",
+  name_mismatch: "errors.nodeNameMismatch",
+  not_revoked: "errors.nodeNotRevoked",
 };
 
 /** The message key for the machine code of `err`, or null when it has no known code. */
@@ -58,6 +75,8 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
     case 400:
     case 422:
       if (context === "mfa" || context === "stepUp") return "errors.codeRejected";
+      if (context === "revokeNode" || context === "deleteNode") return "errors.nodeNameMismatch";
+      if (context === "createNode") return "errors.nodeNameFormat";
       return "errors.invalidInput";
     case 401:
       if (context === "setup") return "errors.setupCodeRejected";
@@ -72,6 +91,8 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
     case 409:
       if (context === "setup") return "errors.setupConflict";
       if (context === "createUser") return "errors.usernameTaken";
+      if (context === "createNode") return "errors.nodeNameTaken";
+      if (context === "deleteNode") return "errors.nodeNotRevoked";
       return "errors.conflict";
     case 423:
       return "errors.locked";
