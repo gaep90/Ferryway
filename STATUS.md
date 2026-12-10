@@ -3,8 +3,8 @@
 Last updated: 2026-12-10
 
 ## State
-Phase 1. Stages 0–2 done and pushed to the private repo `gaep90/Ferryway`. Stage 3 (agent
-channel, enrolment, certificates) in progress.
+Phase 1. Stages 0–3 done and pushed to the private repo `gaep90/Ferryway`. Stage 4 (inventory,
+definitions, Portainer) in progress.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -16,12 +16,21 @@ channel, enrolment, certificates) in progress.
   (SQLite), 192 (PostgreSQL), 46 web tests. Design: `docs/dev/stage2-design.md`.
 - Owner decisions of 10 Dec recorded in the private specification (local only).
 
+- Stage 3: agent channel behind Caddy (client certificates), one-time enrolment tokens (strictly
+  single use, owner decision), 90-day node certificates with renewal, revocation, protocol
+  negotiation, heartbeats; Go agent with CA pinning, reconnect, renewal rollback, Docker health;
+  Nodes page; deploy files; `./dev e2e` and `./dev e2e-ui` (Playwright). 244 Python tests (SQLite),
+  242 (PostgreSQL), 63 web tests. Design: `docs/dev/stage3-design.md`.
+- Public docs: `docs/architecture.md`, `docs/security.md`. Stage 4 tool checks: `spikes/stage4/`.
+
 ## In progress
-- Stage 3: `docs/dev/stage3-design.md`; full channel schema in `proto/`.
+- Stage 4: `docs/dev/stage4-design.md` (owner decisions of 10 Dec: config-hash drift,
+  include/exclude on volumes/binds/images, step-up for Portainer instances, standalone containers
+  as backup units). Install guide and user manual being written.
 
 ## Next steps
-1. Stage 3 commit after e2e (`./dev e2e`, `./dev e2e-ui`).
-2. Stage 4: inventory, stack discovery, definitions, Portainer instances, agent install via Portainer.
+1. Stage 4 commit after e2e.
+2. Stage 5: destinations, rclone processes, repositories, data permission per request.
 
 ## Before version 0 (repo goes public)
 - README, `docs/` (architecture, security, recovery), user manual, installation guide. Written
