@@ -193,11 +193,27 @@ data_bin() { # data_bin <image> <path in image> <name>
   docker rm "$c" >/dev/null
   echo "$1" > "$dir/$3.image"
 }
+WA5_SFTP_IMG=linuxserver/openssh-server:10.3_p1-r2-ls246
 cmd_py_test_data() {
   data_bin "$WA5_RCLONE_IMG" /usr/local/bin/rclone rclone
   data_bin "$WA5_RESTIC_IMG" /usr/bin/restic restic
   data_bin "$WA5_CADDY_IMG" /usr/bin/caddy caddy
-  PY_ARGS=(-e FERRYWAY_TEST_BIN_DIR=/src/.cache/wa5-bin)
+  # An SFTP server on a private network (container and network wa5-data-*, removed afterwards).
+  local id pw keys i
+  id="wa5-data-$$-$RANDOM"; pw="test-only-$RANDOM$RANDOM"
+  # shellcheck disable=SC2064
+  trap "docker rm -f $id-sftp >/dev/null 2>&1 || true; docker network rm $id >/dev/null 2>&1 || true" EXIT
+  docker network create "$id" >/dev/null
+  docker run -d --name "$id-sftp" --network "$id" --network-alias sftp -e PUID=1000 -e PGID=1000 \
+    -e USER_NAME=fwtest -e USER_PASSWORD="$pw" -e PASSWORD_ACCESS=true "$WA5_SFTP_IMG" >/dev/null
+  for i in $(seq 1 60); do
+    keys=$(docker exec "$id-sftp" sh -c 'cut -d" " -f1-2 /config/ssh_host_keys/ssh_host_*_key.pub 2>/dev/null' | paste -sd, -) || true
+    [ -n "$keys" ] && break
+    [ "$i" = 60 ] && { echo "sftp server did not start" >&2; return 1; }
+    sleep 1
+  done
+  PY_ARGS=(--network "$id" -e FERRYWAY_TEST_BIN_DIR=/src/.cache/wa5-bin -e FERRYWAY_TEST_SFTP_HOST=sftp
+           -e FERRYWAY_TEST_SFTP_PASSWORD="$pw" -e FERRYWAY_TEST_SFTP_KEYS="$keys")
   cmd_py_test tests/test_data_path.py "$@"
 }
 

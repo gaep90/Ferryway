@@ -404,3 +404,93 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
     # Node B's grant is still in force on its own repository, not on A's: maintenance on A runs.
     snaps = env.call(central_snapshots)
     assert [s["short_id"] for s in snaps] == [snap[:8]]
+
+
+# --- SFTP against a real server (linuxserver/openssh-server, started by ./dev py-test-data) --
+
+SFTP_HOST = os.environ.get("FERRYWAY_TEST_SFTP_HOST")
+SFTP_PASSWORD = os.environ.get("FERRYWAY_TEST_SFTP_PASSWORD", "")
+SFTP_KEYS = [k for k in os.environ.get("FERRYWAY_TEST_SFTP_KEYS", "").split(",") if k]
+
+
+@pytest.mark.skipif(not SFTP_HOST, reason="needs the SFTP server of ./dev py-test-data")
+def test_sftp_destination(env: Env) -> None:
+    from tests import fake_tools
+
+    def wait_ssh() -> bool:
+        with contextlib.suppress(OSError), socket.create_connection((SFTP_HOST, 2222), 0.5):
+            return True
+        return False
+
+    wait_until(wait_ssh, timeout=30)
+    form: dict[str, Any] = {
+        "kind": "sftp",
+        "root": "ferryway",
+        "params": {"host": SFTP_HOST, "port": 2222, "user": "fwtest"},
+        "secrets": {"password": SFTP_PASSWORD},
+    }
+    body: dict[str, Any] = {}
+
+    def tested() -> bool:
+        nonlocal body
+        body = env.client.post("/api/v1/destinations/test", json=form).json()
+        return bool(body.get("ok"))
+
+    wait_until(tested, timeout=30)  # sshd may still be starting
+    assert body["host_key"] in SFTP_KEYS, body
+    assert body["host_key_fingerprint"].startswith("SHA256:")
+    steps = {s["name"]: s for s in body["steps"]}
+    assert steps["free_space"]["ok"] and body["space"]["free"] > 0  # about works with shell none
+    # A wrong password: refused, and never echoed.
+    bad = {**form, "secrets": {"password": fake_tools.WRONG_PASSWORD}}
+    r = env.client.post("/api/v1/destinations/test", json=bad)
+    assert r.json()["ok"] is False and fake_tools.WRONG_PASSWORD not in r.text
+    # Another pinned key: refused.
+    wrong_key = {**form, "params": {**form["params"], "host_keys": fake_tools.HOST_KEY}}
+    r = env.client.post("/api/v1/destinations/test", json=wrong_key)
+    assert r.json()["ok"] is False
+    assert "mismatch" in json.dumps(r.json()["steps"]).lower()
+    # Saved with the confirmed key; then a repository on it, created by the central.
+    form["params"]["host_keys"] = body["host_key"]
+    out = create_destination(env, {**form, "name": "sftp-example"})
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, out["id"])
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.status_code == 200 and r.json()["repository"]["status"] == "ready", r.text
+    wait_until(lambda: env.runtime.destinations.state(UUID(out["id"])) == "running", timeout=20)
+
+    # Key authentication: install a public key with the password, then sign in with the key
+    # (rclone key_pem given as one line with "\\n", per rclone's sftp help).
+    from cryptography.hazmat.primitives.asymmetric import ed25519
+
+    key = ed25519.Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes(
+        serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+    )
+    rc = subprocess.run(  # noqa: S603
+        [str(_bin("rclone")), "--config", "", "rcat", "DEST:.ssh/authorized_keys"],
+        input=public + b"\n",
+        env={
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(env.work),
+            "RCLONE_CONFIG_DEST_TYPE": "sftp",
+            "RCLONE_CONFIG_DEST_HOST": SFTP_HOST or "",
+            "RCLONE_CONFIG_DEST_PORT": "2222",
+            "RCLONE_CONFIG_DEST_USER": "fwtest",
+            "RCLONE_CONFIG_DEST_PASS": obscure.obscure(SFTP_PASSWORD),
+            "RCLONE_CONFIG_DEST_HOST_KEYS": body["host_key"],
+            "RCLONE_CONFIG_DEST_SHELL_TYPE": "none",
+        },
+        capture_output=True,
+        check=False,
+    )
+    assert rc.returncode == 0, rc.stderr[-500:]
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.OpenSSH,
+        serialization.NoEncryption(),
+    ).decode()
+    by_key = {**form, "secrets": {"private_key": pem}}
+    r = env.client.post("/api/v1/destinations/test", json=by_key)
+    assert r.json()["ok"] is True, r.json()
