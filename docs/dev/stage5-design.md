@@ -416,9 +416,12 @@ destination. Repositories tab: stack, path, status. Observers see everything exc
 - Integration with the real programs (`./dev py-test-data`, `test_data_path.py`): local
   destination test and creation, repository creation, maintenance primitives, supervisor
   restart; the full route through Caddy with restic as the node: P8, P9, P3 data part, no
-  operation no access, restore read-only with `--no-lock`.
-- Not covered yet: SMB, SFTP, FTP and S3 against real servers (D1 covered them for rclone
-  itself); the containerised e2e run.
+  operation no access, restore read-only with `--no-lock`; an SFTP destination against a real
+  OpenSSH server (container and network `wa5-data-*`, removed afterwards): host key pinning,
+  wrong password and wrong key refused, free space with `shell_type=none`, repository creation,
+  key authentication with `key_pem`.
+- Not covered yet: SMB, FTP and S3 against real servers through Ferryway (D1 covered them for
+  rclone itself); the containerised e2e run.
 
 ## Open questions
 
