@@ -1,0 +1,719 @@
+"""Destinations (``/api/v1/destinations``), repositories (``/api/v1/repositories``) and the
+stack's destination (``/api/v1/stacks/{id}/destination``).
+
+Every role reads destinations (parameters, which secrets are set, status, space, last test;
+never a secret) and repositories. Adding, changing and removing a destination needs the admin
+role and a step-up code (specification; adding too: owner decision of 10 Dec, the form carries
+credentials); removing also the typed name. Adding and changing run the add-destination test
+first and save nothing unless it passes. Testing, creating a repository and choosing a stack's
+destination need the admin role.
+
+Phase 1 accepts only ``primary`` destinations (a second destination is phase 3, owner decision
+of 10 Dec); several may exist and each stack uses exactly one.
+"""
+
+from datetime import datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from ferryway_central import audit
+from ferryway_central.api.schemas import Input
+from ferryway_central.auth.deps import (
+    AdminUser,
+    CurrentUser,
+    Db,
+    StepUpCode,
+    client_ip,
+    require_admin,
+    require_ready,
+    require_step_up,
+)
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Node, Outcome, Stack, User
+from ferryway_central.db.models_destinations import (
+    Destination,
+    DestinationKind,
+    DestinationRole,
+    DestinationStatus,
+    Repository,
+    StackDestination,
+)
+from ferryway_central.deps import get_keys, get_runtime
+from ferryway_central.destinations import grants, kinds, probe, rclone, repositories, store
+from ferryway_central.destinations.errors import DestinationError
+from ferryway_central.destinations.supervisor import RcloneSupervisor, set_space
+from ferryway_central.runtime import Runtime
+from ferryway_central.security.keys import KeySet
+
+router = APIRouter(tags=["destinations"], dependencies=[Depends(require_ready)])
+RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
+Keys = Annotated[KeySet, Depends(get_keys)]
+ADMIN_STEP_UP = [Depends(require_admin), Depends(require_step_up)]
+Name = Annotated[str, Field(min_length=1, max_length=64)]
+Root = Annotated[str, Field(min_length=1, max_length=255)]
+
+
+def _tools(runtime: Runtime) -> rclone.Tools:
+    return rclone.Tools.of(runtime.settings)
+
+
+def _supervisor(runtime: Runtime) -> RcloneSupervisor | None:
+    sup: RcloneSupervisor | None = getattr(runtime, "destinations", None)
+    return sup
+
+
+# --- schemas -----------------------------------------------------------------------------
+
+
+class DestinationOut(BaseModel):
+    id: UUID
+    name: str
+    kind: str
+    role: str
+    root: str
+    enabled: bool
+    status: str
+    status_since: datetime | None
+    last_error: str | None
+    process: str
+    """rclone process: ``running``, ``starting`` (or restarting) or ``stopped``."""
+    params: dict[str, Any]
+    secrets_set: dict[str, bool]
+    """Which secret fields are stored (values are never returned)."""
+    warnings: list[str]
+    """``plain_ftp``: password and data travel in clear."""
+    last_test_at: datetime | None
+    last_test_result: dict[str, Any] | None
+    space_total: int | None
+    space_used: int | None
+    space_free: int | None
+    space_at: datetime | None
+    repository_count: int
+    stack_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+def _warnings(row: Destination) -> list[str]:
+    out = []
+    if row.kind == DestinationKind.FTP and row.params.get("tls") == "none":
+        out.append("plain_ftp")
+    return out
+
+
+async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> DestinationOut:
+    repos = await db.scalar(
+        select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
+    )
+    stacks = await db.scalar(
+        select(func.count())
+        .select_from(StackDestination)
+        .where(StackDestination.destination_id == row.id)
+    )
+    sup = _supervisor(runtime)
+    return DestinationOut(
+        id=row.id,
+        name=row.name,
+        kind=row.kind,
+        role=row.role,
+        root=row.root,
+        enabled=row.enabled,
+        status=row.status,
+        status_since=row.status_since,
+        last_error=row.last_error,
+        process=sup.state(row.id) if sup else "stopped",
+        params=dict(row.params),
+        secrets_set=store.secret_flags(keys, row),
+        warnings=_warnings(row),
+        last_test_at=row.last_test_at,
+        last_test_result=row.last_test_result,
+        space_total=row.space_total,
+        space_used=row.space_used,
+        space_free=row.space_free,
+        space_at=row.space_at,
+        repository_count=int(repos or 0),
+        stack_count=int(stacks or 0),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+class FormIn(Input):
+    kind: Literal["local", "smb", "sftp", "ftp", "s3"]
+    root: Root = kinds.DEFAULT_ROOT
+    params: dict[str, Any]
+    secrets: dict[str, Any] = Field(default_factory=dict)
+    """Write-only."""
+
+
+class DestinationIn(FormIn):
+    name: Name
+    role: Literal["primary", "secondary"] = "primary"
+    enabled: bool = True
+
+
+class DestinationPatch(Input):
+    name: Name | None = None
+    root: Root | None = None
+    enabled: bool | None = None
+    params: dict[str, Any] | None = None
+    """The complete parameters of the destination's kind (the kind cannot change)."""
+    secrets: dict[str, Any] | None = None
+    """Only the secrets to replace; a field left out keeps its stored value."""
+
+
+class TestOut(BaseModel):
+    ok: bool
+    steps: list[dict[str, Any]]
+    space: dict[str, Any] | None
+    host_key: str | None
+    host_key_fingerprint: str | None
+    existing_data: bool
+
+
+def _test_out(result: probe.ProbeResult) -> TestOut:
+    return TestOut.model_validate(result.as_dict())
+
+
+def _test_failed(result: probe.ProbeResult) -> JSONResponse:
+    failed = next((s for s in result.steps if not s.ok), None)
+    detail = "the destination test failed"
+    if failed is not None:
+        detail += f" at step {failed.name}: {failed.message or 'failed'}"
+    return JSONResponse(
+        {"detail": detail, "code": "test_failed", "test": result.as_dict()}, status_code=422
+    )
+
+
+# --- helpers -----------------------------------------------------------------------------
+
+
+async def _get(db: Db, destination_id: UUID) -> Destination:
+    row = await db.get(Destination, destination_id)
+    if row is None:
+        raise DestinationError("destination not found", code="not_found", status=404)
+    return row
+
+
+async def _name_free(db: Db, name: str, own: UUID | None) -> None:
+    other = await db.scalar(select(Destination).where(Destination.name == name))
+    if other is not None and other.id != own:
+        raise DestinationError("another destination has this name", code="name_taken")
+
+
+async def _audit(
+    db: Db,
+    request: Request,
+    admin: User,
+    action: str,
+    target: str | None,
+    detail: dict[str, Any],
+    outcome: Outcome = Outcome.SUCCESS,
+) -> None:
+    await audit.record(
+        db,
+        action=action,
+        outcome=outcome,
+        actor=admin.id,
+        actor_name=admin.username,
+        target=target,
+        ip=client_ip(request),
+        detail=detail,
+    )
+
+
+async def _refused(
+    db: Db, request: Request, admin: User, action: str, target: str | None, code: str
+) -> None:
+    actor, name = admin.id, admin.username
+    await db.rollback()
+    await audit.record(
+        db,
+        action=action,
+        outcome=Outcome.FAILURE,
+        actor=actor,
+        actor_name=name,
+        target=target,
+        ip=client_ip(request),
+        detail={"reason": code},
+    )
+    await db.commit()
+
+
+def _require_pinned(s: kinds.Settings) -> None:
+    if s.kind == DestinationKind.SFTP and not s.params.get("host_keys"):
+        raise DestinationError(
+            "run the test and confirm the server's host key before saving",
+            code="host_key_required",
+            status=422,
+        )
+
+
+def _record_test(row: Destination, result: probe.ProbeResult) -> None:
+    row.last_test_at = utcnow()
+    row.last_test_result = result.as_dict()
+    if result.ok:
+        set_space(row, result.space)
+
+
+async def _in_use(db: Db, destination_id: UUID) -> None:
+    active = await grants.active_on_destination(db, destination_id, utcnow())
+    if active:
+        ops = sorted({f"{op.type} {op.id}" for _g, op in active})
+        raise DestinationError(
+            "operations are using this destination (" + ", ".join(ops[:5]) + "); wait for "
+            "them to finish: restarting its rclone would fail them",
+            code="destination_in_use",
+        )
+
+
+# --- destinations --------------------------------------------------------------------------
+
+
+@router.get("/destinations")
+async def list_destinations(
+    _user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
+) -> list[DestinationOut]:
+    rows = list(await db.scalars(select(Destination).order_by(Destination.name)))
+    return [await _out(db, keys, runtime, r) for r in rows]
+
+
+class ToolsOut(BaseModel):
+    rclone: str | None
+    restic: str | None
+
+
+@router.get("/destinations/tools")
+async def tool_versions(_user: CurrentUser, runtime: RuntimeDep) -> ToolsOut:
+    """Versions of the rclone and restic programs of the central."""
+    sup = _supervisor(runtime)
+    if sup is None:
+        return ToolsOut(rclone=None, restic=None)
+    return ToolsOut.model_validate(await sup.tool_versions())
+
+
+@router.get("/destinations/{destination_id}")
+async def get_destination(
+    destination_id: UUID, _user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
+) -> DestinationOut:
+    return await _out(db, keys, runtime, await _get(db, destination_id))
+
+
+@router.post("/destinations/test", dependencies=[Depends(require_admin)])
+async def test_form(body: FormIn, db: Db, runtime: RuntimeDep) -> TestOut:
+    """Test a form without saving it."""
+    s = kinds.validate(body.kind, body.root, body.params, body.secrets)
+    await db.commit()
+    return _test_out(await probe.probe(_tools(runtime), s))
+
+
+@router.post("/destinations", status_code=201, dependencies=ADMIN_STEP_UP, response_model=None)
+async def create_destination(
+    body: DestinationIn,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    keys: Keys,
+    runtime: RuntimeDep,
+) -> DestinationOut | JSONResponse:
+    try:
+        if body.role != "primary":
+            raise DestinationError(
+                "a second destination comes in a later version",
+                code="role_not_supported",
+                status=422,
+            )
+        s = kinds.validate(body.kind, body.root, body.params, body.secrets)
+        _require_pinned(s)
+        await _name_free(db, body.name, None)
+        await db.commit()  # no transaction open during the test
+    except DestinationError as err:
+        await _refused(db, request, admin, "destination.create", None, err.code)
+        raise
+    result = await probe.probe(_tools(runtime), s)
+    if not result.ok:
+        await _refused(db, request, admin, "destination.create", None, "test_failed")
+        return _test_failed(result)
+    row = Destination(name=body.name, role=DestinationRole.PRIMARY.value, enabled=body.enabled)
+    store.apply(keys, row, s)
+    row.status = (DestinationStatus.OK if body.enabled else DestinationStatus.DISABLED).value
+    row.status_since = utcnow()
+    _record_test(row, result)
+    try:
+        await _name_free(db, body.name, None)  # again: another request may have added it
+    except DestinationError as err:
+        await _refused(db, request, admin, "destination.create", None, err.code)
+        raise
+    db.add(row)
+    await step_up.spend(db)
+    await _audit(
+        db,
+        request,
+        admin,
+        "destination.create",
+        f"destination:{row.id}",
+        {"name": row.name, **kinds.summary(s)},
+    )
+    await db.commit()
+    sup = _supervisor(runtime)
+    if sup is not None and row.enabled:
+        await sup.apply(row.id)
+    return await _out(db, keys, runtime, row)
+
+
+@router.patch("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP, response_model=None)
+async def update_destination(
+    destination_id: UUID,
+    body: DestinationPatch,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    keys: Keys,
+    runtime: RuntimeDep,
+) -> DestinationOut | JSONResponse:
+    target = f"destination:{destination_id}"
+    given = body.model_fields_set
+    try:
+        row = await _get(db, destination_id)
+        current = store.settings_of(keys, row)
+        s = kinds.validate(
+            row.kind,
+            body.root if body.root is not None else row.root,
+            body.params if body.params is not None else row.params,
+            body.secrets or {},
+            stored_secrets=current.secrets,
+        )
+        _require_pinned(s)
+        if body.name is not None:
+            await _name_free(db, body.name, row.id)
+        connection_changed = s != current or (body.enabled is True and not row.enabled)
+        restart_needed = connection_changed or (
+            body.enabled is not None and body.enabled != row.enabled
+        )
+        if s.root != row.root:
+            repos = await db.scalar(
+                select(func.count())
+                .select_from(Repository)
+                .where(Repository.destination_id == row.id)
+            )
+            if repos:
+                raise DestinationError(
+                    "the root folder cannot change while repositories live under it",
+                    code="destination_has_repositories",
+                )
+        if restart_needed:
+            await _in_use(db, row.id)
+        await db.commit()
+    except DestinationError as err:
+        await _refused(db, request, admin, "destination.update", target, err.code)
+        raise
+    enabled = body.enabled if body.enabled is not None else row.enabled
+    result: probe.ProbeResult | None = None
+    if connection_changed and enabled:
+        result = await probe.probe(_tools(runtime), s)
+        if not result.ok:
+            await _refused(db, request, admin, "destination.update", target, "test_failed")
+            return _test_failed(result)
+    row = await _get(db, destination_id)
+    if restart_needed:
+        try:
+            await _in_use(db, row.id)  # again, after the test
+        except DestinationError as err:
+            await _refused(db, request, admin, "destination.update", target, err.code)
+            raise
+    store.apply(keys, row, s)
+    if body.name is not None:
+        row.name = body.name
+    if body.enabled is not None and body.enabled != row.enabled:
+        row.enabled = body.enabled
+        row.status = (DestinationStatus.OK if body.enabled else DestinationStatus.DISABLED).value
+        row.status_since = utcnow()
+        row.last_error = None
+    if result is not None:
+        _record_test(row, result)
+    await step_up.spend(db)
+    changed = sorted(f for f in given if f != "secrets")
+    if body.secrets:
+        changed.append("credentials")
+    await _audit(
+        db, request, admin, "destination.update", target, {"name": row.name, "changed": changed}
+    )
+    await db.commit()
+    sup = _supervisor(runtime)
+    if sup is not None and restart_needed:
+        await sup.apply(row.id)
+    return await _out(db, keys, runtime, row)
+
+
+class ConfirmIn(Input):
+    name: Name
+    """The destination name, typed again."""
+
+
+@router.delete("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP)
+async def delete_destination(
+    destination_id: UUID,
+    body: ConfirmIn,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    runtime: RuntimeDep,
+) -> dict[str, Any]:
+    target = f"destination:{destination_id}"
+    try:
+        row = await _get(db, destination_id)
+        if body.name != row.name:
+            raise DestinationError(
+                "type the destination name exactly to confirm", code="name_mismatch", status=422
+            )
+        repos = await db.scalar(
+            select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
+        )
+        if repos:
+            raise DestinationError(
+                "the destination holds repositories; it cannot be removed",
+                code="destination_has_repositories",
+            )
+        stacks = await db.scalar(
+            select(func.count())
+            .select_from(StackDestination)
+            .where(StackDestination.destination_id == row.id)
+        )
+        if stacks:
+            raise DestinationError(
+                "stacks use this destination; choose another one for them first",
+                code="destination_has_stacks",
+            )
+    except DestinationError as err:
+        await _refused(db, request, admin, "destination.delete", target, err.code)
+        raise
+    name = row.name
+    await db.delete(row)
+    await step_up.spend(db)
+    await _audit(db, request, admin, "destination.delete", target, {"name": name})
+    await db.commit()
+    sup = _supervisor(runtime)
+    if sup is not None:
+        await sup.apply(destination_id)
+    return {"id": str(destination_id), "name": name}
+
+
+@router.post("/destinations/{destination_id}/test")
+async def test_destination(
+    destination_id: UUID,
+    request: Request,
+    admin: AdminUser,
+    db: Db,
+    keys: Keys,
+    runtime: RuntimeDep,
+) -> TestOut:
+    target = f"destination:{destination_id}"
+    row = await _get(db, destination_id)
+    s = store.settings_of(keys, row)
+    await db.commit()
+    result = await probe.probe(_tools(runtime), s)
+    row = await _get(db, destination_id)
+    _record_test(row, result)
+    if row.enabled:
+        status = DestinationStatus.OK if result.ok else DestinationStatus.FAILING
+        if row.status != status.value:
+            row.status = status.value
+            row.status_since = utcnow()
+        failed = next((st for st in result.steps if not st.ok), None)
+        row.last_error = None if result.ok else (failed.message if failed else "test failed")
+    await _audit(
+        db,
+        request,
+        admin,
+        "destination.test",
+        target,
+        {"name": row.name, "ok": result.ok},
+        Outcome.SUCCESS if result.ok else Outcome.FAILURE,
+    )
+    await db.commit()
+    return _test_out(result)
+
+
+# --- repositories --------------------------------------------------------------------------
+
+
+class RepositoryOut(BaseModel):
+    id: UUID
+    stack_id: UUID
+    stack_name: str
+    node_name: str | None
+    destination_id: UUID
+    destination_name: str
+    path: str
+    status: str
+    restic_id: str | None
+    repo_version: int | None
+    last_check_at: datetime | None
+    last_check_result: dict[str, Any] | None
+    created_at: datetime
+
+
+async def _repo_out(db: Db, rows: list[Repository]) -> list[RepositoryOut]:
+    out = []
+    for r in rows:
+        stack = await db.get(Stack, r.stack_id)
+        dest = await db.get(Destination, r.destination_id)
+        node = await db.get(Node, stack.node_id) if stack is not None else None
+        out.append(
+            RepositoryOut(
+                id=r.id,
+                stack_id=r.stack_id,
+                stack_name=stack.name if stack else "",
+                node_name=node.name if node else None,
+                destination_id=r.destination_id,
+                destination_name=dest.name if dest else "",
+                path=r.path,
+                status=r.status,
+                restic_id=r.restic_id,
+                repo_version=r.repo_version,
+                last_check_at=r.last_check_at,
+                last_check_result=r.last_check_result,
+                created_at=r.created_at,
+            )
+        )
+    return out
+
+
+@router.get("/repositories")
+async def list_repositories(
+    _user: CurrentUser,
+    db: Db,
+    destination_id: Annotated[UUID | None, Query()] = None,
+    stack_id: Annotated[UUID | None, Query()] = None,
+) -> list[RepositoryOut]:
+    stmt = select(Repository).order_by(Repository.created_at)
+    if destination_id is not None:
+        stmt = stmt.where(Repository.destination_id == destination_id)
+    if stack_id is not None:
+        stmt = stmt.where(Repository.stack_id == stack_id)
+    return await _repo_out(db, list(await db.scalars(stmt)))
+
+
+class RepositoryIn(Input):
+    stack_id: UUID
+
+
+class EnsuredOut(BaseModel):
+    repository: RepositoryOut
+    created: bool
+    message: str | None
+
+
+@router.post("/repositories")
+async def create_repository(
+    body: RepositoryIn, request: Request, admin: AdminUser, db: Db, runtime: RuntimeDep
+) -> EnsuredOut:
+    """Open the stack's repository on its destination, creating it when it does not exist."""
+    await db.commit()
+    try:
+        ensured = await repositories.ensure_repository(runtime, body.stack_id)
+    except DestinationError as err:
+        await _refused(db, request, admin, "repository.create", f"stack:{body.stack_id}", err.code)
+        raise
+    repo = ensured.repository
+    await _audit(
+        db,
+        request,
+        admin,
+        "repository.create",
+        f"repository:{repo.id}",
+        {
+            "stack": str(repo.stack_id),
+            "destination": str(repo.destination_id),
+            "status": repo.status,
+            "created": ensured.created,
+        },
+        Outcome.SUCCESS if repo.status == "ready" else Outcome.FAILURE,
+    )
+    await db.commit()
+    (out,) = await _repo_out(db, [repo])
+    return EnsuredOut(repository=out, created=ensured.created, message=ensured.message)
+
+
+# --- the stack's destination ---------------------------------------------------------------
+
+
+class StackDestinationOut(BaseModel):
+    stack_id: UUID
+    destination_id: UUID | None
+    destination_name: str | None
+
+
+class StackDestinationIn(Input):
+    destination_id: UUID
+
+
+@router.get("/stacks/{stack_id}/destination")
+async def get_stack_destination(stack_id: UUID, _user: CurrentUser, db: Db) -> StackDestinationOut:
+    stack = await db.get(Stack, stack_id)
+    if stack is None or stack.deleted_at is not None:
+        raise DestinationError("stack not found", code="not_found", status=404)
+    link = await db.get(StackDestination, stack_id)
+    dest = await db.get(Destination, link.destination_id) if link else None
+    return StackDestinationOut(
+        stack_id=stack_id,
+        destination_id=dest.id if dest else None,
+        destination_name=dest.name if dest else None,
+    )
+
+
+@router.put("/stacks/{stack_id}/destination")
+async def set_stack_destination(
+    stack_id: UUID, body: StackDestinationIn, request: Request, admin: AdminUser, db: Db
+) -> StackDestinationOut:
+    """Choose the one destination of a stack. Refused while the stack has a repository on its
+    current destination: its copies live there."""
+    target = f"stack:{stack_id}"
+    try:
+        stack = await db.get(Stack, stack_id)
+        if stack is None or stack.deleted_at is not None:
+            raise DestinationError("stack not found", code="not_found", status=404)
+        dest = await _get(db, body.destination_id)
+        if dest.role != DestinationRole.PRIMARY.value:
+            raise DestinationError("not a primary destination", code="role_not_supported")
+        link = await db.get(StackDestination, stack_id)
+        if link is not None and link.destination_id != dest.id:
+            existing = await db.scalar(
+                select(Repository).where(
+                    Repository.stack_id == stack_id,
+                    Repository.destination_id == link.destination_id,
+                )
+            )
+            if existing is not None:
+                raise DestinationError(
+                    "the stack's copies live in a repository on its current destination; "
+                    "it cannot move to another one",
+                    code="stack_has_repository",
+                )
+    except DestinationError as err:
+        await _refused(db, request, admin, "stack.destination", target, err.code)
+        raise
+    if link is None:
+        db.add(StackDestination(stack_id=stack_id, destination_id=dest.id))
+    else:
+        link.destination_id = dest.id
+    await _audit(
+        db,
+        request,
+        admin,
+        "stack.destination",
+        target,
+        {"name": stack.name, "destination": dest.name},
+    )
+    await db.commit()
+    return StackDestinationOut(
+        stack_id=stack_id, destination_id=dest.id, destination_name=dest.name
+    )

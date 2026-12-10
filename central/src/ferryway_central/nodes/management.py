@@ -6,7 +6,10 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ferryway_central import audit
 from ferryway_central.db.models import Certificate, CertificateStatus, Node, NodeStatus
+from ferryway_central.db.models_destinations import GrantEndReason
+from ferryway_central.destinations import grants
 from ferryway_central.nodes.errors import NodeError
 
 
@@ -43,8 +46,9 @@ def check_confirmation(node: Node, typed: str) -> None:
 
 
 async def revoke(db: AsyncSession, node: Node, now: datetime) -> None:
-    """Mark the node and its active or pending certificates revoked (caller commits, then
-    closes the open channel)."""
+    """Mark the node and its active or pending certificates revoked and end its data grants
+    at once (P3: its next data request is refused). The caller commits, then closes the open
+    channel."""
     if node.status == NodeStatus.REVOKED.value:
         raise NodeError("the node is already revoked", status=409, code="already_revoked")
     node.status = NodeStatus.REVOKED.value
@@ -61,6 +65,17 @@ async def revoke(db: AsyncSession, node: Node, now: datetime) -> None:
         .values(status=CertificateStatus.REVOKED.value, revoked_at=now)
         .execution_options(synchronize_session=False)
     )
+    for grant in await grants.end_for_node(db, node.id, GrantEndReason.REVOKED, now):
+        await audit.record(
+            db,
+            action="data_grant.end_revoked",
+            target=f"node:{node.id}",
+            detail={
+                "operation": str(grant.operation_id),
+                "repository": str(grant.repository_id),
+            },
+            at=now,
+        )
     await db.flush()
 
 

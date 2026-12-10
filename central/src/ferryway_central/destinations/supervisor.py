@@ -1,0 +1,376 @@
+"""Supervision of the ``rclone serve restic --append-only`` processes, one per enabled
+destination (specification: the central runs the rclone processes; owner decision of 10 Dec).
+
+- Command: ``rclone --config "" serve restic --append-only --addr unix://<dir>/<id>.sock
+  --use-json-log -v DEST:<root>/repos``, environment from :mod:`.rclone` (credentials only
+  there). The internal proxy reaches the socket on a volume shared with the same user id; no
+  TCP port is opened. The process serves ``<root>/repos`` only: the catalog folder next to it
+  is unreachable, also with ``..`` tricks (check D3).
+- Before every start the socket file is removed: after a SIGKILL or a crash it stays and the new
+  process exits with "bind: address already in use" (D2). A SIGTERM removes it.
+- Ready when an HTTP request over the socket gets any answer (``HEAD /<random>/config``
+  answers 404; D2).
+- Restart on exit with backoff 1 s to 60 s (full jitter), reset after 60 s up. Down for
+  :data:`FAILING_AFTER`: the destination becomes ``failing`` (alert hook: stage 7); up again:
+  ``ok``.
+- rclone's log lines go to the logger ``rclone.<destination name>``, secrets replaced by
+  ``***``; they hold object paths and server errors, never the environment.
+- Stop: SIGTERM, 10 s, then SIGKILL.
+- Free space: ``rclone about`` every :data:`SPACE_EVERY` (and after each successful test).
+
+A restart fails every backup in flight on that destination (D2: append-only refuses the
+retried upload), so changes to a destination in use are refused by the API.
+"""
+
+import asyncio
+import contextlib
+import json
+import logging
+import random
+import re
+import secrets
+import signal
+import time
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy import select
+
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models_destinations import Destination, DestinationStatus
+from ferryway_central.destinations import grants, kinds, probe, rclone, store
+from ferryway_central.runtime import Runtime
+
+log = logging.getLogger(__name__)
+
+BACKOFF_MIN = 1.0
+BACKOFF_MAX = 60.0
+RESET_AFTER = 60.0
+FAILING_AFTER = 300.0
+STOP_GRACE = 10.0
+READY_TIMEOUT = 30.0
+SPACE_EVERY = timedelta(hours=6)
+HOUSEKEEPING_EVERY = timedelta(minutes=1)
+_LEVELS = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "notice": logging.INFO,
+    "warning": logging.WARNING,
+    "error": logging.ERROR,
+    "critical": logging.CRITICAL,
+}
+_LOGGER_NAME = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def serve_args(socket_path: Path, r: rclone.Remote) -> list[str]:
+    return [
+        "--config",
+        "",
+        "serve",
+        "restic",
+        "--append-only",
+        "--addr",
+        f"unix://{socket_path}",
+        "--use-json-log",
+        "-v",
+        r.repos,
+    ]
+
+
+async def socket_answers(path: Path, timeout: float = 2.0) -> bool:
+    """True when an HTTP request over the unix socket gets any status line."""
+    try:
+        async with asyncio.timeout(timeout):
+            reader, writer = await asyncio.open_unix_connection(str(path))
+            try:
+                writer.write(
+                    f"HEAD /{secrets.token_hex(8)}/config HTTP/1.1\r\nHost: rclone\r\n"
+                    "Connection: close\r\n\r\n".encode("ascii")
+                )
+                await writer.drain()
+                line = await reader.readline()
+            finally:
+                writer.close()
+                with contextlib.suppress(OSError):
+                    await writer.wait_closed()
+    except (OSError, TimeoutError):
+        return False
+    return line.startswith(b"HTTP/")
+
+
+StateHook = Callable[[UUID, bool, str | None], Awaitable[None]]
+
+
+class RcloneProcess:
+    """One supervised ``rclone serve restic`` (see the module docstring)."""
+
+    def __init__(
+        self,
+        tools: rclone.Tools,
+        destination_id: UUID,
+        name: str,
+        settings: kinds.Settings,
+        on_state: StateHook,
+    ) -> None:
+        self.tools = tools
+        self.id = destination_id
+        self.name = name
+        self.settings = settings
+        self.on_state = on_state
+        self.socket = tools.socket(destination_id)
+        self.up = False
+        self.restarts = 0
+        self.last_error: str | None = None
+        self._proc: asyncio.subprocess.Process | None = None
+        self._stopping = False
+        self._task: asyncio.Task[None] | None = None
+        self._failing_reported = False
+        self.log = logging.getLogger("rclone." + _LOGGER_NAME.sub("_", name)[:64])
+
+    def start(self) -> None:
+        self._task = asyncio.create_task(self._run(), name=f"rclone-{self.id}")
+
+    def _clear_socket(self) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            self.socket.unlink()
+
+    async def _pump(self, stream: asyncio.StreamReader, hidden: list[str]) -> list[str]:
+        """Forward log lines; returns the last few (redacted) for the error message."""
+        tail: list[str] = []
+        while True:
+            raw = await stream.readline()
+            if not raw:
+                return tail
+            text = rclone.redact(raw.decode("utf-8", "replace").strip(), hidden)
+            if not text:
+                continue
+            level, message = logging.INFO, text
+            with contextlib.suppress(ValueError, AttributeError):
+                data = json.loads(text)
+                level = _LEVELS.get(str(data.get("level", "info")).lower(), logging.INFO)
+                message = str(data.get("msg", text))
+            self.log.log(level, "%s", message[:2000])
+            if level >= logging.ERROR:
+                tail = [*tail, message[:300]][-3:]
+
+    async def _wait_ready(self) -> None:
+        deadline = time.monotonic() + READY_TIMEOUT
+        while time.monotonic() < deadline:
+            if self._proc is None or self._proc.returncode is not None:
+                return
+            if await socket_answers(self.socket):
+                self.up = True
+                self._failing_reported = False
+                log.info("rclone for destination %s is ready", self.name)
+                await self.on_state(self.id, True, None)
+                return
+            await asyncio.sleep(0.2)
+        log.warning("rclone for destination %s did not answer in time", self.name)
+
+    async def _run(self) -> None:
+        backoff = BACKOFF_MIN
+        down_since: float | None = None
+        while not self._stopping:
+            self.socket.parent.mkdir(parents=True, exist_ok=True)
+            self._clear_socket()
+            started = time.monotonic()
+            tail: list[str] = []
+            with rclone.remote(self.tools, self.settings, ca_name=self.id) as r:
+                try:
+                    self._proc = await asyncio.create_subprocess_exec(
+                        str(self.tools.rclone),
+                        *serve_args(self.socket, r),
+                        env=r.env,
+                        stdin=asyncio.subprocess.DEVNULL,
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.PIPE,
+                        start_new_session=True,
+                    )
+                except (FileNotFoundError, PermissionError):
+                    self._proc = None
+                    tail = ["rclone program not found"]
+                if self._proc is not None:
+                    assert self._proc.stderr is not None
+                    pump = asyncio.create_task(self._pump(self._proc.stderr, r.hidden))
+                    ready = asyncio.create_task(self._wait_ready())
+                    code = await self._proc.wait()
+                    ready.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await ready
+                    tail = await pump
+                    if not self._stopping:
+                        log.warning(
+                            "rclone for destination %s exited with code %s", self.name, code
+                        )
+            was_up = self.up
+            self.up = False
+            if self._stopping:
+                break
+            self.restarts += 1
+            self.last_error = tail[-1] if tail else "rclone exited"
+            now = time.monotonic()
+            if now - started >= RESET_AFTER:
+                backoff = BACKOFF_MIN
+            if was_up:
+                down_since = now
+            elif down_since is None:
+                down_since = started
+            if not self._failing_reported and now - down_since >= FAILING_AFTER:
+                self._failing_reported = True
+                # TODO(stage 7): raise the "destination unreachable" alert here.
+                await self.on_state(self.id, False, self.last_error)
+            delay = random.uniform(0, backoff)  # noqa: S311 - jitter, not a secret
+            backoff = min(backoff * 2, BACKOFF_MAX)
+            await asyncio.sleep(delay)
+
+    async def stop(self) -> None:
+        self._stopping = True
+        proc = self._proc
+        if proc is not None and proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.send_signal(signal.SIGTERM)
+            try:
+                await asyncio.wait_for(proc.wait(), STOP_GRACE)
+            except TimeoutError:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+        self._clear_socket()
+        self.tools.ca_file(self.id).unlink(missing_ok=True)
+        self.up = False
+
+
+class RcloneSupervisor:
+    """All the rclone processes of the central (``runtime.destinations``)."""
+
+    def __init__(self, runtime: Runtime) -> None:
+        self.runtime = runtime
+        self.tools = rclone.Tools.of(runtime.settings)
+        self.processes: dict[UUID, RcloneProcess] = {}
+        self._lock = asyncio.Lock()
+        self.versions: dict[str, str | None] = {}
+
+    async def _set_state(self, destination_id: UUID, up: bool, error: str | None) -> None:
+        async with self.runtime.session_factory() as db:
+            row = await db.get(Destination, destination_id)
+            if row is None or not row.enabled:
+                return
+            target = DestinationStatus.OK.value if up else DestinationStatus.FAILING.value
+            if row.status != target:
+                row.status = target
+                row.status_since = utcnow()
+                log.log(
+                    logging.INFO if up else logging.WARNING,
+                    "destination %s is now %s",
+                    row.name,
+                    target,
+                )
+            row.last_error = None if up else (error or "rclone is not running")[:512]
+            await db.commit()
+
+    async def start(self) -> None:
+        """Start a process for every enabled destination (central startup step 3)."""
+        if self.runtime.keys is None:
+            return
+        async with self.runtime.session_factory() as db:
+            ids = list(await db.scalars(select(Destination.id).where(Destination.enabled)))
+        for destination_id in ids:
+            try:
+                await self.apply(destination_id)
+            except Exception:
+                log.exception("could not start rclone for destination %s", destination_id)
+
+    async def apply(self, destination_id: UUID) -> None:
+        """Bring the process of a destination in line with its row: (re)start when enabled,
+        stop when disabled or deleted."""
+        keys = self.runtime.keys
+        assert keys is not None
+        async with self._lock:
+            current = self.processes.pop(destination_id, None)
+            if current is not None:
+                await current.stop()
+            async with self.runtime.session_factory() as db:
+                row = await db.get(Destination, destination_id)
+                if row is None or not row.enabled:
+                    return
+                settings = store.settings_of(keys, row)
+                name = row.name
+            proc = RcloneProcess(self.tools, destination_id, name, settings, self._set_state)
+            self.processes[destination_id] = proc
+            proc.start()
+
+    def state(self, destination_id: UUID) -> str:
+        """``running``, ``starting`` (or restarting) or ``stopped``."""
+        proc = self.processes.get(destination_id)
+        if proc is None:
+            return "stopped"
+        return "running" if proc.up else "starting"
+
+    async def close(self) -> None:
+        async with self._lock:
+            procs = list(self.processes.values())
+            self.processes.clear()
+        await asyncio.gather(*(p.stop() for p in procs), return_exceptions=True)
+
+    async def refresh_space(self, destination_id: UUID) -> None:
+        keys = self.runtime.keys
+        assert keys is not None
+        async with self.runtime.session_factory() as db:
+            row = await db.get(Destination, destination_id)
+            if row is None or not row.enabled:
+                return
+            settings = store.settings_of(keys, row)
+        with rclone.remote(self.tools, settings) as r:
+            space, _message = await probe.free_space(self.tools, r)
+        async with self.runtime.session_factory() as db:
+            row = await db.get(Destination, destination_id)
+            if row is None:
+                return
+            set_space(row, space)
+            await db.commit()
+
+    async def housekeeping(
+        self, every: timedelta = HOUSEKEEPING_EVERY, space_every: timedelta = SPACE_EVERY
+    ) -> None:
+        """Task: close expired data grants every ``every``, read the free space of every
+        running destination every ``space_every``."""
+        last_space = time.monotonic()
+        while True:
+            await asyncio.sleep(every.total_seconds())
+            try:
+                async with self.runtime.session_factory() as db:
+                    expired = await grants.expire(db, utcnow())
+                    await db.commit()
+                if expired:
+                    log.info("%d data grants expired", expired)
+            except Exception:
+                log.exception("could not close expired data grants")
+            if time.monotonic() - last_space < space_every.total_seconds():
+                continue
+            last_space = time.monotonic()
+            for destination_id in list(self.processes):
+                try:
+                    await self.refresh_space(destination_id)
+                except Exception:
+                    log.exception("could not read the free space of a destination")
+
+    async def tool_versions(self) -> dict[str, str | None]:
+        if not self.versions:
+            self.versions = {
+                "rclone": await rclone.version(self.tools.rclone),
+                "restic": await rclone.version(self.tools.restic),
+            }
+        return self.versions
+
+
+def set_space(row: Destination, space: probe.Space | None) -> None:
+    row.space_at = utcnow()
+    row.space_total = space.total if space else None
+    row.space_used = space.used if space else None
+    row.space_free = space.free if space else None

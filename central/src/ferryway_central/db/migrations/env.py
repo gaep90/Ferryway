@@ -29,9 +29,13 @@ def render_item(type_: str, obj: Any, autogen_context: AutogenContext) -> str | 
 def process_revision_directives(
     ctx: MigrationContext, _revision: Any, directives: list[MigrationScript]
 ) -> None:
-    """Sequential revision ids: 0001, 0002, ..."""
+    """Sequential revision ids: 0001, 0002, ... A head that is not a number (a parallel
+    track's ``s5_0001``) keeps Alembic's generated id: rename it by hand."""
     head = ScriptDirectory.from_config(context.config).get_current_head()
-    directives[0].rev_id = f"{int(head) + 1:04d}" if head else "0001"
+    if head is None:
+        directives[0].rev_id = "0001"
+    elif head.isdigit():
+        directives[0].rev_id = f"{int(head) + 1:04d}"
 
 
 connection = context.config.attributes.get("connection")

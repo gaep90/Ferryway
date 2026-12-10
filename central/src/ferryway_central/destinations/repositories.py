@@ -1,0 +1,300 @@
+"""Repositories: creation by the central and its maintenance primitives.
+
+The central always reaches a repository as ``restic -o rclone.program=<rclone> -r
+rclone:DEST:<root>/repos/<repository-uuid>``: restic starts ``rclone serve restic --stdio``
+for each command (full access, no listening socket) and that rclone reads the
+``RCLONE_CONFIG_DEST_*`` variables it inherits; ``RCLONE_CONFIG=notfound`` keeps it from
+looking for a configuration file (check D3). The password is derived from the master key
+(HKDF label ``ferryway/v1/repo-password/<id>``), passed as ``RESTIC_PASSWORD`` in the child
+environment only, never stored.
+
+Exit codes of restic 0.20.0 (https://restic.readthedocs.io/en/stable/075_scripting.html; 10
+and 11 since 0.17.0, 12 since 0.17.1): 10 repository missing, 11 locked, 12 wrong password.
+
+Maintenance (:func:`maintenance`) runs only while no data grant is in force on the repository
+and blocks new grants meanwhile (:mod:`.locks`); restic's own locks are the second layer. Exit
+11 means "busy, retry in the next window" (D4); the central does not use ``--retry-lock``.
+"""
+
+import json
+import logging
+import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Stack
+from ferryway_central.db.models_destinations import (
+    Destination,
+    Repository,
+    RepositoryStatus,
+    StackDestination,
+)
+from ferryway_central.destinations import grants, kinds, rclone, store
+from ferryway_central.destinations.errors import DestinationError
+from ferryway_central.destinations.locks import LOCKS
+from ferryway_central.runtime import Runtime
+
+log = logging.getLogger(__name__)
+
+EXIT_MISSING = 10
+EXIT_LOCKED = 11
+EXIT_WRONG_PASSWORD = 12
+COMMAND_TIMEOUT = 120.0
+MAINTENANCE_TIMEOUT = 6 * 3600.0
+_SNAPSHOT_ID = re.compile(r"^[0-9a-f]{8,64}$")
+
+
+def repository_path(repository_id: UUID) -> str:
+    return f"{kinds.REPOS_DIR}/{repository_id}"
+
+
+@dataclass
+class Restic:
+    """restic bound to one repository: arguments and environment (with the password)."""
+
+    tools: rclone.Tools
+    repository_id: UUID
+    url: str
+    env: dict[str, str] = field(repr=False)
+    hidden: list[str] = field(repr=False)
+
+    async def run(self, *args: str, timeout: float = COMMAND_TIMEOUT) -> rclone.Result:
+        argv = ["-o", f"rclone.program={self.tools.rclone}", "-r", self.url, *args]
+        return await rclone.run(self.tools.restic, argv, self.env, timeout=timeout)
+
+    def error(self, result: rclone.Result) -> str:
+        return rclone.safe_error(result, self.hidden)
+
+
+@asynccontextmanager
+async def restic_for(
+    runtime: Runtime, destination: Destination, repository_id: UUID
+) -> AsyncIterator[Restic]:
+    keys = runtime.keys
+    if keys is None:
+        raise DestinationError("the central is not set up", code="not_ready", status=503)
+    tools = rclone.Tools.of(runtime.settings)
+    settings = store.settings_of(keys, destination)
+    password = keys.repository_password(repository_id)
+    with rclone.remote(tools, settings, ca_name=destination.id) as r:
+        env = dict(r.env)
+        env["RCLONE_CONFIG"] = "notfound"
+        env["RESTIC_PASSWORD"] = password
+        env["RESTIC_CACHE_DIR"] = str(tools.cache_dir)
+        url = f"rclone:{r.repos}/{repository_id}"
+        yield Restic(tools, repository_id, url, env, [password, *r.hidden])
+
+
+def _config(out: bytes) -> dict[str, Any] | None:
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def _stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, Destination]:
+    async with runtime.session_factory() as db:
+        stack = await db.get(Stack, stack_id)
+        if stack is None or stack.deleted_at is not None:
+            raise DestinationError("stack not found", code="not_found", status=404)
+        link = await db.get(StackDestination, stack_id)
+        if link is None:
+            raise DestinationError(
+                "choose a destination for this stack first", code="stack_has_no_destination"
+            )
+        destination = await db.get(Destination, link.destination_id)
+        assert destination is not None
+        if not destination.enabled:
+            raise DestinationError(
+                "the stack's destination is disabled", code="destination_disabled"
+            )
+        return stack, destination
+
+
+async def _row(runtime: Runtime, stack_id: UUID, destination_id: UUID) -> Repository:
+    """The repository row of (stack, destination), created when missing."""
+    async with runtime.session_factory() as db:
+        row = await db.scalar(
+            select(Repository).where(
+                Repository.stack_id == stack_id, Repository.destination_id == destination_id
+            )
+        )
+        if row is not None:
+            return row
+        row = Repository(
+            stack_id=stack_id,
+            destination_id=destination_id,
+            status=RepositoryStatus.MISSING.value,
+        )
+        row.path = repository_path(row.id)
+        db.add(row)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            row = await db.scalar(
+                select(Repository).where(
+                    Repository.stack_id == stack_id, Repository.destination_id == destination_id
+                )
+            )
+            assert row is not None
+        return row
+
+
+@dataclass
+class Ensured:
+    repository: Repository
+    created: bool
+    message: str | None
+
+
+async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
+    """Open the stack's repository on its destination, creating it when it does not exist
+    (idempotent; run by the central, never by a node). A wrong password is never
+    re-initialised; a second ``init`` on an existing repository is refused by restic and
+    leaves it untouched (D3), so a race cannot overwrite data."""
+    _stack, destination = await _stack_destination(runtime, stack_id)
+    row = await _row(runtime, stack_id, destination.id)
+    created = False
+    message: str | None = None
+    async with restic_for(runtime, destination, row.id) as restic:
+        result = await restic.run("--no-lock", "cat", "config", "--json")
+        if result.code == EXIT_MISSING:
+            init = await restic.run("init")
+            if init.code == 0:
+                created = True
+                log.info("repository %s created on destination %s", row.id, destination.name)
+            else:
+                message = restic.error(init)
+            result = await restic.run("--no-lock", "cat", "config", "--json")
+        if result.code == 0 and (config := _config(result.out)) is not None:
+            status = RepositoryStatus.READY
+            values: dict[str, Any] = {
+                "restic_id": str(config.get("id", ""))[:64] or None,
+                "chunker_polynomial": str(config.get("chunker_polynomial", ""))[:32] or None,
+                "repo_version": config.get("version")
+                if isinstance(config.get("version"), int)
+                else None,
+            }
+            message = None
+        elif result.code == EXIT_WRONG_PASSWORD:
+            status = RepositoryStatus.PASSWORD_MISMATCH
+            values = {}
+            message = "the repository does not open with the password derived from the master key"
+            # TODO(stage 7): alert "repository password mismatch".
+            log.error("repository %s: %s", row.id, message)
+        else:
+            status = (
+                RepositoryStatus.MISSING
+                if result.code == EXIT_MISSING
+                else (RepositoryStatus.UNREACHABLE)
+            )
+            values = {}
+            message = message or restic.error(result)
+    async with runtime.session_factory() as db:
+        fresh = await db.get(Repository, row.id)
+        assert fresh is not None
+        fresh.status = status.value
+        for key, value in values.items():
+            setattr(fresh, key, value)
+        fresh.last_check_result = {"ensure": message} if message else fresh.last_check_result
+        await db.commit()
+        await db.refresh(fresh)
+    return Ensured(fresh, created, message)
+
+
+# --- maintenance -------------------------------------------------------------------------
+
+
+class Maintenance:
+    """restic commands on one repository while the central holds it (see :func:`maintenance`)."""
+
+    def __init__(self, restic: Restic) -> None:
+        self.restic = restic
+
+    async def _run(self, *args: str, timeout: float = MAINTENANCE_TIMEOUT) -> rclone.Result:
+        result = await self.restic.run(*args, timeout=timeout)
+        if result.code == EXIT_LOCKED:
+            raise DestinationError(
+                "restic reports the repository locked; retry in the next window",
+                code="repository_locked",
+            )
+        if result.code != 0:
+            raise DestinationError(self.restic.error(result), code="restic_failed", status=502)
+        return result
+
+    async def snapshots(self) -> list[dict[str, Any]]:
+        result = await self._run("snapshots", "--json", timeout=COMMAND_TIMEOUT)
+        data = json.loads(result.out or b"[]")
+        return [s for s in data if isinstance(s, dict)] if isinstance(data, list) else []
+
+    async def forget(self, snapshot_ids: list[str]) -> None:
+        """Forget exactly these snapshots (never a policy: retention decides the IDs)."""
+        if not snapshot_ids:
+            return
+        if not all(_SNAPSHOT_ID.match(i) for i in snapshot_ids):
+            raise DestinationError("invalid snapshot id", code="invalid_snapshot", status=422)
+        await self._run("forget", *snapshot_ids)
+
+    async def prune(self) -> None:
+        await self._run("prune")
+
+    async def check(self, subset: int, of: int = 8) -> str:
+        """``check --read-data-subset=<subset>/<of>``; the safe output tail."""
+        if not 1 <= subset <= of:
+            raise ValueError("subset out of range")
+        result = await self._run("check", f"--read-data-subset={subset}/{of}")
+        tail = result.out.decode("utf-8", "replace").strip().splitlines()[-1:]
+        return rclone.redact(tail[0], self.restic.hidden)[:300] if tail else "ok"
+
+    async def unlock(self) -> None:
+        """Remove every lock (the central's stale ones, or a node's left after its grant
+        ended: it may not delete them any more; D2)."""
+        await self._run("unlock", "--remove-all", timeout=COMMAND_TIMEOUT)
+
+
+@asynccontextmanager
+async def maintenance(runtime: Runtime, repository_id: UUID) -> AsyncIterator[Maintenance]:
+    """Hold the repository for the central's maintenance: refused (409 ``repository_busy``)
+    while a data grant is in force or another maintenance runs; new grants are refused until
+    it ends."""
+    async with LOCKS.guard(repository_id):
+        async with runtime.session_factory() as db:
+            repo = await db.get(Repository, repository_id)
+            if repo is None:
+                raise DestinationError("repository not found", code="not_found", status=404)
+            active = await grants.active_on_repositories(db, [repository_id], utcnow())
+            destination = await db.get(Destination, repo.destination_id)
+            assert destination is not None
+        if active:
+            raise DestinationError("an operation is using this repository", code="repository_busy")
+        if not LOCKS.mark(repository_id):
+            raise DestinationError("maintenance already running", code="repository_busy")
+    try:
+        async with restic_for(runtime, destination, repository_id) as restic:
+            yield Maintenance(restic)
+    finally:
+        LOCKS.release(repository_id)
+
+
+async def record_check(
+    runtime: Runtime, repository_id: UUID, ok: bool, detail: str, now: datetime | None = None
+) -> None:
+    """Store the result of a ``check`` (status ``check_failed`` when it failed)."""
+    async with runtime.session_factory() as db:
+        repo = await db.get(Repository, repository_id)
+        if repo is None:
+            return
+        repo.last_check_at = now or utcnow()
+        repo.last_check_result = {"ok": ok, "detail": detail[:300]}
+        repo.status = (RepositoryStatus.READY if ok else RepositoryStatus.CHECK_FAILED).value
+        await db.commit()

@@ -1,0 +1,346 @@
+"""Destinations through the API with fake rclone and restic programs: step-up on add, change
+and delete; the add test (steps, failure, nothing saved); write-only secrets; SFTP host key
+confirmation; FTP defaults; roles; repositories; the stack's destination; the supervised rclone
+process (stale socket, restart after SIGKILL, no environment in the logs)."""
+
+import json
+import os
+import signal
+import uuid
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from ferryway_central.db.models import AuditEntry
+from ferryway_central.db.models_destinations import Destination
+from ferryway_central.destinations import supervisor
+from tests import fake_tools
+from tests.agents import add_node, wait_until
+from tests.destinations_fixtures import (
+    Env,
+    add_stack,
+    central,
+    create_destination,
+    link_stack,
+    local_form,
+)
+from tests.helpers import Clock, enrol_user, install_clock, other_client, session_of, step_up
+
+PASSWORD = "test-only-smb-pass-1"  # noqa: S105 - fake test value
+
+
+@pytest.fixture
+def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    return install_clock(monkeypatch)
+
+
+@pytest.fixture
+def env(
+    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+) -> Iterator[Env]:
+    with central(tmp_path, database_url, caplog, c) as e:
+        yield e
+
+
+def rows(env: Env, statement: Any) -> list[Any]:
+    with session_of(env.client) as db:
+        return db(statement)
+
+
+def calls(env: Env) -> list[dict[str, Any]]:
+    assert env.log is not None
+    return [json.loads(line) for line in env.log.read_text().splitlines()]
+
+
+def smb_form(password: str = PASSWORD) -> dict[str, Any]:
+    return {
+        "name": "smb-example",
+        "kind": "smb",
+        "params": {"host": "nas.example.test", "user": "backup", "share": "backup"},
+        "secrets": {"password": password},
+    }
+
+
+def test_add_needs_step_up_and_a_passing_test(env: Env) -> None:
+    target = env.work / "nas"
+    body = local_form(target)
+    r = env.client.post("/api/v1/destinations", json=body)
+    assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
+    out = create_destination(env, body)
+    assert out["kind"] == "local" and out["status"] == "ok" and out["role"] == "primary"
+    result = out["last_test_result"]
+    assert result["ok"] is True
+    names = [s["name"] for s in result["steps"]]
+    assert names == ["connect", "write_read_delete", "free_space", "existing_data"]
+    assert out["space_free"] is not None and out["space_total"] is not None
+    # Probe files are gone, the root exists.
+    assert (target / "ferryway").is_dir() and list((target / "ferryway").iterdir()) == []
+    wait_until(
+        lambda: env.client.get(f"/api/v1/destinations/{out['id']}").json()["process"] == "running"
+    )
+    entries = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.create"))
+    assert entries[-1].outcome == "success" and entries[-1].detail["path"] == str(target)
+
+
+def test_secondary_refused_and_name_unique(env: Env) -> None:
+    body = {**local_form(env.work / "a"), "role": "secondary"}
+    r = env.client.post("/api/v1/destinations", json=body, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 422 and r.json()["code"] == "role_not_supported"
+    create_destination(env, local_form(env.work / "a"))
+    r = env.client.post(
+        "/api/v1/destinations",
+        json=local_form(env.work / "b"),
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 409 and r.json()["code"] == "name_taken"
+    assert len(rows(env, select(Destination))) == 1
+
+
+def test_failed_test_saves_nothing_and_never_echoes_the_password(env: Env) -> None:
+    form = smb_form(fake_tools.WRONG_PASSWORD)
+    r = env.client.post(
+        "/api/v1/destinations/test", json={k: v for k, v in form.items() if k != "name"}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False and body["steps"][0]["name"] == "connect"
+    assert "***" in body["steps"][0]["message"] and "backup" in body["steps"][0]["message"]
+    assert fake_tools.WRONG_PASSWORD not in r.text
+    r = env.client.post("/api/v1/destinations", json=form, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 422 and r.json()["code"] == "test_failed"
+    assert fake_tools.WRONG_PASSWORD not in r.text
+    assert rows(env, select(Destination)) == []
+    audit = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.create"))
+    assert audit[-1].outcome == "failure" and audit[-1].detail == {"reason": "test_failed"}
+
+
+def test_secrets_are_write_only(env: Env) -> None:
+    out = create_destination(env, smb_form())
+    assert out["secrets_set"] == {"password": True}
+    assert PASSWORD not in json.dumps(out)
+    listed = env.client.get("/api/v1/destinations").text
+    assert PASSWORD not in listed
+    (row,) = rows(env, select(Destination))
+    assert PASSWORD.encode() not in (row.secrets or b"")
+    # Change the user only: the stored password is kept (the test passes with it).
+    r = env.client.patch(
+        f"/api/v1/destinations/{out['id']}",
+        json={"params": {"host": "nas.example.test", "user": "backup2", "share": "backup"}},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["params"]["user"] == "backup2"
+    passes = [
+        e for e in calls(env) if e["tool"] == "rclone" and "RCLONE_CONFIG_DEST_PASS" in e["env"]
+    ]
+    assert passes and all("RCLONE_CONFIG_DEST_PASS" in e["env"] for e in passes)
+    # Nothing of the app's own environment reaches the child.
+    assert all(set(e["other_env"]) <= {"PATH", "HOME", "PWD", "LC_CTYPE"} for e in calls(env))
+    # A wrong new password is refused by the test and the old one stays.
+    r = env.client.patch(
+        f"/api/v1/destinations/{out['id']}",
+        json={"secrets": {"password": fake_tools.WRONG_PASSWORD}},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 422 and r.json()["code"] == "test_failed"
+    r = env.client.post(f"/api/v1/destinations/{out['id']}/test")
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_patch_and_delete_need_step_up(env: Env) -> None:
+    out = create_destination(env, local_form(env.work / "nas"))
+    url = f"/api/v1/destinations/{out['id']}"
+    assert env.client.patch(url, json={"name": "x"}).status_code == 403
+    assert env.client.request("DELETE", url, json={"name": "nas-example"}).status_code == 403
+    r = env.client.request(
+        "DELETE", url, json={"name": "wrong"}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
+    r = env.client.request(
+        "DELETE", url, json={"name": "nas-example"}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 200
+    assert rows(env, select(Destination)) == []
+    assert env.runtime.destinations.state(out["id"]) == "stopped"
+
+
+def test_sftp_host_key_must_be_confirmed(env: Env) -> None:
+    form = {
+        "kind": "sftp",
+        "params": {"host": "192.0.2.30", "user": "backup"},
+        "secrets": {"password": PASSWORD},
+    }
+    r = env.client.post("/api/v1/destinations/test", json=form)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["ok"] is True
+    assert body["steps"][0]["name"] == "host_key"
+    assert body["host_key"] == fake_tools.HOST_KEY
+    assert body["host_key_fingerprint"].startswith("SHA256:")
+    # The throw-away configuration is gone.
+    pin_calls = [e for e in calls(env) if "--sftp-pin-host-key" in e["argv"]]
+    conf = pin_calls[0]["argv"][pin_calls[0]["argv"].index("--config") + 1]
+    assert not Path(conf).exists() and not Path(conf).parent.exists()
+    r = env.client.post(
+        "/api/v1/destinations",
+        json={**form, "name": "sftp-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 422 and r.json()["code"] == "host_key_required"
+    form["params"]["host_keys"] = body["host_key"]  # type: ignore[index]
+    out = create_destination(env, {**form, "name": "sftp-example"})
+    assert out["params"]["host_keys"] == fake_tools.HOST_KEY
+    assert out["last_test_result"]["steps"][0]["name"] == "connect"
+
+
+def test_ftp_defaults_and_plain_ftp_warning(env: Env) -> None:
+    form = {
+        "name": "ftp-example",
+        "kind": "ftp",
+        "params": {"host": "ftp.example.test", "user": "backup"},
+        "secrets": {"password": PASSWORD},
+    }
+    out = create_destination(env, form)
+    assert out["params"]["tls"] == "explicit" and out["warnings"] == []
+    steps = {s["name"]: s for s in out["last_test_result"]["steps"]}
+    assert steps["free_space"]["message"] == "not reported" and steps["free_space"]["ok"]
+    assert out["space_free"] is None
+    # FTPS: five probe files written (vsftpd TLS 1.3 check D1b).
+    rcats = [e for e in calls(env) if e["tool"] == "rclone" and "rcat" in e["argv"]]
+    assert len(rcats) == 5
+    plain = {**form, "name": "ftp-plain", "params": {**form["params"], "tls": "none"}}
+    out = create_destination(env, plain)
+    assert out["warnings"] == ["plain_ftp"]
+
+
+def test_observer_reads_but_cannot_change(env: Env) -> None:
+    out = create_destination(env, local_form(env.work / "nas"))
+    r = env.client.post(
+        "/api/v1/users",
+        json={
+            "username": "observer-example",
+            "password": "observer-pass-12345",
+            "role": "observer",
+        },
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 201, r.text
+    with other_client(env.client, headers={"X-Requested-With": "ferryway"}) as obs:
+        secret, _ = enrol_user(obs, env.c, "observer-example", "observer-pass-12345")
+        assert obs.get("/api/v1/destinations").status_code == 200
+        assert obs.get("/api/v1/repositories").status_code == 200
+        assert obs.post("/api/v1/destinations/test", json=local_form(env.work)).status_code == 403
+        assert obs.post(f"/api/v1/destinations/{out['id']}/test").status_code == 403
+        r = obs.patch(
+            f"/api/v1/destinations/{out['id']}", json={"name": "x"}, headers=step_up(env.c, secret)
+        )
+        assert r.status_code == 403
+
+
+def test_repository_creation_and_stack_destination(env: Env) -> None:
+    dest = create_destination(env, local_form(env.work / "nas"))
+    other = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.status_code == 409 and r.json()["code"] == "stack_has_no_destination"
+    link_stack(env, stack_id, dest["id"])
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["created"] is True and body["repository"]["status"] == "ready"
+    repo = body["repository"]
+    assert repo["path"] == f"repos/{repo['id']}" and repo["repo_version"] == 2
+    assert (env.work / "nas" / "ferryway" / "repos" / repo["id"] / "config").is_file()
+    # Idempotent: opens the existing repository.
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.json()["created"] is False and r.json()["repository"]["id"] == repo["id"]
+    # restic got the password only through its environment.
+    restic_calls = [e for e in calls(env) if e["tool"] == "restic"]
+    assert all("RESTIC_PASSWORD" in e["env"] for e in restic_calls)
+    password = env.runtime.keys.repository_password(uuid.UUID(repo["id"]))
+    assert all(password not in " ".join(e["argv"]) for e in restic_calls)
+    # A stack with a repository cannot move to another destination.
+    r = env.client.put(
+        f"/api/v1/stacks/{stack_id}/destination", json={"destination_id": other["id"]}
+    )
+    assert r.status_code == 409 and r.json()["code"] == "stack_has_repository"
+    # A destination with repositories (or stacks) cannot be removed or re-rooted.
+    r = env.client.request(
+        "DELETE",
+        f"/api/v1/destinations/{dest['id']}",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 409 and r.json()["code"] == "destination_has_repositories"
+    r = env.client.patch(
+        f"/api/v1/destinations/{dest['id']}",
+        json={"root": "elsewhere"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 409 and r.json()["code"] == "destination_has_repositories"
+    listed = env.client.get(f"/api/v1/repositories?destination_id={dest['id']}").json()
+    assert [x["id"] for x in listed] == [repo["id"]] and listed[0]["stack_name"] == "example"
+    assert env.client.get(f"/api/v1/destinations/{dest['id']}").json()["repository_count"] == 1
+
+
+def test_password_mismatch_is_never_reinitialised(env: Env) -> None:
+    dest = create_destination(env, local_form(env.work / "nas"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    repo_id = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)}).json()[
+        "repository"
+    ]["id"]
+    config = env.work / "nas" / "ferryway" / "repos" / repo_id / "config"
+    data = json.loads(config.read_text())
+    config.write_text(json.dumps({**data, "pw": "0" * 64}))
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.json()["repository"]["status"] == "password_mismatch"
+    assert json.loads(config.read_text())["pw"] == "0" * 64
+    assert not [e for e in calls(env) if e["tool"] == "restic" and e["argv"][-1:] == ["init"]][1:]
+
+
+def test_supervisor_removes_stale_socket_and_restarts(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(supervisor, "BACKOFF_MIN", 0.05)
+    out = create_destination(env, local_form(env.work / "nas"))
+    sup = env.runtime.destinations
+    wait_until(lambda: sup.state(uuid.UUID(out["id"])) == "running")
+    proc = sup.processes[uuid.UUID(out["id"])]
+    sock = proc.socket
+    assert sock.exists() and sock.parent == env.settings.rclone_socket_dir
+    pid = proc._proc.pid
+    os.kill(pid, signal.SIGKILL)  # the socket file stays (D2)
+    wait_until(lambda: proc._proc is not None and proc._proc.pid != pid and proc.up, timeout=15)
+    assert proc.restarts >= 1
+    assert any(r.name.startswith("rclone.nas-example") for r in caplog.records)
+    # No environment value in any log line.
+    assert all("RCLONE_CONFIG" not in r.getMessage() for r in caplog.records)
+
+
+def test_disable_stops_and_enable_restarts(env: Env) -> None:
+    out = create_destination(env, local_form(env.work / "nas"))
+    url = f"/api/v1/destinations/{out['id']}"
+    r = env.client.patch(url, json={"enabled": False}, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 200 and r.json()["status"] == "disabled"
+    assert r.json()["process"] == "stopped"
+    r = env.client.patch(url, json={"enabled": True}, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+    wait_until(lambda: env.client.get(url).json()["process"] == "running")
+
+
+def test_tool_versions(env: Env) -> None:
+    r = env.client.get("/api/v1/destinations/tools")
+    assert r.json() == {"rclone": "rclone v1.76.1-fake", "restic": "restic 0.20.0-fake"}
+
+
+def test_existing_data_is_a_warning(env: Env) -> None:
+    (env.work / "nas" / "ferryway" / "repos").mkdir(parents=True)
+    out = create_destination(env, local_form(env.work / "nas"))
+    steps = {s["name"]: s for s in out["last_test_result"]["steps"]}
+    assert steps["existing_data"]["warning"] is True and out["last_test_result"]["existing_data"]

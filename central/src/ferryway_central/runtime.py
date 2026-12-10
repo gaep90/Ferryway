@@ -20,6 +20,7 @@ from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
 if TYPE_CHECKING:
+    from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
 
@@ -69,6 +70,8 @@ class Runtime:
     """Fast reads sent to agents (stage 4); set by the application lifespan."""
     portainer: "PortainerSync | None" = field(default=None, repr=False)
     """Portainer environment and stack matching (stage 4); set by the application lifespan."""
+    destinations: "RcloneSupervisor | None" = field(default=None, repr=False)
+    """rclone processes of the destinations (stage 5); set by the application lifespan."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

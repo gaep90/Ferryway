@@ -15,6 +15,8 @@ so a forged identity header from any other peer is never read.
   10 requests per minute per client address; every refusal answers 401 with the same generic
   message, burns the token if it exists and writes an audit entry.
 - ``GET /agent/v1/channel``: WebSocket of an enrolled node (:mod:`ferryway_central.channel`).
+- ``GET /agent/v1/data-authz``: the proxy's per-request data permission
+  (:mod:`ferryway_central.destinations.authz`).
 
 The runtime is shared with the public application, whose lifespan sets ``app.state.runtime``.
 """
@@ -39,6 +41,7 @@ from ferryway_central.channel import identity, protocol, renewal
 from ferryway_central.channel.handler import ChannelSession
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import EnrollmentToken, Outcome
+from ferryway_central.destinations import authz
 from ferryway_central.nodes import enrollment
 from ferryway_central.runtime import Runtime
 from ferryway_central.security import pki
@@ -167,6 +170,8 @@ def create_agent_app() -> FastAPI:
             )
         runtime.enroll_limiter.add(ip)
         return await _enroll(runtime, request, ip)
+
+    app.add_api_route("/agent/v1/data-authz", authz.endpoint, methods=["GET"])
 
     @app.websocket("/agent/v1/channel")
     async def channel(websocket: WebSocket) -> None:

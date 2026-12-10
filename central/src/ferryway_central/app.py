@@ -4,7 +4,8 @@ Startup (lifespan): check that no other central holds the instance lease (read o
 migrate the schema (SQLite copied first) -> load the master key, or enter setup mode when it
 does not exist yet -> take the single-instance lease -> purge expired rows (then hourly) ->
 mark every node disconnected -> load or create the internal proxy secret -> write the
-agent port certificate files (then hourly) -> start the node monitor -> mark operations left
+agent port certificate files (then hourly) -> start the rclone process of every enabled
+destination (stage 5) -> start the node monitor -> mark operations left
 open by a previous run as ``unknown``, start the operation sweeper and the Portainer matching
 (every 5 minutes). While setup is not completed a new setup code is generated and logged once
 at WARNING. Shutdown closes the agent channels, stops the operation and Portainer tasks,
@@ -46,6 +47,7 @@ from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
 from ferryway_central.db.migrate import upgrade_to_head
 from ferryway_central.db.models import Node
+from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
 from ferryway_central.operations.dispatcher import Dispatcher
@@ -160,6 +162,9 @@ def create_app(
             await agent_endpoint.refresh(runtime)
         except Exception:
             log.exception("could not write the agent port certificate; retried every hour")
+        # Specification, startup step 3: the rclone processes of the destinations.
+        rclone_sup = runtime.destinations = RcloneSupervisor(runtime)
+        await rclone_sup.start()
         monitor = Monitor(runtime)
         ops = runtime.ops = Dispatcher(runtime)
         portainer = runtime.portainer = PortainerSync(runtime)
@@ -178,6 +183,7 @@ def create_app(
             asyncio.create_task(monitor.run()),
             asyncio.create_task(ops.run()),
             asyncio.create_task(portainer.run()),
+            asyncio.create_task(rclone_sup.housekeeping()),
         ]
         portainer.trigger()
         try:
@@ -188,6 +194,7 @@ def create_app(
             await runtime.channels.close_all()
             await ops.close()
             await portainer.close()
+            await rclone_sup.close()
             for task in tasks:
                 task.cancel()
             for task in tasks:

@@ -2,7 +2,17 @@
 
 from fastapi import APIRouter
 
-from ferryway_central.api import audit, auth, node_settings, nodes, portainer, setup, stacks, users
+from ferryway_central.api import (
+    audit,
+    auth,
+    destinations,
+    node_settings,
+    nodes,
+    portainer,
+    setup,
+    stacks,
+    users,
+)
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(setup.router)
@@ -13,3 +23,4 @@ router.include_router(nodes.router)
 router.include_router(node_settings.router)
 router.include_router(stacks.router)
 router.include_router(portainer.router)
+router.include_router(destinations.router)

@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     log, per-address limits) come from there; set it to the proxy's address or network."""
     web_dir: Path | None = None
     """Built web interface (``web/dist``) served by the central; None serves no pages."""
+    rclone_program: Path = Path("/usr/local/bin/rclone")
+    restic_program: Path = Path("/usr/bin/restic")
+    rclone_socket_dir: Path = Path("/run/ferryway/rclone")
+    """Unix sockets of the ``rclone serve restic`` processes, one per destination; a volume
+    shared with the internal proxy (Caddy). Keep the path short: a socket path is limited to
+    107 bytes."""
+    restic_cache_dir: Path = Path("/cache/restic")
+    """restic's cache for the central's maintenance commands (a volume of its own)."""
 
     @model_validator(mode="after")
     def _derive_defaults(self) -> "Settings":

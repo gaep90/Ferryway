@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, OperationStatus, Stack
 from ferryway_central.definitions import bundle as bundles
+from ferryway_central.destinations import grants
 from ferryway_central.runtime import Runtime
 
 TYPE_INVENTORY = "inventory"
@@ -94,6 +95,8 @@ async def transition(
         stmt = stmt.where(Operation.node_id == node_id)
     async with runtime.session_factory() as db:
         changed = _count(await db.execute(stmt.values(**values)))
+        if changed == 1:
+            await grants.end_for_status(db, op_id, to.value, now)  # data grants (stage 5)
         await db.commit()
     return changed == 1
 

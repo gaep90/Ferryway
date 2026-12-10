@@ -1,1 +1,7 @@
-"""Database: engine, models, migrations, pre-migration copies."""
+"""Database: engine, models, migrations, pre-migration copies.
+
+Every model module is imported here, so ``Base.metadata`` (migrations, parity test) always
+holds all tables whatever is imported first.
+"""
+
+from ferryway_central.db import models, models_destinations  # noqa: F401
