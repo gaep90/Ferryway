@@ -255,6 +255,12 @@ cmd_go_integration_backup() {
     --entrypoint "$out/backup.test" "$IT_BUSYBOX_IMG" -test.v -test.run TestIntegration -test.timeout 10m
 }
 
+# Agent tests with the race detector (needs cgo, so a Debian-based Go image): ./dev go-test-race [packages]
+cmd_go_test_race() {
+  local img=golang:1.27-bookworm
+  run -e GOCACHE=/src/.cache/go-build-race -e GOMODCACHE=/src/.cache/go-mod -e CGO_ENABLED=1 \
+      -e GOFLAGS=-modcacherw "$img" sh -c "set -e; cd agent && go test -race -count=1 ${*:-./...}"
+}
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 

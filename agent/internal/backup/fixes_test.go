@@ -256,3 +256,132 @@ func TestRepositoryURLWithBasePath(t *testing.T) {
 		t.Fatalf("root base with slash: %v", err)
 	}
 }
+
+// ---------------------------------------------------------------- stale lock, recovery, retention
+
+func TestPreflightKilledMayLeaveALock(t *testing.T) {
+	e := newFakeStack()
+	e.script = func(e *fakeEngine, s *fakeService) { <-s.stopped } // never answers, SIGINT ignored
+	h := newHarness(t, e)
+	h.ex.Timing.Preflight = 50 * time.Millisecond
+	h.handle("op-l", params())
+	b := h.result("op-l").GetBackup()
+	if b.GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_UNREACHABLE || !b.GetStaleLockPossible() {
+		t.Fatalf("result %v", b)
+	}
+}
+
+func TestRecoveryReadsTheExitOfAFinishedCopy(t *testing.T) {
+	e := newFakeStack()
+	for _, id := range []string{"id-db", "id-app", "id-side"} {
+		e.ctrs[id].running = false
+	}
+	e.script = func(e *fakeEngine, s *fakeService) { e.exit(s, ExitOK) } // ended while the agent was down
+	svc, _ := e.RunService(context.Background(), ServiceSpec{Name: DefaultNamePrefix + "op-done", Cmd: []string{"x", DataRoot}})
+	<-svc.(*fakeService).stopped
+	ex := newExecutor(e, t.TempDir())
+	writeEntry(t, ex.Journal, "op-done", StateCopying, true, DefaultNamePrefix+"op-done")
+	if err := ex.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	en, _ := ex.Journal.Load("op-done")
+	r, _ := en.LoadResult()
+	b := r.GetBackup()
+	if b.GetResticExitCode() != ExitOK || b.GetStaleLockPossible() || !slices.Contains(b.GetWarnings(), "copy_outcome_unknown") ||
+		b.GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED || !b.GetStackTouched() {
+		t.Fatalf("result %v", b)
+	}
+}
+
+func TestLogsForgottenOnLateLogAckAndJournalPruned(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	dir := t.TempDir()
+	// Two reported entries older than the retention.
+	old, _ := OpenJournal(dir, func() time.Time { return time.Now().Add(-8 * 24 * time.Hour) })
+	for _, id := range []string{"op-old1", "op-old2"} {
+		en := &Entry{OperationID: id, Kind: TypeBackup, State: StateFinished, Reported: true}
+		if err := old.Create(en); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := &harness{t: t, e: e, dir: dir}
+	h.ex = newExecutor(e, dir)
+	h.start()
+	h.handle("op-f", params())
+	h.result("op-f")
+	h.ex.AckResult("op-f")
+	if h.ex.Journal.Has("op-old1") || h.ex.Journal.Has("op-old2") || !h.ex.Journal.Has("op-f") {
+		t.Fatal("journal not pruned after the result acknowledgement")
+	}
+	h.ex.logs.mu.Lock()
+	kept := h.ex.logs.ops["op-f"] != nil
+	h.ex.logs.mu.Unlock()
+	if !kept {
+		t.Fatal("logs forgotten before their acknowledgement")
+	}
+	h.ex.AckLogs("op-f", h.ex.logs.Seq("op-f"))
+	h.ex.logs.mu.Lock()
+	kept = h.ex.logs.ops["op-f"] != nil
+	h.ex.logs.mu.Unlock()
+	if kept {
+		t.Fatal("logs kept after the late LogAck")
+	}
+}
+
+// ---------------------------------------------------------------- downtime and scans
+
+func TestTouchedAndDowntime(t *testing.T) {
+	ex := &Executor{}
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	en := &Entry{StoppedAt: t0, StartedAt: t0.Add(5 * time.Second), UpAt: t0.Add(6 * time.Second), HealthyAt: t0.Add(16 * time.Second),
+		Containers: []JContainer{{ID: "a"}, {ID: "b"}}}
+	br := ex.resultOf(en)
+	if br.GetStackTouched() || br.GetDowntimeMs() != 6000 {
+		t.Fatalf("result %v", br)
+	}
+	en.Containers[1].StoppedByAgent, en.Containers[1].StopFailed = true, true
+	if !ex.resultOf(en).GetStackTouched() {
+		t.Fatal("a stop request that errored leaves the stack untouched")
+	}
+	en.UpAt, en.HealthyAt = time.Time{}, time.Time{}
+	if ex.resultOf(en).GetDowntimeMs() != 5000 {
+		t.Fatal("downtime without a healthy stack")
+	}
+}
+
+func TestNoDockerScanAfterTheStop(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	h := newHarness(t, e)
+	h.ex.Service.Image, h.ex.Service.Networks = "", nil
+	h.ex.Scan = func(ctx context.Context) (*inventory.Scan, error) {
+		e.call("scan")
+		s, err := e.Scan(ctx)
+		if err == nil {
+			s.Own = &inventory.Container{Inspect: container.InspectResponse{Image: "sha256:wa6"}}
+		}
+		return s, err
+	}
+	h.handle("op-n", params())
+	if r := h.result("op-n"); r.GetBackup().GetSnapshotId() != snapID {
+		t.Fatalf("result %v", r)
+	}
+	calls := e.Calls()
+	first := slices.IndexFunc(calls, func(c string) bool { return strings.HasPrefix(c, "stop:") })
+	if first < 0 || slices.Contains(calls[first:], "scan") {
+		t.Fatalf("calls %v", calls)
+	}
+	e.mu.Lock()
+	services := slices.Clone(e.services)
+	e.mu.Unlock()
+	for _, s := range services {
+		if s.spec.Image != "sha256:wa6" {
+			t.Fatalf("image %q", s.spec.Image)
+		}
+	}
+	en, _ := h.ex.Journal.Load("op-n")
+	if en.UpAt.IsZero() || en.UpAt.After(en.HealthyAt) || en.UpAt.Before(en.StartedAt) {
+		t.Fatalf("up %v started %v healthy %v", en.UpAt, en.StartedAt, en.HealthyAt)
+	}
+}

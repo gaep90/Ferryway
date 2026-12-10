@@ -71,6 +71,13 @@ type stable struct {
 // status of each id and whether all are up. ctx ends the wait early (the
 // caller passes a context that is never cancelled by the operation's cancel).
 func (h *HealthWaiter) WaitUp(ctx context.Context, ids []string, deadline time.Time) (map[string]ContainerStatus, bool) {
+	last, up, _ := h.WaitUpAt(ctx, ids, deadline)
+	return last, up
+}
+
+// WaitUpAt is WaitUp that also returns, when all are up, the time from which
+// they all were (the start of the stability window that confirmed it).
+func (h *HealthWaiter) WaitUpAt(ctx context.Context, ids []string, deadline time.Time) (map[string]ContainerStatus, bool, time.Time) {
 	last := map[string]ContainerStatus{}
 	track := map[string]*stable{}
 	for {
@@ -97,15 +104,24 @@ func (h *HealthWaiter) WaitUp(ctx context.Context, ids []string, deadline time.T
 			}
 		}
 		if all {
-			return last, true
+			var upAt time.Time
+			for _, t := range track {
+				if t.since.After(upAt) {
+					upAt = t.since
+				}
+			}
+			if upAt.IsZero() {
+				upAt = now // no container to wait for
+			}
+			return last, true, upAt
 		}
 		if !now.Before(deadline) {
-			return last, false
+			return last, false, time.Time{}
 		}
 		wait := min(h.Poll, deadline.Sub(now))
 		select {
 		case <-ctx.Done():
-			return last, false
+			return last, false, time.Time{}
 		case <-h.Clock.After(wait):
 		}
 	}

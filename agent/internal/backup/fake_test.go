@@ -59,6 +59,7 @@ type fakeService struct {
 	once    sync.Once
 	running bool
 	removed bool
+	code    int // exit code once ended
 }
 
 func (s *fakeService) ID() string        { return s.id }
@@ -102,6 +103,7 @@ func (e *fakeEngine) exit(s *fakeService, code int) {
 		_ = s.errW.Close()
 		e.mu.Lock()
 		s.running = false
+		s.code = code
 		e.mu.Unlock()
 		close(s.stopped)
 		s.done <- code
@@ -267,10 +269,10 @@ func (e *fakeEngine) WaitExit(ctx context.Context, id string) (int, error) {
 		return -1, errors.New("no such service")
 	}
 	e.mu.Lock()
-	running := s.running
+	running, code := s.running, s.code
 	e.mu.Unlock()
 	if !running {
-		return 0, nil
+		return code, nil
 	}
 	select {
 	case c := <-s.done:

@@ -71,6 +71,9 @@ type Entry struct {
 	StoppedAt        time.Time    `json:"stopped_at"`
 	StartedAt        time.Time    `json:"started_at"`
 	HealthyAt        time.Time    `json:"healthy_at"`
+	// UpAt is when every container was up, the start of the stability window
+	// that HealthyAt confirmed: the downtime ends there.
+	UpAt time.Time `json:"up_at"`
 	// Copy is written when restic ends, before the restart: a snapshot made
 	// before an agent restart is still reported.
 	Copy  *CopyRecord  `json:"copy,omitempty"`

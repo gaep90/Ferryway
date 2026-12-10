@@ -160,6 +160,11 @@ type run struct {
 	unreadableN   uint32
 	lastExitErr   string
 	summary       *Summary
+
+	// Run goroutine only.
+	probeKilled bool     // the preflight probe needed SIGKILL: a lock may be left
+	image       string   // service container image and networks, resolved once
+	networks    []string // at the preflight (no Docker scan after the stop)
 }
 
 func (e *Executor) init() {
@@ -504,7 +509,8 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 	case agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED:
 		detail = "agent stopping"
 	}
-	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: stepsProto(r.entry), Warnings: r.warnings}
+	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: stepsProto(r.entry), Warnings: r.warnings,
+		StaleLockPossible: r.probeKilled}
 	e.finish(r, outcome, detail, br, journaled)
 }
 
@@ -548,9 +554,10 @@ func (e *Executor) execute(r *run) {
 	e.step(r, StepPrepare, StepDone, "")
 
 	// 2. Stop, in reverse dependency order (B1).
+	// The downtime limit counts from here; StoppedAt is stamped with the first
+	// stop request (journaled before it is sent).
 	now := e.Clock.Now()
 	r.entry.State = StateStopping
-	r.entry.StoppedAt = now
 	r.entry.DowntimeDeadline = now.Add(r.settings.DowntimeLimit)
 	r.entry.ServiceContainer = ""
 	var failure agentv1.BackupFailure
@@ -573,8 +580,15 @@ func (e *Executor) execute(r *run) {
 		}
 		jc := r.container(id)
 		jc.StoppedByAgent = true
+		first := r.entry.StoppedAt.IsZero()
+		if first {
+			r.entry.StoppedAt = e.Clock.Now()
+		}
 		if e.save(r) != nil {
 			jc.StoppedByAgent = false
+			if first {
+				r.entry.StoppedAt = time.Time{}
+			}
 			journalFailed()
 			break
 		}
@@ -731,10 +745,14 @@ func (e *Executor) serviceTarget(ctx context.Context) (image string, networks []
 func (e *Executor) startService(r *run, suffix string, args []string, mounts []Mount) (Service, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.ScanTimeout)
 	defer cancel()
-	image, networks, err := e.serviceTarget(ctx)
-	if err != nil {
-		return nil, err
+	if r.image == "" {
+		image, networks, err := e.serviceTarget(ctx)
+		if err != nil {
+			return nil, err
+		}
+		r.image, r.networks = image, networks
 	}
+	image, networks := r.image, r.networks
 	stdin, err := e.helperInput(r.p.GetRepositoryPassword())
 	if err != nil {
 		return nil, errors.New("node certificate not readable")
@@ -810,11 +828,17 @@ func (e *Executor) preflight(r *run) (agentv1.BackupFailure, string) {
 	select {
 	case code = <-svc.Done():
 	case <-r.ctx.Done():
-		code, _ = e.stopService(svc)
+		code, r.probeKilled = e.stopService(svc)
 	case <-e.Clock.After(e.Timing.Preflight):
 		timedOut = true
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the repository did not answer within %s", e.Timing.Preflight)
-		code, _ = e.stopService(svc)
+		code, r.probeKilled = e.stopService(svc)
+	}
+	if code == ExitKilled {
+		r.probeKilled = true
+	}
+	if r.probeKilled {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "the repository check was killed: a repository lock may be left")
 	}
 	<-outDone
 	<-errDone
@@ -1187,7 +1211,7 @@ func (e *Executor) restart(en *Entry) bool {
 			ids = append(ids, c.ID)
 		}
 	}
-	last, up := e.health.WaitUp(ctx, ids, deadline)
+	last, up, upAt := e.health.WaitUpAt(ctx, ids, deadline)
 	for _, id := range ids {
 		if st := last[id]; !st.instantUp() {
 			logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "%s is not up: status %s, health %q, restarts %d",
@@ -1196,6 +1220,7 @@ func (e *Executor) restart(en *Entry) bool {
 	}
 	en.lastHealth = last
 	if up {
+		en.UpAt = upAt
 		en.HealthyAt = e.Clock.Now()
 		e.stepEntry(en, StepHealth, StepDone, "")
 	} else {
@@ -1220,10 +1245,18 @@ func (e *Executor) resultOf(en *Entry) *agentv1.BackupResult {
 		}
 		return t.UnixMilli()
 	}
-	br.StackTouched = !en.StoppedAt.IsZero()
+	// Touched as soon as one stop request may have been sent: the flag is
+	// journaled before the request, and a request that errored may still
+	// complete inside Docker.
+	br.StackTouched = slices.ContainsFunc(en.Containers, func(c JContainer) bool { return c.StoppedByAgent })
 	br.StoppedAtUnixMs, br.StartedAtUnixMs, br.HealthyAtUnixMs = ms(en.StoppedAt), ms(en.StartedAt), ms(en.HealthyAt)
 	if !en.StoppedAt.IsZero() {
-		end := en.HealthyAt
+		// Downtime ends when the stack was up, not when the stability window
+		// confirmed it; without a healthy stack, at the end of the starts.
+		end := en.UpAt
+		if end.IsZero() {
+			end = en.HealthyAt
+		}
 		if end.IsZero() {
 			end = en.StartedAt
 		}
@@ -1358,12 +1391,23 @@ func (e *Executor) AckResult(id string) {
 	if e.logs.Done(id) {
 		e.logs.Forget(id)
 	}
+	// Retention holds on a long-running agent too, not only from one start to the next.
+	if err := e.Journal.Prune(); err != nil {
+		e.Log.Warn("journal prune failed", "error", err.Error())
+	}
 }
 
-// AckLogs records a LogAck.
+// AckLogs records a LogAck. Once the result is acknowledged as well, the
+// operation leaves the log book (its last LogAck may come after the result's).
 func (e *Executor) AckLogs(id string, seq uint64) {
 	e.init()
 	e.logs.Ack(id, seq)
+	e.mu.Lock()
+	inFlight := e.results[id] != nil || (e.current != nil && e.current.id == id) || e.pendingID == id
+	e.mu.Unlock()
+	if !inFlight && e.logs.Done(id) {
+		e.logs.Forget(id)
+	}
 }
 
 // ---------------------------------------------------------------- recovery
@@ -1401,7 +1445,7 @@ func (e *Executor) Recover(ctx context.Context) error {
 		for _, ref := range refs {
 			e.Log.Warn("removing a leftover service container", "name", ref.Name)
 			if ref.Running {
-				e.stopByID(ref.ID)
+				_, _ = e.stopByID(ref.ID)
 			}
 			e.removeService(ref.ID)
 		}
@@ -1414,38 +1458,64 @@ func (e *Executor) Recover(ctx context.Context) error {
 	return nil
 }
 
-func (e *Executor) stopByID(id string) bool {
+// stopByID stops a leftover service container (SIGINT, StopGrace, SIGKILL) and
+// returns its exit code (-1 if unknown) and whether SIGKILL was needed.
+func (e *Executor) stopByID(id string) (int, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), e.Timing.StopGrace+30*time.Second)
 	defer cancel()
 	_ = e.Engine.Signal(ctx, id, "SIGINT")
 	wctx, wcancel := context.WithTimeout(ctx, e.Timing.StopGrace)
-	_, err := e.Engine.WaitExit(wctx, id)
+	code, err := e.Engine.WaitExit(wctx, id)
 	wcancel()
 	if err == nil {
-		return false
+		return code, false
 	}
 	_ = e.Engine.Signal(ctx, id, "SIGKILL")
-	_, _ = e.Engine.WaitExit(ctx, id)
-	return true
+	code, err = e.Engine.WaitExit(ctx, id)
+	if err != nil {
+		code = -1
+	}
+	return code, true
 }
 
 func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 	id := en.OperationID
 	e.Log.Warn("the agent restarted during a backup: recovering", "operation_id", id, "state", en.State)
 	e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "the agent restarted during this operation (state "+en.State+"): recovering")
-	killed := false
+	killed, exit, found := false, -1, false
 	if en.ServiceContainer != "" {
 		if refs, err := e.Engine.ListServices(ctx, en.ServiceContainer); err == nil {
 			for _, ref := range refs {
 				if ref.Name != en.ServiceContainer {
 					continue
 				}
+				found = true
 				if ref.Running {
 					e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "stopping the orphan service container")
-					killed = e.stopByID(ref.ID)
+					exit, killed = e.stopByID(ref.ID)
+				} else {
+					// Its output is gone (log driver "none"), but the exit code is
+					// kept: a wait on a stopped container returns it at once.
+					wctx, wcancel := context.WithTimeout(ctx, 30*time.Second)
+					if c, err := e.Engine.WaitExit(wctx, ref.ID); err == nil {
+						exit = c
+					}
+					wcancel()
 				}
 				e.removeService(ref.ID)
 			}
+		}
+	}
+	var warnings []string
+	if en.Copy == nil && found && !strings.HasSuffix(en.ServiceContainer, "-probe") {
+		// restic ended while the agent was down: its summary is lost. On exit 0
+		// or 3 a snapshot tagged fw-op=<id> exists; the central completes the
+		// copy from it (design "orphan scan").
+		en.Copy = &CopyRecord{ExitCode: exit, StaleLockPossible: killed || exit == ExitKilled}
+		if ok, _ := CopyOutcome(exit); ok && !killed {
+			warnings = append(warnings, "copy_outcome_unknown")
+			e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN,
+				fmt.Sprintf("restic ended with exit %d while the agent was down: the snapshot id is not known here", exit))
 		}
 	}
 	healthy := true
@@ -1453,10 +1523,11 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 		healthy = e.restart(en)
 	}
 	if en.Copy == nil && killed {
-		en.Copy = &CopyRecord{ExitCode: -1, StaleLockPossible: true}
+		en.Copy = &CopyRecord{ExitCode: exit, StaleLockPossible: true}
 	}
 	br := e.resultOf(en)
 	br.Failure = agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED
+	br.Warnings = warnings
 	if !healthy {
 		br.Warnings = append(br.Warnings, "restart_unhealthy")
 	}
