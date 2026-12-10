@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
+
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
@@ -45,6 +47,7 @@ const (
 	maxDetail         = 200
 	maxResyncResults  = 20
 	maxPathText       = 512
+	maxStarts         = 3
 )
 
 // ServiceConfig describes the service container.
@@ -94,6 +97,7 @@ var (
 	errCancelled   = errors.New("cancelled by an administrator")
 	errDeadline    = errors.New("downtime limit reached")
 	errUnreachable = errors.New("repository unreachable longer than the grace")
+	errJournal     = errors.New("journal write failed")
 )
 
 // Executor runs the backup operation: at most one at a time per node, each id
@@ -135,7 +139,6 @@ type run struct {
 	settings Settings
 	plan     *Plan
 	entry    *Entry
-	steps    []*agentv1.BackupStepEvent
 	warnings []string
 
 	ctx   context.Context // ends on cancel, downtime limit, unreachable repository, shutdown
@@ -358,8 +361,15 @@ func (e *Executor) logf(r *run, level agentv1.LogLevel, format string, a ...any)
 }
 
 func (e *Executor) step(r *run, name, state, detail string) {
-	ev := &agentv1.BackupStepEvent{OperationId: r.id, Step: name, State: state, AtUnixMs: e.Clock.Now().UnixMilli(), Detail: detail}
-	r.steps = append(r.steps, ev)
+	e.stepEntry(r.entry, name, state, detail)
+}
+
+// stepEntry records a step transition in the entry (journaled with the next
+// save, so a recovered result still lists the steps), sends it and logs it.
+func (e *Executor) stepEntry(en *Entry, name, state, detail string) {
+	at := e.Clock.Now().UnixMilli()
+	en.Steps = append(en.Steps, StepRecord{Step: name, State: state, At: at, Detail: detail})
+	ev := &agentv1.BackupStepEvent{OperationId: en.OperationID, Step: name, State: state, AtUnixMs: at, Detail: detail}
 	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_BackupStepEvent{BackupStepEvent: ev}})
 	msg := "step " + name + ": " + state
 	if detail != "" {
@@ -369,15 +379,27 @@ func (e *Executor) step(r *run, name, state, detail string) {
 	if state == StepFailed {
 		level = agentv1.LogLevel_LOG_LEVEL_ERROR
 	}
-	e.logs.Add(r.id, level, msg)
+	e.logs.Add(en.OperationID, level, msg)
 	e.logs.Flush()
 }
 
-func (e *Executor) save(r *run) {
-	if err := e.Journal.Save(r.entry); err != nil {
+func stepsProto(en *Entry) []*agentv1.BackupStepEvent {
+	out := make([]*agentv1.BackupStepEvent, 0, len(en.Steps))
+	for _, s := range en.Steps {
+		out = append(out, &agentv1.BackupStepEvent{OperationId: en.OperationID, Step: s.Step, State: s.State, AtUnixMs: s.At, Detail: s.Detail})
+	}
+	return out
+}
+
+// save writes the entry. Callers that are about to touch the stack (a stop, the
+// creation of a service container) must not go on when it fails (B5 write order).
+func (e *Executor) save(r *run) error {
+	err := e.Journal.Save(r.entry)
+	if err != nil {
 		e.Log.Error("journal write failed", "operation_id", r.id, "error", err.Error())
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "journal write failed")
 	}
+	return err
 }
 
 func cause(r *run) error {
@@ -400,7 +422,7 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 	case agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED:
 		detail = "agent stopping"
 	}
-	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: r.steps, Warnings: r.warnings}
+	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: stepsProto(r.entry), Warnings: r.warnings}
 	e.finish(r, outcome, detail, br, journaled)
 }
 
@@ -435,24 +457,39 @@ func (e *Executor) execute(r *run) {
 	r.entry.StoppedAt = now
 	r.entry.DowntimeDeadline = now.Add(r.settings.DowntimeLimit)
 	r.entry.ServiceContainer = ""
-	e.save(r)
-	e.step(r, StepStop, StepRunning, "")
-	e.wg.Add(1)
-	go e.downtimeTimer(r)
 	var failure agentv1.BackupFailure
 	var detail string
+	journalFailed := func() {
+		failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed"
+	}
+	if e.save(r) != nil {
+		// Nothing is stopped without a journal entry that says so.
+		r.entry.State, r.entry.StoppedAt, r.entry.DowntimeDeadline = StatePreparing, time.Time{}, time.Time{}
+		journalFailed()
+	} else {
+		e.wg.Add(1)
+		go e.downtimeTimer(r)
+	}
+	e.step(r, StepStop, StepRunning, "")
 	for _, id := range plan.Order.Stop {
-		if cause(r) != nil {
+		if failure != 0 || cause(r) != nil {
 			break
 		}
 		jc := r.container(id)
 		jc.StoppedByAgent = true
-		e.save(r)
+		if e.save(r) != nil {
+			jc.StoppedByAgent = false
+			journalFailed()
+			break
+		}
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "stopping %s", jc.Name)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.DockerCall)
 		err := e.Engine.Stop(ctx, id)
 		cancel()
 		if err != nil {
+			// The stop may still complete inside Docker: the restart watches it.
+			jc.StopFailed = true
+			_ = e.save(r)
 			failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_STOP, "stop_failed: "+jc.Name
 			e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "could not stop %s: %s", jc.Name, short(err))
 			break
@@ -478,7 +515,7 @@ func (e *Executor) execute(r *run) {
 	r.mu.Unlock()
 
 	// 4-5. Start and health: always, on a context the abort does not end.
-	healthy := e.restart(r.entry, r.id)
+	healthy := e.restart(r.entry)
 
 	// Outcome.
 	outcome := agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
@@ -510,7 +547,7 @@ func (e *Executor) execute(r *run) {
 		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
 	}
 	br := e.resultOf(r.entry)
-	br.Failure, br.Steps, br.Warnings = failure, r.steps, r.warnings
+	br.Failure, br.Warnings = failure, r.warnings
 	e.finish(r, outcome, detail, br, true)
 }
 
@@ -608,7 +645,9 @@ func (e *Executor) startService(r *run, suffix string, args []string, mounts []M
 	}
 	name := e.Service.NamePrefix + r.id + suffix
 	r.entry.ServiceContainer = name
-	e.save(r)
+	if e.save(r) != nil {
+		return nil, errJournal
+	}
 	cmd := append(slices.Clone(e.Service.HelperCmd), e.Service.ResticPath, "--repo", ResticRepository(r.p.GetRepositoryUrl()))
 	cmd = append(cmd, args...)
 	spec := ServiceSpec{Name: name, OperationID: r.id, Image: image, Cmd: cmd, Networks: networks, Stdin: stdin,
@@ -650,6 +689,9 @@ func (e *Executor) removeService(id string) {
 func (e *Executor) preflight(r *run) (agentv1.BackupFailure, string) {
 	args := []string{"snapshots", "--json", "--tag", "fw-stack=" + r.p.GetStackId() + ",fw-kind=data"}
 	svc, err := e.startService(r, "-probe", args, nil)
+	if errors.Is(err, errJournal) {
+		return agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed"
+	}
 	if err != nil {
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "service container not started: %s", short(err))
 		return agentv1.BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER, "service_container"
@@ -714,7 +756,7 @@ func (e *Executor) preflight(r *run) (agentv1.BackupFailure, string) {
 // in the journal before the restart.
 func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	r.entry.State = StateCopying
-	e.save(r)
+	_ = e.save(r) // startService saves again and stops on failure
 	e.step(r, StepCopy, StepRunning, "")
 	node := e.NodeID()
 	tags := strings.Join([]string{"fw-stack=" + r.p.GetStackId(), "fw-op=" + r.id, "fw-kind=data", "fw-node=" + node}, ",")
@@ -724,6 +766,10 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	}
 	args = append(args, DataRoot)
 	svc, err := e.startService(r, "", args, r.plan.Mounts)
+	if errors.Is(err, errJournal) {
+		e.step(r, StepCopy, StepFailed, "journal_write_failed")
+		return agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed"
+	}
 	if err != nil {
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "service container not started: %s", short(err))
 		e.step(r, StepCopy, StepFailed, "service_container")
@@ -779,7 +825,7 @@ wait:
 	}
 	r.entry.Copy = rec
 	r.entry.State = StateStarting
-	e.save(r)
+	_ = e.save(r)
 	if killed {
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "restic did not stop within %s and was killed: a repository lock may be left", e.Timing.StopGrace)
 	}
@@ -903,73 +949,142 @@ func (e *Executor) readStderr(r *run, rd io.Reader, copying bool) {
 // ---------------------------------------------------------------- restart
 
 // restart starts again every container the agent stopped, in order, waiting
-// for each dependency's condition, then waits for the stack to be up (B2).
-// Start and health share the stack's health timeout. It runs on a context of
-// its own: cancel, the downtime limit and the agent's shutdown never cut it.
-func (e *Executor) restart(en *Entry, opID string) bool {
+// for each dependency's condition before its first start, then waits for the
+// stack to be up (B2). Start and health share the stack's health timeout. It
+// runs on a context of its own: cancel, the downtime limit and the agent's
+// shutdown never cut it.
+//
+// Until the deadline, transient Docker errors are retried, a container found
+// not running is started (at most maxStarts times), and a container whose stop
+// request failed is watched for a while, since Docker may still complete that stop.
+func (e *Executor) restart(en *Entry) bool {
+	opID := en.OperationID
 	timeout := time.Duration(en.HealthTimeoutS) * time.Second
 	if timeout <= 0 {
 		timeout = DefaultHealthTimeout
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+2*e.Timing.DockerCall)
 	defer cancel()
-	deadline := e.Clock.Now().Add(timeout)
+	begin := e.Clock.Now()
+	deadline := begin.Add(timeout)
+	watchUntil := begin.Add(min(30*time.Second, timeout/4))
 	en.State = StateStarting
 	e.saveEntry(en)
-	e.stepEntry(opID, StepStart, StepRunning, "")
+	e.stepEntry(en, StepStart, StepRunning, "")
 	byID := map[string]*JContainer{}
+	var order []*JContainer
 	for i := range en.Containers {
-		byID[en.Containers[i].ID] = &en.Containers[i]
-	}
-	order := slices.Clone(en.Containers)
-	slices.SortStableFunc(order, func(a, b JContainer) int { return a.Order - b.Order })
-	problems := 0
-	for _, oc := range order {
-		c := byID[oc.ID]
-		if !c.StoppedByAgent || c.StartedByAgent {
-			continue
+		c := &en.Containers[i]
+		byID[c.ID] = c
+		if c.StoppedByAgent {
+			order = append(order, c)
 		}
-		for _, w := range c.Waits {
-			dep := byID[w.ID]
-			if dep == nil || !dep.WasRunning {
+	}
+	slices.SortStableFunc(order, func(a, b *JContainer) int { return a.Order - b.Order })
+	logf := func(level agentv1.LogLevel, format string, a ...any) {
+		e.logs.Add(opID, level, fmt.Sprintf(format, a...))
+	}
+	waited := map[string]bool{}
+	starts := map[string]int{}
+	gone := map[string]bool{}
+	leftAlone := map[string]bool{}
+	for {
+		pending := 0
+		for _, c := range order {
+			if gone[c.ID] {
 				continue
 			}
-			if _, ok := e.health.WaitCondition(ctx, w.ID, w.Want, deadline); !ok {
-				e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_WARN, fmt.Sprintf("%s: dependency %s not %s; starting it anyway", c.Name, dep.Name, w.Want))
+			if !waited[c.ID] {
+				// A dependency whose start failed in this pass is retried first:
+				// the dependant waits for the next pass instead of the whole budget.
+				blocked := false
+				for _, w := range c.Waits {
+					dep := byID[w.ID]
+					if dep == nil || !dep.WasRunning || gone[w.ID] || starts[w.ID] >= maxStarts {
+						continue
+					}
+					if st, err := e.Engine.Inspect(ctx, w.ID); err != nil || !st.runningNow() {
+						blocked = true
+					}
+				}
+				if blocked && e.Clock.Now().Before(deadline) {
+					pending++
+					continue
+				}
+				waited[c.ID] = true
+				for _, w := range c.Waits {
+					dep := byID[w.ID]
+					if dep == nil || !dep.WasRunning {
+						continue
+					}
+					if _, ok := e.health.WaitCondition(ctx, w.ID, w.Want, deadline); !ok {
+						logf(agentv1.LogLevel_LOG_LEVEL_WARN, "%s: dependency %s not %s; starting it anyway", c.Name, dep.Name, w.Want)
+					}
+				}
 			}
+			st, err := e.Engine.Inspect(ctx, c.ID)
+			if cerrdefs.IsNotFound(err) {
+				gone[c.ID] = true
+				logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "%s is gone: cannot start it", c.Name)
+				continue
+			}
+			if err != nil {
+				pending++
+				continue
+			}
+			if st.Running {
+				if !c.StartedByAgent && !leftAlone[c.ID] {
+					leftAlone[c.ID] = true
+					logf(agentv1.LogLevel_LOG_LEVEL_INFO, "%s is already running: left alone", c.Name)
+				}
+				if c.StopFailed && !c.StartedByAgent && e.Clock.Now().Before(watchUntil) {
+					pending++ // its stop may still complete
+				}
+				continue
+			}
+			if starts[c.ID] >= maxStarts {
+				continue // the health wait reports it
+			}
+			starts[c.ID]++
+			logf(agentv1.LogLevel_LOG_LEVEL_INFO, "starting %s", c.Name)
+			cctx, ccancel := context.WithTimeout(ctx, e.Timing.DockerCall)
+			err = e.Engine.Start(cctx, c.ID)
+			ccancel()
+			pending++ // check it on the next pass
+			if err != nil {
+				logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "could not start %s: %s", c.Name, short(err))
+				continue
+			}
+			c.StartedByAgent = true
+			e.saveEntry(en)
 		}
-		st, err := e.Engine.Inspect(ctx, c.ID)
-		if err != nil {
-			problems++
-			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("%s is gone: cannot start it", c.Name))
-			continue
+		if pending == 0 || !e.Clock.Now().Before(deadline) {
+			break
 		}
-		if st.Running {
-			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, fmt.Sprintf("%s is already running: left alone", c.Name))
-			continue
+		select {
+		case <-ctx.Done():
+		case <-e.Clock.After(e.Timing.Poll):
 		}
-		e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, "starting "+c.Name)
-		cctx, ccancel := context.WithTimeout(ctx, e.Timing.DockerCall)
-		err = e.Engine.Start(cctx, c.ID)
-		ccancel()
-		if err != nil {
-			problems++
-			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("could not start %s: %s", c.Name, short(err)))
-			continue
+		if ctx.Err() != nil {
+			break
 		}
-		c.StartedByAgent = true
-		e.saveEntry(en)
 	}
 	en.StartedAt = e.Clock.Now()
 	en.State = StateHealth
 	e.saveEntry(en)
-	if problems > 0 {
-		e.stepEntry(opID, StepStart, StepFailed, fmt.Sprintf("%d containers not started", problems))
+	notStarted := 0
+	for _, c := range order {
+		if gone[c.ID] || (!c.StartedByAgent && !leftAlone[c.ID]) {
+			notStarted++
+		}
+	}
+	if notStarted > 0 {
+		e.stepEntry(en, StepStart, StepFailed, fmt.Sprintf("%d containers not started", notStarted))
 	} else {
-		e.stepEntry(opID, StepStart, StepDone, "")
+		e.stepEntry(en, StepStart, StepDone, "")
 	}
 
-	e.stepEntry(opID, StepHealth, StepRunning, "")
+	e.stepEntry(en, StepHealth, StepRunning, "")
 	var ids []string
 	for _, c := range en.Containers {
 		if c.WasRunning {
@@ -978,20 +1093,17 @@ func (e *Executor) restart(en *Entry, opID string) bool {
 	}
 	last, up := e.health.WaitUp(ctx, ids, deadline)
 	for _, id := range ids {
-		st := last[id]
-		if !st.instantUp() || !up {
-			if !st.instantUp() {
-				e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("%s is not up: status %s, health %q, restarts %d",
-					byID[id].Name, st.Status, st.Health, st.RestartCount))
-			}
+		if st := last[id]; !st.instantUp() {
+			logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "%s is not up: status %s, health %q, restarts %d",
+				byID[id].Name, st.Status, st.Health, st.RestartCount)
 		}
 	}
 	en.lastHealth = last
 	if up {
 		en.HealthyAt = e.Clock.Now()
-		e.stepEntry(opID, StepHealth, StepDone, "")
+		e.stepEntry(en, StepHealth, StepDone, "")
 	} else {
-		e.stepEntry(opID, StepHealth, StepFailed, "restart_unhealthy")
+		e.stepEntry(en, StepHealth, StepFailed, "restart_unhealthy")
 	}
 	e.saveEntry(en)
 	return up
@@ -1003,24 +1115,9 @@ func (e *Executor) saveEntry(en *Entry) {
 	}
 }
 
-// stepEntry sends a step event for an operation that may have no run (recovery).
-func (e *Executor) stepEntry(opID, name, state, detail string) {
-	e.mu.Lock()
-	r := e.current
-	e.mu.Unlock()
-	if r != nil && r.id == opID {
-		e.step(r, name, state, detail)
-		return
-	}
-	ev := &agentv1.BackupStepEvent{OperationId: opID, Step: name, State: state, AtUnixMs: e.Clock.Now().UnixMilli(), Detail: detail}
-	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_BackupStepEvent{BackupStepEvent: ev}})
-	e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, "step "+name+": "+state)
-	e.logs.Flush()
-}
-
 // resultOf builds the BackupResult from the journal entry.
 func (e *Executor) resultOf(en *Entry) *agentv1.BackupResult {
-	br := &agentv1.BackupResult{ResticExitCode: -1}
+	br := &agentv1.BackupResult{ResticExitCode: -1, Steps: stepsProto(en)}
 	ms := func(t time.Time) int64 {
 		if t.IsZero() {
 			return 0
@@ -1065,7 +1162,7 @@ func (e *Executor) finish(r *run, outcome agentv1.OperationOutcome, detail strin
 	r.entry.Detail = res.Detail
 	if journaled {
 		if err := r.entry.SetResult(res); err == nil {
-			e.save(r)
+			_ = e.save(r)
 		}
 	}
 	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "finished: %s (%s)", strings.TrimPrefix(outcome.String(), "OPERATION_OUTCOME_"),
@@ -1255,7 +1352,7 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 	}
 	healthy := true
 	if en.State != StatePreparing {
-		healthy = e.restart(en, id)
+		healthy = e.restart(en)
 	}
 	if en.Copy == nil && killed {
 		en.Copy = &CopyRecord{ExitCode: -1, StaleLockPossible: true}

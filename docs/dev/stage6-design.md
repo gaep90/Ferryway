@@ -115,8 +115,8 @@ specification's steps map as follows: 1 lock → transition to `sent`; 2 prepara
    - Any failure: `failed`, the stack is never touched (specification: "la destinazione non risponde prima del fermo").
 2. **prepare (agent, stack running), inside the backup operation.**
    - Validate the parameters against the agent's own inventory (names only, below).
-   - Probe the repository from a service container: `restic snapshots --json --latest 1 --tag fw-stack=<id>,fw-kind=data`.
-   - Check that `parent_snapshot_id` is in that answer (or empty).
+   - Probe the repository from a service container: `restic snapshots --json --tag fw-stack=<id>,fw-kind=data` (every data snapshot of the stack, so a parent written from another host is found).
+   - Check that `parent_snapshot_id` is one of the returned ids (or empty).
    - The point is that exit 10 (repository missing), 12 (wrong password), 11 (locked), an unreachable repository and an unknown `--parent` (exit 1, "no matching ID found", B3) would otherwise surface only after the stop.
    - Failure: `OperationResult{FAILED, failure=PREFLIGHT_*, stack_touched=false}`.
    - The lock behaviour of `snapshots` under an exclusive lock is not tested (open question 3).
@@ -452,12 +452,18 @@ Technical points settled while implementing (none changes an owner decision):
 13. **Logs:** a line is appended to `<id>.log` and fsynced before it is sent, so after a restart
     the numbering continues from the file; lines not acknowledged 60 s after sending are sent again
     on the same connection. Batches of at most 200 lines. Text is one line, at most 1 KiB.
-14. **Health polling only:** 1 s polling with the 10 s stability window; the `GET /events`
+14. **Restart retries:** until the shared deadline the restart retries transient Docker errors
+    (only "not found" means gone), starts again a stopped-by-agent container found not running (at
+    most 3 starts each), defers a dependant whose dependency failed to start to the next pass, and
+    watches a container whose stop request returned an error for min(30 s, timeout / 4), since
+    Docker may still complete that stop. A failed journal write before a stop or before creating a
+    service container stops the operation (`JOURNAL`); later writes are best effort.
+15. **Health polling only:** 1 s polling with the 10 s stability window; the `GET /events`
     shortcut of the design is not used (it would only shorten the wait by up to 1 s).
-15. **Dependency waits before a start** use the shared health budget; a dependency that does not
+16. **Dependency waits before a start** use the shared health budget; a dependency that does not
     reach its condition is logged and the container is started anyway (the guaranteed restart
     comes first).
-16. **restic in the agent image:** `deploy/agent/Dockerfile` copies `/usr/bin/restic` from
+17. **restic in the agent image:** `deploy/agent/Dockerfile` copies `/usr/bin/restic` from
     `restic/restic:0.20.0` (static binary, checked with `ldd`). The image was not built in this
     track.
 
@@ -491,9 +497,12 @@ scheduling, copy rows, metadata snapshot) must follow it.
   `CANCELLED`). A cancel for an id that is not running is ignored.
 - **Result:** `OperationResult{outcome, detail, backup = BackupResult}`. Outcome mapping:
   `SUCCEEDED` (failure `NONE`; `complete=false` means restic exit 3), `CANCELLED`, `TIMED_OUT`
-  (only `DOWNTIME_LIMIT`), `FAILED` (any other failure). `snapshot_id` may be set on a `FAILED`
-  result (`RESTART_UNHEALTHY`, `INTERRUPTED` after the copy): the copy is valid and gets its
-  Copy row and metadata snapshot. `stale_lock_possible=true` means restic was killed: the central
+  (only `DOWNTIME_LIMIT`), `FAILED` (any other failure). Whenever `snapshot_id` is set, whatever
+  the outcome (`RESTART_UNHEALTHY`, `INTERRUPTED` after the copy, a cancel during the restart or
+  one that arrived as restic finished), the copy is valid and gets its Copy row and metadata
+  snapshot. `steps` lists every transition the agent recorded (also journaled, so a recovered
+  result has the steps before the agent restart); the central closes as `failed` any step it still
+  has `running` when the result arrives. `stale_lock_possible=true` means restic was killed: the central
   may run `unlock --remove-all` under its own rules. The central answers `BackupResultAck` after
   storing the result; until then the agent resends it after every reconnection.
 - **Reconnection:** `Welcome.log_acks` must hold the last stored seq of every operation with
@@ -502,6 +511,11 @@ scheduling, copy rows, metadata snapshot) must follow it.
   the full `BackupResult`), resends the logs after the acknowledged seq and every unacknowledged
   `OperationResult`. An `unknown` operation closes on that result; a `running` entry keeps it
   `unknown` (or `running`) until the result.
+- **Data grant (stage 5):** the agent may write to the repository until the downtime limit (and
+  15 s more), counted from the first stop, plus the preflight before it. Stage 5 sets the grant's
+  `expires_at` to the delivery deadline + 10 min, which is shorter than a 30-minute copy: the grant
+  must last at least delivery deadline + preflight (2 min) + the stack's downtime limit + margin,
+  or be extended while the operation runs.
 - **Agent restart:** an unfinished entry is closed at agent start as `FAILED`/`INTERRUPTED` after
   the stack is restarted; it arrives through `Resync` and the resent result like any other.
 

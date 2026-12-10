@@ -304,8 +304,24 @@ func TestIntegrationBackup(t *testing.T) {
 		ins, _ := dc.ContainerInspect(ctx, n, client.ContainerInspectOptions{})
 		ids[n] = ins.Container.ID
 	}
+	// The orphan service container of the interrupted copy, still running. busybox
+	// sleep as PID 1 ignores SIGINT, so recovery needs the SIGKILL fallback (B3, B5).
+	orphan := "wa6-it-svc-0193a1b2-0000-7000-8000-00000000it04"
+	_, _ = dc.ContainerRemove(ctx, orphan, client.ContainerRemoveOptions{Force: true})
+	oc, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: orphan,
+		Config:     &container.Config{Image: itBusybox, Cmd: []string{"sleep", "3600"}, Labels: map[string]string{LabelComponent: "service"}},
+		HostConfig: &container.HostConfig{NetworkMode: "none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = dc.ContainerRemove(context.Background(), oc.ID, client.ContainerRemoveOptions{Force: true})
+	})
+	if _, err := dc.ContainerStart(ctx, oc.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	en := &Entry{OperationID: "0193a1b2-0000-7000-8000-00000000it04", Kind: TypeBackup, StackKey: "compose:" + itProject,
-		State: StateCopying, HealthTimeoutS: 60, StoppedAt: time.Now(), ServiceContainer: "wa6-it-svc-gone",
+		State: StateCopying, HealthTimeoutS: 60, StoppedAt: time.Now(), ServiceContainer: orphan,
 		Containers: []JContainer{
 			{ID: ids["wa6-it-db"], Name: "wa6-it-db", WasRunning: true, StoppedByAgent: true, Order: 0},
 			{ID: ids["wa6-it-app"], Name: "wa6-it-app", WasRunning: true, StoppedByAgent: true, Order: 1,
@@ -315,7 +331,7 @@ func TestIntegrationBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	ex2 := &Executor{Engine: ex.Engine, Scan: ex.Scan, Journal: j, NodeID: ex.NodeID, RepositoryBase: ex.RepositoryBase,
-		Service: ex.Service, Timing: Timing{Stability: 2 * time.Second}}
+		Service: ex.Service, Timing: Timing{Stability: 2 * time.Second, StopGrace: 2 * time.Second}}
 	if err := ex2.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -324,10 +340,13 @@ func TestIntegrationBackup(t *testing.T) {
 			t.Fatalf("%s not restarted by the recovery", n)
 		}
 	}
+	if _, err := dc.ContainerInspect(ctx, orphan, client.ContainerInspectOptions{}); err == nil {
+		t.Fatal("orphan service container not removed")
+	}
 	got, _ := j.Load(en.OperationID)
 	res, _ := got.LoadResult()
 	if !got.Finished() || res.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED ||
-		res.GetBackup().GetHealthyAtUnixMs() == 0 {
+		res.GetBackup().GetHealthyAtUnixMs() == 0 || !res.GetBackup().GetStaleLockPossible() {
 		t.Fatalf("recovered entry %+v %v", got, res)
 	}
 	if !slices.ContainsFunc(ex2.ResyncEntries(), func(e *agentv1.JournalEntry) bool { return e.GetOperationId() == en.OperationID }) {

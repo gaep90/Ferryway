@@ -4045,7 +4045,7 @@ type BackupResult struct {
 	StartedAtUnixMs   int64                   `protobuf:"varint,5,opt,name=started_at_unix_ms,json=startedAtUnixMs,proto3" json:"started_at_unix_ms,omitempty"` // last start request answered
 	HealthyAtUnixMs   int64                   `protobuf:"varint,6,opt,name=healthy_at_unix_ms,json=healthyAtUnixMs,proto3" json:"healthy_at_unix_ms,omitempty"` // 0 when not healthy
 	Summary           *BackupResticSummary    `protobuf:"bytes,7,opt,name=summary,proto3" json:"summary,omitempty"`
-	Unreadable        []string                `protobuf:"bytes,8,rep,name=unreadable,proto3" json:"unreadable,omitempty"` // host names: "<volume>/<path>" or "<host path>"; first 100
+	Unreadable        []string                `protobuf:"bytes,8,rep,name=unreadable,proto3" json:"unreadable,omitempty"` // paths inside the snapshot (/data/volumes/<name>/..., /data/binds<host path>/...); first 100
 	UnreadableCount   uint32                  `protobuf:"varint,9,opt,name=unreadable_count,json=unreadableCount,proto3" json:"unreadable_count,omitempty"`
 	ResticExitCode    int32                   `protobuf:"varint,10,opt,name=restic_exit_code,json=resticExitCode,proto3" json:"restic_exit_code,omitempty"`          // -1 when restic did not run or was killed
 	StaleLockPossible bool                    `protobuf:"varint,11,opt,name=stale_lock_possible,json=staleLockPossible,proto3" json:"stale_lock_possible,omitempty"` // restic was killed: a lock may be left

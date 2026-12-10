@@ -704,3 +704,83 @@ func TestRecoveryAfterAgentRestart(t *testing.T) {
 		t.Fatalf("reject %v", rej)
 	}
 }
+
+func TestRestartRetriesTransientErrors(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	e.startErrN["wa6-demo-db-1"] = 1
+	h := newHarness(t, e)
+	h.handle("op-t", params(func(p *agentv1.BackupParams) { p.HealthTimeoutS = 3 }))
+	h.waitCall("run:" + DataRoot)
+	e.mu.Lock()
+	e.inspectErrN["wa6-demo-app-1"] = 2
+	e.mu.Unlock()
+	r := h.result("op-t")
+	if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("result %v calls %v", r, e.Calls())
+	}
+	h.allRunning()
+	if n := len(filter(e.Calls(), "start:wa6-demo-db-1")); n != 2 {
+		t.Fatalf("db starts %d", n)
+	}
+}
+
+func TestStopCompletingLateIsRestarted(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	e.stopErr["wa6-demo-app-1"] = context.DeadlineExceeded
+	e.stopLater["wa6-demo-app-1"] = true
+	h := newHarness(t, e)
+	h.handle("op-l", params(func(p *agentv1.BackupParams) { p.HealthTimeoutS = 3 }))
+	r := h.result("op-l")
+	if r.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_STOP {
+		t.Fatalf("result %v", r)
+	}
+	h.allRunning()
+	if !slices.Contains(e.Calls(), "start:wa6-demo-app-1") {
+		t.Fatalf("app not started after its late stop: %v", e.Calls())
+	}
+}
+
+func TestJournalWriteFailures(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not stop root")
+	}
+	// The entry cannot be created: accepted, failed, stack untouched.
+	e := newFakeStack()
+	e.script = okScript
+	h := newHarness(t, e)
+	_ = os.Chmod(h.dir, 0o500)
+	t.Cleanup(func() { _ = os.Chmod(h.dir, 0o700) })
+	h.handle("op-j1", params())
+	r := h.result("op-j1")
+	if r.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL || r.GetBackup().GetStackTouched() {
+		t.Fatalf("create failure %v", r)
+	}
+	// The journal fails after the preflight: nothing is stopped.
+	_ = os.Chmod(h.dir, 0o700)
+	release := make(chan struct{})
+	e.script = func(e *fakeEngine, s *fakeService) {
+		<-release
+		okScript(e, s)
+	}
+	h.handle("op-j2", params())
+	h.waitCall("run:fw-stack=" + testStackID + ",fw-kind=data")
+	_ = os.Chmod(h.dir, 0o500)
+	close(release)
+	r = h.result("op-j2")
+	if r.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL || r.GetBackup().GetStackTouched() {
+		t.Fatalf("stop-time failure %v", r)
+	}
+	if got := filter(e.Calls(), "stop:"); len(got) != 0 {
+		t.Fatalf("stopped without a journal entry: %v", got)
+	}
+	// In memory only: still answered as a duplicate and listed in the resync.
+	h.handle("op-j1", params())
+	if rej := h.rejected("op-j1"); rej.GetReason() != agentv1.RejectReason_REJECT_REASON_DUPLICATE {
+		t.Fatalf("reject %v", rej)
+	}
+	if !slices.ContainsFunc(h.ex.ResyncEntries(), func(je *agentv1.JournalEntry) bool { return je.GetOperationId() == "op-j1" }) {
+		t.Fatal("in-memory result not in resync")
+	}
+}

@@ -189,6 +189,8 @@ func (d *DockerEngine) RunService(ctx context.Context, spec ServiceSpec) (Servic
 		return fail(fmt.Errorf("attach service container: %w", err))
 	}
 	// The wait outlives ctx: the caller decides when to stop the container.
+	// ContainerWait returns once the server acknowledged the request
+	// (container_wait.go), so a fast exit after the start cannot be missed.
 	waitCtx := context.WithoutCancel(ctx)
 	wait := d.API.ContainerWait(waitCtx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
 	if _, err := d.API.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {

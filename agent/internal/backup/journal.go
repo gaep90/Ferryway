@@ -48,7 +48,8 @@ type JContainer struct {
 	StoppedByAgent bool   `json:"stopped_by_agent"` // written before the stop request
 	StartedByAgent bool   `json:"started_by_agent"`
 	RestartPolicy  string `json:"restart_policy"`
-	Order          int    `json:"order"` // position in the start order, -1 when not running before
+	StopFailed     bool   `json:"stop_failed,omitempty"` // the stop request returned an error
+	Order          int    `json:"order"`                 // position in the start order, -1 when not running before
 	Waits          []Wait `json:"waits,omitempty"`
 }
 
@@ -72,7 +73,8 @@ type Entry struct {
 	HealthyAt        time.Time    `json:"healthy_at"`
 	// Copy is written when restic ends, before the restart: a snapshot made
 	// before an agent restart is still reported.
-	Copy *CopyRecord `json:"copy,omitempty"`
+	Copy  *CopyRecord  `json:"copy,omitempty"`
+	Steps []StepRecord `json:"steps,omitempty"`
 	// Result is the OperationResult in protobuf JSON, written before it is sent.
 	Result    json.RawMessage `json:"result,omitempty"`
 	LogSeq    uint64          `json:"log_seq"`
@@ -107,6 +109,14 @@ func (e *Entry) LoadResult() (*agentv1.OperationResult, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// StepRecord is one step transition.
+type StepRecord struct {
+	Step   string `json:"step"`
+	State  string `json:"state"`
+	At     int64  `json:"at_unix_ms"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // CopyRecord is the outcome of the restic run.

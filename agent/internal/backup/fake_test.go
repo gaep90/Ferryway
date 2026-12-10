@@ -82,6 +82,11 @@ type fakeEngine struct {
 	calls    []string
 	services []*fakeService
 	stopErr  map[string]error
+	// stopLater: the stop request fails but the container stops shortly after.
+	stopLater map[string]bool
+	// inspectErrN and startErrN fail the next N calls for a container name.
+	inspectErrN map[string]int
+	startErrN   map[string]int
 	// script drives each service container; it must end with exit().
 	script func(e *fakeEngine, s *fakeService)
 	runErr error
@@ -131,6 +136,10 @@ func (e *fakeEngine) Inspect(_ context.Context, id string) (ContainerStatus, err
 	if c == nil {
 		return ContainerStatus{}, fmt.Errorf("no such container: %w", cerrdefs.ErrNotFound)
 	}
+	if e.inspectErrN[c.name] > 0 {
+		e.inspectErrN[c.name]--
+		return ContainerStatus{}, errors.New("transient inspect error")
+	}
 	st := ContainerStatus{ID: c.id, Name: c.name, Status: "exited", Running: c.running, StartedAt: c.startedAt, RestartCount: c.restartCount}
 	if c.running {
 		st.Status = "running"
@@ -150,6 +159,14 @@ func (e *fakeEngine) Stop(_ context.Context, id string) error {
 	c := e.find(id)
 	e.calls = append(e.calls, "stop:"+c.name)
 	if err := e.stopErr[c.name]; err != nil {
+		if e.stopLater[c.name] {
+			go func() {
+				time.Sleep(50 * time.Millisecond)
+				e.mu.Lock()
+				c.running = false
+				e.mu.Unlock()
+			}()
+		}
 		return err
 	}
 	c.running = false
@@ -161,6 +178,10 @@ func (e *fakeEngine) Start(_ context.Context, id string) error {
 	defer e.mu.Unlock()
 	c := e.find(id)
 	e.calls = append(e.calls, "start:"+c.name)
+	if e.startErrN[c.name] > 0 {
+		e.startErrN[c.name]--
+		return errors.New("transient start error")
+	}
 	c.running = true
 	c.startedAt = time.Now()
 	return nil
@@ -259,7 +280,8 @@ func (e *fakeEngine) Remove(_ context.Context, id string) error {
 // side (network_mode container:app), init (one-shot, exited).
 func newFakeStack() *fakeEngine {
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	e := &fakeEngine{ctrs: map[string]*fakeCtr{}, stopErr: map[string]error{}}
+	e := &fakeEngine{ctrs: map[string]*fakeCtr{}, stopErr: map[string]error{}, stopLater: map[string]bool{},
+		inspectErrN: map[string]int{}, startErrN: map[string]int{}}
 	add := func(c *fakeCtr) { e.ctrs[c.id] = c }
 	add(&fakeCtr{id: "id-db", name: "wa6-demo-db-1", service: "db", running: true, health: "yes", startedAt: t0,
 		mounts: []container.MountPoint{{Type: mount.TypeVolume, Name: testVolume, Destination: "/var/lib/db"}}})

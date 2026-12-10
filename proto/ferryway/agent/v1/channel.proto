@@ -472,7 +472,7 @@ message BackupResult {
   int64 started_at_unix_ms = 5;            // last start request answered
   int64 healthy_at_unix_ms = 6;            // 0 when not healthy
   BackupResticSummary summary = 7;
-  repeated string unreadable = 8;          // host names: "<volume>/<path>" or "<host path>"; first 100
+  repeated string unreadable = 8;          // paths inside the snapshot (/data/volumes/<name>/..., /data/binds<host path>/...); first 100
   uint32 unreadable_count = 9;
   int32 restic_exit_code = 10;             // -1 when restic did not run or was killed
   bool stale_lock_possible = 11;           // restic was killed: a lock may be left
