@@ -329,6 +329,40 @@ cmd_py_test_pg_restic() {
   cmd_py_test "$@"
 }
 
+# Run another command with every toolchain container named <prefix>-<pid>-<n>, for parallel jobs
+# that must recognise their own containers: ./dev named wa7 py-test
+cmd_named() {
+  [ -n "${2:-}" ] || { echo 'usage: ./dev named <prefix> <command> [args]' >&2; return 1; }
+  NAMED_PREFIX=$1; shift
+  local c=$1; shift
+  run() { docker run --rm --name "$NAMED_PREFIX-$$-$RANDOM" -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT":/src -w /src "$@"; }
+  "cmd_${c//-/_}" "$@"
+}
+# Like py-test-pg, with the PostgreSQL container, network and test runner named <prefix>-*:
+# ./dev py-test-pg-named wa7 [pytest args]
+cmd_py_test_pg_named() {
+  [ -n "${1:-}" ] || { echo 'usage: ./dev py-test-pg-named <prefix> [pytest args]' >&2; return 1; }
+  local prefix=$1 id net pg pw i; shift
+  id="$prefix-pg-$$-$RANDOM"; net="$id"; pg="$id-db"; pw="test-only-$RANDOM$RANDOM"
+  # shellcheck disable=SC2064
+  trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
+  docker network create "$net" >/dev/null
+  docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+  for i in $(seq 1 60); do
+    docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
+    [ "$i" = 60 ] && { echo "postgres did not start" >&2; docker logs "$pg" >&2; return 1; }
+    sleep 1
+  done
+  PY_ARGS=(--name "$id-py" --network "$net" -e "FERRYWAY_TEST_DATABASE_URL=postgresql+psycopg://ferryway:$pw@pg:5432/ferryway")
+  cmd_py_test "$@"
+}
+# Export the alert message texts of the web catalogs (alerts.events, alerts.severities,
+# alerts.message) to central/src/ferryway_central/notify/catalog.json, used by the central for
+# channel messages. Generated and committed; a web test fails when it is out of date.
+cmd_alerts_catalog() { node_ "node scripts/export-alert-catalog.mjs ../central/src/ferryway_central/notify/catalog.json"; }
+
+
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 

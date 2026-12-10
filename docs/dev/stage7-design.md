@@ -1,0 +1,255 @@
+# Stage 7 design – alerts, notification channels, health, heartbeat ping
+
+Contract for stage 7. Behaviour source: specification sections "Notifiche e battito" (canali,
+eventi, regole, battito e salute), "Pianificazione" (proposta: battito), "Interfaccia web"
+(pagina Avvisi), "Sicurezza" (definitions never in notifications; a test searches alerts for
+secrets; expiry of alert rows) and the owner decisions: alerts in the web app plus Telegram and a
+generic webhook in phase 1; WhatsApp only through an external gateway reached with the generic
+webhook, never written in the code; email and Apprise are phase 3; definitions, variables,
+passwords and log lines never appear in a message.
+
+## Scope
+
+In:
+- Alert model: event, severity, message key and parameters, open/closed, per-user read flag,
+  deliveries per channel.
+- The 16 events of the specification with their severities; dedupe (one alert while a problem
+  lasts, then one "resolved" message).
+- Channels: web app (always on, no configuration), Telegram (bot token, chat id), generic webhook
+  (URL, method, headers, body template with placeholders, optional HMAC signature). Parameters
+  sealed in the database. Per channel: selected events, minimum severity, language, "send a test".
+- Delivery worker: 1 attempt plus 3 retries with growing waits, then `failed`, shown in the web app.
+- Health endpoint for external monitors.
+- A reusable heartbeat ping sender (success URL, optional failure URL) for the scheduling stage.
+- Hooks wired now: node unreachable for 10 minutes, certificate not renewed, repeated failed
+  sign-ins, operation with an unknown outcome for more than one hour.
+- Web: Alerts page (open, closed, mark read, close), channel settings, unread badge in the menu.
+
+Out:
+- Email and Apprise channels (phase 3, owner decision).
+- Calling the hooks of later stages (backup failed, round skipped, integrity, restore test,
+  unknown copy, incomplete copy, destination almost full, agent outdated, migration waiting,
+  round summary): the hook functions exist in `ferryway_central.alerts` and are tested here; the
+  stages that detect the conditions call them.
+- Storing the round heartbeat URLs (scheduling stage owns the round model).
+- Live updates over WebSocket: the pages poll.
+
+## Events
+
+`notify/events.py` is the single table. Two kinds:
+
+- **lasting**: one open alert per `(event, key)` while the condition lasts. A repeat while open
+  only counts (`occurrences`, `last_seen_at`) and sends nothing. When the condition ends the
+  alert is closed and a "resolved" message goes to the channels that were sent the opening one.
+- **one-shot**: created closed, never deduped, no "resolved" message.
+
+| Event id | Specification row | Severity | Kind | Key | Closed when |
+| --- | --- | --- | --- | --- | --- |
+| `stack_not_restarted` | Uno stack non è ripartito dopo un'operazione | critical | lasting | `stack:<id>` | a later operation leaves the stack up (`alerts.stack_restarted`) |
+| `integrity_check_failed` | Controllo di integrità fallito | critical | lasting | `repository:<id>` | the next check passes |
+| `restore_test_failed` | Test di ripristino fallito | critical | lasting | `stack:<id>` | the next restore test passes |
+| `backup_failed` | Backup fallito | high | lasting | `stack:<id>` | the next backup of the stack succeeds |
+| `round_skipped` | Giro saltato | high | lasting | `rounds` | the next round starts on time; params list the skipped rounds (stage 6 resolved item 4) |
+| `stack_skipped_node_unreachable` | Stack saltato perché il nodo non era raggiungibile | high | lasting | `node:<id>` | the node is reachable at the next round |
+| `node_unreachable` | Nodo non raggiungibile da 10 minuti | high | lasting | `node:<id>` | the node is reachable again, revoked or deleted (reconciled every monitor tick) |
+| `operation_unknown` | Operazione con esito sconosciuto da più di un'ora | high | lasting | `operation:<id>` | the operation has any other state (reconciled every minute) |
+| `unknown_copy` | Copia sconosciuta trovata in un repository | high | lasting | `repository:<id>` | an administrator closes it |
+| `copy_incomplete` | Copia incompleta | medium | lasting | `stack:<id>` | the next copy of the stack is complete |
+| `destination_almost_full` | Destinazione quasi piena | medium | lasting | `destination:<id>` | free space is above the threshold again |
+| `certificate_not_renewed` | Certificato di un agente non rinnovato | medium | lasting | `node:<id>` | the node has no late active certificate (reconciled every monitor tick) |
+| `failed_logins` | Accessi falliti ripetuti | medium | lasting | `user:<id>` | the next complete sign-in of that user |
+| `agent_outdated` | Agente da aggiornare | low | lasting | `node:<id>` | the agent reports a current version |
+| `migration_waiting` | Migrazione in attesa di conferma da 7 giorni | low | lasting | `migration:<id>` | the migration is confirmed or rolled back |
+| `round_summary` | Riepilogo di fine giro | info | one-shot | – | – |
+
+Severity order: critical > high > medium > low > info.
+
+An administrator can close any open lasting alert by hand (audited). If the condition is still
+there, the next check opens a new alert, with a new message.
+
+## Data model (`db/models_alerts.py`, migration `s7_0001`, down revision `0003`)
+
+- `alerts`: `event`, `severity`, `key`, `status` (`open`/`closed`), `params` (JSON, safe values
+  only), `node_id`, `stack_id`, `operation_id` (nullable, `ON DELETE SET NULL`), `occurrences`,
+  `last_seen_at`, `closed_at`, `closed_by` (`system` or a user id). Partial unique index on
+  `(event, key)` where `status = 'open'`, on both dialects: the dedupe holds under concurrency.
+- `alert_reads`: `(alert_id, user_id)` unique, `read_at`. No row means unread.
+- `alert_channels`: `name` (unique), `kind` (`telegram`/`webhook`), `enabled`, `language`,
+  `min_severity`, `events` (JSON list, or null for every event), `config` (sealed blob: the whole
+  parameter set, AES-GCM with the db-secrets key, associated data
+  `alert_channels:config:<id>`), `summary` (JSON, non-secret display values), `last_sent_at`,
+  `last_error`, `last_error_at`, `updated_at`.
+- `alert_deliveries`: `alert_id`, `channel_id` (both cascade), `kind` (`open`/`resolved`),
+  `status` (`pending`/`sent`/`failed`/`cancelled`), `attempts`, `next_attempt_at` (indexed),
+  `last_error` (fixed code), `sent_at`.
+
+The models live in their own module, imported by `ferryway_central/db/__init__.py` so that
+`Base.metadata` always holds them (migrations, parity test, application).
+
+## Raising and closing (`notify/service.py`, facade `ferryway_central/alerts.py`)
+
+- `raise_alert(db, event, key, params, node_id=, stack_id=, operation_id=)` runs in the caller's
+  transaction and does no network I/O. Lasting event: insert inside a savepoint; on a unique
+  conflict the open row is updated instead (`occurrences + 1`). New alert: one `pending`
+  delivery per enabled channel that selects the event and whose minimum severity it reaches.
+- `close_alert(db, event, key)`: closes the open alert; for every channel whose opening delivery
+  was `sent`, a `resolved` delivery. An opening delivery still `pending` is `cancelled` and no
+  "resolved" is sent: the user hears nothing about a problem that is already over.
+- Parameter values: strings (at most 200 characters), numbers, booleans, null, lists of strings.
+  Keys that look like secrets are refused, as in the audit log. Hooks pass names, ids, times and
+  counts only: never definitions, variables, passwords or log lines.
+- `ferryway_central.alerts` keeps one async function per event (`node_unreachable(db, node,
+  since)`, `backup_failed(db, stack, operation)`, ...) plus `resolve_*` counterparts. Later stages
+  call these.
+
+## Delivery worker (`notify/worker.py`, class `Notifier`)
+
+- Started by the application lifespan. Every 5 s: due `pending` deliveries (oldest first, at most
+  20) are sent; every minute: the unknown-operation check; every hour: the purge.
+- Retries: 1 attempt plus 3 retries, waits 30 s, 2 min, 8 min (×4 each). Telegram's
+  `retry_after` (HTTP 429) is honoured when longer, capped at 1 hour. After the fourth failure
+  the delivery is `failed`; the alert and the channel show it in the web app.
+- A channel that is disabled or deleted meanwhile: its pending deliveries are `cancelled`.
+- At least once: a central that stops between the send and the database update sends that
+  message again after the restart.
+- Unknown operations: an operation in `unknown` whose `finished_at` (set by every path to
+  `unknown`: disconnect, central restart) is older than 1 hour raises `operation_unknown`. Fast
+  reads (`inventory`, `definition.read`) are excluded: they have no journal and go `unknown` on
+  every disconnect.
+- Purge: closed alerts older than `alerts.retention_days` (default 180) with their deliveries
+  and reads; audited as `alerts.purge` when rows are deleted.
+
+## Channels
+
+Message (both channels): severity label, the event title in the channel's language with its
+parameters, then the link to the alert when a public web address is set (setting
+`alerts.web_url`, for example `https://ferryway.example.test`). The alert page links to the
+operation. A "resolved" message uses the event's resolved title.
+
+### Telegram
+
+- `POST <api_url>/bot<token>/sendMessage`, JSON `{chat_id, text}`, no `parse_mode` (plain text,
+  so names need no escaping), `link_preview_options: {is_disabled: true}`. Text cut to 4096
+  characters. Source: Telegram Bot API, core.telegram.org/bots/api ("Making requests",
+  `sendMessage`: text 1-4096 characters; `ResponseParameters.retry_after`).
+- `api_url` defaults to `https://api.telegram.org`; it can point to a self-hosted Local Bot API
+  Server (same page, "Using a Local Bot API Server"). The tests use it to reach a local fake.
+- Success: HTTP 200 and `ok: true`. Anything else is a failure with a fixed code.
+- The token is part of the URL path: the URL is never logged, stored outside the sealed blob or
+  put in an error.
+
+### Generic webhook
+
+- URL (`http` or `https`), method `POST`, `PUT`, `PATCH` or `GET` (no body), up to 20 headers,
+  body format `json`, `form` or `text`, body template, optional HMAC secret.
+- Placeholders `{{name}}`, fixed list: `event`, `severity`, `state` (`open`, `resolved`, `test`),
+  `title`, `message`, `node`, `stack`, `link`, `alert_id`, `time` (ISO 8601, UTC). Replaced by a
+  regular expression, never by string formatting; an unknown placeholder is refused at save.
+  In a `json` body each value is JSON-string escaped (the template puts the quotes); in `form`
+  it is URL-encoded; in `text` it is inserted as is.
+- Default template (json): `{"event": "{{event}}", "severity": "{{severity}}", "state":
+  "{{state}}", "title": "{{title}}", "message": "{{message}}", "link": "{{link}}"}`.
+  `Content-Type` defaults to the format's type unless a header sets it.
+- HMAC: `X-Ferryway-Timestamp: <unix seconds>` and `X-Ferryway-Signature: sha256=<hex>` where the
+  MAC is HMAC-SHA256(secret, `<timestamp>.<exact body bytes>`).
+- Redirects are not followed (a 3xx is a failure), the response body is read up to 64 KiB and
+  discarded, timeout 10 s. Success: any 2xx.
+- WhatsApp: through the user's own gateway, configured as a webhook. No gateway is named in the code.
+
+### Secrets in channel parameters
+
+- The whole parameter set is one sealed blob. The API never returns the Telegram token, header
+  values, the HMAC secret or the webhook URL path and query (only `scheme://host[:port]` as a
+  hint). The body template and header names are shown: secrets belong in headers or the HMAC
+  secret. A field left empty on update keeps the stored value.
+- Error codes stored and shown are fixed (`timeout`, `unreachable`, `tls`, `http_<status>`,
+  `telegram_refused`, `redirect`, `decrypt_failed`); exception text from the HTTP client is
+  never stored or logged. The HTTP client's own request logger is silenced for these calls.
+- Channel creation, change, deletion and test are audited with name and kind only.
+
+## API (`api/alerts.py`, one router)
+
+- `GET /alerts?state=open|closed&before=<id>&limit=` – every role; newest first; `unread` per user.
+- `GET /alerts/summary` – `{unread, open, open_by_severity}` for the badge.
+- `GET /alerts/{id}` – detail with deliveries (channel name, kind, status, attempts, error code).
+- `POST /alerts/{id}/read`, `POST /alerts/read-all` – every role (the user's own read state).
+- `POST /alerts/{id}/close` – admin; lasting alerts only; audited.
+- `GET /alerts/events` – event ids, severities and kinds.
+- `GET|POST /alerts/channels`, `PATCH|DELETE /alerts/channels/{id}`, `POST
+  /alerts/channels/{id}/test` – admin only (observers do not see channel settings).
+- `GET|PATCH /alerts/settings` – `web_url`, `retention_days`; read by every role, admin writes.
+- `GET /api/v1/health` – no session, no CSRF header needed (GET). See below.
+
+## Health endpoint
+
+`GET /api/v1/health`: 200 `{"status": "ok"}` when the database answers, the instance lease is held
+and the background workers run; 200 `{"status": "setup"}` before the setup wizard has finished;
+otherwise 503 `{"status": "unavailable"}`. No names, counts or versions (it is unauthenticated).
+`/healthz` (container health check) is unchanged.
+
+## Heartbeat ping (`notify/ping.py`)
+
+- `round_ping(success_url, failure_url, succeeded)`: on success calls the success URL; on failure
+  calls the failure URL when set, otherwise nothing (the missing ping makes the external monitor
+  raise its own alarm, specification). The scheduling stage calls it only after a round where
+  every stack succeeded (owner decision of 10 Dec) or, for the failure URL, otherwise.
+- `GET`, 10 s timeout, no redirects, success on 2xx. 1 attempt plus 3 retries after 10 s, 30 s,
+  90 s. Returns a result with a fixed code.
+- The URLs are treated as secrets (push monitors carry a token in them, for example Uptime Kuma's
+  Push monitor `/api/push/<token>`): never logged or returned. `validate_ping_url` checks the
+  scheme and length; the scheduling stage seals them in its own table.
+
+## Web
+
+- `api/alerts.ts` (types and calls), `stores/alerts.ts` (unread count, polled every 30 s with
+  `background: true`, so an open tab does not keep the session alive).
+- Menu entry "Alerts" with the unread count (text and number, not colour only).
+- `/alerts`: tabs Open, Closed, Channels (admins). Each alert: severity icon and label, title in
+  the user's language from `alerts.events.<id>.title` and the parameters, times, occurrences,
+  delivery problems, mark read, close (admins). `/alerts/:id` opens one alert.
+- Channels: list, add/edit dialog (kind, name, language, minimum severity, events, kind fields),
+  enable switch, send a test, delete (typed name). Settings card: public web address, retention.
+- Every string under `alerts.*` in `en.ts` and `it.ts`. The webhook placeholder list is rendered
+  from a code constant (vue-i18n would read braces as its own placeholders).
+
+## Server-side message texts
+
+Channel messages are written by the central in the channel's language. To keep Italian authored
+only in the web catalog, the texts are the `alerts.events`, `alerts.severities` and
+`alerts.message` keys of `web/src/i18n/locales/*.ts`, exported to
+`central/src/ferryway_central/notify/catalog.json` by `./dev alerts-catalog` (generated and
+committed, like the protocol code). A web test fails when the JSON differs from the catalogs; a
+Python test checks that every event has both titles in every language with the same
+placeholders. A new language needs no Python change.
+
+## Resolved
+
+1. Retries: 1 attempt plus 3 retries, waits 30 s, 2 min, 8 min; then `failed` (specification:
+   3 retries with growing waits).
+2. Read flag per user; observers can mark alerts read (it is their own state).
+3. Closing by hand is admin-only. Observers see alerts but not channel settings.
+4. Channel changes need the admin role, not a step-up code (not in the specification's step-up list).
+5. Default for a new channel: every event, minimum severity `medium`, the installation language.
+6. "Resolved" goes only to channels that were sent the opening message.
+7. Repeated failed sign-ins: raised when a user is locked (5 failures), closed at that user's next
+   complete sign-in. Failures for unknown user names lock nobody and raise nothing.
+8. Unknown operation: `finished_at` is the moment the operation became `unknown`; fast reads excluded.
+9. Webhook targets may be private addresses (a WhatsApp gateway is often on the LAN); only
+   administrators configure them.
+10. Webhook TLS: system CAs only in this stage.
+11. Alert retention: closed alerts 180 days (setting).
+12. Health endpoint: unauthenticated, status only.
+13. Ping sender: GET only; retries 10 s, 30 s, 90 s.
+14. Delivery is at least once (a crash between send and commit repeats one message).
+
+## Tests
+
+- Python (SQLite and PostgreSQL): dedupe and the partial unique index under concurrency, close and
+  "resolved" deliveries, channel filters (events, severity, enabled), retries and `failed` with a
+  controlled clock, Telegram and webhook against a local fake HTTP server (stdlib
+  `ThreadingHTTPServer` on 127.0.0.1: body, headers, HMAC, JSON escaping, 429 `retry_after`,
+  redirect refused), API roles, write-only secrets, audit, leak check (token, header value, HMAC
+  secret, URL query never in responses, logs, audit or alerts), hooks (node unreachable,
+  certificate, lockout, unknown operation), health endpoint, ping sender, catalog parity,
+  model/migration parity, purge.
+- Web (Vitest): alerts list and read, badge, channel form (write-only fields), catalog JSON in sync.
