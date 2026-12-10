@@ -1,12 +1,160 @@
-"""FastAPI application factory."""
+"""FastAPI application factory and startup sequence.
 
-from fastapi import FastAPI
+Startup (lifespan): check that no other central holds the instance lease (read only) ->
+migrate the schema (SQLite copied first) -> load the master key, or enter setup mode when it
+does not exist yet -> take the single-instance lease -> purge expired rows (then hourly).
+While setup is not completed a new setup code is generated and logged once at WARNING.
+Shutdown cancels the background tasks and releases the lease.
 
-from ferryway_central import __version__
+A SQLite database and its ``-wal``/``-shm`` files are kept at mode 0600 (it holds password and
+token hashes), whatever the umask or the existing data directory.
+
+When ``web_dir`` is set the built web interface is served too: files as they are, any other
+path outside ``/api/`` gets ``index.html`` (client-side routes).
+"""
+
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Response, status
+from fastapi.responses import FileResponse
+from sqlalchemy.engine import make_url
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+from ferryway_central import __version__, settings_store
+from ferryway_central.api import errors
+from ferryway_central.api import router as api_router
+from ferryway_central.auth.csrf import CsrfHeaderMiddleware
+from ferryway_central.config import Settings
+from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
+from ferryway_central.db.migrate import upgrade_to_head
+from ferryway_central.instance import Lease
+from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.runtime import Runtime
+from ferryway_central.security.keys import KeySet, load_keys
+from ferryway_central.setup.code import SetupCodeGate
+from ferryway_central.web.headers import SecurityHeadersMiddleware
+from ferryway_central.web.proxy import UntrustedForwardedForWarning
+
+log = logging.getLogger(__name__)
+setup_log = logging.getLogger("ferryway_central.setup")
 
 
-def create_app() -> FastAPI:
-    app = FastAPI(title="Ferryway", version=__version__, docs_url=None, redoc_url=None)
+class StartupError(RuntimeError):
+    """The central cannot start; the message says why and what to do."""
+
+
+def _terminate_process() -> None:
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+SQLITE_FILE_SUFFIXES = ("", "-wal", "-shm", "-journal")
+
+
+def protect_sqlite_files(database_url: str) -> None:
+    """Create the SQLite database file with mode 0600 if missing, and set 0600 on the existing
+    database files (SQLite gives ``-wal``/``-shm`` the mode of the database file)."""
+    name = make_url(database_url).database
+    if not name or name == ":memory:" or name.startswith("file:"):
+        return
+    path = Path(name)
+    if not path.exists():
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    for suffix in SQLITE_FILE_SUFFIXES:
+        candidate = path.with_name(path.name + suffix)
+        if candidate.exists():
+            candidate.chmod(0o600)
+
+
+async def start_runtime(settings: Settings) -> Runtime:
+    """Run the startup sequence and return the runtime state (see module docstring)."""
+    if is_sqlite(settings.database_url):
+        settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        protect_sqlite_files(settings.database_url)
+    engine = create_engine(settings.database_url)
+    try:
+        session_factory = create_session_factory(engine)
+        lease = Lease(session_factory)
+        await lease.ensure_free()
+        await upgrade_to_head(engine, settings.backup_dir)
+        async with session_factory() as session:
+            completed = await settings_store.get(session, settings_store.SETUP_COMPLETED)
+        keys = _load_keys(settings, completed=completed)
+        await lease.acquire()
+        await purge_expired(session_factory)
+    except BaseException:
+        await engine.dispose()
+        raise
+    runtime = Runtime(settings, engine, session_factory, lease, keys, setup_completed=completed)
+    if not completed:
+        runtime.setup_gate, code = SetupCodeGate.generate()
+        setup_log.warning("Setup code: %s", code)
+    return runtime
+
+
+def _load_keys(settings: Settings, *, completed: bool) -> KeySet | None:
+    if settings.key_file.exists():
+        return load_keys(settings.key_file)
+    if completed:
+        raise StartupError(
+            f"master key file {settings.key_file} is missing; restore it from your saved copy"
+        )
+    log.warning("no master key yet: starting in setup mode")
+    return None
+
+
+async def stop_runtime(runtime: Runtime) -> None:
+    """Release the lease and close the database."""
+    try:
+        await runtime.lease.release()
+    except Exception:
+        log.exception("could not release the instance lease")
+    await runtime.engine.dispose()
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    on_lease_lost: Callable[[], None] = _terminate_process,
+) -> FastAPI:
+    """Build the application. ``settings`` defaults to the environment."""
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        runtime = await start_runtime(settings)
+        app.state.runtime = runtime
+        tasks = [
+            asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
+            asyncio.create_task(purge_loop(runtime.session_factory)),
+        ]
+        try:
+            yield
+        finally:
+            for task in tasks:
+                task.cancel()
+            for task in tasks:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+            await stop_runtime(runtime)
+
+    app = FastAPI(
+        title="Ferryway", version=__version__, docs_url=None, redoc_url=None, lifespan=lifespan
+    )
+    app.add_middleware(CsrfHeaderMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)  # also covers CSRF refusals
+    # Every layer sees the client address reported by a trusted proxy.
+    app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=settings.trusted_proxies)
+    # Outermost: sees the real peer, to warn about a proxy missing from the trusted list.
+    app.add_middleware(UntrustedForwardedForWarning, trusted_proxies=settings.trusted_proxies)
+    errors.install(app)
+    app.include_router(api_router)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -16,4 +164,22 @@ def create_app() -> FastAPI:
     async def version() -> dict[str, str]:
         return {"version": __version__}
 
+    if settings.web_dir is not None:
+        _serve_web(app, settings.web_dir)
     return app
+
+
+def _serve_web(app: FastAPI, web_dir: Path) -> None:
+    root = web_dir.resolve()
+    index = root / "index.html"
+    if not index.is_file():
+        raise StartupError(f"web interface not found: {index} does not exist")
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def web(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+        candidate = (root / path).resolve()
+        if path and candidate.is_relative_to(root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})

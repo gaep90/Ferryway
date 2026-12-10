@@ -1,8 +1,58 @@
-import { createRouter, createWebHistory } from "vue-router";
+import { createRouter, createWebHistory, type RouteRecordRaw, type Router, type RouterHistory } from "vue-router";
+import { useAuthStore } from "@/stores/auth";
+import { useSetupStore } from "@/stores/setup";
+import AuditView from "@/views/AuditView.vue";
+import LoginView from "@/views/LoginView.vue";
+import NotFoundView from "@/views/NotFoundView.vue";
 import OverviewView from "@/views/OverviewView.vue";
+import SettingsView from "@/views/SettingsView.vue";
+import SetupView from "@/views/SetupView.vue";
+import UsersView from "@/views/UsersView.vue";
 
-export const routes = [{ path: "/", name: "overview", component: OverviewView }];
-
-export function createAppRouter() {
-  return createRouter({ history: createWebHistory(), routes });
+declare module "vue-router" {
+  interface RouteMeta {
+    /** Reachable without a session. */
+    public?: boolean;
+    /** Rendered without the application shell. */
+    bare?: boolean;
+    /** Administrators only. */
+    admin?: boolean;
+  }
 }
+
+export const routes: RouteRecordRaw[] = [
+  { path: "/setup", name: "setup", component: SetupView, meta: { public: true, bare: true } },
+  { path: "/login", name: "login", component: LoginView, meta: { public: true, bare: true } },
+  { path: "/", name: "overview", component: OverviewView },
+  { path: "/users", name: "users", component: UsersView },
+  { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
+  { path: "/settings", name: "settings", component: SettingsView },
+  { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },
+];
+
+export function installGuards(router: Router): void {
+  router.beforeEach(async (to) => {
+    const setup = useSetupStore();
+    const status = await setup.load();
+    // First install: only the wizard is reachable.
+    if (status?.mode === "setup") return to.name === "setup" ? true : { name: "setup" };
+    if (to.name === "setup") return status?.mode === "ready" ? { name: "login" } : true;
+
+    const auth = useAuthStore();
+    if (to.meta.public) {
+      if (to.name === "login" && auth.user) return { name: "overview" };
+      return true;
+    }
+    if (!auth.checked) await auth.fetchMe();
+    if (!auth.user) return { name: "login", query: to.fullPath === "/" ? {} : { redirect: to.fullPath } };
+    if (to.meta.admin && auth.user.role !== "admin") return { name: "overview" };
+    return true;
+  });
+}
+
+export function createAppRouter(history: RouterHistory = createWebHistory()): Router {
+  const router = createRouter({ history, routes });
+  installGuards(router);
+  return router;
+}
+

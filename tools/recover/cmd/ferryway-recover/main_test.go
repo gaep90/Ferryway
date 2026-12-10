@@ -1,0 +1,116 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeKey is the second key of the shared test vectors; it is not a real key.
+const fakeKey = "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ"
+
+const repoID = "01890a5d-ac96-774b-bcce-b302099a8057"
+
+// expectedPassword reads the expected password for fakeKey and repoID from the shared vectors.
+func expectedPassword(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "key-derivation-vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Vectors []struct {
+			MasterKey        string `json:"master_key"`
+			RepositoryID     string `json:"repository_id"`
+			ExpectedPassword string `json:"expected_password"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range file.Vectors {
+		if v.MasterKey == fakeKey && v.RepositoryID == repoID {
+			return v.ExpectedPassword
+		}
+	}
+	t.Fatal("vector not found")
+	return ""
+}
+
+func call(args []string, stdin string, tty bool) (code int, stdout, stderr string) {
+	var out, errOut bytes.Buffer
+	code = run(args, strings.NewReader(stdin), tty, &out, &errOut)
+	return code, out.String(), errOut.String()
+}
+
+func TestRepoPassword(t *testing.T) {
+	want := expectedPassword(t) + "\n"
+	inputs := []string{
+		fakeKey + "\n",
+		strings.ToLower(fakeKey),
+		strings.ReplaceAll(fakeKey, "-", " ") + "\r\n",
+	}
+	for i, in := range inputs {
+		for _, args := range [][]string{
+			{"repo-password", "--repository", repoID},
+			{"repo-password", "-repository=" + strings.ToUpper(repoID)},
+		} {
+			code, out, errOut := call(args, in, false)
+			if code != 0 || out != want || errOut != "" {
+				t.Errorf("input %d %v: code %d, stdout ok %v, stderr %q", i, args, code, out == want, errOut)
+			}
+		}
+	}
+}
+
+func TestErrorsNeverEchoTheKey(t *testing.T) {
+	compact := strings.ReplaceAll(fakeKey, "-", "")
+	cases := []struct {
+		name  string
+		args  []string
+		stdin string
+		tty   bool
+		code  int
+	}{
+		{"no command", nil, "", false, 2},
+		{"unknown command is the key", []string{fakeKey}, "", false, 2},
+		{"key as positional argument", []string{"repo-password", "--repository", repoID, fakeKey}, "", false, 2},
+		{"key as unknown flag", []string{"repo-password", "-" + compact}, "", false, 2},
+		{"key as repository", []string{"repo-password", "--repository", fakeKey}, "", false, 2},
+		{"missing repository", []string{"repo-password"}, fakeKey, false, 2},
+		{"terminal", []string{"repo-password", "--repository", repoID}, fakeKey, true, 2},
+		{"empty stdin", []string{"repo-password", "--repository", repoID}, "", false, 1},
+		{"truncated key", []string{"repo-password", "--repository", repoID}, fakeKey[:60], false, 1},
+		{"corrupted key", []string{"repo-password", "--repository", repoID}, "1" + fakeKey[1:], false, 1},
+		{"oversized stdin", []string{"repo-password", "--repository", repoID}, strings.Repeat(fakeKey, 100), false, 1},
+	}
+	for _, c := range cases {
+		code, out, errOut := call(c.args, c.stdin, c.tty)
+		if code != c.code {
+			t.Errorf("%s: code %d, want %d", c.name, code, c.code)
+		}
+		if out != "" {
+			t.Errorf("%s: unexpected stdout", c.name)
+		}
+		if errOut == "" {
+			t.Errorf("%s: no error message", c.name)
+		}
+		for _, secret := range []string{fakeKey, compact, fakeKey[:20], compact[:20], strings.ToLower(compact[:20])} {
+			if strings.Contains(errOut, secret) {
+				t.Errorf("%s: error output contains key material", c.name)
+			}
+		}
+	}
+}
+
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"help"}, {"--help"}, {"repo-password", "-h"}} {
+		code, out, _ := call(args, "", true)
+		if code != 0 || !strings.Contains(out, "repo-password") {
+			t.Errorf("%v: code %d", args, code)
+		}
+	}
+}

@@ -1,17 +1,27 @@
 <script setup lang="ts">
-import { useI18n } from "vue-i18n";
+import { watch } from "vue";
+import { useRoute } from "vue-router";
+import AppShell from "@/components/AppShell.vue";
+import { isLocale, useLocale } from "@/i18n";
+import { useAuthStore } from "@/stores/auth";
 
-const { t } = useI18n();
+const route = useRoute();
+const auth = useAuthStore();
+const { setLocale } = useLocale();
+
+// The signed-in user's language wins over the browser default.
+watch(
+  () => auth.user?.language,
+  (language) => {
+    if (isLocale(language)) setLocale(language);
+  },
+  { immediate: true },
+);
 </script>
 
 <template>
-  <div class="min-h-screen bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
-    <header class="border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
-      <span class="font-semibold">{{ t("app.name") }}</span>
-      <span class="ml-2 text-sm opacity-70">{{ t("app.tagline") }}</span>
-    </header>
-    <main class="p-4">
-      <RouterView />
-    </main>
-  </div>
+  <RouterView v-if="route.meta.bare" />
+  <AppShell v-else>
+    <RouterView />
+  </AppShell>
 </template>

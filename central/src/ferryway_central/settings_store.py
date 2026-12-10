@@ -1,0 +1,96 @@
+"""Typed key/value settings stored in the ``settings`` table.
+
+Declare each setting once as a :class:`SettingDef` (key, type, default) and read or write it
+with :func:`get` / :func:`set_value`. Values are validated with pydantic on both paths and stored
+as JSON. A missing row means the default. Never store secrets here (values are not encrypted).
+"""
+
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Setting
+
+
+class SettingValueError(ValueError):
+    """A value does not match the declared type of the setting."""
+
+
+@dataclass(frozen=True)
+class SettingDef[T]:
+    """Declaration of a setting. ``type_`` is any type pydantic can validate."""
+
+    key: str
+    type_: Any
+    default: T
+
+    def validate(self, value: object) -> T:
+        try:
+            result: T = TypeAdapter(self.type_).validate_python(value)
+        except ValidationError:
+            raise SettingValueError(f"invalid value for setting {self.key}") from None
+        return result
+
+    def dump(self, value: T) -> Any:
+        return TypeAdapter(self.type_).dump_python(value, mode="json")
+
+
+# --- declarations used by the foundation -------------------------------------------------
+
+AUDIT_RETENTION_DAYS = SettingDef[int]("retention.audit_days", int, 365)
+"""Audit entries older than this are purged."""
+
+AUTH_EXPIRED_RETENTION_DAYS = SettingDef[int]("retention.expired_auth_days", int, 1)
+"""Expired or revoked sessions and expired MFA challenges are purged this long after expiry."""
+
+SETUP_COMPLETED = SettingDef[bool]("setup.completed", bool, False)
+"""Set by the setup wizard's final step. Once true, a missing master key file is fatal."""
+
+# --- globals written by the setup wizard -------------------------------------------------
+
+AGENT_HOST = SettingDef[str | None]("agent.host", str | None, None)
+"""Host name or IP address agents use to reach the central's agent port."""
+
+AGENT_PORT = SettingDef[int | None]("agent.port", int | None, None)
+"""Agent port as reached by agents (may differ from the listening port behind NAT)."""
+
+TIMEZONE = SettingDef[str]("general.timezone", str, "UTC")
+"""IANA time zone used for schedules and display defaults."""
+
+LANGUAGE = SettingDef[str]("general.language", str, "en")
+"""Default language (new users, notifications)."""
+
+
+async def get[T](session: AsyncSession, definition: SettingDef[T]) -> T:
+    """Current value of ``definition`` (its default when unset)."""
+    row = await session.get(Setting, definition.key)
+    if row is None:
+        return definition.default
+    return definition.validate(row.value)
+
+
+async def set_value[T](session: AsyncSession, definition: SettingDef[T], value: T) -> None:
+    """Validate and store ``value`` (flushes; the caller commits)."""
+    stored = definition.dump(definition.validate(value))
+    row = await session.get(Setting, definition.key)
+    if row is None:
+        session.add(Setting(key=definition.key, value=stored, updated_at=utcnow()))
+    else:
+        row.value = stored
+        row.updated_at = utcnow()
+    await session.flush()
+
+
+async def reset(session: AsyncSession, definition: SettingDef[Any]) -> None:
+    """Remove the stored value so the default applies again."""
+    await session.execute(delete(Setting).where(Setting.key == definition.key))
+
+
+async def all_values(session: AsyncSession) -> dict[str, Any]:
+    """Raw stored values by key (for diagnostics and the catalog copy)."""
+    rows = await session.scalars(select(Setting))
+    return {row.key: row.value for row in rows}

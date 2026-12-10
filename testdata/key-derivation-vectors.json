@@ -1,0 +1,80 @@
+{
+  "description": "Ferryway key derivation test vectors. Fake master keys, for tests only.",
+  "master_key_format": "RFC 4648 base32, no padding, upper case, groups of 4 joined by '-' (32 bytes)",
+  "kdf": "HKDF-SHA256 (RFC 5869), no salt, output 32 bytes, info = UTF-8 label",
+  "repo_password_encoding": "base64url without padding of the derived bytes",
+  "vectors": [
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/db-secrets",
+      "expected_hex": "edce763bc96dfa857d8425f08ceb32f035b70157ffaec6a630012eb8d85b7107"
+    },
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/catalog",
+      "expected_hex": "c8affbf030484d9e2bf052147b621458e04561496983788b3a17c25c5982255b"
+    },
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/repo-password/01890a5d-ac96-774b-bcce-b302099a8057",
+      "repository_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "e13e5deabe5797b2c023cc12b29323fd3fe97f6d8a3d58d2802898becc360774",
+      "expected_password": "4T5d6r5Xl7LAI8wSspMj_T_pf22KPVjSgCiYvsw2B3Q"
+    },
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/repo-password/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "repository_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "0a3407e385c0a9df89cd87743bc04b7408230abae178b26bcea6f3978f442277",
+      "expected_password": "CjQH44XAqd-JzYd0O8BLdAgjCrrheLJrzqbzl49EInc"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/db-secrets",
+      "expected_hex": "f6e29449f8e14d4f7b480a28a140c06d8b5684564408450727f72d01d6e6ec52"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/catalog",
+      "expected_hex": "c582b64ec864bb4527544c597ebad6894155494e90c4041680b5241f4dca057a"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/repo-password/01890a5d-ac96-774b-bcce-b302099a8057",
+      "repository_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "d9813f09d8ba43a3b9a01656986a692aa4a78abf62deab1df277007fc841c7d6",
+      "expected_password": "2YE_Cdi6Q6O5oBZWmGppKqSnir9i3qsd8ncAf8hBx9Y"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/repo-password/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "repository_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "9844140d304ddc79580be77921f70a7068b1ee9f4b440a79a6cb103884707734",
+      "expected_password": "mEQUDTBN3HlYC-d5IfcKcGix7p9LRAp5pssQOIRwdzQ"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/db-secrets",
+      "expected_hex": "57cea5599101b3ea279df0cadb695972f1c0b216bdb12e32b17e232bcdf1c304"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/catalog",
+      "expected_hex": "d65b96b1acb7cee874027b7ae2f4d18ac23e720d729120adec5fd7fbaa4a4b1d"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/repo-password/01890a5d-ac96-774b-bcce-b302099a8057",
+      "repository_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "93fca05417ecca018bb144a0ecdab7284f574037687d640a66f6c78125b60f89",
+      "expected_password": "k_ygVBfsygGLsUSg7Nq3KE9XQDdofWQKZvbHgSW2D4k"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/repo-password/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "repository_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "6170699b2b34dd6ac44bd85886e3ca3eebacf7ce77c2351b550533a105597d3e",
+      "expected_password": "YXBpmys03WrES9hYhuPKPuus9853wjUbVQUzoQVZfT4"
+    }
+  ]
+}

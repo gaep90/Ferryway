@@ -1,0 +1,64 @@
+"""Runtime configuration read from environment variables (prefix ``FERRYWAY_``).
+
+Only what is needed before the database is reachable lives here; everything else is a
+setting stored in the database (see :mod:`ferryway_central.settings_store`).
+"""
+
+from pathlib import Path
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DRIVER_ALIASES = {
+    "sqlite": "sqlite+aiosqlite",
+    "postgres": "postgresql+psycopg",
+    "postgresql": "postgresql+psycopg",
+}
+
+
+class Settings(BaseSettings):
+    """Process configuration. Defaults are derived from ``data_dir``."""
+
+    model_config = SettingsConfigDict(env_prefix="FERRYWAY_", extra="ignore")
+
+    data_dir: Path = Path("/data")
+    database_url: str = Field(default="", repr=False)  # may contain a password
+    master_key_file: Path | None = None
+    cookie_secure: bool = True
+    listen_host: str = "0.0.0.0"  # noqa: S104 - the container publishes the port
+    listen_port: int = 8080
+    trusted_proxies: str = "127.0.0.1,::1"
+    """Comma-separated addresses or networks (CIDR) of reverse proxies whose
+    ``X-Forwarded-For`` / ``X-Forwarded-Proto`` headers are believed. Client addresses (audit
+    log, per-address limits) come from there; set it to the proxy's address or network."""
+    web_dir: Path | None = None
+    """Built web interface (``web/dist``) served by the central; None serves no pages."""
+
+    @model_validator(mode="after")
+    def _derive_defaults(self) -> "Settings":
+        if not self.database_url:
+            self.database_url = f"sqlite+aiosqlite:///{self.data_dir / 'ferryway.sqlite'}"
+        else:
+            scheme, sep, rest = self.database_url.partition("://")
+            if sep and scheme in _DRIVER_ALIASES:
+                self.database_url = f"{_DRIVER_ALIASES[scheme]}://{rest}"
+        if self.master_key_file is None:
+            self.master_key_file = self.data_dir / "master.key"
+        return self
+
+    @property
+    def key_file(self) -> Path:
+        """Path of the master key file (always set after validation)."""
+        assert self.master_key_file is not None
+        return self.master_key_file
+
+    @property
+    def setup_key_file(self) -> Path:
+        """Temporary key that protects the first admin's TOTP secret during the setup wizard,
+        until setup finishes; deleted then."""
+        return self.key_file.parent / "setup.key"
+
+    @property
+    def backup_dir(self) -> Path:
+        """Directory for automatic database copies taken before migrations."""
+        return self.data_dir / "backups"
