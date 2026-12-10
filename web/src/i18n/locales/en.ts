@@ -940,6 +940,7 @@ const en = {
       notReported: "Not reported by this destination",
       unknown: "Not measured yet",
       almostFull: "Almost full",
+      used: "{used} used",
     },
     lastTest: {
       never: "Never tested",

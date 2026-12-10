@@ -86,7 +86,7 @@ const presentedKey = computed(() => (form.kind === "sftp" && !editing.value ? te
 const pinnedFingerprint = computed(() => {
   const d = editing.value;
   if (!d || d.kind !== "sftp") return "";
-  return d.last_test_result?.host_key_fingerprint ?? "";
+  return d.host_key_fingerprint ?? "";
 });
 
 function validate(): boolean {

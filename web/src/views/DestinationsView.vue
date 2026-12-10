@@ -236,7 +236,12 @@ async function onStepUpDone() {
               <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.root") }}</dt>
               <dd class="font-mono text-xs break-all">{{ d.root }}</dd>
               <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.space") }}</dt>
-              <dd data-testid="destination-space">{{ spaceText(d) }}</dd>
+              <dd data-testid="destination-space">
+                {{ spaceText(d) }}
+                <span v-if="d.space_used !== null" class="text-zinc-600 dark:text-zinc-400" data-testid="destination-used">
+                  · {{ t("destinations.space.used", { used: formatBytes(d.space_used, locale) }) }}
+                </span>
+              </dd>
               <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.repositories") }}</dt>
               <dd data-testid="destination-repos">{{ d.repository_count }}</dd>
               <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.lastTest") }}</dt>

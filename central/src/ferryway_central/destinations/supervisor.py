@@ -164,46 +164,54 @@ class RcloneProcess:
                 self.up = True
                 self._failing_reported = False
                 log.info("rclone for destination %s is ready", self.name)
-                await self.on_state(self.id, True, None)
+                try:
+                    await self.on_state(self.id, True, None)
+                except Exception:
+                    log.exception("could not record the state of destination %s", self.name)
                 return
             await asyncio.sleep(0.2)
         log.warning("rclone for destination %s did not answer in time", self.name)
+
+    async def _attempt(self) -> list[str]:
+        """Start rclone once and wait for it to exit; the last error lines."""
+        self.socket.parent.mkdir(parents=True, exist_ok=True)
+        self._clear_socket()
+        with rclone.remote(self.tools, self.settings, ca_name=self.id) as r:
+            try:
+                self._proc = await asyncio.create_subprocess_exec(
+                    str(self.tools.rclone),
+                    *serve_args(self.socket, r),
+                    env=r.env,
+                    stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.PIPE,
+                    start_new_session=True,
+                )
+            except (FileNotFoundError, PermissionError):
+                self._proc = None
+                return ["rclone program not found"]
+            assert self._proc.stderr is not None
+            pump = asyncio.create_task(self._pump(self._proc.stderr, r.hidden))
+            ready = asyncio.create_task(self._wait_ready())
+            code = await self._proc.wait()
+            ready.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await ready
+            tail = await pump
+            if not self._stopping:
+                log.warning("rclone for destination %s exited with code %s", self.name, code)
+            return tail
 
     async def _run(self) -> None:
         backoff = BACKOFF_MIN
         down_since: float | None = None
         while not self._stopping:
-            self.socket.parent.mkdir(parents=True, exist_ok=True)
-            self._clear_socket()
             started = time.monotonic()
-            tail: list[str] = []
-            with rclone.remote(self.tools, self.settings, ca_name=self.id) as r:
-                try:
-                    self._proc = await asyncio.create_subprocess_exec(
-                        str(self.tools.rclone),
-                        *serve_args(self.socket, r),
-                        env=r.env,
-                        stdin=asyncio.subprocess.DEVNULL,
-                        stdout=asyncio.subprocess.DEVNULL,
-                        stderr=asyncio.subprocess.PIPE,
-                        start_new_session=True,
-                    )
-                except (FileNotFoundError, PermissionError):
-                    self._proc = None
-                    tail = ["rclone program not found"]
-                if self._proc is not None:
-                    assert self._proc.stderr is not None
-                    pump = asyncio.create_task(self._pump(self._proc.stderr, r.hidden))
-                    ready = asyncio.create_task(self._wait_ready())
-                    code = await self._proc.wait()
-                    ready.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await ready
-                    tail = await pump
-                    if not self._stopping:
-                        log.warning(
-                            "rclone for destination %s exited with code %s", self.name, code
-                        )
+            try:
+                tail = await self._attempt()
+            except Exception as err:  # never let the supervision task die
+                log.exception("could not run rclone for destination %s", self.name)
+                tail = [f"could not start rclone ({type(err).__name__})"]
             was_up = self.up
             self.up = False
             if self._stopping:
@@ -220,7 +228,10 @@ class RcloneProcess:
             if not self._failing_reported and now - down_since >= FAILING_AFTER:
                 self._failing_reported = True
                 # TODO(stage 7): raise the "destination unreachable" alert here.
-                await self.on_state(self.id, False, self.last_error)
+                try:
+                    await self.on_state(self.id, False, self.last_error)
+                except Exception:
+                    log.exception("could not record the state of destination %s", self.name)
             delay = random.uniform(0, backoff)  # noqa: S311 - jitter, not a secret
             backoff = min(backoff * 2, BACKOFF_MAX)
             await asyncio.sleep(delay)

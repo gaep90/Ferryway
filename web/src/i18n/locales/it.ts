@@ -939,6 +939,7 @@ const it: MessageSchema = {
       notReported: "Questa destinazione non lo comunica",
       unknown: "Non ancora misurato",
       almostFull: "Quasi piena",
+      used: "{used} occupati",
     },
     lastTest: {
       never: "Mai provata",

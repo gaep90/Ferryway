@@ -19,7 +19,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from ferryway_central import audit
 from ferryway_central.api.schemas import Input
@@ -87,6 +87,8 @@ class DestinationOut(BaseModel):
     """Which secret fields are stored (values are never returned)."""
     warnings: list[str]
     """``plain_ftp``: password and data travel in clear."""
+    host_key_fingerprint: str | None
+    """SHA-256 fingerprint of the pinned SFTP host key."""
     last_test_at: datetime | None
     last_test_result: dict[str, Any] | None
     space_total: int | None
@@ -106,6 +108,16 @@ def _warnings(row: Destination) -> list[str]:
     return out
 
 
+def _fingerprint(row: Destination) -> str | None:
+    key = row.params.get("host_keys") if row.kind == DestinationKind.SFTP else None
+    if not isinstance(key, str) or not key:
+        return None
+    try:
+        return kinds.parse_host_key(key)[1]
+    except ValueError:
+        return None
+
+
 async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> DestinationOut:
     repos = await db.scalar(
         select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
@@ -113,7 +125,8 @@ async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> Dest
     stacks = await db.scalar(
         select(func.count())
         .select_from(StackDestination)
-        .where(StackDestination.destination_id == row.id)
+        .join(Stack, Stack.id == StackDestination.stack_id)
+        .where(StackDestination.destination_id == row.id, Stack.deleted_at.is_(None))
     )
     sup = _supervisor(runtime)
     return DestinationOut(
@@ -130,6 +143,7 @@ async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> Dest
         params=dict(row.params),
         secrets_set=store.secret_flags(keys, row),
         warnings=_warnings(row),
+        host_key_fingerprint=_fingerprint(row),
         last_test_at=row.last_test_at,
         last_test_result=row.last_test_result,
         space_total=row.space_total,
@@ -485,7 +499,8 @@ async def delete_destination(
         stacks = await db.scalar(
             select(func.count())
             .select_from(StackDestination)
-            .where(StackDestination.destination_id == row.id)
+            .join(Stack, Stack.id == StackDestination.stack_id)
+            .where(StackDestination.destination_id == row.id, Stack.deleted_at.is_(None))
         )
         if stacks:
             raise DestinationError(
@@ -496,6 +511,8 @@ async def delete_destination(
         await _refused(db, request, admin, "destination.delete", target, err.code)
         raise
     name = row.name
+    # Links of stacks removed from the catalogue (no repository: checked above).
+    await db.execute(delete(StackDestination).where(StackDestination.destination_id == row.id))
     await db.delete(row)
     await step_up.spend(db)
     await _audit(db, request, admin, "destination.delete", target, {"name": name})

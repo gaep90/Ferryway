@@ -72,6 +72,10 @@ async def create(
     """A grant for the operation's node on ``repository`` (flushes; the caller commits)."""
     if LOCKS.in_maintenance(repository.id):
         raise DestinationError("the central is maintaining this repository", code="repository_busy")
+    if operation.stack_id is None or operation.stack_id != repository.stack_id:
+        raise DestinationError(
+            "the operation is not on this repository's stack", code="grant_mismatch"
+        )
     if repository.status != RepositoryStatus.READY.value:
         raise DestinationError("the repository is not ready", code="repository_not_ready")
     grant = DataGrant(

@@ -393,3 +393,68 @@ def test_no_destination_secret_leaks(
         raw = Path(database_url.split("///", 1)[1]).read_bytes()
         for value in [*secrets, S3_KEY_ID]:
             assert value.encode() not in raw
+
+
+def test_supervisor_survives_a_start_error(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unexpected error while starting rclone (here: the socket directory cannot be made)
+    is retried with backoff instead of ending the supervision."""
+    monkeypatch.setattr(supervisor, "BACKOFF_MIN", 0.05)
+    out = create_destination(env, local_form(env.work / "nas"))
+    proc = env.runtime.destinations.processes[uuid.UUID(out["id"])]
+    wait_until(lambda: proc.up)
+    calls = {"n": 0}
+    real = supervisor.RcloneProcess._attempt
+
+    async def flaky(self: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise OSError("socket directory not writable")
+        return await real(self)
+
+    monkeypatch.setattr(supervisor.RcloneProcess, "_attempt", flaky)
+    os.kill(proc._proc.pid, signal.SIGKILL)
+    wait_until(lambda: calls["n"] >= 3 and proc.up, timeout=15)
+    assert not proc._task.done()
+
+
+def test_destination_used_only_by_a_removed_stack_can_be_deleted(env: Env) -> None:
+    dest = create_destination(env, local_form(env.work / "nas"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    url = f"/api/v1/destinations/{dest['id']}"
+    r = env.client.request(
+        "DELETE", url, json={"name": "nas-example"}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 409 and r.json()["code"] == "destination_has_stacks"
+
+    async def remove_stack() -> None:
+        from ferryway_central.clock import utcnow
+        from ferryway_central.db.models import Stack
+
+        async with env.runtime.session_factory() as db:
+            stack = await db.get(Stack, stack_id)
+            assert stack is not None
+            stack.deleted_at = utcnow()
+            await db.commit()
+
+    env.call(remove_stack)
+    assert env.client.get(url).json()["stack_count"] == 0
+    r = env.client.request(
+        "DELETE", url, json={"name": "nas-example"}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_pinned_fingerprint_is_reported(env: Env) -> None:
+    from ferryway_central.destinations import kinds
+
+    form = {
+        "name": "sftp-example",
+        "kind": "sftp",
+        "params": {"host": "192.0.2.30", "user": "backup", "host_keys": fake_tools.HOST_KEY},
+        "secrets": {"password": PASSWORD},
+    }
+    out = create_destination(env, form)
+    assert out["host_key_fingerprint"] == kinds.parse_host_key(fake_tools.HOST_KEY)[1]
+    assert out["last_test_result"]["host_key_fingerprint"] is None

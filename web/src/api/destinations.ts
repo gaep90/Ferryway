@@ -37,6 +37,8 @@ export interface Destination {
   params: Record<string, unknown>;
   secrets_set: Record<string, boolean>;
   warnings: string[];
+  /** SHA-256 fingerprint of the pinned SFTP host key. */
+  host_key_fingerprint: string | null;
   last_test_at: string | null;
   last_test_result: TestResult | null;
   space_total: number | null;

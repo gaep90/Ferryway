@@ -241,3 +241,35 @@ def test_grants_and_maintenance_exclude_each_other(w: World) -> None:
                 return err.code
 
     assert w.env.call(grant_during_maintenance) == "repository_busy"
+
+
+def test_grant_must_match_the_operation_stack(w: World) -> None:
+    """A grant binds an operation to its own stack's repository only."""
+    from ferryway_central.clock import utcnow
+    from ferryway_central.db.models import Operation
+    from ferryway_central.db.models_destinations import Repository
+
+    async def go() -> str:
+        async with w.env.runtime.session_factory() as db:
+            op = Operation(
+                type="backup",
+                node_id=UUID(w.a.node_id),
+                stack_id=w.stack_a,
+                status="sent",
+                requested_by="system",
+                params={},
+                deadline_at=utcnow(),
+            )
+            db.add(op)
+            await db.flush()
+            repo_b = await db.get(Repository, w.repo_b)
+            assert repo_b is not None
+            try:
+                await grants.create(
+                    db, operation=op, repository=repo_b, mode=GrantMode.WRITE, now=utcnow()
+                )
+            except DestinationError as err:
+                return err.code
+            return "created"
+
+    assert w.env.call(go) == "grant_mismatch"

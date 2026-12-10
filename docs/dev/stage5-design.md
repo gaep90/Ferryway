@@ -89,6 +89,12 @@ Technical points settled while building stage 5; the sections below are updated 
 17. **Obscuring** is implemented in Python and checked both ways against rclone 1.76.1
     (`rclone obscure` → our reveal in the unit test; our obscure → `rclone reveal` in the
     integration test).
+18. **Timeouts and certificates.** The test's 60 s limit applies to each rclone command, not to
+    a whole step (the FTPS write step runs up to 20 commands). Data requests with a `pending`
+    certificate (a renewal not confirmed yet by the agent's next Hello) are refused: only the
+    `active` certificate counts.
+19. **Grant binding.** `grants.create` refuses an operation whose stack is not the
+    repository's stack (`grant_mismatch`), and a repository that is not `ready`.
 
 ## Topology
 

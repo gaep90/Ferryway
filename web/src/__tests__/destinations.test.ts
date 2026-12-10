@@ -28,6 +28,7 @@ const NAS: Destination = {
   params: { path: "/srv/ferryway-backup" },
   secrets_set: {},
   warnings: [],
+  host_key_fingerprint: null,
   last_test_at: "2026-12-10T10:00:00Z",
   last_test_result: null,
   space_total: 2_000_000_000_000,
@@ -89,6 +90,7 @@ describe("destinations page", () => {
     const nas = w.get('[data-testid="destination-nas-example"]');
     expect(nas.get('[data-testid="destination-status"]').text()).toBe("Funziona");
     expect(nas.get('[data-testid="destination-space"]').text()).toContain("liberi su");
+    expect(nas.get('[data-testid="destination-used"]').text()).toContain("occupati");
     expect(nas.get('[data-testid="destination-repos"]').text()).toBe("2");
     const ftp = w.get('[data-testid="destination-ftp-plain"]');
     expect(ftp.get('[data-testid="destination-status"]').text()).toBe("Non funziona");
