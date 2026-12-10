@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central import audit, clock
+from ferryway_central import alerts, audit, clock
 from ferryway_central.db.models import LoginState, Outcome, User
 from ferryway_central.ids import uuid7
 
@@ -83,12 +83,14 @@ async def register_failure(
         detail={"minutes": int(LoginState.LOCK_DURATION.total_seconds() // 60)},
     )
     log.warning("user %s locked after %d failures", user.id, LoginState.MAX_FAILURES)
-    # TODO(stage 7): raise the "repeated failed logins" alert here.
+    await alerts.failed_logins(db, user, LoginState.MAX_FAILURES)
     return True
 
 
 async def reset(db: AsyncSession, state: LoginState) -> None:
-    """Clear failures and any lock (after a complete login)."""
+    """Clear failures and any lock (after a complete login); closes the "repeated failed
+    sign-ins" alert of the user."""
     state.failed_count = 0
     state.locked_until = None
     await db.flush()
+    await alerts.signed_in(db, state.user_id)

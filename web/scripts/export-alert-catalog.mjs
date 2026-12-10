@@ -1,0 +1,28 @@
+// Exports the alert message texts of every web catalog (alerts.events, alerts.severities,
+// alerts.message) to one JSON file, read by the central to write channel messages in each
+// channel's language. Usage: node scripts/export-alert-catalog.mjs <output.json>
+// (./dev alerts-catalog). Node strips the TypeScript types of the catalog files.
+import { readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dir = join(here, "..", "src", "i18n", "locales");
+const out = process.argv[2];
+if (!out) {
+  console.error("usage: node scripts/export-alert-catalog.mjs <output.json>");
+  process.exit(1);
+}
+
+export function alertCatalog(catalog) {
+  const { events, severities, message } = catalog.alerts;
+  return { events, severities, message };
+}
+
+const result = {};
+for (const file of readdirSync(dir).filter((f) => f.endsWith(".ts")).sort()) {
+  const mod = await import(pathToFileURL(join(dir, file)).href);
+  result[file.replace(/\.ts$/, "")] = alertCatalog(mod.default);
+}
+writeFileSync(out, JSON.stringify(result, null, 2) + "\n");
+console.log(`wrote ${Object.keys(result).join(", ")} to ${out}`);

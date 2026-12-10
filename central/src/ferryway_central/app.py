@@ -7,10 +7,10 @@ mark every node disconnected -> load or create the internal proxy secret -> writ
 agent port certificate files (then hourly) -> start the rclone process of every enabled
 destination (stage 5) -> start the node monitor -> mark operations left
 open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), start the
-operation sweepers (fast reads and backups) and the Portainer matching
-(every 5 minutes). While setup is not completed a new setup code is generated and logged once
-at WARNING. Shutdown closes the agent channels, stops the operation and Portainer tasks,
-cancels the background tasks and releases the lease.
+operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes) and the
+alert worker (deliveries and alert checks; stage 7). While setup is not completed a new setup
+code is generated and logged once at WARNING. Shutdown closes the agent channels, stops the
+operation and Portainer tasks, cancels the background tasks and releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
 application (:mod:`ferryway_central.agent_api`, port 8081) available as
@@ -54,6 +54,7 @@ from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery.copier import CatalogCopier
@@ -185,8 +186,10 @@ def create_app(
             log.warning(
                 "%d operations were open when the central stopped: state unknown", recovered
             )
+        notifier = Notifier(runtime.session_factory, lambda: runtime.keys)
         app.state.runtime = runtime
         app.state.monitor = monitor
+        app.state.notifier = notifier
         agent_app.state.runtime = runtime
         tasks = [
             asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
@@ -198,7 +201,9 @@ def create_app(
             asyncio.create_task(portainer.run()),
             asyncio.create_task(rclone_sup.housekeeping()),
             asyncio.create_task(catalog.run()),
+            asyncio.create_task(notifier.run()),
         ]
+        app.state.background_tasks = tasks
         portainer.trigger()
         try:
             yield

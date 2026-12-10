@@ -464,7 +464,11 @@ def test_reachability_timing_and_alert(
 ) -> None:
     client, agent, admin = env
     calls: list[tuple[str, Any]] = []
-    monkeypatch.setattr(alerts, "node_unreachable", lambda n, since: calls.append((n.name, since)))
+
+    async def node_unreachable(_db: Any, n: Any, since: Any) -> None:
+        calls.append((n.name, since))
+
+    monkeypatch.setattr(alerts, "node_unreachable", node_unreachable)
     monitor = client.app.state.monitor  # type: ignore[attr-defined]
     portal = client.portal
     assert portal is not None
@@ -497,9 +501,11 @@ def test_certificate_expiry_alert(
 ) -> None:
     client, agent, admin = env
     calls: list[str] = []
-    monkeypatch.setattr(
-        alerts, "certificate_not_renewed", lambda _node, cert: calls.append(cert.serial)
-    )
+
+    async def certificate_not_renewed(_db: Any, _node: Any, cert: Any) -> None:
+        calls.append(cert.serial)
+
+    monkeypatch.setattr(alerts, "certificate_not_renewed", certificate_not_renewed)
     monitor = client.app.state.monitor  # type: ignore[attr-defined]
     add_node(client, agent, c, admin)
     assert client.portal is not None
@@ -928,9 +934,11 @@ def test_certificate_alert_window_scales_with_lifetime(
 ) -> None:
     client, agent, admin = env
     calls: list[str] = []
-    monkeypatch.setattr(
-        alerts, "certificate_not_renewed", lambda _node, cert: calls.append(cert.serial)
-    )
+
+    async def certificate_not_renewed(_db: Any, _node: Any, cert: Any) -> None:
+        calls.append(cert.serial)
+
+    monkeypatch.setattr(alerts, "certificate_not_renewed", certificate_not_renewed)
     r = client.patch(
         "/api/v1/settings/nodes",
         json={"cert_lifetime_seconds": 600},

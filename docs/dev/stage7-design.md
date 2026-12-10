@@ -240,7 +240,30 @@ placeholders. A new language needs no Python change.
 11. Alert retention: closed alerts 180 days (setting).
 12. Health endpoint: unauthenticated, status only.
 13. Ping sender: GET only; retries 10 s, 30 s, 90 s.
-14. Delivery is at least once (a crash between send and commit repeats one message).
+14. Delivery is at least once (a crash between send and commit repeats one message). Each
+    delivery is claimed before the send (conditional update of `next_attempt_at`), so two runs
+    never send the same message at the same time.
+15. A channel without a language gets the installation language (setup wizard setting).
+16. Deleting a channel drops its waiting messages and its delivery rows; the alerts stay.
+17. Channel requests ignore proxy and `.netrc` settings from the environment (as the Portainer
+    client does). A central that reaches the Internet only through an HTTP proxy cannot reach
+    `api.telegram.org`; a self-hosted Bot API server or a webhook gateway on the LAN works.
+18. The node monitor reads the open alerts in its read transaction and opens a write
+    transaction only when an alert must be opened or closed.
+19. Alert worker loop: sleeps first, then works (like the other background loops), so a short
+    run of the central does no alert work.
+
+## Open points for the integrator
+
+- Stages that call hooks: use the async functions of `ferryway_central.alerts` inside the
+  transaction that records the condition (`await alerts.backup_failed(db, stack, node_name,
+  op_id, reason)` ... and the matching `backup_succeeded`). The stage 6 design names
+  `alerts.operation_unknown(op)`: not needed, the worker checks unknown operations itself.
+- Migration `s7_0001` has `down_revision = "0003"`; the merge chain must re-point it.
+  `./dev py-migration` numbers new revisions with `int(head) + 1` and fails while the head id is
+  not numeric.
+- `catalog.json` must be regenerated (`./dev alerts-catalog`) after a merge that touches the
+  `alerts` keys of the web catalogs; the web test fails otherwise.
 
 ## Tests
 

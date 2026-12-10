@@ -1,0 +1,194 @@
+{
+  "en": {
+    "events": {
+      "stack_not_restarted": {
+        "name": "Stack not running after an operation",
+        "title": "Stack {stack} on {node} did not come back up after an operation",
+        "resolved": "Stack {stack} on {node} is running again"
+      },
+      "integrity_check_failed": {
+        "name": "Integrity check failed",
+        "title": "Integrity check failed for {stack} on destination {destination}",
+        "resolved": "Integrity check of {stack} on destination {destination} passed again"
+      },
+      "restore_test_failed": {
+        "name": "Restore test failed",
+        "title": "Restore test failed for {stack}",
+        "resolved": "Restore test of {stack} passed again"
+      },
+      "backup_failed": {
+        "name": "Backup failed",
+        "title": "Backup of {stack} on {node} failed",
+        "resolved": "Backup of {stack} on {node} succeeded again"
+      },
+      "round_skipped": {
+        "name": "Round skipped",
+        "title": "Backup rounds skipped: {rounds}",
+        "resolved": "Backup rounds start on time again"
+      },
+      "stack_skipped_node_unreachable": {
+        "name": "Stacks skipped, node unreachable",
+        "title": "Stacks skipped because node {node} was unreachable: {stacks}",
+        "resolved": "Node {node} is reachable for backup rounds again"
+      },
+      "node_unreachable": {
+        "name": "Node unreachable for 10 minutes",
+        "title": "Node {node} unreachable since {since}",
+        "resolved": "Node {node} is reachable again"
+      },
+      "operation_unknown": {
+        "name": "Operation outcome unknown for over an hour",
+        "title": "Outcome of operation {operation} on node {node} unknown for more than an hour",
+        "resolved": "Outcome of operation {operation} on node {node} is known"
+      },
+      "unknown_copy": {
+        "name": "Unknown copy in a repository",
+        "title": "Unknown copy found in the repository of {stack} on destination {destination}",
+        "resolved": "Unknown copy in the repository of {stack} handled"
+      },
+      "copy_incomplete": {
+        "name": "Incomplete copy",
+        "title": "Copy of {stack} on {node} is incomplete: some files could not be read",
+        "resolved": "Copies of {stack} on {node} are complete again"
+      },
+      "destination_almost_full": {
+        "name": "Destination almost full",
+        "title": "Destination {destination} is almost full",
+        "resolved": "Destination {destination} has enough free space again"
+      },
+      "certificate_not_renewed": {
+        "name": "Agent certificate not renewed",
+        "title": "Certificate of node {node} expires on {expires} and has not been renewed",
+        "resolved": "Certificate of node {node} renewed"
+      },
+      "failed_logins": {
+        "name": "Repeated failed sign-ins",
+        "title": "Repeated failed sign-ins: user {user} is locked for a few minutes",
+        "resolved": "User {user} signed in successfully"
+      },
+      "agent_outdated": {
+        "name": "Agent needs an update",
+        "title": "The agent on node {node} needs an update (version {version})",
+        "resolved": "The agent on node {node} is up to date"
+      },
+      "migration_waiting": {
+        "name": "Migration waiting for confirmation for 7 days",
+        "title": "Migration of {stack} has been waiting for confirmation for 7 days",
+        "resolved": "Migration of {stack} is no longer waiting"
+      },
+      "round_summary": {
+        "name": "End of round summary",
+        "title": "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped",
+        "resolved": "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped"
+      }
+    },
+    "severities": {
+      "critical": "Critical",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low",
+      "info": "Information"
+    },
+    "message": {
+      "resolved": "Resolved",
+      "details": "Details: {link}",
+      "testTitle": "Test message from Ferryway: channel {channel} works"
+    }
+  },
+  "it": {
+    "events": {
+      "stack_not_restarted": {
+        "name": "Stack non ripartito dopo un'operazione",
+        "title": "Lo stack {stack} su {node} non è ripartito dopo un'operazione",
+        "resolved": "Lo stack {stack} su {node} è di nuovo in funzione"
+      },
+      "integrity_check_failed": {
+        "name": "Controllo di integrità fallito",
+        "title": "Controllo di integrità fallito per {stack} sulla destinazione {destination}",
+        "resolved": "Il controllo di integrità di {stack} sulla destinazione {destination} è di nuovo riuscito"
+      },
+      "restore_test_failed": {
+        "name": "Test di ripristino fallito",
+        "title": "Test di ripristino fallito per {stack}",
+        "resolved": "Il test di ripristino di {stack} è di nuovo riuscito"
+      },
+      "backup_failed": {
+        "name": "Backup fallito",
+        "title": "Il backup di {stack} su {node} è fallito",
+        "resolved": "Il backup di {stack} su {node} è di nuovo riuscito"
+      },
+      "round_skipped": {
+        "name": "Giro saltato",
+        "title": "Giri di backup saltati: {rounds}",
+        "resolved": "I giri di backup partono di nuovo in orario"
+      },
+      "stack_skipped_node_unreachable": {
+        "name": "Stack saltati, nodo non raggiungibile",
+        "title": "Stack saltati perché il nodo {node} non era raggiungibile: {stacks}",
+        "resolved": "Il nodo {node} è di nuovo raggiungibile per i giri di backup"
+      },
+      "node_unreachable": {
+        "name": "Nodo non raggiungibile da 10 minuti",
+        "title": "Il nodo {node} non è raggiungibile da {since}",
+        "resolved": "Il nodo {node} è di nuovo raggiungibile"
+      },
+      "operation_unknown": {
+        "name": "Esito di un'operazione sconosciuto da più di un'ora",
+        "title": "L'esito dell'operazione {operation} sul nodo {node} è sconosciuto da più di un'ora",
+        "resolved": "L'esito dell'operazione {operation} sul nodo {node} è noto"
+      },
+      "unknown_copy": {
+        "name": "Copia sconosciuta in un repository",
+        "title": "Trovata una copia sconosciuta nel repository di {stack} sulla destinazione {destination}",
+        "resolved": "La copia sconosciuta nel repository di {stack} è stata gestita"
+      },
+      "copy_incomplete": {
+        "name": "Copia incompleta",
+        "title": "La copia di {stack} su {node} è incompleta: alcuni file non si sono potuti leggere",
+        "resolved": "Le copie di {stack} su {node} sono di nuovo complete"
+      },
+      "destination_almost_full": {
+        "name": "Destinazione quasi piena",
+        "title": "La destinazione {destination} è quasi piena",
+        "resolved": "La destinazione {destination} ha di nuovo spazio sufficiente"
+      },
+      "certificate_not_renewed": {
+        "name": "Certificato dell'agente non rinnovato",
+        "title": "Il certificato del nodo {node} scade il {expires} e non è stato rinnovato",
+        "resolved": "Il certificato del nodo {node} è stato rinnovato"
+      },
+      "failed_logins": {
+        "name": "Accessi falliti ripetuti",
+        "title": "Accessi falliti ripetuti: l'utente {user} è bloccato per qualche minuto",
+        "resolved": "L'utente {user} ha eseguito l'accesso correttamente"
+      },
+      "agent_outdated": {
+        "name": "Agente da aggiornare",
+        "title": "L'agente sul nodo {node} va aggiornato (versione {version})",
+        "resolved": "L'agente sul nodo {node} è aggiornato"
+      },
+      "migration_waiting": {
+        "name": "Migrazione in attesa di conferma da 7 giorni",
+        "title": "La migrazione di {stack} attende la conferma da 7 giorni",
+        "resolved": "La migrazione di {stack} non è più in attesa"
+      },
+      "round_summary": {
+        "name": "Riepilogo di fine giro",
+        "title": "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati",
+        "resolved": "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati"
+      }
+    },
+    "severities": {
+      "critical": "Critica",
+      "high": "Alta",
+      "medium": "Media",
+      "low": "Bassa",
+      "info": "Informativa"
+    },
+    "message": {
+      "resolved": "Risolto",
+      "details": "Dettagli: {link}",
+      "testTitle": "Messaggio di prova da Ferryway: il canale {channel} funziona"
+    }
+  }
+}

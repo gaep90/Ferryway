@@ -1,0 +1,76 @@
+import type { AlertItem, Severity } from "@/api/alerts";
+
+/** Parameters holding an ISO 8601 time (formatted in the user's language). */
+const TIME_PARAMS = new Set(["since", "expires"]);
+
+/** The parameters of an alert as display strings for the message catalog. */
+export function displayParams(
+  item: Pick<AlertItem, "params">,
+  formatTime: (iso: string) => string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(item.params)) {
+    if (value === null || value === undefined) out[key] = "–";
+    else if (Array.isArray(value)) out[key] = value.length ? value.join(", ") : "–";
+    else if (TIME_PARAMS.has(key) && typeof value === "string") out[key] = formatTime(value);
+    else out[key] = String(value);
+  }
+  return out;
+}
+
+/** Placeholders a title may use, so a missing parameter reads as a dash, not as empty text. */
+export const TITLE_PARAMS = [
+  "stack",
+  "node",
+  "destination",
+  "rounds",
+  "stacks",
+  "since",
+  "operation",
+  "expires",
+  "user",
+  "version",
+  "round",
+  "succeeded",
+  "failed",
+  "skipped",
+];
+
+export function titleParams(
+  item: Pick<AlertItem, "params">,
+  formatTime: (iso: string) => string,
+): Record<string, string> {
+  return { ...Object.fromEntries(TITLE_PARAMS.map((p) => [p, "–"])), ...displayParams(item, formatTime) };
+}
+
+export const SEVERITY_TONE: Record<Severity, "danger" | "warning" | "info" | "neutral"> = {
+  critical: "danger",
+  high: "danger",
+  medium: "warning",
+  low: "info",
+  info: "neutral",
+};
+
+/** Message key of a delivery error code (`http_<status>` maps to the generic HTTP message). */
+export function deliveryErrorKey(code: string | null): { key: string; status?: string } {
+  if (!code) return { key: "alerts.errors.other" };
+  const http = /^http_(\d{3})$/.exec(code);
+  if (http) return { key: "alerts.errors.http", status: http[1] };
+  const known = ["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed"];
+  return { key: known.includes(code) ? `alerts.errors.${code}` : "alerts.errors.other" };
+}
+
+/** Message key of an API error code of the alerts endpoints, or null. */
+export function apiErrorKey(code: string | null): string | null {
+  const known = [
+    "channel_name_taken",
+    "channel_invalid",
+    "placeholder_unknown",
+    "body_invalid",
+    "secret_missing",
+    "not_lasting",
+    "already_closed",
+    "decrypt_failed",
+  ];
+  return code && known.includes(code) ? `alerts.errors.${code}` : null;
+}

@@ -17,6 +17,7 @@ from ferryway_central.auth.deps import StepUpRefusedError
 from ferryway_central.auth.flow import AuthError
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.nodes.errors import NodeError
+from ferryway_central.notify.channels import ChannelError
 from ferryway_central.operations.dispatcher import OperationRefusedError
 from ferryway_central.portainer.client import PortainerError
 from ferryway_central.security.passwords import HasherBusyError
@@ -46,6 +47,7 @@ async def domain_error(_request: Request, exc: Exception) -> JSONResponse:
 DOMAIN_ERRORS: tuple[type[Exception], ...] = (
     AuthError,
     AccountError,
+    ChannelError,
     DestinationError,
     HasherBusyError,
     NodeError,

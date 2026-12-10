@@ -1,0 +1,93 @@
+"""The events of the specification ("Notifiche e battito", eventi) with their severities.
+
+*Lasting* events have one open alert per ``(event, key)`` while the condition lasts, then a
+"resolved" message. *One-shot* events are created closed and never deduplicated.
+"""
+
+import enum
+from dataclasses import dataclass
+
+
+class Severity(enum.StrEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    INFO = "info"
+
+    @property
+    def rank(self) -> int:
+        """Higher is more severe."""
+        return _RANK[self]
+
+
+_RANK = {
+    Severity.INFO: 0,
+    Severity.LOW: 1,
+    Severity.MEDIUM: 2,
+    Severity.HIGH: 3,
+    Severity.CRITICAL: 4,
+}
+
+
+class Kind(enum.StrEnum):
+    LASTING = "lasting"
+    ONE_SHOT = "one_shot"
+
+
+class EventId(enum.StrEnum):
+    STACK_NOT_RESTARTED = "stack_not_restarted"
+    INTEGRITY_CHECK_FAILED = "integrity_check_failed"
+    RESTORE_TEST_FAILED = "restore_test_failed"
+    BACKUP_FAILED = "backup_failed"
+    ROUND_SKIPPED = "round_skipped"
+    STACK_SKIPPED_NODE_UNREACHABLE = "stack_skipped_node_unreachable"
+    NODE_UNREACHABLE = "node_unreachable"
+    OPERATION_UNKNOWN = "operation_unknown"
+    UNKNOWN_COPY = "unknown_copy"
+    COPY_INCOMPLETE = "copy_incomplete"
+    DESTINATION_ALMOST_FULL = "destination_almost_full"
+    CERTIFICATE_NOT_RENEWED = "certificate_not_renewed"
+    FAILED_LOGINS = "failed_logins"
+    AGENT_OUTDATED = "agent_outdated"
+    MIGRATION_WAITING = "migration_waiting"
+    ROUND_SUMMARY = "round_summary"
+
+
+@dataclass(frozen=True)
+class Event:
+    id: EventId
+    severity: Severity
+    kind: Kind = Kind.LASTING
+
+    @property
+    def lasting(self) -> bool:
+        return self.kind == Kind.LASTING
+
+
+_TABLE = (
+    Event(EventId.STACK_NOT_RESTARTED, Severity.CRITICAL),
+    Event(EventId.INTEGRITY_CHECK_FAILED, Severity.CRITICAL),
+    Event(EventId.RESTORE_TEST_FAILED, Severity.CRITICAL),
+    Event(EventId.BACKUP_FAILED, Severity.HIGH),
+    Event(EventId.ROUND_SKIPPED, Severity.HIGH),
+    Event(EventId.STACK_SKIPPED_NODE_UNREACHABLE, Severity.HIGH),
+    Event(EventId.NODE_UNREACHABLE, Severity.HIGH),
+    Event(EventId.OPERATION_UNKNOWN, Severity.HIGH),
+    Event(EventId.UNKNOWN_COPY, Severity.HIGH),
+    Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
+    Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
+    Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),
+    Event(EventId.FAILED_LOGINS, Severity.MEDIUM),
+    Event(EventId.AGENT_OUTDATED, Severity.LOW),
+    Event(EventId.MIGRATION_WAITING, Severity.LOW),
+    Event(EventId.ROUND_SUMMARY, Severity.INFO, Kind.ONE_SHOT),
+)
+
+EVENTS: dict[EventId, Event] = {e.id: e for e in _TABLE}
+"""Every event, in the order of the specification's table."""
+
+
+def get(event: EventId | str) -> Event:
+    """The event with this id; ``KeyError`` for an unknown id."""
+    return EVENTS[EventId(event)]

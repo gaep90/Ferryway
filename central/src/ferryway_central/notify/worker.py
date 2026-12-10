@@ -1,0 +1,280 @@
+"""The delivery worker and the periodic alert checks (one task, started by the lifespan).
+
+- Every :data:`DELIVERY_EVERY`: due pending deliveries, oldest first, at most
+  :data:`BATCH` per run. A failure is retried after :data:`RETRY_WAITS` (1 attempt plus 3
+  retries, growing waits; specification: 3 retries with growing waits); Telegram's
+  ``retry_after`` is honoured when longer, up to :data:`MAX_RETRY_AFTER`. After the last
+  attempt the delivery is ``failed`` and stays marked in the web app. A message for a channel
+  that is disabled or gone is cancelled. Delivery is at least once: a central stopped between
+  a send and the commit sends that message again after the restart.
+- Every :data:`CHECK_EVERY`: operations whose outcome has been unknown for more than
+  :data:`UNKNOWN_AFTER` raise ``operation_unknown``; the alert closes when the operation leaves
+  ``unknown``. Fast reads are left out: they have no journal and go unknown on every disconnect.
+- Every :data:`PURGE_EVERY`: closed alerts older than the retention setting are deleted with
+  their deliveries and read marks (audited as ``alerts.purge``).
+"""
+
+import asyncio
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ferryway_central import audit, settings_store
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Node, Operation, OperationStatus, Stack
+from ferryway_central.db.models_alerts import (
+    Alert,
+    AlertChannel,
+    AlertDelivery,
+    AlertStatus,
+    DeliveryKind,
+    DeliveryStatus,
+)
+from ferryway_central.notify import service
+from ferryway_central.notify import settings as alert_settings
+from ferryway_central.notify.channels import ChannelError, unseal
+from ferryway_central.notify.events import EventId
+from ferryway_central.notify.senders import Message, Result, Sender
+from ferryway_central.security.keys import KeySet
+
+log = logging.getLogger(__name__)
+
+DELIVERY_EVERY = timedelta(seconds=5)
+CHECK_EVERY = timedelta(minutes=1)
+PURGE_EVERY = timedelta(hours=1)
+BATCH = 20
+RETRY_WAITS = (timedelta(seconds=30), timedelta(minutes=2), timedelta(minutes=8))
+MAX_ATTEMPTS = 1 + len(RETRY_WAITS)
+MAX_RETRY_AFTER = timedelta(hours=1)
+CLAIM = timedelta(minutes=1)
+"""A delivery being sent is not due again before this (longer than the request timeout)."""
+UNKNOWN_AFTER = timedelta(hours=1)
+FAST_READS = ("inventory", "definition.read")
+"""Operation types without a journal on the agent (stage 4): never alerted as unknown."""
+
+
+def operation_key(op_id: UUID) -> str:
+    return f"operation:{op_id}"
+
+
+@dataclass
+class Notifier:
+    session_factory: async_sessionmaker[AsyncSession]
+    keys: Callable[[], KeySet | None]
+    """The current key set (None in setup mode)."""
+    sender: Sender = field(default_factory=Sender)
+    last_run_at: datetime | None = None
+    _last_check: datetime | None = None
+    _last_purge: datetime | None = None
+
+    # --- deliveries ---------------------------------------------------------------------
+
+    async def deliver_due(self, now: datetime | None = None) -> int:
+        """Send the due deliveries; returns how many were attempted."""
+        now = now or utcnow()
+        key_set = self.keys()
+        if key_set is None:
+            return 0
+        async with self.session_factory() as db:
+            due = list(
+                await db.scalars(
+                    select(AlertDelivery.id)
+                    .where(
+                        AlertDelivery.status == DeliveryStatus.PENDING.value,
+                        AlertDelivery.next_attempt_at <= now,
+                    )
+                    .order_by(AlertDelivery.created_at, AlertDelivery.id)
+                    .limit(BATCH)
+                )
+            )
+        for delivery_id in due:
+            try:
+                await self._deliver(delivery_id, key_set, now)
+            except Exception:
+                log.exception("alert delivery %s failed unexpectedly", delivery_id)
+        return len(due)
+
+    async def _deliver(self, delivery_id: UUID, key_set: KeySet, now: datetime) -> None:
+        async with self.session_factory() as db:
+            # Claim it: a parallel run (or a second call) skips a delivery being sent.
+            claimed = await db.execute(
+                update(AlertDelivery)
+                .where(
+                    AlertDelivery.id == delivery_id,
+                    AlertDelivery.status == DeliveryStatus.PENDING.value,
+                    AlertDelivery.next_attempt_at <= now,
+                )
+                .values(next_attempt_at=now + CLAIM)
+            )
+            await db.commit()
+            assert isinstance(claimed, CursorResult)
+            if claimed.rowcount != 1:
+                return
+            delivery = await db.get(AlertDelivery, delivery_id)
+            if delivery is None:
+                return
+            channel = await db.get(AlertChannel, delivery.channel_id)
+            alert = await db.get(Alert, delivery.alert_id)
+            if channel is None or alert is None or not channel.enabled:
+                delivery.status = DeliveryStatus.CANCELLED.value
+                await db.commit()
+                return
+            message = service.build_message(
+                alert,
+                language=channel.language,
+                resolved=delivery.kind == DeliveryKind.RESOLVED.value,
+                web_url=await service.web_url(db),
+                zone=await service.installation_zone(db),
+            )
+            try:
+                cfg = unseal(key_set.db_secrets, channel)
+            except ChannelError as err:
+                result = Result(False, err.code)
+            else:
+                await db.rollback()  # no transaction stays open during the request
+                result = await self.sender.send(cfg, message, now=now)
+            await self._record(db, delivery_id, result, now)
+
+    async def _record(
+        self, db: AsyncSession, delivery_id: UUID, result: Result, now: datetime
+    ) -> None:
+        delivery = await db.get(AlertDelivery, delivery_id, populate_existing=True)
+        if delivery is None or delivery.status != DeliveryStatus.PENDING.value:
+            await db.commit()
+            return
+        channel = await db.get(AlertChannel, delivery.channel_id, populate_existing=True)
+        delivery.attempts += 1
+        if result.ok:
+            delivery.status = DeliveryStatus.SENT.value
+            delivery.sent_at = now
+            delivery.last_error = None
+            if channel is not None:
+                channel.last_sent_at = now
+        else:
+            delivery.last_error = result.error
+            if channel is not None:
+                channel.last_error = result.error
+                channel.last_error_at = now
+            if delivery.attempts >= MAX_ATTEMPTS:
+                delivery.status = DeliveryStatus.FAILED.value
+                log.warning(
+                    "alert message %s not delivered after %d attempts: %s",
+                    delivery.id,
+                    delivery.attempts,
+                    result.error,
+                )
+            else:
+                wait = RETRY_WAITS[delivery.attempts - 1]
+                if result.retry_after:
+                    wait = max(wait, min(timedelta(seconds=result.retry_after), MAX_RETRY_AFTER))
+                delivery.next_attempt_at = now + wait
+        await db.commit()
+
+    async def send_test(self, channel_id: UUID, now: datetime | None = None) -> Result:
+        """One attempt, no retry, nothing stored but the channel's last result."""
+        now = now or utcnow()
+        key_set = self.keys()
+        if key_set is None:
+            return Result(False, "other")
+        async with self.session_factory() as db:
+            channel = await db.get(AlertChannel, channel_id)
+            if channel is None:
+                return Result(False, "other")
+            try:
+                cfg = unseal(key_set.db_secrets, channel)
+            except ChannelError as err:
+                return Result(False, err.code)
+            message: Message = service.test_message(
+                channel.name, language=channel.language, web_url=await service.web_url(db), now=now
+            )
+        return await self.sender.send(cfg, message, now=now)
+
+    # --- checks ---------------------------------------------------------------------------
+
+    async def check_unknown_operations(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        async with self.session_factory() as db:
+            late = list(
+                await db.execute(
+                    select(Operation, Node.name, Stack.name)
+                    .join(Node, Node.id == Operation.node_id)
+                    .outerjoin(Stack, Stack.id == Operation.stack_id)
+                    .where(
+                        Operation.status == OperationStatus.UNKNOWN.value,
+                        Operation.type.not_in(FAST_READS),
+                        Operation.finished_at <= now - UNKNOWN_AFTER,
+                    )
+                )
+            )
+            late_keys = set()
+            for op, node_name, stack_name in late:
+                key = operation_key(op.id)
+                late_keys.add(key)
+                if await service.find_open(db, EventId.OPERATION_UNKNOWN, key) is None:
+                    await service.raise_alert(
+                        db,
+                        EventId.OPERATION_UNKNOWN,
+                        key,
+                        {
+                            "operation": op.type,
+                            "operation_id": str(op.id),
+                            "node": node_name,
+                            "stack": stack_name,
+                            "since": op.finished_at.isoformat() if op.finished_at else None,
+                        },
+                        node_id=op.node_id,
+                        stack_id=op.stack_id,
+                        operation_id=op.id,
+                        now=now,
+                    )
+            for key in await service.open_keys(db, EventId.OPERATION_UNKNOWN) - late_keys:
+                await service.close_alert(db, EventId.OPERATION_UNKNOWN, key, now=now)
+            await db.commit()
+
+    async def purge(self, now: datetime | None = None) -> int:
+        now = now or utcnow()
+        async with self.session_factory.begin() as db:
+            days = await settings_store.get(db, alert_settings.RETENTION_DAYS)
+            result = await db.execute(
+                delete(Alert).where(
+                    Alert.status == AlertStatus.CLOSED.value,
+                    Alert.closed_at < now - timedelta(days=days),
+                )
+            )
+            assert isinstance(result, CursorResult)
+            count = int(result.rowcount)
+            if count:
+                await audit.record(
+                    db,
+                    action="alerts.purge",
+                    at=now,
+                    detail={"alerts": count, "retention_days": days},
+                )
+        return count
+
+    # --- loop -----------------------------------------------------------------------------
+
+    async def tick(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        self.last_run_at = now
+        if self._last_check is None or now - self._last_check >= CHECK_EVERY:
+            self._last_check = now
+            await self.check_unknown_operations(now)
+        if self._last_purge is None or now - self._last_purge >= PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
+        await self.deliver_due(now)
+
+    async def run(self, every: timedelta = DELIVERY_EVERY) -> None:
+        """Tick forever (as a task); errors are logged and the loop goes on."""
+        while True:
+            await asyncio.sleep(every.total_seconds())
+            try:
+                await self.tick()
+            except Exception:
+                log.exception("alert worker run failed")
