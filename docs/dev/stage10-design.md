@@ -46,9 +46,8 @@ Technical points settled here (none changes an owner decision).
    restores `<snapshot>:<that path>`. A source missing from the snapshot fails with
    `source_missing` before anything is written.
 5. **Bind folders are restored to their original host path** (owner question 1 below): only paths
-   present in the copy, absolute and clean, no `:` or `,`, not on the stage 4 system list (Docker
-   data dir included), not used by a running container or a container outside the stack, empty or
-   explicitly confirmed. A single-file bind is refused (`unsupported_path`): restic's subfolder
+   present in the copy, absolute and clean, no `:` or `,`, not protected (rule 19), not used by a
+   running container or a container outside the stack, empty or explicitly confirmed. A single-file bind is refused (`unsupported_path`): restic's subfolder
    restore needs a directory, and restoring the parent would overwrite the parent's metadata.
 6. **Read-only repository.** Every restic call runs with `--no-lock --no-cache` (E4: a restore with
    only GET/HEAD works with `--no-lock`; the data grant of a restore is `read`).
@@ -116,7 +115,14 @@ Technical points settled here (none changes an owner decision).
     policies; `RESTORE` puts back the given ones (stateless: the central keeps them). A stack with
     no container (Portainer's stop removes them, C5) is not an error; missing containers are listed.
     The result lists the containers running at the end.
-19. **Network of the service containers.** Those that reach the repository join the agent
+19. **Protected host paths.** A restore runs `--delete`, so any host path it writes (bind folder,
+    device of a bind-backed volume, Compose working directory and files) must not be: on the
+    stage 4 system list (`/proc`, `/sys`, `/dev`, `/run`, the Docker and containerd data, a few
+    `/etc` files, `/`); a standard top-level directory itself (`/bin /boot /etc /home /lib*
+    /media /mnt /opt /root /sbin /srv /tmp /usr /var`; their subdirectories such as `/etc/<app>`
+    or `/srv/<app>` are allowed); or any parent of the Docker or containerd data (`/var/lib`).
+    Refused with `system_path`.
+20. **Network of the service containers.** Those that reach the repository join the agent
     container's network mode and networks; the probe, file writer and Compose containers have no
     network (Compose talks to the Engine through the socket; the Engine pulls).
 
@@ -241,14 +247,29 @@ one operation; the central sends the next one only after the previous result.
 ## Integration test (light, real Engine)
 
 `agent/internal/restore/integration_test.go` (build tag `integration`), run by `./dev
-go-it-restore` (new command): the test binary runs in an `alpine:3.22` container with the Docker
-socket; it starts `rclone serve restic` (`rclone/rclone:1.76.1`) over TLS with client certificates
-from `testpki` on a private network, creates a repository and a snapshot with
-`restic/restic:0.20.0` laid out like a stage 6 data snapshot and a metadata snapshot holding a
-bundle, and uses `restic/restic:0.20.0` plus the read-only mounted test binary as the helper image.
-Every object is named `${FW_IT_PREFIX:-fw-it-restore}-*` and removed at the end.
+go-it-restore` (new command; `FW_IT_COMPOSE=<host Compose 5.8.0 binary>` adds the Compose route):
+the test binary runs in an `alpine:3.22` container labelled as the agent, with the Docker socket,
+on a private network; it starts `rclone serve restic` (`rclone/rclone:1.76.1`) over TLS with client
+certificates from `testpki`, creates a repository, a data snapshot laid out like stage 6
+(`/data/volumes/<v>`, `/data/binds<path>`) and a metadata snapshot holding a bundle, and uses
+`restic/restic:0.20.0` plus the read-only mounted test binary as the helper image. Every object is
+named `${FW_IT_PREFIX:-fw-it-restore}-*` and removed at the end.
+
+Checked on Engine 29.10 (10 Dec, `FW_IT_PREFIX=wa10-it`, all passed): volume create, existed and
+conflict; network create, existed (engine-chosen gateway ignored) and conflict; restore into a new
+volume through mutual TLS with `--no-lock` and the restricted profile, manifest identical to the
+source including the root (owner 999, mode 0700); `target_not_empty`, `in_use`,
+`used_outside_stack`; in-place restore after changes (extra files deleted, identical again);
+`source_missing`; wrong password → `repository`; a bind folder restored in place, identical;
+restart policy `on-failure:4` → "no" → back; image check (`present`) and `definition_missing` on a
+data snapshot; recreate from the description (restart policy and Compose labels kept, running),
+`stack_exists` on a second try; recreate with Compose 5.8.0 (files written to a new working
+directory, `.env` applied, working-dir label right), then `files_differ` after a local edit; no
+service container left.
 
 ## Evidence (stage 10 checks, `spikes/stage10/`)
+
+Scripts only (results here): every object `wa10-*`, removed at the end; Engine 29.10, 10 Dec.
 
 **R1 – restore profile** (`r1-restore-profile.sh`, restic 0.20.0). Profile: read-only root, tmpfs
 `/tmp`, `no-new-privileges`, no network, `CapDrop ALL` plus `CAPS`, `--no-lock --no-cache --json

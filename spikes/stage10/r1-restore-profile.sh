@@ -26,10 +26,10 @@ manifest() { # manifest <volume>: type, mode, owner, size, mtime, link target, l
 }
 docker run --rm -v $SRC:/v alpine:3.22 sh -c '
   chown 70:70 /v && chmod 750 /v
-  mkdir -p /v/app/sub /v/private && echo one > /v/app/a.txt && echo two > /v/app/sub/b.txt
+  mkdir -p /v/app/sub /v/owneronly && echo one > /v/app/a.txt && echo two > /v/app/sub/b.txt
   head -c 300000 /dev/urandom > /v/app/big.bin && chown 1234:5678 /v/app/a.txt && chmod 640 /v/app/a.txt
-  chown 2000:2000 /v/private && chmod 700 /v/private && echo s > /v/private/secret && chmod 400 /v/private/secret
-  chown 2000:2000 /v/private/secret && echo r > /v/root0000 && chmod 0000 /v/root0000
+  chown 2000:2000 /v/owneronly && chmod 700 /v/owneronly && echo s > /v/owneronly/secret && chmod 400 /v/owneronly/secret
+  chown 2000:2000 /v/owneronly/secret && echo r > /v/root0000 && chmod 0000 /v/root0000
   echo g > /v/app/setgid && chown 1234:4321 /v/app/setgid && chmod 2755 /v/app/setgid
   ln -s app/a.txt /v/link && ln /v/app/sub/b.txt /v/hard.txt && touch -d "2020-01-02 03:04:05" /v/app/sub/b.txt
   mkfifo /v/fifo'
