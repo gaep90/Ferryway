@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw, type Router, type 
 import { useAuthStore } from "@/stores/auth";
 import { useSetupStore } from "@/stores/setup";
 import AuditView from "@/views/AuditView.vue";
+import DestinationsView from "@/views/DestinationsView.vue";
 import LoginView from "@/views/LoginView.vue";
 import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
@@ -30,6 +31,7 @@ export const routes: RouteRecordRaw[] = [
   { path: "/nodes", name: "nodes", component: NodesView },
   { path: "/stacks", name: "stacks", component: StacksView },
   { path: "/stacks/:id", name: "stack", component: StackDetailView },
+  { path: "/destinations", name: "destinations", component: DestinationsView },
   { path: "/users", name: "users", component: UsersView },
   { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
   { path: "/settings", name: "settings", component: SettingsView },

@@ -1,0 +1,291 @@
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Destination, TestResult } from "@/api/destinations";
+import StackDestination from "@/components/destinations/StackDestination.vue";
+import { createAppI18n } from "@/i18n";
+import { almostFull, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { useAuthStore } from "@/stores/auth";
+import DestinationsView from "@/views/DestinationsView.vue";
+import { ADMIN, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
+
+afterEach(() => vi.unstubAllGlobals());
+
+// Invented values only.
+const PASSWORD = "test-only-sftp-pass-1";
+const HOST_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+const NAS: Destination = {
+  id: "0190a0b2-0000-7000-8000-0000000000d1",
+  name: "nas-example",
+  kind: "local",
+  role: "primary",
+  root: "ferryway",
+  enabled: true,
+  status: "ok",
+  status_since: "2026-12-10T10:00:00Z",
+  last_error: null,
+  process: "running",
+  params: { path: "/srv/ferryway-backup" },
+  secrets_set: {},
+  warnings: [],
+  last_test_at: "2026-12-10T10:00:00Z",
+  last_test_result: null,
+  space_total: 2_000_000_000_000,
+  space_used: 500_000_000_000,
+  space_free: 1_500_000_000_000,
+  space_at: "2026-12-10T10:00:00Z",
+  repository_count: 2,
+  stack_count: 2,
+  created_at: "2026-12-10T10:00:00Z",
+  updated_at: "2026-12-10T10:00:00Z",
+};
+const FTP: Destination = {
+  ...NAS,
+  id: "0190a0b2-0000-7000-8000-0000000000d2",
+  name: "ftp-plain",
+  kind: "ftp",
+  status: "failing",
+  last_error: "ERROR : couldn't connect: login refused for user backup",
+  process: "starting",
+  params: { host: "ftp.example.test", port: 21, user: "backup", tls: "none" },
+  secrets_set: { password: true },
+  warnings: ["plain_ftp"],
+  space_total: null,
+  space_used: null,
+  space_free: null,
+  repository_count: 0,
+};
+const PASSED: TestResult = {
+  ok: true,
+  steps: [
+    { name: "host_key", ok: true, duration_ms: 900, message: "host key received", warning: false },
+    { name: "connect", ok: true, duration_ms: 1200, message: null, warning: false },
+    { name: "write_read_delete", ok: true, duration_ms: 2100, message: null, warning: false },
+    { name: "free_space", ok: true, duration_ms: 300, message: null, warning: false },
+    { name: "existing_data", ok: true, duration_ms: 0, message: null, warning: false },
+  ],
+  space: { total: 100, used: 10, free: 90 },
+  host_key: HOST_KEY,
+  host_key_fingerprint: "SHA256:fakeFingerprintOnlyForTests",
+  existing_data: false,
+};
+
+async function mountAs(user: typeof ADMIN | typeof OBSERVER, locale: "en" | "it" = "en") {
+  const ctx = await mountApp(DestinationsView, { path: "/destinations", locale });
+  useAuthStore().setUser(user);
+  await flushPromises();
+  return ctx;
+}
+
+async function submit(w: VueWrapper, testid: string) {
+  w.get(`[data-testid="${testid}"]`).element.closest("form")!.dispatchEvent(new Event("submit"));
+  await flushPromises();
+}
+
+describe("destinations page", () => {
+  it("lists destinations with status as text, space and warnings; observers get no forms", async () => {
+    mockApi({ "GET /destinations": { body: [NAS, FTP] } });
+    const { wrapper: w } = await mountAs(OBSERVER, "it");
+    const nas = w.get('[data-testid="destination-nas-example"]');
+    expect(nas.get('[data-testid="destination-status"]').text()).toBe("Funziona");
+    expect(nas.get('[data-testid="destination-space"]').text()).toContain("liberi su");
+    expect(nas.get('[data-testid="destination-repos"]').text()).toBe("2");
+    const ftp = w.get('[data-testid="destination-ftp-plain"]');
+    expect(ftp.get('[data-testid="destination-status"]').text()).toBe("Non funziona");
+    expect(ftp.get('[data-testid="destination-warning"]').text()).toContain("in chiaro");
+    expect(ftp.get('[data-testid="destination-space"]').text()).toBe("Questa destinazione non lo comunica");
+    expect(w.find('[data-testid="destination-add"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-edit-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-repos-nas-example"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("shows the repositories of a destination", async () => {
+    mockApi({
+      "GET /destinations": { body: [NAS] },
+      "GET /repositories": {
+        body: [
+          {
+            id: "0190a0b2-0000-7000-8000-0000000000f1",
+            stack_id: "0190a0b2-0000-7000-8000-0000000000c1",
+            stack_name: "app-example",
+            node_name: "node-example",
+            destination_id: NAS.id,
+            destination_name: NAS.name,
+            path: "repos/0190a0b2-0000-7000-8000-0000000000f1",
+            status: "ready",
+            restic_id: null,
+            repo_version: 2,
+            last_check_at: null,
+            last_check_result: null,
+            created_at: "2026-12-10T10:00:00Z",
+          },
+        ],
+      },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-repos-nas-example"]').trigger("click");
+    await flushPromises();
+    const row = w.get('[data-testid="repository-app-example"]');
+    expect(row.text()).toContain("node-example");
+    expect(row.text()).toContain("Ready");
+    w.unmount();
+  });
+
+  it("adds an SFTP destination: test, confirm the host key, step-up, and forgets the password", async () => {
+    const created = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d3", name: "sftp-example", kind: "sftp" as const };
+    const api = mockApi({
+      "GET /destinations": [{ body: [] }, { body: [created] }],
+      "POST /destinations/test": { body: PASSED },
+      "POST /destinations": [STEP_UP_REFUSED, { status: 201, body: created }],
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    expect(w.find('[data-testid="destinations-empty"]').exists()).toBe(true);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("sftp");
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("This field is required.");
+    expect(api.find("POST", "/destinations/test")).toHaveLength(0);
+
+    await w.get('[data-testid="dest-name"]').setValue("sftp-example");
+    await w.get('[data-testid="dest-host"]').setValue("192.0.2.30");
+    await w.get('[data-testid="dest-user"]').setValue("backup");
+    await w.get('[data-testid="dest-password"]').setValue(PASSWORD);
+    // Saving before the test is refused in the form.
+    await submit(w, "dest-submit");
+    expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
+
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    const testCall = api.find("POST", "/destinations/test")[0]!;
+    expect(testCall.body).toEqual({
+      kind: "sftp",
+      root: "ferryway",
+      params: { host: "192.0.2.30", user: "backup" },
+      secrets: { password: PASSWORD },
+    });
+    expect(w.get('[data-testid="destination-test-result"]').text()).toContain("All steps passed.");
+    expect(w.get('[data-testid="dest-fingerprint"]').text()).toBe("SHA256:fakeFingerprintOnlyForTests");
+    // Not trusted yet: still refused.
+    await submit(w, "dest-submit");
+    expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
+    await w.get('[data-testid="dest-trust-key"]').setValue(true);
+    await submit(w, "dest-submit");
+    // Step-up: refused once, then accepted.
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect(w.text()).toContain("The code was not accepted.");
+    await w.get('[data-testid="totp-input"]').setValue("654321");
+    await submit(w, "stepup-submit");
+    const saves = api.find("POST", "/destinations");
+    expect(saves).toHaveLength(2);
+    expect(saves[1]!.headers["x-ferryway-totp"]).toBe("654321");
+    expect(saves[1]!.body).toEqual({
+      name: "sftp-example",
+      kind: "sftp",
+      root: "ferryway",
+      params: { host: "192.0.2.30", user: "backup", host_keys: HOST_KEY },
+      secrets: { password: PASSWORD },
+    });
+    expect(w.get('[data-testid="destination-success"]').text()).toContain("sftp-example added");
+    // The password is gone from the page and the form.
+    expect(w.html()).not.toContain(PASSWORD);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("sftp");
+    expect((w.get('[data-testid="dest-password"]').element as HTMLInputElement).value).toBe("");
+    w.unmount();
+  });
+
+  it("starts FTP on explicit FTPS and warns about plain FTP", async () => {
+    mockApi({ "GET /destinations": { body: [] } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("ftp");
+    expect((w.get('[data-testid="dest-tls-explicit"]').element as HTMLInputElement).checked).toBe(true);
+    expect(w.find('[data-testid="plain-ftp-warning"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-tls-none"]').setValue(true);
+    expect(w.get('[data-testid="plain-ftp-warning"]').text()).toContain("in clear");
+    w.unmount();
+  });
+
+  it("deletes a destination after the typed name and a step-up code, and explains refusals", async () => {
+    const api = mockApi({
+      "GET /destinations": { body: [NAS] },
+      "DELETE /destinations/0190a0b2-0000-7000-8000-0000000000d1": {
+        status: 409,
+        body: { detail: "x", code: "destination_has_repositories" },
+      },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-delete-nas-example"]').trigger("click");
+    await w.get('[data-testid="typed-name"]').setValue("nas-example");
+    await submit(w, "typed-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    const call = api.find("DELETE", `/destinations/${NAS.id}`)[0]!;
+    expect(call.body).toEqual({ name: "nas-example" });
+    expect(w.get('[data-testid="destination-error"]').text()).toContain("holds repositories");
+    w.unmount();
+  });
+});
+
+describe("stack destination", () => {
+  it("chooses the destination of a stack and creates its repository", async () => {
+    const stackId = "0190a0b2-0000-7000-8000-0000000000c1";
+    const api = mockApi({
+      "GET /destinations": { body: [NAS] },
+      [`GET /stacks/${stackId}/destination`]: [
+        { body: { stack_id: stackId, destination_id: null, destination_name: null } },
+        { body: { stack_id: stackId, destination_id: NAS.id, destination_name: NAS.name } },
+      ],
+      "GET /repositories": { body: [] },
+      [`PUT /stacks/${stackId}/destination`]: {
+        body: { stack_id: stackId, destination_id: NAS.id, destination_name: NAS.name },
+      },
+      "POST /repositories": {
+        body: {
+          created: true,
+          message: null,
+          repository: { id: "r", stack_id: stackId, destination_id: NAS.id, status: "ready", path: "repos/r" },
+        },
+      },
+    });
+    setActivePinia(createPinia());
+    const w = mount(StackDestination, {
+      props: { stackId, admin: true },
+      global: { plugins: [createAppI18n("en")] },
+    });
+    await flushPromises();
+    expect(w.get('[data-testid="stack-destination-none"]').text()).toContain("cannot be backed up");
+    await w.get('[data-testid="stack-destination-select"]').setValue(NAS.id);
+    await w.get('[data-testid="stack-destination-save"]').trigger("click");
+    await flushPromises();
+    expect(api.find("PUT", `/stacks/${stackId}/destination`)[0]!.body).toEqual({ destination_id: NAS.id });
+    expect(w.get('[data-testid="stack-destination-current"]').text()).toBe("nas-example");
+    await w.get('[data-testid="stack-repository-create"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="stack-repository"]').text()).toContain("Ready");
+    w.unmount();
+  });
+});
+
+describe("destination helpers", () => {
+  it("sends only the fields of the kind and only the typed secrets", () => {
+    const f = { ...emptyForm("s3"), bucket: "bucket-a", accessKeyId: "AKexample", host: "ignored", password: "ignored" };
+    expect(formBody(f)).toEqual({
+      kind: "s3",
+      root: "ferryway",
+      params: { provider: "Other", bucket: "bucket-a", force_path_style: true },
+      secrets: { access_key_id: "AKexample" },
+    });
+    expect(missingFields(f)).toEqual(["secretAccessKey"]);
+    expect(missingFields(f, { secret_access_key: true })).toEqual([]);
+  });
+
+  it("formats sizes and flags an almost full destination", () => {
+    expect(formatBytes(1_500_000_000_000, "en")).toBe("1.5 TB");
+    expect(almostFull({ space_total: 100 * 1024 ** 3, space_free: 4 * 1024 ** 3 })).toBe(true);
+    expect(almostFull({ space_total: null, space_free: null })).toBe(false);
+  });
+});

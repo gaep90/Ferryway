@@ -6,6 +6,7 @@ import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api/client";
 import { nodesApi, stacksApi } from "@/api/endpoints";
 import type { StackComponent, StackDetail } from "@/api/types";
+import StackDestination from "@/components/destinations/StackDestination.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
 import DefinitionPanel from "@/components/stacks/DefinitionPanel.vue";
@@ -195,6 +196,7 @@ async function onRemove(typed: string) {
           <StackComponents v-if="tab === 'components'" :stack="stack" :admin="auth.isAdmin" @updated="onComponentUpdated" />
           <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
           <DatabaseSetting v-else-if="tab === 'settings'" :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
+          <StackDestination v-if="tab === 'settings'" class="mt-6" :stack-id="stack.id" :admin="auth.isAdmin" />
         </div>
       </div>
 
