@@ -1,0 +1,37 @@
+// Ferryway agent <-> central channel. Single schema file for every message
+// exchanged on the agent channel; Go and Python code is generated from it
+// (make proto). Stage 1 skeleton: only the opening handshake.
+syntax = "proto3";
+
+package ferryway.agent.v1;
+
+option go_package = "ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1";
+
+// Envelope for every frame on the channel.
+message Frame {
+  oneof body {
+    Hello hello = 1;
+    Welcome welcome = 2;
+    Refused refused = 3;
+  }
+}
+
+// Agent -> central, first frame after the connection opens.
+message Hello {
+  string agent_version = 1;
+  // Protocol versions the agent can speak.
+  repeated uint32 protocol_versions = 2;
+  string node_name = 3;
+  string docker_version = 4;
+}
+
+// Central -> agent: chosen protocol version and central clock.
+message Welcome {
+  uint32 protocol_version = 1;
+  int64 central_time_unix_ms = 2;
+}
+
+// Central -> agent: connection refused, with a reason readable by humans.
+message Refused {
+  string reason = 1;
+}

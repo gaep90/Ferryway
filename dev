@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Developer entry point. Toolchains run in pinned containers; only Docker and bash are needed on the host.
+# Caches live in ./.cache (git-ignored).  Usage: ./dev <command>   (./dev help)
+set -euo pipefail
+cd "$(dirname "$0")"
+ROOT=$PWD
+
+PY_IMG=python:3.13-slim
+GO_IMG=golang:1.27-alpine
+NODE_IMG=node:24-alpine
+UV_VERSION=0.13.13
+PROTOC_VERSION=36.2
+PROTOC_GEN_GO_VERSION=v1.36.12
+
+run() { docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT":/src -w /src "$@"; }
+
+py() { # py <shell command run in central/ with uv available as "uv">
+  run -e UV_CACHE_DIR=/src/.cache/uv -e UV_PROJECT_ENVIRONMENT=/src/central/.venv \
+      -e PIP_CACHE_DIR=/src/.cache/pip -e PYTHONPATH=/src/.cache/uv-bin "$PY_IMG" sh -c "
+    set -e
+    test -d /src/.cache/uv-bin/uv || pip install -q --disable-pip-version-check --target /src/.cache/uv-bin uv==$UV_VERSION
+    uv() { python -m uv \"\$@\"; }
+    cd central && $1"
+}
+go_() { run -e GOCACHE=/src/.cache/go-build -e GOMODCACHE=/src/.cache/go-mod -e CGO_ENABLED=0 \
+           -e GOFLAGS=-modcacherw "$GO_IMG" sh -c "set -e; $1"; }
+node_() { run -e npm_config_cache=/src/.cache/npm "$NODE_IMG" sh -c "set -e; cd web; $1"; }
+
+GO_MODULES="agent tools/recover"
+
+cmd_py_lock() { py "uv lock"; }
+cmd_py_sync() { py "uv sync --frozen --extra dev"; }
+cmd_py_test() { py "uv sync --frozen --extra dev -q && uv run --frozen pytest -q ${*:-}"; }
+cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests && uv run --frozen ruff format --check src tests && uv run --frozen mypy src"; }
+cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests && uv run --frozen ruff format src tests"; }
+
+cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
+cmd_go_test() { for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
+cmd_go_lint() { for m in $GO_MODULES; do go_ "cd $m && go vet ./... && test -z \"\$(gofmt -l .)\""; done; }
+cmd_go_fmt() { for m in $GO_MODULES; do go_ "cd $m && gofmt -w ."; done; }
+cmd_go_build() { go_ "cd agent && go build -trimpath -o bin/ferryway-agent ./cmd/ferryway-agent"; }
+
+cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
+cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test"; }
+cmd_web_build() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run build"; }
+
+# Regenerate protocol code for Go and Python from proto/. Output is committed.
+cmd_proto() {
+  local go_out=agent/internal/protocol/gen py_out=central/src/ferryway_central/protocol/gen
+  go_ "
+    mkdir -p /src/.cache/protoc && cd /src/.cache/protoc
+    if [ ! -x bin/protoc ]; then
+      wget -q https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-linux-x86_64.zip -O p.zip
+      unzip -qo p.zip && rm p.zip
+    fi
+    GOBIN=/src/.cache/protoc/bin go install google.golang.org/protobuf/cmd/protoc-gen-go@$PROTOC_GEN_GO_VERSION
+    cd /src && mkdir -p $go_out $py_out
+    find $go_out $py_out -type f \( -name '*.pb.go' -o -name '*_pb2.py' -o -name '*_pb2.pyi' \) -delete
+    PATH=/src/.cache/protoc/bin:\$PATH protoc -I proto -I .cache/protoc/include \
+      --go_out=$go_out --go_opt=paths=source_relative \
+      --python_out=$py_out --pyi_out=$py_out \$(find proto -name '*.proto')"
+}
+
+cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
+cmd_lint() { cmd_py_lint; cmd_go_lint; }
+
+cmd_help() { grep -oE '^cmd_[a-z_]+' "$0" | sed 's/^cmd_//; s/_/-/g' | tr '\n' ' '; echo; }
+
+c=${1:-help}; shift || true
+"cmd_${c//-/_}" "$@"

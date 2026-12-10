@@ -1,0 +1,17 @@
+services:
+  app:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    networks:
+      lan:
+        ipv4_address: 192.0.2.10
+  probe:
+    image: busybox:1.37
+    command: ["sleep", "3600"]
+    networks:
+      lan:
+        ipv4_address: 192.0.2.11
+networks:
+  lan:
+    name: fw-s0-mv
+    external: true

@@ -1,0 +1,23 @@
+# Tool caches and build output
+/.cache/
+**/.venv/
+**/__pycache__/
+**/*.egg-info/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+/web/node_modules/
+/web/dist/
+/agent/bin/
+/tools/recover/bin/
+coverage/
+
+# Stage 0 throwaway material
+/spikes/stage0/.certs/
+/spikes/stage0/compose/c8-work/
+
+# Local runtime data
+*.sqlite
+*.sqlite3
+/data/
+.env.local

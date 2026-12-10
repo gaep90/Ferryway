@@ -1,0 +1,11 @@
+services:
+  web:
+    image: busybox:1.37
+    command: ["sh", "-c", "echo greeting=$$GREETING; cat /config/app.conf; sleep 3600"]
+    environment:
+      GREETING: ${GREETING}
+    volumes:
+      - ./config:/config:ro
+      - data:/data
+volumes:
+  data: {}

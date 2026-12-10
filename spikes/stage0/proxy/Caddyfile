@@ -1,0 +1,26 @@
+{
+  auto_https off
+  admin off
+}
+https://fw-s0-proxy:8443 {
+  tls /certs/fw-s0-proxy.pem /certs/fw-s0-proxy.key {
+    client_auth {
+      mode require_and_verify
+      trust_pool file /certs/test-ca.pem
+    }
+  }
+  handle /channel* {
+    reverse_proxy fw-s0-echo:8080 {
+      header_up X-Client-CN {http.request.tls.client.subject}
+    }
+  }
+  handle {
+    forward_auth fw-s0-auth:9000 {
+      uri /
+      header_up X-Client-CN {http.request.tls.client.subject}
+      header_up X-Original-URI {uri}
+      header_up X-Original-Method {method}
+    }
+    reverse_proxy fw-s0-rclone:8080
+  }
+}
