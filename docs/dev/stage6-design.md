@@ -415,9 +415,9 @@ Technical points settled while implementing (none changes an owner decision):
    the enrolment identity) and `--tag fw-stack=<stack_id>,fw-op=<operation id>,fw-kind=data,fw-node=<node id>`.
    The central sends `stack_id` (UUID) instead of free tags.
 4. **Repository URL check:** same scheme, host and port (443 by default) as the agent's
-   configured central URL, path `/repo/<uuid>/<uuid>/`, no user, query or fragment. When the central
-   URL has a path, the repository path must start with exactly that path, then `repo/…` (a central
-   behind a path prefix). restic gets `rest:<url>`.
+   configured central URL, path `/repo/<uuid>/<uuid>/`, no user, query or fragment. The agent's
+   configuration refuses a path in the central URL (stage 3 topology); the check still compares the
+   base path exactly, so it stays right if that ever changes. restic gets `rest:<url>`.
 5. **Preflight probe:** `restic snapshots --json --tag fw-stack=<id>,fw-kind=data` (all data
    snapshots of the stack, not `--latest 1`: a parent written by another host is still found);
    the parent must be one of the returned full ids. Exit 10/11/12 map to `PREFLIGHT_*`, any
@@ -439,12 +439,15 @@ Technical points settled while implementing (none changes an owner decision):
    a cancel still makes the outcome `CANCELLED`. Agent shutdown gives `FAILED`/`INTERRUPTED`; the
    process waits up to 2 min for the restart (Docker may kill it sooner; recovery then finishes it).
 9. **Repository-unreachable timer:** starts at the first `retrying` line and is reset when a status
-   line shows bytes or files read moving, or when no `retrying` line came for 2 minutes; reaching
-   the grace interrupts the copy (`REPOSITORY_UNREACHABLE`). Measured with restic 0.20.0 against
-   `rclone serve restic` 1.76.1 stopped mid-copy (`RESTIC_PROGRESS_FPS=0.5`): restic keeps printing
-   the same status line every 2 s while it retries (reading finished, `bytes_done` = total), so a
-   status line alone cannot reset the timer; the wait between two retries of one blob grew to
-   41 s within 2 minutes (1.5, 1.5, 4, 10, 15, 41, 34 s). The 2-minute silence is above that.
+   line shows bytes or files read moving, or when no `retrying` line came for a whole grace; the
+   copy is interrupted (`REPOSITORY_UNREACHABLE`) when retries started at least a grace ago and the
+   last one is more recent than a grace. Measured with restic 0.20.0 against `rclone serve restic`
+   1.76.1 (`RESTIC_PROGRESS_FPS=0.5`), server stopped mid-copy: restic keeps printing the same
+   status line every 2 s while it retries (reading finished, `bytes_done` = total), so a status line
+   cannot reset the timer; the wait between two retries of one blob grew to 41 s within 2 minutes
+   (1.5, 1.5, 4, 10, 15, 41, 34 s). So one transient retry followed by a long upload is not aborted.
+   Server paused instead (connections accepted, no answer): restic printed no `retrying` line in
+   5.5 minutes, so the timer never starts and only the downtime limit ends the copy (open question 10).
 10. **Failure precedence:** the first failure wins (stop, copy, abort cause); a cancel always gives
     `CANCELLED`. An unhealthy restart adds the warning `restart_unhealthy` and is the failure only
     when nothing failed before. The central raises the critical alert whenever
@@ -538,8 +541,8 @@ scheduling, copy rows, metadata snapshot) must follow it.
   and seq) and answers `LogAck{operation_id, seq}` with the highest stored contiguous seq.
   `Heartbeat.current_operation_id` names the running backup.
 - **Cancel:** `Cancel{operation_id}`; the agent answers through the normal result (outcome
-  `CANCELLED`). A cancel that arrives while the agent is still admitting the operation (after
-  `OperationAccepted` is not yet sent) is kept and applied before anything is touched. A cancel for
+  `CANCELLED`). A cancel that arrives while the agent is still admitting the operation (before
+  `OperationAccepted` is sent) is kept and applied before anything is touched. A cancel for
   an id that is neither admitted nor running is ignored.
 - **Result:** `OperationResult{outcome, detail, backup = BackupResult}`. Outcome mapping:
   `SUCCEEDED` (failure `NONE`; `complete=false` means restic exit 3), `CANCELLED`, `TIMED_OUT`
@@ -677,3 +680,7 @@ Technical:
    from the operation's goroutine (log flush under the log book lock). A write that times out
    (10 s) closes the WebSocket (coder/websocket, see `channel.go`), so later writes fail at once:
    a half-open link adds at most about 10 s once. A send queue with its own writer would remove it.
+10. **Repository that accepts connections but never answers:** restic 0.20.0 then prints neither a
+    `retrying` line nor moving counters (measured, server paused for 5.5 minutes), so the
+    unreachable grace never starts; the downtime limit (default 30 min) is the only bound. An
+    upload-stall detector would need a signal restic does not print.

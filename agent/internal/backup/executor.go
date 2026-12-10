@@ -73,11 +73,6 @@ type Timing struct {
 	RetryingLogEvery time.Duration // 30 s
 	DockerCall       time.Duration // 5 min, one stop or start request
 	ScanTimeout      time.Duration // 60 s
-	// RetryQuiet ends an unreachable period when restic printed no "retrying"
-	// line for that long: its backoff between two retries of one blob grew to
-	// 41 s within 2 min (restic 0.20.0, measured), so 2 min of silence means the
-	// repository answers again even when no byte counter moves.
-	RetryQuiet time.Duration // 2 min
 }
 
 func (t *Timing) defaults() {
@@ -95,7 +90,6 @@ func (t *Timing) defaults() {
 	def(&t.RetryingLogEvery, 30*time.Second)
 	def(&t.DockerCall, 5*time.Minute)
 	def(&t.ScanTimeout, 60*time.Second)
-	def(&t.RetryQuiet, 2*time.Minute)
 }
 
 // Abort causes.
@@ -321,7 +315,9 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 	e.mu.Unlock()
 	e.logs.Open(id, p.GetRepositoryPassword())
 	if cancelled {
+		r.mu.Lock()
 		r.cancelled = true
+		r.mu.Unlock()
 		e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "cancel requested by an administrator")
 		r.abort(errCancelled)
 	}
@@ -930,8 +926,11 @@ wait:
 		case <-e.Clock.After(e.Timing.Poll):
 			now := e.Clock.Now()
 			r.mu.Lock()
-			if !r.retryingSince.IsZero() && now.Sub(r.lastRetryAt) >= e.Timing.RetryQuiet {
-				r.retryingSince = time.Time{} // no retry for a while: the repository answers
+			// No "retrying" line for a whole grace: the repository answers again,
+			// even when no counter moves (restic repeats the same status line
+			// while it uploads or retries; measured with 0.20.0).
+			if !r.retryingSince.IsZero() && now.Sub(r.lastRetryAt) >= r.settings.UnreachableGrace {
+				r.retryingSince = time.Time{}
 			}
 			since := r.retryingSince
 			r.mu.Unlock()
