@@ -217,6 +217,44 @@ cmd_py_test_data() {
   cmd_py_test tests/test_data_path.py "$@"
 }
 
+# Backup integration test (agent/internal/backup/integration_test.go): real Docker, restic 0.20.0
+# and an append-only "rclone serve restic" repository; no image is built. Every Docker object is
+# named wa6-it-* and removed at the end, also on failure.
+IT_RESTIC_IMG=restic/restic:0.20.0
+IT_RCLONE_IMG=rclone/rclone:1.76.1
+IT_BUSYBOX_IMG=busybox:1.37
+backup_it_cleanup() {
+  local c
+  for c in wa6-it-runner wa6-it-rclone wa6-it-db wa6-it-app wa6-it-fill wa6-it-init wa6-it-check wa6-it-ls; do
+    docker rm -f "$c" >/dev/null 2>&1 || true
+  done
+  docker ps -aq --filter name=^wa6-it-svc- | xargs -r docker rm -f >/dev/null 2>&1 || true
+  docker volume rm -f wa6-it-dest wa6-it-data >/dev/null 2>&1 || true
+  docker network rm wa6-it-net >/dev/null 2>&1 || true
+  rm -rf "$ROOT/.cache/wa6-it"
+}
+cmd_go_integration_backup() {
+  local out=$ROOT/.cache/wa6-it sock=/var/run/docker.sock
+  trap backup_it_cleanup EXIT
+  backup_it_cleanup
+  mkdir -p "$out/work"
+  go_ "cd agent && go vet -tags integration ./internal/backup/ && \
+       go build -trimpath -o /src/.cache/wa6-it/ferryway-agent ./cmd/ferryway-agent && \
+       go test -c -tags integration -o /src/.cache/wa6-it/backup.test ./internal/backup"
+  local im
+  for im in "$IT_RESTIC_IMG" "$IT_RCLONE_IMG" "$IT_BUSYBOX_IMG"; do
+    docker image inspect "$im" >/dev/null 2>&1 || docker pull -q "$im" >/dev/null
+  done
+  docker network create wa6-it-net >/dev/null
+  docker volume create wa6-it-dest >/dev/null
+  docker run -d --name wa6-it-rclone --network wa6-it-net -v wa6-it-dest:/dest "$IT_RCLONE_IMG" \
+    serve restic --append-only --addr :8080 /dest >/dev/null
+  docker run --rm --name wa6-it-runner -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
+    -v "$sock:$sock" -v "$ROOT:$ROOT" -e HOME=/tmp -e FW_IT_NET=wa6-it-net \
+    -e FW_IT_REPO_BASE=http://wa6-it-rclone:8080 -e FW_IT_AGENT_BIN="$out/ferryway-agent" -e FW_IT_WORK="$out/work" \
+    --entrypoint "$out/backup.test" "$IT_BUSYBOX_IMG" -test.v -test.run TestIntegration -test.timeout 10m
+}
+
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 

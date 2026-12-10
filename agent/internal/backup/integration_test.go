@@ -1,0 +1,334 @@
+//go:build integration
+
+// Integration test against a real Docker Engine, restic 0.20.0 and an
+// append-only "rclone serve restic" repository (the node side of stage 5).
+// Run by "./dev go-integration-backup", which builds a static agent binary and
+// this test binary, starts the repository (wa6-it-rclone on network wa6-it-net)
+// and runs the test binary in a container with the Docker socket and the
+// worktree mounted at the same absolute path.
+//
+// No image is built: the service container is restic/restic:0.20.0 with the
+// agent binary mounted read-only as the helper (in production both are in the
+// agent image). Every Docker object it creates is named wa6-it-* and removed.
+package backup
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/moby/moby/api/pkg/stdcopy"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/client"
+
+	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+)
+
+const (
+	itProject  = "wa6-it"
+	itResticIm = "restic/restic:0.20.0"
+	itBusybox  = "busybox:1.37"
+	itVolume   = "wa6-it-data"
+	itPassword = "wa6-test-only-password"
+)
+
+type itEnv struct {
+	t      *testing.T
+	dc     *client.Client
+	ctx    context.Context
+	net    string
+	base   string
+	agent  string
+	work   string
+	frames []*agentv1.Frame
+	mu     sync.Mutex
+}
+
+// runOnce runs a short container to the end and returns its exit code and output.
+func (it *itEnv) runOnce(name, image string, cmd []string, env []string, mounts []mount.Mount) (int, string) {
+	it.t.Helper()
+	_, _ = it.dc.ContainerRemove(it.ctx, name, client.ContainerRemoveOptions{Force: true})
+	hc := &container.HostConfig{Mounts: mounts}
+	if it.net != "" {
+		hc.NetworkMode = container.NetworkMode(it.net)
+	}
+	c, err := it.dc.ContainerCreate(it.ctx, client.ContainerCreateOptions{Name: name,
+		Config: &container.Config{Image: image, Entrypoint: cmd[:1], Cmd: cmd[1:], Env: env}, HostConfig: hc})
+	if err != nil {
+		it.t.Fatalf("create %s: %v", name, err)
+	}
+	defer func() { _, _ = it.dc.ContainerRemove(context.Background(), c.ID, client.ContainerRemoveOptions{Force: true}) }()
+	w := it.dc.ContainerWait(it.ctx, c.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
+	if _, err := it.dc.ContainerStart(it.ctx, c.ID, client.ContainerStartOptions{}); err != nil {
+		it.t.Fatalf("start %s: %v", name, err)
+	}
+	code := -1
+	select {
+	case r := <-w.Result:
+		code = int(r.StatusCode)
+	case err := <-w.Error:
+		it.t.Fatalf("wait %s: %v", name, err)
+	}
+	logs, err := it.dc.ContainerLogs(it.ctx, c.ID, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
+	var out bytes.Buffer
+	if err == nil {
+		_, _ = stdcopy.StdCopy(&out, &out, logs)
+		_ = logs.Close()
+	}
+	return code, out.String()
+}
+
+func (it *itEnv) stackContainer(name, service, dependsOn string, health bool, mounts []mount.Mount) {
+	it.t.Helper()
+	_, _ = it.dc.ContainerRemove(it.ctx, name, client.ContainerRemoveOptions{Force: true})
+	labels := map[string]string{inventory.LabelProject: itProject, inventory.LabelService: service}
+	if dependsOn != "" {
+		labels[inventory.LabelDependsOn] = dependsOn
+	}
+	cfg := &container.Config{Image: itBusybox, Cmd: []string{"sleep", "3600"}, Labels: labels, StopSignal: "SIGKILL"}
+	if health {
+		cfg.Healthcheck = &container.HealthConfig{Test: []string{"CMD", "true"}, Interval: time.Second, Timeout: time.Second, Retries: 3}
+	}
+	c, err := it.dc.ContainerCreate(it.ctx, client.ContainerCreateOptions{Name: name, Config: cfg,
+		HostConfig: &container.HostConfig{Mounts: mounts, NetworkMode: "none"}})
+	if err != nil {
+		it.t.Fatalf("create %s: %v", name, err)
+	}
+	if _, err := it.dc.ContainerStart(it.ctx, c.ID, client.ContainerStartOptions{}); err != nil {
+		it.t.Fatalf("start %s: %v", name, err)
+	}
+}
+
+func (it *itEnv) running(name string) bool {
+	r, err := it.dc.ContainerInspect(it.ctx, name, client.ContainerInspectOptions{})
+	return err == nil && r.Container.State != nil && r.Container.State.Running
+}
+
+func (it *itEnv) send(f *agentv1.Frame) error {
+	it.mu.Lock()
+	it.frames = append(it.frames, f)
+	it.mu.Unlock()
+	return nil
+}
+
+func (it *itEnv) result(id string) *agentv1.OperationResult {
+	it.t.Helper()
+	deadline := time.Now().Add(4 * time.Minute)
+	for time.Now().Before(deadline) {
+		it.mu.Lock()
+		for _, f := range it.frames {
+			if r := f.GetOperationResult(); r != nil && r.GetOperationId() == id {
+				it.mu.Unlock()
+				return r
+			}
+		}
+		it.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+	}
+	it.t.Fatalf("no result for %s", id)
+	return nil
+}
+
+func (it *itEnv) logText(id string) string {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	var b strings.Builder
+	for _, f := range it.frames {
+		if l := f.GetLogLines(); l != nil && l.GetOperationId() == id {
+			for _, x := range l.GetLines() {
+				fmt.Fprintf(&b, "%d %s\n", x.GetSeq(), x.GetText())
+			}
+		}
+	}
+	return b.String()
+}
+
+func TestIntegrationBackup(t *testing.T) {
+	it := &itEnv{t: t, net: os.Getenv("FW_IT_NET"), base: os.Getenv("FW_IT_REPO_BASE"), agent: os.Getenv("FW_IT_AGENT_BIN"),
+		work: os.Getenv("FW_IT_WORK")}
+	if it.net == "" || it.base == "" || it.agent == "" || it.work == "" {
+		t.Skip("FW_IT_NET, FW_IT_REPO_BASE, FW_IT_AGENT_BIN and FW_IT_WORK are set by ./dev go-integration-backup")
+	}
+	dc, err := client.New(client.FromEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dc.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	defer cancel()
+	it.dc, it.ctx = dc, ctx
+
+	names := []string{"wa6-it-db", "wa6-it-app"}
+	t.Cleanup(func() {
+		for _, n := range names {
+			_, _ = dc.ContainerRemove(context.Background(), n, client.ContainerRemoveOptions{Force: true})
+		}
+		_, _ = dc.VolumeRemove(context.Background(), itVolume, client.VolumeRemoveOptions{Force: true})
+	})
+
+	// Fixture data: a volume with a 0000 file owned by another uid (restic needs
+	// DAC_READ_SEARCH, B3) and a bind directory whose path has a space and a comma.
+	_, _ = dc.VolumeRemove(ctx, itVolume, client.VolumeRemoveOptions{Force: true})
+	if _, err := dc.VolumeCreate(ctx, client.VolumeCreateOptions{Name: itVolume}); err != nil {
+		t.Fatal(err)
+	}
+	vm := []mount.Mount{{Type: mount.TypeVolume, Source: itVolume, Target: "/v"}}
+	saveNet := it.net
+	it.net = ""
+	if code, out := it.runOnce("wa6-it-fill", itBusybox, []string{"sh", "-c",
+		"mkdir -p /v/d && head -c 300000 /dev/urandom > /v/d/blob && echo locked > /v/locked && chmod 000 /v/locked && chown 1234:1234 /v/locked"},
+		nil, vm); code != 0 {
+		t.Fatalf("fill: %d %s", code, out)
+	}
+	it.net = saveNet
+	bind := filepath.Join(it.work, "srv data,1")
+	_ = os.RemoveAll(bind)
+	if err := os.MkdirAll(bind, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bind, "conf.txt"), []byte("wa6 fixture\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Repository: created through the append-only node route (new files only).
+	repoURL := it.base + "/repo/" + testDestID + "/" + testRepoID + "/"
+	if code, out := it.runOnce("wa6-it-init", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "init"},
+		[]string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil); code != 0 {
+		t.Fatalf("restic init: %d %s", code, out)
+	}
+
+	it.stackContainer("wa6-it-db", "db", "", true, vm)
+	it.stackContainer("wa6-it-app", "app", "db:service_healthy:false", false,
+		[]mount.Mount{{Type: mount.TypeBind, Source: bind, Target: "/conf"}})
+
+	j, err := OpenJournal(filepath.Join(t.TempDir(), "journal"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex := &Executor{
+		Engine:         &DockerEngine{API: dc},
+		Scan:           (&inventory.Scanner{API: dc, Hostname: os.Hostname}).Scan,
+		Journal:        j,
+		NodeID:         func() string { return testNodeID },
+		RepositoryBase: mustURL(it.base),
+		Service: ServiceConfig{Image: itResticIm, Networks: []string{it.net}, NamePrefix: "wa6-it-svc-",
+			HelperCmd: []string{"/fw/ferryway-agent", HelperCommand}, ResticPath: "/usr/bin/restic",
+			ExtraMounts: []Mount{{Source: it.agent, Target: "/fw/ferryway-agent"}}},
+		Timing: Timing{Stability: 2 * time.Second},
+	}
+	exCtx, stopEx := context.WithCancel(ctx)
+	ex.Start(exCtx)
+	defer func() {
+		stopEx()
+		ex.Wait()
+	}()
+	ex.Connected(it.send, nil)
+
+	p := &agentv1.BackupParams{StackKey: "compose:" + itProject, StackId: testStackID, Volumes: []string{itVolume},
+		Binds: []string{bind}, Containers: names, RepositoryUrl: repoURL, RepositoryPassword: itPassword, HealthTimeoutS: 60}
+	start := time.Now()
+	ex.Handle(op("0193a1b2-0000-7000-8000-00000000it01", p), it.send)
+	r := it.result("0193a1b2-0000-7000-8000-00000000it01")
+	b := r.GetBackup()
+	t.Logf("first copy: %v in %s, downtime %d ms, summary %v", r.GetOutcome(), time.Since(start).Round(time.Millisecond),
+		b.GetDowntimeMs(), b.GetSummary())
+	if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || b.GetSnapshotId() == "" || !b.GetComplete() ||
+		b.GetSummary().GetTotalFilesProcessed() != 3 || b.GetHealthyAtUnixMs() == 0 {
+		t.Fatalf("result %v\nlog:\n%s", r, it.logText(r.GetOperationId()))
+	}
+	for _, n := range names {
+		if !it.running(n) {
+			t.Fatalf("%s not running after the copy", n)
+		}
+	}
+	// No service container left behind.
+	if refs, _ := ex.Engine.ListServices(ctx, "wa6-it-svc-"); len(refs) != 0 {
+		t.Fatalf("service containers left: %v", refs)
+	}
+	if strings.Contains(it.logText(r.GetOperationId()), itPassword) {
+		t.Fatal("password in the operation log")
+	}
+
+	// Second copy with the first as parent: every file is seen unmodified (B3).
+	p.ParentSnapshotId = b.GetSnapshotId()
+	ex.Handle(op("0193a1b2-0000-7000-8000-00000000it02", p), it.send)
+	r2 := it.result("0193a1b2-0000-7000-8000-00000000it02")
+	if r2.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || r2.GetBackup().GetSummary().GetFilesUnmodified() != 3 {
+		t.Fatalf("second copy %v\nlog:\n%s", r2, it.logText(r2.GetOperationId()))
+	}
+
+	// The snapshot carries the host, the tags and the /data paths.
+	code, out := it.runOnce("wa6-it-check", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "snapshots", "--json",
+		"--tag", "fw-stack=" + testStackID + ",fw-kind=data"}, []string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil)
+	if code != 0 || !strings.Contains(out, `"hostname":"`+testNodeID+`"`) || !strings.Contains(out, "fw-op=0193a1b2-0000-7000-8000-00000000it02") ||
+		!strings.Contains(out, `"paths":["/data"]`) {
+		t.Fatalf("snapshots: %d %s", code, out)
+	}
+	code, out = it.runOnce("wa6-it-ls", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "ls", b.GetSnapshotId()},
+		[]string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil)
+	for _, want := range []string{"/data/volumes/" + itVolume + "/locked", "/data/binds" + bind + "/conf.txt"} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Fatalf("ls lacks %q: %d %s", want, code, out)
+		}
+	}
+
+	// Wrong password: refused before the stop, stack untouched.
+	p.RepositoryPassword = "wa6-wrong-password"
+	ex.Handle(op("0193a1b2-0000-7000-8000-00000000it03", p), it.send)
+	r3 := it.result("0193a1b2-0000-7000-8000-00000000it03")
+	if r3.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_PASSWORD || r3.GetBackup().GetStackTouched() {
+		t.Fatalf("wrong password %v", r3)
+	}
+
+	// Recovery: the stack was left stopped by an interrupted backup.
+	stopEx()
+	ex.Wait()
+	for _, n := range []string{"wa6-it-app", "wa6-it-db"} {
+		if _, err := dc.ContainerStop(ctx, n, client.ContainerStopOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := map[string]string{}
+	for _, n := range names {
+		ins, _ := dc.ContainerInspect(ctx, n, client.ContainerInspectOptions{})
+		ids[n] = ins.Container.ID
+	}
+	en := &Entry{OperationID: "0193a1b2-0000-7000-8000-00000000it04", Kind: TypeBackup, StackKey: "compose:" + itProject,
+		State: StateCopying, HealthTimeoutS: 60, StoppedAt: time.Now(), ServiceContainer: "wa6-it-svc-gone",
+		Containers: []JContainer{
+			{ID: ids["wa6-it-db"], Name: "wa6-it-db", WasRunning: true, StoppedByAgent: true, Order: 0},
+			{ID: ids["wa6-it-app"], Name: "wa6-it-app", WasRunning: true, StoppedByAgent: true, Order: 1,
+				Waits: []Wait{{ID: ids["wa6-it-db"], Want: WantHealthy}}},
+		}}
+	if err := j.Create(en); err != nil {
+		t.Fatal(err)
+	}
+	ex2 := &Executor{Engine: ex.Engine, Scan: ex.Scan, Journal: j, NodeID: ex.NodeID, RepositoryBase: ex.RepositoryBase,
+		Service: ex.Service, Timing: Timing{Stability: 2 * time.Second}}
+	if err := ex2.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if !it.running(n) {
+			t.Fatalf("%s not restarted by the recovery", n)
+		}
+	}
+	got, _ := j.Load(en.OperationID)
+	res, _ := got.LoadResult()
+	if !got.Finished() || res.GetBackup().GetFailure() != agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED ||
+		res.GetBackup().GetHealthyAtUnixMs() == 0 {
+		t.Fatalf("recovered entry %+v %v", got, res)
+	}
+	if !slices.ContainsFunc(ex2.ResyncEntries(), func(e *agentv1.JournalEntry) bool { return e.GetOperationId() == en.OperationID }) {
+		t.Fatal("recovered entry not in resync")
+	}
+}
