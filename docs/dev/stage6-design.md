@@ -273,7 +273,7 @@ and the last health-check output (truncated to 256 bytes; never environment valu
 - **Deadline** = time of the first stop request + `downtime_limit` (per stack, default 30 min, specification).
 - **The limit applies to the copy** (owner decision of 10 Dec): it bounds the stop and the copy, not the restart.
 - **At the deadline:** stop restic (SIGINT, 15 s, SIGKILL), then restart and health as after any copy. The outcome is `TIMED_OUT`, so `failed` with `downtime_limit`.
-- **Real downtime** = `healthy_at − stopped_at` (or `− start finished` when not healthy), recorded on the copy or operation.
+- **Real downtime** = `downtime_ms` from the agent: from the first stop request until every container was up (the start of the stability window; `healthy_at` comes 10 s later), or until the starts finished when not healthy; recorded on the copy or operation.
   - B6 (final run): 8 s limit, 11.8 s real (stop 2.8 s, copy 5.3 s, restic exit 0.7 s, start and health 3.0 s); earlier runs gave 10.5–11.1 s.
   - So the real downtime can exceed the limit by up to 15 s plus the start and the health wait (up to the health timeout). This is intended: the restart is never cut short.
 - **What an interrupted copy leaves.**
@@ -406,16 +406,18 @@ Technical points settled while implementing (none changes an owner decision):
    A rejection writes nothing to the journal, so the central may resend the same id after BUSY.
    The delivery deadline is an admission check only; the backup is never cut by it.
 2. **INVALID vs STACK_CHANGED:** malformed parameters, an unknown stack key, a volume not mounted
-   by the stack, a bind that is not a bind source of the stack or is on the system list are
-   rejected `INVALID` (nothing journaled). A container list that differs from the live one is
+   by the stack, a bind that is not a bind source of the stack or is on the system list, a bind
+   that contains the Docker or containerd data directory (item 19) and a volume that is not a plain
+   local one (item 18) are rejected `INVALID` (nothing journaled). A container list that differs from the live one is
    accepted and ends `FAILED` with `STACK_CHANGED`, stack untouched. Docker unreachable during
    admission: accepted, `FAILED` with `PREFLIGHT_FAILED` (`docker_unreachable`).
 3. **Host and tags are built by the agent**, not taken from the central: `--host <node id>` (from
    the enrolment identity) and `--tag fw-stack=<stack_id>,fw-op=<operation id>,fw-kind=data,fw-node=<node id>`.
    The central sends `stack_id` (UUID) instead of free tags.
 4. **Repository URL check:** same scheme, host and port (443 by default) as the agent's
-   configured central URL, path `/repo/<uuid>/<uuid>/`, no user, query or fragment. restic gets
-   `rest:<url>`.
+   configured central URL, path `/repo/<uuid>/<uuid>/`, no user, query or fragment. When the central
+   URL has a path, the repository path must start with exactly that path, then `repo/…` (a central
+   behind a path prefix). restic gets `rest:<url>`.
 5. **Preflight probe:** `restic snapshots --json --tag fw-stack=<id>,fw-kind=data` (all data
    snapshots of the stack, not `--latest 1`: a parent written by another host is still found);
    the parent must be one of the returned full ids. Exit 10/11/12 map to `PREFLIGHT_*`, any
@@ -437,7 +439,12 @@ Technical points settled while implementing (none changes an owner decision):
    a cancel still makes the outcome `CANCELLED`. Agent shutdown gives `FAILED`/`INTERRUPTED`; the
    process waits up to 2 min for the restart (Docker may kill it sooner; recovery then finishes it).
 9. **Repository-unreachable timer:** starts at the first `retrying` line and is reset when a status
-   line shows bytes or files read moving; reaching the grace interrupts the copy (`REPOSITORY_UNREACHABLE`).
+   line shows bytes or files read moving, or when no `retrying` line came for 2 minutes; reaching
+   the grace interrupts the copy (`REPOSITORY_UNREACHABLE`). Measured with restic 0.20.0 against
+   `rclone serve restic` 1.76.1 stopped mid-copy (`RESTIC_PROGRESS_FPS=0.5`): restic keeps printing
+   the same status line every 2 s while it retries (reading finished, `bytes_done` = total), so a
+   status line alone cannot reset the timer; the wait between two retries of one blob grew to
+   41 s within 2 minutes (1.5, 1.5, 4, 10, 15, 41, 34 s). The 2-minute silence is above that.
 10. **Failure precedence:** the first failure wins (stop, copy, abort cause); a cancel always gives
     `CANCELLED`. An unhealthy restart adds the warning `restart_unhealthy` and is the failure only
     when nothing failed before. The central raises the critical alert whenever
@@ -463,7 +470,44 @@ Technical points settled while implementing (none changes an owner decision):
 16. **Dependency waits before a start** use the shared health budget; a dependency that does not
     reach its condition is logged and the container is started anyway (the guaranteed restart
     comes first).
-17. **restic in the agent image:** `deploy/agent/Dockerfile` copies `/usr/bin/restic` from
+17. **The stack is read again just before the stop**, after the preflight (which may last 2
+    minutes), not only at admission. A container started or stopped in between is taken as it is
+    now: the cold copy stops what runs, the restart starts only what ran just before the stop (both
+    owner decisions). A container added, removed or recreated (new id with the same name) or a
+    mount gone ends the run `FAILED`/`STACK_CHANGED`, stack untouched. The new state is journaled
+    with the save that precedes the first stop.
+18. **Volume kinds:** each volume is inspected at admission and classified as in the stage 4
+    inventory (K4). NFS, CIFS and plugin volumes are refused `INVALID` (specification: a network
+    volume is not copied, it is saved as how to recreate it). A bind-backed local volume is copied
+    when its directory (`Options.device`) passes the bind tests (system list, item 19); its driver
+    options are never logged (a CIFS password is readable there). A volume gone ends `STACK_CHANGED`.
+19. **Binds that contain Docker's data:** a bind that is an ancestor of the Docker root directory
+    (`DockerRootDir`) or of `/var/lib/containerd` (for example `/var` or `/var/lib`) is refused
+    `INVALID`: copying it would take in every other stack's volumes and the images. The stage 4
+    system list (shared with the inventory) is unchanged; the test lives in the backup package.
+20. **Cancel during admission:** a cancel that arrives while the operation is admitted (the Docker
+    scan, up to 60 s) is kept and applied when the run starts: `CANCELLED`, no probe, no stop.
+21. **Text in frames is valid UTF-8:** proto3 refuses a string that is not, so every text that
+    goes into a frame (log line, step detail, warning, health output, rejection detail) has invalid
+    bytes replaced by U+FFFD and is cut on a rune boundary.
+22. **Stale lock after the preflight:** a probe that needed SIGKILL (timeout or cancel) sets
+    `stale_lock_possible`, since `restic snapshots` holds a lock too.
+23. **`stack_touched`** is true as soon as one container is marked stopped-by-agent (journaled before
+    its stop request; a request that errors may still complete inside Docker). `stopped_at` is the
+    first stop request. **`downtime_ms`** ends when every container was up (the start of the
+    10-second stability window, journaled as `up_at`), not when the window confirmed it; without a
+    healthy stack it ends when the starts finished.
+24. **Recovery of a copy that ended while the agent was down:** the service container's output is
+    gone (log driver `none`) but its exit code is read (a wait on a stopped container returns it at
+    once, Engine API `POST /containers/{id}/wait`, condition `not-running`). On exit 0 or 3 the
+    result carries the warning `copy_outcome_unknown` and no snapshot id: the snapshot tagged
+    `fw-op=<id>` exists and the central's orphan scan completes the copy from it.
+25. **One Docker scan per stage:** the service container's image and networks are resolved at the
+    preflight and reused for the copy, so no scan runs while the stack is down.
+26. **Retention and logs:** the journal is pruned after each result acknowledgement too (not only at
+    agent start), and an operation leaves the in-memory log book on whichever comes last, the
+    result's acknowledgement or the log acknowledgement.
+27. **restic in the agent image:** `deploy/agent/Dockerfile` copies `/usr/bin/restic` from
     `restic/restic:0.20.0` (static binary, checked with `ldd`). The image was not built in this
     track.
 
@@ -494,7 +538,9 @@ scheduling, copy rows, metadata snapshot) must follow it.
   and seq) and answers `LogAck{operation_id, seq}` with the highest stored contiguous seq.
   `Heartbeat.current_operation_id` names the running backup.
 - **Cancel:** `Cancel{operation_id}`; the agent answers through the normal result (outcome
-  `CANCELLED`). A cancel for an id that is not running is ignored.
+  `CANCELLED`). A cancel that arrives while the agent is still admitting the operation (after
+  `OperationAccepted` is not yet sent) is kept and applied before anything is touched. A cancel for
+  an id that is neither admitted nor running is ignored.
 - **Result:** `OperationResult{outcome, detail, backup = BackupResult}`. Outcome mapping:
   `SUCCEEDED` (failure `NONE`; `complete=false` means restic exit 3), `CANCELLED`, `TIMED_OUT`
   (only `DOWNTIME_LIMIT`), `FAILED` (any other failure). Whenever `snapshot_id` is set, whatever
@@ -503,7 +549,10 @@ scheduling, copy rows, metadata snapshot) must follow it.
   snapshot. `steps` lists every transition the agent recorded (also journaled, so a recovered
   result has the steps before the agent restart); the central closes as `failed` any step it still
   has `running` when the result arrives. `stale_lock_possible=true` means restic was killed: the central
-  may run `unlock --remove-all` under its own rules. The central answers `BackupResultAck` after
+  may run `unlock --remove-all` under its own rules. `stack_touched` is true once a stop request may
+  have been sent. The warning `copy_outcome_unknown` (agent-restart recovery only) means restic
+  ended with exit 0 or 3 while the agent was down: a data snapshot tagged `fw-op=<id>` should exist
+  and the orphan scan completes the copy from it. The central answers `BackupResultAck` after
   storing the result; until then the agent resends it after every reconnection.
 - **Reconnection:** `Welcome.log_acks` must hold the last stored seq of every operation with
   stored log lines that is not finished on the central side. The agent then sends `Resync`
@@ -598,12 +647,33 @@ scheduling, copy rows, metadata snapshot) must follow it.
 
 ## Open questions
 
-Owner: none open; the earlier owner questions are answered under "Resolved decisions (10 Dec)".
+Owner (the earlier questions are answered under "Resolved decisions (10 Dec)"; these two came
+from the review and have a default in the code):
+1. A bind that contains Docker's data directory (`/var`, `/var/lib`) is refused, so the whole
+   backup of that stack fails `INVALID` until the bind is excluded. Alternative: copy it without
+   the data directories (restic `--exclude`). Default: refuse.
+2. A bind-backed local volume (`type=none,o=bind,device=<dir>`) is copied like a bind when its
+   directory is not a system path. Alternative: treat it as "recreate only" like a network volume.
+   Default: copy.
 
 Technical:
 1. The 5-minute repository-unreachable grace is a proposal. restic was still retrying 90 s after the repository went away (B3 §12) and, in a manual probe with no kept log, still after 373 s; when it gives up on its own is not measured.
 2. Daemon restart with `restart=always` during a backup is docs only (B2). A real reboot and power loss after fsync are not tested (B5).
 3. Whether `restic snapshots` (the preflight probe) fails with 11 under an exclusive lock is not tested.
 4. The 10 s stability window is a choice (B2).
-5. NFS and CIFS volumes mounted read-only into the service container (stage 4 K4 question 5).
+5. ~~NFS and CIFS volumes mounted read-only into the service container~~: settled, they are not
+   copied (Resolved item 18).
 6. Stage 5 assumptions: repository URL, password delivery, data permission bound to the operation.
+7. **restic cache on tmpfs:** the cache lives in the service container's `/tmp` tmpfs, so every
+   copy with a parent reads the index and the parent's trees from the repository during the
+   downtime. A persistent cache volume (one per node; restic keeps one cache subdirectory per repository,
+   restic docs "Caching") would
+   shorten it, but needs a lifecycle (creation, size, removal, hidden from the inventory).
+8. **`open_by_handle_at`:** the service container keeps `CAP_DAC_READ_SEARCH` (B3), which Docker's
+   default seccomp profile pairs with `open_by_handle_at`; with it a compromised restic could open
+   files outside its read-only mounts on the same filesystem. Denying it needs a complete custom
+   seccomp profile (Docker's default plus one rule) kept in step with the Docker version.
+9. **Frames sent from the run goroutine:** step events and log flushes write on the connection
+   from the operation's goroutine (log flush under the log book lock). A write that times out
+   (10 s) closes the WebSocket (coder/websocket, see `channel.go`), so later writes fail at once:
+   a half-open link adds at most about 10 s once. A send queue with its own writer would remove it.
