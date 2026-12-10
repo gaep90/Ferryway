@@ -176,6 +176,31 @@ cmd_e2e_ui() {
   e2e_run ui "$PLAYWRIGHT_IMG"
 }
 
+# Stage 5 data-path integration tests with the real programs: rclone, restic and Caddy binaries
+# are copied out of their pinned images (containers named wa5-bin-*, removed at once) into
+# .cache/wa5-bin, then the tests in central/tests/test_data_path.py run in the Python container.
+# No image is built and no other container runs. Usage: ./dev py-test-data [pytest args]
+WA5_RCLONE_IMG=rclone/rclone:1.76.1
+WA5_RESTIC_IMG=restic/restic:0.20.0
+WA5_CADDY_IMG=caddy:2.11.9
+data_bin() { # data_bin <image> <path in image> <name>
+  local dir=.cache/wa5-bin c
+  [ -x "$dir/$3" ] && [ -f "$dir/$3.image" ] && [ "$(cat "$dir/$3.image")" = "$1" ] && return 0
+  mkdir -p "$dir"
+  c="wa5-bin-$3-$$"
+  docker create --name "$c" "$1" >/dev/null
+  docker cp "$c:$2" "$dir/$3" >/dev/null || { docker rm "$c" >/dev/null; return 1; }
+  docker rm "$c" >/dev/null
+  echo "$1" > "$dir/$3.image"
+}
+cmd_py_test_data() {
+  data_bin "$WA5_RCLONE_IMG" /usr/local/bin/rclone rclone
+  data_bin "$WA5_RESTIC_IMG" /usr/bin/restic restic
+  data_bin "$WA5_CADDY_IMG" /usr/bin/caddy caddy
+  PY_ARGS=(-e FERRYWAY_TEST_BIN_DIR=/src/.cache/wa5-bin)
+  cmd_py_test tests/test_data_path.py "$@"
+}
+
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }
 

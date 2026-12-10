@@ -6,7 +6,7 @@
 #
 # - /agent/v1/enroll  -> app:8081, no client certificate needed (one-time token inside)
 # - /agent/v1/channel -> app:8081, WebSocket, verified client certificate required
-# - /repo/*           -> 403 until stage 5
+# - /repo/<destination>/<repository>/... -> permission check, then that destination's rclone
 # - anything else     -> 403 without a client certificate, 404 with one
 #
 # Identity headers for the app are always set here; copies sent by clients are removed first.
@@ -54,8 +54,34 @@
 				header_up X-Ferryway-Client-Ip {remote_host}
 			}
 		}
-		handle /repo/* {
-			respond 403
+		# Data route (stage 5): /repo/<destination-uuid>/<repository-uuid>/<restic REST path>.
+		# Every request is first judged by the app (forward_auth to the permission endpoint on the
+		# internal port: certificate, node, an operation in progress for this node on this
+		# repository, path shape, method). Then the destination prefix is stripped and the request
+		# goes to that destination's "rclone serve restic --append-only" on its unix socket (volume
+		# shared with the app, same uid). The upstream is a placeholder: a new destination needs no
+		# reload; a destination whose rclone is down answers 502.
+		# Braces in a Caddyfile argument are placeholders, so the regexp has no {n} quantifiers; the
+		# endpoint checks the exact shape of the raw URI ({http.request.orig_uri}: path matchers see
+		# the cleaned path). "handle" sorts before "route", so the route is a handle of its own with
+		# an explicit "route" inside to keep the order forward_auth -> strip -> proxy.
+		@repo path_regexp repo ^/repo/([0-9a-f-]+)/[0-9a-f-]+/
+		handle @repo {
+			route {
+				forward_auth {$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+					uri /agent/v1/data-authz
+					header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+					header_up X-Ferryway-Client-Verified 1
+					header_up X-Ferryway-Client-Fingerprint {http.request.tls.client.fingerprint}
+					header_up X-Ferryway-Original-Method {method}
+					header_up X-Ferryway-Original-Uri {http.request.orig_uri}
+				}
+				uri strip_prefix /repo/{re.repo.1}
+				reverse_proxy unix//run/ferryway/rclone/{re.repo.1}.sock {
+					# restic packs are streamed, never buffered
+					flush_interval -1
+				}
+			}
 		}
 		handle {
 			respond 404

@@ -344,3 +344,52 @@ def test_existing_data_is_a_warning(env: Env) -> None:
     out = create_destination(env, local_form(env.work / "nas"))
     steps = {s["name"]: s for s in out["last_test_result"]["steps"]}
     assert steps["existing_data"]["warning"] is True and out["last_test_result"]["existing_data"]
+
+
+S3_KEY_ID = "GKtestonlyexample0001"
+S3_SECRET = "test-only-s3-secret-value-0001"  # noqa: S105 - fake test value
+
+
+def test_no_destination_secret_leaks(
+    env: Env, caplog: pytest.LogCaptureFixture, database_url: str
+) -> None:
+    """Planted credentials never appear in logs, audit entries, API answers or, in clear, in
+    the database."""
+    caplog.set_level("DEBUG")
+    answers = [json.dumps(create_destination(env, smb_form()))]
+    s3 = {
+        "name": "s3-example",
+        "kind": "s3",
+        "params": {
+            "provider": "Other",
+            "endpoint": "http://198.51.100.7:3900",
+            "bucket": "bucket-a",
+        },
+        "secrets": {"access_key_id": S3_KEY_ID, "secret_access_key": S3_SECRET},
+    }
+    answers.append(json.dumps(create_destination(env, s3)))
+    bad = smb_form(fake_tools.WRONG_PASSWORD) | {"name": "smb-bad"}
+    answers.append(
+        env.client.post(
+            "/api/v1/destinations", json=bad, headers=step_up(env.c, env.admin.secret)
+        ).text
+    )
+    answers.append(env.client.get("/api/v1/destinations").text)
+    for d in env.client.get("/api/v1/destinations").json():
+        answers.append(env.client.post(f"/api/v1/destinations/{d['id']}/test").text)
+    answers.append(env.client.get("/api/v1/audit").text)
+    secrets = [PASSWORD, S3_SECRET, fake_tools.WRONG_PASSWORD]
+    logs = "\n".join(r.getMessage() for r in caplog.records)
+    audit = json.dumps([e.detail for e in rows(env, select(AuditEntry))])
+    with session_of(env.client) as db:
+        stored = b"".join(row.secrets or b"" for row in db(select(Destination)))
+    for value in secrets:
+        assert value not in logs
+        assert value not in audit
+        assert all(value not in a for a in answers)
+        assert value.encode() not in stored
+    assert S3_KEY_ID not in logs and S3_KEY_ID not in "".join(answers)
+    if database_url.startswith("sqlite"):
+        raw = Path(database_url.split("///", 1)[1]).read_bytes()
+        for value in [*secrets, S3_KEY_ID]:
+            assert value.encode() not in raw
