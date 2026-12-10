@@ -34,16 +34,7 @@ func dataOp(id, stackKey string, items ...*agentv1.RestoreDataItem) *agentv1.Ope
 }
 
 // emptyProbe answers the probe with every target empty and restores successfully.
-func emptyProbe(s *svcSpec) (*HelperResult, error) {
-	if s.req.Action == ActionProbe {
-		m := map[string]bool{}
-		for _, p := range s.req.Probe {
-			m[p] = true
-		}
-		return &HelperResult{Empty: m}, nil
-	}
-	return &HelperResult{WasEmpty: true, Summary: &RestoreSummary{TotalFiles: 12, FilesRestored: 12, FilesDeleted: 3, TotalBytes: 300014, BytesRestored: 300014}}, nil
-}
+func emptyProbe(s *svcSpec) (*HelperResult, error) { return defaultAnswer(s) }
 
 func TestDataInPlaceSuccess(t *testing.T) {
 	h := newHarness(t)
@@ -63,15 +54,22 @@ func TestDataInPlaceSuccess(t *testing.T) {
 		items[1].GetTarget() != "/srv/wa10-app/cfg" {
 		t.Fatalf("items: %v", items)
 	}
-	if len(h.reqs) != 3 {
-		t.Fatalf("want probe + 2 restores, got %d", len(h.reqs))
+	if got := h.actions(); !slices.Equal(got, []string{ActionProbe, ActionSources, ActionRestore, ActionRestore}) {
+		t.Fatalf("want probe, sources and 2 restores, got %v", got)
 	}
 	probe := h.reqs[0]
-	if probe.network || probe.req.Repo != nil || !slices.Equal(probe.caps, []string{"DAC_READ_SEARCH"}) ||
-		len(probe.mounts) != 1 || !probe.mounts[0].ReadOnly || probe.binds[0] != "/srv/wa10-app/cfg:/probe/1:ro" {
-		t.Fatalf("probe spec: %+v", probe)
+	if probe.network || probe.req.Repo != nil || !slices.Equal(probe.caps, []string{"DAC_READ_SEARCH"}) || len(probe.binds) != 0 ||
+		len(probe.mounts) != 2 || probe.mounts[0] != hostRootMount() || !probe.mounts[1].ReadOnly ||
+		probe.mounts[1].Source != "wa10-app_db" || !slices.Equal(probe.req.Probe, []string{"/probe/0"}) ||
+		!slices.Contains(probe.req.Paths, "/srv/wa10-app/cfg") {
+		t.Fatalf("probe spec: %+v %+v", probe, probe.req)
 	}
-	v := h.reqs[1]
+	src := h.reqs[1]
+	if !src.network || len(src.mounts)+len(src.binds) != 0 || src.req.Repo == nil ||
+		!slices.Equal(src.req.Sources, []string{"/data/volumes/wa10-app_db", "/data/binds/srv/wa10-app/cfg"}) {
+		t.Fatalf("sources spec: %+v %+v", src, src.req)
+	}
+	v := h.reqs[2]
 	if !v.network || v.req.Source != "/data/volumes/wa10-app_db" || v.req.Target != targetMount || v.req.Snapshot != snap ||
 		!v.req.AllowNonEmpty || v.mounts[0].Type != mount.TypeVolume || v.mounts[0].Source != "wa10-app_db" || v.mounts[0].ReadOnly ||
 		!slices.Equal(v.caps, restoreCaps) {
@@ -81,7 +79,7 @@ func TestDataInPlaceSuccess(t *testing.T) {
 		!strings.Contains(v.req.Repo.CAPEM, "CERTIFICATE") {
 		t.Fatal("repository access not handed to the helper")
 	}
-	b := h.reqs[2]
+	b := h.reqs[3]
 	if b.req.Source != "/data/binds/srv/wa10-app/cfg" || b.binds[0] != "/srv/wa10-app/cfg:"+targetMount {
 		t.Fatalf("bind restore spec: %+v %+v", b, b.req)
 	}
@@ -125,8 +123,23 @@ func TestDataRefusals(t *testing.T) {
 			h.f.AddContainer(composeContainer("wa10-app", "web", "running", bindMount("/srv/wa10-app")).JSON())
 		}, dataOp("r7", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, "/srv/wa10-app/cfg", "")),
 			agentv1.RestoreFailure_RESTORE_FAILURE_IN_USE},
-		{"unknown stack", nil, dataOp("r8", "compose:wa10-gone", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "a", "b")),
+		{"unknown stack", nil, dataOp("r8", "container:wa10-gone", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "a", "b")),
 			agentv1.RestoreFailure_RESTORE_FAILURE_STACK_UNKNOWN},
+		{"volume of another stack", func(h *harness) {
+			h.f.AddVolume(dockerfake.Volume("wa10-other_db", "local", nil, map[string]string{"com.docker.compose.project": "wa10-other"}))
+			h.f.AddContainer(composeContainer("wa10-app", "db", "exited", vol("wa10-app_db")).JSON())
+		}, dataOp("r10", "compose:wa10-app", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-app_db", "wa10-other_db")),
+			agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK},
+		{"bind-backed device under a running container's bind", func(h *harness) {
+			h.f.AddVolume(volJSON("wa10-bb", map[string]string{"type": "none", "o": "bind", "device": "/srv/wa10-app/db"}))
+			h.f.AddContainer(composeContainer("wa10-web", "web", "running", bindMount("/srv/wa10-app")).JSON())
+		}, dataOp("r11", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-bb", "wa10-bb")),
+			agentv1.RestoreFailure_RESTORE_FAILURE_IN_USE},
+		{"bind under a running container's bind-backed volume", func(h *harness) {
+			h.f.AddVolume(volJSON("wa10-bb", map[string]string{"o": "bind", "device": "/srv/wa10-app"}))
+			h.f.AddContainer(composeContainer("wa10-web", "web", "running", vol("wa10-bb")).JSON())
+		}, dataOp("r12", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, "/srv/wa10-app/cfg", "")),
+			agentv1.RestoreFailure_RESTORE_FAILURE_IN_USE},
 		{"bind-backed volume on a system path", func(h *harness) {
 			h.f.AddVolume(volJSON("wa10-bb", map[string]string{"type": "none", "o": "bind", "device": "/etc"}))
 		}, dataOp("r9", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "a", "wa10-bb")),
@@ -158,7 +171,9 @@ func TestDataNotEmptyNeedsConfirmation(t *testing.T) {
 	h.f.AddVolume(volJSON("wa10-a", nil))
 	h.f.AddVolume(volJSON("wa10-b", nil))
 	h.answer = func(s *svcSpec) (*HelperResult, error) {
-		return &HelperResult{Empty: map[string]bool{"/probe/0": true, "/probe/1": false}}, nil
+		r, _ := defaultAnswer(s)
+		r.Empty["/probe/1"] = false
+		return r, nil
 	}
 	res, _ := h.do(dataOp("n1", "",
 		item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "x", "wa10-a"),
@@ -190,8 +205,8 @@ func TestDataHelperFailures(t *testing.T) {
 			h.f.AddVolume(volJSON("wa10-a", nil))
 			h.f.AddVolume(volJSON("wa10-b", nil))
 			h.answer = func(s *svcSpec) (*HelperResult, error) {
-				if s.req.Action == ActionProbe {
-					return emptyProbe(s)
+				if s.req.Action != ActionRestore {
+					return defaultAnswer(s)
 				}
 				return &HelperResult{Error: code, ExitCode: 1, ResticErrors: []string{"Fatal: example"}}, nil
 			}
@@ -202,8 +217,8 @@ func TestDataHelperFailures(t *testing.T) {
 			if d.GetFailure() != want || d.GetItems()[0].GetFailure() != want || d.GetItems()[0].GetResticExitCode() != 1 {
 				t.Fatalf("got %v", res)
 			}
-			if len(h.reqs) != 2 {
-				t.Fatal("the second item ran after a failure")
+			if got := h.actions(); !slices.Equal(got, []string{ActionProbe, ActionSources, ActionRestore}) {
+				t.Fatalf("the second item ran after a failure: %v", got)
 			}
 			if strings.Contains(res.GetDetail(), "Fatal") {
 				t.Fatal("restic's message reached the detail")
@@ -232,4 +247,125 @@ func TestDataValidation(t *testing.T) {
 			t.Errorf("%s accepted", op.GetOperationId())
 		}
 	}
+}
+
+// probeWith answers the probe with the given path infos (others: plain empty dirs).
+func probeWith(infos map[string]PathInfo, notEmpty ...string) func(s *svcSpec) (*HelperResult, error) {
+	return func(s *svcSpec) (*HelperResult, error) {
+		r, err := defaultAnswer(s)
+		if s.req.Action == ActionProbe {
+			for p, i := range infos {
+				if _, ok := r.Paths[p]; ok {
+					r.Paths[p] = i
+				}
+			}
+			for _, p := range notEmpty {
+				r.Empty[p] = false
+			}
+		}
+		return r, err
+	}
+}
+
+func TestDataRealPaths(t *testing.T) {
+	bind := func(id, path string) *agentv1.Operation {
+		op := dataOp(id, "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, path, ""))
+		op.GetRestoreData().OverwriteNonempty = true
+		return op
+	}
+	t.Run("symlink in the target", func(t *testing.T) {
+		h := newHarness(t)
+		h.answer = probeWith(map[string]PathInfo{"/srv/wa10-app/cfg": {Real: "/etc/wa10", Symlink: true, Exists: true, Dir: true}})
+		res, _ := h.do(bind("s1", "/srv/wa10-app/cfg"))
+		if res.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH {
+			t.Fatalf("got %v", res)
+		}
+		if got := h.actions(); !slices.Equal(got, []string{ActionProbe}) {
+			t.Fatalf("ran %v", got)
+		}
+	})
+	t.Run("a file", func(t *testing.T) {
+		h := newHarness(t)
+		h.answer = probeWith(map[string]PathInfo{"/srv/wa10-app/cfg": {Real: "/srv/wa10-app/cfg", Exists: true}})
+		if res, _ := h.do(bind("s2", "/srv/wa10-app/cfg")); res.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("running container binds a symlink to the target", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.AddContainer(composeContainer("wa10-web", "web", "running", bindMount("/srv/wa10-link")).JSON())
+		h.answer = probeWith(map[string]PathInfo{"/srv/wa10-link": {Real: "/srv/wa10-x", Symlink: true, Exists: true, Dir: true}})
+		res, _ := h.do(bind("s3", "/srv/wa10-x/data"))
+		if res.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_IN_USE || !strings.Contains(res.GetDetail(), "wa10-web-web-1") {
+			t.Fatalf("got %v", res)
+		}
+		if got := h.actions(); !slices.Equal(got, []string{ActionProbe}) {
+			t.Fatalf("ran %v", got)
+		}
+	})
+	t.Run("missing bind folder is empty and not created by the checks", func(t *testing.T) {
+		h := newHarness(t)
+		h.answer = probeWith(map[string]PathInfo{"/srv/wa10-new": {Real: "/srv/wa10-new", Empty: true}})
+		res, _ := h.do(dataOp("s4", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, "/srv/wa10-new", "")))
+		if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || !res.GetRestoreData().GetItems()[0].GetWasEmpty() {
+			t.Fatalf("got %v", res)
+		}
+		for _, s := range h.reqs[:2] {
+			if len(s.binds) != 0 {
+				t.Fatalf("%s used a legacy bind (creates the folder): %v", s.req.Action, s.binds)
+			}
+		}
+	})
+}
+
+func TestDataSourcesCheckedBeforeWriting(t *testing.T) {
+	h := newHarness(t)
+	h.f.AddVolume(volJSON("wa10-a", nil))
+	h.answer = func(s *svcSpec) (*HelperResult, error) {
+		if s.req.Action == ActionSources {
+			return &HelperResult{Error: HErrSourceMissing, What: "/data/binds/srv/wa10-b"}, nil
+		}
+		return defaultAnswer(s)
+	}
+	res, _ := h.do(dataOp("m1", "",
+		item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-a", "wa10-a"),
+		item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, "/srv/wa10-b", "")))
+	d := res.GetRestoreData()
+	if d.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_SOURCE_MISSING || d.GetItems()[1].GetFailure() != d.GetFailure() ||
+		res.GetDetail() != "source_missing: /data/binds/srv/wa10-b" {
+		t.Fatalf("got %v", res)
+	}
+	if got := h.actions(); !slices.Equal(got, []string{ActionProbe, ActionSources}) {
+		t.Fatalf("ran %v", got)
+	}
+}
+
+func TestDataStackTie(t *testing.T) {
+	t.Run("compose stack stopped through Portainer: labelled volume", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.AddVolume(volJSON("wa10-app_db", nil)) // labelled wa10-app, no container left
+		op := dataOp("t1", "compose:wa10-app", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-old_db", "wa10-app_db"))
+		op.GetRestoreData().OverwriteNonempty = true
+		h.answer = probeWith(nil, "/probe/0")
+		if res, _ := h.do(op); res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("no stack: overwrite only the copy's own name", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.AddVolume(volJSON("wa10-x", nil))
+		op := dataOp("t2", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-app_db", "wa10-x"))
+		op.GetRestoreData().OverwriteNonempty = true
+		h.answer = probeWith(nil, "/probe/0")
+		res, _ := h.do(op)
+		if res.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK {
+			t.Fatalf("got %v", res)
+		}
+		// Empty: a new volume of mode 2 is fine.
+		h.answer = nil
+		op.OperationId = "t3"
+		if res, _ := h.do(op); res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+			t.Fatalf("got %v", res)
+		}
+	})
 }

@@ -11,6 +11,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/volume"
 	"github.com/moby/moby/client"
 
 	"ferryway/agent/internal/inventory"
@@ -135,7 +136,9 @@ type dataTarget struct {
 	res    *agentv1.RestoreItemResult
 	mount  *mount.Mount // volume target
 	bind   string       // bind target (host path)
+	host   string       // host directory written: the bind, or the device of a bind-backed volume
 	source string       // path in the snapshot
+	probe  string       // mount point of a volume target in the probe
 }
 
 func (t *dataTarget) attach(at string, readOnly bool) ([]mount.Mount, []string) {
@@ -158,6 +161,79 @@ func (t *dataTarget) name() string {
 	return "bind " + t.bind
 }
 
+// volumeCache inspects each volume once.
+type volumeCache struct {
+	e    *Executor
+	seen map[string]*volume.Volume
+}
+
+func (c *volumeCache) get(ctx context.Context, name string) (*volume.Volume, error) {
+	if v, ok := c.seen[name]; ok {
+		return v, nil
+	}
+	if c.seen == nil {
+		c.seen = map[string]*volume.Volume{}
+	}
+	r, err := c.e.API.VolumeInspect(ctx, name, client.VolumeInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		c.seen[name] = nil
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	v := r.Volume
+	c.seen[name] = &v
+	return &v, nil
+}
+
+// device returns the host directory of a bind-backed volume ("" otherwise).
+func (c *volumeCache) device(ctx context.Context, name string) (string, error) {
+	v, err := c.get(ctx, name)
+	if err != nil || v == nil {
+		return "", err
+	}
+	return bindDevice(v.Driver, v.Options), nil
+}
+
+// hostSources returns the host directories a container mount reaches: the bind source,
+// or the device of a bind-backed volume.
+func hostSources(ctx context.Context, vc *volumeCache, c inspected) ([]string, error) {
+	var out []string
+	for _, m := range c.mounts {
+		switch m.Type {
+		case mount.TypeBind:
+			out = append(out, m.Source)
+		case mount.TypeVolume:
+			dev, err := vc.device(ctx, m.Name)
+			if err != nil {
+				return nil, err
+			}
+			if dev != "" {
+				out = append(out, dev)
+			}
+		}
+	}
+	return out, nil
+}
+
+func overlap(a, b string) bool { return within(a, b) || within(b, a) }
+
+// tiedToStack reports whether a volume target belongs to the stack (specification: the
+// names come from the stack's inventory): the copy's own name, a volume of the stack's
+// Compose project (labels survive a Portainer stop, which removes the containers), or a
+// volume a container of the stack mounts.
+func tiedToStack(it *agentv1.RestoreDataItem, v *volume.Volume, project string, stack map[string]bool, all []inspected) bool {
+	if it.GetTarget() == it.GetSource() || project != "" && v.Labels[inventory.LabelProject] == project {
+		return true
+	}
+	return slices.ContainsFunc(all, func(c inspected) bool {
+		return stack[c.name] && slices.ContainsFunc(c.mounts, func(m container.MountPoint) bool {
+			return m.Type == mount.TypeVolume && m.Name == it.GetTarget()
+		})
+	})
+}
+
 func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
 	p := op.GetRestoreData()
 	res := &agentv1.RestoreDataResult{}
@@ -172,13 +248,22 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER, "")
 	}
 	stack := map[string]bool{}
+	project := ""
 	if k := p.GetStackKey(); k != "" {
+		project, _ = strings.CutPrefix(k, "compose:")
+		if project == k {
+			project = ""
+		}
 		st := scan.Stack(k)
-		if st == nil {
+		// A Compose stack stopped through Portainer has no container left (spikes/stage0
+		// C5): its volumes keep the project label.
+		if st == nil && project == "" {
 			return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_STACK_UNKNOWN, k)
 		}
-		for _, c := range st.Containers {
-			stack[c.Name] = true
+		if st != nil {
+			for _, c := range st.Containers {
+				stack[c.Name] = true
+			}
 		}
 	}
 	root := e.dockerRoot(ctx)
@@ -186,8 +271,9 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	if err != nil {
 		return out, err
 	}
+	vc := &volumeCache{e: e}
 
-	// 1. Check every item before anything is written.
+	// 1. Check every item against the live state before anything runs (lexical paths).
 	var targets []*dataTarget
 	for _, it := range p.GetItems() {
 		t := &dataTarget{item: it, res: &agentv1.RestoreItemResult{Kind: it.GetKind(), Source: it.GetSource(), Target: it.GetTarget()}}
@@ -197,21 +283,26 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		switch it.GetKind() {
 		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME:
 			t.source = snapVolumes + it.GetSource()
-			v, err := e.API.VolumeInspect(ctx, it.GetTarget(), client.VolumeInspectOptions{})
-			if cerrdefs.IsNotFound(err) {
-				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING, it.GetTarget())
-			}
+			v, err := vc.get(ctx, it.GetTarget())
 			if err != nil {
 				return out, err
 			}
-			switch inventory.VolumeKind(v.Volume.Driver, v.Volume.Options) {
-			case agentv1.VolumeKind_VOLUME_KIND_LOCAL:
-			case agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED:
-				if err := hostPathOK(v.Volume.Options["device"], root); err != nil {
-					return out, t.failedErr(err)
-				}
+			if v == nil {
+				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING, it.GetTarget())
+			}
+			switch inventory.VolumeKind(v.Driver, v.Options) {
+			case agentv1.VolumeKind_VOLUME_KIND_LOCAL, agentv1.VolumeKind_VOLUME_KIND_BIND_BACKED:
 			default: // NFS, CIFS, plugins: recreated only, never written (stage 4 design)
 				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_NOT_LOCAL, it.GetTarget())
+			}
+			if dev := bindDevice(v.Driver, v.Options); dev != "" {
+				if err := hostPathOK(dev, root); err != nil {
+					return out, t.failedErr(err)
+				}
+				t.host = dev
+			}
+			if p.GetStackKey() != "" && !tiedToStack(it, v, project, stack, all) {
+				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK, "volume "+it.GetTarget())
 			}
 			t.mount = &mount.Mount{Type: mount.TypeVolume, Source: it.GetTarget()}
 			for _, c := range all {
@@ -223,15 +314,19 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 			}
 		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND:
 			t.source = snapBinds + it.GetSource()
-			t.bind = it.GetSource()
+			t.bind, t.host = it.GetSource(), it.GetSource()
 			t.res.Target = it.GetSource()
 			if err := hostPathOK(t.bind, root); err != nil {
 				return out, t.failedErr(err)
 			}
+		}
+		if t.host != "" {
 			for _, c := range all {
-				if slices.ContainsFunc(c.mounts, func(m container.MountPoint) bool {
-					return m.Type == mount.TypeBind && (within(m.Source, t.bind) || within(t.bind, m.Source))
-				}) {
+				srcs, err := hostSources(ctx, vc, c)
+				if err != nil {
+					return out, err
+				}
+				if slices.ContainsFunc(srcs, func(s string) bool { return overlap(s, t.host) }) && !slices.ContainsFunc(users, func(u inspected) bool { return u.name == c.name }) {
 					users = append(users, c)
 				}
 			}
@@ -241,15 +336,39 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		}
 	}
 
-	// 2. Probe: are the targets empty? (read-only, no network, no secret)
+	// 2. Probe (read-only, no network, no secret, nothing created): the host's root to
+	// resolve every host path (targets and the sources of every container's mounts), and
+	// the volume targets to see if they are empty.
 	probe := &HelperRequest{Action: ActionProbe}
-	spec := &svcSpec{opID: r.id, caps: []string{"DAC_READ_SEARCH"}, req: probe, timeout: 2 * time.Minute}
+	spec := &svcSpec{opID: r.id, caps: []string{"DAC_READ_SEARCH"}, req: probe, timeout: 2 * time.Minute,
+		mounts: []mount.Mount{hostRootMount()}}
+	var paths []string
 	for i, t := range targets {
-		at := fmt.Sprintf("%s%d", probeMount, i)
-		m, b := t.attach(at, true)
-		spec.mounts, spec.binds = append(spec.mounts, m...), append(spec.binds, b...)
-		probe.Probe = append(probe.Probe, at)
+		if t.mount != nil {
+			t.probe = fmt.Sprintf("%s%d", probeMount, i)
+			m, _ := t.attach(t.probe, true)
+			spec.mounts = append(spec.mounts, m...)
+			probe.Probe = append(probe.Probe, t.probe)
+		}
+		if t.host != "" {
+			paths = appendUnique(paths, t.host)
+		}
 	}
+	srcsOf := map[string][]string{}
+	for _, c := range all {
+		srcs, err := hostSources(ctx, vc, c)
+		if err != nil {
+			return out, err
+		}
+		srcsOf[c.name] = srcs
+		for _, s := range srcs {
+			if isAbsClean(s) {
+				paths = appendUnique(paths, s)
+			}
+		}
+	}
+	slices.Sort(paths)
+	probe.Paths = paths
 	pr, err := e.runHelper(ctx, scan.Own, spec)
 	if err != nil {
 		return out, err
@@ -257,11 +376,47 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	if pr.Error != "" {
 		return out, helperFailure(pr)
 	}
+	real := func(p string) string {
+		if info, ok := pr.Paths[p]; ok && info.Real != "" {
+			return info.Real
+		}
+		return p
+	}
+
+	// 3. Real paths: no symlink in a target, the rules again, users by real path.
 	var notEmpty []string
-	for i, t := range targets {
-		t.res.WasEmpty = pr.Empty[fmt.Sprintf("%s%d", probeMount, i)]
+	for _, t := range targets {
+		if t.host != "" {
+			info, ok := pr.Paths[t.host]
+			if !ok || info.Symlink || info.Error || info.Exists && !info.Dir {
+				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH, t.host)
+			}
+			var users []inspected
+			for _, c := range all {
+				if slices.ContainsFunc(srcsOf[c.name], func(s string) bool { return overlap(real(s), t.host) }) {
+					users = append(users, c)
+				}
+			}
+			if err := checkUsers(users, stack, t.name()); err != nil {
+				return out, t.failedErr(err)
+			}
+		}
+		if t.mount != nil {
+			t.res.WasEmpty = pr.Empty[t.probe]
+		} else {
+			t.res.WasEmpty = pr.Paths[t.host].Empty
+		}
 		if !t.res.WasEmpty {
 			notEmpty = append(notEmpty, t.name())
+		}
+	}
+	// Non-empty targets need the confirmation; without a stack, only a target with the
+	// copy's own name may be overwritten (a new volume is empty, or the restore of mode 2
+	// would write over a volume of another stack).
+	for _, t := range targets {
+		if !t.res.WasEmpty && p.GetOverwriteNonempty() && p.GetStackKey() == "" && t.item.GetTarget() != "" &&
+			t.item.GetTarget() != t.item.GetSource() {
+			return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK, t.name())
 		}
 	}
 	if len(notEmpty) > 0 && !p.GetOverwriteNonempty() {
@@ -273,11 +428,35 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY, strings.Join(notEmpty, ", "))
 	}
 
-	// 3. Restore item by item.
+	// 4. Every source is a directory of the snapshot (restic ls), still before anything
+	// is written (a legacy bind creates a missing host directory).
 	repo, err := e.helperRepo(p.GetRepository())
 	if err != nil {
 		return out, err
 	}
+	r.progress("sources", -1)
+	sources := &HelperRequest{Action: ActionSources, Repo: repo, Snapshot: p.GetSnapshotId()}
+	for _, t := range targets {
+		sources.Sources = append(sources.Sources, t.source)
+	}
+	sr, err := e.runHelper(ctx, scan.Own, &svcSpec{opID: r.id, network: true, req: sources, timeout: 10 * time.Minute})
+	if err != nil {
+		return out, err
+	}
+	for _, m := range sr.ResticErrors {
+		e.log().Warn("restic error", "operation_id", r.id, "message", bound(m))
+	}
+	if sr.Error != "" {
+		err := helperFailure(sr)
+		for _, t := range targets {
+			if t.source == sr.What {
+				return out, t.failedErr(err)
+			}
+		}
+		return out, err
+	}
+
+	// 5. Restore item by item.
 	n := len(targets)
 	for i, t := range targets {
 		step := "restore " + t.name()
@@ -320,6 +499,11 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	return out, nil
 }
 
+// hostRootMount is the host's root directory, read-only, for the probe.
+func hostRootMount() mount.Mount {
+	return mount.Mount{Type: mount.TypeBind, Source: "/", Target: HostRoot, ReadOnly: true}
+}
+
 func (t *dataTarget) failed(code agentv1.RestoreFailure, what string) error {
 	t.res.Failure = code
 	return fail(code, what)
@@ -354,9 +538,14 @@ func helperFailure(hr *HelperResult) error {
 	case HErrTooLarge:
 		code = agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_INVALID
 	}
+	// The detail is "<failure code>: <helper code> <what>", the helper code only when it
+	// says more than the failure code.
 	what := hr.Error
+	if what == failureCode(code) {
+		what = ""
+	}
 	if hr.What != "" {
-		what += " " + hr.What
+		what = strings.TrimSpace(what + " " + hr.What)
 	}
 	return fail(code, what)
 }

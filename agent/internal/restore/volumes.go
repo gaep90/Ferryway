@@ -3,13 +3,11 @@ package restore
 import (
 	"context"
 	"maps"
-	"slices"
 	"strings"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/client"
 
-	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
@@ -52,7 +50,8 @@ func validLocalOpts(opts map[string]string) error {
 	if !localVolumeTypes[t] {
 		return invalid("unsupported local volume type")
 	}
-	if t == "none" || t == "" && opts["device"] != "" {
+	// mount(2) with the bind flag ignores the type: any o=bind is a bind-backed volume.
+	if t == "none" || t == "" && opts["device"] != "" || hasBindOption(opts["o"]) {
 		dev := opts["device"]
 		if !isAbsClean(dev) || !hasBindOption(opts["o"]) {
 			return invalid("bind-backed volume needs an absolute device and o=bind")
@@ -85,7 +84,7 @@ func runVolumeCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Opera
 	res := &agentv1.RestoreVolumeCreateResult{}
 	out := &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_RestoreVolumeCreate{RestoreVolumeCreate: res}}
 	r.progress("volume.create", -1)
-	if dev := p.GetDriverOpts()["device"]; driverName(p.GetDriver()) == "local" && dev != "" && hasBindOption(p.GetDriverOpts()["o"]) {
+	if dev := bindDevice(p.GetDriver(), p.GetDriverOpts()); dev != "" {
 		if err := hostPathOK(dev, e.dockerRoot(ctx)); err != nil {
 			return out, err
 		}
@@ -134,41 +133,6 @@ func isHex(s string) bool {
 		}
 	}
 	return true
-}
-
-// hostPathOK checks a host path from the copy before anything is written there:
-// absolute, clean, no ':' or ',' (legacy bind syntax), not on the system list.
-func hostPathOK(p, dockerRoot string) error {
-	if !isAbsClean(p) || p == "/" || strings.ContainsAny(p, ":,\x00") {
-		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH, p)
-	}
-	if protectedPath(p, dockerRoot) {
-		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_SYSTEM_PATH, p)
-	}
-	return nil
-}
-
-// standardDirs are top-level directories of the host never written as a whole (a restore
-// runs with --delete); their subdirectories are allowed (e.g. /etc/<app>, /srv/<app>).
-var standardDirs = []string{"/bin", "/boot", "/etc", "/home", "/lib", "/lib32", "/lib64", "/libx32", "/media", "/mnt",
-	"/opt", "/root", "/sbin", "/srv", "/tmp", "/usr", "/var"}
-
-// protectedPath: the stage 4 system list (Docker and containerd data, /proc, /sys, /dev,
-// /run, a few /etc files), a standard top-level directory itself, or any directory that
-// contains the Docker or containerd data (e.g. /var/lib).
-func protectedPath(p, dockerRoot string) bool {
-	if sys, _ := inventory.SystemPath(p, dockerRoot); sys || slices.Contains(standardDirs, p) {
-		return true
-	}
-	if dockerRoot == "" {
-		dockerRoot = inventory.DefaultDockerRootDir
-	}
-	for _, d := range []string{dockerRoot, inventory.ContainerdRootDir} {
-		if within(d, p) {
-			return true
-		}
-	}
-	return false
 }
 
 // dockerRoot returns DockerRootDir of docker info ("" when unknown: the default is used).

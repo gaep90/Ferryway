@@ -40,7 +40,17 @@ const (
 	ActionDump       = "dump"        // restic dump <snap> <path>
 	ActionWriteFiles = "write-files" // write definition files under mounted roots
 	ActionComposeUp  = "compose-up"  // Compose up -d --no-build for a project
+	// ActionSources checks that every source is a directory of the snapshot (restic ls,
+	// not recursive) before anything is written.
+	ActionSources = "sources"
+	// ActionComposeConfig reads the project model (Compose config) and returns only the
+	// settings the host-access rule needs: never values.
+	ActionComposeConfig = "compose-config"
 )
+
+// HostRoot is where the probe mounts the host's root directory, read-only, to resolve
+// host paths without following or creating anything.
+const HostRoot = "/host"
 
 // Helper error codes (in HelperResult.Error).
 const (
@@ -103,6 +113,8 @@ type HelperRequest struct {
 	Target        string         `json:"target,omitempty"` // mount point inside the container
 	AllowNonEmpty bool           `json:"allow_non_empty,omitempty"`
 	Probe         []string       `json:"probe,omitempty"`
+	Paths         []string       `json:"paths,omitempty"`   // probe: host paths to resolve under HostRoot
+	Sources       []string       `json:"sources,omitempty"` // sources: paths inside the snapshot
 	DumpPath      string         `json:"dump_path,omitempty"`
 	Roots         []string       `json:"roots,omitempty"` // write-files: mounted directories
 	Files         []HelperFile   `json:"files,omitempty"`
@@ -120,19 +132,53 @@ type RestoreSummary struct {
 	BytesRestored uint64 `json:"bytes_restored"`
 }
 
+// PathInfo is what the probe found at a host path.
+type PathInfo struct {
+	Real    string `json:"real"`              // the path with every symlink resolved
+	Symlink bool   `json:"symlink,omitempty"` // a component of the given path is a symlink
+	Exists  bool   `json:"exists,omitempty"`
+	Dir     bool   `json:"dir,omitempty"`
+	Empty   bool   `json:"empty,omitempty"` // a directory with no entry, or missing
+	Error   bool   `json:"error,omitempty"` // unreadable, a loop, or a file in the middle
+}
+
+// ComposeModel is the part of a Compose project model the host-access rule reads.
+type ComposeModel struct {
+	Unsafe  []string      `json:"unsafe,omitempty"`  // "<service>: <setting>"
+	Binds   []ComposeBind `json:"binds,omitempty"`   // host paths bound into services
+	Volumes []ComposeVol  `json:"volumes,omitempty"` // project volumes
+}
+
+// ComposeBind is one bind of a service.
+type ComposeBind struct {
+	Service  string `json:"service"`
+	Source   string `json:"source"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// ComposeVol is one top-level volume: its Engine name and, for a bind-backed one, the
+// device given in the file.
+type ComposeVol struct {
+	Name     string `json:"name"`
+	External bool   `json:"external,omitempty"`
+	Device   string `json:"device,omitempty"`
+}
+
 // HelperResult is the helper's last stdout line.
 type HelperResult struct {
-	MessageType string          `json:"message_type"`
-	Error       string          `json:"error,omitempty"`
-	What        string          `json:"what,omitempty"` // a path or a code; never content
-	ExitCode    int             `json:"exit_code,omitempty"`
-	Empty       map[string]bool `json:"empty,omitempty"`
-	WasEmpty    bool            `json:"was_empty,omitempty"`
-	Summary     *RestoreSummary `json:"summary,omitempty"`
-	Content     []byte          `json:"content,omitempty"`
-	Written     []string        `json:"written,omitempty"`
-	Unchanged   []string        `json:"unchanged,omitempty"`
-	Differ      []string        `json:"differ,omitempty"`
+	MessageType string              `json:"message_type"`
+	Error       string              `json:"error,omitempty"`
+	What        string              `json:"what,omitempty"` // a path or a code; never content
+	ExitCode    int                 `json:"exit_code,omitempty"`
+	Empty       map[string]bool     `json:"empty,omitempty"`
+	WasEmpty    bool                `json:"was_empty,omitempty"`
+	Summary     *RestoreSummary     `json:"summary,omitempty"`
+	Content     []byte              `json:"content,omitempty"`
+	Written     []string            `json:"written,omitempty"`
+	Unchanged   []string            `json:"unchanged,omitempty"`
+	Differ      []string            `json:"differ,omitempty"`
+	Paths       map[string]PathInfo `json:"paths,omitempty"`
+	Config      *ComposeModel       `json:"config,omitempty"`
 	// ResticErrors are restic's own fatal messages (paths and codes, no secrets: restic
 	// never prints the password and masks URL credentials). Logged by the agent, never
 	// sent to the central.
@@ -147,6 +193,7 @@ func HelperMain(args []string, stdin io.Reader, stdout io.Writer) int {
 	restic := fl.String("restic", ResticBinary, "restic binary")
 	compose := fl.String("compose", definition.ComposeBinary, "Compose binary")
 	tmp := fl.String("tmp", "/tmp", "tmpfs directory for the certificate files")
+	hostRoot := fl.String("host", HostRoot, "mount point of the host's root directory (probe)")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -155,7 +202,7 @@ func HelperMain(args []string, stdin io.Reader, stdout io.Writer) int {
 	if err := dec.Decode(&req); err != nil {
 		return emit(stdout, &HelperResult{Error: HErrInvalid})
 	}
-	h := &helperRun{req: &req, out: stdout, restic: *restic, compose: *compose, tmp: *tmp}
+	h := &helperRun{req: &req, out: stdout, restic: *restic, compose: *compose, tmp: *tmp, hostRoot: *hostRoot}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	return emit(stdout, h.do(ctx))
@@ -175,12 +222,13 @@ func emit(w io.Writer, r *HelperResult) int {
 }
 
 type helperRun struct {
-	req     *HelperRequest
-	out     io.Writer
-	outMu   sync.Mutex
-	restic  string
-	compose string
-	tmp     string
+	req      *HelperRequest
+	out      io.Writer
+	outMu    sync.Mutex
+	restic   string
+	compose  string
+	tmp      string
+	hostRoot string
 }
 
 func (h *helperRun) do(ctx context.Context) *HelperResult {
@@ -202,6 +250,13 @@ func (h *helperRun) do(ctx context.Context) *HelperResult {
 		return h.writeFiles()
 	case ActionComposeUp:
 		return h.composeUp(ctx)
+	case ActionComposeConfig:
+		return h.composeConfig(ctx)
+	case ActionSources:
+		if r.Repo == nil || !snapshotPattern.MatchString(r.Snapshot) || len(r.Sources) == 0 {
+			return &HelperResult{Error: HErrInvalid}
+		}
+		return h.sources(ctx)
 	}
 	return &HelperResult{Error: HErrInvalid}
 }
@@ -218,7 +273,110 @@ func (h *helperRun) probe() *HelperResult {
 		}
 		res.Empty[p] = empty
 	}
+	if len(h.req.Paths) > 0 {
+		res.Paths = map[string]PathInfo{}
+		for _, p := range h.req.Paths {
+			if !isAbsClean(p) {
+				return &HelperResult{Error: HErrInvalid}
+			}
+			res.Paths[p] = resolveHost(h.hostRoot, p)
+		}
+	}
 	return res
+}
+
+// resolveHost walks a host path below root (the host's / mounted read-only) one
+// component at a time with Lstat, following symlinks itself (an absolute target is read
+// from the host's root), so it reports the real path and whether a symlink was crossed.
+// Nothing is created or followed outside root.
+func resolveHost(root, p string) PathInfo {
+	var info PathInfo
+	rest := splitPath(p)
+	cur := "/"
+	for hops := 0; len(rest) > 0; {
+		next := filepath.Join(cur, rest[0])
+		rest = rest[1:]
+		st, err := os.Lstat(filepath.Join(root, next))
+		if errors.Is(err, fs.ErrNotExist) {
+			info.Real, info.Empty = filepath.Join(append([]string{next}, rest...)...), true
+			return info
+		}
+		if err != nil {
+			info.Real, info.Error = next, true
+			return info
+		}
+		if st.Mode()&fs.ModeSymlink != 0 {
+			info.Symlink = true
+			hops++
+			target, err := os.Readlink(filepath.Join(root, next))
+			if err != nil || hops > 40 {
+				info.Real, info.Error = next, true
+				return info
+			}
+			if filepath.IsAbs(target) {
+				cur = "/"
+			}
+			rest = append(splitPath(target), rest...)
+			continue
+		}
+		if !st.IsDir() && len(rest) > 0 {
+			info.Real, info.Error = filepath.Join(append([]string{next}, rest...)...), true
+			return info
+		}
+		cur = next
+	}
+	info.Real, info.Exists = cur, true
+	if st, err := os.Lstat(filepath.Join(root, cur)); err == nil && st.IsDir() {
+		info.Dir = true
+		empty, err := dirEmpty(filepath.Join(root, cur))
+		info.Empty, info.Error = empty, err != nil
+	}
+	return info
+}
+
+func splitPath(p string) []string {
+	var out []string
+	for _, c := range strings.Split(p, "/") {
+		if c != "" && c != "." {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// sources checks every source with "restic ls <snap> <dir>" (not recursive: the
+// directory and its entries, spikes/stage10 R1): the first node must be the directory.
+func (h *helperRun) sources(ctx context.Context) *HelperResult {
+	env, global, err := h.resticEnv()
+	if err != nil {
+		return &HelperResult{Error: HErrInvalid, What: "tmpfs"}
+	}
+	for _, src := range h.req.Sources {
+		if !isAbsClean(src) {
+			return &HelperResult{Error: HErrInvalid}
+		}
+		var root *rootNode
+		code, errs, err := h.resticRun(ctx, env, append(slices.Clone(global), "ls", h.req.Snapshot, src), func(line []byte) error {
+			var n rootNode
+			if root == nil && json.Unmarshal(line, &n) == nil && n.MType == "node" && n.Path == src {
+				root = &n
+			}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return &HelperResult{Error: HErrInterrupted}
+		}
+		if err != nil || code != 0 {
+			return repoFailure(code, errs)
+		}
+		if root == nil {
+			return &HelperResult{Error: HErrSourceMissing, What: src}
+		}
+		if root.Type != "dir" {
+			return &HelperResult{Error: HErrNotDir, What: src}
+		}
+	}
+	return &HelperResult{}
 }
 
 func dirEmpty(p string) (bool, error) {
@@ -635,27 +793,36 @@ func writeOne(f HelperFile, exists bool) error {
 	return fh.Close()
 }
 
-// composeUp starts the project with the pinned Compose binary (spikes/stage0 C8, stage4
-// K13, stage10 R2): "-p <project> --project-directory <dir> -f <file>... [--env-file <f>]
-// up -d --no-build". Its output is discarded: Compose errors can quote file lines and
-// values. Only the exit code is reported.
-func (h *helperRun) composeUp(ctx context.Context) *HelperResult {
-	c := h.req.Compose
+// composeArgs returns the global Compose arguments of the project: "-p <project>
+// --project-directory <dir> -f <file>... [--env-file <f>]" (spikes/stage0 C8, stage4 K13,
+// stage10 R2).
+func composeArgs(c *HelperCompose) ([]string, bool) {
 	if c == nil || !composeProjectPattern.MatchString(c.Project) || !isAbsClean(c.WorkingDir) || len(c.ConfigFiles) == 0 {
-		return &HelperResult{Error: HErrInvalid}
+		return nil, false
 	}
 	args := []string{"-p", c.Project, "--project-directory", c.WorkingDir}
 	for _, f := range c.ConfigFiles {
 		if !isAbsClean(f) {
-			return &HelperResult{Error: HErrInvalid}
+			return nil, false
 		}
 		args = append(args, "-f", f)
 	}
 	if c.EnvFile != "" {
 		if !isAbsClean(c.EnvFile) {
-			return &HelperResult{Error: HErrInvalid}
+			return nil, false
 		}
 		args = append(args, "--env-file", c.EnvFile)
+	}
+	return args, true
+}
+
+// composeUp starts the project with the pinned Compose binary: "<global args> up -d
+// --no-build". Its output is discarded: Compose errors can quote file lines and values.
+// Only the exit code is reported.
+func (h *helperRun) composeUp(ctx context.Context) *HelperResult {
+	args, ok := composeArgs(h.req.Compose)
+	if !ok {
+		return &HelperResult{Error: HErrInvalid}
 	}
 	args = append(args, "up", "-d", "--no-build")
 	cmd := exec.Command(h.compose, args...)
@@ -679,6 +846,45 @@ func (h *helperRun) composeUp(ctx context.Context) *HelperResult {
 		return &HelperResult{Error: HErrCompose, ExitCode: code}
 	}
 	return &HelperResult{}
+}
+
+// composeConfig reads the project model with "<global args> config --format json" (no
+// Engine needed) and keeps only what the host-access rule reads: the refused settings of
+// each service, the host paths it binds and the project volumes. The model holds
+// interpolated values (secrets): it never leaves the helper, and Compose's stderr is
+// discarded.
+func (h *helperRun) composeConfig(ctx context.Context) *HelperResult {
+	args, ok := composeArgs(h.req.Compose)
+	if !ok {
+		return &HelperResult{Error: HErrInvalid}
+	}
+	args = append(args, "config", "--format", "json")
+	var out bytes.Buffer
+	cmd := exec.Command(h.compose, args...)
+	cmd.Dir = "/"
+	cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + h.tmp}
+	cmd.Stdout, cmd.Stderr = &limitWriter{buf: &out, max: MaxDumpBytes}, io.Discard
+	if err := cmd.Start(); err != nil {
+		return &HelperResult{Error: HErrCompose, ExitCode: -1}
+	}
+	stopWatch := context.AfterFunc(ctx, func() { _ = cmd.Process.Signal(syscall.SIGINT) })
+	defer stopWatch()
+	if err := cmd.Wait(); err != nil {
+		code := -1
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		}
+		if ctx.Err() != nil {
+			return &HelperResult{Error: HErrInterrupted, ExitCode: code}
+		}
+		return &HelperResult{Error: HErrCompose, What: "config", ExitCode: code}
+	}
+	m, err := parseComposeModel(out.Bytes())
+	if err != nil {
+		return &HelperResult{Error: HErrCompose, What: "config"}
+	}
+	return &HelperResult{Config: m}
 }
 
 func isAbsClean(p string) bool { return p != "" && filepath.IsAbs(p) && filepath.Clean(p) == p }

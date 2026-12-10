@@ -257,9 +257,43 @@ func newHarness(t *testing.T) *harness {
 		if h.answer != nil {
 			return h.answer(s)
 		}
-		return &HelperResult{}, nil
+		return defaultAnswer(s)
 	}
 	return h
+}
+
+// defaultAnswer is a helper that finds nothing to object to: every probed host path is
+// an empty directory with no symlink, every mounted target empty, every source present,
+// a Compose model with no refused setting; restores succeed.
+func defaultAnswer(s *svcSpec) (*HelperResult, error) {
+	switch s.req.Action {
+	case ActionProbe:
+		r := &HelperResult{Empty: map[string]bool{}, Paths: map[string]PathInfo{}}
+		for _, p := range s.req.Probe {
+			r.Empty[p] = true
+		}
+		for _, p := range s.req.Paths {
+			r.Paths[p] = PathInfo{Real: p, Exists: true, Dir: true, Empty: true}
+		}
+		return r, nil
+	case ActionComposeConfig:
+		return &HelperResult{Config: &ComposeModel{}}, nil
+	case ActionRestore:
+		return &HelperResult{WasEmpty: true, Summary: &RestoreSummary{TotalFiles: 12, FilesRestored: 12, FilesDeleted: 3,
+			TotalBytes: 300014, BytesRestored: 300014}}, nil
+	}
+	return &HelperResult{}, nil
+}
+
+// actions lists the helper actions run so far.
+func (h *harness) actions() []string {
+	h.fmu.Lock()
+	defer h.fmu.Unlock()
+	var out []string
+	for _, s := range h.reqs {
+		out = append(out, s.req.Action)
+	}
+	return out
 }
 
 func (h *harness) send(f *agentv1.Frame) error {

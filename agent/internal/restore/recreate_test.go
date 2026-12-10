@@ -42,7 +42,7 @@ func dumpAnswer(bundle []byte) func(s *svcSpec) (*HelperResult, error) {
 			}
 			return &HelperResult{Written: w}, nil
 		}
-		return &HelperResult{}, nil
+		return defaultAnswer(s)
 	}
 }
 
@@ -257,7 +257,17 @@ func TestRecreateCompose(t *testing.T) {
 	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(r.GetFilesWritten()) != 3 {
 		t.Fatalf("got %v", res)
 	}
-	write, up := h.reqs[1], h.reqs[2]
+	if got := h.actions(); !slices.Equal(got, []string{ActionDump, ActionProbe, ActionWriteFiles, ActionComposeConfig, ActionComposeUp}) {
+		t.Fatalf("actions: %v", got)
+	}
+	probe, write, cfg, up := h.reqs[1], h.reqs[2], h.reqs[3], h.reqs[4]
+	if !slices.Equal(probe.req.Paths, []string{"/opt/wa10-shared", "/srv/wa10-app"}) || len(probe.binds) != 0 || probe.network {
+		t.Fatalf("roots probe: %+v %+v", probe, probe.req)
+	}
+	if cfg.network || len(cfg.binds) != 0 || len(cfg.mounts) != 2 || !cfg.mounts[0].ReadOnly || cfg.req.Compose.Project != "wa10-app" ||
+		slices.ContainsFunc(cfg.mounts, func(m mount.Mount) bool { return m.Target == dockerSocket }) {
+		t.Fatalf("config spec: %+v", cfg)
+	}
 	if write.req.Action != ActionWriteFiles || write.network || write.req.Repo != nil ||
 		!slices.Equal(write.req.Roots, []string{"/opt/wa10-shared", "/srv/wa10-app"}) ||
 		!slices.Equal(write.binds, []string{"/opt/wa10-shared:/opt/wa10-shared", "/srv/wa10-app:/srv/wa10-app"}) {

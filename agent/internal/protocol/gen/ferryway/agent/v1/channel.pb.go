@@ -677,34 +677,36 @@ func (BackupFailure) EnumDescriptor() ([]byte, []int) {
 type RestoreFailure int32
 
 const (
-	RestoreFailure_RESTORE_FAILURE_UNSPECIFIED        RestoreFailure = 0
-	RestoreFailure_RESTORE_FAILURE_NONE               RestoreFailure = 1
-	RestoreFailure_RESTORE_FAILURE_DOCKER             RestoreFailure = 2 // an Engine call failed
-	RestoreFailure_RESTORE_FAILURE_CONFLICT           RestoreFailure = 3 // volume or network exists with other settings
-	RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING     RestoreFailure = 4
-	RestoreFailure_RESTORE_FAILURE_VOLUME_NOT_LOCAL   RestoreFailure = 5  // NFS, CIFS or plugin volume: recreate only
-	RestoreFailure_RESTORE_FAILURE_IN_USE             RestoreFailure = 6  // a running container uses the target
-	RestoreFailure_RESTORE_FAILURE_USED_OUTSIDE_STACK RestoreFailure = 7  // a container outside the stack uses the target
-	RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY   RestoreFailure = 8  // needs the explicit confirmation
-	RestoreFailure_RESTORE_FAILURE_SOURCE_MISSING     RestoreFailure = 9  // the path is not in the copy
-	RestoreFailure_RESTORE_FAILURE_SYSTEM_PATH        RestoreFailure = 10 // a path on the fixed system list
-	RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH   RestoreFailure = 11 // e.g. ':' in a host path, symlink, not a directory
-	RestoreFailure_RESTORE_FAILURE_REPOSITORY         RestoreFailure = 12 // missing, wrong password, unreachable
-	RestoreFailure_RESTORE_FAILURE_RESTIC             RestoreFailure = 13 // restic failed during the restore
-	RestoreFailure_RESTORE_FAILURE_HELPER             RestoreFailure = 14 // the service container failed
-	RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING RestoreFailure = 15 // no usable definition part in the copy
-	RestoreFailure_RESTORE_FAILURE_DEFINITION_INVALID RestoreFailure = 16
-	RestoreFailure_RESTORE_FAILURE_STACK_EXISTS       RestoreFailure = 17 // containers of that project or name exist
-	RestoreFailure_RESTORE_FAILURE_NETWORK_MISSING    RestoreFailure = 18
-	RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE  RestoreFailure = 19
-	RestoreFailure_RESTORE_FAILURE_FILES_DIFFER       RestoreFailure = 20 // needs the explicit confirmation
-	RestoreFailure_RESTORE_FAILURE_COMPOSE            RestoreFailure = 21 // Compose exited non-zero (output never forwarded)
-	RestoreFailure_RESTORE_FAILURE_START              RestoreFailure = 22
-	RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY        RestoreFailure = 23
-	RestoreFailure_RESTORE_FAILURE_CANCELLED          RestoreFailure = 24
-	RestoreFailure_RESTORE_FAILURE_TIMED_OUT          RestoreFailure = 25
-	RestoreFailure_RESTORE_FAILURE_STACK_UNKNOWN      RestoreFailure = 26 // stack key not in the live inventory
-	RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER      RestoreFailure = 27 // the agent could not find its own container
+	RestoreFailure_RESTORE_FAILURE_UNSPECIFIED          RestoreFailure = 0
+	RestoreFailure_RESTORE_FAILURE_NONE                 RestoreFailure = 1
+	RestoreFailure_RESTORE_FAILURE_DOCKER               RestoreFailure = 2 // an Engine call failed
+	RestoreFailure_RESTORE_FAILURE_CONFLICT             RestoreFailure = 3 // volume or network exists with other settings
+	RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING       RestoreFailure = 4
+	RestoreFailure_RESTORE_FAILURE_VOLUME_NOT_LOCAL     RestoreFailure = 5  // NFS, CIFS or plugin volume: recreate only
+	RestoreFailure_RESTORE_FAILURE_IN_USE               RestoreFailure = 6  // a running container uses the target
+	RestoreFailure_RESTORE_FAILURE_USED_OUTSIDE_STACK   RestoreFailure = 7  // a container outside the stack uses the target
+	RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY     RestoreFailure = 8  // needs the explicit confirmation
+	RestoreFailure_RESTORE_FAILURE_SOURCE_MISSING       RestoreFailure = 9  // the path is not in the copy
+	RestoreFailure_RESTORE_FAILURE_SYSTEM_PATH          RestoreFailure = 10 // a path on the fixed system list
+	RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH     RestoreFailure = 11 // e.g. ':' in a host path, symlink, not a directory
+	RestoreFailure_RESTORE_FAILURE_REPOSITORY           RestoreFailure = 12 // missing, wrong password, unreachable
+	RestoreFailure_RESTORE_FAILURE_RESTIC               RestoreFailure = 13 // restic failed during the restore
+	RestoreFailure_RESTORE_FAILURE_HELPER               RestoreFailure = 14 // the service container failed
+	RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING   RestoreFailure = 15 // no usable definition part in the copy
+	RestoreFailure_RESTORE_FAILURE_DEFINITION_INVALID   RestoreFailure = 16
+	RestoreFailure_RESTORE_FAILURE_STACK_EXISTS         RestoreFailure = 17 // containers of that project or name exist
+	RestoreFailure_RESTORE_FAILURE_NETWORK_MISSING      RestoreFailure = 18
+	RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE    RestoreFailure = 19
+	RestoreFailure_RESTORE_FAILURE_FILES_DIFFER         RestoreFailure = 20 // needs the explicit confirmation
+	RestoreFailure_RESTORE_FAILURE_COMPOSE              RestoreFailure = 21 // Compose exited non-zero (output never forwarded)
+	RestoreFailure_RESTORE_FAILURE_START                RestoreFailure = 22
+	RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY          RestoreFailure = 23
+	RestoreFailure_RESTORE_FAILURE_CANCELLED            RestoreFailure = 24
+	RestoreFailure_RESTORE_FAILURE_TIMED_OUT            RestoreFailure = 25
+	RestoreFailure_RESTORE_FAILURE_STACK_UNKNOWN        RestoreFailure = 26 // stack key not in the live inventory
+	RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER        RestoreFailure = 27 // the agent could not find its own container
+	RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING       RestoreFailure = 28 // the definition asks for host-level access (privileged, ...)
+	RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK RestoreFailure = 29 // the target does not belong to the stack being restored
 )
 
 // Enum value maps for RestoreFailure.
@@ -738,36 +740,40 @@ var (
 		25: "RESTORE_FAILURE_TIMED_OUT",
 		26: "RESTORE_FAILURE_STACK_UNKNOWN",
 		27: "RESTORE_FAILURE_OWN_CONTAINER",
+		28: "RESTORE_FAILURE_UNSAFE_SETTING",
+		29: "RESTORE_FAILURE_TARGET_OUTSIDE_STACK",
 	}
 	RestoreFailure_value = map[string]int32{
-		"RESTORE_FAILURE_UNSPECIFIED":        0,
-		"RESTORE_FAILURE_NONE":               1,
-		"RESTORE_FAILURE_DOCKER":             2,
-		"RESTORE_FAILURE_CONFLICT":           3,
-		"RESTORE_FAILURE_VOLUME_MISSING":     4,
-		"RESTORE_FAILURE_VOLUME_NOT_LOCAL":   5,
-		"RESTORE_FAILURE_IN_USE":             6,
-		"RESTORE_FAILURE_USED_OUTSIDE_STACK": 7,
-		"RESTORE_FAILURE_TARGET_NOT_EMPTY":   8,
-		"RESTORE_FAILURE_SOURCE_MISSING":     9,
-		"RESTORE_FAILURE_SYSTEM_PATH":        10,
-		"RESTORE_FAILURE_UNSUPPORTED_PATH":   11,
-		"RESTORE_FAILURE_REPOSITORY":         12,
-		"RESTORE_FAILURE_RESTIC":             13,
-		"RESTORE_FAILURE_HELPER":             14,
-		"RESTORE_FAILURE_DEFINITION_MISSING": 15,
-		"RESTORE_FAILURE_DEFINITION_INVALID": 16,
-		"RESTORE_FAILURE_STACK_EXISTS":       17,
-		"RESTORE_FAILURE_NETWORK_MISSING":    18,
-		"RESTORE_FAILURE_IMAGE_UNAVAILABLE":  19,
-		"RESTORE_FAILURE_FILES_DIFFER":       20,
-		"RESTORE_FAILURE_COMPOSE":            21,
-		"RESTORE_FAILURE_START":              22,
-		"RESTORE_FAILURE_NOT_HEALTHY":        23,
-		"RESTORE_FAILURE_CANCELLED":          24,
-		"RESTORE_FAILURE_TIMED_OUT":          25,
-		"RESTORE_FAILURE_STACK_UNKNOWN":      26,
-		"RESTORE_FAILURE_OWN_CONTAINER":      27,
+		"RESTORE_FAILURE_UNSPECIFIED":          0,
+		"RESTORE_FAILURE_NONE":                 1,
+		"RESTORE_FAILURE_DOCKER":               2,
+		"RESTORE_FAILURE_CONFLICT":             3,
+		"RESTORE_FAILURE_VOLUME_MISSING":       4,
+		"RESTORE_FAILURE_VOLUME_NOT_LOCAL":     5,
+		"RESTORE_FAILURE_IN_USE":               6,
+		"RESTORE_FAILURE_USED_OUTSIDE_STACK":   7,
+		"RESTORE_FAILURE_TARGET_NOT_EMPTY":     8,
+		"RESTORE_FAILURE_SOURCE_MISSING":       9,
+		"RESTORE_FAILURE_SYSTEM_PATH":          10,
+		"RESTORE_FAILURE_UNSUPPORTED_PATH":     11,
+		"RESTORE_FAILURE_REPOSITORY":           12,
+		"RESTORE_FAILURE_RESTIC":               13,
+		"RESTORE_FAILURE_HELPER":               14,
+		"RESTORE_FAILURE_DEFINITION_MISSING":   15,
+		"RESTORE_FAILURE_DEFINITION_INVALID":   16,
+		"RESTORE_FAILURE_STACK_EXISTS":         17,
+		"RESTORE_FAILURE_NETWORK_MISSING":      18,
+		"RESTORE_FAILURE_IMAGE_UNAVAILABLE":    19,
+		"RESTORE_FAILURE_FILES_DIFFER":         20,
+		"RESTORE_FAILURE_COMPOSE":              21,
+		"RESTORE_FAILURE_START":                22,
+		"RESTORE_FAILURE_NOT_HEALTHY":          23,
+		"RESTORE_FAILURE_CANCELLED":            24,
+		"RESTORE_FAILURE_TIMED_OUT":            25,
+		"RESTORE_FAILURE_STACK_UNKNOWN":        26,
+		"RESTORE_FAILURE_OWN_CONTAINER":        27,
+		"RESTORE_FAILURE_UNSAFE_SETTING":       28,
+		"RESTORE_FAILURE_TARGET_OUTSIDE_STACK": 29,
 	}
 )
 
@@ -5378,7 +5384,8 @@ type RestoreNetworkCreateResult struct {
 	Failure       RestoreFailure         `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.RestoreFailure" json:"failure,omitempty"`
 	Created       bool                   `protobuf:"varint,2,opt,name=created,proto3" json:"created,omitempty"`
 	Existed       bool                   `protobuf:"varint,3,opt,name=existed,proto3" json:"existed,omitempty"`
-	Differences   []string               `protobuf:"bytes,4,rep,name=differences,proto3" json:"differences,omitempty"` // setting names only, on CONFLICT
+	Differences   []string               `protobuf:"bytes,4,rep,name=differences,proto3" json:"differences,omitempty"`                        // setting names only, on CONFLICT
+	LabelsDiffer  bool                   `protobuf:"varint,5,opt,name=labels_differ,json=labelsDiffer,proto3" json:"labels_differ,omitempty"` // existed with other labels (not changed)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5439,6 +5446,13 @@ func (x *RestoreNetworkCreateResult) GetDifferences() []string {
 		return x.Differences
 	}
 	return nil
+}
+
+func (x *RestoreNetworkCreateResult) GetLabelsDiffer() bool {
+	if x != nil {
+		return x.LabelsDiffer
+	}
+	return false
 }
 
 type RestoreDataItem struct {
@@ -6064,12 +6078,15 @@ func (x *RestoreStackRecreateParams) GetTimeoutS() uint32 {
 }
 
 type RestoreContainerState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Status        string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
-	Health        string                 `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
-	RestartCount  uint32                 `protobuf:"varint,4,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
-	Up            bool                   `protobuf:"varint,5,opt,name=up,proto3" json:"up,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status       string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
+	Health       string                 `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
+	RestartCount uint32                 `protobuf:"varint,4,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
+	// Running (healthy when it has a healthcheck), or exited with code 0 when another
+	// container waits for it with service_completed_successfully (a run-once service).
+	Up            bool  `protobuf:"varint,5,opt,name=up,proto3" json:"up,omitempty"`
+	ExitCode      int32 `protobuf:"varint,6,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6139,6 +6156,13 @@ func (x *RestoreContainerState) GetUp() bool {
 	return false
 }
 
+func (x *RestoreContainerState) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
 type RestoreStackRecreateResult struct {
 	state           protoimpl.MessageState   `protogen:"open.v1"`
 	Failure         RestoreFailure           `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.RestoreFailure" json:"failure,omitempty"`
@@ -6150,8 +6174,10 @@ type RestoreStackRecreateResult struct {
 	Containers      []*RestoreContainerState `protobuf:"bytes,7,rep,name=containers,proto3" json:"containers,omitempty"`
 	ComposeExitCode int32                    `protobuf:"varint,8,opt,name=compose_exit_code,json=composeExitCode,proto3" json:"compose_exit_code,omitempty"`
 	Conflicts       []string                 `protobuf:"bytes,9,rep,name=conflicts,proto3" json:"conflicts,omitempty"` // existing names (STACK_EXISTS), missing networks or volumes
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// "<container or service>: <setting>" refused by the host-access rule (UNSAFE_SETTING).
+	UnsafeSettings []string `protobuf:"bytes,10,rep,name=unsafe_settings,json=unsafeSettings,proto3" json:"unsafe_settings,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RestoreStackRecreateResult) Reset() {
@@ -6243,6 +6269,13 @@ func (x *RestoreStackRecreateResult) GetComposeExitCode() int32 {
 func (x *RestoreStackRecreateResult) GetConflicts() []string {
 	if x != nil {
 		return x.Conflicts
+	}
+	return nil
+}
+
+func (x *RestoreStackRecreateResult) GetUnsafeSettings() []string {
+	if x != nil {
+		return x.UnsafeSettings
 	}
 	return nil
 }
@@ -6850,12 +6883,13 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xaf\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd4\x01\n" +
 	"\x1aRestoreNetworkCreateResult\x12;\n" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12\x18\n" +
 	"\acreated\x18\x02 \x01(\bR\acreated\x12\x18\n" +
 	"\aexisted\x18\x03 \x01(\bR\aexisted\x12 \n" +
-	"\vdifferences\x18\x04 \x03(\tR\vdifferences\"y\n" +
+	"\vdifferences\x18\x04 \x03(\tR\vdifferences\x12#\n" +
+	"\rlabels_differ\x18\x05 \x01(\bR\flabelsDiffer\"y\n" +
 	"\x0fRestoreDataItem\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".ferryway.agent.v1.RestoreItemKindR\x04kind\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
@@ -6916,13 +6950,14 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x17confirm_overwrite_files\x18\x04 \x01(\bR\x15confirmOverwriteFiles\x12\x12\n" +
 	"\x04pull\x18\x05 \x01(\bR\x04pull\x12(\n" +
 	"\x10health_timeout_s\x18\x06 \x01(\rR\x0ehealthTimeoutS\x12\x1b\n" +
-	"\ttimeout_s\x18\a \x01(\rR\btimeoutS\"\x90\x01\n" +
+	"\ttimeout_s\x18\a \x01(\rR\btimeoutS\"\xad\x01\n" +
 	"\x15RestoreContainerState\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x16\n" +
 	"\x06health\x18\x03 \x01(\tR\x06health\x12#\n" +
 	"\rrestart_count\x18\x04 \x01(\rR\frestartCount\x12\x0e\n" +
-	"\x02up\x18\x05 \x01(\bR\x02up\"\xba\x03\n" +
+	"\x02up\x18\x05 \x01(\bR\x02up\x12\x1b\n" +
+	"\texit_code\x18\x06 \x01(\x05R\bexitCode\"\xe3\x03\n" +
 	"\x1aRestoreStackRecreateResult\x12;\n" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12\x1b\n" +
 	"\tstack_key\x18\x02 \x01(\tR\bstackKey\x12#\n" +
@@ -6934,7 +6969,9 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"containers\x18\a \x03(\v2(.ferryway.agent.v1.RestoreContainerStateR\n" +
 	"containers\x12*\n" +
 	"\x11compose_exit_code\x18\b \x01(\x05R\x0fcomposeExitCode\x12\x1c\n" +
-	"\tconflicts\x18\t \x03(\tR\tconflicts\"k\n" +
+	"\tconflicts\x18\t \x03(\tR\tconflicts\x12'\n" +
+	"\x0funsafe_settings\x18\n" +
+	" \x03(\tR\x0eunsafeSettings\"k\n" +
 	"\x16RestoreContainerPolicy\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
@@ -7030,7 +7067,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	" BACKUP_FAILURE_RESTART_UNHEALTHY\x10\x0e\x12\x1e\n" +
 	"\x1aBACKUP_FAILURE_INTERRUPTED\x10\x0f\x12$\n" +
 	" BACKUP_FAILURE_SERVICE_CONTAINER\x10\x10\x12#\n" +
-	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11*\xb9\a\n" +
+	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11*\x87\b\n" +
 	"\x0eRestoreFailure\x12\x1f\n" +
 	"\x1bRESTORE_FAILURE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_FAILURE_NONE\x10\x01\x12\x1a\n" +
@@ -7060,7 +7097,9 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x19RESTORE_FAILURE_CANCELLED\x10\x18\x12\x1d\n" +
 	"\x19RESTORE_FAILURE_TIMED_OUT\x10\x19\x12!\n" +
 	"\x1dRESTORE_FAILURE_STACK_UNKNOWN\x10\x1a\x12!\n" +
-	"\x1dRESTORE_FAILURE_OWN_CONTAINER\x10\x1b*n\n" +
+	"\x1dRESTORE_FAILURE_OWN_CONTAINER\x10\x1b\x12\"\n" +
+	"\x1eRESTORE_FAILURE_UNSAFE_SETTING\x10\x1c\x12(\n" +
+	"$RESTORE_FAILURE_TARGET_OUTSIDE_STACK\x10\x1d*n\n" +
 	"\x0fRestoreItemKind\x12!\n" +
 	"\x1dRESTORE_ITEM_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18RESTORE_ITEM_KIND_VOLUME\x10\x01\x12\x1a\n" +

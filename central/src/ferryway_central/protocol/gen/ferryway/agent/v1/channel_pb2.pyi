@@ -138,6 +138,8 @@ class RestoreFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESTORE_FAILURE_TIMED_OUT: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_STACK_UNKNOWN: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_OWN_CONTAINER: _ClassVar[RestoreFailure]
+    RESTORE_FAILURE_UNSAFE_SETTING: _ClassVar[RestoreFailure]
+    RESTORE_FAILURE_TARGET_OUTSIDE_STACK: _ClassVar[RestoreFailure]
 
 class RestoreItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -260,6 +262,8 @@ RESTORE_FAILURE_CANCELLED: RestoreFailure
 RESTORE_FAILURE_TIMED_OUT: RestoreFailure
 RESTORE_FAILURE_STACK_UNKNOWN: RestoreFailure
 RESTORE_FAILURE_OWN_CONTAINER: RestoreFailure
+RESTORE_FAILURE_UNSAFE_SETTING: RestoreFailure
+RESTORE_FAILURE_TARGET_OUTSIDE_STACK: RestoreFailure
 RESTORE_ITEM_KIND_UNSPECIFIED: RestoreItemKind
 RESTORE_ITEM_KIND_VOLUME: RestoreItemKind
 RESTORE_ITEM_KIND_BIND: RestoreItemKind
@@ -1069,16 +1073,18 @@ class RestoreNetworkCreateParams(_message.Message):
     def __init__(self, name: _Optional[str] = ..., driver: _Optional[str] = ..., options: _Optional[_Mapping[str, str]] = ..., labels: _Optional[_Mapping[str, str]] = ..., internal: _Optional[bool] = ..., attachable: _Optional[bool] = ..., enable_ipv6: _Optional[bool] = ..., ipam_driver: _Optional[str] = ..., ipam: _Optional[_Iterable[_Union[IpamPool, _Mapping]]] = ...) -> None: ...
 
 class RestoreNetworkCreateResult(_message.Message):
-    __slots__ = ("failure", "created", "existed", "differences")
+    __slots__ = ("failure", "created", "existed", "differences", "labels_differ")
     FAILURE_FIELD_NUMBER: _ClassVar[int]
     CREATED_FIELD_NUMBER: _ClassVar[int]
     EXISTED_FIELD_NUMBER: _ClassVar[int]
     DIFFERENCES_FIELD_NUMBER: _ClassVar[int]
+    LABELS_DIFFER_FIELD_NUMBER: _ClassVar[int]
     failure: RestoreFailure
     created: bool
     existed: bool
     differences: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., created: _Optional[bool] = ..., existed: _Optional[bool] = ..., differences: _Optional[_Iterable[str]] = ...) -> None: ...
+    labels_differ: bool
+    def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., created: _Optional[bool] = ..., existed: _Optional[bool] = ..., differences: _Optional[_Iterable[str]] = ..., labels_differ: _Optional[bool] = ...) -> None: ...
 
 class RestoreDataItem(_message.Message):
     __slots__ = ("kind", "source", "target")
@@ -1195,21 +1201,23 @@ class RestoreStackRecreateParams(_message.Message):
     def __init__(self, repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., meta_snapshot_id: _Optional[str] = ..., source: _Optional[_Union[RestoreDefinitionSource, str]] = ..., confirm_overwrite_files: _Optional[bool] = ..., pull: _Optional[bool] = ..., health_timeout_s: _Optional[int] = ..., timeout_s: _Optional[int] = ...) -> None: ...
 
 class RestoreContainerState(_message.Message):
-    __slots__ = ("name", "status", "health", "restart_count", "up")
+    __slots__ = ("name", "status", "health", "restart_count", "up", "exit_code")
     NAME_FIELD_NUMBER: _ClassVar[int]
     STATUS_FIELD_NUMBER: _ClassVar[int]
     HEALTH_FIELD_NUMBER: _ClassVar[int]
     RESTART_COUNT_FIELD_NUMBER: _ClassVar[int]
     UP_FIELD_NUMBER: _ClassVar[int]
+    EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     name: str
     status: str
     health: str
     restart_count: int
     up: bool
-    def __init__(self, name: _Optional[str] = ..., status: _Optional[str] = ..., health: _Optional[str] = ..., restart_count: _Optional[int] = ..., up: _Optional[bool] = ...) -> None: ...
+    exit_code: int
+    def __init__(self, name: _Optional[str] = ..., status: _Optional[str] = ..., health: _Optional[str] = ..., restart_count: _Optional[int] = ..., up: _Optional[bool] = ..., exit_code: _Optional[int] = ...) -> None: ...
 
 class RestoreStackRecreateResult(_message.Message):
-    __slots__ = ("failure", "stack_key", "files_written", "files_unchanged", "files_differ", "images", "containers", "compose_exit_code", "conflicts")
+    __slots__ = ("failure", "stack_key", "files_written", "files_unchanged", "files_differ", "images", "containers", "compose_exit_code", "conflicts", "unsafe_settings")
     FAILURE_FIELD_NUMBER: _ClassVar[int]
     STACK_KEY_FIELD_NUMBER: _ClassVar[int]
     FILES_WRITTEN_FIELD_NUMBER: _ClassVar[int]
@@ -1219,6 +1227,7 @@ class RestoreStackRecreateResult(_message.Message):
     CONTAINERS_FIELD_NUMBER: _ClassVar[int]
     COMPOSE_EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     CONFLICTS_FIELD_NUMBER: _ClassVar[int]
+    UNSAFE_SETTINGS_FIELD_NUMBER: _ClassVar[int]
     failure: RestoreFailure
     stack_key: str
     files_written: _containers.RepeatedScalarFieldContainer[str]
@@ -1228,7 +1237,8 @@ class RestoreStackRecreateResult(_message.Message):
     containers: _containers.RepeatedCompositeFieldContainer[RestoreContainerState]
     compose_exit_code: int
     conflicts: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., stack_key: _Optional[str] = ..., files_written: _Optional[_Iterable[str]] = ..., files_unchanged: _Optional[_Iterable[str]] = ..., files_differ: _Optional[_Iterable[str]] = ..., images: _Optional[_Iterable[_Union[RestoreImageStatus, _Mapping]]] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., compose_exit_code: _Optional[int] = ..., conflicts: _Optional[_Iterable[str]] = ...) -> None: ...
+    unsafe_settings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., stack_key: _Optional[str] = ..., files_written: _Optional[_Iterable[str]] = ..., files_unchanged: _Optional[_Iterable[str]] = ..., files_differ: _Optional[_Iterable[str]] = ..., images: _Optional[_Iterable[_Union[RestoreImageStatus, _Mapping]]] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., compose_exit_code: _Optional[int] = ..., conflicts: _Optional[_Iterable[str]] = ..., unsafe_settings: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RestoreContainerPolicy(_message.Message):
     __slots__ = ("container", "name", "max_retries")

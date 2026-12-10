@@ -119,6 +119,10 @@ func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation
 	if compose {
 		started, err = e.recreateCompose(ctx, r, scan.Own, bd, project, p, res)
 	} else {
+		r.progress("host_access", -1)
+		if err := e.checkDescriptionAccess(ctx, r, scan.Own, d, res); err != nil {
+			return out, err
+		}
 		started, err = e.recreateFromDescription(ctx, r, d, res)
 	}
 	if err != nil {
@@ -178,6 +182,18 @@ func (e *Executor) recreateCompose(ctx context.Context, r *run, own *inventory.C
 			return nil, err
 		}
 	}
+	// The roots themselves: no symlink on the way (Docker follows them), each a
+	// directory or missing; checked on the host's root, nothing created.
+	r.progress("paths", -1)
+	infos, err := e.probePaths(ctx, r, own, roots)
+	if err != nil {
+		return nil, err
+	}
+	for _, rt := range roots {
+		if info, ok := infos[rt]; !ok || info.Symlink || info.Error || info.Exists && !info.Dir {
+			return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH, rt)
+		}
+	}
 
 	// 1. Files back to their original paths (legacy binds create a missing directory).
 	r.progress("files", -1)
@@ -197,21 +213,63 @@ func (e *Executor) recreateCompose(ctx context.Context, r *run, own *inventory.C
 		return nil, helperFailure(hr)
 	}
 
-	// 2. Compose up with the pinned binary, the socket and the files read-only.
 	sock := socketSource(own)
 	if sock == "" {
 		return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER, "docker socket")
 	}
-	mounts := []mount.Mount{{Type: mount.TypeBind, Source: sock, Target: dockerSocket}}
+	var filesRO []mount.Mount
 	for _, rt := range roots {
-		mounts = append(mounts, mount.Mount{Type: mount.TypeBind, Source: rt, Target: rt, ReadOnly: true})
+		filesRO = append(filesRO, mount.Mount{Type: mount.TypeBind, Source: rt, Target: rt, ReadOnly: true})
 	}
+	hc := &HelperCompose{Project: project, WorkingDir: c.WorkingDir, ConfigFiles: c.ConfigFiles, EnvFile: c.EnvironmentFile}
+
+	// 2. The project model (Compose config, no Engine) through the host-access rule.
+	r.progress("host_access", -1)
+	hr, err = e.runHelper(ctx, own, &svcSpec{opID: r.id, mounts: filesRO, caps: []string{"DAC_READ_SEARCH"},
+		timeout: 2 * time.Minute, req: &HelperRequest{Action: ActionComposeConfig, Compose: hc}})
+	if err != nil {
+		return nil, err
+	}
+	if hr.Error != "" || hr.Config == nil {
+		return nil, helperFailure(hr)
+	}
+	refused := slices.Clone(hr.Config.Unsafe)
+	var uses []hostUse
+	for _, b := range hr.Config.Binds {
+		uses = append(uses, hostUse{owner: b.Service, path: b.Source, readOnly: b.ReadOnly})
+	}
+	vc := &volumeCache{e: e}
+	for _, v := range hr.Config.Volumes {
+		if v.Device != "" {
+			uses = append(uses, hostUse{owner: "volume " + v.Name, path: v.Device, device: true})
+			continue
+		}
+		if !objectNamePattern.MatchString(v.Name) {
+			continue
+		}
+		dev, err := vc.device(ctx, v.Name) // an existing volume keeps its own options
+		if err != nil {
+			return nil, err
+		}
+		if dev != "" {
+			uses = append(uses, hostUse{owner: "volume " + v.Name, path: dev, device: true})
+		}
+	}
+	more, err := e.checkHostUses(ctx, r, own, uses, root, sock)
+	if err != nil {
+		return nil, err
+	}
+	if refused = append(refused, more...); len(refused) > 0 {
+		res.UnsafeSettings = refused
+		return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING, strings.Join(refused, ", "))
+	}
+
+	// 3. Compose up with the pinned binary, the socket and the files read-only.
+	mounts := append([]mount.Mount{{Type: mount.TypeBind, Source: sock, Target: dockerSocket}}, filesRO...)
 	r.progress("compose", -1)
 	hr, err = e.runHelper(ctx, own, &svcSpec{
 		opID: r.id, mounts: mounts, caps: []string{"DAC_READ_SEARCH"},
-		req: &HelperRequest{Action: ActionComposeUp, Compose: &HelperCompose{
-			Project: project, WorkingDir: c.WorkingDir, ConfigFiles: c.ConfigFiles, EnvFile: c.EnvironmentFile,
-		}},
+		req: &HelperRequest{Action: ActionComposeUp, Compose: hc},
 	})
 	if err != nil {
 		return nil, err
@@ -233,6 +291,92 @@ func (e *Executor) recreateCompose(ctx context.Context, r *run, own *inventory.C
 		}
 	}
 	return started, nil
+}
+
+// probePaths resolves host paths in a probe container (the host's root read-only, no
+// network, no secret): real path, symlinks crossed, type.
+func (e *Executor) probePaths(ctx context.Context, r *run, own *inventory.Container, paths []string) (map[string]PathInfo, error) {
+	if len(paths) == 0 {
+		return map[string]PathInfo{}, nil
+	}
+	pr, err := e.runHelper(ctx, own, &svcSpec{opID: r.id, caps: []string{"DAC_READ_SEARCH"}, timeout: 2 * time.Minute,
+		mounts: []mount.Mount{hostRootMount()}, req: &HelperRequest{Action: ActionProbe, Paths: paths}})
+	if err != nil {
+		return nil, err
+	}
+	if pr.Error != "" {
+		return nil, helperFailure(pr)
+	}
+	return pr.Paths, nil
+}
+
+// checkHostUses applies the path rule to each host use, on the path given and on its
+// real path (Docker and mount(2) follow symlinks), and returns the refused ones.
+func (e *Executor) checkHostUses(ctx context.Context, r *run, own *inventory.Container, uses []hostUse,
+	root, socket string) ([]string, error) {
+	refused := checkUses(uses, root, socket)
+	var paths []string
+	for _, u := range uses {
+		if isAbsClean(u.path) {
+			paths = appendUnique(paths, u.path)
+		}
+	}
+	slices.Sort(paths)
+	infos, err := e.probePaths(ctx, r, own, paths)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range uses {
+		info, ok := infos[u.path]
+		switch {
+		case !ok:
+		case info.Error:
+			refused = appendUnique(refused, u.owner+": unreadable path "+u.path)
+		case info.Real != "" && info.Real != u.path:
+			ru := u
+			ru.path = info.Real
+			for _, x := range checkUses([]hostUse{ru}, root, socket) {
+				refused = appendUnique(refused, x+" (from "+u.path+")")
+			}
+		}
+	}
+	return refused, nil
+}
+
+// checkDescriptionAccess applies the host-access rule to the Docker description: the
+// settings of each container, its binds, and the devices of the bind-backed volumes it
+// mounts (existing ones; a missing volume fails later with volume_missing).
+func (e *Executor) checkDescriptionAccess(ctx context.Context, r *run, own *inventory.Container, d *Description,
+	res *agentv1.RestoreStackRecreateResult) error {
+	var refused []string
+	var uses []hostUse
+	vc := &volumeCache{e: e}
+	for i := range d.Containers {
+		c := &d.Containers[i]
+		a, u := descHostAccess(c)
+		for _, x := range a.refused() {
+			refused = append(refused, c.Name+": "+x)
+		}
+		uses = append(uses, u...)
+		for _, v := range descVolumes(c) {
+			dev, err := vc.device(ctx, v)
+			if err != nil {
+				return err
+			}
+			if dev != "" {
+				uses = append(uses, hostUse{owner: c.Name, path: dev, device: true})
+			}
+		}
+	}
+	more, err := e.checkHostUses(ctx, r, own, uses, e.dockerRoot(ctx), socketSource(own))
+	if err != nil {
+		return err
+	}
+	if refused = append(refused, more...); len(refused) > 0 {
+		res.UnsafeSettings = refused
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING, strings.Join(refused, ", "))
+	}
+	return nil
 }
 
 // recreateFromDescription creates every container with its inspected configuration,
@@ -345,6 +489,9 @@ func createConfig(c *DescContainer) (*container.Config, *container.HostConfig) {
 	if cfg.Image == "" {
 		cfg.Image = c.Image
 	}
+	// The Engine applies its default masked and read-only /proc paths when these are
+	// nil; an empty list from the copy would unmask them (host-access rule).
+	hc.MaskedPaths, hc.ReadonlyPaths = nil, nil
 	if strings.HasPrefix(string(hc.NetworkMode), "container:") {
 		cfg.Hostname, cfg.Domainname, cfg.ExposedPorts = "", "", nil
 		hc.PortBindings, hc.PublishAllPorts, hc.Links = nil, false, nil

@@ -200,6 +200,11 @@ func TestProtectedPath(t *testing.T) {
 		"/": true, "/var": true, "/var/lib": true, "/var/lib/docker/volumes/x": true, "/etc": true, "/home": true,
 		"/proc/1": true, "/run/x": true, "/var/lib/containerd": true, "/srv": true,
 		"/srv/wa10-app": false, "/etc/wa10-app": false, "/home/wa10/data": false, "/data": false, "/var/lib/wa10": false,
+		"/usr/local/wa10": true, "/boot/x": true, "/lib64/x": true, "/bin/x": true, "/sbin/x": true, "/var/lib/dpkg/x": true,
+		"/etc/ssl/private": true, "/etc/cron.d": true, "/etc/systemd/system": true, "/home/wa10": true, "/home/wa10/.ssh": true,
+		"/home/wa10/bin": true, "/root": true, "/root/.config/x": true, "/root/wa10": false, "/var/log/wa10": true,
+		"/var/www/wa10": false, "/var/opt/wa10": false, "/var/run/x": true, "/opt/wa10": false, "/mnt/disk1/wa10": false,
+		"/media/usb/wa10": false, "/tmp/wa10": false, "/snap/x": true,
 	} {
 		if got := protectedPath(p, "/var/lib/docker"); got != want {
 			t.Errorf("%s: %v", p, got)

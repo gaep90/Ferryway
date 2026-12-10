@@ -606,6 +606,8 @@ enum RestoreFailure {
   RESTORE_FAILURE_TIMED_OUT = 25;
   RESTORE_FAILURE_STACK_UNKNOWN = 26;      // stack key not in the live inventory
   RESTORE_FAILURE_OWN_CONTAINER = 27;      // the agent could not find its own container
+  RESTORE_FAILURE_UNSAFE_SETTING = 28;     // the definition asks for host-level access (privileged, ...)
+  RESTORE_FAILURE_TARGET_OUTSIDE_STACK = 29; // the target does not belong to the stack being restored
 }
 
 // restore.volume.create: create a volume with the settings the central read from the
@@ -642,6 +644,7 @@ message RestoreNetworkCreateResult {
   bool created = 2;
   bool existed = 3;
   repeated string differences = 4;         // setting names only, on CONFLICT
+  bool labels_differ = 5;                  // existed with other labels (not changed)
 }
 
 enum RestoreItemKind {
@@ -740,7 +743,10 @@ message RestoreContainerState {
   string status = 2;
   string health = 3;
   uint32 restart_count = 4;
+  // Running (healthy when it has a healthcheck), or exited with code 0 when another
+  // container waits for it with service_completed_successfully (a run-once service).
   bool up = 5;
+  int32 exit_code = 6;
 }
 
 message RestoreStackRecreateResult {
@@ -753,6 +759,8 @@ message RestoreStackRecreateResult {
   repeated RestoreContainerState containers = 7;
   int32 compose_exit_code = 8;
   repeated string conflicts = 9;           // existing names (STACK_EXISTS), missing networks or volumes
+  // "<container or service>: <setting>" refused by the host-access rule (UNSAFE_SETTING).
+  repeated string unsafe_settings = 10;
 }
 
 enum RestorePolicyAction {

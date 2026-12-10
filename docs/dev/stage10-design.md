@@ -126,12 +126,22 @@ Technical points settled here (none changes an owner decision).
     no container (Portainer's stop removes them, C5) is not an error; missing containers are listed.
     The result lists the containers running at the end.
 19. **Protected host paths.** A restore runs `--delete`, so any host path it writes (bind folder,
-    device of a bind-backed volume, Compose working directory and files) must not be: on the
-    stage 4 system list (`/proc`, `/sys`, `/dev`, `/run`, the Docker and containerd data, a few
-    `/etc` files, `/`); a standard top-level directory itself (`/bin /boot /etc /home /lib*
-    /media /mnt /opt /root /sbin /srv /tmp /usr /var`; their subdirectories such as `/etc/<app>`
-    or `/srv/<app>` are allowed); or any parent of the Docker or containerd data (`/var/lib`).
-    Refused with `system_path`.
+    device of a bind-backed volume, Compose working directory and file folders), and any path bound
+    read-write into a recreated container (point 24), must not be: on the stage 4 system list
+    (`/proc`, `/sys`, `/dev`, `/run`, the Docker and containerd data, a few `/etc` files, `/`); a
+    standard top-level directory itself (`/bin /boot /etc /home /lib* /media /mnt /opt /root /sbin
+    /snap /srv /tmp /usr /var`); any parent of the Docker or containerd data (`/var/lib`); in a
+    denied tree: the operating system (`/usr /boot /bin /sbin /lib* /snap`), package databases
+    (`/var/lib/dpkg`, `apt`, `rpm`, `dnf`, `yum`, `pacman`, `apk`, `snapd`, `flatpak`, `systemd`),
+    and the `/etc` folders whose content runs as root or decides who is root (cron, init and rc,
+    systemd, sudoers.d, pam.d, security, ssh, ssl and pki, profile.d, network hooks, apt and other
+    package managers, kernel and module settings, docker, containerd, ...); below `/var`, anything
+    but `/var/lib/<app>`, `/var/opt/<app>` and `/var/www/<site>`; a home directory itself (`/root`,
+    `/home/<user>`), its hidden entries and its `bin` folder (on the login PATH). Allowed:
+    `/etc/<app>`, `/srv/<app>`, `/opt/<app>`, `/mnt/<disk>`, `/media/<disk>`, `/tmp/<dir>`,
+    `/home/<user>/<folder>` (Compose projects often live there) and non-standard top-level
+    directories (`/data`, `/volume1`). Refused with `system_path`. The `/etc` list is a deny list
+    (best effort); paths are checked again on their real path (point 25).
 20. **Network of the service containers.** Those that reach the repository join the agent
     container's network mode and networks; the probe, file writer and Compose containers have no
     network (Compose talks to the Engine through the socket; the Engine pulls).
@@ -142,6 +152,54 @@ Technical points settled here (none changes an owner decision).
     administrator closes it (no journal yet, integrator note 2).
 22. **Pulled images are inspected again** before being reported `pulled` (a pull stream can end
     without the image).
+23. **Targets belong to the stack.** With `stack_key` set, a volume target must be the copy's own
+    name (`target == source`), a volume labelled with the stack's Compose project, or a volume a
+    container of the stack mounts; else `target_outside_stack` (specification: names come from the
+    stack's inventory). A Compose stack with no container left (Portainer's stop removes them, C5)
+    is accepted: its volumes keep the project label; a `container:` key with no container stays
+    `stack_unknown`. Without a stack, a non-empty target may be overwritten (with the
+    confirmation) only when it has the copy's own name: a new volume (mode 2, 3) is empty, and an
+    unused volume of another stack is never written over. Bind folders are restored to the path
+    of the copy, so they are tied by construction.
+24. **Host-access rule of a recreate.** The definition comes from the copy's metadata snapshot,
+    which the central writes (stage 6 copy model), so it does not limit a compromised central.
+    Neither route creates what amounts to root on the node (specification: no shell on nodes, no
+    images or commands chosen by the central): privileged mode, capabilities outside the Engine's
+    default set (Docker documentation, "Runtime privilege and Linux capabilities"), devices and
+    device cgroup rules, the host's PID, IPC or user namespace, `seccomp`/`apparmor` unconfined,
+    `label=disable`, `systempaths=unconfined`, the Docker or containerd socket (any mode, also the
+    agent's own socket path), read-write binds of protected paths (point 19), read-only binds of
+    the system list or of a parent of the Docker data (`/proc` gives `/proc/<pid>/root`), and
+    bind-backed volumes (existing, created by Compose from `driver_opts`, or by a volume mount's
+    driver options) on protected paths. Refused with `unsafe_setting` and the list in
+    `unsafe_settings` (`<container or service>: <setting>`, names and paths only); nothing is
+    created. The description route reads `HostConfig`; the Compose route runs `config --format
+    json` (Compose 5.8.0 output shape checked on this host) in a service container with the files
+    read-only and no socket, after the files are written and before `up`. Masked and read-only
+    `/proc` paths are left to the Engine's defaults (an empty list in the copy would unmask them).
+    Not covered: the image and command themselves (an unprivileged container of the central's
+    choosing); only a definition written or signed by the agent in its own data snapshot closes
+    that (backup track; integrator note 10). Owner question 4.
+25. **Real host paths (symlinks).** Docker and mount(2) follow symlinks in a bind source and in the
+    device of a bind-backed volume (checked on Engine 29.10 with `wa10-*` objects: the container saw
+    the link's target; `MountPoint.Source` shows the link path for a bind and
+    `/var/lib/docker/volumes/<v>/_data` for a bind-backed volume; a `Mounts`-type bind of a missing
+    path fails and creates nothing). A probe container mounts the host's `/` read-only at `/host`
+    (no network, no secret, `DAC_READ_SEARCH`) and resolves each path one component at a time with
+    `Lstat`/`Readlink` (absolute targets read from the host's root, at most 40 links): real path,
+    symlink crossed, exists, directory, empty. A restore target or Compose root with a symlink, a
+    file in the middle or that is not a directory is refused (`unsupported_path`); the in-use rule
+    compares targets with the real paths of every container's bind sources and bind-backed volume
+    devices (point 26); the host-access rule checks binds and devices on their real paths too. The
+    probe creates nothing: a missing bind folder counts as empty.
+26. **In-use rule across kinds.** A target's host directory (bind folder, or device of a
+    bind-backed volume, read from the volume's options, `o=bind` with any `type`) is compared both
+    ways with every container's bind sources and the devices of the bind-backed volumes they mount,
+    lexically before the probe and on real paths after it; volumes are also matched by name.
+27. **Sources before writing.** After the probe and before any restore, one service container runs
+    `restic ls <snapshot> <source>` (not recursive: the directory and its entries) for every item:
+    `source_missing` or `unsupported_path` (not a directory) before anything is written, since the
+    restore container's legacy bind creates a missing bind folder.
 
 ## Operations (agent)
 
@@ -176,10 +234,12 @@ labels `io.ferryway.component=service` and `io.ferryway.operation=<id>`, name
 
 | Action | Mounts | Network | Capabilities | Secrets |
 | --- | --- | --- | --- | --- |
-| probe | targets read-only at `/probe/<i>` | none | DAC_READ_SEARCH | none |
+| probe | host `/` read-only at `/host`, volume targets read-only at `/probe/<i>` | none | DAC_READ_SEARCH | none |
+| sources | none | agent's | none | repository |
 | restore | target volume (or legacy bind) at `/restore/target` | agent's | CHOWN DAC_OVERRIDE FOWNER FSETID MKNOD | repository |
 | dump | none | agent's | none | repository |
 | write-files | legacy binds of the roots at the same path | none | DAC_OVERRIDE | none (definition content) |
+| compose-config | roots read-only | none | DAC_READ_SEARCH | none (definition content; only names and paths leave) |
 | compose-up | socket (host source of the agent's own socket mount), roots read-only | none | DAC_READ_SEARCH | none |
 
 Helper protocol: one JSON request on stdin; JSON lines on stdout: restic's `status`, `error` and
@@ -190,13 +250,18 @@ file lists. restic's own `exit_error` messages are logged by the agent locally, 
 
 ### Order of the checks in `restore.data`
 
-1. Live state: the stack (when given) must be in the inventory; every container of the node is
-   inspected, Ferryway's included.
+1. Live state: the stack (when given) must be in the inventory (a Compose stack with no container
+   is accepted, point 23); every container of the node is inspected, Ferryway's included.
 2. Per item: volume exists, is local or bind-backed (NFS, CIFS, plugin volumes are recreated only,
-   stage 4); bind path passes the path rules; users of the target (volume by name; bind by path
-   overlap) — any running one → `in_use`; any non-Ferryway one outside the stack → `used_outside_stack`.
-3. Probe all targets; non-empty without confirmation → `target_not_empty`, nothing written.
-4. Restore item by item; the first failure stops the operation (items already done are reported
+   stage 4); bind path and bind-backed device pass the path rules; volume target tied to the stack
+   (point 23); users of the target (volume by name; host directory by overlap with bind sources and
+   bind-backed devices, point 26) — any running one → `in_use`; any non-Ferryway one outside the
+   stack → `used_outside_stack`.
+3. Probe (point 25): host paths resolved, symlinks refused, the in-use rule again on real paths,
+   emptiness; non-empty without confirmation → `target_not_empty`; non-empty, confirmed, without a
+   stack and with another name than the copy's → `target_outside_stack`. Nothing written.
+4. Sources (point 27): every source is a directory of the snapshot.
+5. Restore item by item; the first failure stops the operation (items already done are reported
    `done`). Progress: one `Progress` frame per item start and at most one every 2 s from restic's
    status (`percent_done`).
 
@@ -219,8 +284,9 @@ one operation; the central sends the next one only after the previous result.
    `restore.restart_policy` `SET_NO` first, so a node reboot during the restore does not start
    containers on half-written data; the previous policies are kept by the central.
 4. `restore.data` with `stack_key` = the stack, items = all or the chosen volumes (and binds),
-   `overwrite_nonempty=true` (confirmed in step 1). When the stack was stopped through Portainer
-   its containers are gone (C5): pass `stack_key=""` (no container may use the targets).
+   `overwrite_nonempty=true` (confirmed in step 1). When a Compose stack was stopped through
+   Portainer its containers are gone (C5): the same `compose:<project>` key is accepted (its
+   volumes keep the project label, point 23).
 5. `restore.restart_policy` `RESTORE` with the saved policies, then the stage 6 start and health
    check. Steps 3–5 follow the guaranteed-restart rule: whatever step 4 returns, step 5 runs.
 6. Audit and operation record: outcome and duration.
@@ -347,6 +413,10 @@ missing build-only image exits 1 and builds nothing.
    `channel.go`); stage 6 must report the backup the same way.
 9. **Spike report:** the stage 10 tool checks have scripts only (`spikes/stage10/`); their
    results are in "Evidence" above.
+10. **Agent-written definition.** The host-access rule (point 24) stops host takeover through a
+    recreate, not the choice of image and command. Closing that needs the definition written by
+    the agent into its own data snapshot at backup time (or signed by it), read back by the
+    recreate instead of the central-written metadata snapshot.
 
 ## Owner questions (defaults adopted)
 
@@ -360,13 +430,17 @@ missing build-only image exits 1 and builds nothing.
    user.
 3. **Name of new volumes (mode 2).** Default `<volume>-restore-<yyyymmdd-hhmm>`, editable before
    starting.
+4. **Recreating containers with host-level access** (point 24). A compromised central could put
+   privileged settings in the copy. Default: refused on every node (`unsafe_setting`, settings
+   listed), so a stack that needs them (VPN with `NET_ADMIN`, monitoring with `/proc`, a reverse
+   proxy with the Docker socket) is recreated by hand from the downloaded definition.
+   Alternative: an opt-in set on the node itself (agent configuration), never from the central.
 
 ## Open technical points
 
-0. **Protected paths are a judgment call.** Subdirectories of `/etc`, `/usr`, `/home` and the
-   other standard directories are accepted as restore targets with `--delete` (an app's
-   `/etc/<app>` bind is common); only the top-level directories themselves and the system list are
-   refused.
+0. **Protected paths are a judgment call** (point 19). `/etc/<app>`, `/home/<user>/<folder>`
+   and the other allowed trees are accepted as restore targets with `--delete`; the `/etc` deny list
+   cannot be complete.
 
 1. Device nodes, ACLs and extended attributes in volumes: not in R1's fixture.
 2. Engine 28 (API 1.48): every call used exists at 1.48 per the API reference
