@@ -82,6 +82,11 @@ type LongOperations interface {
 	CurrentOperation() string
 }
 
+// resyncer is implemented by Operations that report long operations in Resync (stage 10).
+type resyncer interface {
+	ResyncEntries(send func(*agentv1.Frame) error) []*agentv1.JournalEntry
+}
+
 // Options configure the client. Zero timings take the defaults of the design.
 type Options struct {
 	URL        string // wss URL of the channel
@@ -461,6 +466,9 @@ func (s *session) run(ctx context.Context) (res result) {
 					resync := &agentv1.Resync{}
 					if o.Long != nil {
 						resync.Entries = o.Long.ResyncEntries()
+					}
+					if rs, ok := o.Ops.(resyncer); ok {
+						resync.Entries = append(resync.Entries, rs.ResyncEntries(s.send)...)
 					}
 					if err := s.send(&agentv1.Frame{Body: &agentv1.Frame_Resync{Resync: resync}}); err != nil {
 						res.err = fmt.Errorf("send resync: %w", err)

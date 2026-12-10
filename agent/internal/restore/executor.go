@@ -1,0 +1,410 @@
+// Package restore runs the restore operations of stage 10 (docs/dev/stage10-design.md):
+// create a volume or a network with the settings the central read from the definition,
+// write a data snapshot into volumes or bind folders, check the images of the definition
+// stored in a copy, recreate a stack without Portainer from that definition, and set or
+// put back the restart policies of a stack.
+//
+// Rules (specification "Ripristino", "Agente"): closed list of typed operations; names
+// are checked against the live Docker state; paths only come from the copy (never from
+// the central); the agent never writes into a volume or folder used by a running
+// container, nor into one used by a container outside the stack; the repository is
+// read-only (restic --no-lock, spikes/stage0 E4).
+//
+// These are long operations: one at a time (BUSY otherwise), run on a context detached
+// from the channel (a dropped connection does not stop a restore half-way), bounded by
+// their own timeout; Operation.deadline_unix_ms is only the delivery deadline. A result
+// that could not be delivered is kept in memory and reported in the next Resync.
+package restore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/moby/moby/api/types/mount"
+
+	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+	"ferryway/agent/internal/state"
+)
+
+// Operation types handled here.
+const (
+	TypeVolumeCreate  = "restore.volume.create"
+	TypeNetworkCreate = "restore.network.create"
+	TypeData          = "restore.data"
+	TypeImagesCheck   = "restore.images.check"
+	TypeStackRecreate = "restore.stack.recreate"
+	TypeRestartPolicy = "restore.restart_policy"
+)
+
+// TypePrefix is the common prefix of the operation types of this package.
+const TypePrefix = "restore."
+
+// Default and maximum run times.
+const (
+	maxDataTimeout      = 24 * time.Hour
+	defaultImageTimeout = 30 * time.Minute
+	maxImageTimeout     = 6 * time.Hour
+	defaultRecreateTime = 60 * time.Minute
+	maxRecreateTime     = 6 * time.Hour
+	quickTimeout        = 2 * time.Minute
+	defaultHealth       = 300 * time.Second
+	maxHealth           = 60 * time.Minute
+	rememberedIDs       = 1000
+	maxKeptResults      = 50
+	keptResultsFor      = 24 * time.Hour
+	maxDetailLen        = 200
+	maxOperationIDLen   = 128
+)
+
+// Sender sends one frame; safe for concurrent use.
+type Sender = func(*agentv1.Frame) error
+
+// Executor runs the restore operations. One per agent.
+type Executor struct {
+	API      API
+	Scanner  *inventory.Scanner
+	Identity func() (*state.Identity, error) // the node's client certificate for restic
+	Log      *slog.Logger
+	Now      func() time.Time
+
+	// Service containers. Production leaves these empty: the agent's own image and binary.
+	HelperImage  string        // image of the service containers; "" = the agent's own image
+	HelperCmd    []string      // entrypoint; nil = {AgentBinary, HelperCommand}
+	HelperMounts []mount.Mount // extra mounts given to every service container
+	NamePrefix   string        // "ferryway-svc-"
+	StopGrace    time.Duration // SIGINT then SIGKILL after this (15 s)
+	Poll         time.Duration // container state polling (1 s)
+
+	// helper replaces the service container in unit tests (package-internal).
+	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
+
+	mu      sync.Mutex
+	running string
+	cancel  context.CancelFunc
+	seen    map[string]bool
+	order   []string
+	kept    []*kept
+	latest  Sender
+}
+
+type kept struct {
+	result    *agentv1.OperationResult
+	at        time.Time
+	delivered bool
+}
+
+// opSpec describes one operation type.
+type opSpec struct {
+	validate func(op *agentv1.Operation) error
+	timeout  func(op *agentv1.Operation) time.Duration
+	run      func(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error)
+}
+
+var specs = map[string]opSpec{
+	TypeVolumeCreate:  {validate: validateVolumeCreate, timeout: fixed(quickTimeout), run: runVolumeCreate},
+	TypeNetworkCreate: {validate: validateNetworkCreate, timeout: fixed(quickTimeout), run: runNetworkCreate},
+	TypeData:          {validate: validateData, timeout: dataTimeout, run: runData},
+	TypeImagesCheck:   {validate: validateImagesCheck, timeout: imagesTimeout, run: runImagesCheck},
+	TypeStackRecreate: {validate: validateRecreate, timeout: recreateTimeout, run: runRecreate},
+	TypeRestartPolicy: {validate: validateRestartPolicy, timeout: fixed(quickTimeout), run: runRestartPolicy},
+}
+
+func fixed(d time.Duration) func(*agentv1.Operation) time.Duration {
+	return func(*agentv1.Operation) time.Duration { return d }
+}
+
+// bounded returns s seconds within (0, max], or def when s is 0.
+func bounded(s uint32, def, max time.Duration) time.Duration {
+	if s == 0 {
+		return def
+	}
+	d := time.Duration(s) * time.Second
+	if d > max {
+		return max
+	}
+	return d
+}
+
+// Handles reports whether t is one of this package's operation types (unknown restore.*
+// types are answered UNKNOWN_TYPE here).
+func (e *Executor) Handles(t string) bool { return strings.HasPrefix(t, TypePrefix) }
+
+func (e *Executor) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e *Executor) log() *slog.Logger {
+	if e.Log != nil {
+		return e.Log
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+// Handle answers one restore operation. connCtx ends with the connection; the operation
+// itself runs on a detached context. Call it on its own goroutine.
+func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send Sender) {
+	id := op.GetOperationId()
+	reject := func(reason agentv1.RejectReason, detail string) {
+		e.log().Warn("operation rejected", "operation_id", id, "type", op.GetType(), "reason", reason.String())
+		_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationRejected{OperationRejected: &agentv1.OperationRejected{
+			OperationId: id, Reason: reason, Detail: detail,
+		}}})
+	}
+	if id == "" || len(id) > maxOperationIDLen {
+		reject(agentv1.RejectReason_REJECT_REASON_INVALID, "invalid operation id")
+		return
+	}
+	spec, ok := specs[op.GetType()]
+	if !ok {
+		reject(agentv1.RejectReason_REJECT_REASON_UNKNOWN_TYPE, "operation type not supported by this agent version")
+		return
+	}
+	if op.GetDeadlineUnixMs() <= 0 {
+		reject(agentv1.RejectReason_REJECT_REASON_INVALID, "deadline missing")
+		return
+	}
+	if !time.UnixMilli(op.GetDeadlineUnixMs()).After(e.now()) {
+		reject(agentv1.RejectReason_REJECT_REASON_EXPIRED, "deadline already passed")
+		return
+	}
+	if err := spec.validate(op); err != nil {
+		reject(agentv1.RejectReason_REJECT_REASON_INVALID, bound(err.Error()))
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(connCtx), spec.timeout(op))
+	defer cancel()
+	if reason, detail, ok := e.admit(id, cancel, send); !ok {
+		reject(reason, detail)
+		return
+	}
+	defer e.release()
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationAccepted{OperationAccepted: &agentv1.OperationAccepted{OperationId: id}}})
+
+	start := e.now()
+	r := &run{id: id, send: send, e: e}
+	res, err := spec.run(ctx, e, r, op)
+	out := e.finish(ctx, id, res, err)
+	e.log().Info("operation finished", "operation_id", id, "type", op.GetType(), "outcome", out.GetOutcome().String(),
+		"detail", out.GetDetail(), "duration_ms", e.now().Sub(start).Milliseconds())
+	e.deliver(out, send)
+}
+
+// admit reserves the id and the long-operation slot.
+func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (agentv1.RejectReason, string, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.seen == nil {
+		e.seen = map[string]bool{}
+	}
+	if send != nil {
+		e.latest = send
+	}
+	if e.seen[id] {
+		return agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed", false
+	}
+	if e.running != "" {
+		return agentv1.RejectReason_REJECT_REASON_BUSY, "a restore operation is already running", false
+	}
+	e.running, e.cancel = id, cancel
+	e.seen[id] = true
+	e.order = append(e.order, id)
+	if len(e.order) > rememberedIDs {
+		delete(e.seen, e.order[0])
+		e.order = e.order[1:]
+	}
+	return 0, "", true
+}
+
+func (e *Executor) release() {
+	e.mu.Lock()
+	e.running, e.cancel = "", nil
+	e.mu.Unlock()
+}
+
+// Cancel cancels the running operation with that id; other ids are ignored.
+func (e *Executor) Cancel(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.running == id && e.cancel != nil {
+		e.cancel()
+	}
+}
+
+// Running returns the id of the running restore operation, "" if none.
+func (e *Executor) Running() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.running
+}
+
+// finish turns the run's outcome into the OperationResult.
+func (e *Executor) finish(ctx context.Context, id string, res *agentv1.OperationResult, err error) *agentv1.OperationResult {
+	if res == nil {
+		res = &agentv1.OperationResult{}
+	}
+	res.OperationId = id
+	var fe *failErr
+	switch {
+	case err == nil:
+		res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
+		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_NONE)
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT, "timed_out"
+		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_TIMED_OUT)
+	case errors.Is(ctx.Err(), context.Canceled):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED, "cancelled"
+		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_CANCELLED)
+	case errors.As(err, &fe):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, bound(fe.Error())
+		setFailure(res, fe.code)
+	default:
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, bound("docker: "+firstLine(err.Error()))
+		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_DOCKER)
+	}
+	return res
+}
+
+// deliver sends the result on the operation's connection, else on the latest one; it
+// is kept for the next Resync either way (delivered results are not resent).
+func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
+	frame := &agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}}
+	ok := send(frame) == nil
+	if !ok {
+		e.mu.Lock()
+		latest := e.latest
+		e.mu.Unlock()
+		if latest != nil {
+			ok = latest(frame) == nil
+		}
+	}
+	if !ok {
+		e.log().Warn("operation result not delivered: kept for the next resync", "operation_id", res.GetOperationId())
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.kept = append(e.kept, &kept{result: res, at: e.now(), delivered: ok})
+	e.pruneLocked()
+}
+
+func (e *Executor) pruneLocked() {
+	now := e.now()
+	out := e.kept[:0]
+	for _, k := range e.kept {
+		if now.Sub(k.at) < keptResultsFor {
+			out = append(out, k)
+		}
+	}
+	if len(out) > maxKeptResults {
+		out = out[len(out)-maxKeptResults:]
+	}
+	e.kept = out
+}
+
+// ResyncEntries returns the journal entries of restore operations for the Resync frame:
+// the running one, and every finished one whose result was not delivered. send is the
+// new connection's sender: a result produced later goes there.
+func (e *Executor) ResyncEntries(send Sender) []*agentv1.JournalEntry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if send != nil {
+		e.latest = send
+	}
+	e.pruneLocked()
+	var out []*agentv1.JournalEntry
+	if e.running != "" {
+		out = append(out, &agentv1.JournalEntry{OperationId: e.running, State: "running"})
+	}
+	for _, k := range e.kept {
+		if k.delivered {
+			continue
+		}
+		k.delivered = true // the central closes it from this entry
+		out = append(out, &agentv1.JournalEntry{
+			OperationId: k.result.GetOperationId(), State: "finished", Outcome: k.result.GetOutcome(),
+			Detail: k.result.GetDetail(), RestoreResult: k.result,
+		})
+	}
+	return out
+}
+
+// run is the context of one running operation.
+type run struct {
+	id   string
+	send Sender
+	e    *Executor
+}
+
+// progress sends a Progress frame; failures are ignored (the channel may be down).
+func (r *run) progress(step string, percent int32) {
+	_ = r.send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
+		OperationId: r.id, Step: step, Percent: percent,
+	}}})
+}
+
+// failErr is a typed failure: the code goes into the typed result, the text into detail.
+type failErr struct {
+	code   agentv1.RestoreFailure
+	detail string
+}
+
+func (f *failErr) Error() string { return f.detail }
+
+// fail builds a failErr whose detail is "<code>" or "<code>: <what>". what must only hold
+// object names or codes, never secrets, file content or Compose output.
+func fail(code agentv1.RestoreFailure, what string) error {
+	d := failureCode(code)
+	if what != "" {
+		d += ": " + what
+	}
+	return &failErr{code: code, detail: d}
+}
+
+func failureCode(code agentv1.RestoreFailure) string {
+	return strings.ToLower(strings.TrimPrefix(code.String(), "RESTORE_FAILURE_"))
+}
+
+// setFailure writes the failure code into the typed result, creating an empty typed
+// result for the type when the run returned none.
+func setFailure(res *agentv1.OperationResult, code agentv1.RestoreFailure) {
+	switch t := res.GetTypedResult().(type) {
+	case *agentv1.OperationResult_RestoreVolumeCreate:
+		t.RestoreVolumeCreate.Failure = code
+	case *agentv1.OperationResult_RestoreNetworkCreate:
+		t.RestoreNetworkCreate.Failure = code
+	case *agentv1.OperationResult_RestoreData:
+		t.RestoreData.Failure = code
+	case *agentv1.OperationResult_RestoreImagesCheck:
+		t.RestoreImagesCheck.Failure = code
+	case *agentv1.OperationResult_RestoreStackRecreate:
+		t.RestoreStackRecreate.Failure = code
+	case *agentv1.OperationResult_RestoreRestartPolicy:
+		t.RestoreRestartPolicy.Failure = code
+	}
+}
+
+func bound(s string) string {
+	s = firstLine(s)
+	if len(s) > maxDetailLen {
+		s = s[:maxDetailLen] + "..."
+	}
+	return s
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+// invalid builds a validation error (reported as REJECT_REASON_INVALID).
+func invalid(format string, a ...any) error { return fmt.Errorf(format, a...) }

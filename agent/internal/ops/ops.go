@@ -52,6 +52,15 @@ type Collector interface {
 	Collect(ctx context.Context) (*inventory.Result, error)
 }
 
+// LongOps runs long operations with their own slot, deadline and result rules
+// (stage 10: the restore.* types, restore.Executor).
+type LongOps interface {
+	Handles(opType string) bool
+	Handle(ctx context.Context, op *agentv1.Operation, send Sender)
+	Cancel(id string)
+	ResyncEntries(send Sender) []*agentv1.JournalEntry
+}
+
 // DefinitionReader reads definitions (definition.Reader).
 type DefinitionReader interface {
 	Resolve(ctx context.Context, key string) (*inventory.Scan, *inventory.Stack, error)
@@ -73,6 +82,7 @@ type LongOperation interface {
 type Dispatcher struct {
 	Inventory   Collector
 	Definitions DefinitionReader
+	Restore     LongOps // nil: restore.* types are unknown
 	Log         *slog.Logger
 	Now         func() time.Time
 	// MaxFastReads is the number of fast reads running at once (2).
@@ -115,12 +125,23 @@ func (d *Dispatcher) Cancel(id string) {
 	if d.Backup != nil && d.Backup.Cancel(id) {
 		return
 	}
+	if d.Restore != nil {
+		d.Restore.Cancel(id)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.init()
 	if c, ok := d.running[id]; ok {
 		c()
 	}
+}
+
+// ResyncEntries returns the journal entries of the long operations for Resync.
+func (d *Dispatcher) ResyncEntries(send Sender) []*agentv1.JournalEntry {
+	if d.Restore == nil {
+		return nil
+	}
+	return d.Restore.ResyncEntries(send)
 }
 
 // Handle processes one Operation frame until its result is sent. ctx ends with
@@ -140,6 +161,10 @@ func (d *Dispatcher) Handle(ctx context.Context, op *agentv1.Operation, send Sen
 	if op.GetType() == TypeBackup && d.Backup != nil {
 		// The delivery deadline is only an admission check for a long operation.
 		d.Backup.Handle(op, send)
+		return
+	}
+	if d.Restore != nil && d.Restore.Handles(op.GetType()) {
+		d.Restore.Handle(ctx, op, send)
 		return
 	}
 	var maxRuntime time.Duration

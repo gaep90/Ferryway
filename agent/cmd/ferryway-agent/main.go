@@ -7,6 +7,8 @@
 // "definition-helper" runs inside a service container (internal/definition).
 // Stage 6: the backup operation (internal/backup); the subcommand
 // "backup-helper" runs inside its service container and execs restic.
+// Stage 10: the restore.* operations; "restore-helper" runs inside their service
+// containers (internal/restore).
 package main
 
 import (
@@ -34,6 +36,7 @@ import (
 	"ferryway/agent/internal/enroll"
 	"ferryway/agent/internal/inventory"
 	"ferryway/agent/internal/ops"
+	"ferryway/agent/internal/restore"
 	"ferryway/agent/internal/state"
 	"ferryway/agent/internal/svc"
 	"ferryway/agent/internal/tlsclient"
@@ -48,6 +51,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == backup.HelperCommand {
 		// Inside the backup service container: secrets on stdin, then exec restic.
 		os.Exit(backup.HelperMain(os.Args[2:], os.Stdin, os.Stderr, backup.HelperRunDir, nil))
+	}
+	if len(os.Args) > 1 && os.Args[1] == restore.HelperCommand {
+		// Inside a restore service container (internal/restore).
+		os.Exit(restore.HelperMain(os.Args[2:], os.Stdin, os.Stdout))
 	}
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
@@ -156,6 +163,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	dispatcher := &ops.Dispatcher{
 		Inventory:   &inventory.Collector{Scanner: scanner},
 		Definitions: &definition.Reader{Scanner: scanner, Runner: &svc.Runner{API: dc}},
+		Restore:     &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, Log: log.With("component", "restore")},
 		Log:         log.With("component", "ops"),
 		Backup:      executor,
 	}

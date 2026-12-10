@@ -1,0 +1,369 @@
+package restore
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/mount"
+
+	"ferryway/agent/internal/dockerfake"
+	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+)
+
+func recreateOp(id string, source agentv1.RestoreDefinitionSource) *agentv1.Operation {
+	return &agentv1.Operation{OperationId: id, Type: TypeStackRecreate,
+		TypedParams: &agentv1.Operation_RestoreStackRecreate{RestoreStackRecreate: &agentv1.RestoreStackRecreateParams{
+			Repository: repo(), MetaSnapshotId: snap, Source: source, HealthTimeoutS: 1}}}
+}
+
+func imagesOp(id string, pull bool) *agentv1.Operation {
+	return &agentv1.Operation{OperationId: id, Type: TypeImagesCheck,
+		TypedParams: &agentv1.Operation_RestoreImagesCheck{RestoreImagesCheck: &agentv1.RestoreImagesCheckParams{
+			Repository: repo(), MetaSnapshotId: snap, Pull: pull}}}
+}
+
+// dumpAnswer answers the dump with a bundle and the other actions with success.
+func dumpAnswer(bundle []byte) func(s *svcSpec) (*HelperResult, error) {
+	return func(s *svcSpec) (*HelperResult, error) {
+		switch s.req.Action {
+		case ActionDump:
+			return &HelperResult{Content: bundle}, nil
+		case ActionWriteFiles:
+			var w []string
+			for _, f := range s.req.Files {
+				w = append(w, f.Path)
+			}
+			return &HelperResult{Written: w}, nil
+		}
+		return &HelperResult{}, nil
+	}
+}
+
+func projectLabels(p, service, dependsOn string) map[string]string {
+	return map[string]string{inventory.LabelProject: p, inventory.LabelService: service, inventory.LabelDependsOn: dependsOn,
+		inventory.LabelOneoff: "False"}
+}
+
+func TestImagesCheck(t *testing.T) {
+	h := newHarness(t)
+	h.answer = dumpAnswer(bundleJSON(t, nil,
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil),
+		descContainer("wa10-app-db-1", "registry.example.test/db:2", projectLabels("wa10-app", "db", ""), nil, nil),
+		descContainer("wa10-app-job-1", "wa10-built:local", projectLabels("wa10-app", "job", ""), nil, nil),
+		descContainer("wa10-app-priv-1", "registry.example.test/private:1", projectLabels("wa10-app", "priv", ""), nil, nil)))
+	h.f.present["busybox:1.37"] = true
+	h.f.pullErr["docker.io/library/wa10-built:local"] = notFoundErr("pull access denied, repository does not exist")
+	h.f.pullErr["registry.example.test/private:1"] = fmt.Errorf("unauthorized: %w", cerrdefs.ErrUnauthenticated)
+	res, _ := h.do(imagesOp("i1", true))
+	r := res.GetRestoreImagesCheck()
+	if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE {
+		t.Fatalf("got %v", res)
+	}
+	states := map[string]string{}
+	for _, im := range r.GetImages() {
+		states[im.GetReference()] = im.GetState().String() + "/" + im.GetReason()
+	}
+	want := map[string]string{
+		"busybox:1.37":                    "RESTORE_IMAGE_STATE_PRESENT/",
+		"registry.example.test/db:2":      "RESTORE_IMAGE_STATE_PULLED/",
+		"wa10-built:local":                "RESTORE_IMAGE_STATE_UNAVAILABLE/not_found",
+		"registry.example.test/private:1": "RESTORE_IMAGE_STATE_UNAVAILABLE/unauthorized",
+	}
+	for k, v := range want {
+		if states[k] != v {
+			t.Errorf("%s: %s, want %s", k, states[k], v)
+		}
+	}
+	dump := h.reqs[0]
+	if dump.req.Action != ActionDump || dump.req.DumpPath != BundlePath || dump.req.Snapshot != snap || !dump.network {
+		t.Fatalf("dump spec: %+v", dump.req)
+	}
+	// Check only: the registry is asked, nothing is pulled.
+	h2 := newHarness(t)
+	h2.answer = dumpAnswer(bundleJSON(t, nil, descContainer("wa10-one", "registry.example.test/db:2", nil, nil, nil)))
+	res, _ = h2.do(imagesOp("i2", false))
+	if res.GetRestoreImagesCheck().GetImages()[0].GetState() != agentv1.RestoreImageState_RESTORE_IMAGE_STATE_PULLABLE || len(h2.f.pulled) != 0 {
+		t.Fatalf("got %v", res)
+	}
+}
+
+func TestDefinitionMissingOrInvalid(t *testing.T) {
+	h := newHarness(t)
+	h.answer = func(s *svcSpec) (*HelperResult, error) {
+		return &HelperResult{Error: HErrSourceMissing, What: BundlePath}, nil
+	}
+	res, _ := h.do(imagesOp("m1", false))
+	if res.GetRestoreImagesCheck().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING {
+		t.Fatalf("got %v", res)
+	}
+	h.answer = dumpAnswer([]byte(`{"format":2}`))
+	res, _ = h.do(imagesOp("m2", false))
+	if res.GetRestoreImagesCheck().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_INVALID {
+		t.Fatalf("got %v", res)
+	}
+}
+
+func TestRecreateFromDescription(t *testing.T) {
+	h := newHarness(t)
+	h.f.AddNetwork(dockerfake.Network("net-back", "wa10-app_back", "bridge", nil, nil, nil))
+	h.f.AddVolume(volJSON("wa10-app_db", nil))
+	for _, ref := range []string{"busybox:1.37"} {
+		h.f.present[ref] = true
+	}
+	nets := map[string]any{"wa10-app_back": map[string]any{"Aliases": []string{"db"}, "IPAMConfig": map[string]any{"IPv4Address": "198.51.100.10"}}}
+	h.answer = dumpAnswer(bundleJSON(t, nil,
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", "db:service_healthy:false"),
+			map[string]any{"NetworkMode": "wa10-app_back"}, map[string]any{"wa10-app_back": map[string]any{}}),
+		descContainer("wa10-app-side-1", "busybox:1.37", projectLabels("wa10-app", "side", ""),
+			map[string]any{"NetworkMode": "container:wa10-app-web-1"}, nil),
+		descContainer("wa10-app-db-1", "busybox:1.37", projectLabels("wa10-app", "db", ""),
+			map[string]any{"NetworkMode": "wa10-app_back", "Mounts": []any{map[string]any{"Type": "volume", "Source": "wa10-app_db", "Target": "/data"}},
+				"RestartPolicy": map[string]any{"Name": "always"}}, nets),
+		descContainer("wa10-app-init-1", "busybox:1.37", map[string]string{inventory.LabelProject: "wa10-app", inventory.LabelService: "init",
+			inventory.LabelOneoff: "True"}, nil, nil)))
+	h.f.startedHealth["wa10-app-db-1"] = "healthy"
+	res, _ := h.do(recreateOp("r1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+	r := res.GetRestoreStackRecreate()
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || r.GetStackKey() != "compose:wa10-app" {
+		t.Fatalf("got %v", res)
+	}
+	var created []string
+	for _, c := range h.f.created {
+		created = append(created, c.Name)
+	}
+	// db before web (depends_on), web before side (network namespace), init created too.
+	if !slices.Equal(created, []string{"wa10-app-db-1", "wa10-app-init-1", "wa10-app-web-1", "wa10-app-side-1"}) {
+		t.Fatalf("create order: %v", created)
+	}
+	if !slices.Equal(h.f.started, []string{"wa10-app-db-1", "wa10-app-web-1", "wa10-app-side-1"}) {
+		t.Fatalf("start order (one-off not started): %v", h.f.started)
+	}
+	db := h.f.created[0]
+	if db.Config.Image != "busybox:1.37" || db.HostConfig.RestartPolicy.Name != "always" ||
+		db.NetworkingConfig.EndpointsConfig["wa10-app_back"].IPAMConfig.IPv4Address.String() != "198.51.100.10" {
+		t.Fatalf("db create: %+v", db)
+	}
+	if side := h.f.created[3]; side.NetworkingConfig != nil {
+		t.Fatal("a container in another container's namespace gets no endpoints")
+	}
+	if len(r.GetContainers()) != 3 || !r.GetContainers()[0].GetUp() {
+		t.Fatalf("states: %v", r.GetContainers())
+	}
+}
+
+func TestRecreatePreconditions(t *testing.T) {
+	desc := func(t *testing.T) []byte {
+		return bundleJSON(t, nil, descContainer("wa10-app-db-1", "busybox:1.37", projectLabels("wa10-app", "db", ""),
+			map[string]any{"NetworkMode": "wa10-app_back", "Binds": []string{"wa10-app_db:/data", "/srv/wa10/x:/x"}}, nil))
+	}
+	t.Run("stack exists", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.AddContainer(composeContainer("wa10-app", "db", "exited").JSON())
+		h.answer = dumpAnswer(desc(t))
+		res, _ := h.do(recreateOp("s1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_STACK_EXISTS || !slices.Contains(r.GetConflicts(), "wa10-app-db-1") {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("image unavailable", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.distErr["docker.io/library/busybox:1.37"] = errors.New("dial tcp: i/o timeout")
+		h.answer = dumpAnswer(desc(t))
+		res, _ := h.do(recreateOp("s2", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE || r.GetImages()[0].GetReason() != "unreachable" || len(h.f.created) != 0 {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("network missing", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		h.answer = dumpAnswer(desc(t))
+		res, _ := h.do(recreateOp("s3", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+		if res.GetRestoreStackRecreate().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_NETWORK_MISSING || len(h.f.created) != 0 {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("volume missing", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		h.f.AddNetwork(dockerfake.Network("net-back", "wa10-app_back", "bridge", nil, nil, nil))
+		h.answer = dumpAnswer(desc(t))
+		res, _ := h.do(recreateOp("s4", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING || !slices.Equal(r.GetConflicts(), []string{"volume wa10-app_db"}) {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("not healthy", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		h.f.AddNetwork(dockerfake.Network("net-back", "wa10-app_back", "bridge", nil, nil, nil))
+		h.f.AddVolume(volJSON("wa10-app_db", nil))
+		h.f.startedHealth["wa10-app-db-1"] = "unhealthy"
+		h.answer = dumpAnswer(desc(t))
+		res, _ := h.do(recreateOp("s5", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY || r.GetContainers()[0].GetHealth() != "unhealthy" {
+			t.Fatalf("got %v", res)
+		}
+	})
+}
+
+func composePart(files map[string]string, roles map[string]string, missing ...string) *BundleCompose {
+	c := &BundleCompose{WorkingDir: "/srv/wa10-app", ConfigFiles: []string{"/srv/wa10-app/compose.yaml"}, MissingFiles: missing}
+	var paths []string
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, p := range paths {
+		c.Files = append(c.Files, BundleFile{Path: p, Role: roles[p], ContentB64: base64.StdEncoding.EncodeToString([]byte(files[p]))})
+	}
+	return c
+}
+
+func TestRecreateCompose(t *testing.T) {
+	files := map[string]string{
+		"/srv/wa10-app/compose.yaml": "services: {}\n",
+		"/srv/wa10-app/.env":         "GREETING=test-only-value\n",
+		"/opt/wa10-shared/app.env":   "X=1\n",
+	}
+	roles := map[string]string{"/srv/wa10-app/compose.yaml": "compose", "/srv/wa10-app/.env": "dotenv", "/opt/wa10-shared/app.env": "service_env_file"}
+	h := newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	bundle := bundleJSON(t, composePart(files, roles),
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil))
+	base := dumpAnswer(bundle)
+	h.answer = func(s *svcSpec) (*HelperResult, error) {
+		if s.req.Action == ActionComposeUp {
+			// Compose created the project's container.
+			c := composeContainer("wa10-app", "web", "running")
+			h.f.AddContainer(c.JSON())
+		}
+		return base(s)
+	}
+	op := recreateOp("c1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_COMPOSE_FILES)
+	res, _ := h.do(op)
+	r := res.GetRestoreStackRecreate()
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(r.GetFilesWritten()) != 3 {
+		t.Fatalf("got %v", res)
+	}
+	write, up := h.reqs[1], h.reqs[2]
+	if write.req.Action != ActionWriteFiles || write.network || write.req.Repo != nil ||
+		!slices.Equal(write.req.Roots, []string{"/opt/wa10-shared", "/srv/wa10-app"}) ||
+		!slices.Equal(write.binds, []string{"/opt/wa10-shared:/opt/wa10-shared", "/srv/wa10-app:/srv/wa10-app"}) {
+		t.Fatalf("write spec: %+v %+v", write, write.req)
+	}
+	modes := map[string]uint32{}
+	for _, f := range write.req.Files {
+		modes[f.Path] = f.Mode
+	}
+	if modes["/srv/wa10-app/compose.yaml"] != 0o644 || modes["/srv/wa10-app/.env"] != 0o600 || modes["/opt/wa10-shared/app.env"] != 0o600 {
+		t.Fatalf("modes: %v", modes)
+	}
+	if up.req.Action != ActionComposeUp || up.network || up.req.Compose.Project != "wa10-app" || up.req.Compose.WorkingDir != "/srv/wa10-app" {
+		t.Fatalf("compose spec: %+v", up.req.Compose)
+	}
+	if up.mounts[0].Source != "/run/docker.sock" || up.mounts[0].Target != dockerSocket || !up.mounts[1].ReadOnly || up.mounts[1].Type != mount.TypeBind {
+		t.Fatalf("compose mounts: %+v", up.mounts)
+	}
+	if strings.Contains(res.String(), "test-only-value") {
+		t.Fatal("file content in the result")
+	}
+}
+
+func TestRecreateComposeRefusals(t *testing.T) {
+	files := map[string]string{"/srv/wa10-app/compose.yaml": "services: {}\n"}
+	roles := map[string]string{"/srv/wa10-app/compose.yaml": "compose"}
+	t.Run("definition moved", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		h.answer = dumpAnswer(bundleJSON(t, composePart(files, roles, "/srv/wa10-app/compose.override.yaml"),
+			descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil)))
+		res, _ := h.do(recreateOp("x1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_COMPOSE_FILES))
+		if res.GetRestoreStackRecreate().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("files differ", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		base := dumpAnswer(bundleJSON(t, composePart(files, roles),
+			descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil)))
+		h.answer = func(s *svcSpec) (*HelperResult, error) {
+			if s.req.Action == ActionWriteFiles {
+				return &HelperResult{Error: HErrFilesDiffer, Differ: []string{"/srv/wa10-app/compose.yaml"}}, nil
+			}
+			return base(s)
+		}
+		res, _ := h.do(recreateOp("x2", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_COMPOSE_FILES))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_FILES_DIFFER || !slices.Equal(r.GetFilesDiffer(), []string{"/srv/wa10-app/compose.yaml"}) {
+			t.Fatalf("got %v", res)
+		}
+		if h.reqs[len(h.reqs)-1].req.Action == ActionComposeUp {
+			t.Fatal("Compose ran after files_differ")
+		}
+	})
+	t.Run("system path", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		c := composePart(map[string]string{"/etc/wa10/compose.yaml": "x"}, map[string]string{"/etc/wa10/compose.yaml": "compose"})
+		c.WorkingDir, c.ConfigFiles = "/proc/wa10", []string{"/etc/wa10/compose.yaml"}
+		h.answer = dumpAnswer(bundleJSON(t, c, descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil)))
+		res, _ := h.do(recreateOp("x3", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_COMPOSE_FILES))
+		if res.GetRestoreStackRecreate().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_SYSTEM_PATH {
+			t.Fatalf("got %v", res)
+		}
+	})
+	t.Run("compose fails", func(t *testing.T) {
+		h := newHarness(t)
+		h.f.present["busybox:1.37"] = true
+		base := dumpAnswer(bundleJSON(t, composePart(files, roles),
+			descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""), nil, nil)))
+		h.answer = func(s *svcSpec) (*HelperResult, error) {
+			if s.req.Action == ActionComposeUp {
+				return &HelperResult{Error: HErrCompose, ExitCode: 1}, nil
+			}
+			return base(s)
+		}
+		res, _ := h.do(recreateOp("x4", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_COMPOSE_FILES))
+		r := res.GetRestoreStackRecreate()
+		if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_COMPOSE || r.GetComposeExitCode() != 1 {
+			t.Fatalf("got %v", res)
+		}
+	})
+}
+
+func TestStartOrder(t *testing.T) {
+	d := &Description{}
+	add := func(name string, labels map[string]string, hc map[string]any) {
+		var c DescContainer
+		b := bundleJSON(t, nil, descContainer(name, "busybox:1.37", labels, hc, nil))
+		bd, err := ParseBundle(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c = bd.Docker.Containers[0]
+		d.Containers = append(d.Containers, c)
+	}
+	add("a", projectLabels("p", "a", "b:service_started:false"), nil)
+	add("b", projectLabels("p", "b", "a:service_started:false"), nil) // cycle a <-> b
+	add("c", projectLabels("p", "c", ""), map[string]any{"NetworkMode": "container:a", "VolumesFrom": []string{"b:ro"}})
+	deps := dependencies(d)
+	order, cycle := startOrder(d, deps)
+	if !cycle || !slices.Equal(order, []string{"a", "b", "c"}) {
+		t.Fatalf("order %v cycle %v", order, cycle)
+	}
+	if len(deps["c"]) != 2 {
+		t.Fatalf("deps of c: %v", deps["c"])
+	}
+}

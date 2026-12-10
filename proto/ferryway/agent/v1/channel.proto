@@ -151,6 +151,13 @@ message OperationResult {
     InventoryResult inventory = 5;
     DefinitionResult definition = 6;
     BackupResult backup = 200;
+    // Stage 10 (restore), field numbers 300-399.
+    RestoreVolumeCreateResult restore_volume_create = 300;
+    RestoreNetworkCreateResult restore_network_create = 301;
+    RestoreDataResult restore_data = 302;
+    RestoreImagesCheckResult restore_images_check = 303;
+    RestoreStackRecreateResult restore_stack_recreate = 304;
+    RestoreRestartPolicyResult restore_restart_policy = 305;
   }
 }
 
@@ -177,6 +184,9 @@ message JournalEntry {
   // reached while the central was away arrives complete.
   BackupResult backup = 200;
   string type = 201;              // operation type, e.g. "backup"
+  // Stage 10: the full result of a restore.* operation (typed result included), so
+  // the central can close an operation whose result was lost with the connection.
+  OperationResult restore_result = 300;
 }
 
 // Sent at two thirds of the certificate lifetime.
@@ -222,6 +232,13 @@ message Operation {
     InventoryParams inventory = 5;
     ReadDefinitionParams read_definition = 6;
     BackupParams backup = 200;
+    // Stage 10 (restore), field numbers 300-399.
+    RestoreVolumeCreateParams restore_volume_create = 300;
+    RestoreNetworkCreateParams restore_network_create = 301;
+    RestoreDataParams restore_data = 302;
+    RestoreImagesCheckParams restore_images_check = 303;
+    RestoreStackRecreateParams restore_stack_recreate = 304;
+    RestoreRestartPolicyParams restore_restart_policy = 305;
   }
 }
 
@@ -541,4 +558,226 @@ message BackupStepEvent {
 // The central stored the OperationResult; the agent marks its journal entry reported.
 message BackupResultAck {
   string operation_id = 1;
+}
+
+// ---------------------------------------------------------------- restore (stage 10)
+//
+// docs/dev/stage10-design.md. Operation types: restore.volume.create,
+// restore.network.create, restore.data, restore.images.check, restore.stack.recreate,
+// restore.restart_policy. For these types Operation.deadline_unix_ms is the delivery
+// deadline only; the run is bounded by timeout_s (or the type's default).
+
+// Read-only access to one stack repository for the duration of the operation.
+message RestoreRepository {
+  // rest:https://<agent endpoint>/repo/<destination uuid>/<repository uuid>/
+  string url = 1;
+  // Given to restic in the service container's memory only; never logged or journaled.
+  string password = 2;
+}
+
+// Why a restore operation failed (OperationResult.detail carries the same code plus
+// object names; never secrets, file content or Compose output).
+enum RestoreFailure {
+  RESTORE_FAILURE_UNSPECIFIED = 0;
+  RESTORE_FAILURE_NONE = 1;
+  RESTORE_FAILURE_DOCKER = 2;              // an Engine call failed
+  RESTORE_FAILURE_CONFLICT = 3;            // volume or network exists with other settings
+  RESTORE_FAILURE_VOLUME_MISSING = 4;
+  RESTORE_FAILURE_VOLUME_NOT_LOCAL = 5;    // NFS, CIFS or plugin volume: recreate only
+  RESTORE_FAILURE_IN_USE = 6;              // a running container uses the target
+  RESTORE_FAILURE_USED_OUTSIDE_STACK = 7;  // a container outside the stack uses the target
+  RESTORE_FAILURE_TARGET_NOT_EMPTY = 8;    // needs the explicit confirmation
+  RESTORE_FAILURE_SOURCE_MISSING = 9;      // the path is not in the copy
+  RESTORE_FAILURE_SYSTEM_PATH = 10;        // a path on the fixed system list
+  RESTORE_FAILURE_UNSUPPORTED_PATH = 11;   // e.g. ':' in a host path, symlink, not a directory
+  RESTORE_FAILURE_REPOSITORY = 12;         // missing, wrong password, unreachable
+  RESTORE_FAILURE_RESTIC = 13;             // restic failed during the restore
+  RESTORE_FAILURE_HELPER = 14;             // the service container failed
+  RESTORE_FAILURE_DEFINITION_MISSING = 15; // no usable definition part in the copy
+  RESTORE_FAILURE_DEFINITION_INVALID = 16;
+  RESTORE_FAILURE_STACK_EXISTS = 17;       // containers of that project or name exist
+  RESTORE_FAILURE_NETWORK_MISSING = 18;
+  RESTORE_FAILURE_IMAGE_UNAVAILABLE = 19;
+  RESTORE_FAILURE_FILES_DIFFER = 20;       // needs the explicit confirmation
+  RESTORE_FAILURE_COMPOSE = 21;            // Compose exited non-zero (output never forwarded)
+  RESTORE_FAILURE_START = 22;
+  RESTORE_FAILURE_NOT_HEALTHY = 23;
+  RESTORE_FAILURE_CANCELLED = 24;
+  RESTORE_FAILURE_TIMED_OUT = 25;
+  RESTORE_FAILURE_STACK_UNKNOWN = 26;      // stack key not in the live inventory
+  RESTORE_FAILURE_OWN_CONTAINER = 27;      // the agent could not find its own container
+}
+
+// restore.volume.create: create a volume with the settings the central read from the
+// definition (Compose labels included, so Compose adopts it: spikes/stage0 C6).
+message RestoreVolumeCreateParams {
+  string name = 1;
+  string driver = 2;                       // "" = local
+  map<string, string> driver_opts = 3;     // secret (CIFS passwords, K4): never logged
+  map<string, string> labels = 4;
+}
+
+message RestoreVolumeCreateResult {
+  RestoreFailure failure = 1;
+  bool created = 2;
+  bool existed = 3;                        // same driver and options: nothing done
+  bool labels_differ = 4;                  // existed with other labels (not changed)
+}
+
+// restore.network.create: same rules for a network (spikes/stage0 C7, stage10 R2).
+message RestoreNetworkCreateParams {
+  string name = 1;
+  string driver = 2;                       // bridge | macvlan | ipvlan ("" = bridge)
+  map<string, string> options = 3;
+  map<string, string> labels = 4;
+  bool internal = 5;
+  bool attachable = 6;
+  bool enable_ipv6 = 7;
+  string ipam_driver = 8;                  // "" = default
+  repeated IpamPool ipam = 9;              // an empty gateway is never invented (K8)
+}
+
+message RestoreNetworkCreateResult {
+  RestoreFailure failure = 1;
+  bool created = 2;
+  bool existed = 3;
+  repeated string differences = 4;         // setting names only, on CONFLICT
+}
+
+enum RestoreItemKind {
+  RESTORE_ITEM_KIND_UNSPECIFIED = 0;
+  RESTORE_ITEM_KIND_VOLUME = 1;            // /data/volumes/<source> into volume <target>
+  RESTORE_ITEM_KIND_BIND = 2;              // /data/binds<source> into the same host path
+}
+
+message RestoreDataItem {
+  RestoreItemKind kind = 1;
+  string source = 2;                       // volume name or host path, as in the copy
+  string target = 3;                       // volume name on this node; "" for BIND
+}
+
+// restore.data: write a data snapshot into existing volumes or bind folders
+// (restic restore --delete, --no-lock: read-only access, spikes/stage0 E4).
+message RestoreDataParams {
+  RestoreRepository repository = 1;
+  string snapshot_id = 2;                  // data snapshot, 64 hex
+  // Stack whose containers may use the targets (all stopped); "" when no container may.
+  string stack_key = 3;
+  repeated RestoreDataItem items = 4;
+  bool overwrite_nonempty = 5;             // explicit confirmation for non-empty targets
+  uint32 timeout_s = 6;                    // 0 = 24 h
+}
+
+message RestoreItemResult {
+  RestoreItemKind kind = 1;
+  string source = 2;
+  string target = 3;
+  bool done = 4;
+  bool was_empty = 5;
+  uint64 total_files = 6;
+  uint64 files_restored = 7;
+  uint64 files_skipped = 8;
+  uint64 files_deleted = 9;
+  uint64 total_bytes = 10;
+  uint64 bytes_restored = 11;
+  int32 restic_exit_code = 12;
+  RestoreFailure failure = 13;
+}
+
+message RestoreDataResult {
+  RestoreFailure failure = 1;
+  repeated RestoreItemResult items = 2;
+}
+
+enum RestoreImageState {
+  RESTORE_IMAGE_STATE_UNSPECIFIED = 0;
+  RESTORE_IMAGE_STATE_PRESENT = 1;         // already on the node
+  RESTORE_IMAGE_STATE_PULLED = 2;          // pulled by this operation
+  RESTORE_IMAGE_STATE_PULLABLE = 3;        // the registry answers for it (check only)
+  RESTORE_IMAGE_STATE_UNAVAILABLE = 4;     // not on the node and not pullable
+}
+
+message RestoreImageStatus {
+  string reference = 1;                    // Config.Image of the description
+  RestoreImageState state = 2;
+  string reason = 3;                       // not_found | unauthorized | unreachable | error
+  repeated string containers = 4;
+}
+
+// restore.images.check: the images of the definition stored in the copy.
+message RestoreImagesCheckParams {
+  RestoreRepository repository = 1;
+  string meta_snapshot_id = 2;             // metadata snapshot, 64 hex
+  bool pull = 3;                           // pull missing images (false: registry check only)
+  uint32 timeout_s = 4;                    // 0 = 30 min
+}
+
+message RestoreImagesCheckResult {
+  RestoreFailure failure = 1;
+  repeated RestoreImageStatus images = 2;
+}
+
+enum RestoreDefinitionSource {
+  RESTORE_DEFINITION_SOURCE_UNSPECIFIED = 0;
+  RESTORE_DEFINITION_SOURCE_COMPOSE_FILES = 1;      // files back to the working dir, Compose up
+  RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION = 2; // containers from the Docker description
+}
+
+// restore.stack.recreate: on a node without Portainer, recreate the stack from the
+// definition stored in the copy (never from text sent by the central).
+message RestoreStackRecreateParams {
+  RestoreRepository repository = 1;
+  string meta_snapshot_id = 2;
+  RestoreDefinitionSource source = 3;
+  bool confirm_overwrite_files = 4;        // a different file exists at a definition path
+  bool pull = 5;                           // pull missing images before creating
+  uint32 health_timeout_s = 6;             // 0 = 300
+  uint32 timeout_s = 7;                    // 0 = 60 min
+}
+
+message RestoreContainerState {
+  string name = 1;
+  string status = 2;
+  string health = 3;
+  uint32 restart_count = 4;
+  bool up = 5;
+}
+
+message RestoreStackRecreateResult {
+  RestoreFailure failure = 1;
+  string stack_key = 2;
+  repeated string files_written = 3;       // host paths
+  repeated string files_unchanged = 4;
+  repeated string files_differ = 5;
+  repeated RestoreImageStatus images = 6;
+  repeated RestoreContainerState containers = 7;
+  int32 compose_exit_code = 8;
+  repeated string conflicts = 9;           // existing names (STACK_EXISTS), missing networks or volumes
+}
+
+enum RestorePolicyAction {
+  RESTORE_POLICY_ACTION_UNSPECIFIED = 0;
+  RESTORE_POLICY_ACTION_SET_NO = 1;        // set "no" on every container of the stack
+  RESTORE_POLICY_ACTION_RESTORE = 2;       // put back the policies given
+}
+
+message RestoreContainerPolicy {
+  string container = 1;                    // container name
+  string name = 2;                         // no | always | unless-stopped | on-failure
+  uint32 max_retries = 3;
+}
+
+// restore.restart_policy: the specification's "change restart policy" operation.
+message RestoreRestartPolicyParams {
+  string stack_key = 1;
+  RestorePolicyAction action = 2;
+  repeated RestoreContainerPolicy policies = 3; // RESTORE only
+}
+
+message RestoreRestartPolicyResult {
+  RestoreFailure failure = 1;
+  repeated RestoreContainerPolicy previous = 2; // before the change, for a later RESTORE
+  repeated RestoreContainerPolicy applied = 3;
+  repeated string missing = 4;             // RESTORE: containers not found (tolerated)
+  repeated string running = 5;             // containers running at the end
 }
