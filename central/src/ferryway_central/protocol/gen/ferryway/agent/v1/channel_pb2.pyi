@@ -86,6 +86,27 @@ class DefinitionDrift(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     DEFINITION_DRIFT_MOVED: _ClassVar[DefinitionDrift]
     DEFINITION_DRIFT_UNKNOWN: _ClassVar[DefinitionDrift]
     DEFINITION_DRIFT_NOT_APPLICABLE: _ClassVar[DefinitionDrift]
+
+class BackupFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    BACKUP_FAILURE_UNSPECIFIED: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_NONE: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_REPO_MISSING: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_LOCKED: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_PASSWORD: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_UNREACHABLE: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_PARENT: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_STACK_CHANGED: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_JOURNAL: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_STOP: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_COPY: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_REPOSITORY_UNREACHABLE: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_DOWNTIME_LIMIT: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_CANCELLED: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_RESTART_UNHEALTHY: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_INTERRUPTED: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_SERVICE_CONTAINER: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_PREFLIGHT_FAILED: _ClassVar[BackupFailure]
 REJECT_REASON_UNSPECIFIED: RejectReason
 REJECT_REASON_EXPIRED: RejectReason
 REJECT_REASON_DUPLICATE: RejectReason
@@ -136,9 +157,27 @@ DEFINITION_DRIFT_NEWER: DefinitionDrift
 DEFINITION_DRIFT_MOVED: DefinitionDrift
 DEFINITION_DRIFT_UNKNOWN: DefinitionDrift
 DEFINITION_DRIFT_NOT_APPLICABLE: DefinitionDrift
+BACKUP_FAILURE_UNSPECIFIED: BackupFailure
+BACKUP_FAILURE_NONE: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_REPO_MISSING: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_LOCKED: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_PASSWORD: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_UNREACHABLE: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_PARENT: BackupFailure
+BACKUP_FAILURE_STACK_CHANGED: BackupFailure
+BACKUP_FAILURE_JOURNAL: BackupFailure
+BACKUP_FAILURE_STOP: BackupFailure
+BACKUP_FAILURE_COPY: BackupFailure
+BACKUP_FAILURE_REPOSITORY_UNREACHABLE: BackupFailure
+BACKUP_FAILURE_DOWNTIME_LIMIT: BackupFailure
+BACKUP_FAILURE_CANCELLED: BackupFailure
+BACKUP_FAILURE_RESTART_UNHEALTHY: BackupFailure
+BACKUP_FAILURE_INTERRUPTED: BackupFailure
+BACKUP_FAILURE_SERVICE_CONTAINER: BackupFailure
+BACKUP_FAILURE_PREFLIGHT_FAILED: BackupFailure
 
 class Frame(_message.Message):
-    __slots__ = ("hello", "heartbeat", "inventory", "operation_accepted", "operation_rejected", "progress", "log_lines", "operation_result", "resync", "certificate_renewal_request", "certificate_installed", "welcome", "refused", "operation", "cancel", "new_certificate", "log_ack")
+    __slots__ = ("hello", "heartbeat", "inventory", "operation_accepted", "operation_rejected", "progress", "log_lines", "operation_result", "resync", "certificate_renewal_request", "certificate_installed", "welcome", "refused", "operation", "cancel", "new_certificate", "log_ack", "backup_step_event", "backup_result_ack")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
     INVENTORY_FIELD_NUMBER: _ClassVar[int]
@@ -156,6 +195,8 @@ class Frame(_message.Message):
     CANCEL_FIELD_NUMBER: _ClassVar[int]
     NEW_CERTIFICATE_FIELD_NUMBER: _ClassVar[int]
     LOG_ACK_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_STEP_EVENT_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_RESULT_ACK_FIELD_NUMBER: _ClassVar[int]
     hello: Hello
     heartbeat: Heartbeat
     inventory: Inventory
@@ -173,7 +214,9 @@ class Frame(_message.Message):
     cancel: Cancel
     new_certificate: NewCertificate
     log_ack: LogAck
-    def __init__(self, hello: _Optional[_Union[Hello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., inventory: _Optional[_Union[Inventory, _Mapping]] = ..., operation_accepted: _Optional[_Union[OperationAccepted, _Mapping]] = ..., operation_rejected: _Optional[_Union[OperationRejected, _Mapping]] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., log_lines: _Optional[_Union[LogLines, _Mapping]] = ..., operation_result: _Optional[_Union[OperationResult, _Mapping]] = ..., resync: _Optional[_Union[Resync, _Mapping]] = ..., certificate_renewal_request: _Optional[_Union[CertificateRenewalRequest, _Mapping]] = ..., certificate_installed: _Optional[_Union[CertificateInstalled, _Mapping]] = ..., welcome: _Optional[_Union[Welcome, _Mapping]] = ..., refused: _Optional[_Union[Refused, _Mapping]] = ..., operation: _Optional[_Union[Operation, _Mapping]] = ..., cancel: _Optional[_Union[Cancel, _Mapping]] = ..., new_certificate: _Optional[_Union[NewCertificate, _Mapping]] = ..., log_ack: _Optional[_Union[LogAck, _Mapping]] = ...) -> None: ...
+    backup_step_event: BackupStepEvent
+    backup_result_ack: BackupResultAck
+    def __init__(self, hello: _Optional[_Union[Hello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., inventory: _Optional[_Union[Inventory, _Mapping]] = ..., operation_accepted: _Optional[_Union[OperationAccepted, _Mapping]] = ..., operation_rejected: _Optional[_Union[OperationRejected, _Mapping]] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., log_lines: _Optional[_Union[LogLines, _Mapping]] = ..., operation_result: _Optional[_Union[OperationResult, _Mapping]] = ..., resync: _Optional[_Union[Resync, _Mapping]] = ..., certificate_renewal_request: _Optional[_Union[CertificateRenewalRequest, _Mapping]] = ..., certificate_installed: _Optional[_Union[CertificateInstalled, _Mapping]] = ..., welcome: _Optional[_Union[Welcome, _Mapping]] = ..., refused: _Optional[_Union[Refused, _Mapping]] = ..., operation: _Optional[_Union[Operation, _Mapping]] = ..., cancel: _Optional[_Union[Cancel, _Mapping]] = ..., new_certificate: _Optional[_Union[NewCertificate, _Mapping]] = ..., log_ack: _Optional[_Union[LogAck, _Mapping]] = ..., backup_step_event: _Optional[_Union[BackupStepEvent, _Mapping]] = ..., backup_result_ack: _Optional[_Union[BackupResultAck, _Mapping]] = ...) -> None: ...
 
 class Hello(_message.Message):
     __slots__ = ("agent_version", "protocol_versions", "node_name", "docker_version", "docker_engine_id", "docker_api_version", "architecture")
@@ -260,14 +303,24 @@ class OperationRejected(_message.Message):
     def __init__(self, operation_id: _Optional[str] = ..., reason: _Optional[_Union[RejectReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Progress(_message.Message):
-    __slots__ = ("operation_id", "step", "percent")
+    __slots__ = ("operation_id", "step", "percent", "bytes_done", "total_bytes", "files_done", "total_files", "seconds_remaining")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     STEP_FIELD_NUMBER: _ClassVar[int]
     PERCENT_FIELD_NUMBER: _ClassVar[int]
+    BYTES_DONE_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_BYTES_FIELD_NUMBER: _ClassVar[int]
+    FILES_DONE_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FILES_FIELD_NUMBER: _ClassVar[int]
+    SECONDS_REMAINING_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     step: str
     percent: int
-    def __init__(self, operation_id: _Optional[str] = ..., step: _Optional[str] = ..., percent: _Optional[int] = ...) -> None: ...
+    bytes_done: int
+    total_bytes: int
+    files_done: int
+    total_files: int
+    seconds_remaining: int
+    def __init__(self, operation_id: _Optional[str] = ..., step: _Optional[str] = ..., percent: _Optional[int] = ..., bytes_done: _Optional[int] = ..., total_bytes: _Optional[int] = ..., files_done: _Optional[int] = ..., total_files: _Optional[int] = ..., seconds_remaining: _Optional[int] = ...) -> None: ...
 
 class LogLines(_message.Message):
     __slots__ = ("operation_id", "lines")
@@ -290,20 +343,22 @@ class LogLine(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., at_unix_ms: _Optional[int] = ..., level: _Optional[_Union[LogLevel, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class OperationResult(_message.Message):
-    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition")
+    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
     INVENTORY_FIELD_NUMBER: _ClassVar[int]
     DEFINITION_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     outcome: OperationOutcome
     detail: str
     payload: bytes
     inventory: InventoryResult
     definition: DefinitionResult
-    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ...) -> None: ...
+    backup: BackupResult
+    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ...) -> None: ...
 
 class Resync(_message.Message):
     __slots__ = ("entries",)
@@ -312,16 +367,20 @@ class Resync(_message.Message):
     def __init__(self, entries: _Optional[_Iterable[_Union[JournalEntry, _Mapping]]] = ...) -> None: ...
 
 class JournalEntry(_message.Message):
-    __slots__ = ("operation_id", "state", "outcome", "detail")
+    __slots__ = ("operation_id", "state", "outcome", "detail", "backup", "type")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     state: str
     outcome: OperationOutcome
     detail: str
-    def __init__(self, operation_id: _Optional[str] = ..., state: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+    backup: BackupResult
+    type: str
+    def __init__(self, operation_id: _Optional[str] = ..., state: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., type: _Optional[str] = ...) -> None: ...
 
 class CertificateRenewalRequest(_message.Message):
     __slots__ = ("csr_pem",)
@@ -363,20 +422,22 @@ class Refused(_message.Message):
     def __init__(self, reason: _Optional[_Union[RefusedReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Operation(_message.Message):
-    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition")
+    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
     PARAMS_FIELD_NUMBER: _ClassVar[int]
     INVENTORY_FIELD_NUMBER: _ClassVar[int]
     READ_DEFINITION_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     type: str
     deadline_unix_ms: int
     params: bytes
     inventory: InventoryParams
     read_definition: ReadDefinitionParams
-    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ...) -> None: ...
+    backup: BackupParams
+    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ...) -> None: ...
 
 class Cancel(_message.Message):
     __slots__ = ("operation_id",)
@@ -673,3 +734,129 @@ class ServiceHash(_message.Message):
     deployed_compose_version: str
     not_deployed: bool
     def __init__(self, service: _Optional[str] = ..., label_hash: _Optional[str] = ..., current_hash: _Optional[str] = ..., deployed_compose_version: _Optional[str] = ..., not_deployed: _Optional[bool] = ...) -> None: ...
+
+class BackupParams(_message.Message):
+    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "containers", "repository_url", "repository_password", "parent_snapshot_id", "downtime_limit_s", "health_timeout_s", "repository_unreachable_grace_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    STACK_ID_FIELD_NUMBER: _ClassVar[int]
+    VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    BINDS_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_URL_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_PASSWORD_FIELD_NUMBER: _ClassVar[int]
+    PARENT_SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    DOWNTIME_LIMIT_S_FIELD_NUMBER: _ClassVar[int]
+    HEALTH_TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_UNREACHABLE_GRACE_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    stack_id: str
+    volumes: _containers.RepeatedScalarFieldContainer[str]
+    binds: _containers.RepeatedScalarFieldContainer[str]
+    containers: _containers.RepeatedScalarFieldContainer[str]
+    repository_url: str
+    repository_password: str
+    parent_snapshot_id: str
+    downtime_limit_s: int
+    health_timeout_s: int
+    repository_unreachable_grace_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., containers: _Optional[_Iterable[str]] = ..., repository_url: _Optional[str] = ..., repository_password: _Optional[str] = ..., parent_snapshot_id: _Optional[str] = ..., downtime_limit_s: _Optional[int] = ..., health_timeout_s: _Optional[int] = ..., repository_unreachable_grace_s: _Optional[int] = ...) -> None: ...
+
+class BackupResult(_message.Message):
+    __slots__ = ("snapshot_id", "failure", "stack_touched", "stopped_at_unix_ms", "started_at_unix_ms", "healthy_at_unix_ms", "summary", "unreadable", "unreadable_count", "restic_exit_code", "stale_lock_possible", "containers", "complete", "downtime_ms", "steps", "warnings")
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    STACK_TOUCHED_FIELD_NUMBER: _ClassVar[int]
+    STOPPED_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    STARTED_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    HEALTHY_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    UNREADABLE_FIELD_NUMBER: _ClassVar[int]
+    UNREADABLE_COUNT_FIELD_NUMBER: _ClassVar[int]
+    RESTIC_EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
+    STALE_LOCK_POSSIBLE_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    COMPLETE_FIELD_NUMBER: _ClassVar[int]
+    DOWNTIME_MS_FIELD_NUMBER: _ClassVar[int]
+    STEPS_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
+    snapshot_id: str
+    failure: BackupFailure
+    stack_touched: bool
+    stopped_at_unix_ms: int
+    started_at_unix_ms: int
+    healthy_at_unix_ms: int
+    summary: BackupResticSummary
+    unreadable: _containers.RepeatedScalarFieldContainer[str]
+    unreadable_count: int
+    restic_exit_code: int
+    stale_lock_possible: bool
+    containers: _containers.RepeatedCompositeFieldContainer[BackupContainerState]
+    complete: bool
+    downtime_ms: int
+    steps: _containers.RepeatedCompositeFieldContainer[BackupStepEvent]
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, snapshot_id: _Optional[str] = ..., failure: _Optional[_Union[BackupFailure, str]] = ..., stack_touched: _Optional[bool] = ..., stopped_at_unix_ms: _Optional[int] = ..., started_at_unix_ms: _Optional[int] = ..., healthy_at_unix_ms: _Optional[int] = ..., summary: _Optional[_Union[BackupResticSummary, _Mapping]] = ..., unreadable: _Optional[_Iterable[str]] = ..., unreadable_count: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., stale_lock_possible: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[BackupContainerState, _Mapping]]] = ..., complete: _Optional[bool] = ..., downtime_ms: _Optional[int] = ..., steps: _Optional[_Iterable[_Union[BackupStepEvent, _Mapping]]] = ..., warnings: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class BackupResticSummary(_message.Message):
+    __slots__ = ("files_new", "files_changed", "files_unmodified", "total_files_processed", "total_bytes_processed", "data_added", "data_added_packed", "total_duration_s", "backup_start", "backup_end")
+    FILES_NEW_FIELD_NUMBER: _ClassVar[int]
+    FILES_CHANGED_FIELD_NUMBER: _ClassVar[int]
+    FILES_UNMODIFIED_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_FILES_PROCESSED_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_BYTES_PROCESSED_FIELD_NUMBER: _ClassVar[int]
+    DATA_ADDED_FIELD_NUMBER: _ClassVar[int]
+    DATA_ADDED_PACKED_FIELD_NUMBER: _ClassVar[int]
+    TOTAL_DURATION_S_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_START_FIELD_NUMBER: _ClassVar[int]
+    BACKUP_END_FIELD_NUMBER: _ClassVar[int]
+    files_new: int
+    files_changed: int
+    files_unmodified: int
+    total_files_processed: int
+    total_bytes_processed: int
+    data_added: int
+    data_added_packed: int
+    total_duration_s: float
+    backup_start: str
+    backup_end: str
+    def __init__(self, files_new: _Optional[int] = ..., files_changed: _Optional[int] = ..., files_unmodified: _Optional[int] = ..., total_files_processed: _Optional[int] = ..., total_bytes_processed: _Optional[int] = ..., data_added: _Optional[int] = ..., data_added_packed: _Optional[int] = ..., total_duration_s: _Optional[float] = ..., backup_start: _Optional[str] = ..., backup_end: _Optional[str] = ...) -> None: ...
+
+class BackupContainerState(_message.Message):
+    __slots__ = ("name", "was_running", "status", "health", "restart_count", "last_health_output", "up", "started_by_agent")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    WAS_RUNNING_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    HEALTH_FIELD_NUMBER: _ClassVar[int]
+    RESTART_COUNT_FIELD_NUMBER: _ClassVar[int]
+    LAST_HEALTH_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    UP_FIELD_NUMBER: _ClassVar[int]
+    STARTED_BY_AGENT_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    was_running: bool
+    status: str
+    health: str
+    restart_count: int
+    last_health_output: str
+    up: bool
+    started_by_agent: bool
+    def __init__(self, name: _Optional[str] = ..., was_running: _Optional[bool] = ..., status: _Optional[str] = ..., health: _Optional[str] = ..., restart_count: _Optional[int] = ..., last_health_output: _Optional[str] = ..., up: _Optional[bool] = ..., started_by_agent: _Optional[bool] = ...) -> None: ...
+
+class BackupStepEvent(_message.Message):
+    __slots__ = ("operation_id", "step", "state", "at_unix_ms", "detail")
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    step: str
+    state: str
+    at_unix_ms: int
+    detail: str
+    def __init__(self, operation_id: _Optional[str] = ..., step: _Optional[str] = ..., state: _Optional[str] = ..., at_unix_ms: _Optional[int] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class BackupResultAck(_message.Message):
+    __slots__ = ("operation_id",)
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    operation_id: str
+    def __init__(self, operation_id: _Optional[str] = ...) -> None: ...

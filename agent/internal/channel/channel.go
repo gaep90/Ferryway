@@ -66,6 +66,22 @@ type Operations interface {
 	PushInventory(ctx context.Context, send func(*agentv1.Frame) error)
 }
 
+// LongOperations is the journal side of the long operations (backup.Executor):
+// Resync content, log and result acknowledgements, resend after reconnection.
+type LongOperations interface {
+	// ResyncEntries lists the journal entries the central has not acknowledged.
+	ResyncEntries() []*agentv1.JournalEntry
+	// Connected gives the send function of a new connection and the central's
+	// acknowledged log sequences (Welcome.log_acks); called after Resync.
+	Connected(send func(*agentv1.Frame) error, logAcks map[string]uint64)
+	// Disconnected is called when the connection ends.
+	Disconnected()
+	AckResult(operationID string)
+	AckLogs(operationID string, seq uint64)
+	// CurrentOperation is the running long operation, "" if none (Heartbeat).
+	CurrentOperation() string
+}
+
 // Options configure the client. Zero timings take the defaults of the design.
 type Options struct {
 	URL        string // wss URL of the channel
@@ -76,6 +92,8 @@ type Options struct {
 	Log        *slog.Logger
 	// Ops runs operations; nil refuses every operation as an unknown type.
 	Ops Operations
+	// Long is the journal of the long operations; nil sends an empty Resync.
+	Long LongOperations
 
 	HeartbeatInterval  time.Duration // 30 s
 	WelcomeTimeout     time.Duration // 15 s (the central waits 10 s for Hello)
@@ -440,13 +458,21 @@ func (s *session) run(ctx context.Context) (res result) {
 						return res
 					}
 					res.welcomed, welcomedAt = true, o.Now()
-					if err := s.send(&agentv1.Frame{Body: &agentv1.Frame_Resync{Resync: &agentv1.Resync{}}}); err != nil {
+					resync := &agentv1.Resync{}
+					if o.Long != nil {
+						resync.Entries = o.Long.ResyncEntries()
+					}
+					if err := s.send(&agentv1.Frame{Body: &agentv1.Frame_Resync{Resync: resync}}); err != nil {
 						res.err = fmt.Errorf("send resync: %w", err)
 						return res
 					}
 					if err := s.send(s.heartbeat()); err != nil {
 						res.err = fmt.Errorf("send heartbeat: %w", err)
 						return res
+					}
+					if o.Long != nil {
+						o.Long.Connected(s.send, b.Welcome.GetLogAcks())
+						defer o.Long.Disconnected()
 					}
 					t := time.NewTicker(o.HeartbeatInterval)
 					defer t.Stop()
@@ -508,6 +534,14 @@ func (s *session) run(ctx context.Context) (res result) {
 				if o.Ops != nil {
 					o.Ops.Cancel(b.Cancel.GetOperationId())
 				}
+			case *agentv1.Frame_LogAck:
+				if o.Long != nil {
+					o.Long.AckLogs(b.LogAck.GetOperationId(), b.LogAck.GetSeq())
+				}
+			case *agentv1.Frame_BackupResultAck:
+				if o.Long != nil {
+					o.Long.AckResult(b.BackupResultAck.GetOperationId())
+				}
 			default:
 				log.Debug("frame ignored", "type", fmt.Sprintf("%T", f.Body))
 			}
@@ -530,9 +564,14 @@ func (s *session) hello() *agentv1.Frame {
 
 func (s *session) heartbeat() *agentv1.Frame {
 	h := s.c.o.Docker.Snapshot()
+	var current string
+	if s.c.o.Long != nil {
+		current = s.c.o.Long.CurrentOperation()
+	}
 	return &agentv1.Frame{Body: &agentv1.Frame_Heartbeat{Heartbeat: &agentv1.Heartbeat{
-		Docker:          &agentv1.DockerHealth{Reachable: h.Reachable, Error: h.Error, DockerVersion: h.Version},
-		AgentTimeUnixMs: s.c.o.Now().UnixMilli(),
+		Docker:             &agentv1.DockerHealth{Reachable: h.Reachable, Error: h.Error, DockerVersion: h.Version},
+		CurrentOperationId: current,
+		AgentTimeUnixMs:    s.c.o.Now().UnixMilli(),
 	}}}
 }
 

@@ -26,6 +26,7 @@ import (
 const (
 	TypeInventory      = "inventory"
 	TypeDefinitionRead = "definition.read"
+	TypeBackup         = "backup" // long, journaled: handled by Dispatcher.Backup
 )
 
 // Defaults of the design.
@@ -57,6 +58,16 @@ type DefinitionReader interface {
 	Read(ctx context.Context, operationID string, scan *inventory.Scan, st *inventory.Stack, readFiles bool) (*agentv1.DefinitionResult, error)
 }
 
+// LongOperation runs the long, journaled operations (backup.Executor): one at a
+// time per node, each id at most once, detached from the connection.
+type LongOperation interface {
+	// Handle admits the operation (Accepted or Rejected is sent before it
+	// returns) and runs it on a goroutine of its own.
+	Handle(op *agentv1.Operation, send Sender)
+	// Cancel asks the running operation to stop; false when id is not running.
+	Cancel(id string) bool
+}
+
 // Dispatcher runs operations. One per agent: it keeps the accepted ids across
 // connections.
 type Dispatcher struct {
@@ -68,6 +79,8 @@ type Dispatcher struct {
 	MaxFastReads int
 	// ChunkBytes is the Inventory chunk size limit (inventory.MaxChunkBytes).
 	ChunkBytes int
+	// Backup runs "backup" operations; nil answers UNKNOWN_TYPE.
+	Backup LongOperation
 
 	mu       sync.Mutex
 	fast     int
@@ -99,6 +112,9 @@ func (d *Dispatcher) maxFast() int {
 
 // Cancel cancels a running operation; unknown ids are ignored.
 func (d *Dispatcher) Cancel(id string) {
+	if d.Backup != nil && d.Backup.Cancel(id) {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.init()
@@ -119,6 +135,11 @@ func (d *Dispatcher) Handle(ctx context.Context, op *agentv1.Operation, send Sen
 	}
 	if id == "" || len(id) > maxOperationIDLen {
 		reject(agentv1.RejectReason_REJECT_REASON_INVALID, "invalid operation id")
+		return
+	}
+	if op.GetType() == TypeBackup && d.Backup != nil {
+		// The delivery deadline is only an admission check for a long operation.
+		d.Backup.Handle(op, send)
 		return
 	}
 	var maxRuntime time.Duration

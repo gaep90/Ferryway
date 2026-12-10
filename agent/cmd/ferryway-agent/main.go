@@ -5,6 +5,8 @@
 // (handshake, heartbeats, certificate renewal) and the Docker health check.
 // Stage 4: the inventory and definition.read operations. The subcommand
 // "definition-helper" runs inside a service container (internal/definition).
+// Stage 6: the backup operation (internal/backup); the subcommand
+// "backup-helper" runs inside its service container and execs restic.
 package main
 
 import (
@@ -17,10 +19,14 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 	"time"
 
+	"github.com/moby/moby/client"
+
+	"ferryway/agent/internal/backup"
 	"ferryway/agent/internal/channel"
 	"ferryway/agent/internal/config"
 	"ferryway/agent/internal/definition"
@@ -38,6 +44,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == definition.HelperCommand {
 		// Inside the service container: one request on stdin, one document on stdout.
 		os.Exit(definition.HelperMain(os.Stdin, os.Stdout, definition.ComposeBinary))
+	}
+	if len(os.Args) > 1 && os.Args[1] == backup.HelperCommand {
+		// Inside the backup service container: secrets on stdin, then exec restic.
+		os.Exit(backup.HelperMain(os.Args[2:], os.Stdin, os.Stderr, backup.HelperRunDir, nil))
 	}
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
@@ -128,10 +138,26 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}
 
 	scanner := &inventory.Scanner{API: dc, Hostname: os.Hostname}
+	executor, err := newExecutor(cfg, store, dc, scanner, log.With("component", "backup"))
+	if err != nil {
+		return err
+	}
+	// Journal recovery before the channel opens: restart stacks left stopped
+	// by an interrupted backup (design "Journal").
+	if err := executor.Recover(ctx); err != nil {
+		return err
+	}
+	execCtx, stopExec := context.WithCancel(ctx)
+	executor.Start(execCtx)
+	defer func() {
+		stopExec()
+		waitExecutor(executor, log)
+	}()
 	dispatcher := &ops.Dispatcher{
 		Inventory:   &inventory.Collector{Scanner: scanner},
 		Definitions: &definition.Reader{Scanner: scanner, Runner: &svc.Runner{API: dc}},
 		Log:         log.With("component", "ops"),
+		Backup:      executor,
 	}
 	ch := channel.New(channel.Options{
 		URL:        cfg.ChannelURL(),
@@ -141,8 +167,61 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		NodeName:   nodeName,
 		Log:        log.With("component", "channel"),
 		Ops:        dispatcher,
+		Long:       executor,
 	})
 	return ch.Run(ctx)
+}
+
+// shutdownWait bounds the wait for a backup to restart its stack at shutdown.
+// Docker may kill the agent sooner (docker stop: 10 s by default); the journal
+// recovery at the next start then restarts the stack.
+const shutdownWait = 2 * time.Minute
+
+func waitExecutor(ex *backup.Executor, log *slog.Logger) {
+	done := make(chan struct{})
+	go func() {
+		ex.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownWait):
+		log.Warn("stopping before the backup finished restarting its stack; the next start recovers it")
+	}
+}
+
+func newExecutor(cfg *config.Config, store *state.Store, dc *client.Client, scanner *inventory.Scanner,
+	log *slog.Logger) (*backup.Executor, error) {
+	journal, err := backup.OpenJournal(filepath.Join(cfg.StateDir, "journal"), nil)
+	if err != nil {
+		return nil, err
+	}
+	id, err := store.LoadIdentity()
+	if err != nil {
+		return nil, fmt.Errorf("load node identity: %w", err)
+	}
+	nodeID := id.NodeID
+	return &backup.Executor{
+		Engine:         &backup.DockerEngine{API: dc},
+		Scan:           scanner.Scan,
+		Journal:        journal,
+		Log:            log,
+		NodeID:         func() string { return nodeID },
+		RepositoryBase: cfg.CentralURL,
+		TLS: func() ([]byte, []byte, error) {
+			// Read at each run: a renewal may have replaced the certificate.
+			id, err := store.LoadIdentity()
+			if err != nil {
+				return nil, nil, err
+			}
+			key, err := state.EncodeKey(id.Key)
+			if err != nil {
+				return nil, nil, err
+			}
+			client := append(append([]byte{}, id.CertPEM...), key...)
+			return state.EncodeCertPEM(id.CA), client, nil
+		},
+	}, nil
 }
 
 // checkStoredCA refuses to start when the fingerprint given on the command

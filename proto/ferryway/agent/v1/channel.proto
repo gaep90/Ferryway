@@ -33,6 +33,10 @@ message Frame {
     Cancel cancel = 23;
     NewCertificate new_certificate = 24;
     LogAck log_ack = 25;
+
+    // Stage 6, backup (range 40-49).
+    BackupStepEvent backup_step_event = 40;   // agent -> central
+    BackupResultAck backup_result_ack = 41;   // central -> agent
   }
 }
 
@@ -109,6 +113,12 @@ message Progress {
   string step = 2;
   // 0..100, -1 when unknown.
   int32 percent = 3;
+  // Backup copy (stage 6): data read by restic, not uploaded (stage 6 B3).
+  int64 bytes_done = 200;
+  int64 total_bytes = 201;
+  uint64 files_done = 202;
+  uint64 total_files = 203;
+  int64 seconds_remaining = 204;
 }
 
 // Numbered log lines; resent after a reconnection until acknowledged.
@@ -140,6 +150,7 @@ message OperationResult {
   oneof typed_result {
     InventoryResult inventory = 5;
     DefinitionResult definition = 6;
+    BackupResult backup = 200;
   }
 }
 
@@ -162,6 +173,10 @@ message JournalEntry {
   string state = 2;
   OperationOutcome outcome = 3;
   string detail = 4;
+  // Backup (stage 6): the full result once the entry is finished, so an outcome
+  // reached while the central was away arrives complete.
+  BackupResult backup = 200;
+  string type = 201;              // operation type, e.g. "backup"
 }
 
 // Sent at two thirds of the certificate lifetime.
@@ -206,6 +221,7 @@ message Operation {
   oneof typed_params {
     InventoryParams inventory = 5;
     ReadDefinitionParams read_definition = 6;
+    BackupParams backup = 200;
   }
 }
 
@@ -428,4 +444,101 @@ enum DefinitionDrift {
   DEFINITION_DRIFT_MOVED = 3;     // a config file is missing
   DEFINITION_DRIFT_UNKNOWN = 4;   // could not compare
   DEFINITION_DRIFT_NOT_APPLICABLE = 5; // single container or read_compose_files = false
+}
+
+// ---------------------------------------------------------------- backup (stage 6)
+
+// Parameters of the "backup" operation: names only, each checked by the agent
+// against its own Docker state. The agent builds the restic host and tags itself.
+message BackupParams {
+  string stack_key = 1;                    // InvStack.key
+  string stack_id = 2;                     // central stack UUID, used in the fw-stack tag
+  repeated string volumes = 3;             // volume names; each mounted by a container of the stack
+  repeated string binds = 4;               // absolute host paths; each a bind source of the stack
+  repeated string containers = 5;          // container names of the stack as the central knows it
+  string repository_url = 6;               // https://<central agent endpoint>/repo/<destination uuid>/<repository uuid>/
+  string repository_password = 7;          // service container stdin only; never logged, never journaled
+  string parent_snapshot_id = 8;           // 64 hex, "" for the first copy
+  uint32 downtime_limit_s = 9;             // 0 = default 1800
+  uint32 health_timeout_s = 10;            // 0 = default 300
+  uint32 repository_unreachable_grace_s = 11; // 0 = default 300
+}
+
+message BackupResult {
+  string snapshot_id = 1;                  // "" when no snapshot was written
+  BackupFailure failure = 2;
+  bool stack_touched = 3;                  // a stop request was sent
+  int64 stopped_at_unix_ms = 4;            // first stop request
+  int64 started_at_unix_ms = 5;            // last start request answered
+  int64 healthy_at_unix_ms = 6;            // 0 when not healthy
+  BackupResticSummary summary = 7;
+  repeated string unreadable = 8;          // host names: "<volume>/<path>" or "<host path>"; first 100
+  uint32 unreadable_count = 9;
+  int32 restic_exit_code = 10;             // -1 when restic did not run or was killed
+  bool stale_lock_possible = 11;           // restic was killed: a lock may be left
+  repeated BackupContainerState containers = 12;
+  bool complete = 13;                      // false on restic exit 3
+  int64 downtime_ms = 14;                  // healthy (or start done) minus first stop
+  repeated BackupStepEvent steps = 15;     // every step transition, for steps missed while offline
+  repeated string warnings = 16;           // short codes, never secrets
+}
+
+message BackupResticSummary {
+  uint64 files_new = 1;
+  uint64 files_changed = 2;
+  uint64 files_unmodified = 3;
+  uint64 total_files_processed = 4;
+  uint64 total_bytes_processed = 5;
+  uint64 data_added = 6;
+  uint64 data_added_packed = 7;
+  double total_duration_s = 8;
+  string backup_start = 9;                 // RFC 3339, as restic reports it
+  string backup_end = 10;
+}
+
+message BackupContainerState {
+  string name = 1;
+  bool was_running = 2;                    // running before the operation
+  string status = 3;                       // State.Status after the operation
+  string health = 4;                       // "" | starting | healthy | unhealthy
+  uint32 restart_count = 5;
+  string last_health_output = 6;           // last health check output, at most 256 bytes
+  bool up = 7;                             // meets the health rule
+  bool started_by_agent = 8;
+}
+
+enum BackupFailure {
+  BACKUP_FAILURE_UNSPECIFIED = 0;
+  BACKUP_FAILURE_NONE = 1;
+  BACKUP_FAILURE_PREFLIGHT_REPO_MISSING = 2;   // restic exit 10
+  BACKUP_FAILURE_PREFLIGHT_LOCKED = 3;         // restic exit 11 before the stop
+  BACKUP_FAILURE_PREFLIGHT_PASSWORD = 4;       // restic exit 12
+  BACKUP_FAILURE_PREFLIGHT_UNREACHABLE = 5;    // the probe did not answer within 2 min
+  BACKUP_FAILURE_PREFLIGHT_PARENT = 6;         // parent_snapshot_id not in the repository
+  BACKUP_FAILURE_STACK_CHANGED = 7;            // containers differ from the central's list
+  BACKUP_FAILURE_JOURNAL = 8;                  // journal write failed before the stop
+  BACKUP_FAILURE_STOP = 9;
+  BACKUP_FAILURE_COPY = 10;
+  BACKUP_FAILURE_REPOSITORY_UNREACHABLE = 11;  // unreachable longer than the grace during the copy
+  BACKUP_FAILURE_DOWNTIME_LIMIT = 12;
+  BACKUP_FAILURE_CANCELLED = 13;
+  BACKUP_FAILURE_RESTART_UNHEALTHY = 14;
+  BACKUP_FAILURE_INTERRUPTED = 15;             // agent or node restarted during the operation
+  BACKUP_FAILURE_SERVICE_CONTAINER = 16;       // the service container could not be created or run
+  BACKUP_FAILURE_PREFLIGHT_FAILED = 17;        // other probe failure before the stop
+}
+
+// A step transition. Steps: prepare, stop, copy, start, health.
+// States: running, done, failed, skipped.
+message BackupStepEvent {
+  string operation_id = 1;
+  string step = 2;
+  string state = 3;
+  int64 at_unix_ms = 4;
+  string detail = 5;                       // short, never secrets
+}
+
+// The central stored the OperationResult; the agent marks its journal entry reported.
+message BackupResultAck {
+  string operation_id = 1;
 }

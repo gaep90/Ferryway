@@ -1,0 +1,1291 @@
+package backup
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+)
+
+// TypeBackup is the operation type.
+const TypeBackup = "backup"
+
+// Step names and states (design "Steps"; the central adds metadata and close).
+const (
+	StepPrepare = "prepare"
+	StepStop    = "stop"
+	StepCopy    = "copy"
+	StepStart   = "start"
+	StepHealth  = "health"
+
+	StepRunning = "running"
+	StepDone    = "done"
+	StepFailed  = "failed"
+	StepSkipped = "skipped"
+)
+
+// Defaults of the service container in the agent image.
+const (
+	DefaultNamePrefix = "ferryway-backup-"
+	DefaultResticPath = "/usr/local/bin/restic"
+	DefaultAgentPath  = "/usr/local/bin/ferryway-agent"
+	maxUnreadable     = 100
+	maxProbeOutput    = 8 << 20
+	maxDetail         = 200
+	maxResyncResults  = 20
+	maxPathText       = 512
+)
+
+// ServiceConfig describes the service container.
+type ServiceConfig struct {
+	Image      string   // "" = the agent's own image
+	Networks   []string // nil = the agent container's networks
+	NamePrefix string   // DefaultNamePrefix
+	HelperCmd  []string // {DefaultAgentPath, HelperCommand}
+	ResticPath string   // DefaultResticPath
+	// ExtraMounts are added read-only (the helper binary when the image is not
+	// the agent's own, as in the integration test); empty in production.
+	ExtraMounts []Mount
+}
+
+// Timing holds the fixed timings of the design ("Timeouts"); zero values take the defaults.
+type Timing struct {
+	StopGrace        time.Duration // 15 s: restic SIGINT, then SIGKILL (B3)
+	Stability        time.Duration // 10 s health stability window (B2)
+	Poll             time.Duration // 1 s
+	Preflight        time.Duration // 2 min
+	ProgressEvery    time.Duration // 2 s
+	LogFlush         time.Duration // 1 s
+	RetryingLogEvery time.Duration // 30 s
+	DockerCall       time.Duration // 5 min, one stop or start request
+	ScanTimeout      time.Duration // 60 s
+}
+
+func (t *Timing) defaults() {
+	def := func(p *time.Duration, v time.Duration) {
+		if *p <= 0 {
+			*p = v
+		}
+	}
+	def(&t.StopGrace, 15*time.Second)
+	def(&t.Stability, 10*time.Second)
+	def(&t.Poll, time.Second)
+	def(&t.Preflight, 2*time.Minute)
+	def(&t.ProgressEvery, 2*time.Second)
+	def(&t.LogFlush, time.Second)
+	def(&t.RetryingLogEvery, 30*time.Second)
+	def(&t.DockerCall, 5*time.Minute)
+	def(&t.ScanTimeout, 60*time.Second)
+}
+
+// Abort causes.
+var (
+	errCancelled   = errors.New("cancelled by an administrator")
+	errDeadline    = errors.New("downtime limit reached")
+	errUnreachable = errors.New("repository unreachable longer than the grace")
+)
+
+// Executor runs the backup operation: at most one at a time per node, each id
+// at most once (the journal keeps every id it accepted), detached from the
+// connection that delivered it.
+type Executor struct {
+	Engine Engine
+	// Scan reads the live containers (inventory.Scanner.Scan).
+	Scan    func(ctx context.Context) (*inventory.Scan, error)
+	Journal *Journal
+	Clock   Clock
+	Log     *slog.Logger
+	// NodeID returns the node id (restic --host and the fw-node tag).
+	NodeID func() string
+	// RepositoryBase is the central's agent endpoint: repository URLs must be on it.
+	RepositoryBase *url.URL
+	// TLS returns the central CA and the node certificate with its key (PEM),
+	// handed to restic through the service container's stdin. nil: none.
+	TLS     func() (caPEM, clientPEM []byte, err error)
+	Service ServiceConfig
+	Timing  Timing
+
+	link   Link
+	logs   *LogBook
+	health *HealthWaiter
+
+	once     sync.Once
+	mu       sync.Mutex
+	rootCtx  context.Context
+	current  *run
+	reserved bool
+	results  map[string]*agentv1.OperationResult // finished, not acknowledged
+	wg       sync.WaitGroup
+}
+
+type run struct {
+	id       string
+	p        *agentv1.BackupParams
+	settings Settings
+	plan     *Plan
+	entry    *Entry
+	steps    []*agentv1.BackupStepEvent
+	warnings []string
+
+	ctx   context.Context // ends on cancel, downtime limit, unreachable repository, shutdown
+	abort context.CancelCauseFunc
+
+	mu            sync.Mutex
+	copyEnded     bool
+	copyOK        bool
+	cancelled     bool
+	retryingSince time.Time
+	lastRetryLog  time.Time
+	lastProgress  time.Time
+	progressMark  [2]uint64
+	unreadable    []string
+	unreadableN   uint32
+	lastExitErr   string
+	summary       *Summary
+}
+
+func (e *Executor) init() {
+	e.once.Do(func() {
+		e.Timing.defaults()
+		if e.Clock == nil {
+			e.Clock = realClock{}
+		}
+		if e.Log == nil {
+			e.Log = slog.New(slog.DiscardHandler)
+		}
+		if e.Service.NamePrefix == "" {
+			e.Service.NamePrefix = DefaultNamePrefix
+		}
+		if len(e.Service.HelperCmd) == 0 {
+			e.Service.HelperCmd = []string{DefaultAgentPath, HelperCommand}
+		}
+		if e.Service.ResticPath == "" {
+			e.Service.ResticPath = DefaultResticPath
+		}
+		e.logs = &LogBook{Journal: e.Journal, Link: &e.link, Clock: e.Clock, Log: e.Log}
+		e.health = &HealthWaiter{Inspect: e.Engine.Inspect, Clock: e.Clock, Poll: e.Timing.Poll, Window: e.Timing.Stability}
+		e.results = map[string]*agentv1.OperationResult{}
+		e.rootCtx = context.Background()
+	})
+}
+
+// Start begins the background work (log flushing). Operations run on ctx: when
+// it ends, a running copy is interrupted and the stack restarted (on a context
+// of its own), and the outcome is "interrupted". Call Wait after ctx ended.
+func (e *Executor) Start(ctx context.Context) {
+	e.init()
+	e.mu.Lock()
+	e.rootCtx = ctx
+	e.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.logs.Run(ctx, e.Timing.LogFlush)
+	}()
+}
+
+// Wait waits for the running operation and the background work to end.
+func (e *Executor) Wait() { e.wg.Wait() }
+
+// CurrentOperation returns the id of the running operation, "" if none.
+func (e *Executor) CurrentOperation() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.current != nil {
+		return e.current.id
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------- admission
+
+func reject(send Sender, id string, reason agentv1.RejectReason, detail string) {
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationRejected{OperationRejected: &agentv1.OperationRejected{
+		OperationId: id, Reason: reason, Detail: detail,
+	}}})
+}
+
+// Handle admits a backup operation and starts it on its own goroutine. Order
+// of the checks: DUPLICATE, EXPIRED, BUSY, then the parameters. A rejection
+// leaves no journal entry, so the central may send the same id again (BUSY).
+func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
+	e.init()
+	id := op.GetOperationId()
+	if !ValidID(id) {
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_INVALID, "invalid operation id")
+		return
+	}
+	e.mu.Lock()
+	if e.Journal.Has(id) || e.results[id] != nil || (e.current != nil && e.current.id == id) {
+		e.mu.Unlock()
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed")
+		return
+	}
+	if d := op.GetDeadlineUnixMs(); d <= 0 || !time.UnixMilli(d).After(e.Clock.Now()) {
+		e.mu.Unlock()
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_EXPIRED, "deadline missing or already passed")
+		return
+	}
+	if e.current != nil || e.reserved {
+		e.mu.Unlock()
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_BUSY, "another long operation is running")
+		return
+	}
+	e.reserved = true
+	rootCtx := e.rootCtx
+	e.mu.Unlock()
+	release := func() {
+		e.mu.Lock()
+		e.reserved = false
+		e.mu.Unlock()
+	}
+
+	p := op.GetBackup()
+	settings, err := ValidateShape(p, e.RepositoryBase)
+	if err == nil && (e.NodeID == nil || e.NodeID() == "") {
+		err = invalid("node id unknown")
+	}
+	if err != nil {
+		release()
+		e.Log.Warn("backup rejected", "operation_id", id, "reason", err.Error())
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_INVALID, err.Error())
+		return
+	}
+	var plan *Plan
+	var planErr error
+	sctx, cancel := context.WithTimeout(rootCtx, e.Timing.ScanTimeout)
+	root, rerr := e.Engine.DockerRootDir(sctx)
+	scan, serr := e.Scan(sctx)
+	cancel()
+	switch {
+	case rerr != nil || serr != nil:
+		planErr = errors.New("docker not reachable")
+	default:
+		plan, planErr = BuildPlan(scan, p, root)
+	}
+	var inv *InvalidError
+	if errors.As(planErr, &inv) {
+		release()
+		e.Log.Warn("backup rejected", "operation_id", id, "reason", inv.Reason)
+		reject(send, id, agentv1.RejectReason_REJECT_REASON_INVALID, inv.Reason)
+		return
+	}
+
+	r := &run{id: id, p: p, settings: settings, plan: plan}
+	r.ctx, r.abort = context.WithCancelCause(rootCtx)
+	r.entry = &Entry{OperationID: id, Kind: TypeBackup, StackKey: p.GetStackKey(), State: StatePreparing,
+		HealthTimeoutS: uint32(settings.HealthTimeout / time.Second)}
+	if plan != nil {
+		r.entry.Containers = journalContainers(plan)
+	}
+	jerr := e.Journal.Create(r.entry)
+	e.mu.Lock()
+	e.reserved = false
+	e.current = r
+	e.mu.Unlock()
+	e.logs.Open(id, p.GetRepositoryPassword())
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationAccepted{OperationAccepted: &agentv1.OperationAccepted{OperationId: id}}})
+	e.Log.Info("backup accepted", "operation_id", id, "stack", p.GetStackKey())
+
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer r.abort(nil)
+		switch {
+		case jerr != nil:
+			e.Log.Error("journal write failed: the stack is not touched", "operation_id", id, "error", jerr.Error())
+			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed", false)
+		case errors.Is(planErr, ErrStackChanged):
+			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed", true)
+		case planErr != nil:
+			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, "docker_unreachable", true)
+		default:
+			e.execute(r)
+		}
+	}()
+}
+
+func journalContainers(plan *Plan) []JContainer {
+	pos := map[string]int{}
+	for i, id := range plan.Order.Start {
+		pos[id] = i
+	}
+	var out []JContainer
+	for _, m := range plan.Members {
+		o, ok := pos[m.ID]
+		if !ok {
+			o = -1
+		}
+		out = append(out, JContainer{ID: m.ID, Name: m.Name, WasRunning: m.Running, RestartPolicy: plan.Policies[m.ID],
+			Order: o, Waits: plan.Order.Waits[m.ID]})
+	}
+	slices.SortStableFunc(out, func(a, b JContainer) int { return a.Order - b.Order })
+	return out
+}
+
+// Cancel asks the running operation to stop (design "Cancel"). It returns
+// false when id is not the running operation.
+func (e *Executor) Cancel(id string) bool {
+	e.mu.Lock()
+	r := e.current
+	e.mu.Unlock()
+	if r == nil || r.id != id {
+		return false
+	}
+	r.mu.Lock()
+	r.cancelled = true
+	r.mu.Unlock()
+	e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "cancel requested by an administrator")
+	r.abort(errCancelled)
+	return true
+}
+
+// ---------------------------------------------------------------- run
+
+func (e *Executor) logf(r *run, level agentv1.LogLevel, format string, a ...any) {
+	e.logs.Add(r.id, level, fmt.Sprintf(format, a...))
+}
+
+func (e *Executor) step(r *run, name, state, detail string) {
+	ev := &agentv1.BackupStepEvent{OperationId: r.id, Step: name, State: state, AtUnixMs: e.Clock.Now().UnixMilli(), Detail: detail}
+	r.steps = append(r.steps, ev)
+	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_BackupStepEvent{BackupStepEvent: ev}})
+	msg := "step " + name + ": " + state
+	if detail != "" {
+		msg += " (" + detail + ")"
+	}
+	level := agentv1.LogLevel_LOG_LEVEL_INFO
+	if state == StepFailed {
+		level = agentv1.LogLevel_LOG_LEVEL_ERROR
+	}
+	e.logs.Add(r.id, level, msg)
+	e.logs.Flush()
+}
+
+func (e *Executor) save(r *run) {
+	if err := e.Journal.Save(r.entry); err != nil {
+		e.Log.Error("journal write failed", "operation_id", r.id, "error", err.Error())
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "journal write failed")
+	}
+}
+
+func cause(r *run) error {
+	if r.ctx.Err() == nil {
+		return nil
+	}
+	return context.Cause(r.ctx)
+}
+
+// finishEarly ends an operation before any stop.
+func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, journaled bool) {
+	e.step(r, StepPrepare, StepFailed, detail)
+	for _, s := range []string{StepStop, StepCopy, StepStart, StepHealth} {
+		e.step(r, s, StepSkipped, "")
+	}
+	outcome := agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	switch f {
+	case agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED
+	case agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED:
+		detail = "agent stopping"
+	}
+	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: r.steps, Warnings: r.warnings}
+	e.finish(r, outcome, detail, br, journaled)
+}
+
+func (e *Executor) execute(r *run) {
+	plan := r.plan
+	for _, w := range plan.Order.Warnings {
+		r.warnings = append(r.warnings, w)
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "order: %s", w)
+	}
+	e.step(r, StepPrepare, StepRunning, "")
+	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "stack %s: %d containers, %d running; %d volumes, %d binds",
+		r.p.GetStackKey(), len(plan.Members), len(plan.Order.Start), len(r.p.GetVolumes()), len(r.p.GetBinds()))
+
+	// 1. Preflight, stack running.
+	if f, detail := e.preflight(r); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+		if c := cause(r); c != nil {
+			f, detail = abortFailure(c)
+		}
+		e.finishEarly(r, f, detail, true)
+		return
+	}
+	if c := cause(r); c != nil {
+		f, detail := abortFailure(c)
+		e.finishEarly(r, f, detail, true)
+		return
+	}
+	e.step(r, StepPrepare, StepDone, "")
+
+	// 2. Stop, in reverse dependency order (B1).
+	now := e.Clock.Now()
+	r.entry.State = StateStopping
+	r.entry.StoppedAt = now
+	r.entry.DowntimeDeadline = now.Add(r.settings.DowntimeLimit)
+	r.entry.ServiceContainer = ""
+	e.save(r)
+	e.step(r, StepStop, StepRunning, "")
+	e.wg.Add(1)
+	go e.downtimeTimer(r)
+	var failure agentv1.BackupFailure
+	var detail string
+	for _, id := range plan.Order.Stop {
+		if cause(r) != nil {
+			break
+		}
+		jc := r.container(id)
+		jc.StoppedByAgent = true
+		e.save(r)
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "stopping %s", jc.Name)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.DockerCall)
+		err := e.Engine.Stop(ctx, id)
+		cancel()
+		if err != nil {
+			failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_STOP, "stop_failed: "+jc.Name
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "could not stop %s: %s", jc.Name, short(err))
+			break
+		}
+	}
+	switch {
+	case failure != 0:
+		e.step(r, StepStop, StepFailed, detail)
+	case cause(r) != nil:
+		e.step(r, StepStop, StepFailed, "interrupted")
+	default:
+		e.step(r, StepStop, StepDone, "")
+	}
+
+	// 3. Copy.
+	if failure == 0 && cause(r) == nil {
+		failure, detail = e.copy(r)
+	} else {
+		e.step(r, StepCopy, StepSkipped, "")
+	}
+	r.mu.Lock()
+	r.copyEnded = true
+	r.mu.Unlock()
+
+	// 4-5. Start and health: always, on a context the abort does not end.
+	healthy := e.restart(r.entry, r.id)
+
+	// Outcome.
+	outcome := agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
+	r.mu.Lock()
+	copyOK := r.copyOK
+	r.mu.Unlock()
+	if c := cause(r); c != nil && failure == 0 && !copyOK {
+		failure, detail = abortFailure(c)
+	}
+	r.mu.Lock()
+	if r.cancelled {
+		failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED, "cancelled"
+	}
+	r.mu.Unlock()
+	if !healthy {
+		r.warnings = append(r.warnings, "restart_unhealthy")
+		if failure == 0 {
+			failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_RESTART_UNHEALTHY, "restart_unhealthy"
+		}
+	}
+	switch failure {
+	case 0:
+		failure = agentv1.BackupFailure_BACKUP_FAILURE_NONE
+	case agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED
+	case agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_LIMIT:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT
+	default:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	}
+	br := e.resultOf(r.entry)
+	br.Failure, br.Steps, br.Warnings = failure, r.steps, r.warnings
+	e.finish(r, outcome, detail, br, true)
+}
+
+func (r *run) container(id string) *JContainer {
+	for i := range r.entry.Containers {
+		if r.entry.Containers[i].ID == id {
+			return &r.entry.Containers[i]
+		}
+	}
+	return &JContainer{ID: id}
+}
+
+func abortFailure(c error) (agentv1.BackupFailure, string) {
+	switch {
+	case errors.Is(c, errCancelled):
+		return agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED, "cancelled"
+	case errors.Is(c, errDeadline):
+		return agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_LIMIT, "downtime_limit"
+	case errors.Is(c, errUnreachable):
+		return agentv1.BackupFailure_BACKUP_FAILURE_REPOSITORY_UNREACHABLE, "repository_unreachable"
+	default:
+		return agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED, "interrupted"
+	}
+}
+
+// downtimeTimer interrupts the stop or the copy at the downtime limit (B6). The
+// restart and the health wait come after the limit and are never cut by it.
+func (e *Executor) downtimeTimer(r *run) {
+	defer e.wg.Done()
+	d := r.entry.DowntimeDeadline.Sub(e.Clock.Now())
+	select {
+	case <-r.ctx.Done():
+	case <-e.Clock.After(max(d, 0)):
+		r.mu.Lock()
+		ended := r.copyEnded
+		r.mu.Unlock()
+		if !ended {
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "downtime limit of %s reached: interrupting the copy and restarting the stack", r.settings.DowntimeLimit)
+			r.abort(errDeadline)
+		}
+	}
+}
+
+// ---------------------------------------------------------------- service container
+
+func (e *Executor) helperInput(password string) ([]byte, error) {
+	in := HelperInput{Password: password}
+	if e.TLS != nil {
+		ca, cl, err := e.TLS()
+		if err != nil {
+			return nil, err
+		}
+		in.CAPEM, in.ClientPEM = string(ca), string(cl)
+	}
+	return json.Marshal(in)
+}
+
+func (e *Executor) serviceTarget(ctx context.Context) (image string, networks []string, err error) {
+	image, networks = e.Service.Image, e.Service.Networks
+	if image != "" && networks != nil {
+		return image, networks, nil
+	}
+	scan, err := e.Scan(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	if scan.Own == nil {
+		return "", nil, errors.New("own container not found")
+	}
+	if image == "" {
+		image = scan.Own.Inspect.Image
+	}
+	if networks == nil {
+		if ns := scan.Own.Inspect.NetworkSettings; ns != nil {
+			for n := range ns.Networks {
+				networks = append(networks, n)
+			}
+		}
+		slices.Sort(networks)
+	}
+	return image, networks, nil
+}
+
+// startService records the container name in the journal, then creates it (B5 write order).
+func (e *Executor) startService(r *run, suffix string, args []string, mounts []Mount) (Service, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.ScanTimeout)
+	defer cancel()
+	image, networks, err := e.serviceTarget(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stdin, err := e.helperInput(r.p.GetRepositoryPassword())
+	if err != nil {
+		return nil, errors.New("node certificate not readable")
+	}
+	name := e.Service.NamePrefix + r.id + suffix
+	r.entry.ServiceContainer = name
+	e.save(r)
+	cmd := append(slices.Clone(e.Service.HelperCmd), e.Service.ResticPath, "--repo", ResticRepository(r.p.GetRepositoryUrl()))
+	cmd = append(cmd, args...)
+	spec := ServiceSpec{Name: name, OperationID: r.id, Image: image, Cmd: cmd, Networks: networks, Stdin: stdin,
+		Mounts: append(slices.Clone(mounts), e.Service.ExtraMounts...)}
+	return e.Engine.RunService(ctx, spec)
+}
+
+// stopService stops restic: SIGINT, StopGrace, then SIGKILL (B3). It returns
+// the exit code and whether SIGKILL was needed.
+func (e *Executor) stopService(svc Service) (int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = e.Engine.Signal(ctx, svc.ID(), "SIGINT")
+	select {
+	case code := <-svc.Done():
+		return code, false
+	case <-e.Clock.After(e.Timing.StopGrace):
+	}
+	_ = e.Engine.Signal(ctx, svc.ID(), "SIGKILL")
+	select {
+	case code := <-svc.Done():
+		return code, true
+	case <-e.Clock.After(30 * time.Second):
+		return -1, true
+	}
+}
+
+func (e *Executor) removeService(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := e.Engine.Remove(ctx, id); err != nil {
+		e.Log.Warn("service container not removed", "error", short(err))
+	}
+}
+
+// preflight probes the repository from a service container, stack running:
+// "restic snapshots --json --tag fw-stack=<id>,fw-kind=data". Exit codes 10, 11
+// and 12 and an unknown parent would otherwise surface only after the stop (B3).
+func (e *Executor) preflight(r *run) (agentv1.BackupFailure, string) {
+	args := []string{"snapshots", "--json", "--tag", "fw-stack=" + r.p.GetStackId() + ",fw-kind=data"}
+	svc, err := e.startService(r, "-probe", args, nil)
+	if err != nil {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "service container not started: %s", short(err))
+		return agentv1.BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER, "service_container"
+	}
+	defer e.removeService(svc.ID())
+	var out []byte
+	outDone := make(chan struct{})
+	go func() {
+		defer close(outDone)
+		out, _ = io.ReadAll(io.LimitReader(svc.Stdout(), maxProbeOutput))
+		_, _ = io.Copy(io.Discard, svc.Stdout())
+	}()
+	errDone := make(chan struct{})
+	go func() {
+		defer close(errDone)
+		e.readStderr(r, svc.Stderr(), false)
+	}()
+	code := -1
+	timedOut := false
+	select {
+	case code = <-svc.Done():
+	case <-r.ctx.Done():
+		code, _ = e.stopService(svc)
+	case <-e.Clock.After(e.Timing.Preflight):
+		timedOut = true
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the repository did not answer within %s", e.Timing.Preflight)
+		code, _ = e.stopService(svc)
+	}
+	<-outDone
+	<-errDone
+	switch {
+	case timedOut:
+		return agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_UNREACHABLE, "preflight_unreachable"
+	case r.ctx.Err() != nil:
+		return agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, "interrupted"
+	}
+	if f := PreflightFailure(code); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "repository check failed (restic exit %d)", code)
+		return f, fmt.Sprintf("preflight exit %d", code)
+	}
+	if parent := r.p.GetParentSnapshotId(); parent != "" {
+		var snaps []struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(out, &snaps); err != nil {
+			return agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, "preflight output unreadable"
+		}
+		if !slices.ContainsFunc(snaps, func(s struct {
+			ID string `json:"id"`
+		}) bool {
+			return s.ID == parent
+		}) {
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the parent snapshot %s is not in the repository", parent[:12])
+			return agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_PARENT, "parent_missing"
+		}
+	}
+	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "repository answered")
+	return agentv1.BackupFailure_BACKUP_FAILURE_NONE, ""
+}
+
+// copy runs "restic backup" in the service container and records its outcome
+// in the journal before the restart.
+func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
+	r.entry.State = StateCopying
+	e.save(r)
+	e.step(r, StepCopy, StepRunning, "")
+	node := e.NodeID()
+	tags := strings.Join([]string{"fw-stack=" + r.p.GetStackId(), "fw-op=" + r.id, "fw-kind=data", "fw-node=" + node}, ",")
+	args := []string{"backup", "--json", "--host", node, "--tag", tags}
+	if ps := r.p.GetParentSnapshotId(); ps != "" {
+		args = append(args, "--parent", ps)
+	}
+	args = append(args, DataRoot)
+	svc, err := e.startService(r, "", args, r.plan.Mounts)
+	if err != nil {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "service container not started: %s", short(err))
+		e.step(r, StepCopy, StepFailed, "service_container")
+		return agentv1.BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER, "service_container"
+	}
+	defer e.removeService(svc.ID())
+	r.mu.Lock()
+	r.lastProgress = time.Time{}
+	r.mu.Unlock()
+	outDone := make(chan struct{})
+	go func() {
+		defer close(outDone)
+		e.readStdout(r, svc.Stdout())
+	}()
+	errDone := make(chan struct{})
+	go func() {
+		defer close(errDone)
+		e.readStderr(r, svc.Stderr(), true)
+	}()
+	code, killed, interrupted := -1, false, false
+wait:
+	for {
+		select {
+		case code = <-svc.Done():
+			break wait
+		case <-r.ctx.Done():
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "stopping restic: %s", short(context.Cause(r.ctx)))
+			code, killed = e.stopService(svc)
+			interrupted = true
+			break wait
+		case <-e.Clock.After(e.Timing.Poll):
+			r.mu.Lock()
+			since := r.retryingSince
+			r.mu.Unlock()
+			if !since.IsZero() && e.Clock.Now().Sub(since) >= r.settings.UnreachableGrace {
+				e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the repository has been unreachable for %s", r.settings.UnreachableGrace)
+				r.abort(errUnreachable)
+			}
+		}
+	}
+	<-outDone
+	<-errDone
+	rec := &CopyRecord{ExitCode: code, StaleLockPossible: killed || code == ExitKilled}
+	r.mu.Lock()
+	rec.Unreadable, rec.UnreadableCount = slices.Clone(r.unreadable), r.unreadableN
+	sum, lastErr := r.summary, r.lastExitErr
+	r.mu.Unlock()
+	ok, complete := CopyOutcome(code)
+	if ok && sum != nil && sum.SnapshotID != "" {
+		rec.SnapshotID, rec.Summary, rec.Complete = sum.SnapshotID, sum, complete
+	} else {
+		ok = false
+	}
+	r.entry.Copy = rec
+	r.entry.State = StateStarting
+	e.save(r)
+	if killed {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "restic did not stop within %s and was killed: a repository lock may be left", e.Timing.StopGrace)
+	}
+	switch {
+	case ok:
+		// A copy that finished is valid even when a limit fired meanwhile.
+		r.mu.Lock()
+		r.copyOK = true
+		r.mu.Unlock()
+		msg := "copy done: snapshot " + rec.SnapshotID[:min(12, len(rec.SnapshotID))]
+		if !complete {
+			msg += fmt.Sprintf(", incomplete: %d unreadable files", rec.UnreadableCount)
+			r.warnings = append(r.warnings, "copy_incomplete")
+		}
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "%s", msg)
+		e.step(r, StepCopy, StepDone, "")
+		return 0, ""
+	case interrupted:
+		f, d := abortFailure(context.Cause(r.ctx))
+		e.step(r, StepCopy, StepFailed, d)
+		return f, d
+	default:
+		d := fmt.Sprintf("copy_failed: restic exit %d", code)
+		if lastErr != "" {
+			d += ": " + lastErr
+		}
+		e.step(r, StepCopy, StepFailed, clip(d, maxDetail))
+		return agentv1.BackupFailure_BACKUP_FAILURE_COPY, clip(d, maxDetail)
+	}
+}
+
+func (e *Executor) readStdout(r *run, rd io.Reader) {
+	sc := bufio.NewScanner(rd)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		l := ParseLine(sc.Bytes())
+		switch l.Kind {
+		case LineStatus:
+			e.onStatus(r, l.Status)
+		case LineSummary:
+			s := l.Summary
+			r.mu.Lock()
+			r.summary = &s
+			r.mu.Unlock()
+		}
+	}
+	_, _ = io.Copy(io.Discard, rd)
+}
+
+func (e *Executor) onStatus(r *run, st Status) {
+	now := e.Clock.Now()
+	r.mu.Lock()
+	mark := [2]uint64{uint64(max(st.BytesDone, 0)), st.FilesDone}
+	if mark != r.progressMark {
+		r.progressMark = mark
+		r.retryingSince = time.Time{} // restic is moving again
+	}
+	send := r.lastProgress.IsZero() || now.Sub(r.lastProgress) >= e.Timing.ProgressEvery
+	if send {
+		r.lastProgress = now
+	}
+	r.mu.Unlock()
+	if !send {
+		return
+	}
+	pct := int32(st.PercentDone * 100)
+	pct = min(max(pct, 0), 100)
+	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
+		OperationId: r.id, Step: StepCopy, Percent: pct, BytesDone: st.BytesDone, TotalBytes: st.TotalBytes,
+		FilesDone: st.FilesDone, TotalFiles: st.TotalFiles, SecondsRemaining: st.SecondsRemaining,
+	}}})
+}
+
+// readStderr turns restic's stderr into log lines; copying=true also collects
+// unreadable paths and feeds the unreachable-repository timer.
+func (e *Executor) readStderr(r *run, rd io.Reader, copying bool) {
+	sc := bufio.NewScanner(rd)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		l := ParseLine(sc.Bytes())
+		switch l.Kind {
+		case LineError:
+			if copying && (l.During == "scan" || l.During == "archival") && l.Item != "" {
+				r.mu.Lock()
+				r.unreadableN++
+				if p, ok := SnapshotPathName(l.Item); ok && len(r.unreadable) < maxUnreadable && !slices.Contains(r.unreadable, clip(p, maxPathText)) {
+					p = clip(p, maxPathText)
+					r.unreadable = append(r.unreadable, p)
+				}
+				r.mu.Unlock()
+			}
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "restic: %s", l.Message)
+		case LineExitError:
+			r.mu.Lock()
+			r.lastExitErr = clip(l.Message, 120)
+			r.mu.Unlock()
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "restic exit %d: %s", l.Code, l.Message)
+		case LineRetrying:
+			now := e.Clock.Now()
+			r.mu.Lock()
+			if r.retryingSince.IsZero() {
+				r.retryingSince = now
+			}
+			logIt := r.lastRetryLog.IsZero() || now.Sub(r.lastRetryLog) >= e.Timing.RetryingLogEvery
+			if logIt {
+				r.lastRetryLog = now
+			}
+			r.mu.Unlock()
+			if logIt {
+				e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "restic: %s", l.Text)
+			}
+		case LineOther:
+			if l.Text != "" {
+				e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "restic: %s", l.Text)
+			}
+		}
+	}
+	_, _ = io.Copy(io.Discard, rd)
+}
+
+// ---------------------------------------------------------------- restart
+
+// restart starts again every container the agent stopped, in order, waiting
+// for each dependency's condition, then waits for the stack to be up (B2).
+// Start and health share the stack's health timeout. It runs on a context of
+// its own: cancel, the downtime limit and the agent's shutdown never cut it.
+func (e *Executor) restart(en *Entry, opID string) bool {
+	timeout := time.Duration(en.HealthTimeoutS) * time.Second
+	if timeout <= 0 {
+		timeout = DefaultHealthTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+2*e.Timing.DockerCall)
+	defer cancel()
+	deadline := e.Clock.Now().Add(timeout)
+	en.State = StateStarting
+	e.saveEntry(en)
+	e.stepEntry(opID, StepStart, StepRunning, "")
+	byID := map[string]*JContainer{}
+	for i := range en.Containers {
+		byID[en.Containers[i].ID] = &en.Containers[i]
+	}
+	order := slices.Clone(en.Containers)
+	slices.SortStableFunc(order, func(a, b JContainer) int { return a.Order - b.Order })
+	problems := 0
+	for _, oc := range order {
+		c := byID[oc.ID]
+		if !c.StoppedByAgent || c.StartedByAgent {
+			continue
+		}
+		for _, w := range c.Waits {
+			dep := byID[w.ID]
+			if dep == nil || !dep.WasRunning {
+				continue
+			}
+			if _, ok := e.health.WaitCondition(ctx, w.ID, w.Want, deadline); !ok {
+				e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_WARN, fmt.Sprintf("%s: dependency %s not %s; starting it anyway", c.Name, dep.Name, w.Want))
+			}
+		}
+		st, err := e.Engine.Inspect(ctx, c.ID)
+		if err != nil {
+			problems++
+			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("%s is gone: cannot start it", c.Name))
+			continue
+		}
+		if st.Running {
+			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, fmt.Sprintf("%s is already running: left alone", c.Name))
+			continue
+		}
+		e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, "starting "+c.Name)
+		cctx, ccancel := context.WithTimeout(ctx, e.Timing.DockerCall)
+		err = e.Engine.Start(cctx, c.ID)
+		ccancel()
+		if err != nil {
+			problems++
+			e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("could not start %s: %s", c.Name, short(err)))
+			continue
+		}
+		c.StartedByAgent = true
+		e.saveEntry(en)
+	}
+	en.StartedAt = e.Clock.Now()
+	en.State = StateHealth
+	e.saveEntry(en)
+	if problems > 0 {
+		e.stepEntry(opID, StepStart, StepFailed, fmt.Sprintf("%d containers not started", problems))
+	} else {
+		e.stepEntry(opID, StepStart, StepDone, "")
+	}
+
+	e.stepEntry(opID, StepHealth, StepRunning, "")
+	var ids []string
+	for _, c := range en.Containers {
+		if c.WasRunning {
+			ids = append(ids, c.ID)
+		}
+	}
+	last, up := e.health.WaitUp(ctx, ids, deadline)
+	for _, id := range ids {
+		st := last[id]
+		if !st.instantUp() || !up {
+			if !st.instantUp() {
+				e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_ERROR, fmt.Sprintf("%s is not up: status %s, health %q, restarts %d",
+					byID[id].Name, st.Status, st.Health, st.RestartCount))
+			}
+		}
+	}
+	en.lastHealth = last
+	if up {
+		en.HealthyAt = e.Clock.Now()
+		e.stepEntry(opID, StepHealth, StepDone, "")
+	} else {
+		e.stepEntry(opID, StepHealth, StepFailed, "restart_unhealthy")
+	}
+	e.saveEntry(en)
+	return up
+}
+
+func (e *Executor) saveEntry(en *Entry) {
+	if err := e.Journal.Save(en); err != nil {
+		e.Log.Error("journal write failed", "operation_id", en.OperationID, "error", err.Error())
+	}
+}
+
+// stepEntry sends a step event for an operation that may have no run (recovery).
+func (e *Executor) stepEntry(opID, name, state, detail string) {
+	e.mu.Lock()
+	r := e.current
+	e.mu.Unlock()
+	if r != nil && r.id == opID {
+		e.step(r, name, state, detail)
+		return
+	}
+	ev := &agentv1.BackupStepEvent{OperationId: opID, Step: name, State: state, AtUnixMs: e.Clock.Now().UnixMilli(), Detail: detail}
+	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_BackupStepEvent{BackupStepEvent: ev}})
+	e.logs.Add(opID, agentv1.LogLevel_LOG_LEVEL_INFO, "step "+name+": "+state)
+	e.logs.Flush()
+}
+
+// resultOf builds the BackupResult from the journal entry.
+func (e *Executor) resultOf(en *Entry) *agentv1.BackupResult {
+	br := &agentv1.BackupResult{ResticExitCode: -1}
+	ms := func(t time.Time) int64 {
+		if t.IsZero() {
+			return 0
+		}
+		return t.UnixMilli()
+	}
+	br.StackTouched = !en.StoppedAt.IsZero()
+	br.StoppedAtUnixMs, br.StartedAtUnixMs, br.HealthyAtUnixMs = ms(en.StoppedAt), ms(en.StartedAt), ms(en.HealthyAt)
+	if !en.StoppedAt.IsZero() {
+		end := en.HealthyAt
+		if end.IsZero() {
+			end = en.StartedAt
+		}
+		if !end.IsZero() {
+			br.DowntimeMs = end.Sub(en.StoppedAt).Milliseconds()
+		}
+	}
+	if c := en.Copy; c != nil {
+		br.SnapshotId, br.Complete, br.ResticExitCode = c.SnapshotID, c.Complete, int32(c.ExitCode)
+		br.Summary = c.Summary.Proto()
+		br.Unreadable, br.UnreadableCount, br.StaleLockPossible = c.Unreadable, c.UnreadableCount, c.StaleLockPossible
+	}
+	for _, c := range en.Containers {
+		st, ok := en.lastHealth[c.ID]
+		cs := &agentv1.BackupContainerState{Name: c.Name, WasRunning: c.WasRunning, StartedByAgent: c.StartedByAgent}
+		if ok {
+			cs.Status, cs.Health, cs.RestartCount = st.Status, st.Health, uint32(max(st.RestartCount, 0))
+			cs.LastHealthOutput, cs.Up = clip(st.LastHealthOutput, MaxHealthOutput), st.instantUp()
+		}
+		br.Containers = append(br.Containers, cs)
+	}
+	return br
+}
+
+// finish journals the result, then sends it (resent until BackupResultAck).
+func (e *Executor) finish(r *run, outcome agentv1.OperationOutcome, detail string, br *agentv1.BackupResult, journaled bool) {
+	res := &agentv1.OperationResult{OperationId: r.id, Outcome: outcome, Detail: clip(detail, maxDetail),
+		TypedResult: &agentv1.OperationResult_Backup{Backup: br}}
+	r.entry.State = StateFinished
+	r.entry.Outcome = outcome.String()
+	r.entry.Failure = br.GetFailure().String()
+	r.entry.Detail = res.Detail
+	if journaled {
+		if err := r.entry.SetResult(res); err == nil {
+			e.save(r)
+		}
+	}
+	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "finished: %s (%s)", strings.TrimPrefix(outcome.String(), "OPERATION_OUTCOME_"),
+		strings.TrimPrefix(br.GetFailure().String(), "BACKUP_FAILURE_"))
+	e.logs.Flush()
+	e.Log.Info("backup finished", "operation_id", r.id, "outcome", outcome.String(), "failure", br.GetFailure().String())
+	e.mu.Lock()
+	e.results[r.id] = res
+	if e.current == r {
+		e.current = nil
+	}
+	e.mu.Unlock()
+	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}})
+}
+
+// ---------------------------------------------------------------- connection
+
+// Connected is called after Welcome (and after Resync was sent): logs are
+// resent from the central's acknowledged sequence and unacknowledged results again.
+func (e *Executor) Connected(send Sender, logAcks map[string]uint64) {
+	e.init()
+	e.link.Set(send)
+	e.logs.Connected(logAcks)
+	e.logs.Flush()
+	e.mu.Lock()
+	var res []*agentv1.OperationResult
+	for _, id := range sortedKeys(e.results) {
+		res = append(res, e.results[id])
+	}
+	e.mu.Unlock()
+	for _, r := range res {
+		_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: r}})
+	}
+}
+
+// Disconnected is called when the connection closes.
+func (e *Executor) Disconnected() { e.link.Set(nil) }
+
+// ResyncEntries lists the journal entries the central has not acknowledged.
+func (e *Executor) ResyncEntries() []*agentv1.JournalEntry {
+	e.init()
+	entries, _, err := e.Journal.List()
+	if err != nil {
+		e.Log.Warn("journal not readable for resync", "error", err.Error())
+	}
+	var out []*agentv1.JournalEntry
+	seen := map[string]bool{}
+	withResult := 0
+	slices.Reverse(entries) // newest first
+	for _, en := range entries {
+		if en.Reported {
+			continue
+		}
+		seen[en.OperationID] = true
+		je := &agentv1.JournalEntry{OperationId: en.OperationID, Type: en.Kind, State: "running"}
+		if en.Finished() {
+			je.State = "finished"
+			if r, err := en.LoadResult(); err == nil && r != nil {
+				je.Outcome, je.Detail = r.GetOutcome(), r.GetDetail()
+				// The full result travels for the most recent entries only, to keep
+				// the frame small; every result is also resent as OperationResult.
+				if withResult < maxResyncResults {
+					je.Backup = r.GetBackup()
+					withResult++
+				}
+			}
+		}
+		out = append(out, je)
+	}
+	e.mu.Lock()
+	for _, id := range sortedKeys(e.results) {
+		if !seen[id] { // journal write failed: kept in memory only
+			r := e.results[id]
+			out = append(out, &agentv1.JournalEntry{OperationId: id, Type: TypeBackup, State: "finished",
+				Outcome: r.GetOutcome(), Detail: r.GetDetail(), Backup: r.GetBackup()})
+		}
+	}
+	e.mu.Unlock()
+	return out
+}
+
+// AckResult marks the entry reported once the central stored the result.
+func (e *Executor) AckResult(id string) {
+	e.init()
+	e.mu.Lock()
+	_, known := e.results[id]
+	delete(e.results, id)
+	e.mu.Unlock()
+	if en, err := e.Journal.Load(id); err == nil && en.Finished() && !en.Reported {
+		en.Reported = true
+		e.saveEntry(en)
+	} else if !known {
+		return
+	}
+	if e.logs.Done(id) {
+		e.logs.Forget(id)
+	}
+}
+
+// AckLogs records a LogAck.
+func (e *Executor) AckLogs(id string, seq uint64) {
+	e.init()
+	e.logs.Ack(id, seq)
+}
+
+// ---------------------------------------------------------------- recovery
+
+// Recover runs at agent start, before the channel opens (design "Journal"):
+// stale temp files are already gone (OpenJournal); for each unfinished entry
+// its service container is stopped and removed, the stack restarted and the
+// outcome set to failed (interrupted); other leftover service containers of
+// this agent are removed; finished, unreported results are queued for resend.
+func (e *Executor) Recover(ctx context.Context) error {
+	e.init()
+	entries, bad, err := e.Journal.List()
+	if err != nil {
+		return fmt.Errorf("read journal: %w", err)
+	}
+	for _, b := range bad {
+		e.Log.Error("journal entry unreadable; kept for inspection", "file", b)
+	}
+	for _, en := range entries {
+		if en.Reported {
+			continue
+		}
+		e.logs.Open(en.OperationID)
+		if en.Finished() {
+			if r, err := en.LoadResult(); err == nil && r != nil {
+				e.mu.Lock()
+				e.results[en.OperationID] = r
+				e.mu.Unlock()
+			}
+			continue
+		}
+		e.recoverEntry(ctx, en)
+	}
+	if refs, err := e.Engine.ListServices(ctx, e.Service.NamePrefix); err == nil {
+		for _, ref := range refs {
+			e.Log.Warn("removing a leftover service container", "name", ref.Name)
+			if ref.Running {
+				e.stopByID(ref.ID)
+			}
+			e.removeService(ref.ID)
+		}
+	} else {
+		e.Log.Warn("cannot list leftover service containers", "error", short(err))
+	}
+	if err := e.Journal.Prune(); err != nil {
+		e.Log.Warn("journal prune failed", "error", err.Error())
+	}
+	return nil
+}
+
+func (e *Executor) stopByID(id string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), e.Timing.StopGrace+30*time.Second)
+	defer cancel()
+	_ = e.Engine.Signal(ctx, id, "SIGINT")
+	wctx, wcancel := context.WithTimeout(ctx, e.Timing.StopGrace)
+	_, err := e.Engine.WaitExit(wctx, id)
+	wcancel()
+	if err == nil {
+		return false
+	}
+	_ = e.Engine.Signal(ctx, id, "SIGKILL")
+	_, _ = e.Engine.WaitExit(ctx, id)
+	return true
+}
+
+func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
+	id := en.OperationID
+	e.Log.Warn("the agent restarted during a backup: recovering", "operation_id", id, "state", en.State)
+	e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "the agent restarted during this operation (state "+en.State+"): recovering")
+	killed := false
+	if en.ServiceContainer != "" {
+		if refs, err := e.Engine.ListServices(ctx, en.ServiceContainer); err == nil {
+			for _, ref := range refs {
+				if ref.Name != en.ServiceContainer {
+					continue
+				}
+				if ref.Running {
+					e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_WARN, "stopping the orphan service container")
+					killed = e.stopByID(ref.ID)
+				}
+				e.removeService(ref.ID)
+			}
+		}
+	}
+	healthy := true
+	if en.State != StatePreparing {
+		healthy = e.restart(en, id)
+	}
+	if en.Copy == nil && killed {
+		en.Copy = &CopyRecord{ExitCode: -1, StaleLockPossible: true}
+	}
+	br := e.resultOf(en)
+	br.Failure = agentv1.BackupFailure_BACKUP_FAILURE_INTERRUPTED
+	if !healthy {
+		br.Warnings = append(br.Warnings, "restart_unhealthy")
+	}
+	res := &agentv1.OperationResult{OperationId: id, Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED,
+		Detail: "interrupted: the agent restarted during the operation", TypedResult: &agentv1.OperationResult_Backup{Backup: br}}
+	en.State, en.Outcome, en.Failure, en.Detail = StateFinished, res.Outcome.String(), br.Failure.String(), res.Detail
+	if err := en.SetResult(res); err == nil {
+		e.saveEntry(en)
+	}
+	e.logs.Add(id, agentv1.LogLevel_LOG_LEVEL_INFO, "finished: FAILED (INTERRUPTED)")
+	e.logs.Flush()
+	e.mu.Lock()
+	e.results[id] = res
+	e.mu.Unlock()
+}
+
+// short is the first line of an error, bounded.
+func short(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return clip(s, maxDetail)
+}
