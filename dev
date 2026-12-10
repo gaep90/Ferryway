@@ -102,6 +102,36 @@ cmd_go_it() {
 }
 cmd_go_build() { go_ "cd agent && go build -trimpath -o bin/ferryway-agent ./cmd/ferryway-agent"; }
 
+# Integration test of the restore operations (agent/internal/restore/integration_test.go)
+# against this host's Docker Engine: a few containers from pinned images (restic, rclone,
+# alpine, busybox), no image built. Every object is named $FW_IT_PREFIX-* (default
+# fw-it-restore) and removed at the end, also on failure. FW_IT_COMPOSE=<host path of a
+# Compose 5.8.0 binary> adds the Compose recreate check.
+cmd_go_it_restore() {
+  local p=${FW_IT_PREFIX:-fw-it-restore} sock=/var/run/docker.sock out bin work binds compose_args=()
+  out="$ROOT/.cache/it-restore"; bin="$out/bin"
+  go_ "mkdir -p /src/.cache/it-restore/bin && cd agent && go test -c -tags integration -o /src/.cache/it-restore/bin/restore.test ./internal/restore"
+  work=$(mktemp -d "$out/work.XXXXXX"); binds=$(mktemp -d "$out/binds.XXXXXX")
+  # shellcheck disable=SC2064
+  trap "it_restore_cleanup '$p' '$work' '$binds'" EXIT
+  docker network create "$p-net" >/dev/null
+  if [ -n "${FW_IT_COMPOSE:-}" ]; then compose_args=(-e "FW_IT_COMPOSE=$FW_IT_COMPOSE"); fi
+  docker run --rm --name "$p-runner" --label io.ferryway.component=agent --network "$p-net" -u 0:0 -e HOME=/tmp \
+    -v "$sock:$sock" -v "$bin:$bin:ro" -v "$work:$work" -e "FW_IT_WORK=$work" -e "FW_IT_BINDS=$binds" \
+    -e "FW_IT_PREFIX=$p" "${compose_args[@]}" --entrypoint "$bin/restore.test" alpine:3.22 -test.v -test.timeout 15m
+}
+it_restore_cleanup() { # it_restore_cleanup <prefix> <dir>...
+  local p=$1 d; shift
+  docker ps -aq --filter "name=$p-" | xargs -r docker rm -f -v >/dev/null 2>&1 || true
+  docker volume ls -q --filter "name=$p-" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
+  docker network ls -q --filter "name=$p-" | xargs -r docker network rm >/dev/null 2>&1 || true
+  # Files restored with other owners are removed from a container.
+  for d in "$@"; do
+    docker run --rm --name "$p-clean" -v "$d:/w" alpine:3.22 sh -c 'rm -rf /w/* /w/.[!.]*' >/dev/null 2>&1 || true
+    rmdir "$d" 2>/dev/null || true
+  done
+}
+
 cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
 cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test"; }
 cmd_web_build() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run build"; }
