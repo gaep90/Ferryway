@@ -158,17 +158,26 @@ class Ensured:
 
 
 async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
-    """Open the stack's repository on its destination, creating it when it does not exist
-    (idempotent; run by the central, never by a node). A wrong password is never
-    re-initialised; a second ``init`` on an existing repository is refused by restic and
-    leaves it untouched (D3), so a race cannot overwrite data."""
+    """Open the stack's repository on its destination, creating it only when this row was
+    never initialised (idempotent; run by the central, never by a node).
+
+    - A row that already has a ``restic_id`` is never initialised again: when ``cat config``
+      finds nothing (an unmounted share, a moved folder, another server), or finds a
+      repository with another id, the row becomes ``missing`` and keeps its stored id, so a
+      backup never starts on a fresh empty repository.
+    - A wrong password is never re-initialised (``password_mismatch``).
+    - A second ``init`` on an existing repository is refused by restic and leaves it untouched
+      (D3), so a race between two first calls cannot overwrite data.
+    - ``check_failed`` ("to verify") is kept when the repository opens: only a passing check
+      (:func:`record_check`) clears it."""
     _stack, destination = await _stack_destination(runtime, stack_id)
     row = await _row(runtime, stack_id, destination.id)
+    initialised = row.restic_id is not None
     created = False
     message: str | None = None
     async with restic_for(runtime, destination, row.id) as restic:
         result = await restic.run("--no-lock", "cat", "config", "--json")
-        if result.code == EXIT_MISSING:
+        if result.code == EXIT_MISSING and not initialised:
             init = await restic.run("init")
             if init.code == 0:
                 created = True
@@ -176,29 +185,51 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
             else:
                 message = restic.error(init)
             result = await restic.run("--no-lock", "cat", "config", "--json")
-        if result.code == 0 and (config := _config(result.out)) is not None:
-            status = RepositoryStatus.READY
-            values: dict[str, Any] = {
-                "restic_id": str(config.get("id", ""))[:64] or None,
-                "chunker_polynomial": str(config.get("chunker_polynomial", ""))[:32] or None,
-                "repo_version": config.get("version")
-                if isinstance(config.get("version"), int)
-                else None,
-            }
-            message = None
+        config = _config(result.out) if result.code == 0 else None
+        values: dict[str, Any] = {}
+        if config is not None:
+            found_id = str(config.get("id", ""))[:64] or None
+            if initialised and found_id != row.restic_id:
+                status = RepositoryStatus.MISSING
+                message = (
+                    "another repository answers at this repository's path; it is not used "
+                    "(check the destination's folder and server)"
+                )
+                # TODO(stage 7): alert "repository missing".
+                log.error("repository %s: %s", row.id, message)
+            else:
+                status = (
+                    RepositoryStatus.CHECK_FAILED
+                    if row.status == RepositoryStatus.CHECK_FAILED.value
+                    else RepositoryStatus.READY
+                )
+                values = {
+                    "restic_id": found_id,
+                    "chunker_polynomial": str(config.get("chunker_polynomial", ""))[:32] or None,
+                    "repo_version": config.get("version")
+                    if isinstance(config.get("version"), int)
+                    else None,
+                }
+                message = None
         elif result.code == EXIT_WRONG_PASSWORD:
             status = RepositoryStatus.PASSWORD_MISMATCH
-            values = {}
             message = "the repository does not open with the password derived from the master key"
             # TODO(stage 7): alert "repository password mismatch".
+            log.error("repository %s: %s", row.id, message)
+        elif result.code == EXIT_MISSING and initialised:
+            status = RepositoryStatus.MISSING
+            message = (
+                "the repository is no longer found on the destination and is not created again "
+                "(check the destination's mount, folder and server)"
+            )
+            # TODO(stage 7): alert "repository missing".
             log.error("repository %s: %s", row.id, message)
         else:
             status = (
                 RepositoryStatus.MISSING
                 if result.code == EXIT_MISSING
-                else (RepositoryStatus.UNREACHABLE)
+                else RepositoryStatus.UNREACHABLE
             )
-            values = {}
             message = message or restic.error(result)
     async with runtime.session_factory() as db:
         fresh = await db.get(Repository, row.id)

@@ -48,6 +48,10 @@ END_REASON = {
 }
 """Final operation states that end its grants (``unknown`` keeps them)."""
 
+USABLE = (RepositoryStatus.READY.value, RepositoryStatus.CHECK_FAILED.value)
+"""Repository states that accept grants: a failed check marks the repository "to verify" and
+backups continue (specification, integrity check)."""
+
 
 @asynccontextmanager
 async def granting(repository_id: UUID) -> AsyncIterator[None]:
@@ -76,7 +80,7 @@ async def create(
         raise DestinationError(
             "the operation is not on this repository's stack", code="grant_mismatch"
         )
-    if repository.status != RepositoryStatus.READY.value:
+    if repository.status not in USABLE:
         raise DestinationError("the repository is not ready", code="repository_not_ready")
     grant = DataGrant(
         operation_id=operation.id,

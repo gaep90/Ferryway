@@ -273,3 +273,10 @@ def test_grant_must_match_the_operation_stack(w: World) -> None:
             return "created"
 
     assert w.env.call(go) == "grant_mismatch"
+
+
+def test_check_failed_repository_still_accepts_grants(w: World) -> None:
+    """A failed check marks the repository "to verify"; backups continue (specification)."""
+    w.env.call(repositories.record_check, w.env.runtime, w.repo_a, False, "pack damaged")
+    start_operation(w.env, w.a.node_id, w.stack_a, w.repo_a)
+    assert w.ask(w.a, "GET", "config") == 204

@@ -458,3 +458,54 @@ def test_pinned_fingerprint_is_reported(env: Env) -> None:
     out = create_destination(env, form)
     assert out["host_key_fingerprint"] == kinds.parse_host_key(fake_tools.HOST_KEY)[1]
     assert out["last_test_result"]["host_key_fingerprint"] is None
+
+
+def _ensure(env: Env, stack_id: uuid.UUID) -> dict[str, Any]:
+    r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+    assert r.status_code == 200, r.text
+    out: dict[str, Any] = r.json()
+    return out
+
+
+def _inits(env: Env) -> int:
+    return len([e for e in calls(env) if e["tool"] == "restic" and e["argv"][-1:] == ["init"]])
+
+
+def test_initialised_repository_is_never_created_again(env: Env) -> None:
+    """A repository that disappears (unmounted share, moved folder) or is replaced by another
+    one is marked missing, never initialised again (review finding: silent fresh repository)."""
+    dest = create_destination(env, local_form(env.work / "nas"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    first = _ensure(env, stack_id)["repository"]
+    restic_id = first["restic_id"]
+    assert first["status"] == "ready" and restic_id and _inits(env) == 1
+    folder = env.work / "nas" / "ferryway" / "repos" / first["id"]
+    folder.rename(folder.with_name("moved-away"))
+    body = _ensure(env, stack_id)
+    assert body["created"] is False and body["repository"]["status"] == "missing"
+    assert body["repository"]["restic_id"] == restic_id and "no longer found" in body["message"]
+    assert not folder.exists() and _inits(env) == 1
+    folder.with_name("moved-away").rename(folder)
+    assert _ensure(env, stack_id)["repository"]["status"] == "ready"
+    # Another repository at the same path (another id) is not adopted.
+    config = folder / "config"
+    config.write_text(json.dumps({**json.loads(config.read_text()), "id": "cd" * 32}))
+    body = _ensure(env, stack_id)
+    assert body["repository"]["status"] == "missing"
+    assert body["repository"]["restic_id"] == restic_id and _inits(env) == 1
+
+
+def test_check_failed_is_kept_when_the_repository_opens(env: Env) -> None:
+    from ferryway_central.destinations import repositories
+
+    dest = create_destination(env, local_form(env.work / "nas"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    repo_id = uuid.UUID(_ensure(env, stack_id)["repository"]["id"])
+    env.call(repositories.record_check, env.runtime, repo_id, False, "pack damaged")
+    assert _ensure(env, stack_id)["repository"]["status"] == "check_failed"
+    env.call(repositories.record_check, env.runtime, repo_id, True, "no errors were found")
+    assert _ensure(env, stack_id)["repository"]["status"] == "ready"
