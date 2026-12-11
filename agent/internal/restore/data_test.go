@@ -66,7 +66,8 @@ func TestDataInPlaceSuccess(t *testing.T) {
 	}
 	src := h.reqs[1]
 	if !src.network || len(src.mounts)+len(src.binds) != 0 || src.req.Repo == nil ||
-		!slices.Equal(src.req.Sources, []string{"/data/volumes/wa10-app_db", "/data/binds/srv/wa10-app/cfg"}) {
+		!slices.Equal(src.req.Sources, []string{"/data/volumes/wa10-app_db", "/data/binds/srv/wa10-app/cfg"}) ||
+		!slices.Equal(src.req.HostSources, []string{"/data/binds/srv/wa10-app/cfg"}) {
 		t.Fatalf("sources spec: %+v %+v", src, src.req)
 	}
 	v := h.reqs[2]
@@ -80,7 +81,9 @@ func TestDataInPlaceSuccess(t *testing.T) {
 		t.Fatal("repository access not handed to the helper")
 	}
 	b := h.reqs[3]
-	if b.req.Source != "/data/binds/srv/wa10-app/cfg" || b.binds[0] != "/srv/wa10-app/cfg:"+targetMount {
+	// A host directory: no MKNOD (device nodes were refused by the sources step anyway).
+	if b.req.Source != "/data/binds/srv/wa10-app/cfg" || b.binds[0] != "/srv/wa10-app/cfg:"+targetMount ||
+		!slices.Equal(b.caps, restoreHostCaps) {
 		t.Fatalf("bind restore spec: %+v %+v", b, b.req)
 	}
 	if strings.Contains(res.String(), "test-only-repository-password") {

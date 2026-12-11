@@ -115,6 +115,9 @@ type HelperRequest struct {
 	Probe         []string       `json:"probe,omitempty"`
 	Paths         []string       `json:"paths,omitempty"`   // probe: host paths to resolve under HostRoot
 	Sources       []string       `json:"sources,omitempty"` // sources: paths inside the snapshot
+	// HostSources are the sources restored into a host directory (bind folder, device of a
+	// bind-backed volume): listed recursively, device nodes and setuid/setgid files refused.
+	HostSources []string `json:"host_sources,omitempty"`
 	DumpPath      string         `json:"dump_path,omitempty"`
 	Roots         []string       `json:"roots,omitempty"` // write-files: mounted directories
 	Files         []HelperFile   `json:"files,omitempty"`
@@ -376,7 +379,58 @@ func (h *helperRun) sources(ctx context.Context) *HelperResult {
 			return &HelperResult{Error: HErrNotDir, What: src}
 		}
 	}
+	for _, src := range h.req.HostSources {
+		if !isAbsClean(src) || !slices.Contains(h.req.Sources, src) {
+			return &HelperResult{Error: HErrInvalid}
+		}
+		if res := h.hostSafe(ctx, env, global, src); res != nil {
+			return res
+		}
+	}
 	return &HelperResult{}
+}
+
+// Go os.FileMode bits as restic prints them in "ls --json" (checked with restic 0.20.0).
+const (
+	modeSetuid = 1 << 23
+	modeSetgid = 1 << 22
+)
+
+// hostSafe lists a source recursively before anything is written into a host directory:
+// the copy comes from a node, and a restore with CHOWN, FOWNER and FSETID would otherwise
+// write device nodes or setuid/setgid files (a root shell) straight onto this node's host
+// filesystem. Setgid directories are kept (group inheritance, no privilege). The detail
+// names the source and the kind only, never a name from the snapshot.
+func (h *helperRun) hostSafe(ctx context.Context, env, global []string, src string) *HelperResult {
+	var found string
+	code, errs, err := h.resticRun(ctx, env, append(slices.Clone(global), "ls", "--recursive", h.req.Snapshot, src),
+		func(line []byte) error {
+			var n struct {
+				Type  string `json:"type"`
+				Mode  uint32 `json:"mode"`
+				MType string `json:"message_type"`
+			}
+			if found != "" || json.Unmarshal(line, &n) != nil || n.MType != "node" {
+				return nil
+			}
+			switch {
+			case n.Type == "dev" || n.Type == "chardev":
+				found = "device_node"
+			case n.Type == "file" && n.Mode&(modeSetuid|modeSetgid) != 0:
+				found = "setuid_file"
+			}
+			return nil
+		})
+	if ctx.Err() != nil {
+		return &HelperResult{Error: HErrInterrupted}
+	}
+	if err != nil || code != 0 {
+		return repoFailure(code, errs)
+	}
+	if found != "" {
+		return &HelperResult{Error: HErrUnsupported, What: src + " " + found}
+	}
+	return nil
 }
 
 func dirEmpty(p string) (bool, error) {

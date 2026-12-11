@@ -68,7 +68,7 @@ func TestDescHostAccess(t *testing.T) {
 			{Type: mount.TypeVolume, VolumeOptions: &mount.VolumeOptions{DriverConfig: &mount.Driver{Name: "local",
 				Options: map[string]string{"type": "ext4", "device": "/dev/sda1"}}}}},
 		Privileged: true}}
-	a, uses := descHostAccess(c)
+	a, uses := descHostAccess(c, map[string]bool{"wa10-x": true})
 	if !a.Privileged || a.Devices != 1 {
 		t.Fatalf("access %+v", a)
 	}
@@ -264,4 +264,70 @@ var nameSeq int
 func randName() string {
 	nameSeq++
 	return strings.Repeat("n", nameSeq%3+1) + string(rune('a'+nameSeq%26))
+}
+
+// The agent's own container holds the Docker socket: sharing its volumes or its PID or IPC
+// namespace would hand the socket (or /proc/<pid>/root) to the recreated container.
+func TestDescSharedWithOutsideContainer(t *testing.T) {
+	names := map[string]bool{"wa10-app": true, "wa10-db": true}
+	c := &DescContainer{Name: "wa10-app", Config: &container.Config{}, HostConfig: &container.HostConfig{
+		VolumesFrom: []string{"wa10-db:ro", "ferryway-agent", "ferryway-agent:rw"},
+		PidMode:     "container:ferryway-agent", IpcMode: "container:wa10-db"}}
+	a, _ := descHostAccess(c, names)
+	want := []string{"pid container:ferryway-agent", "volumes_from ferryway-agent"}
+	if got := a.refused(); !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	// Within the stack: allowed.
+	c.HostConfig = &container.HostConfig{VolumesFrom: []string{"wa10-db"}, PidMode: "container:wa10-db", IpcMode: "shareable"}
+	if a, _ := descHostAccess(c, names); len(a.refused()) != 0 {
+		t.Fatalf("inside the stack: %v", a.refused())
+	}
+}
+
+func TestCustomSecurityProfilesRefused(t *testing.T) {
+	a := hostAccess{SecurityOpt: []string{`seccomp={"defaultAction":"SCMP_ACT_ALLOW"}`, "seccomp=builtin",
+		"apparmor=docker-default", "apparmor:lenient-host-profile"}}
+	want := []string{"security_opt apparmor custom profile", "security_opt seccomp custom profile"}
+	got := a.refused()
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v", got)
+	}
+	if strings.Contains(strings.Join(got, ""), "SCMP_ACT_ALLOW") || strings.Contains(strings.Join(got, ""), "lenient") {
+		t.Fatal("a profile value reached the list")
+	}
+}
+
+// Compose 5.8.0 "config --format json" (captured on this host from a test file with
+// volumes_from, service:/container: modes, and file secrets and configs; invented values).
+const composeSharedSample = `{"configs":{"c1":{"name":"wa10-cc_c1","file":"/srv/wa10-cc/conf.txt"}},"name":"wa10-cc",
+"secrets":{"s1":{"name":"wa10-cc_s1","file":"/var/run/docker.sock"}},
+"services":{"app":{"image":"busybox:1.37","ipc":"container:ferryway-agent","pid":"service:side",
+"secrets":[{"source":"s1","target":"/run/secrets/s1"}],"configs":[{"source":"c1"}],
+"volumes_from":["side","side:ro","container:ferryway-agent:ro"]},
+"side":{"image":"busybox:1.37","pid":"container:other","volumes_from":["missing"]}}}`
+
+func TestComposeSharedWithOutside(t *testing.T) {
+	m, err := parseComposeModel([]byte(composeSharedSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"app: ipc container:ferryway-agent", "app: volumes_from container:ferryway-agent",
+		"side: pid container:other", "side: volumes_from service:missing"}
+	if !slices.Equal(m.Unsafe, want) {
+		t.Fatalf("unsafe %v", m.Unsafe)
+	}
+	wantBinds := []ComposeBind{{"secret s1", "/var/run/docker.sock", true}, {"config c1", "/srv/wa10-cc/conf.txt", true}}
+	if !slices.Equal(m.Binds, wantBinds) {
+		t.Fatalf("binds %+v", m.Binds)
+	}
+	// A read-only bind of the socket still accepts connect(): refused in any mode.
+	var uses []hostUse
+	for _, b := range m.Binds {
+		uses = append(uses, hostUse{owner: b.Service, path: b.Source, readOnly: b.ReadOnly})
+	}
+	if got := checkUses(uses, "/var/lib/docker", "/var/run/docker.sock"); !slices.Equal(got,
+		[]string{"secret s1: docker socket /var/run/docker.sock"}) {
+		t.Fatalf("refused %v", got)
+	}
 }

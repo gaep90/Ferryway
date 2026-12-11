@@ -215,7 +215,7 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 	e.deliver(out, send)
 }
 
-// admit reserves the id and the long-operation slot.
+// admit reserves the id and the long-operation slot, and records the id on disk.
 func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (agentv1.RejectReason, string, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -228,6 +228,12 @@ func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (age
 	if e.seen[id] {
 		return agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed", false
 	}
+	if done, err := e.executedBefore(id); err != nil {
+		e.log().Warn("restore id record unreadable", "operation_id", id, "error", err.Error())
+		return agentv1.RejectReason_REJECT_REASON_BUSY, "the agent cannot read its state directory", false
+	} else if done {
+		return agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed", false
+	}
 	if e.stopping {
 		return agentv1.RejectReason_REJECT_REASON_BUSY, "the agent is stopping", false
 	}
@@ -236,6 +242,12 @@ func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (age
 	}
 	if !e.Slot.Acquire(id) {
 		return agentv1.RejectReason_REJECT_REASON_BUSY, "another long operation is running", false
+	}
+	// Recorded before OperationAccepted: after an agent restart the same id is a DUPLICATE.
+	if err := e.recordExecuted(id); err != nil {
+		e.Slot.Release(id)
+		e.log().Warn("restore id not recorded", "operation_id", id, "error", err.Error())
+		return agentv1.RejectReason_REJECT_REASON_BUSY, "the agent cannot write its state directory", false
 	}
 	e.running, e.cancel, e.idle = id, cancel, make(chan struct{})
 	e.seen[id] = true

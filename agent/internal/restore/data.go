@@ -29,8 +29,15 @@ const (
 
 // Capabilities of the restore service container (spikes/stage10 R1): CHOWN, FOWNER and
 // FSETID keep owners, modes and setgid bits; DAC_OVERRIDE lets restic rewrite files in
-// directories it does not own; MKNOD for device nodes (not covered by R1).
-var restoreCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "MKNOD"}
+// directories it does not own; MKNOD for device nodes (not covered by R1), named volumes
+// only. A host directory (bind folder, device of a bind-backed volume) gets no MKNOD, and
+// its source is refused before anything is written when it holds a device node or a
+// setuid/setgid file (stage 10 design, point 29): the copy was written by a node, and
+// such entries on the host would turn one compromised node into root on another.
+var (
+	restoreCaps     = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "MKNOD"}
+	restoreHostCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID"}
+)
 
 func validateData(op *agentv1.Operation) error {
 	p := op.GetRestoreData()
@@ -438,6 +445,9 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	sources := &HelperRequest{Action: ActionSources, Repo: repo, Snapshot: p.GetSnapshotId()}
 	for _, t := range targets {
 		sources.Sources = append(sources.Sources, t.source)
+		if t.host != "" {
+			sources.HostSources = append(sources.HostSources, t.source)
+		}
 	}
 	sr, err := e.runHelper(ctx, scan.Own, &svcSpec{opID: r.id, network: true, req: sources, timeout: 10 * time.Minute})
 	if err != nil {
@@ -463,8 +473,12 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		r.progress(step, int32(i*100/n))
 		last := time.Time{}
 		m, b := t.attach(targetMount, false)
+		caps := restoreCaps
+		if t.host != "" {
+			caps = restoreHostCaps
+		}
 		hr, err := e.runHelper(ctx, scan.Own, &svcSpec{
-			opID: r.id, mounts: m, binds: b, network: true, caps: restoreCaps,
+			opID: r.id, mounts: m, binds: b, network: true, caps: caps,
 			req: &HelperRequest{Action: ActionRestore, Repo: repo, Snapshot: p.GetSnapshotId(), Source: t.source,
 				Target: targetMount, AllowNonEmpty: p.GetOverwriteNonempty()},
 			onLine: func(line []byte) {

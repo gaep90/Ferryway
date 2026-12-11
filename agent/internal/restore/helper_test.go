@@ -256,3 +256,50 @@ func TestHelperBadRequest(t *testing.T) {
 		t.Fatalf("code %d out %q", code, out.String())
 	}
 }
+
+// A source restored into a host directory is listed recursively first: a device node or a
+// setuid/setgid file refuses it before anything is written (setgid directories pass).
+func TestHelperSourcesHostSafety(t *testing.T) {
+	src := "/data/binds/srv/wa10-app"
+	node := func(typ string, mode uint32) string {
+		return fmt.Sprintf(`echo '{"message_type":"node","type":"%s","path":"%s/x","mode":%d}'`, typ, src, mode)
+	}
+	for _, c := range []struct {
+		name, extra, want string
+	}{
+		{"clean", node("dir", 1<<31|1<<22|0o775) + "; " + node("file", 0o644), ""},
+		{"block device", node("dev", 1<<26|0o666), "device_node"},
+		{"char device", node("chardev", 1<<26|1<<21|0o666), "device_node"},
+		{"setuid", node("file", 1<<23|0o755), "setuid_file"},
+		{"setgid", node("file", 1<<22|0o755), "setuid_file"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := fakeBin(t, dir, `case "$*" in
+*--recursive*) `+lsNode(src)+`; `+c.extra+` ;;
+*) `+lsNode(src)+` ;;
+esac`)
+			req := &HelperRequest{Action: ActionSources, Repo: testRepo(), Snapshot: strings.Repeat("a", 64),
+				Sources: []string{src}, HostSources: []string{src}}
+			res, _, _ := runHelperMain(t, bin, req)
+			if c.want == "" {
+				if res.Error != "" {
+					t.Fatalf("refused: %+v", res)
+				}
+				return
+			}
+			if res.Error != HErrUnsupported || res.What != src+" "+c.want {
+				t.Fatalf("got %+v", res)
+			}
+		})
+	}
+	// A volume source (no host directory) is not listed recursively.
+	dir := t.TempDir()
+	bin := fakeBin(t, dir, lsNode("/data/volumes/wa10-v"))
+	res, _, _ := runHelperMain(t, bin, &HelperRequest{Action: ActionSources, Repo: testRepo(),
+		Snapshot: strings.Repeat("a", 64), Sources: []string{"/data/volumes/wa10-v"}})
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if res.Error != "" || strings.Contains(string(args), "--recursive") {
+		t.Fatalf("volume source: %+v %s", res, args)
+	}
+}

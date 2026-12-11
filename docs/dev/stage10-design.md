@@ -191,9 +191,15 @@ Technical points settled here (none changes an owner decision).
     Neither route creates what amounts to root on the node (specification: no shell on nodes, no
     images or commands chosen by the central): privileged mode, capabilities outside the Engine's
     default set (Docker documentation, "Runtime privilege and Linux capabilities"), devices and
-    device cgroup rules, the host's PID, IPC or user namespace, `seccomp`/`apparmor` unconfined,
-    `label=disable`, `systempaths=unconfined`, the Docker or containerd socket (any mode, also the
-    agent's own socket path), read-write binds of protected paths (point 19), read-only binds of
+    device cgroup rules, the host's PID, IPC or user namespace, `seccomp`/`apparmor` unconfined
+    or any custom profile (only the Engine's `builtin` seccomp and `docker-default` AppArmor
+    profiles are kept: an inline seccomp profile may allow every syscall), `label=disable`,
+    `systempaths=unconfined`, the PID or IPC namespace or the volumes (`volumes_from`) of a
+    container outside the recreated stack (the agent's own container would hand out its Docker
+    socket, or `/proc/<pid>/root`; Compose `service:` references to the project's own services
+    are allowed, `container:` ones are not), the Docker or containerd socket (any mode, also the
+    agent's own socket path, also as the `file` of a Compose secret or config, which Compose
+    bind-mounts read-only and a read-only socket still accepts `connect()`), read-write binds of protected paths (point 19), read-only binds of
     the system list or of a parent of the Docker data (`/proc` gives `/proc/<pid>/root`), and
     bind-backed volumes (existing, created by Compose from `driver_opts`, or by a volume mount's
     driver options) on protected paths. Refused with `unsafe_setting` and the list in
@@ -232,6 +238,15 @@ Technical points settled here (none changes an owner decision).
     result (`cancelled`, detail `cancelled: agent_stopping`) to be sent and kept, then closes the
     channel. A restore never goes on writing after the agent is gone; the log line is the local
     record until the journal (integrator note 2).
+29. **Host directories get no device nodes and no setuid files** (fixer, 11 Dec). A copy is
+    written by a node; restoring it into a host directory (bind folder, device of a bind-backed
+    volume) with `CHOWN`, `FOWNER`, `FSETID` would put its device nodes and setuid/setgid root
+    files on the host of another node. Before anything is written, the `sources` step lists
+    such a source recursively (`restic ls --recursive`) and refuses it (`unsupported_path`,
+    detail `<source> device_node` or `<source> setuid_file`, never a name from the snapshot)
+    when it holds a block or character device or a regular file with the setuid or setgid bit;
+    setgid directories pass (group inheritance). Its restore container gets no `MKNOD`. Named
+    volume targets keep the full set (the files stay inside containers). Owner question 5.
 
 ## Operations (agent)
 
@@ -430,7 +445,10 @@ missing build-only image exits 1 and builds nothing.
    switch, forwards `Cancel`, and `ResyncEntries` feeds `channel.go`'s `Resync` (optional interface,
    three lines). When stage 6's long-operation slot lands, restore and backup must share one slot
    (one long operation per node): replace `Executor.admit`'s own slot with it.
-2. **Journal:** restore results live in memory. Move them to the stage 6 journal (kind
+2. **Journal:** (fixer, 11 Dec) accepted restore ids are recorded on disk before
+   `OperationAccepted` (`<state>/restore-ids/<sha256 of the id>`, kept 7 days, far beyond any
+   delivery deadline): after an agent restart a resent id is a `DUPLICATE`, never run again; a
+   record that cannot be written refuses the operation (`BUSY`). Still open: restore results live in memory. Move them to the stage 6 journal (kind
    `restore.*`, no secrets) so an agent restart still reports them; the protocol field
    `JournalEntry.restore_result` stays. Set stage 6's `JournalEntry.type` (field 201) on the
    restore entries when merging (not in this branch). The restart-policy record (resolved point
@@ -488,6 +506,11 @@ Integration on the main line (stages 6 and 10 together):
    listed), so a stack that needs them (VPN with `NET_ADMIN`, monitoring with `/proc`, a reverse
    proxy with the Docker socket) is recreated by hand from the downloaded definition.
    Alternative: an opt-in set on the node itself (agent configuration), never from the central.
+
+5. **Device nodes and setuid files in a host-directory restore** (point 29). Default: the
+   source is refused before anything is written; restore it into a named volume, or by hand.
+   Alternative: restore it with the bits cleared and the device nodes skipped, listed in the
+   result.
 
 ## Open technical points
 

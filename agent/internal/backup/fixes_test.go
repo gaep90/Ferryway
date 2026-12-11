@@ -423,3 +423,27 @@ func TestRepeatedRetriesStillAbort(t *testing.T) {
 		t.Fatalf("failure %v", f)
 	}
 }
+
+// ---------------------------------------------------------------- admission
+
+// An id resent while the agent still admits it (scan and volume check, up to 2 x the scan
+// timeout) is the same operation: DUPLICATE, not BUSY (BUSY makes the central requeue it
+// and end its grant while the admission goes on).
+func TestResendDuringAdmissionIsDuplicate(t *testing.T) {
+	e := newFakeStack()
+	h := newHarness(t, e)
+	h.ex.mu.Lock()
+	h.ex.reserved, h.ex.pendingID = true, "op-adm"
+	h.ex.mu.Unlock()
+	h.handle("op-adm", params())
+	if r := h.rejected("op-adm"); r.GetReason() != agentv1.RejectReason_REJECT_REASON_DUPLICATE {
+		t.Fatalf("same id during admission: %v", r)
+	}
+	h.handle("op-other", params())
+	if r := h.rejected("op-other"); r.GetReason() != agentv1.RejectReason_REJECT_REASON_BUSY {
+		t.Fatalf("other id during admission: %v", r)
+	}
+	h.ex.mu.Lock()
+	h.ex.reserved, h.ex.pendingID = false, ""
+	h.ex.mu.Unlock()
+}

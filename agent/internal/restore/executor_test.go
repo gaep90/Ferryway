@@ -53,6 +53,25 @@ func TestRejections(t *testing.T) {
 	}
 }
 
+// An agent restart loses the in-memory ids: the record in the state directory still makes
+// a resent id a DUPLICATE (a restore.data must never run restic restore --delete twice).
+func TestExecutedIDSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	h := newHarness(t)
+	h.e.StateDir = dir
+	if res, _ := h.do(policyOp("c1")); res == nil {
+		t.Fatal("first run should answer a result")
+	}
+	again := newHarness(t) // a new agent process: empty memory, same state directory
+	again.e.StateDir = dir
+	if _, rej := again.do(policyOp("c1")); rej.GetReason() != agentv1.RejectReason_REJECT_REASON_DUPLICATE {
+		t.Fatalf("want DUPLICATE after a restart, got %v", rej)
+	}
+	if res, _ := again.do(policyOp("c2")); res == nil {
+		t.Fatal("another id runs")
+	}
+}
+
 func TestBusyCancelAndResync(t *testing.T) {
 	h := newHarness(t)
 	h.f.AddContainer(composeContainer("wa10-app", "web", "exited", vol("wa10-app_data")).JSON())

@@ -353,9 +353,13 @@ func (e *Executor) checkDescriptionAccess(ctx context.Context, r *run, own *inve
 	var refused []string
 	var uses []hostUse
 	vc := &volumeCache{e: e}
+	names := map[string]bool{}
+	for _, c := range d.Containers {
+		names[c.Name] = true
+	}
 	for i := range d.Containers {
 		c := &d.Containers[i]
-		a, u := descHostAccess(c)
+		a, u := descHostAccess(c, names)
 		for _, x := range a.refused() {
 			refused = append(refused, c.Name+": "+x)
 		}

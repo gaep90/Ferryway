@@ -244,7 +244,10 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		return
 	}
 	e.mu.Lock()
-	if e.Journal.Has(id) || e.results[id] != nil || (e.current != nil && e.current.id == id) {
+	// An id still being admitted is the same operation, not another one: DUPLICATE, so the
+	// central waits for the Resync instead of requeueing it and ending its grant (BUSY).
+	if e.Journal.Has(id) || e.results[id] != nil || (e.current != nil && e.current.id == id) ||
+		(e.reserved && e.pendingID == id) {
 		e.mu.Unlock()
 		reject(send, id, agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed")
 		return
