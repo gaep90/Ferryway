@@ -63,6 +63,15 @@ pytestmark = pytest.mark.skipif(
 SECRET_VALUE = 'test-only-pass, with:"$ space'  # noqa: S105 - fake test value
 
 
+async def finish(runtime: Any, op_id: UUID, status: OperationStatus) -> None:
+    """End an operation made by the test. Its node has no channel, so the stage 6 sweep may
+    already have marked it "outcome unknown" (which keeps the grant); end it from there too."""
+    done = await store.transition(
+        runtime, op_id, None, status, from_=(*store.OPEN, OperationStatus.UNKNOWN.value)
+    )
+    assert done
+
+
 def _bin(name: str) -> Path:
     assert BIN is not None
     return Path(BIN) / name
@@ -353,7 +362,7 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
         assert restic(route, pem_a, url_b, "snapshots", password=pw_b).returncode != 0
         assert restic(route, pem_b, url_b, "snapshots", password=pw_b).returncode == 0
         # The operation ends: no more access.
-        env.call(store.finish, env.runtime, op_a, None, OperationStatus.SUCCEEDED, None)
+        env.call(finish, env.runtime, op_a, OperationStatus.SUCCEEDED)
         assert restic(route, pem_a, url_a, "snapshots", password=pw_a).returncode != 0
 
         # Restore grant: read-only; restic needs --no-lock.
@@ -414,7 +423,7 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
 
     assert env.call(busy) == "repository_busy"
     for op in (op_read, op_last):
-        env.call(store.finish, env.runtime, op, None, OperationStatus.FAILED, "closed")
+        env.call(finish, env.runtime, op, OperationStatus.FAILED)
     snaps = env.call(central_snapshots)
     assert [s["short_id"] for s in snaps] == [snap[:8]]
 

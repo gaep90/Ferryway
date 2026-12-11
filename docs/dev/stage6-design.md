@@ -818,6 +818,9 @@ Technical:
    default seccomp profile pairs with `open_by_handle_at`; with it a compromised restic could open
    files outside its read-only mounts on the same filesystem. Denying it needs a complete custom
    seccomp profile (Docker's default plus one rule) kept in step with the Docker version.
+   *Integrated:* the service container now takes the stage 4 profile (`svc.SeccompProfile`:
+   Docker's default from the pinned module without `open_by_handle_at` and
+   `name_to_handle_at`); `./dev go-integration-backup` passed with it (Engine 29.10).
 9. **Frames sent from the run goroutine:** step events and log flushes write on the connection
    from the operation's goroutine (log flush under the log book lock). A write that times out
    (10 s) closes the WebSocket (coder/websocket, see `channel.go`), so later writes fail at once:
