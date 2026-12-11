@@ -133,6 +133,9 @@ class BackupService:
         self._backup_ids: set[UUID] = set()
         self._meta_busy: set[UUID] = set()
         """Copies whose metadata snapshot is being written (one writer per copy)."""
+        self._unknown_copies: set[tuple[UUID, str]] = set()
+        """Foreign snapshots already alerted by this process (one alert per snapshot until a
+        restart)."""
 
     # --- tasks ------------------------------------------------------------------------------
 
@@ -1484,9 +1487,17 @@ class BackupService:
                         continue
                     op = await db.get(Operation, op_id) if op_id is not None else None
                     if op is None or op.stack_id is None:
-                        self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+                        if (repository_id, snapshot_id) not in self._unknown_copies:
+                            self._unknown_copies.add((repository_id, snapshot_id))
+                            self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+                        continue
+                    if op.status not in m.FINAL:
+                        # Still running or unknown: its result (or Resync) records the copy.
                         continue
                     summary = snap.get("summary") or {}
+                    result = op.result or {}
+                    downtime = result.get("downtime_ms")
+                    unreadable = result.get("unreadable_count")
                     copy = BackupCopy(
                         stack_id=op.stack_id,
                         repository_id=repository_id,
@@ -1498,8 +1509,10 @@ class BackupService:
                         size_bytes=int(summary.get("total_bytes_processed") or 0),
                         data_added_bytes=int(summary.get("data_added") or 0),
                         file_count=int(summary.get("total_files_processed") or 0),
-                        complete=True,
-                        unreadable_count=0,
+                        # restic exit 3: some files could not be read.
+                        complete=result.get("restic_exit_code") != 3,
+                        unreadable_count=unreadable if isinstance(unreadable, int) else 0,
+                        downtime_ms=downtime if isinstance(downtime, int) else None,
                         status=CopyStatus.META_PENDING.value,
                         created_at=now,
                     )

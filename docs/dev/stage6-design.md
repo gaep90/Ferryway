@@ -640,8 +640,10 @@ Integrator notes are marked **(integrator)**.
    `failed`.
 10. **Orphan scan:** every 10 minutes, after the metadata retry, data snapshots tagged
     `fw-kind=data` in repositories used in the last 7 days (by a copy or a backup operation)
-    without a Copy row: a known operation gets its Copy (this completes the agent's
-    `copy_outcome_unknown` recovery); an unknown one raises the "unknown copy" alert.
+    without a Copy row: a known, finished operation gets its Copy (this completes the agent's
+    `copy_outcome_unknown` recovery; completeness from the stored restic exit code); an
+    operation still active or `unknown` is left to its result; an unknown snapshot raises the
+    "unknown copy" alert once per central process (an in-memory set, so a restart may repeat it).
 11. **Stale lock:** on `preflight_locked` the central runs `restic unlock --remove-all` only
     when no other operation holds the repository lock, then queues one retry (`retry_of`); a
     retry never unlocks again. A result with `stale_lock_possible` gets the same conditional

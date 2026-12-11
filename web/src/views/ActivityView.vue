@@ -10,7 +10,7 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
-import { ACTIVITY_POLL_MS, ACTIVITY_STATES, KNOWN_TYPES, shortDuration, stateLook } from "@/lib/activity";
+import { ACTIVITY_POLL_MS, ACTIVITY_STATES, KNOWN_TYPES, shortDuration, stateLook, typeKey } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
@@ -105,7 +105,7 @@ const stateOptions = computed(() => [
 ]);
 const typeOptions = computed(() => [
   { value: "", label: t("activity.filters.any") },
-  ...KNOWN_TYPES.map((k) => ({ value: k, label: t(`activity.types.${k}`) })),
+  ...KNOWN_TYPES.map((k) => ({ value: k, label: t(typeKey(k)!) })),
 ]);
 const scope = computed(() => {
   if (q("stack_id")) return t("activity.filters.stack", { name: q("stack") || q("stack_id") });
@@ -114,7 +114,8 @@ const scope = computed(() => {
 });
 
 function typeLabel(op: ActivityOperation): string {
-  return (KNOWN_TYPES as readonly string[]).includes(op.type) ? t(`activity.types.${op.type}`) : op.type;
+  const key = typeKey(op.type);
+  return key ? t(key) : op.type;
 }
 function requester(op: ActivityOperation): string {
   if (op.requested_by === "system") return t("activity.system");

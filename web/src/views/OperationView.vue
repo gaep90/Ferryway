@@ -18,7 +18,7 @@ import {
   backupErrorKey,
   isActive,
   isKnownReason,
-  KNOWN_TYPES,
+  typeKey,
   OPERATION_POLL_MS,
   shortDuration,
   stateLook,
@@ -115,7 +115,8 @@ watch(id, () => {
 
 const typeLabel = computed(() => {
   const type = op.value?.type ?? "";
-  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`activity.types.${type}`) : type;
+  const key = typeKey(type);
+  return key ? t(key) : type;
 });
 const title = computed(() => {
   if (!op.value) return "";

@@ -577,6 +577,14 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
         accept(ws, serve_until_backup(ws))
         env.wait_state(op_id, "running")
     env.wait_state(op_id, "unknown")
+    # The orphan scan leaves an operation whose outcome is unknown alone.
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    env.storage.restic_.snapshots_result = [
+        {"id": SNAP_1, "tags": [f"fw-op={op_id}", "fw-kind=data"]}
+    ]
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    assert env.op(op_id)["copy"] is None
     url = f"/api/v1/operations/{op_id}/close"
     r = client.post(url, json={"name": "example"})
     assert r.status_code == 403  # step-up required
@@ -588,6 +596,8 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
     assert body["state"] == "failed" and body["failure_reason"] == "closed_by_admin"
     assert env.rows(select(ResourceLock)) == []
     assert env.rows(select(DataGrant))[0].end_reason == "revoked"
+    # Once closed, the scan records the copy; the late result then reuses it.
+    assert call(env.client, runtime.backups.scan_orphans) == 1
     # A late result changes nothing but is recorded, and its copy is kept.
     result = backup_result(op_id)
     entry = pb.JournalEntry(
@@ -599,6 +609,7 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
         wait_until(lambda: env.op(op_id)["copy"] is not None)
         assert env.op(op_id)["state"] == "failed"
     assert "backup.late_result" in {e.action for e in env.rows(select(AuditEntry))}
+    assert len(env.rows(select(BackupCopy))) == 1
     assert "operation.close" in {e.action for e in env.rows(select(AuditEntry))}
 
 
@@ -681,6 +692,9 @@ def test_orphan_scan(env: Env, node: EnrolledNode) -> None:
     ]
     assert call(env.client, runtime.backups.scan_orphans) == 0
     assert ("unknown_copy", "9" * 64) in env.alerts.events
+    # One alert per foreign snapshot, not one per pass.
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    assert env.alerts.events.count(("unknown_copy", "9" * 64)) == 1
 
 
 def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
@@ -696,7 +710,7 @@ def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
         setup_node(env, ws)
         op_id = env.start()["operation_id"]
         accept(ws, serve_until_backup(ws))
-        result = backup_result(op_id, snapshot="")
+        result = backup_result(op_id, snapshot="", complete=False, unreadable=2)
         result.backup.warnings.append("copy_outcome_unknown")
         send(ws, pb.Frame(operation_result=result))
         env.wait_state(op_id, "succeeded")
@@ -717,6 +731,8 @@ def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
             return bool(copy and copy["data_snapshot_id"] == SNAP_1)
 
         wait_until(copied)
+        copy = env.rows(select(BackupCopy))[0]
+        assert copy.complete is False and copy.unreadable_count == 2
 
 
 def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:

@@ -22,8 +22,13 @@ export const ACTIVITY_STATES: ActivityState[] = [
   "unknown",
 ];
 
-/** Operation types the Activity page names; any other type is shown as its code. */
-export const KNOWN_TYPES = ["backup", "inventory", "definition_read"] as const;
+/** Operation types the Activity page names (stored values); any other type is shown as its code. */
+export const KNOWN_TYPES = ["backup", "inventory", "definition.read"] as const;
+
+/** Catalogue key of an operation type, or null for a type without a name. */
+export function typeKey(type: string): string | null {
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
+}
 
 export const STEP_NAMES = ["prepare", "stop", "copy", "start", "health", "metadata", "close"] as const;
 
