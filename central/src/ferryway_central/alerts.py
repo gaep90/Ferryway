@@ -105,8 +105,8 @@ async def stack_not_restarted(
     container_state: str | None,
 ) -> Alert:
     """The stack is not up after an operation (most severe event). ``container`` is the
-    container that did not come back and ``container_state`` its last state as Docker reports
-    it (``exited (1)``, ``restarting``, ``unhealthy``...); specification, backup steps."""
+    container that did not come back and ``container_state`` the last state the calling stage
+    reports for it (a short fixed word, never log text); specification, backup steps."""
     return await raise_alert(
         db,
         EventId.STACK_NOT_RESTARTED,

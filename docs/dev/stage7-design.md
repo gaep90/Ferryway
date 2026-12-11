@@ -53,7 +53,7 @@ Out:
 | `stack_skipped_node_unreachable` | Stack saltato perché il nodo non era raggiungibile | high | lasting | `node:<id>` | the node is reachable at the next round |
 | `node_unreachable` | Nodo non raggiungibile da 10 minuti | high | lasting | `node:<id>` | the node is reachable again, revoked or deleted (reconciled every monitor tick) |
 | `operation_unknown` | Operazione con esito sconosciuto da più di un'ora | high | lasting | `operation:<id>` | the operation has any other state (reconciled every minute) |
-| `unknown_copy` | Copia sconosciuta trovata in un repository | high | lasting | `repository:<id>` | an administrator closes it |
+| `unknown_copy` | Copia sconosciuta trovata in un repository | high | lasting | `repository:<id>:snapshot:<id>` | an administrator closes it |
 | `copy_incomplete` | Copia incompleta | medium | lasting | `stack:<id>` | the next copy of the stack is complete |
 | `destination_almost_full` | Destinazione quasi piena | medium | lasting | `destination:<id>` | free space is above the threshold again |
 | `certificate_not_renewed` | Certificato di un agente non rinnovato | medium | lasting | `node:<id>` | the node has no late active certificate (reconciled every monitor tick) |
@@ -96,7 +96,9 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
   was `sent`, a `resolved` delivery. An opening delivery still `pending` is `cancelled` and no
   "resolved" is sent: the user hears nothing about a problem that is already over. If that
   opening message was already on its way, the worker records it as `sent` and queues the
-  "resolved" one (both sides lock the delivery row, so exactly one of them queues it).
+  "resolved" one (both sides lock the delivery row, so exactly one of them queues it). The
+  worker locks the channel row first (`FOR NO KEY UPDATE`), in the same order as a channel
+  update or deletion.
 - Parameter values: strings (at most 200 characters), numbers, booleans, null, lists of strings.
   Keys that look like secrets are refused, as in the audit log. Hooks pass names, ids, times and
   counts only: never definitions, variables, passwords or log lines.
@@ -277,10 +279,10 @@ placeholders. A new language needs no Python change.
     stored server, `null` selects the public one (the web form always sends it).
 22. The node monitor decides from the open alerts in the database, not from memory: a failed
     write is retried on the next tick, and after a manual close of an alert whose condition
-    lasts, the next tick (one minute) opens a new alert with a new message.
+    lasts, the next tick (15 s) opens a new alert with a new message.
 23. Unknown copy: one alert per snapshot (key `repository:<id>:snapshot:<id>`): every unknown
     copy may be a forged one (specification, threat table), so each gets its own message.
-24. `stack_not_restarted` carries the container name and its last state as Docker reports it;
+24. `stack_not_restarted` carries the container name and the last state the calling stage reports;
     `round_summary` carries the round duration and, per stack, "name (duration s / downtime s)"
     (specification: backup steps and end of round summary).
 25. The manual close locks the alert row like the system close (`FOR UPDATE` on PostgreSQL).

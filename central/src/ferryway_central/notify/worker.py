@@ -108,7 +108,7 @@ class Notifier:
                 continue
             attempted += 1
             try:
-                result = await self._deliver(delivery_id, key_set, now)
+                result = await self._deliver(delivery_id, channel_id, key_set, now)
             except Exception:
                 log.exception("alert delivery %s failed unexpectedly", delivery_id)
                 continue
@@ -116,7 +116,9 @@ class Notifier:
                 slow.add(channel_id)
         return attempted
 
-    async def _deliver(self, delivery_id: UUID, key_set: KeySet, now: datetime) -> Result | None:
+    async def _deliver(
+        self, delivery_id: UUID, channel_id: UUID, key_set: KeySet, now: datetime
+    ) -> Result | None:
         """Claim, prepare, send and record one delivery; None when there was nothing to send."""
         async with self.session_factory() as db:
             # Claim it: a parallel run (or a second call) skips a delivery being sent.
@@ -148,7 +150,7 @@ class Notifier:
             cfg, message = prepared
             result = await self.sender.send(cfg, message)
         async with self.session_factory() as db:  # a fresh session: the first may be broken
-            await self._record(db, delivery_id, result, now)
+            await self._record(db, delivery_id, channel_id, result, now)
         return result
 
     async def _prepare(
@@ -181,16 +183,28 @@ class Notifier:
         return cfg, message
 
     async def _record(
-        self, db: AsyncSession, delivery_id: UUID, result: Result, now: datetime
+        self,
+        db: AsyncSession,
+        delivery_id: UUID,
+        channel_id: UUID,
+        result: Result,
+        now: datetime,
     ) -> None:
-        # Locked, like the openings in service.close: see the cancelled case below.
+        # Lock order as in a channel update or deletion: the channel, then its deliveries.
+        # "No key update" leaves the key-share lock that a new delivery row takes compatible.
+        # The delivery is locked like the openings in service.close (see the cancelled case).
+        channel = await db.get(
+            AlertChannel,
+            channel_id,
+            populate_existing=True,
+            with_for_update={"key_share": True},
+        )
         delivery = await db.get(
             AlertDelivery, delivery_id, populate_existing=True, with_for_update=True
         )
         if delivery is None:
             await db.commit()
             return
-        channel = await db.get(AlertChannel, delivery.channel_id, populate_existing=True)
         if delivery.status == DeliveryStatus.CANCELLED.value:
             # Cancelled while it was on its way (the alert closed, or the channel was switched
             # off). A message that went out is recorded as sent, and the "resolved" message the
