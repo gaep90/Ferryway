@@ -1,9 +1,13 @@
-// Stage 2 + 3 through the browser against the real central (./dev e2e-ui): setup wizard,
+// Stages 2-4 through the browser against the real central (./dev e2e-ui): setup wizard,
 // sign-in with password + TOTP, users and audit pages, adding a node with the command the UI
-// shows (run as a real agent container), the node connected, then the Italian interface.
+// shows (run as a real agent container in the node engine), the node connected; stage 4: the
+// Stacks page with the fixtures tests/e2e/run.py deployed on that node (a Compose project and a
+// standalone container), include/exclude choices that persist, the definition shown in clear
+// only after the step-up code, the Portainer instance form; then the Italian interface.
 //
 // Values are invented; the password is generated per run. Environment (set by tests/e2e/run.py):
-// FW_SETUP_CODE, FW_PROJECT, FW_AGENT_HOST, FW_AGENT_PORT.
+// FW_SETUP_CODE, FW_PROJECT, FW_AGENT_HOST, FW_AGENT_PORT, FW_APP_SECRET (planted in the
+// fixture's .env), FW_PORTAINER_URL, FW_PORTAINER_KEY, FW_PORTAINER_VERSION.
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -12,6 +16,9 @@ import { expect, test, type Page } from "@playwright/test";
 const ADMIN = "admin-example";
 const PASSWORD = `e2e-${randomBytes(18).toString("base64url")}`;
 const NODE = "node-example-ui";
+const APP = "fw-e2e-app";
+const SINGLE = "fw-e2e-single";
+const INSTANCE = "portainer-example";
 const AGENT_HOST = process.env.FW_AGENT_HOST ?? "agent.example.test";
 const AGENT_PORT = process.env.FW_AGENT_PORT ?? "8443";
 const RUN_AGENT = fileURLToPath(new URL("../../tests/e2e/fwe2e.py", import.meta.url));
@@ -95,7 +102,7 @@ async function stepUp(page: Page, totp: Totp, mentions: string) {
   await expect(dialog).toBeHidden();
 }
 
-test("setup, sign-in, users, audit, add a node, Italian", async ({ page }) => {
+test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", async ({ page }) => {
   const problems = watchErrors(page);
   let totp!: Totp;
 
@@ -177,7 +184,7 @@ test("setup, sign-in, users, audit, add a node, Italian", async ({ page }) => {
     await page.getByTestId("node-add").click();
     await page.getByTestId("node-name").fill(NODE);
     await expect(page.getByTestId("method-portainer").locator("input")).toBeDisabled();
-    await expect(page.getByTestId("method-portainer")).toContainText("Available later");
+    await expect(page.getByTestId("method-portainer")).toContainText("Register a Portainer instance in Settings first");
     await page.getByTestId("node-add-submit").click();
 
     await stepUp(page, totp, NODE);
@@ -194,6 +201,87 @@ test("setup, sign-in, users, audit, add a node, Italian", async ({ page }) => {
     await expect(page.getByTestId("enrol-connected")).toBeVisible({ timeout: 90_000 });
     await page.getByTestId("enrol-close").click();
     await expect(page.getByTestId(`node-row-${NODE}`)).toContainText("Connected");
+  });
+
+  await test.step("stacks page: a Compose project and a standalone container", async () => {
+    await nav(page, "Stacks");
+    await expect(page.getByRole("heading", { name: "Stacks", level: 1 })).toBeVisible();
+    // The agent sends its inventory right after connecting.
+    const app = page.getByTestId(`stack-row-${APP}`);
+    await expect(app).toBeVisible({ timeout: 60_000 });
+    await expect(app.getByTestId("stack-kind")).toHaveText("Compose project");
+    await expect(app.getByTestId("badge-database")).toBeVisible();
+    await expect(app.getByTestId("stack-containers")).toContainText("2");
+    const single = page.getByTestId(`stack-row-${SINGLE}`);
+    await expect(single.getByTestId("stack-kind")).toHaveText("Container");
+    await expect(page.getByTestId("stack-row-ferryway-agent")).toHaveCount(0);
+  });
+
+  await test.step("stack detail: include/exclude choices persist", async () => {
+    await page.getByTestId(`stack-row-${APP}`).getByRole("link", { name: APP }).click();
+    await expect(page.getByTestId("stack-name")).toHaveText(APP);
+    const data = page.getByTestId("include-/srv/fw-e2e/app/data");
+    await expect(data).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("component-bind-/run/docker.sock").getByTestId("locked")).toBeVisible();
+    await data.click();
+    await expect(data).toHaveAttribute("aria-checked", "false");
+    await page.reload();
+    await expect(page.getByTestId("include-/srv/fw-e2e/app/data")).toHaveAttribute("aria-checked", "false");
+
+    // The standalone container is a backup unit of its own, with the same choices.
+    await nav(page, "Stacks");
+    await page.getByTestId(`stack-row-${SINGLE}`).getByRole("link", { name: SINGLE }).click();
+    await expect(page.getByTestId("stack-name")).toHaveText(SINGLE);
+    const volume = page.getByTestId("include-fw-e2e-single-data");
+    await volume.click();
+    await expect(volume).toHaveAttribute("aria-checked", "false");
+    await page.reload();
+    await expect(page.getByTestId("include-fw-e2e-single-data")).toHaveAttribute("aria-checked", "false");
+  });
+
+  await test.step("definition: masked view, clear view only with the step-up code", async () => {
+    await nav(page, "Stacks");
+    await page.getByTestId(`stack-row-${APP}`).getByRole("link", { name: APP }).click();
+    await page.getByTestId("tab-definition").click();
+    // The central reads the definition of a new stack by itself.
+    await expect(page.getByTestId("version-1")).toBeVisible({ timeout: 90_000 });
+    await expect(page.getByTestId("definition-source")).toContainText("Compose files");
+    await page.getByTestId("view-1").click();
+    const masked = page.getByTestId("masked-text");
+    await expect(masked.first()).toBeVisible();
+    await expect(page.getByTestId("shown-view")).toContainText("APP_SECRET");
+    await expect(page.getByTestId("shown-view")).not.toContainText(env("FW_APP_SECRET"));
+
+    await page.getByTestId("reveal-1").click();
+    await expect(page.getByTestId("revealed-text")).toHaveCount(0);
+    await stepUp(page, totp, APP);
+    await expect(page.getByTestId("shown-clear")).toContainText(env("FW_APP_SECRET"));
+    // Leaving the tab clears the content.
+    await page.getByTestId("tab-components").click();
+    await page.getByTestId("tab-definition").click();
+    await expect(page.getByTestId("shown-clear")).toHaveCount(0);
+  });
+
+  await test.step("Portainer instance form (pinned certificate, step-up)", async () => {
+    await nav(page, "Settings");
+    await page.getByTestId("portainer-add").click();
+    const form = page.getByTestId("portainer-form");
+    await form.getByTestId("portainer-name").fill(INSTANCE);
+    await form.getByTestId("portainer-url").fill(env("FW_PORTAINER_URL"));
+    await form.getByTestId("portainer-key").fill(env("FW_PORTAINER_KEY"));
+    await form.getByTestId("tls-pinned").check();
+    await form.getByTestId("cert-fetch").click();
+    await expect(form.getByTestId("cert-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
+    await form.getByTestId("cert-trust").check();
+    await form.getByTestId("portainer-submit").click();
+    await stepUp(page, totp, INSTANCE);
+    const row = page.getByTestId(`portainer-${INSTANCE}`);
+    await expect(row).toContainText(env("FW_PORTAINER_VERSION"));
+    await page.getByTestId(`portainer-envs-${INSTANCE}`).click();
+    // The local-socket environment is the node's engine: matched by engine ID.
+    await expect(page.getByTestId("environment-fw-e2e-local").getByTestId("environment-node")).toContainText(NODE, {
+      timeout: 60_000,
+    });
   });
 
   await test.step("Italian interface", async () => {
@@ -222,6 +310,9 @@ test("setup, sign-in, users, audit, add a node, Italian", async ({ page }) => {
     await page.getByTestId("removal-close").click();
 
     await page.getByTestId(`delete-${NODE}`).click();
+    // Linked to the Portainer environment: keep the command path here (the agent container
+    // of this test has another name than the one Portainer would remove).
+    await page.getByTestId("delete-portainer").uncheck();
     await page.getByTestId("typed-name").fill(NODE);
     await page.getByTestId("typed-submit").click();
     await stepUp(page, totp, NODE);

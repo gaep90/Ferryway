@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -17,6 +18,10 @@ from ferryway_central.config import Settings
 from ferryway_central.instance import Lease
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
+
+if TYPE_CHECKING:
+    from ferryway_central.operations.dispatcher import Dispatcher
+    from ferryway_central.portainer.sync import PortainerSync
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)
@@ -59,6 +64,11 @@ class Runtime:
         ),
         repr=False,
     )
+
+    ops: "Dispatcher | None" = field(default=None, repr=False)
+    """Fast reads sent to agents (stage 4); set by the application lifespan."""
+    portainer: "PortainerSync | None" = field(default=None, repr=False)
+    """Portainer environment and stack matching (stage 4); set by the application lifespan."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

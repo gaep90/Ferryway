@@ -7,7 +7,18 @@ import UiInput from "../ui/UiInput.vue";
 
 /** Asks the user to type the exact name of the item before a destructive action. */
 const open = defineModel<boolean>("open", { required: true });
-const props = defineProps<{ title: string; description: string; name: string; confirmLabel: string }>();
+const props = withDefaults(
+  defineProps<{
+    title: string;
+    description: string;
+    name: string;
+    confirmLabel: string;
+    /** Field label and mismatch text; the node wording is the default. */
+    typedLabel?: string;
+    mismatchText?: string;
+  }>(),
+  { typedLabel: "", mismatchText: "" },
+);
 const emit = defineEmits<{ confirm: [typed: string] }>();
 const { t } = useI18n();
 
@@ -21,7 +32,7 @@ watch(open, () => {
 
 function submit() {
   if (typed.value.trim() !== props.name) {
-    error.value = t("nodes.typed.mismatch", { name: props.name });
+    error.value = props.mismatchText || t("nodes.typed.mismatch", { name: props.name });
     return;
   }
   const value = typed.value.trim();
@@ -36,7 +47,7 @@ function submit() {
       <slot />
       <UiInput
         v-model="typed"
-        :label="t('nodes.typed.label', { name })"
+        :label="typedLabel || t('nodes.typed.label', { name })"
         :error="error"
         autocomplete="off"
         spellcheck="false"

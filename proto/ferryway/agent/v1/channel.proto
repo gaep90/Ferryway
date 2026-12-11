@@ -73,6 +73,16 @@ message Inventory {
   string inventory_id = 1;
   int64 taken_at_unix_ms = 2;
   bytes payload = 3; // reserved for stage 4: replaced by typed messages
+  string operation_id = 4;        // set when the inventory answers an "inventory" operation
+  uint32 chunk_index = 5;         // 0-based
+  uint32 chunk_count = 6;         // >= 1; the central assembles chunks by inventory_id
+  InventoryHost host = 7;         // chunk 0 only
+  repeated InvStack stacks = 8;
+  repeated InvVolume volumes = 9;
+  repeated InvNetwork networks = 10;
+  repeated InvImage images = 11;
+  uint32 excluded_ferryway_containers = 12;
+  repeated string warnings = 13;  // short, never secrets
 }
 
 message OperationAccepted {
@@ -127,6 +137,10 @@ message OperationResult {
   OperationOutcome outcome = 2;
   string detail = 3;
   bytes payload = 4; // typed per operation in later stages
+  oneof typed_result {
+    InventoryResult inventory = 5;
+    DefinitionResult definition = 6;
+  }
 }
 
 enum OperationOutcome {
@@ -189,6 +203,10 @@ message Operation {
   string type = 2;
   int64 deadline_unix_ms = 3;
   bytes params = 4; // typed per operation in later stages
+  oneof typed_params {
+    InventoryParams inventory = 5;
+    ReadDefinitionParams read_definition = 6;
+  }
 }
 
 message Cancel {
@@ -204,4 +222,210 @@ message NewCertificate {
 message LogAck {
   string operation_id = 1;
   uint64 seq = 2;
+}
+
+// ---------------------------------------------------------------- inventory and definitions (stage 4)
+
+message InventoryHost {
+  string docker_root_dir = 1;     // "DockerRootDir" of docker info
+  string image_store = 2;         // "containerd" or the graph driver name
+  string api_version = 3;         // negotiated
+}
+
+message InvStack {
+  string key = 1;                 // "compose:<project>" | "container:<name>"
+  StackKind kind = 2;
+  string name = 3;                // project label, or container name without "/"
+  repeated InvContainer containers = 4;
+}
+
+enum StackKind {
+  STACK_KIND_UNSPECIFIED = 0;
+  STACK_KIND_COMPOSE_PROJECT = 1;
+  STACK_KIND_SINGLE_CONTAINER = 2;
+}
+
+message InvContainer {
+  string id = 1;
+  string name = 2;                // without leading "/"
+  string image_ref = 3;           // Config.Image, as given
+  string image_id = 4;            // .Image
+  string state = 5;               // State.Status
+  string health = 6;              // "" (no healthcheck) | starting | healthy | unhealthy
+  string restart_policy = 7;      // no | always | unless-stopped | on-failure
+  uint32 restart_max_retries = 8;
+  int64 created_unix_ms = 9;
+  ComposeLabels compose = 10;     // unset when the container has no com.docker.compose.project
+  repeated InvMount mounts = 11;
+  repeated string networks = 12;  // network names
+  string network_mode = 13;       // HostConfig.NetworkMode, "container:<id>" rewritten to "container:<name>"
+  repeated PublishedPort ports = 14;
+}
+
+message ComposeLabels {
+  string project = 1;
+  string service = 2;
+  string working_dir = 3;
+  repeated string config_files = 4;   // label split on ","
+  string environment_file = 5;        // "" when the label is absent
+  uint32 container_number = 6;        // 0 when absent (one-off)
+  bool oneoff = 7;
+  repeated ComposeDependency depends_on = 8;  // sorted by service
+  string config_hash = 9;
+  string compose_version = 10;        // "" for Portainer stacks
+  // environment_file label split on "," in label order (Compose 5.8.0 joins several
+  // --env-file paths with ","); empty when the label is absent.
+  repeated string environment_files = 11;
+}
+
+message ComposeDependency {
+  string service = 1;
+  string condition = 2;           // service_started | service_healthy | service_completed_successfully
+  bool restart = 3;
+}
+
+message InvMount {
+  MountType type = 1;
+  string source = 2;              // host path (bind) or volume name (volume)
+  string destination = 3;
+  bool read_only = 4;
+  string propagation = 5;
+  bool system_path = 6;           // bind on the fixed exclusion list
+  string system_reason = 7;       // which list entry matched
+}
+
+enum MountType {
+  MOUNT_TYPE_UNSPECIFIED = 0;
+  MOUNT_TYPE_BIND = 1;
+  MOUNT_TYPE_VOLUME = 2;
+  MOUNT_TYPE_TMPFS = 3;
+  MOUNT_TYPE_OTHER = 4;
+}
+
+message PublishedPort {
+  string host_ip = 1;
+  uint32 host_port = 2;
+  uint32 container_port = 3;
+  string protocol = 4;            // tcp | udp | sctp
+}
+
+message InvVolume {
+  string name = 1;
+  string driver = 2;
+  string scope = 3;
+  int64 created_unix_ms = 4;
+  string compose_project = 5;     // label com.docker.compose.project
+  string compose_volume = 6;      // label com.docker.compose.volume
+  VolumeKind kind = 7;
+  string bind_device = 8;         // Options.device, BIND_BACKED only
+  bool anonymous = 9;             // 64-hex name
+}
+
+enum VolumeKind {
+  VOLUME_KIND_UNSPECIFIED = 0;
+  VOLUME_KIND_LOCAL = 1;
+  VOLUME_KIND_BIND_BACKED = 2;    // local, type=none, o=bind
+  VOLUME_KIND_NFS = 3;            // local, Options.type nfs or nfs4
+  VOLUME_KIND_CIFS = 4;           // local, Options.type cifs
+  VOLUME_KIND_PLUGIN = 5;         // driver other than local
+}
+
+message InvNetwork {
+  string id = 1;
+  string name = 2;
+  string driver = 3;
+  string scope = 4;
+  bool internal = 5;
+  bool attachable = 6;
+  bool enable_ipv6 = 7;
+  string compose_project = 8;
+  string compose_network = 9;
+  repeated IpamPool ipam = 10;
+  string parent = 11;             // Options.parent (macvlan/ipvlan), "" otherwise
+}
+
+message IpamPool {
+  string subnet = 1;
+  string gateway = 2;
+  string ip_range = 3;
+}
+
+message InvImage {
+  string id = 1;
+  repeated string repo_tags = 2;
+  repeated string repo_digests = 3;
+  ImageOrigin origin = 4;
+  int64 created_unix_ms = 5;
+  int64 size_bytes = 6;
+}
+
+enum ImageOrigin {
+  IMAGE_ORIGIN_UNSPECIFIED = 0;
+  IMAGE_ORIGIN_UNKNOWN = 1;       // no Identity (API < 1.53, commit, import, classic store)
+  IMAGE_ORIGIN_PULLED = 2;        // Identity.Pull present
+  IMAGE_ORIGIN_BUILT = 3;         // Identity.Build present
+}
+
+message InventoryParams {}
+
+message ReadDefinitionParams {
+  string stack_key = 1;           // InvStack.key from the latest inventory; nothing else
+  bool read_compose_files = 2;    // false for stacks matched to a Portainer stack
+  // Per-service config-hash labels are re-read by the agent; no path ever comes from the central.
+}
+
+message InventoryResult {
+  string inventory_id = 1;
+  uint32 chunk_count = 2;
+}
+
+message DefinitionResult {
+  string stack_key = 1;
+  string working_dir = 2;         // labels of the most recently created container
+  repeated string config_files = 3;
+  string environment_file = 4;
+  bool working_dir_mixed = 5;     // containers of the project disagree
+  repeated DefinitionFile files = 6;
+  repeated string missing_files = 7;
+  DefinitionDrift drift = 8;
+  repeated ServiceHash service_hashes = 9;
+  bytes docker_description = 10;  // normalised JSON (keys sorted, UTF-8); contains secrets
+  string compose_version = 11;    // Compose used by the helper
+  repeated string warnings = 12;
+  repeated string environment_files = 13; // the label split on ",", in label order
+}
+
+message DefinitionFile {
+  string path = 1;                // absolute host path
+  FileRole role = 2;
+  bytes content = 3;
+  string sha256 = 4;              // hex of content
+  int64 mtime_unix_ms = 5;        // informational, never hashed
+}
+
+enum FileRole {
+  FILE_ROLE_UNSPECIFIED = 0;
+  FILE_ROLE_COMPOSE = 1;          // config_files entry
+  FILE_ROLE_DOTENV = 2;           // <working_dir>/.env
+  FILE_ROLE_ENV_FILE_LABEL = 3;   // environment_file label (--env-file)
+  FILE_ROLE_SERVICE_ENV_FILE = 4; // env_file of a service, inside working_dir
+}
+
+message ServiceHash {
+  string service = 1;
+  string label_hash = 2;
+  string current_hash = 3;        // "" when it could not be computed
+  string deployed_compose_version = 4;
+  // The service is in the Compose files (config --hash) but has no container:
+  // label_hash and deployed_compose_version are empty.
+  bool not_deployed = 5;
+}
+
+enum DefinitionDrift {
+  DEFINITION_DRIFT_UNSPECIFIED = 0;
+  DEFINITION_DRIFT_NONE = 1;
+  DEFINITION_DRIFT_NEWER = 2;     // files differ from what the containers run
+  DEFINITION_DRIFT_MOVED = 3;     // a config file is missing
+  DEFINITION_DRIFT_UNKNOWN = 4;   // could not compare
+  DEFINITION_DRIFT_NOT_APPLICABLE = 5; // single container or read_compose_files = false
 }

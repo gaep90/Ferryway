@@ -110,6 +110,15 @@ async def create_token(
     return NewToken(token=token, row=row, replaced=replaced)
 
 
+async def expire_token(db: AsyncSession, token_id: UUID, now: datetime) -> None:
+    """End an unused token now (an installation through Portainer failed; caller commits)."""
+    await db.execute(
+        update(EnrollmentToken)
+        .where(EnrollmentToken.id == token_id, EnrollmentToken.used_at.is_(None))
+        .values(expires_at=now)
+    )
+
+
 @dataclass(frozen=True)
 class AgentInfo:
     """What the agent reports about itself at enrolment."""
@@ -200,6 +209,10 @@ async def enroll(
         connected=False,
         created_at=now,
     )
+    # Installed through Portainer or not, the node is linked to an environment only by the
+    # Portainer matching, when the engine ID of its Hello equals the environment's (design,
+    # agent installation step 6): the token can be read in the container's environment until
+    # used, so a node enrolled with it elsewhere must not inherit the link.
     try:
         issued = pki.issue_client_cert(ca, csr_pem, node.id, now=now, validity=lifetime)
     except pki.CertificateError:

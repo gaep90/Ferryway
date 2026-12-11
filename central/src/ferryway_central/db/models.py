@@ -1,5 +1,6 @@
 """ORM models (stage 2: users, credentials, sessions, settings, audit, CA, lease; stage 3:
-nodes, node certificates, enrolment tokens).
+nodes, node certificates, enrolment tokens; stage 4: operations, node inventories, stacks,
+components, definition versions, Portainer instances).
 
 Conventions: UUIDv7 primary keys assigned at construction (so encrypted columns can use the
 row id in their associated data before a flush), aware UTC timestamps (:class:`UTCDateTime`),
@@ -76,6 +77,71 @@ class CertificateStatus(enum.StrEnum):
     ACTIVE = "active"
     SUPERSEDED = "superseded"
     REVOKED = "revoked"
+
+
+class PortainerMatch(enum.StrEnum):
+    MATCHED = "matched"
+    NONE = "none"
+    DUPLICATE_ENGINE_ID = "duplicate_engine_id"
+
+
+class OperationStatus(enum.StrEnum):
+    PENDING = "pending"
+    SENT = "sent"
+    RUNNING = "running"
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    SKIPPED = "skipped"
+    UNKNOWN = "unknown"
+
+    @classmethod
+    def open(cls) -> tuple["OperationStatus", ...]:
+        """States of an operation that has not finished."""
+        return (cls.PENDING, cls.SENT, cls.RUNNING)
+
+
+class StackKind(enum.StrEnum):
+    """``compose``: a Compose project started outside Portainer; ``portainer``: a Compose
+    project matched to a Portainer stack; ``container``: a standalone container (no Compose
+    labels), a backup unit of its own (owner decision of 10 Dec)."""
+
+    COMPOSE = "compose"
+    PORTAINER = "portainer"
+    CONTAINER = "container"
+
+
+class StackStatus(enum.StrEnum):
+    PRESENT = "present"
+    MISSING = "missing"
+
+
+class DefinitionSource(enum.StrEnum):
+    PORTAINER = "portainer"
+    COMPOSE_FILES = "compose_files"
+    DOCKER = "docker"
+
+
+class DefinitionDrift(enum.StrEnum):
+    NONE = "none"
+    NEWER = "newer"
+    MOVED = "moved"
+    UNKNOWN = "unknown"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class ComponentKind(enum.StrEnum):
+    CONTAINER = "container"
+    VOLUME = "volume"
+    BIND = "bind"
+    NETWORK = "network"
+    IMAGE = "image"
+
+
+class LockedReason(enum.StrEnum):
+    SYSTEM_PATH = "system_path"
+    NETWORK_VOLUME = "network_volume"
+    FERRYWAY = "ferryway"
 
 
 def _in(column: str, values: type[enum.StrEnum]) -> str:
@@ -312,9 +378,15 @@ class Node(Entity):
     clock_skew_ms: Mapped[int | None] = mapped_column(BigInteger)
     docker_reachable: Mapped[bool | None] = mapped_column(Boolean)
     docker_error: Mapped[str | None] = mapped_column(String(512))
-    # Reserved for stage 4 (Portainer); no foreign key until that table exists.
+    # Portainer environment of the node, matched by Docker engine ID (stage 4). No foreign key
+    # and no check constraint: adding them would rebuild the table on SQLite, and dropping the
+    # old table with foreign keys on would cascade to the certificates. Removing an instance
+    # unlinks its nodes in code (:mod:`ferryway_central.portainer.instances`).
     portainer_instance_id: Mapped[UUID | None]
     portainer_endpoint_id: Mapped[int | None] = mapped_column(Integer)
+    portainer_match: Mapped[str | None] = mapped_column(String(32))
+    """A :class:`PortainerMatch` value, or None when not compared: no instance registered (or
+    the node's instance was just removed), or a node not matched yet."""
 
 
 class Certificate(Entity):
@@ -358,3 +430,191 @@ class EnrollmentToken(Entity):
     expires_at: Mapped[datetime] = mapped_column(index=True)
     used_at: Mapped[datetime | None]
     node_id: Mapped[UUID | None] = mapped_column(ForeignKey("nodes.id", ondelete="SET NULL"))
+    # Set when the agent is installed through Portainer (stage 4); no foreign key (see Node).
+    portainer_instance_id: Mapped[UUID | None]
+    portainer_endpoint_id: Mapped[int | None] = mapped_column(Integer)
+
+
+# --- stage 4: Portainer, operations, inventory, stacks, definitions ------------------------
+
+
+class PortainerInstance(Entity):
+    """A registered Portainer instance. ``api_key`` is encrypted. TLS trust: system CAs
+    (both PEM columns empty), the administrator's own CA (``ca_pem``, host name checked) or
+    the certificate Portainer presented (``pinned_cert_pem``, the only trust anchor, host name
+    not checked); at most one of the two is set."""
+
+    __tablename__ = "portainer_instances"
+    __table_args__ = (
+        CheckConstraint("pinned_cert_pem IS NULL OR ca_pem IS NULL", name="one_trust_anchor"),
+    )
+
+    name: Mapped[str] = mapped_column(String(64), unique=True)
+    url: Mapped[str] = mapped_column(String(512))
+    api_key: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted
+    pinned_cert_pem: Mapped[str | None] = mapped_column(Text)
+    ca_pem: Mapped[str | None] = mapped_column(Text)
+    allow_http: Mapped[bool] = mapped_column(Boolean, default=False)
+    version: Mapped[str | None] = mapped_column(String(64))
+    last_ok_at: Mapped[datetime | None]
+    last_error: Mapped[str | None] = mapped_column(String(512))
+
+
+class Operation(Entity):
+    """An operation sent to an agent (minimal form: fast reads). ``id`` is also the wire id.
+    ``params`` holds what the central needs to resend or check the answer (never secrets);
+    ``detail`` is safe text."""
+
+    __tablename__ = "operations"
+    __table_args__ = (CheckConstraint(_in("status", OperationStatus), name="status"),)
+
+    type: Mapped[str] = mapped_column(String(32))
+    node_id: Mapped[UUID] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"), index=True)
+    stack_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("stacks.id", ondelete="SET NULL"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default=OperationStatus.PENDING.value)
+    requested_by: Mapped[str] = mapped_column(String(64))  # user id or "system"
+    params: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    deadline_at: Mapped[datetime]
+    started_at: Mapped[datetime | None]
+    finished_at: Mapped[datetime | None]
+    detail: Mapped[str | None] = mapped_column(String(512))
+
+
+class NodeInventory(Entity):
+    """The latest assembled inventory of a node (no secrets by construction: the agent sends
+    no labels other than Compose's, no environment and no volume options)."""
+
+    __tablename__ = "node_inventories"
+
+    node_id: Mapped[UUID] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"), unique=True)
+    inventory_id: Mapped[str] = mapped_column(String(64))
+    taken_at: Mapped[datetime | None]
+    received_at: Mapped[datetime]
+    content: Mapped[dict[str, Any]] = mapped_column(JSON)
+    docker_root_dir: Mapped[str | None] = mapped_column(String(1024))
+    image_store: Mapped[str | None] = mapped_column(String(64))
+    api_version: Mapped[str | None] = mapped_column(String(16))
+    excluded_ferryway_containers: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Stack(Entity):
+    """A backup unit: a Compose project (``compose``/``portainer``) or a standalone container
+    (``container``). ``id`` is stable (it survives a migration to another node). ``key`` is
+    ``compose:<project>`` or ``container:<name>``, unique per node among stacks that are not
+    deleted. Stacks are never deleted automatically: absent ones become ``missing``."""
+
+    __tablename__ = "stacks"
+    __table_args__ = (
+        CheckConstraint(_in("kind", StackKind), name="kind"),
+        CheckConstraint(_in("status", StackStatus), name="status"),
+        CheckConstraint(_in("definition_source", DefinitionSource), name="definition_source"),
+        CheckConstraint(_in("definition_drift", DefinitionDrift), name="definition_drift"),
+        Index(
+            "uq_stacks_node_key_live",
+            "node_id",
+            "key",
+            unique=True,
+            sqlite_where=text("deleted_at IS NULL"),
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+
+    node_id: Mapped[UUID] = mapped_column(ForeignKey("nodes.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(512))
+    kind: Mapped[str] = mapped_column(String(16))
+    name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(16), default=StackStatus.PRESENT.value)
+    first_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+    portainer_instance_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("portainer_instances.id", ondelete="SET NULL")
+    )
+    portainer_stack_id: Mapped[int | None] = mapped_column(Integer)
+    definition_source: Mapped[str | None] = mapped_column(String(16))
+    definition_drift: Mapped[str | None] = mapped_column(String(16))
+    definition_flags: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    definition_read_at: Mapped[datetime | None]
+    definition_signature: Mapped[str | None] = mapped_column(String(64))
+    """SHA-256 of the sorted ``(service, config_hash)`` pairs (Compose) or of the container
+    ``(ID, name)`` (standalone) at the last successful definition read."""
+    definition_attempt_at: Mapped[datetime | None]
+    """When the last definition read was requested."""
+    definition_attempt_signature: Mapped[str | None] = mapped_column(String(64))
+    definition_failed_reads: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """Reads requested since the last successful one (reset to 0 on success)."""
+    has_database_detected: Mapped[bool] = mapped_column(Boolean, default=True)
+    has_database_override: Mapped[bool | None] = mapped_column(Boolean)
+    max_downtime_minutes: Mapped[int] = mapped_column(Integer, default=30)
+    health_timeout_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    deleted_at: Mapped[datetime | None]
+
+    @property
+    def has_database(self) -> bool:
+        """Effective flag: the user's override, else the detected value."""
+        if self.has_database_override is not None:
+            return self.has_database_override
+        return self.has_database_detected
+
+
+class Component(Entity):
+    """A container, volume, bind folder, network or image of a stack. ``key``: container
+    name, volume name, cleaned host path, network name, image reference (or ID). Effective
+    ``included``: locked -> false; else the override; else true."""
+
+    __tablename__ = "components"
+    __table_args__ = (
+        CheckConstraint(_in("kind", ComponentKind), name="kind"),
+        CheckConstraint(_in("locked_reason", LockedReason), name="locked_reason"),
+        UniqueConstraint("stack_id", "kind", "key"),
+    )
+
+    CHOOSABLE: ClassVar[tuple[str, ...]] = (
+        ComponentKind.VOLUME.value,
+        ComponentKind.BIND.value,
+        ComponentKind.IMAGE.value,
+    )
+    """Kinds with an include/exclude choice (owner decision of 10 Dec)."""
+
+    stack_id: Mapped[UUID] = mapped_column(ForeignKey("stacks.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(16))
+    key: Mapped[str] = mapped_column(String(1024))
+    docker_id: Mapped[str | None] = mapped_column(String(128))
+    summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    present: Mapped[bool] = mapped_column(Boolean, default=True)
+    first_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
+    included_override: Mapped[bool | None] = mapped_column(Boolean)
+    locked_reason: Mapped[str | None] = mapped_column(String(32))
+
+    @property
+    def included(self) -> bool:
+        if self.locked_reason is not None:
+            return False
+        if self.included_override is not None:
+            return self.included_override
+        return True
+
+
+class DefinitionVersion(Entity):
+    """A saved definition of a stack. ``content`` is the encrypted bundle (canonical JSON);
+    ``content_hmac`` its HMAC-SHA256 (hex) with the definition key. A row is written only when
+    the HMAC differs from the stack's latest version."""
+
+    __tablename__ = "definition_versions"
+    __table_args__ = (
+        CheckConstraint(_in("source", DefinitionSource), name="source"),
+        CheckConstraint(_in("drift", DefinitionDrift), name="drift"),
+        UniqueConstraint("stack_id", "version"),
+    )
+
+    stack_id: Mapped[UUID] = mapped_column(ForeignKey("stacks.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(16))
+    content: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted
+    content_hmac: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    drift: Mapped[str | None] = mapped_column(String(16))
+    compose_version: Mapped[str | None] = mapped_column(String(64))
+    operation_id: Mapped[UUID | None]

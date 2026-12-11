@@ -9,9 +9,24 @@ import type {
   MfaResponse,
   NewUser,
   NodeDeleteResponse,
+  NodeDeleteResult,
   NodeEnrollment,
+  NodeDetail,
   NodeInfo,
+  OperationInfo,
+  DefinitionContent,
+  DefinitionDiff,
+  DefinitionVersion,
+  PortainerCertificate,
+  PortainerEnrollment,
+  PortainerEnvironment,
+  PortainerInstance,
+  PortainerInstanceInput,
+  PortainerTestResult,
   RecoveryCodesResponse,
+  StackComponent,
+  StackDetail,
+  StackSummary,
   SetupAdminResponse,
   SetupGlobals,
   SetupStatus,
@@ -103,6 +118,8 @@ export const nodesApi = {
     });
     return Array.isArray(data) ? data : data.items;
   },
+  /** One node with its unattached volumes and networks and its inventory warnings. */
+  get: (id: string) => request<NodeDetail>("GET", `/nodes/${encodeURIComponent(id)}`),
   /** One-time registration command (admin, step-up). The answer holds a secret token: callers
    * keep it in component state only and drop it when the dialog closes. */
   enroll: (name: string, totp: string) =>
@@ -117,11 +134,97 @@ export const nodesApi = {
     );
     return data?.removal_command ?? null;
   },
-  remove: async (id: string, name: string, totp: string): Promise<string | null> => {
+  /** `throughPortainer`: also remove the agent container and its state volume through Portainer
+   * (nodes linked to a Portainer environment). */
+  remove: async (id: string, name: string, totp: string, throughPortainer = false): Promise<NodeDeleteResult> => {
     const data = await request<NodeDeleteResponse | undefined>("DELETE", `/nodes/${encodeURIComponent(id)}`, {
-      body: { name },
+      body: throughPortainer ? { name, remove_through_portainer: true } : { name },
       totp,
     });
-    return data?.removal_command ?? null;
+    return {
+      command: data?.removal_command ?? null,
+      portainerRemoved: typeof data?.portainer_removed === "boolean" ? data.portainer_removed : null,
+      portainerError: data?.portainer_error ?? null,
+      agentInUse: data?.agent_in_use === true,
+    };
   },
+  /** Installs the agent through Portainer (admin, step-up). The enrolment token stays on the
+   * central: the answer holds no secret. */
+  enrollPortainer: (body: { name: string; instance_id: string; endpoint_id: number }, totp: string) =>
+    request<PortainerEnrollment>("POST", "/nodes/enrollment/portainer", { body, totp }),
+  /** Asks the agent for a fresh inventory (admin). */
+  requestInventory: (id: string) =>
+    request<{ operation_id: string }>("POST", `/nodes/${encodeURIComponent(id)}/inventory`),
+};
+
+/** Lists answer either a bare array or `{items: [...]}`. */
+function items<T>(data: T[] | { items: T[] }): T[] {
+  return Array.isArray(data) ? data : data.items;
+}
+
+const stackPath = (id: string) => `/stacks/${encodeURIComponent(id)}`;
+
+export const stacksApi = {
+  list: async (filters: { node_id?: string; status?: string } = {}, opts: { background?: boolean } = {}) =>
+    items(
+      await request<StackSummary[] | { items: StackSummary[] }>("GET", "/stacks", {
+        query: { node_id: filters.node_id, status: filters.status },
+        background: opts.background,
+      }),
+    ),
+  get: (id: string, opts: { background?: boolean } = {}) =>
+    request<StackDetail>("GET", stackPath(id), { background: opts.background }),
+  /** `null` goes back to the detected value. */
+  setDatabase: (id: string, hasDatabase: boolean | null) =>
+    request<StackDetail | undefined>("PATCH", stackPath(id), { body: { has_database: hasDatabase } }),
+  /** `null` goes back to the default (included). */
+  setIncluded: (id: string, componentId: string, included: boolean | null) =>
+    request<StackComponent | undefined>("PATCH", `${stackPath(id)}/components/${encodeURIComponent(componentId)}`, {
+      body: { included },
+    }),
+  /** Removes a missing stack from the catalogue; `name` is typed by the user as confirmation. */
+  remove: (id: string, name: string) => request<unknown>("DELETE", stackPath(id), { body: { name } }),
+  readDefinition: (id: string) => request<{ operation_id: string }>("POST", `${stackPath(id)}/definition/read`),
+};
+
+export const operationsApi = {
+  get: (id: string) =>
+    request<OperationInfo>("GET", `/operations/${encodeURIComponent(id)}`, { background: true }),
+};
+
+/** Saved definitions: administrators only. Views and diffs are masked by the central. */
+export const definitionsApi = {
+  list: async (stackId: string) =>
+    items(await request<DefinitionVersion[] | { items: DefinitionVersion[] }>("GET", `${stackPath(stackId)}/definitions`)),
+  view: (stackId: string, version: number) =>
+    request<DefinitionContent>("GET", `${stackPath(stackId)}/definitions/${version}`),
+  diff: (stackId: string, version: number, against: number) =>
+    request<DefinitionDiff>("GET", `${stackPath(stackId)}/definitions/${version}/diff`, { query: { against } }),
+  /** Clear content (step-up, audited). Callers keep it in component state only. */
+  reveal: (stackId: string, version: number, totp: string) =>
+    request<DefinitionContent>("POST", `${stackPath(stackId)}/definitions/${version}/reveal`, { totp }),
+  download: async (stackId: string, version: number, totp: string) => {
+    const res = await send("POST", `${stackPath(stackId)}/definitions/${version}/download`, { totp });
+    return res.blob();
+  },
+};
+
+const instancePath = (id: string) => `/portainer-instances/${encodeURIComponent(id)}`;
+
+export const portainerApi = {
+  list: async () =>
+    items(await request<PortainerInstance[] | { items: PortainerInstance[] }>("GET", "/portainer-instances")),
+  create: (body: PortainerInstanceInput, totp: string) =>
+    request<PortainerInstance>("POST", "/portainer-instances", { body, totp }),
+  update: (id: string, body: PortainerInstanceInput, totp: string) =>
+    request<PortainerInstance>("PATCH", instancePath(id), { body, totp }),
+  remove: (id: string, name: string, totp: string) =>
+    request<unknown>("DELETE", instancePath(id), { body: { name }, totp }),
+  test: (id: string) => request<PortainerTestResult>("POST", `${instancePath(id)}/test`),
+  /** The certificate a Portainer address presents; nothing is stored and no key is sent. */
+  certificate: (url: string) => request<PortainerCertificate>("POST", "/portainer-instances/certificate", { body: { url } }),
+  environments: async (id: string) =>
+    items(
+      await request<PortainerEnvironment[] | { items: PortainerEnvironment[] }>("GET", `${instancePath(id)}/environments`),
+    ),
 };

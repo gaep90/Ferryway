@@ -1,0 +1,6 @@
+  CapDrop ALL: CapEff:0000000000000000 list dir=denied read .env(1234,0600)=denied read sub/f(2000,0700 dir,0400)=denied read zero(root,0000)=denied write=denied write tmpfs=ok
+PASS: CapDrop ALL alone cannot read other owners' files (negative control)
+  CapDrop ALL + DAC_READ_SEARCH: CapEff:0000000000000004 list dir=ok read .env(1234,0600)=ok read sub/f(2000,0700 dir,0400)=ok read zero(root,0000)=ok write=denied write tmpfs=ok
+PASS: DAC_READ_SEARCH only: lists and reads every file, cannot write the read-only mount
+  CapDrop ALL + DAC_OVERRIDE (comparison): CapEff:0000000000000002 list dir=ok read .env(1234,0600)=ok read sub/f(2000,0700 dir,0400)=ok read zero(root,0000)=ok write=denied write tmpfs=ok
+  Docker default capabilities (comparison): CapEff:00000000a80425fb list dir=ok read .env(1234,0600)=ok read sub/f(2000,0700 dir,0400)=ok read zero(root,0000)=ok write=denied write tmpfs=ok

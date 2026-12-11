@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { LayoutDashboard, LogOut, ScrollText, Server, Settings, Users } from "@lucide/vue";
+import { Layers, LayoutDashboard, LogOut, ScrollText, Server, Settings, Users } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -14,13 +14,17 @@ const router = useRouter();
 
 const links = computed(() =>
   [
-    { to: "/", label: t("nav.overview"), icon: LayoutDashboard, show: true },
-    { to: "/nodes", label: t("nav.nodes"), icon: Server, show: true },
-    { to: "/users", label: t("nav.users"), icon: Users, show: true },
-    { to: "/audit", label: t("nav.audit"), icon: ScrollText, show: auth.isAdmin },
-    { to: "/settings", label: t("nav.settings"), icon: Settings, show: true },
+    { to: "/", label: t("nav.overview"), icon: LayoutDashboard, show: true, exact: true },
+    { to: "/nodes", label: t("nav.nodes"), icon: Server, show: true, exact: true },
+    { to: "/stacks", label: t("nav.stacks"), icon: Layers, show: true, exact: false },
+    { to: "/users", label: t("nav.users"), icon: Users, show: true, exact: true },
+    { to: "/audit", label: t("nav.audit"), icon: ScrollText, show: auth.isAdmin, exact: true },
+    { to: "/settings", label: t("nav.settings"), icon: Settings, show: true, exact: true },
   ].filter((l) => l.show),
 );
+
+const activeClass =
+  "bg-teal-50 font-semibold text-teal-900 ring-1 ring-teal-200 ring-inset dark:bg-teal-950/60 dark:text-teal-100 dark:ring-teal-800";
 
 async function signOut() {
   await auth.logout();
@@ -48,7 +52,8 @@ async function signOut() {
               <RouterLink
                 :to="link.to"
                 class="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm whitespace-nowrap text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                exact-active-class="bg-teal-50 font-semibold text-teal-900 ring-1 ring-teal-200 ring-inset dark:bg-teal-950/60 dark:text-teal-100 dark:ring-teal-800"
+                :exact-active-class="link.exact ? activeClass : ''"
+                :active-class="link.exact ? '' : activeClass"
               >
                 <component :is="link.icon" class="size-4" aria-hidden="true" />
                 {{ link.label }}

@@ -1,11 +1,15 @@
-"""End-to-end tests of stage 3 (``./dev e2e`` and ``./dev e2e-ui``).
+"""End-to-end tests of stages 3 and 4 (``./dev e2e`` and ``./dev e2e-ui``).
 
 Runs inside the runner container (``tests/e2e/Dockerfile``) with the Docker socket and the
 repository mounted at its host path. Modes:
 
 - ``api``: setup through the API, enrolment of real agent containers with the command the
-  central shows, token reuse, revocation, certificate renewal, proxy restart.
-- ``ui``: the same stack, then the Playwright test in ``web/e2e`` drives the browser.
+  central shows, token reuse, revocation, certificate renewal, proxy restart; then stage 4
+  (``stage4.py``): inventory, definitions and drift, Portainer instance, environment matching,
+  agent installation through Portainer, Portainer stack definition, leak checks.
+  ``FW_E2E_PART=stage4`` skips the stage 3 checks (development only).
+- ``ui``: the same stack with the stage 4 fixtures and a Portainer server, then the Playwright
+  test in ``web/e2e`` drives the browser.
 
 The stack is always torn down, also on failure (``./dev`` cleans leftovers as a safety net).
 """
@@ -26,6 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import stage4
 from fwe2e import (
     ADMIN_USER,
     AGENT_HOST,
@@ -122,16 +127,16 @@ REFUSED = "the central refused this node"
 FORGED_IP = "198.51.100.77"
 
 
-def container_file(container: str, path: str) -> str:
+def container_file(container: str, path: str, docker: tuple[str, ...] = ("docker",)) -> str:
     """A file of a container, copied out with ``docker cp`` (the agent image has no shell)."""
     with tempfile.TemporaryDirectory() as tmp:
-        sh("docker", "cp", f"{container}:{path}", tmp)
+        sh(*docker, "cp", f"{container}:{path}", tmp)
         return (Path(tmp) / Path(path).name).read_text()
 
 
-def state_file(container: str, name: str) -> str:
-    """A file of the agent's state volume."""
-    return container_file(container, f"/state/{name}")
+def state_file(stack: Stack, container: str, name: str) -> str:
+    """A file of the agent's state volume (agents run in the node engine)."""
+    return container_file(container, f"/state/{name}", ("docker", "-H", stack.node.host))
 
 
 def request(
@@ -165,12 +170,12 @@ WS_UPGRADE = {
 }
 
 
-def check_agent_port_security(api: Api, agent: str) -> None:
+def check_agent_port_security(stack: Stack, api: Api, agent: str) -> None:
     """The proxy and the internal port refuse forged identities (finding of the stage 3
     review): no client certificate with forged identity headers, /repo, direct requests to the
     app's internal port from another container, and a forged client address at enrolment."""
-    cert_pem = state_file(agent, "cert.pem")
-    ca_pem = state_file(agent, "ca.pem")
+    cert_pem = state_file(stack, agent, "cert.pem")
+    ca_pem = state_file(stack, agent, "ca.pem")
     fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert_pem)).hexdigest()
     tls = ssl.create_default_context(cadata=ca_pem)
     forged = {
@@ -211,7 +216,7 @@ def check_agent_port_security(api: Api, agent: str) -> None:
 
 def since_start(stack: Stack, container: str) -> str:
     """Log of the last start of an agent container."""
-    return stack.logs(container).rsplit("ferryway agent starting", 1)[-1]
+    return stack.agent_logs(container).rsplit("ferryway agent starting", 1)[-1]
 
 
 def test_api(stack: Stack) -> None:
@@ -220,6 +225,19 @@ def test_api(stack: Stack) -> None:
     secrets = [password]
     totp, ca_fingerprint = complete_setup(api, stack.setup_code(), password, secrets)
     login(api, password, totp)
+    if os.environ.get("FW_E2E_PART") == "stage4":
+        enrolment, _agent = enrol(stack, api, totp, "node-example-b", "agent-b")
+        secrets.append(enrolment["token"])
+        node_b = wait_for("the heartbeat", heartbeat_seen(api, "node-example-b"), 60)
+    else:
+        node_b = test_stage3(stack, api, totp, ca_fingerprint, secrets)
+    stage4.test_stage4(stack, api, totp, node_b, secrets)
+
+
+def test_stage3(
+    stack: Stack, api: Api, totp: Totp, ca_fingerprint: str, secrets: list[str]
+) -> dict[str, Any]:
+    """Stage 3 checks; returns node-example-b, still connected (used by stage 4)."""
 
     # 1. Enrolment with the shown command -> connected.
     enrolment, agent_a = enrol(stack, api, totp, "node-example-a", "agent-a")
@@ -232,13 +250,13 @@ def test_api(stack: Stack) -> None:
     assert node_a["protocol_version"] == 1 and not node_a["agent_outdated"], node_a
     assert node_a["docker_reachable"] is True, node_a
     log(f"node-example-a connected (docker {node_a['docker_version']})")
-    check_agent_port_security(api, agent_a)
+    check_agent_port_security(stack, api, agent_a)
 
     # 2. The same token again (second agent, own state) -> refused, no second node.
     reuse = stack.run_agent(enrolment["command"], "agent-reuse")
     wait_for(
         "the reused token to be rejected",
-        lambda: "rejected the enrolment token" in stack.logs(reuse),
+        lambda: "rejected the enrolment token" in stack.agent_logs(reuse),
         60,
     )
     names = [n["name"] for n in api.call("GET", "/nodes")]
@@ -263,7 +281,7 @@ def test_api(stack: Stack) -> None:
     log(f"revocation reached the agent {took:.2f}s after the request")
     node = node_by_name(api, "node-example-a")
     assert node and node["status"] == "revoked" and not node["connected"], node
-    sh("docker", "restart", "-t", "5", agent_a)
+    stack.node.docker("restart", "-t", "5", agent_a)
     wait_for(
         "the restarted revoked agent to be refused",
         lambda: '"reason":"REFUSED_REASON_REVOKED"' in since_start(stack, agent_a),
@@ -317,12 +335,25 @@ def test_api(stack: Stack) -> None:
     proxy_secret = container_file(stack.container("app"), "/data/pki/agent-endpoint/proxy.secret")
     assert len(proxy_secret.strip()) >= 43
     secrets.append(proxy_secret.strip())
-    logged = [stack.container("app"), stack.container("caddy"), agent_a, agent_b]
-    texts = {name: stack.logs(name) for name in logged}
+    texts = {name: stack.logs(name) for name in (stack.container("app"), stack.container("caddy"))}
+    texts |= {name: stack.agent_logs(name) for name in (agent_a, agent_b)}
     for secret in secrets:
         for name, text in texts.items():
             if secret in text:
                 raise E2EError(f"a secret appears in the log of {name}")
+
+    # Stage 4 goes on with node-example-b: certificates of the normal lifetime again, and the
+    # revoked agent removed.
+    api.call(
+        "PATCH",
+        "/settings/nodes",
+        {"cert_lifetime_seconds": 90 * 86400},
+        {STEP_UP: totp.next_code()},
+    )
+    stack.remove_agent(agent_a)
+    node = node_by_name(api, "node-example-b")
+    assert node is not None
+    return node
 
 
 def renewed_from(api: Api, serial: str) -> Callable[[], dict[str, Any] | None]:
@@ -336,6 +367,12 @@ def renewed_from(api: Api, serial: str) -> Callable[[], dict[str, Any] | None]:
 
 def test_ui(stack: Stack) -> None:
     code = stack.setup_code()
+    planted = stage4.Planted()
+    stage4.deploy_fixtures(stack.node, stack.project, planted)
+    portainer = stage4.Portainer(stack.node)
+    stage4.ensure_images(portainer.image)
+    portainer.start()
+    portainer.add_local_environment("fw-e2e-local")
     cmd = ["npx", "--no-install", "playwright", "test", "--config", "e2e/playwright.config.ts"]
     environment = {
         **os.environ,
@@ -345,11 +382,19 @@ def test_ui(stack: Stack) -> None:
         "FW_NETWORK": stack.network,
         "FW_AGENT_HOST": AGENT_HOST,
         "FW_AGENT_PORT": str(AGENT_PORT),
+        "FW_APP_SECRET": planted.dotenv,
+        "FW_PORTAINER_URL": portainer.url,
+        "FW_PORTAINER_KEY": portainer.api_key,
+        "FW_PORTAINER_VERSION": portainer.version,
     }
     log("running the Playwright test")
     result = subprocess.run(cmd, cwd=ROOT / "web", env=environment, check=False)  # noqa: S603
     if result.returncode != 0:
         raise E2EError(f"Playwright test failed ({result.returncode})")
+    values = [*planted.values(), portainer.api_key, portainer.password]
+    for name in (stack.container("app"), stack.container("caddy")):
+        stage4.check_no_leak(f"the log of {name}", stack.logs(name), values)
+    log("no planted secret in the central and proxy logs")
 
 
 def main() -> int:

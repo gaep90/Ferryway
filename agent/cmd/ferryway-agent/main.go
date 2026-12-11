@@ -3,6 +3,8 @@
 //
 // Stage 3: enrolment with the one-time token, the channel to the central
 // (handshake, heartbeats, certificate renewal) and the Docker health check.
+// Stage 4: the inventory and definition.read operations. The subcommand
+// "definition-helper" runs inside a service container (internal/definition).
 package main
 
 import (
@@ -21,14 +23,22 @@ import (
 
 	"ferryway/agent/internal/channel"
 	"ferryway/agent/internal/config"
+	"ferryway/agent/internal/definition"
 	"ferryway/agent/internal/dockerx"
 	"ferryway/agent/internal/enroll"
+	"ferryway/agent/internal/inventory"
+	"ferryway/agent/internal/ops"
 	"ferryway/agent/internal/state"
+	"ferryway/agent/internal/svc"
 	"ferryway/agent/internal/tlsclient"
 	"ferryway/agent/internal/version"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == definition.HelperCommand {
+		// Inside the service container: one request on stdin, one document on stdout.
+		os.Exit(definition.HelperMain(os.Stdin, os.Stdout, definition.ComposeBinary))
+	}
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
 
@@ -117,6 +127,12 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		}
 	}
 
+	scanner := &inventory.Scanner{API: dc, Hostname: os.Hostname}
+	dispatcher := &ops.Dispatcher{
+		Inventory:   &inventory.Collector{Scanner: scanner},
+		Definitions: &definition.Reader{Scanner: scanner, Runner: &svc.Runner{API: dc}},
+		Log:         log.With("component", "ops"),
+	}
 	ch := channel.New(channel.Options{
 		URL:        cfg.ChannelURL(),
 		ServerName: cfg.ServerName(),
@@ -124,6 +140,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		Docker:     mon,
 		NodeName:   nodeName,
 		Log:        log.With("component", "channel"),
+		Ops:        dispatcher,
 	})
 	return ch.Run(ctx)
 }

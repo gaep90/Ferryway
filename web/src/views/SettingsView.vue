@@ -3,6 +3,7 @@ import { Monitor, Moon, Sun } from "@lucide/vue";
 import { reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { authApi } from "@/api/endpoints";
+import PortainerSettings from "@/components/settings/PortainerSettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -65,7 +66,7 @@ function onPasswordChanged() {
 </script>
 
 <template>
-  <section class="max-w-2xl space-y-6">
+  <section class="max-w-3xl space-y-6">
     <h1 class="text-2xl font-semibold">{{ t("settings.title") }}</h1>
 
     <section
@@ -152,6 +153,8 @@ function onPasswordChanged() {
         <UiButton type="submit">{{ t("settings.password.submit") }}</UiButton>
       </form>
     </section>
+
+    <PortainerSettings />
 
     <StepUpDialog
       v-model:open="stepUpOpen"

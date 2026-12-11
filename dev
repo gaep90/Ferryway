@@ -13,6 +13,9 @@ UV_VERSION=0.13.13
 PROTOC_VERSION=36.2
 PROTOC_GEN_GO_VERSION=v1.36.12
 DOCKER_CLI_IMG=docker:29.10.0-cli
+# Minimum supported Engine (stage 4 design, K8): the Go integration tests run against it.
+DIND_IMG=docker:28.0.4-dind
+IT_PACKAGES="definition svc"
 # Same version as @playwright/test in web/package.json.
 PLAYWRIGHT_IMG=mcr.microsoft.com/playwright:v1.65.2-noble
 
@@ -40,7 +43,7 @@ cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff chec
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {
   local id net pg pw
-  id="ferryway-test-$$-$RANDOM"; net="$id"; pg="$id-pg"; pw="test-only-$RANDOM$RANDOM"
+  id="fw-test-$$-$RANDOM"; net="$id"; pg="$id-pg"; pw="test-only-$RANDOM$RANDOM"
   # shellcheck disable=SC2064
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
   docker network create "$net" >/dev/null
@@ -67,6 +70,36 @@ cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
 cmd_go_test() { for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
 cmd_go_lint() { for m in $GO_MODULES; do go_ "cd $m && go vet ./... && test -z \"\$(gofmt -l .)\""; done; }
 cmd_go_fmt() { for m in $GO_MODULES; do go_ "cd $m && gofmt -w ."; done; }
+# Go integration tests (build tag "integration") against a real engine: a throwaway privileged
+# Docker-in-Docker engine (FW_IT_DIND, default the minimum supported Engine 28.0.4) gets the agent
+# image and the compiled test binaries; each binary runs in a container of the agent image with
+# that engine's socket. Nothing runs on this host's engine except the fw-it-* engine container,
+# removed at the end with the agent image, also on failure or interrupt.
+cmd_go_it() {
+  local p dind pkg out=.cache/it
+  p="fw-it-$$-$RANDOM"; dind=${FW_IT_DIND:-$DIND_IMG}
+  # shellcheck disable=SC2064
+  trap "docker rm -f -v $p-engine >/dev/null 2>&1 || true; docker rmi $p-agent >/dev/null 2>&1 || true" EXIT
+  rm -rf "$out"; mkdir -p "$out"
+  go_ "cd agent && for pkg in $IT_PACKAGES; do go test -c -tags integration -o /src/$out/\$pkg.test ./internal/\$pkg; done"
+  docker build -q -f deploy/agent/Dockerfile -t "$p-agent" . >/dev/null
+  docker run -d --privileged --name "$p-engine" "$dind" >/dev/null
+  local i
+  for i in $(seq 1 60); do
+    docker exec "$p-engine" docker info >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && { echo "engine did not start" >&2; docker logs "$p-engine" >&2; return 1; }
+    sleep 1
+  done
+  docker save "$p-agent" | docker exec -i "$p-engine" docker load >/dev/null
+  docker exec "$p-engine" mkdir -p /fw-it/bin /fw-it/work
+  docker cp "$out/." "$p-engine:/fw-it/bin/" >/dev/null
+  for pkg in $IT_PACKAGES; do
+    docker exec "$p-engine" docker run --rm --name fw-it-runner \
+      -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
+      --tmpfs /tmp -e FW_IT_WORK=/fw-it/work -e FW_IT_IMAGE="$p-agent" \
+      --entrypoint "/fw-it/bin/$pkg.test" "$p-agent" -test.v -test.count=1
+  done
+}
 cmd_go_build() { go_ "cd agent && go build -trimpath -o bin/ferryway-agent ./cmd/ferryway-agent"; }
 
 cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
@@ -104,9 +137,10 @@ cmd_images() {
 }
 
 # End-to-end tests (tests/e2e/README.md): build the images, compose central + caddy on a private
-# network and drive them from a runner container (Docker CLI + host socket). Every resource,
-# the central and agent images included, is named fw-e2e-<id>-* and removed at the end, also on
-# failure or interrupt.
+# network and drive them from a runner container (Docker CLI + host socket). Agents, Portainer
+# and the test stacks run in Docker-in-Docker node engines on that network, never on this host's
+# engine. Every resource, the central and agent images included, is named fw-e2e-<id>-* and
+# removed at the end, also on failure or interrupt. FW_E2E_PART=stage4 skips the stage 3 checks.
 e2e_cleanup() { # e2e_cleanup <project>
   local p=$1
   docker rm -f "$p-runner" >/dev/null 2>&1 || true
@@ -128,7 +162,7 @@ e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   docker build -q -t "$p-runner" --build-arg BASE_IMAGE="$2" \
     --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMG" - < tests/e2e/Dockerfile >/dev/null
   docker run --rm --name "$p-runner" -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
-    -e HOME=/tmp -e FW_PROJECT="$p" -e FW_RUNNER="$p-runner" \
+    -e HOME=/tmp -e FW_PROJECT="$p" -e FW_RUNNER="$p-runner" -e FW_E2E_PART -e FW_PORTAINER_VERSION \
     -e FERRYWAY_CENTRAL_IMAGE="$p-central" -e FW_AGENT_IMAGE="$p-agent" -v "$sock:$sock" \
     -v "$ROOT:$ROOT" -w "$ROOT/tests/e2e" "$p-runner" python3 run.py "$1"
 }

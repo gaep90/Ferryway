@@ -217,3 +217,13 @@ def session_of(client: TestClient) -> Iterator[Callable[[Any], list[Any]]]:
             return list(await session.scalars(statement))
 
     yield lambda statement: portal.call(_rows, statement)
+
+
+def settle(client: TestClient) -> None:
+    """Wait for triggered Portainer matching (instance saved, node connected) and the
+    definition reads it requests: background work never changes a result being checked.
+    Triggers run at once in tests (see ``conftest.immediate_portainer_triggers``)."""
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    portal = client.portal
+    assert portal is not None and runtime.portainer is not None
+    portal.call(runtime.portainer.idle)

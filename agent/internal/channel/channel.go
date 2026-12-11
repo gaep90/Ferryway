@@ -55,6 +55,17 @@ type HealthSource interface {
 	Snapshot() dockerx.Health
 }
 
+// Operations runs the operations the central sends (ops.Dispatcher).
+type Operations interface {
+	// Handle processes one Operation frame until its result is sent; called on
+	// its own goroutine. ctx ends with the connection; send is safe for concurrent use.
+	Handle(ctx context.Context, op *agentv1.Operation, send func(*agentv1.Frame) error)
+	// Cancel cancels a running operation.
+	Cancel(operationID string)
+	// PushInventory sends an unsolicited inventory when a fast-read slot is free.
+	PushInventory(ctx context.Context, send func(*agentv1.Frame) error)
+}
+
 // Options configure the client. Zero timings take the defaults of the design.
 type Options struct {
 	URL        string // wss URL of the channel
@@ -63,6 +74,8 @@ type Options struct {
 	Docker     HealthSource
 	NodeName   func() string
 	Log        *slog.Logger
+	// Ops runs operations; nil refuses every operation as an unknown type.
+	Ops Operations
 
 	HeartbeatInterval  time.Duration // 30 s
 	WelcomeTimeout     time.Duration // 15 s (the central waits 10 s for Hello)
@@ -72,6 +85,7 @@ type Options struct {
 	BackoffMin         time.Duration // 1 s
 	BackoffMax         time.Duration // 60 s
 	InstalledCloseWait time.Duration // 30 s: close ourselves if the central does not after CertificateInstalled
+	InventoryInterval  time.Duration // 10 min: unsolicited inventory (also sent after Resync)
 
 	Now    func() time.Time
 	Sleep  func(ctx context.Context, d time.Duration) error
@@ -92,6 +106,7 @@ func (o *Options) defaults() {
 	def(&o.BackoffMin, time.Second)
 	def(&o.BackoffMax, 60*time.Second)
 	def(&o.InstalledCloseWait, 30*time.Second)
+	def(&o.InventoryInterval, 10*time.Minute)
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -330,6 +345,10 @@ func (s *session) run(ctx context.Context) (res result) {
 
 	readCtx, stopRead := context.WithCancel(context.Background())
 	defer stopRead()
+	// Operations started on this connection end with it.
+	opsCtx, stopOps := context.WithCancel(context.Background())
+	defer stopOps()
+	var inventoryTick <-chan time.Time
 	frames := make(chan readResult)
 	go s.readLoop(readCtx, frames)
 
@@ -389,6 +408,9 @@ func (s *session) run(ctx context.Context) (res result) {
 			}
 			go s.ping()
 
+		case <-inventoryTick:
+			go o.Ops.PushInventory(opsCtx, s.send)
+
 		case <-renewal:
 			if err := s.requestRenewal(); err != nil {
 				res.err = err
@@ -430,6 +452,12 @@ func (s *session) run(ctx context.Context) (res result) {
 					defer t.Stop()
 					heartbeat = t.C
 					armRenewal()
+					if o.Ops != nil {
+						go o.Ops.PushInventory(opsCtx, s.send)
+						it := time.NewTicker(o.InventoryInterval)
+						defer it.Stop()
+						inventoryTick = it.C
+					}
 				case *agentv1.Frame_Refused:
 					res.refused = b.Refused
 					_ = s.conn.Close(websocket.StatusNormalClosure, "refused")
@@ -461,7 +489,11 @@ func (s *session) run(ctx context.Context) (res result) {
 					closeAfterInstall = time.After(o.InstalledCloseWait)
 				}
 			case *agentv1.Frame_Operation:
-				// No operation exists in stage 3: refuse explicitly so the central does not wait.
+				if o.Ops != nil {
+					go o.Ops.Handle(opsCtx, b.Operation, s.send)
+					continue
+				}
+				// No operation runner: refuse explicitly so the central does not wait.
 				err := s.send(&agentv1.Frame{Body: &agentv1.Frame_OperationRejected{OperationRejected: &agentv1.OperationRejected{
 					OperationId: b.Operation.GetOperationId(),
 					Reason:      agentv1.RejectReason_REJECT_REASON_UNKNOWN_TYPE,
@@ -472,6 +504,10 @@ func (s *session) run(ctx context.Context) (res result) {
 					return res
 				}
 				log.Warn("operation rejected: unknown type", "operation_id", b.Operation.GetOperationId(), "type", b.Operation.GetType())
+			case *agentv1.Frame_Cancel:
+				if o.Ops != nil {
+					o.Ops.Cancel(b.Cancel.GetOperationId())
+				}
 			default:
 				log.Debug("frame ignored", "type", fmt.Sprintf("%T", f.Body))
 			}

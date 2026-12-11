@@ -1,0 +1,19 @@
+ Container fw-s4-k13-web-1 Started 
+ Container fw-s4-k13e-app-1 Started 
+PASS: standalone binary in a scratch image deploys with the socket and no DOCKER_HOST, HOME or config
+PASS: standalone binary: ps lists the project's 2 services
+  labels: compose version=5.8.0, environment_file of k13e=<work>/fw-s4-k13/alt.env
+PASS: helper profile, CapDrop ALL + DAC_READ_SEARCH: hashes equal both services' labels
+PASS: same, project deployed with --env-file: hashes equal both services' labels
+PASS: same, HOME=/nonexistent and DOCKER_CONFIG unset: hashes equal both services' labels
+PASS: same, DOCKER_CONFIG=/tmp/none: hashes equal both services' labels
+PASS: without DAC_READ_SEARCH the helper cannot read the files (negative control)
+  helper, plugin metadata call: {"SchemaVersion":"0.1.0","Vendor":"DockerInc.","Version":"v5.8.0","ShortDescription":"DockerCompose"}
+  helper, version: Docker Compose version v5.8.0
+== sizes (uncompressed binary, gzip -9)
+  compose-x86_64         32.8 MiB  gzip   11.2 MiB
+  docker-cli-x86_64      33.0 MiB  gzip   10.5 MiB
+  compose-aarch64        30.7 MiB  gzip   10.0 MiB
+  docker-cli-aarch64     31.0 MiB  gzip    9.4 MiB
+  release binary (x86_64) is byte-identical to /docker-compose in docker/compose-bin:v5.8.0
+  agent image today: 13.7 MiB (ferryway-agent:dev, if built)

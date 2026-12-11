@@ -8,6 +8,8 @@ import NotFoundView from "@/views/NotFoundView.vue";
 import OverviewView from "@/views/OverviewView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import SetupView from "@/views/SetupView.vue";
+import StackDetailView from "@/views/StackDetailView.vue";
+import StacksView from "@/views/StacksView.vue";
 import UsersView from "@/views/UsersView.vue";
 
 declare module "vue-router" {
@@ -26,6 +28,8 @@ export const routes: RouteRecordRaw[] = [
   { path: "/login", name: "login", component: LoginView, meta: { public: true, bare: true } },
   { path: "/", name: "overview", component: OverviewView },
   { path: "/nodes", name: "nodes", component: NodesView },
+  { path: "/stacks", name: "stacks", component: StacksView },
+  { path: "/stacks/:id", name: "stack", component: StackDetailView },
   { path: "/users", name: "users", component: UsersView },
   { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
   { path: "/settings", name: "settings", component: SettingsView },

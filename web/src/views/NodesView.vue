@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { Ban, CircleArrowUp, Clock, Container, Plus, Server, Terminal, Trash2, TriangleAlert } from "@lucide/vue";
+import { Anchor, Ban, CircleArrowUp, Clock, Copy, Link, Plus, Server, Terminal, Trash2, TriangleAlert } from "@lucide/vue";
 import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { nodesApi } from "@/api/endpoints";
-import type { NodeEnrollment, NodeInfo } from "@/api/types";
+import { nodesApi, portainerApi } from "@/api/endpoints";
+import type { NodeDeleteResult, NodeEnrollment, NodeInfo, PortainerEnvironment, PortainerInstance } from "@/api/types";
 import CommandBlock from "@/components/CommandBlock.vue";
 import EnrollmentPanel from "@/components/nodes/EnrollmentPanel.vue";
+import NodeInventoryDetails from "@/components/nodes/NodeInventoryDetails.vue";
 import NodeStatusBadge from "@/components/nodes/NodeStatusBadge.vue";
+import PortainerInstallPanel from "@/components/nodes/PortainerInstallPanel.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -14,6 +16,7 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDialog from "@/components/ui/UiDialog.vue";
 import UiInput from "@/components/ui/UiInput.vue";
+import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import { errorKey, type ErrorContext } from "@/lib/errors";
 import { formatDateTime, formatDuration, formatRelative } from "@/lib/format";
@@ -29,6 +32,7 @@ import {
   sameNodeName,
 } from "@/lib/nodes";
 import { type PollRun, usePolling } from "@/lib/polling";
+import { installableEnvironment } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
@@ -102,11 +106,59 @@ const addOpen = ref(false);
 const draftName = ref("");
 const draftError = ref("");
 
-function openAdd(name = "") {
+function openAdd(name = "", how: "command" | "portainer" = "command") {
   draftName.value = name;
   draftError.value = "";
+  method.value = how;
+  envError.value = "";
   addOpen.value = true;
+  void loadInstances();
 }
+
+// Installation through Portainer: instance → environment (supported type, up, not a node yet).
+const method = ref<"command" | "portainer">("command");
+const instances = ref<PortainerInstance[]>([]);
+const instanceId = ref("");
+const environments = ref<PortainerEnvironment[]>([]);
+const environmentsLoading = ref(false);
+const environmentsError = ref("");
+const endpointId = ref("");
+const envError = ref("");
+
+async function loadInstances() {
+  try {
+    instances.value = [...(await portainerApi.list())].sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    // Without instances the Portainer option stays disabled and points to Settings.
+    instances.value = [];
+  }
+  if (!instances.value.some((i) => i.id === instanceId.value)) instanceId.value = instances.value[0]?.id ?? "";
+}
+
+async function loadEnvironments(id: string) {
+  environments.value = [];
+  endpointId.value = "";
+  environmentsError.value = "";
+  if (!id) return;
+  environmentsLoading.value = true;
+  try {
+    const all = await portainerApi.environments(id);
+    if (instanceId.value !== id) return;
+    environments.value = all.filter(installableEnvironment).sort((a, b) => a.name.localeCompare(b.name));
+    endpointId.value = environments.value[0] ? String(environments.value[0].id) : "";
+  } catch (err) {
+    environmentsError.value = t(errorKey(err, "portainer"));
+  } finally {
+    environmentsLoading.value = false;
+  }
+}
+
+watch([instanceId, method], ([id, how]) => {
+  if (how === "portainer") void loadEnvironments(id);
+});
+
+const instanceOptions = computed(() => instances.value.map((i) => ({ value: i.id, label: i.name })));
+const environmentOptions = computed(() => environments.value.map((e) => ({ value: String(e.id), label: e.name })));
 
 function submitAdd() {
   const name = draftName.value.trim();
@@ -114,10 +166,50 @@ function submitAdd() {
   else if (name.length > NODE_NAME_MAX) draftError.value = t("errors.nodeNameLength", { max: NODE_NAME_MAX });
   else if (nodes.value.some((n) => sameNodeName(n.name, name))) draftError.value = t("errors.nodeNameTaken");
   else draftError.value = "";
+  envError.value = "";
+  if (method.value === "portainer") {
+    const instance = instances.value.find((i) => i.id === instanceId.value);
+    const environment = environments.value.find((e) => String(e.id) === endpointId.value);
+    if (!instance || !environment) envError.value = t("errors.required");
+    if (draftError.value || envError.value || !instance || !environment) return;
+    addOpen.value = false;
+    requestPortainerInstall(name, instance, environment);
+    return;
+  }
   if (draftError.value) return;
   addOpen.value = false;
   requestEnrollment(name);
 }
+
+// The enrolment token of a Portainer installation never reaches the browser.
+const install = ref<{ name: string; instance: string; environment: string } | null>(null);
+const installOpen = ref(false);
+
+function requestPortainerInstall(name: string, instance: PortainerInstance, environment: PortainerEnvironment) {
+  askStepUp({
+    summary: t("nodes.confirm.portainer", { name, environment: environment.name, instance: instance.name }),
+    confirmLabel: t("nodes.add.install"),
+    context: "portainerInstall",
+    action: async (code) => {
+      await nodesApi.enrollPortainer({ name, instance_id: instance.id, endpoint_id: environment.id }, code);
+      knownIds.value = new Set(nodes.value.map((n) => n.id));
+      install.value = { name, instance: instance.name, environment: environment.name };
+    },
+    after: () => {
+      installOpen.value = true;
+    },
+  });
+}
+
+const installedNode = computed(() => {
+  const target = install.value;
+  if (!target) return null;
+  return nodes.value.find((n) => !knownIds.value.has(n.id) && sameNodeName(n.name, target.name)) ?? null;
+});
+
+watch(installOpen, (open) => {
+  if (!open) install.value = null;
+});
 
 // The registration command holds a one-time secret: it lives only in this component and is
 // dropped as soon as its dialog closes.
@@ -175,7 +267,25 @@ function askTyped(kind: "revoke" | "delete", node: NodeInfo) {
   Object.assign(typed, { kind, node: { ...node }, open: true });
 }
 
-const removal = reactive({ open: false, kind: "delete" as "revoke" | "delete", name: "", command: "" });
+const removal = reactive({
+  open: false,
+  kind: "delete" as "revoke" | "delete",
+  name: "",
+  command: "",
+  portainerFailed: false,
+  agentInUse: false,
+});
+/** Delete option for a node linked to a Portainer environment (on by default). */
+const removeThroughPortainer = ref(true);
+const typedPortainerLinked = computed(
+  () => typed.kind === "delete" && Boolean(typed.node?.portainer_instance_id && typed.node?.portainer_endpoint_id),
+);
+watch(
+  () => typed.open,
+  (open) => {
+    if (open) removeThroughPortainer.value = true;
+  },
+);
 
 function onTyped(typedName: string) {
   const node = typed.node;
@@ -193,22 +303,37 @@ function onTyped(typedName: string) {
       },
       after: () => {
         success.value = t("nodes.done.revoked", names);
-        if (command) Object.assign(removal, { open: true, kind: "revoke", name: node.name, command });
+        if (command) Object.assign(removal, { open: true, kind: "revoke", name: node.name, command, portainerFailed: false, agentInUse: false });
       },
     });
   } else {
-    let command: string | null = null;
+    let result: NodeDeleteResult = { command: null, portainerRemoved: null, portainerError: null, agentInUse: false };
+    const throughPortainer = typedPortainerLinked.value && removeThroughPortainer.value;
     askStepUp({
       summary: t("nodes.confirm.delete", names),
       confirmLabel: t("nodes.actions.delete"),
       danger: true,
       context: "deleteNode",
       action: async (code) => {
-        command = await nodesApi.remove(node.id, typedName, code);
+        result = await nodesApi.remove(node.id, typedName, code, throughPortainer);
       },
       after: () => {
+        if (result.portainerRemoved === true) {
+          success.value = t("nodes.done.deletedPortainer", names);
+          return;
+        }
         success.value = t("nodes.done.deleted", names);
-        if (command) Object.assign(removal, { open: true, kind: "delete", name: node.name, command });
+        if (result.command) {
+          const agentInUse = result.agentInUse || result.portainerError === "agent_in_use";
+          Object.assign(removal, {
+            open: true,
+            kind: "delete",
+            name: node.name,
+            command: result.command,
+            portainerFailed: result.portainerRemoved === false && !agentInUse,
+            agentInUse,
+          });
+        }
       },
     });
   }
@@ -277,9 +402,21 @@ function onTyped(typedName: string) {
             <th scope="row" class="px-4 py-3 font-medium">
               {{ n.name }}
               <span v-if="n.architecture" class="block text-xs font-normal text-zinc-500">{{ n.architecture }}</span>
+              <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" />
             </th>
             <td class="space-y-1.5 px-4 py-3">
               <NodeStatusBadge :state="nodeState(n)" />
+              <div v-if="n.status !== 'revoked' && n.portainer_match === 'duplicate_engine_id'" data-testid="duplicate-engine">
+                <UiBadge tone="warning" :icon="Copy">{{ t("nodes.duplicateEngine") }}</UiBadge>
+                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">{{ t("nodes.duplicateEngineHint") }}</p>
+              </div>
+              <div v-if="n.status !== 'revoked' && n.inventory_stale" data-testid="inventory-stale">
+                <UiBadge tone="warning" :icon="TriangleAlert">{{ t("nodes.inventoryStale") }}</UiBadge>
+                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">{{ t("nodes.inventoryStaleHint") }}</p>
+              </div>
+              <UiBadge v-if="n.status !== 'revoked' && n.portainer_match === 'matched'" :icon="Link" data-testid="portainer-linked">
+                {{ t("nodes.portainerLinked") }}
+              </UiBadge>
               <div v-if="clockSkew(n) !== null" data-testid="clock-skew">
                 <UiBadge tone="warning" :icon="Clock">{{ t("nodes.clockSkew.badge") }}</UiBadge>
                 <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">
@@ -369,7 +506,7 @@ function onTyped(typedName: string) {
         <fieldset class="space-y-2">
           <legend class="text-sm font-medium">{{ t("nodes.add.method") }}</legend>
           <label class="flex items-start gap-2 text-sm">
-            <input type="radio" name="method" value="command" checked class="mt-0.5 size-4 accent-teal-700" />
+            <input v-model="method" type="radio" name="method" value="command" class="mt-0.5 size-4 accent-teal-700" data-testid="method-command" />
             <span>
               <span class="flex items-center gap-1.5 font-medium">
                 <Terminal class="size-4" aria-hidden="true" />
@@ -378,18 +515,50 @@ function onTyped(typedName: string) {
               <span class="block text-zinc-600 dark:text-zinc-400">{{ t("nodes.add.commandHint") }}</span>
             </span>
           </label>
-          <label class="flex items-start gap-2 text-sm text-zinc-500 dark:text-zinc-500" data-testid="method-portainer">
-            <input type="radio" name="method" value="portainer" disabled class="mt-0.5 size-4" />
+          <label
+            :class="['flex items-start gap-2 text-sm', instances.length === 0 ? 'text-zinc-500 dark:text-zinc-500' : '']"
+            data-testid="method-portainer"
+          >
+            <input
+              v-model="method"
+              type="radio"
+              name="method"
+              value="portainer"
+              :disabled="instances.length === 0"
+              class="mt-0.5 size-4 accent-teal-700"
+            />
             <span>
               <span class="flex flex-wrap items-center gap-1.5 font-medium">
-                <Container class="size-4" aria-hidden="true" />
+                <Anchor class="size-4" aria-hidden="true" />
                 {{ t("nodes.add.portainer") }}
-                <UiBadge>{{ t("nodes.add.later") }}</UiBadge>
               </span>
-              <span class="block">{{ t("nodes.add.portainerHint") }}</span>
+              <span class="block" :class="instances.length ? 'text-zinc-600 dark:text-zinc-400' : ''">{{ t("nodes.add.portainerHint") }}</span>
+              <span v-if="instances.length === 0" class="block" data-testid="portainer-none">
+                {{ t("nodes.add.noInstance") }} ·
+                <RouterLink to="/settings" class="text-teal-800 underline dark:text-teal-300" @click="addOpen = false">{{
+                  t("nodes.add.toSettings")
+                }}</RouterLink>
+              </span>
             </span>
           </label>
         </fieldset>
+        <div v-if="method === 'portainer' && instances.length" class="space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700" data-testid="portainer-choice">
+          <UiSelect v-model="instanceId" :label="t('nodes.add.instance')" :options="instanceOptions" data-testid="portainer-instance" />
+          <p v-if="environmentsLoading" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("nodes.add.loadingEnvironments") }}</p>
+          <UiAlert v-else-if="environmentsError" variant="error">{{ environmentsError }}</UiAlert>
+          <p v-else-if="environments.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="portainer-no-environment">
+            {{ t("nodes.add.noEnvironment") }}
+          </p>
+          <UiSelect
+            v-else
+            v-model="endpointId"
+            :label="t('nodes.add.environment')"
+            :hint="t('nodes.add.environmentHint')"
+            :options="environmentOptions"
+            data-testid="portainer-environment"
+          />
+          <p v-if="envError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ envError }}</p>
+        </div>
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="addOpen = false">{{ t("common.cancel") }}</UiButton>
           <UiButton type="submit" data-testid="node-add-submit">{{ t("common.continue") }}</UiButton>
@@ -415,6 +584,24 @@ function onTyped(typedName: string) {
       </div>
     </UiDialog>
 
+    <UiDialog
+      v-model:open="installOpen"
+      wide
+      :title="t('nodes.portainerInstall.title', { name: install?.name ?? '' })"
+      :description="t('nodes.portainerInstall.intro')"
+    >
+      <PortainerInstallPanel
+        v-if="install"
+        :name="install.name"
+        :instance="install.instance"
+        :environment="install.environment"
+        :node="installedNode"
+      />
+      <div class="mt-4 flex justify-end">
+        <UiButton variant="secondary" data-testid="install-close" @click="installOpen = false">{{ t("common.close") }}</UiButton>
+      </div>
+    </UiDialog>
+
     <TypedNameDialog
       v-model:open="typed.open"
       :name="typed.node?.name ?? ''"
@@ -434,6 +621,10 @@ function onTyped(typedName: string) {
           <li>{{ t("nodes.delete.point2") }}</li>
         </template>
       </ul>
+      <label v-if="typedPortainerLinked" class="flex items-start gap-2 text-sm">
+        <input v-model="removeThroughPortainer" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="delete-portainer" />
+        <span>{{ t("nodes.delete.portainer") }}</span>
+      </label>
     </TypedNameDialog>
 
     <UiDialog
@@ -442,7 +633,13 @@ function onTyped(typedName: string) {
       :title="t(removal.kind === 'revoke' ? 'nodes.removal.revokedTitle' : 'nodes.removal.title', { name: removal.name })"
       :description="t(removal.kind === 'revoke' ? 'nodes.removal.revokedIntro' : 'nodes.removal.intro')"
     >
-      <CommandBlock :command="removal.command" :label="t('nodes.removal.commandLabel')" />
+      <UiAlert v-if="removal.portainerFailed" variant="warning" class="mb-3" data-testid="removal-portainer-failed">
+        {{ t("nodes.removal.portainerFailed") }}
+      </UiAlert>
+      <UiAlert v-if="removal.agentInUse" variant="warning" class="mb-3" data-testid="removal-agent-in-use">
+        {{ t("nodes.removal.agentInUse") }}
+      </UiAlert>
+      <CommandBlock v-else :command="removal.command" :label="t('nodes.removal.commandLabel')" />
       <div class="mt-4 flex justify-end">
         <UiButton variant="secondary" data-testid="removal-close" @click="removal.open = false">{{
           t("common.close")

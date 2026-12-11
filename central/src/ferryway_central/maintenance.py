@@ -1,6 +1,8 @@
 """Periodic maintenance: table expiry (``purge_expired``), run at startup and hourly. A purge
 that deletes rows writes an audit entry (actor ``system``, action ``maintenance.purge``) with
-the counts."""
+the counts. Finished fast reads (``inventory``, ``definition.read`` operations) older than
+:data:`OPERATIONS_RETENTION` are deleted too, without an audit entry (they are not history;
+later operation types are kept)."""
 
 import asyncio
 import logging
@@ -12,11 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import audit, settings_store
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import MfaChallenge, UserSession
+from ferryway_central.db.models import MfaChallenge, Operation, OperationStatus, UserSession
 
 log = logging.getLogger(__name__)
 
 PURGE_EVERY = timedelta(hours=1)
+OPERATIONS_RETENTION = timedelta(days=30)
+PURGED_OPERATION_TYPES = ("inventory", "definition.read")
 
 
 @dataclass(frozen=True)
@@ -50,6 +54,15 @@ async def purge_expired_in(session: AsyncSession, now: datetime | None = None) -
     challenges = await session.execute(
         delete(MfaChallenge).where(MfaChallenge.expires_at < now - grace)
     )
+    operations = await session.execute(
+        delete(Operation).where(
+            Operation.type.in_(PURGED_OPERATION_TYPES),
+            Operation.status.not_in([s.value for s in OperationStatus.open()]),
+            Operation.created_at < now - OPERATIONS_RETENTION,
+        )
+    )
+    if _count(operations):
+        log.info("purged %d finished fast-read operations", _count(operations))
     result = PurgeResult(audit_count, _count(sessions), _count(challenges))
     if any((result.audit_entries, result.sessions, result.mfa_challenges)):
         await audit.record(

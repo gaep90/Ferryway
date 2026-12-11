@@ -17,13 +17,14 @@ dependencies = [
   "cryptography==51.0.1",
   "argon2-cffi==25.1.0",
   "pyotp==2.12.4",
+  # Portainer client (stage 4); the successor of httpx, already used by Starlette's TestClient.
+  "httpx2==2.18.1",
 ]
 
 [project.optional-dependencies]
 dev = [
   "pytest==9.2.0",
   "pytest-asyncio==1.5.0",
-  "httpx2==2.18.1",
   "ruff==0.17.6",
   "mypy==2.4.1",
 ]

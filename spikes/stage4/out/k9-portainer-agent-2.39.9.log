@@ -1,0 +1,81 @@
+node engine: docker:28.0.4-dind, portainer/agent:2.39.9
+== source: EndpointType and EndpointCreationType enums (portainer/portainer at 2.39.9)
+  EndpointType 1 = DockerEnvironment
+  EndpointType 2 = AgentOnDockerEnvironment
+  EndpointType 3 = AzureEnvironment
+  EndpointType 4 = EdgeAgentOnDockerEnvironment
+  EndpointType 5 = KubernetesLocalEnvironment
+  EndpointType 6 = AgentOnKubernetesEnvironment
+  EndpointType 7 = EdgeAgentOnKubernetesEnvironment
+  EndpointCreationType 1 = localDockerEnvironment
+  EndpointCreationType 2 = agentEnvironment
+  EndpointCreationType 3 = azureEnvironment
+  EndpointCreationType 4 = edgeAgentEnvironment
+  EndpointCreationType 5 = localKubernetesEnvironment
+  agent stack working_dir exists on the node: no
+  its compose file exists in Portainer's data volume: yes
+portainer 2.39.9
+PASS: admin init (200)
+PASS: local environment created (200)
+PASS: agent environment created, EndpointCreationType 2, TLS with skip-verify (200 )
+  second environment on the same agent URL: HTTP 200 
+  edge environment fw-s4-edge {} (no edge agent started): HTTP 200 
+  edge environment fw-s4-edge-docker {'ContainerEngine': 'docker'} (no edge agent started): HTTP 200 
+PASS: GET /api/endpoints
+  endpoint fw-s4-local: Type=1 URL scheme=unix Status=1 TLS=False TLSSkipVerify=False Agent.Version= EdgeKey set=False Snapshots=1
+  endpoint fw-s4-agent: Type=2 URL scheme=tcp Status=1 TLS=True TLSSkipVerify=True Agent.Version=2.39.9 EdgeKey set=False Snapshots=1
+  endpoint fw-s4-agent-dup: Type=2 URL scheme=tcp Status=1 TLS=True TLSSkipVerify=True Agent.Version=2.39.9 EdgeKey set=False Snapshots=1
+  endpoint fw-s4-edge: Type=7 URL scheme=fw-s4-k9-portainer Status=1 TLS=False TLSSkipVerify=False Agent.Version= EdgeKey set=True Snapshots=0
+  endpoint fw-s4-edge-docker: Type=4 URL scheme=fw-s4-k9-portainer Status=1 TLS=False TLSSkipVerify=False Agent.Version= EdgeKey set=True Snapshots=0
+  GET /api/endpoints item keys (30) written to k9-2.39.9-endpoint-keys.txt
+PASS: Type: local socket = 1, agent = 2
+  fw-s4-edge: Type=7 ContainerEngine='' (no edge agent connected)
+  fw-s4-edge-docker: Type=4 ContainerEngine='docker' (no edge agent connected)
+PASS: local: docker/info ID equals the engine's own ID
+  local: docker/version Version=29.10.0 ApiVersion=1.57
+  local: versioned path docker/v1.48/version -> HTTP 200
+PASS: agent: docker/info ID equals the engine's own ID
+  agent: docker/version Version=28.0.4 ApiVersion=1.48
+  agent: versioned path docker/v1.48/version -> HTTP 200
+PASS: agent-dup: docker/info ID equals the engine's own ID
+  agent-dup: docker/version Version=28.0.4 ApiVersion=1.48
+  agent-dup: versioned path docker/v1.48/version -> HTTP 200
+  agent proxy /containers/json?all=1: items direct=2 proxy=2; key sets compared: only via proxy=[]; only direct=[]
+  agent proxy /networks: items direct=1 proxy=1; key sets compared: only via proxy=[]; only direct=[]
+  agent proxy /images/json: items direct=2 proxy=2; key sets compared: only via proxy=[]; only direct=[]
+  agent proxy /volumes: items direct=1 proxy=1; key sets compared: only via proxy=['[].ResourceID']
+PASS: agent proxy: container inspect identical to the engine's answer
+PASS: local: pull by digest, fromImage=<repo>@<digest> (HTTP 200, stream errors=0, present=True)
+    remove busybox@<digest>: HTTP 200
+PASS: local: pull by digest, fromImage=<repo>&tag=<digest> (HTTP 200, stream errors=0, present=True)
+    remove busybox@<digest>: HTTP 200
+PASS: agent: pull by digest, fromImage=<repo>@<digest> (HTTP 200, stream errors=0, present=True)
+    remove busybox@<digest>: HTTP 200
+PASS: agent: pull by digest, fromImage=<repo>&tag=<digest> (HTTP 200, stream errors=0, present=True)
+    remove busybox@<digest>: HTTP 200
+  agent: pull of a non-existent digest: HTTP 404, error in stream=False
+PASS: local: create with socket bind, CapDrop, SecurityOpt, ReadonlyRootfs (201)
+    start without a request body (no Content-Length header): HTTP 204
+PASS: local: container started (204)
+PASS: local: inspect returns CapDrop, SecurityOpt, ReadonlyRootfs, Binds, RestartPolicy as sent
+    labels besides ours: []; compose labels: []
+PASS: local: inside: CapEff=['0000000000000000'] NoNewPrivs=['1']
+PASS: local: second create with the same name -> 409
+PASS: local: DELETE ?force=true&v=true removes the running container (204, then inspect 404)
+    named volume after v=true: inspect 200 (kept), DELETE 204
+PASS: agent: create with socket bind, CapDrop, SecurityOpt, ReadonlyRootfs (201)
+    start without a request body (no Content-Length header): HTTP 400 b'{"message":"starting container with non-empty request body was deprecated since API v1.22 and removed in v1.24"}\n'
+    start with Content-Length: 0: HTTP 400
+    restart of the created container instead of start: HTTP 204
+PASS: agent: container started (204)
+PASS: agent: inspect returns CapDrop, SecurityOpt, ReadonlyRootfs, Binds, RestartPolicy as sent
+    labels besides ours: []; compose labels: []
+PASS: agent: inside: CapEff=['0000000000000000'] NoNewPrivs=['1']
+PASS: agent: second create with the same name -> 409
+PASS: agent: DELETE ?force=true&v=true removes the running container (204, then inspect 404)
+    named volume after v=true: inspect 200 (kept), DELETE 204
+PASS: agent: create Portainer stack (200)
+  agent stack: working_dir=/data/compose/1 ProjectPath=/data/compose/1 EndpointId==agent=True compose version label=''
+PASS: agent: three-part stack match (EndpointId, Name, working_dir == ProjectPath) holds
+  delete stack: 204
+PASS: agent: stack deleted through Portainer, containers gone from the node

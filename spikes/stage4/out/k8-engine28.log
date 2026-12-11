@@ -1,0 +1,201 @@
+== docker:28.0.4-dind: bundled Compose 2.35.0
+ Container fw-s4-k8-web-1  Started
+ Container fw-s4-k8b-app-1 Started 
+PASS: docker:28.0.4-dind: standalone Compose 5.8.0 deploys a project
+PASS: docker:28.0.4-dind: Compose 5.8.0 config --hash equals the up label
+  docker:28.0.4-dind: service app deployed by bundled Compose, 5.8.0 hash equal: yes
+  docker:28.0.4-dind: service web deployed by bundled Compose, 5.8.0 hash equal: no
+== docker:29.10.0-dind: bundled Compose 5.7.1
+ Container fw-s4-k8-app-1 Started 
+ Container fw-s4-k8b-app-1 Started 
+PASS: docker:29.10.0-dind: standalone Compose 5.8.0 deploys a project
+PASS: docker:29.10.0-dind: Compose 5.8.0 config --hash equals the up label
+  docker:29.10.0-dind: service app deployed by bundled Compose, 5.8.0 hash equal: yes
+  docker:29.10.0-dind: service web deployed by bundled Compose, 5.8.0 hash equal: yes
+== raw inventory calls
+== e28@1.48: engine 28.0.4 ApiVersion=1.48 MinAPIVersion=1.24 Driver=overlay2 image store=classic (overlay2) DockerRootDir=/var/lib/docker
+PASS: e28@1.48: containers/json has the fields the inventory needs
+PASS: e28@1.48: containers/{id}/json has the fields the inventory needs
+PASS: e28@1.48: volumes/{name} has the fields the inventory needs
+PASS: e28@1.48: networks/{id} has the fields the inventory needs
+PASS: e28@1.48: images/{id}/json has the fields the inventory needs
+PASS: e28@1.48: info has the fields the inventory needs
+PASS: e28@1.48: version has the fields the inventory needs
+  fw-s4-k8-app-1: compose project=fw-s4-k8 compose version=2.35.0 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=False image Identity=False RepoDigests=0 GraphDriver=True Storage=False image Id==RepoDigests digest=False
+  fw-s4-k8-single: compose project=- compose version=- health=healthy restart=unless-stopped mounts=['volume', 'bind'] HostConfig.Binds=2 HostConfig.Mounts=0 ImageManifestDescriptor=False image Identity=False RepoDigests=0 GraphDriver=True Storage=False image Id==RepoDigests digest=False
+  fw-s4-k8-web-1: compose project=fw-s4-k8 compose version=2.35.0 health=- restart=no mounts=['bind'] HostConfig.Binds=0 HostConfig.Mounts=1 ImageManifestDescriptor=False image Identity=False RepoDigests=0 GraphDriver=True Storage=False image Id==RepoDigests digest=False
+  fw-s4-k8b-app-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=False image Identity=False RepoDigests=0 GraphDriver=True Storage=False image Id==RepoDigests digest=False
+  fw-s4-k8b-web-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=['bind'] HostConfig.Binds=1 HostConfig.Mounts=0 ImageManifestDescriptor=False image Identity=False RepoDigests=0 GraphDriver=True Storage=False image Id==RepoDigests digest=False
+  network fw-s4-k8-net: IPAM.Config=[{'Subnet': '192.0.2.0/24'}]
+  network fw-s4-k8_default: IPAM.Config=[{'Subnet': '172.18.0.0/16', 'Gateway': '172.18.0.1'}]
+  network fw-s4-k8b_default: IPAM.Config=[{'Subnet': '172.19.0.0/16', 'Gateway': '172.19.0.1'}]
+== e29@1.48: engine 29.10.0 ApiVersion=1.57 MinAPIVersion=1.40 Driver=overlayfs image store=containerd DockerRootDir=/var/lib/docker
+PASS: e29@1.48: containers/json has the fields the inventory needs
+PASS: e29@1.48: containers/{id}/json has the fields the inventory needs
+PASS: e29@1.48: volumes/{name} has the fields the inventory needs
+PASS: e29@1.48: networks/{id} has the fields the inventory needs
+PASS: e29@1.48: images/{id}/json has the fields the inventory needs
+PASS: e29@1.48: info has the fields the inventory needs
+PASS: e29@1.48: version has the fields the inventory needs
+  fw-s4-k8-app-1: compose project=fw-s4-k8 compose version=5.7.1 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=True Storage=False image Id==RepoDigests digest=True
+  fw-s4-k8-single: compose project=- compose version=- health=healthy restart=unless-stopped mounts=['bind', 'volume'] HostConfig.Binds=2 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=True Storage=False image Id==RepoDigests digest=True
+  fw-s4-k8-web-1: compose project=fw-s4-k8 compose version=5.7.1 health=- restart=no mounts=['bind'] HostConfig.Binds=1 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=True Storage=False image Id==RepoDigests digest=True
+  fw-s4-k8b-app-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=True Storage=False image Id==RepoDigests digest=True
+  fw-s4-k8b-web-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=['bind'] HostConfig.Binds=1 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=True Storage=False image Id==RepoDigests digest=True
+  network fw-s4-k8-net: IPAM.Config=[{'Subnet': '192.0.2.0/24', 'Gateway': '192.0.2.1'}]
+  network fw-s4-k8_default: IPAM.Config=[{'Subnet': '172.18.0.0/16', 'Gateway': '172.18.0.1'}]
+  network fw-s4-k8b_default: IPAM.Config=[{'Subnet': '172.19.0.0/16', 'Gateway': '172.19.0.1'}]
+== e29@1.57: engine 29.10.0 ApiVersion=1.57 MinAPIVersion=1.40 Driver=overlayfs image store=containerd DockerRootDir=/var/lib/docker
+PASS: e29@1.57: containers/json has the fields the inventory needs
+PASS: e29@1.57: containers/{id}/json has the fields the inventory needs
+PASS: e29@1.57: volumes/{name} has the fields the inventory needs
+PASS: e29@1.57: networks/{id} has the fields the inventory needs
+PASS: e29@1.57: images/{id}/json has the fields the inventory needs
+PASS: e29@1.57: info has the fields the inventory needs
+PASS: e29@1.57: version has the fields the inventory needs
+  fw-s4-k8-app-1: compose project=fw-s4-k8 compose version=5.7.1 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=False Storage=True image Id==RepoDigests digest=True
+  fw-s4-k8-single: compose project=- compose version=- health=healthy restart=unless-stopped mounts=['bind', 'volume'] HostConfig.Binds=2 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=False Storage=True image Id==RepoDigests digest=True
+  fw-s4-k8-web-1: compose project=fw-s4-k8 compose version=5.7.1 health=- restart=no mounts=['bind'] HostConfig.Binds=1 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=False Storage=True image Id==RepoDigests digest=True
+  fw-s4-k8b-app-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=[] HostConfig.Binds=0 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=False Storage=True image Id==RepoDigests digest=True
+  fw-s4-k8b-web-1: compose project=fw-s4-k8b compose version=5.8.0 health=- restart=no mounts=['bind'] HostConfig.Binds=1 HostConfig.Mounts=0 ImageManifestDescriptor=True image Identity=False RepoDigests=1 GraphDriver=False Storage=True image Id==RepoDigests digest=True
+  network fw-s4-k8-net: IPAM.Config=[{'Subnet': '192.0.2.0/24', 'Gateway': '192.0.2.1'}]
+  network fw-s4-k8_default: IPAM.Config=[{'Subnet': '172.18.0.0/16', 'Gateway': '172.18.0.1'}]
+  network fw-s4-k8b_default: IPAM.Config=[{'Subnet': '172.19.0.0/16', 'Gateway': '172.19.0.1'}]
+== key differences e28@1.48 vs e29@1.48
+  only e29@1.48: version: Components[].Details.Module
+  only e29@1.48: version: Components[].Details.ModuleVersion
+  only e28@1.48: info: ProductLicense
+  only e29@1.48: containers/json: ImageManifestDescriptor
+  only e29@1.48: containers/json: ImageManifestDescriptor.annotations
+  only e29@1.48: containers/json: ImageManifestDescriptor.annotations.*
+  only e29@1.48: containers/json: ImageManifestDescriptor.digest
+  only e29@1.48: containers/json: ImageManifestDescriptor.mediaType
+  only e29@1.48: containers/json: ImageManifestDescriptor.platform
+  only e29@1.48: containers/json: ImageManifestDescriptor.platform.architecture
+  only e29@1.48: containers/json: ImageManifestDescriptor.platform.os
+  only e29@1.48: containers/json: ImageManifestDescriptor.size
+  only e28@1.48: containers/{id}/json: Config.OnBuild
+  only e28@1.48: containers/{id}/json: GraphDriver.Data.*
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].BindOptions
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].BindOptions.CreateMountpoint
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].ReadOnly
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].Source
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].Target
+  only e28@1.48: containers/{id}/json: HostConfig.Mounts[].Type
+  only e28@1.48: containers/{id}/json: NetworkSettings.Bridge
+  only e28@1.48: containers/{id}/json: NetworkSettings.EndpointID
+  only e28@1.48: containers/{id}/json: NetworkSettings.Gateway
+  only e28@1.48: containers/{id}/json: NetworkSettings.GlobalIPv6Address
+  only e28@1.48: containers/{id}/json: NetworkSettings.GlobalIPv6PrefixLen
+  only e28@1.48: containers/{id}/json: NetworkSettings.HairpinMode
+  only e28@1.48: containers/{id}/json: NetworkSettings.IPAddress
+  only e28@1.48: containers/{id}/json: NetworkSettings.IPPrefixLen
+  only e28@1.48: containers/{id}/json: NetworkSettings.IPv6Gateway
+  only e28@1.48: containers/{id}/json: NetworkSettings.LinkLocalIPv6Address
+  only e28@1.48: containers/{id}/json: NetworkSettings.LinkLocalIPv6PrefixLen
+  only e28@1.48: containers/{id}/json: NetworkSettings.MacAddress
+  only e28@1.48: containers/{id}/json: NetworkSettings.SecondaryIPAddresses
+  only e28@1.48: containers/{id}/json: NetworkSettings.SecondaryIPv6Addresses
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.annotations
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.annotations.*
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.digest
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.mediaType
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.platform
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.platform.architecture
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.platform.os
+  only e29@1.48: containers/{id}/json: ImageManifestDescriptor.size
+  only e29@1.48: images/json: Descriptor
+  only e29@1.48: images/json: Descriptor.annotations
+  only e29@1.48: images/json: Descriptor.annotations.*
+  only e29@1.48: images/json: Descriptor.digest
+  only e29@1.48: images/json: Descriptor.mediaType
+  only e29@1.48: images/json: Descriptor.size
+  only e28@1.48: images/{id}/json: GraphDriver.Data.*
+  only e29@1.48: images/{id}/json: Descriptor
+  only e29@1.48: images/{id}/json: Descriptor.annotations
+  only e29@1.48: images/{id}/json: Descriptor.annotations.*
+  only e29@1.48: images/{id}/json: Descriptor.digest
+  only e29@1.48: images/{id}/json: Descriptor.mediaType
+  only e29@1.48: images/{id}/json: Descriptor.size
+== key differences e29@1.48 vs e29@1.57
+  only e29@1.48: info: BridgeNfIp6tables
+  only e29@1.48: info: BridgeNfIptables
+  only e29@1.57: info: FirewallBackend
+  only e29@1.57: containers/json: Health
+  only e29@1.57: containers/json: Health.FailingStreak
+  only e29@1.57: containers/json: Health.Status
+  only e29@1.48: containers/{id}/json: GraphDriver
+  only e29@1.48: containers/{id}/json: GraphDriver.Data
+  only e29@1.48: containers/{id}/json: GraphDriver.Name
+  only e29@1.57: containers/{id}/json: Storage
+  only e29@1.57: containers/{id}/json: Storage.RootFS
+  only e29@1.57: containers/{id}/json: Storage.RootFS.Snapshot
+  only e29@1.57: containers/{id}/json: Storage.RootFS.Snapshot.Name
+  only e29@1.57: networks/{id}: Status
+  only e29@1.57: networks/{id}: Status.IPAM
+  only e29@1.57: networks/{id}: Status.IPAM.Subnets
+  only e29@1.57: networks/{id}: Status.IPAM.Subnets.*
+  only e29@1.57: networks/{id}: Status.IPAM.Subnets.*.DynamicIPsAvailable
+  only e29@1.57: networks/{id}: Status.IPAM.Subnets.*.IPsInUse
+  only e29@1.48: images/{id}/json: Author
+  only e29@1.48: images/{id}/json: Comment
+  only e29@1.48: images/{id}/json: Config.AttachStderr
+  only e29@1.48: images/{id}/json: Config.AttachStdin
+  only e29@1.48: images/{id}/json: Config.AttachStdout
+  only e29@1.48: images/{id}/json: Config.Domainname
+  only e29@1.48: images/{id}/json: Config.Entrypoint
+  only e29@1.48: images/{id}/json: Config.Hostname
+  only e29@1.48: images/{id}/json: Config.Image
+  only e29@1.48: images/{id}/json: Config.Labels
+  only e29@1.48: images/{id}/json: Config.OnBuild
+  only e29@1.48: images/{id}/json: Config.OpenStdin
+  only e29@1.48: images/{id}/json: Config.StdinOnce
+  only e29@1.48: images/{id}/json: Config.Tty
+  only e29@1.48: images/{id}/json: Config.User
+  only e29@1.48: images/{id}/json: Config.Volumes
+  only e29@1.48: images/{id}/json: Config.WorkingDir
+  only e29@1.48: images/{id}/json: DockerVersion
+  only e29@1.48: images/{id}/json: GraphDriver
+  only e29@1.48: images/{id}/json: GraphDriver.Data
+  only e29@1.48: images/{id}/json: GraphDriver.Name
+  only e29@1.48: images/{id}/json: Parent
+== agent client module (moby/client v0.6.4), API negotiated
+  e28: engine 28.0.4, server API 1.48 (min 1.24), negotiated 1.48
+  e28: info ID set=true DockerRootDir=/var/lib/docker image store=overlay2
+    /fw-s4-k8-single state=running health="healthy" restart=unless-stopped compose="" mounts=[bind:/bind:rw=false volume:/data:rw=true] networks=[fw-s4-k8-net] manifestDesc=false
+      image: tags=[busybox:1.37] repoDigests=0 identity=false id==containerImage=true
+    /fw-s4-k8b-app-1 state=running health="" restart=no compose="fw-s4-k8b" mounts=[] networks=[fw-s4-k8b_default] manifestDesc=false
+      image: tags=[busybox:1.37] repoDigests=0 identity=false id==containerImage=true
+    /fw-s4-k8b-web-1 state=running health="" restart=no compose="fw-s4-k8b" mounts=[bind:/site:rw=false] networks=[fw-s4-k8b_default] manifestDesc=false
+      image: tags=[busybox:1.37] repoDigests=0 identity=false id==containerImage=true
+    /fw-s4-k8-app-1 state=running health="" restart=no compose="fw-s4-k8" mounts=[] networks=[fw-s4-k8_default] manifestDesc=false
+      image: tags=[busybox:1.37] repoDigests=0 identity=false id==containerImage=true
+    /fw-s4-k8-web-1 state=running health="" restart=no compose="fw-s4-k8" mounts=[bind:/site:rw=false] networks=[fw-s4-k8_default] manifestDesc=false
+      image: tags=[busybox:1.37] repoDigests=0 identity=false id==containerImage=true
+    volume fw-s4-k8-vol driver=local scope=local labels=0
+    network fw-s4-k8-net driver=bridge ipam=[192.0.2.0/24 gw invalid IP]
+    network fw-s4-k8_default driver=bridge ipam=[172.18.0.0/16 gw 172.18.0.1]
+    network fw-s4-k8b_default driver=bridge ipam=[172.19.0.0/16 gw 172.19.0.1]
+PASS: e28: moby client decodes containers, volumes, networks, images and info
+  e29: engine 29.10.0, server API 1.57 (min 1.40), negotiated 1.57
+  e29: info ID set=true DockerRootDir=/var/lib/docker image store=containerd (overlayfs)
+    /fw-s4-k8-single state=running health="healthy" restart=unless-stopped compose="" mounts=[bind:/bind:rw=false volume:/data:rw=true] networks=[fw-s4-k8-net] manifestDesc=true
+      image: tags=[busybox:1.37] repoDigests=1 identity=false id==containerImage=true
+    /fw-s4-k8b-app-1 state=running health="" restart=no compose="fw-s4-k8b" mounts=[] networks=[fw-s4-k8b_default] manifestDesc=true
+      image: tags=[busybox:1.37] repoDigests=1 identity=false id==containerImage=true
+    /fw-s4-k8b-web-1 state=running health="" restart=no compose="fw-s4-k8b" mounts=[bind:/site:rw=false] networks=[fw-s4-k8b_default] manifestDesc=true
+      image: tags=[busybox:1.37] repoDigests=1 identity=false id==containerImage=true
+    /fw-s4-k8-app-1 state=running health="" restart=no compose="fw-s4-k8" mounts=[] networks=[fw-s4-k8_default] manifestDesc=true
+      image: tags=[busybox:1.37] repoDigests=1 identity=false id==containerImage=true
+    /fw-s4-k8-web-1 state=running health="" restart=no compose="fw-s4-k8" mounts=[bind:/site:rw=false] networks=[fw-s4-k8_default] manifestDesc=true
+      image: tags=[busybox:1.37] repoDigests=1 identity=false id==containerImage=true
+    volume fw-s4-k8-vol driver=local scope=local labels=0
+    network fw-s4-k8-net driver=bridge ipam=[192.0.2.0/24 gw 192.0.2.1]
+    network fw-s4-k8_default driver=bridge ipam=[172.18.0.0/16 gw 172.18.0.1]
+    network fw-s4-k8b_default driver=bridge ipam=[172.19.0.0/16 gw 172.19.0.1]
+PASS: e29: moby client decodes containers, volumes, networks, images and info
+== Docker CLI 29.10 (client) against Engine 28
+  client 29.10.0 API 1.48 -> server 28.0.4 API 1.48
+PASS: Docker CLI 29.10 negotiates down to Engine 28.0

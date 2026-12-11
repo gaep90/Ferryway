@@ -16,9 +16,12 @@ from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import StepUpRefusedError
 from ferryway_central.auth.flow import AuthError
 from ferryway_central.nodes.errors import NodeError
+from ferryway_central.operations.dispatcher import OperationRefusedError
+from ferryway_central.portainer.client import PortainerError
 from ferryway_central.security.passwords import HasherBusyError
 from ferryway_central.setup.code import SetupCodeError
 from ferryway_central.setup.wizard import WizardError
+from ferryway_central.stacks.errors import StackError
 
 
 async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
@@ -44,7 +47,10 @@ DOMAIN_ERRORS: tuple[type[Exception], ...] = (
     AccountError,
     HasherBusyError,
     NodeError,
+    OperationRefusedError,
+    PortainerError,
     SetupCodeError,
+    StackError,
     StepUpRefusedError,
     WizardError,
 )

@@ -1,12 +1,19 @@
 # Ferryway
 
-Self-hosted backup, restore and migration of Docker stacks across a few nodes.
+Self-hosted backup, restore and migration of Docker stacks and standalone containers across a
+few nodes.
 
 A **central** (Python, FastAPI) schedules work, holds the catalog and writes encrypted
 backups to destinations. An **agent** (Go) on each Docker node runs a closed set of
 fixed operations: inventory, stop/start a stack, back up, restore. The **web UI** is Vue 3.
 
 > Status: early development (phase 1: nodes, agents, backup, restore). Not usable yet.
+
+## Documentation
+
+- [Installation guide](docs/install.md)
+- [User manual](docs/manual.md)
+- [Architecture](docs/architecture.md) and [security model](docs/security.md)
 
 ## Repository layout
 

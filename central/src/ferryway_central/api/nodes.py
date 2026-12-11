@@ -6,12 +6,13 @@ The enrolment response is the only place where the enrolment token appears (also
 ``command``); it is never stored, logged or audited.
 """
 
-from datetime import datetime
-from typing import Annotated
+from datetime import datetime, timedelta
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, or_, select
 
 from ferryway_central import audit, clock, settings_store
 from ferryway_central.api.schemas import Input
@@ -26,10 +27,19 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.channel import protocol
-from ferryway_central.db.models import Certificate, Node, NodeStatus, Outcome, User
+from ferryway_central.db.models import (
+    Certificate,
+    Node,
+    NodeInventory,
+    NodeStatus,
+    Outcome,
+    User,
+)
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.nodes import commands, enrollment, management
 from ferryway_central.nodes.errors import NodeError
+from ferryway_central.portainer import install
+from ferryway_central.portainer.client import STATUS_UP, PortainerError
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.runtime import Runtime
 from ferryway_central.security import pki
@@ -41,6 +51,7 @@ ADMIN_STEP_UP = [Depends(require_admin), Depends(require_step_up)]
 RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
 Keys = Annotated[KeySet, Depends(get_keys)]
 NodeName = Annotated[str, Field(min_length=1, max_length=64)]
+INVENTORY_STALE_AFTER = timedelta(minutes=30)
 MIN_DOCKER_MAJOR = 28
 """Oldest supported Docker Engine major version (specification, phase 1 versions: Docker
 Engine 28 minimum, still to be confirmed by tests)."""
@@ -79,11 +90,23 @@ class NodeOut(BaseModel):
     certificate: CertificateOut | None
     portainer_instance_id: UUID | None
     portainer_endpoint_id: int | None
+    portainer_match: str | None
+    """``matched``, ``none`` or ``duplicate_engine_id`` (the engine ID is on two nodes or in
+    two Portainer environments: no link is made)."""
+    inventory_received_at: datetime | None
+    inventory_stale: bool
+    """No inventory yet, or the last one is older than 30 minutes."""
     created_at: datetime
     revoked_at: datetime | None
 
     @classmethod
-    def of(cls, node: Node, cert: Certificate | None, runtime: Runtime) -> "NodeOut":
+    def of(
+        cls,
+        node: Node,
+        cert: Certificate | None,
+        runtime: Runtime,
+        inventory_at: datetime | None = None,
+    ) -> "NodeOut":
         hub = runtime.channels
         now = clock.utcnow()
         conn = hub.get(node.id)
@@ -122,6 +145,10 @@ class NodeOut(BaseModel):
             else None,
             portainer_instance_id=node.portainer_instance_id,
             portainer_endpoint_id=node.portainer_endpoint_id,
+            portainer_match=node.portainer_match,
+            inventory_received_at=inventory_at,
+            inventory_stale=node.status == NodeStatus.ACTIVE.value
+            and (inventory_at is None or now - inventory_at > INVENTORY_STALE_AFTER),
             created_at=node.created_at,
             revoked_at=node.revoked_at,
         )
@@ -136,9 +163,21 @@ def docker_outdated(version: str | None) -> bool:
     return major.isdigit() and int(major) < MIN_DOCKER_MAJOR
 
 
+async def _inventory_times(db: Db, node_ids: list[UUID]) -> dict[UUID, datetime]:
+    if not node_ids:
+        return {}
+    rows = await db.execute(
+        select(NodeInventory.node_id, NodeInventory.received_at).where(
+            NodeInventory.node_id.in_(node_ids)
+        )
+    )
+    return {node_id: at for node_id, at in rows.all()}
+
+
 async def _out(db: Db, node: Node, runtime: Runtime) -> NodeOut:
     certs = await management.active_certificates(db, [node.id])
-    return NodeOut.of(node, certs.get(node.id), runtime)
+    times = await _inventory_times(db, [node.id])
+    return NodeOut.of(node, certs.get(node.id), runtime, times.get(node.id))
 
 
 async def _refused(
@@ -147,7 +186,7 @@ async def _refused(
     admin: User,
     action: str,
     target: str | None,
-    err: NodeError,
+    err: NodeError | PortainerError,
     **kw: object,
 ) -> None:
     """Audit a refused change in its own transaction (the step-up code is not spent)."""
@@ -170,7 +209,8 @@ async def _refused(
 async def list_nodes(_user: CurrentUser, db: Db, runtime: RuntimeDep) -> list[NodeOut]:
     nodes = await management.live_nodes(db)
     certs = await management.active_certificates(db, [n.id for n in nodes])
-    return [NodeOut.of(n, certs.get(n.id), runtime) for n in nodes]
+    times = await _inventory_times(db, [n.id for n in nodes])
+    return [NodeOut.of(n, certs.get(n.id), runtime, times.get(n.id)) for n in nodes]
 
 
 class EnrollmentIn(Input):
@@ -243,9 +283,28 @@ async def create_enrollment(
     )
 
 
+class NodeDetailOut(NodeOut):
+    unattached_volumes: list[str]
+    """Volumes with a Compose project label whose project has no container."""
+    unattached_networks: list[str]
+    excluded_ferryway_containers: int
+    inventory_warnings: list[str]
+
+
 @router.get("/{node_id}")
-async def get_node(node_id: UUID, _user: CurrentUser, db: Db, runtime: RuntimeDep) -> NodeOut:
-    return await _out(db, await management.get_live(db, node_id), runtime)
+async def get_node(node_id: UUID, _user: CurrentUser, db: Db, runtime: RuntimeDep) -> NodeDetailOut:
+    node = await management.get_live(db, node_id)
+    out = await _out(db, node, runtime)
+    inv = await db.scalar(select(NodeInventory).where(NodeInventory.node_id == node.id))
+    content: dict[str, Any] = inv.content if inv is not None else {}
+    unattached = content.get("unattached") or {}
+    return NodeDetailOut(
+        **out.model_dump(),
+        unattached_volumes=list(unattached.get("volumes") or []),
+        unattached_networks=list(unattached.get("networks") or []),
+        excluded_ferryway_containers=inv.excluded_ferryway_containers if inv else 0,
+        inventory_warnings=[str(w) for w in content.get("warnings") or []][:50],
+    )
 
 
 class ConfirmIn(Input):
@@ -305,36 +364,258 @@ class DeletedOut(BaseModel):
     name: str
     removal_command: str
     """Run on the node to remove the agent container and its state."""
+    portainer_removed: bool | None = None
+    """With ``remove_through_portainer``: whether Portainer removed the agent container and
+    its state volume (None when not asked)."""
+    portainer_error: str | None = None
+    agent_in_use: bool = False
+    """Another active node runs on the same engine (or Portainer environment): its agent uses
+    the same container and volume names, so nothing must be removed there."""
+
+
+class DeleteIn(ConfirmIn):
+    remove_through_portainer: bool = False
+    """Also remove the agent container and its state volume through Portainer (nodes linked to
+    a Portainer environment)."""
 
 
 @router.delete("/{node_id}", dependencies=ADMIN_STEP_UP)
 async def delete_node(
     node_id: UUID,
-    body: ConfirmIn,
+    body: DeleteIn,
     request: Request,
     admin: AdminUser,
     step_up: StepUpCode,
     db: Db,
+    runtime: RuntimeDep,
 ) -> DeletedOut:
-    """Remove a revoked node from the interface; its history is kept."""
+    """Remove a revoked node from the interface; its history is kept. With
+    ``remove_through_portainer`` the agent container is removed through Portainer too."""
     now = clock.utcnow()
     target = f"node:{node_id}"
     try:
         node = await management.get_live(db, node_id)
         management.check_confirmation(node, body.name)
+        if body.remove_through_portainer and (
+            node.portainer_instance_id is None or node.portainer_endpoint_id is None
+        ):
+            raise NodeError(
+                "the node is not linked to a Portainer environment",
+                status=409,
+                code="not_portainer",
+            )
         await management.soft_delete(db, node, now)
     except NodeError as err:
         await _refused(db, request, admin, "node.delete", target, err)
         raise
+    link = (node.portainer_instance_id, node.portainer_endpoint_id)
+    actor, actor_name = admin.id, admin.username
     await step_up.spend(db)
     await audit.record(
         db,
         action="node.delete",
-        actor=admin.id,
-        actor_name=admin.username,
+        actor=actor,
+        actor_name=actor_name,
         target=target,
         ip=client_ip(request),
         detail={"name": node.name},
     )
     await db.commit()
-    return DeletedOut(id=node.id, name=node.name, removal_command=commands.removal_command())
+    out = DeletedOut(id=node.id, name=node.name, removal_command=commands.removal_command())
+    # The container and volume have fixed names: never remove them while another active node
+    # runs on the same engine or environment (the host was enrolled again).
+    conditions = []
+    if link[0] is not None and link[1] is not None:
+        conditions.append(
+            and_(Node.portainer_instance_id == link[0], Node.portainer_endpoint_id == link[1])
+        )
+    if node.docker_engine_id:
+        conditions.append(Node.docker_engine_id == node.docker_engine_id)
+    other = (
+        await db.scalar(
+            select(Node.id)
+            .where(
+                Node.id != node.id,
+                Node.deleted_at.is_(None),
+                Node.status == NodeStatus.ACTIVE.value,
+                or_(*conditions),
+            )
+            .limit(1)
+        )
+        if conditions
+        else None
+    )
+    out.agent_in_use = other is not None
+    await db.commit()  # no transaction open while Portainer is called
+    if body.remove_through_portainer and link[0] is not None and link[1] is not None:
+        error: PortainerError | None = None
+        try:
+            if other is not None:
+                raise PortainerError(
+                    "another node runs on this engine now; remove the old agent by hand",
+                    code="agent_in_use",
+                    status=409,
+                )
+            if runtime.portainer is None:
+                raise PortainerError("Portainer is not available", code="unavailable")
+            access = await runtime.portainer.access(link[0])
+            async with runtime.portainer.client(access) as client:
+                await install.remove_agent(client, link[1])
+        except PortainerError as err:
+            error = err
+        await audit.record(
+            db,
+            action="node.agent_remove_portainer",
+            outcome=Outcome.FAILURE if error else Outcome.SUCCESS,
+            actor=actor,
+            actor_name=actor_name,
+            target=target,
+            ip=client_ip(request),
+            detail={"name": out.name, **({"reason": error.code} if error else {})},
+        )
+        await db.commit()
+        out.portainer_removed = error is None
+        out.portainer_error = error.code if error else None
+    return out
+
+
+# --- agent installation through Portainer -------------------------------------------------
+
+
+class PortainerEnrollmentIn(Input):
+    name: NodeName
+    instance_id: UUID
+    endpoint_id: Annotated[int, Field(ge=1)]
+
+
+class PendingNode(BaseModel):
+    name: str
+    instance_id: UUID
+    endpoint_id: int
+    container_id: str
+
+
+class PortainerEnrollmentOut(BaseModel):
+    """No secret: the enrolment token stays in the agent container's environment."""
+
+    node_pending: PendingNode
+    expires_at: datetime
+
+
+@router.post(
+    "/enrollment/portainer", status_code=status.HTTP_201_CREATED, dependencies=ADMIN_STEP_UP
+)
+async def enroll_through_portainer(
+    body: PortainerEnrollmentIn,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    keys: Keys,
+    runtime: RuntimeDep,
+) -> PortainerEnrollmentOut:
+    """Install the agent in a Portainer environment: a one-time enrolment token (never
+    returned), then pull, create and start the agent container through Portainer. Refused
+    when the environment's engine is already an active node."""
+    action = "node.enroll_portainer"
+    actor, actor_name = admin.id, admin.username
+    sync = runtime.portainer
+    try:
+        enrollment.check_name(body.name)
+        if sync is None:
+            raise PortainerError("Portainer support is not available", code="unavailable")
+        await db.commit()
+        access = await sync.access(body.instance_id)
+        async with sync.client(access) as client:
+            envs = {env.id: env for env in await client.environments()}
+            env = envs.get(body.endpoint_id)
+            if env is None:
+                raise PortainerError("environment not found", code="not_found", status=404)
+            if not env.supported:
+                raise PortainerError(
+                    "only Docker environments (socket, API or Portainer Agent) are supported",
+                    code="environment_unsupported",
+                    status=422,
+                )
+            if env.status != STATUS_UP:
+                raise PortainerError("the environment is down", code="environment_down", status=409)
+            engine = await client.engine_id(env.id)
+        if engine:
+            taken = await db.scalar(
+                select(Node.id).where(
+                    Node.docker_engine_id == engine,
+                    Node.deleted_at.is_(None),
+                    Node.status == NodeStatus.ACTIVE.value,
+                )
+            )
+            if taken is not None:
+                raise NodeError(
+                    "this environment's Docker engine is already a node", code="engine_in_use"
+                )
+        ca = await pki.load_ca(db, keys.db_secrets)
+        host = await settings_store.get(db, settings_store.AGENT_HOST)
+        port = await settings_store.get(db, settings_store.AGENT_PORT)
+        if ca is None or host is None or port is None:
+            raise NodeError(
+                "the agent address or the certificate authority is missing; finish the setup",
+                status=409,
+                code="not_configured",
+            )
+        image = await settings_store.get(db, settings_store.AGENT_IMAGE)
+        new = await enrollment.create_token(
+            db, name=body.name, created_by=actor, now=clock.utcnow()
+        )
+    except (NodeError, PortainerError) as err:
+        await _refused(db, request, admin, action, None, err, name=body.name)
+        raise
+    new.row.portainer_instance_id = body.instance_id
+    new.row.portainer_endpoint_id = body.endpoint_id
+    await step_up.spend(db)
+    await audit.record(
+        db,
+        action=action,
+        actor=actor,
+        actor_name=actor_name,
+        target=f"enrollment:{new.row.id}",
+        ip=client_ip(request),
+        detail={
+            "name": body.name,
+            "instance": str(body.instance_id),
+            "environment": body.endpoint_id,
+            "expires_at": new.row.expires_at.isoformat(),
+        },
+    )
+    await db.commit()
+    token_id, expires_at = new.row.id, new.row.expires_at
+    spec = commands.agent_spec(
+        image=image,
+        central_url=commands.agent_url(host, port),
+        token=new.token,
+        ca_fingerprint=ca.fingerprint,
+    )
+    try:
+        async with sync.client(access) as client:
+            container_id = await install.install_agent(client, body.endpoint_id, spec)
+    except PortainerError as err:
+        await enrollment.expire_token(db, token_id, clock.utcnow())
+        await audit.record(
+            db,
+            action=action,
+            outcome=Outcome.FAILURE,
+            actor=actor,
+            actor_name=actor_name,
+            target=f"enrollment:{token_id}",
+            ip=client_ip(request),
+            detail={"name": body.name, "reason": err.code},
+        )
+        await db.commit()
+        raise
+    return PortainerEnrollmentOut(
+        node_pending=PendingNode(
+            name=body.name,
+            instance_id=body.instance_id,
+            endpoint_id=body.endpoint_id,
+            container_id=container_id[:64],
+        ),
+        expires_at=expires_at,
+    )

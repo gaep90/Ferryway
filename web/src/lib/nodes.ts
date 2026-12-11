@@ -74,3 +74,33 @@ export function sameNodeName(a: string, b: string): boolean {
 
 /** Longest node name accepted by the form; the central checks the exact rule. */
 export const NODE_NAME_MAX = 64;
+
+/** Inventory warning codes the agent sends (agent, internal/inventory); each has an en and it
+ * text under nodes.details.warnings. */
+export const NODE_WARNINGS = ["own_container_not_found", "docker_api_below_minimum", "config_files_comma", "inspect_failed"] as const;
+
+export interface NodeWarning {
+  code: string;
+  /** What it is about (a project name or an object ID), for the codes that carry one. */
+  detail: string;
+  known: boolean;
+}
+
+/** `code` or `code:detail` entries; anything that is not a short machine code is dropped. */
+export function nodeWarnings(items: readonly string[]): NodeWarning[] {
+  const out: NodeWarning[] = [];
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (typeof item !== "string") continue;
+    const at = item.indexOf(":");
+    const code = at < 0 ? item : item.slice(0, at);
+    if (!/^[a-z][a-z0-9_]{1,63}$/.test(code)) continue;
+    const known = (NODE_WARNINGS as readonly string[]).includes(code);
+    const detail = at < 0 || !known ? "" : item.slice(at + 1).slice(0, 256);
+    const key = `${code}:${detail}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ code, detail, known });
+  }
+  return out;
+}

@@ -69,3 +69,11 @@ func TestShortErrorBounded(t *testing.T) {
 		t.Fatalf("len %d", len(s))
 	}
 }
+
+func TestAPIBelowMinimum(t *testing.T) {
+	for v, want := range map[string]bool{"1.47": true, "1.40": true, "1.48": false, "1.57": false, "": false} {
+		if got := APIBelowMinimum(v); got != want {
+			t.Errorf("%q: got %v", v, got)
+		}
+	}
+}

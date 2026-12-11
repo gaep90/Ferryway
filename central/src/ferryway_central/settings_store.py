@@ -86,6 +86,16 @@ AGENT_IMAGE = SettingDef[str](
 )
 """Agent container image used in the enrolment command."""
 
+# --- stacks -------------------------------------------------------------------------------
+
+DATABASE_IMAGES_EXTRA = SettingDef[list[str]](
+    "stacks.database_images_extra",
+    list[Annotated[str, Field(min_length=1, max_length=255)]],
+    [],
+)
+"""Image names added to the built-in database list
+(:data:`ferryway_central.stacks.database.DATABASE_IMAGES`)."""
+
 
 async def get[T](session: AsyncSession, definition: SettingDef[T]) -> T:
     """Current value of ``definition`` (its default when unset)."""

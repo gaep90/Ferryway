@@ -27,6 +27,18 @@ definitions, Portainer) in progress.
 - Stage 4: `docs/dev/stage4-design.md` (owner decisions of 10 Dec: config-hash drift,
   include/exclude on volumes/binds/images, step-up for Portainer instances, standalone containers
   as backup units). Install guide and user manual being written.
+  `./dev e2e` and `./dev e2e-ui` cover stage 4 (agents in Docker-in-Docker node engines,
+  Portainer CE 2.45.5; `FW_PORTAINER_VERSION=2.39.9` for the other line).
+
+## Overnight plan (10–11 Dec)
+- Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
+  (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
+- Wave B: stage 6 backup (needs 5).
+- Wave C (parallel): stage 8 schedules, stage 9 retention + integrity, stage 10 restore,
+  stage 11 catalog copy + recovery; one integrator merges them in order (migration chain).
+- Wave D: stage 12 closing (leak test, i18n audit, headers, full e2e, docs, local images).
+- Prepared on branch `prep-stage5`: stage 5/6 designs and tool checks, retention and schedule modules.
+- Owner questions collected locally, work continues with the stated defaults.
 
 ## Next steps
 1. Stage 4 commit after e2e.

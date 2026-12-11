@@ -134,6 +134,33 @@ export interface NodeInfo {
   /** protocol_version is older than the central's current version (computed by the central). */
   agent_outdated?: boolean;
   created_at: string;
+  // Stage 4 (docs/dev/stage4-design.md, "Data model" and "Web UI", node page).
+  portainer_instance_id?: string | null;
+  portainer_endpoint_id?: number | null;
+  portainer_match?: "matched" | "none" | "duplicate_engine_id" | null;
+  inventory_received_at?: string | null;
+  /** No inventory yet, or the last one is older than 30 minutes (computed by the central). */
+  inventory_stale?: boolean;
+}
+
+/** GET /nodes/{id}: the node with what its last inventory found outside the stacks. */
+export interface NodeDetail extends NodeInfo {
+  /** Volumes with a Compose project label whose project has no container. */
+  unattached_volumes: string[];
+  unattached_networks: string[];
+  excluded_ferryway_containers: number;
+  /** Agent warning codes (`code` or `code:detail`), never secrets. */
+  inventory_warnings: string[];
+}
+
+/** Answer of DELETE /nodes/{id} when the agent container was also removed through Portainer. */
+export interface NodeDeleteResult {
+  command: string | null;
+  portainerRemoved: boolean | null;
+  /** Machine code of the Portainer failure, when the removal failed. */
+  portainerError: string | null;
+  /** Another active node runs on the same engine: nothing may be removed there. */
+  agentInUse: boolean;
 }
 
 /** One-time answer of POST /nodes/enrollment: `token` is a secret and appears inside `command`. */
@@ -150,4 +177,228 @@ export interface NodeDeleteResponse {
   id: string;
   name: string;
   removal_command: string;
+  portainer_removed?: boolean | null;
+  portainer_error?: string | null;
+  agent_in_use?: boolean;
+}
+
+// Stage 4: stacks, components, definitions, Portainer (docs/dev/stage4-design.md, "Data model",
+// "API" and "Web UI"; central api/stacks.py and api/portainer.py). Fields the client can do
+// without are optional, and lib/stacks.ts derives the displayed values in one place.
+
+/** `container` is a standalone container (owner decision of 10 Dec); `single` is the data-model
+ * name of the same thing, accepted too. */
+export type StackKind = "compose" | "portainer" | "container" | "single";
+export type StackStatus = "present" | "missing";
+export type DefinitionSource = "portainer" | "compose_files" | "docker";
+/** Lower-case names of the protocol's DefinitionDrift values. */
+export type DefinitionDrift = "none" | "newer" | "moved" | "unknown" | "not_applicable";
+export type StackHealth = "healthy" | "unhealthy" | "starting" | "none" | "unknown";
+
+export interface DefinitionFlags {
+  working_dir_mixed?: boolean;
+  portainer_unreachable?: boolean;
+  portainer_hint?: boolean;
+  /** Short warnings, `code` or `code:detail` (for example `built_locally:web`); never secrets. */
+  warnings?: string[];
+}
+
+export interface StackSummary {
+  id: string;
+  node_id: string;
+  node_name?: string | null;
+  key: string;
+  kind: StackKind;
+  name: string;
+  status: StackStatus;
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+  portainer_instance_id?: string | null;
+  portainer_stack_id?: number | string | null;
+  definition_source?: DefinitionSource | null;
+  definition_drift?: DefinitionDrift | null;
+  definition_flags?: DefinitionFlags | null;
+  definition_read_at?: string | null;
+  /** Effective value (override, else detected). */
+  has_database?: boolean | null;
+  has_database_detected?: boolean | null;
+  has_database_override?: boolean | null;
+  /** Counts without one-off containers. */
+  containers_running?: number | null;
+  containers_total?: number | null;
+  health?: StackHealth | null;
+}
+
+export type ComponentKind = "container" | "volume" | "bind" | "network" | "image";
+export type LockedReason = "system_path" | "network_volume" | "ferryway";
+
+/** Inventory fields of a component (`summary`): a subset of the protocol messages. */
+export interface ComponentSummary {
+  // container (InvContainer)
+  image_ref?: string;
+  state?: string;
+  health?: string;
+  restart_policy?: string;
+  compose?: { service?: string; oneoff?: boolean } | null;
+  // volume (InvVolume)
+  driver?: string;
+  kind?: string;
+  anonymous?: boolean;
+  // bind (InvMount) and volume mounts
+  source?: string;
+  destination?: string;
+  destinations?: string[];
+  read_only?: boolean;
+  system_reason?: string;
+  // network (InvNetwork)
+  scope?: string;
+  internal?: boolean;
+  // image (InvImage)
+  repo_tags?: string[];
+  repo_digests?: string[];
+  origin?: string;
+  size_bytes?: number;
+}
+
+export interface StackComponent {
+  id: string;
+  kind: ComponentKind;
+  key: string;
+  docker_id?: string | null;
+  summary?: ComponentSummary | null;
+  present?: boolean;
+  /** Effective choice: locked → false, else override, else true. */
+  included?: boolean;
+  included_override?: boolean | null;
+  locked_reason?: LockedReason | null;
+  /** Volumes, binds and images that are not locked. */
+  choosable?: boolean;
+}
+
+export interface StackDetail extends StackSummary {
+  components: StackComponent[];
+  max_downtime_minutes?: number | null;
+  health_timeout_minutes?: number | null;
+}
+
+export type OperationStatus =
+  | "pending"
+  | "sent"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  | "unknown";
+
+export interface OperationInfo {
+  id: string;
+  type: string;
+  status: OperationStatus;
+  /** Safe text or a short code (for example `unknown_type` from an outdated agent). */
+  detail?: string | null;
+}
+
+export interface DefinitionVersion {
+  version: number;
+  source: DefinitionSource;
+  drift?: DefinitionDrift | null;
+  size_bytes?: number | null;
+  compose_version?: string | null;
+  created_at: string;
+}
+
+/** One file or part of a saved definition (a Compose file, `.env`, Portainer, Docker description). */
+export interface DefinitionPart {
+  /** File path, or `portainer` / `docker` for the non-file parts. */
+  name: string;
+  role?: string | null;
+  content: string;
+}
+
+export interface DefinitionContent {
+  version: number;
+  source?: DefinitionSource;
+  /** False only for the clear view (reveal). */
+  masked?: boolean;
+  parts: DefinitionPart[];
+}
+
+export interface DefinitionDiffPart {
+  name: string;
+  /** Unified diff (3 lines of context) of the masked texts; empty when the part is unchanged. */
+  diff: string;
+}
+
+export interface DefinitionDiff {
+  version: number;
+  against: number;
+  parts: DefinitionDiffPart[];
+}
+
+export interface PortainerInstance {
+  id: string;
+  name: string;
+  url: string;
+  allow_http?: boolean;
+  tls_mode?: "system" | "ca" | "pinned";
+  /** SHA-256 fingerprint of the trusted Portainer certificate, when one is pinned. */
+  pinned_cert_sha256?: string | null;
+  pinned_cert_not_after?: string | null;
+  /** True when the administrator's own CA is stored. */
+  has_ca_pem?: boolean;
+  version?: string | null;
+  /** False for a Portainer version not checked with Ferryway (2.39.x and 2.45.x are). */
+  version_supported?: boolean | null;
+  last_ok_at?: string | null;
+  /** Short safe text; never contains the key. */
+  last_error?: string | null;
+  created_at?: string;
+}
+
+/** Body of POST/PATCH /portainer-instances. `api_key` is write-only; left out on PATCH to keep it. */
+export interface PortainerInstanceInput {
+  name?: string;
+  url?: string;
+  api_key?: string;
+  allow_http?: boolean;
+  pinned_cert_pem?: string | null;
+  ca_pem?: string | null;
+}
+
+export interface PortainerCertificate {
+  sha256: string;
+  subject?: string | null;
+  san?: string[];
+  not_after?: string | null;
+  pem: string;
+}
+
+export interface PortainerTestResult {
+  version?: string | null;
+  environment_count?: number | null;
+  supported?: boolean | null;
+}
+
+export type PortainerMatch = "matched" | "none" | "duplicate_engine_id";
+
+export interface PortainerEnvironment {
+  id: number;
+  name: string;
+  /** Portainer `Type`: 1 Docker API or socket, 2 Agent on Docker; 3 to 7 are not supported. */
+  type: number;
+  type_name?: string;
+  /** Types 1 and 2 only. */
+  supported?: boolean;
+  /** Portainer `Status`: 1 up, 2 down. */
+  status?: number | null;
+  engine_id?: string | null;
+  node_id?: string | null;
+  node_name?: string | null;
+  match?: PortainerMatch | null;
+}
+
+export interface PortainerEnrollment {
+  node_pending?: { name: string; instance_id: string; endpoint_id: number; container_id?: string } | null;
+  expires_at: string;
 }

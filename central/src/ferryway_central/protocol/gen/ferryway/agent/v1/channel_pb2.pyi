@@ -39,6 +39,53 @@ class RefusedReason(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     REFUSED_REASON_REVOKED: _ClassVar[RefusedReason]
     REFUSED_REASON_UNKNOWN_NODE: _ClassVar[RefusedReason]
     REFUSED_REASON_SUPERSEDED: _ClassVar[RefusedReason]
+
+class StackKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STACK_KIND_UNSPECIFIED: _ClassVar[StackKind]
+    STACK_KIND_COMPOSE_PROJECT: _ClassVar[StackKind]
+    STACK_KIND_SINGLE_CONTAINER: _ClassVar[StackKind]
+
+class MountType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MOUNT_TYPE_UNSPECIFIED: _ClassVar[MountType]
+    MOUNT_TYPE_BIND: _ClassVar[MountType]
+    MOUNT_TYPE_VOLUME: _ClassVar[MountType]
+    MOUNT_TYPE_TMPFS: _ClassVar[MountType]
+    MOUNT_TYPE_OTHER: _ClassVar[MountType]
+
+class VolumeKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    VOLUME_KIND_UNSPECIFIED: _ClassVar[VolumeKind]
+    VOLUME_KIND_LOCAL: _ClassVar[VolumeKind]
+    VOLUME_KIND_BIND_BACKED: _ClassVar[VolumeKind]
+    VOLUME_KIND_NFS: _ClassVar[VolumeKind]
+    VOLUME_KIND_CIFS: _ClassVar[VolumeKind]
+    VOLUME_KIND_PLUGIN: _ClassVar[VolumeKind]
+
+class ImageOrigin(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    IMAGE_ORIGIN_UNSPECIFIED: _ClassVar[ImageOrigin]
+    IMAGE_ORIGIN_UNKNOWN: _ClassVar[ImageOrigin]
+    IMAGE_ORIGIN_PULLED: _ClassVar[ImageOrigin]
+    IMAGE_ORIGIN_BUILT: _ClassVar[ImageOrigin]
+
+class FileRole(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    FILE_ROLE_UNSPECIFIED: _ClassVar[FileRole]
+    FILE_ROLE_COMPOSE: _ClassVar[FileRole]
+    FILE_ROLE_DOTENV: _ClassVar[FileRole]
+    FILE_ROLE_ENV_FILE_LABEL: _ClassVar[FileRole]
+    FILE_ROLE_SERVICE_ENV_FILE: _ClassVar[FileRole]
+
+class DefinitionDrift(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    DEFINITION_DRIFT_UNSPECIFIED: _ClassVar[DefinitionDrift]
+    DEFINITION_DRIFT_NONE: _ClassVar[DefinitionDrift]
+    DEFINITION_DRIFT_NEWER: _ClassVar[DefinitionDrift]
+    DEFINITION_DRIFT_MOVED: _ClassVar[DefinitionDrift]
+    DEFINITION_DRIFT_UNKNOWN: _ClassVar[DefinitionDrift]
+    DEFINITION_DRIFT_NOT_APPLICABLE: _ClassVar[DefinitionDrift]
 REJECT_REASON_UNSPECIFIED: RejectReason
 REJECT_REASON_EXPIRED: RejectReason
 REJECT_REASON_DUPLICATE: RejectReason
@@ -60,6 +107,35 @@ REFUSED_REASON_PROTOCOL_VERSION: RefusedReason
 REFUSED_REASON_REVOKED: RefusedReason
 REFUSED_REASON_UNKNOWN_NODE: RefusedReason
 REFUSED_REASON_SUPERSEDED: RefusedReason
+STACK_KIND_UNSPECIFIED: StackKind
+STACK_KIND_COMPOSE_PROJECT: StackKind
+STACK_KIND_SINGLE_CONTAINER: StackKind
+MOUNT_TYPE_UNSPECIFIED: MountType
+MOUNT_TYPE_BIND: MountType
+MOUNT_TYPE_VOLUME: MountType
+MOUNT_TYPE_TMPFS: MountType
+MOUNT_TYPE_OTHER: MountType
+VOLUME_KIND_UNSPECIFIED: VolumeKind
+VOLUME_KIND_LOCAL: VolumeKind
+VOLUME_KIND_BIND_BACKED: VolumeKind
+VOLUME_KIND_NFS: VolumeKind
+VOLUME_KIND_CIFS: VolumeKind
+VOLUME_KIND_PLUGIN: VolumeKind
+IMAGE_ORIGIN_UNSPECIFIED: ImageOrigin
+IMAGE_ORIGIN_UNKNOWN: ImageOrigin
+IMAGE_ORIGIN_PULLED: ImageOrigin
+IMAGE_ORIGIN_BUILT: ImageOrigin
+FILE_ROLE_UNSPECIFIED: FileRole
+FILE_ROLE_COMPOSE: FileRole
+FILE_ROLE_DOTENV: FileRole
+FILE_ROLE_ENV_FILE_LABEL: FileRole
+FILE_ROLE_SERVICE_ENV_FILE: FileRole
+DEFINITION_DRIFT_UNSPECIFIED: DefinitionDrift
+DEFINITION_DRIFT_NONE: DefinitionDrift
+DEFINITION_DRIFT_NEWER: DefinitionDrift
+DEFINITION_DRIFT_MOVED: DefinitionDrift
+DEFINITION_DRIFT_UNKNOWN: DefinitionDrift
+DEFINITION_DRIFT_NOT_APPLICABLE: DefinitionDrift
 
 class Frame(_message.Message):
     __slots__ = ("hello", "heartbeat", "inventory", "operation_accepted", "operation_rejected", "progress", "log_lines", "operation_result", "resync", "certificate_renewal_request", "certificate_installed", "welcome", "refused", "operation", "cancel", "new_certificate", "log_ack")
@@ -138,14 +214,34 @@ class DockerHealth(_message.Message):
     def __init__(self, reachable: _Optional[bool] = ..., error: _Optional[str] = ..., docker_version: _Optional[str] = ...) -> None: ...
 
 class Inventory(_message.Message):
-    __slots__ = ("inventory_id", "taken_at_unix_ms", "payload")
+    __slots__ = ("inventory_id", "taken_at_unix_ms", "payload", "operation_id", "chunk_index", "chunk_count", "host", "stacks", "volumes", "networks", "images", "excluded_ferryway_containers", "warnings")
     INVENTORY_ID_FIELD_NUMBER: _ClassVar[int]
     TAKEN_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_INDEX_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_COUNT_FIELD_NUMBER: _ClassVar[int]
+    HOST_FIELD_NUMBER: _ClassVar[int]
+    STACKS_FIELD_NUMBER: _ClassVar[int]
+    VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    EXCLUDED_FERRYWAY_CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
     inventory_id: str
     taken_at_unix_ms: int
     payload: bytes
-    def __init__(self, inventory_id: _Optional[str] = ..., taken_at_unix_ms: _Optional[int] = ..., payload: _Optional[bytes] = ...) -> None: ...
+    operation_id: str
+    chunk_index: int
+    chunk_count: int
+    host: InventoryHost
+    stacks: _containers.RepeatedCompositeFieldContainer[InvStack]
+    volumes: _containers.RepeatedCompositeFieldContainer[InvVolume]
+    networks: _containers.RepeatedCompositeFieldContainer[InvNetwork]
+    images: _containers.RepeatedCompositeFieldContainer[InvImage]
+    excluded_ferryway_containers: int
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, inventory_id: _Optional[str] = ..., taken_at_unix_ms: _Optional[int] = ..., payload: _Optional[bytes] = ..., operation_id: _Optional[str] = ..., chunk_index: _Optional[int] = ..., chunk_count: _Optional[int] = ..., host: _Optional[_Union[InventoryHost, _Mapping]] = ..., stacks: _Optional[_Iterable[_Union[InvStack, _Mapping]]] = ..., volumes: _Optional[_Iterable[_Union[InvVolume, _Mapping]]] = ..., networks: _Optional[_Iterable[_Union[InvNetwork, _Mapping]]] = ..., images: _Optional[_Iterable[_Union[InvImage, _Mapping]]] = ..., excluded_ferryway_containers: _Optional[int] = ..., warnings: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class OperationAccepted(_message.Message):
     __slots__ = ("operation_id",)
@@ -194,16 +290,20 @@ class LogLine(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., at_unix_ms: _Optional[int] = ..., level: _Optional[_Union[LogLevel, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class OperationResult(_message.Message):
-    __slots__ = ("operation_id", "outcome", "detail", "payload")
+    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_FIELD_NUMBER: _ClassVar[int]
+    INVENTORY_FIELD_NUMBER: _ClassVar[int]
+    DEFINITION_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     outcome: OperationOutcome
     detail: str
     payload: bytes
-    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ...) -> None: ...
+    inventory: InventoryResult
+    definition: DefinitionResult
+    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ...) -> None: ...
 
 class Resync(_message.Message):
     __slots__ = ("entries",)
@@ -263,16 +363,20 @@ class Refused(_message.Message):
     def __init__(self, reason: _Optional[_Union[RefusedReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Operation(_message.Message):
-    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params")
+    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
     PARAMS_FIELD_NUMBER: _ClassVar[int]
+    INVENTORY_FIELD_NUMBER: _ClassVar[int]
+    READ_DEFINITION_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     type: str
     deadline_unix_ms: int
     params: bytes
-    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ...) -> None: ...
+    inventory: InventoryParams
+    read_definition: ReadDefinitionParams
+    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ...) -> None: ...
 
 class Cancel(_message.Message):
     __slots__ = ("operation_id",)
@@ -297,3 +401,275 @@ class LogAck(_message.Message):
     operation_id: str
     seq: int
     def __init__(self, operation_id: _Optional[str] = ..., seq: _Optional[int] = ...) -> None: ...
+
+class InventoryHost(_message.Message):
+    __slots__ = ("docker_root_dir", "image_store", "api_version")
+    DOCKER_ROOT_DIR_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_STORE_FIELD_NUMBER: _ClassVar[int]
+    API_VERSION_FIELD_NUMBER: _ClassVar[int]
+    docker_root_dir: str
+    image_store: str
+    api_version: str
+    def __init__(self, docker_root_dir: _Optional[str] = ..., image_store: _Optional[str] = ..., api_version: _Optional[str] = ...) -> None: ...
+
+class InvStack(_message.Message):
+    __slots__ = ("key", "kind", "name", "containers")
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    key: str
+    kind: StackKind
+    name: str
+    containers: _containers.RepeatedCompositeFieldContainer[InvContainer]
+    def __init__(self, key: _Optional[str] = ..., kind: _Optional[_Union[StackKind, str]] = ..., name: _Optional[str] = ..., containers: _Optional[_Iterable[_Union[InvContainer, _Mapping]]] = ...) -> None: ...
+
+class InvContainer(_message.Message):
+    __slots__ = ("id", "name", "image_ref", "image_id", "state", "health", "restart_policy", "restart_max_retries", "created_unix_ms", "compose", "mounts", "networks", "network_mode", "ports")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_REF_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    HEALTH_FIELD_NUMBER: _ClassVar[int]
+    RESTART_POLICY_FIELD_NUMBER: _ClassVar[int]
+    RESTART_MAX_RETRIES_FIELD_NUMBER: _ClassVar[int]
+    CREATED_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_FIELD_NUMBER: _ClassVar[int]
+    MOUNTS_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_MODE_FIELD_NUMBER: _ClassVar[int]
+    PORTS_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    image_ref: str
+    image_id: str
+    state: str
+    health: str
+    restart_policy: str
+    restart_max_retries: int
+    created_unix_ms: int
+    compose: ComposeLabels
+    mounts: _containers.RepeatedCompositeFieldContainer[InvMount]
+    networks: _containers.RepeatedScalarFieldContainer[str]
+    network_mode: str
+    ports: _containers.RepeatedCompositeFieldContainer[PublishedPort]
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., image_ref: _Optional[str] = ..., image_id: _Optional[str] = ..., state: _Optional[str] = ..., health: _Optional[str] = ..., restart_policy: _Optional[str] = ..., restart_max_retries: _Optional[int] = ..., created_unix_ms: _Optional[int] = ..., compose: _Optional[_Union[ComposeLabels, _Mapping]] = ..., mounts: _Optional[_Iterable[_Union[InvMount, _Mapping]]] = ..., networks: _Optional[_Iterable[str]] = ..., network_mode: _Optional[str] = ..., ports: _Optional[_Iterable[_Union[PublishedPort, _Mapping]]] = ...) -> None: ...
+
+class ComposeLabels(_message.Message):
+    __slots__ = ("project", "service", "working_dir", "config_files", "environment_file", "container_number", "oneoff", "depends_on", "config_hash", "compose_version", "environment_files")
+    PROJECT_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    WORKING_DIR_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_FILES_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_FILE_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_NUMBER_FIELD_NUMBER: _ClassVar[int]
+    ONEOFF_FIELD_NUMBER: _ClassVar[int]
+    DEPENDS_ON_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_HASH_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_FILES_FIELD_NUMBER: _ClassVar[int]
+    project: str
+    service: str
+    working_dir: str
+    config_files: _containers.RepeatedScalarFieldContainer[str]
+    environment_file: str
+    container_number: int
+    oneoff: bool
+    depends_on: _containers.RepeatedCompositeFieldContainer[ComposeDependency]
+    config_hash: str
+    compose_version: str
+    environment_files: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, project: _Optional[str] = ..., service: _Optional[str] = ..., working_dir: _Optional[str] = ..., config_files: _Optional[_Iterable[str]] = ..., environment_file: _Optional[str] = ..., container_number: _Optional[int] = ..., oneoff: _Optional[bool] = ..., depends_on: _Optional[_Iterable[_Union[ComposeDependency, _Mapping]]] = ..., config_hash: _Optional[str] = ..., compose_version: _Optional[str] = ..., environment_files: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class ComposeDependency(_message.Message):
+    __slots__ = ("service", "condition", "restart")
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    CONDITION_FIELD_NUMBER: _ClassVar[int]
+    RESTART_FIELD_NUMBER: _ClassVar[int]
+    service: str
+    condition: str
+    restart: bool
+    def __init__(self, service: _Optional[str] = ..., condition: _Optional[str] = ..., restart: _Optional[bool] = ...) -> None: ...
+
+class InvMount(_message.Message):
+    __slots__ = ("type", "source", "destination", "read_only", "propagation", "system_path", "system_reason")
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    DESTINATION_FIELD_NUMBER: _ClassVar[int]
+    READ_ONLY_FIELD_NUMBER: _ClassVar[int]
+    PROPAGATION_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_PATH_FIELD_NUMBER: _ClassVar[int]
+    SYSTEM_REASON_FIELD_NUMBER: _ClassVar[int]
+    type: MountType
+    source: str
+    destination: str
+    read_only: bool
+    propagation: str
+    system_path: bool
+    system_reason: str
+    def __init__(self, type: _Optional[_Union[MountType, str]] = ..., source: _Optional[str] = ..., destination: _Optional[str] = ..., read_only: _Optional[bool] = ..., propagation: _Optional[str] = ..., system_path: _Optional[bool] = ..., system_reason: _Optional[str] = ...) -> None: ...
+
+class PublishedPort(_message.Message):
+    __slots__ = ("host_ip", "host_port", "container_port", "protocol")
+    HOST_IP_FIELD_NUMBER: _ClassVar[int]
+    HOST_PORT_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_PORT_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_FIELD_NUMBER: _ClassVar[int]
+    host_ip: str
+    host_port: int
+    container_port: int
+    protocol: str
+    def __init__(self, host_ip: _Optional[str] = ..., host_port: _Optional[int] = ..., container_port: _Optional[int] = ..., protocol: _Optional[str] = ...) -> None: ...
+
+class InvVolume(_message.Message):
+    __slots__ = ("name", "driver", "scope", "created_unix_ms", "compose_project", "compose_volume", "kind", "bind_device", "anonymous")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DRIVER_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    CREATED_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_PROJECT_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_VOLUME_FIELD_NUMBER: _ClassVar[int]
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    BIND_DEVICE_FIELD_NUMBER: _ClassVar[int]
+    ANONYMOUS_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    driver: str
+    scope: str
+    created_unix_ms: int
+    compose_project: str
+    compose_volume: str
+    kind: VolumeKind
+    bind_device: str
+    anonymous: bool
+    def __init__(self, name: _Optional[str] = ..., driver: _Optional[str] = ..., scope: _Optional[str] = ..., created_unix_ms: _Optional[int] = ..., compose_project: _Optional[str] = ..., compose_volume: _Optional[str] = ..., kind: _Optional[_Union[VolumeKind, str]] = ..., bind_device: _Optional[str] = ..., anonymous: _Optional[bool] = ...) -> None: ...
+
+class InvNetwork(_message.Message):
+    __slots__ = ("id", "name", "driver", "scope", "internal", "attachable", "enable_ipv6", "compose_project", "compose_network", "ipam", "parent")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DRIVER_FIELD_NUMBER: _ClassVar[int]
+    SCOPE_FIELD_NUMBER: _ClassVar[int]
+    INTERNAL_FIELD_NUMBER: _ClassVar[int]
+    ATTACHABLE_FIELD_NUMBER: _ClassVar[int]
+    ENABLE_IPV6_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_PROJECT_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_NETWORK_FIELD_NUMBER: _ClassVar[int]
+    IPAM_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    name: str
+    driver: str
+    scope: str
+    internal: bool
+    attachable: bool
+    enable_ipv6: bool
+    compose_project: str
+    compose_network: str
+    ipam: _containers.RepeatedCompositeFieldContainer[IpamPool]
+    parent: str
+    def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., driver: _Optional[str] = ..., scope: _Optional[str] = ..., internal: _Optional[bool] = ..., attachable: _Optional[bool] = ..., enable_ipv6: _Optional[bool] = ..., compose_project: _Optional[str] = ..., compose_network: _Optional[str] = ..., ipam: _Optional[_Iterable[_Union[IpamPool, _Mapping]]] = ..., parent: _Optional[str] = ...) -> None: ...
+
+class IpamPool(_message.Message):
+    __slots__ = ("subnet", "gateway", "ip_range")
+    SUBNET_FIELD_NUMBER: _ClassVar[int]
+    GATEWAY_FIELD_NUMBER: _ClassVar[int]
+    IP_RANGE_FIELD_NUMBER: _ClassVar[int]
+    subnet: str
+    gateway: str
+    ip_range: str
+    def __init__(self, subnet: _Optional[str] = ..., gateway: _Optional[str] = ..., ip_range: _Optional[str] = ...) -> None: ...
+
+class InvImage(_message.Message):
+    __slots__ = ("id", "repo_tags", "repo_digests", "origin", "created_unix_ms", "size_bytes")
+    ID_FIELD_NUMBER: _ClassVar[int]
+    REPO_TAGS_FIELD_NUMBER: _ClassVar[int]
+    REPO_DIGESTS_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_FIELD_NUMBER: _ClassVar[int]
+    CREATED_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    id: str
+    repo_tags: _containers.RepeatedScalarFieldContainer[str]
+    repo_digests: _containers.RepeatedScalarFieldContainer[str]
+    origin: ImageOrigin
+    created_unix_ms: int
+    size_bytes: int
+    def __init__(self, id: _Optional[str] = ..., repo_tags: _Optional[_Iterable[str]] = ..., repo_digests: _Optional[_Iterable[str]] = ..., origin: _Optional[_Union[ImageOrigin, str]] = ..., created_unix_ms: _Optional[int] = ..., size_bytes: _Optional[int] = ...) -> None: ...
+
+class InventoryParams(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ReadDefinitionParams(_message.Message):
+    __slots__ = ("stack_key", "read_compose_files")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    READ_COMPOSE_FILES_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    read_compose_files: bool
+    def __init__(self, stack_key: _Optional[str] = ..., read_compose_files: _Optional[bool] = ...) -> None: ...
+
+class InventoryResult(_message.Message):
+    __slots__ = ("inventory_id", "chunk_count")
+    INVENTORY_ID_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_COUNT_FIELD_NUMBER: _ClassVar[int]
+    inventory_id: str
+    chunk_count: int
+    def __init__(self, inventory_id: _Optional[str] = ..., chunk_count: _Optional[int] = ...) -> None: ...
+
+class DefinitionResult(_message.Message):
+    __slots__ = ("stack_key", "working_dir", "config_files", "environment_file", "working_dir_mixed", "files", "missing_files", "drift", "service_hashes", "docker_description", "compose_version", "warnings", "environment_files")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    WORKING_DIR_FIELD_NUMBER: _ClassVar[int]
+    CONFIG_FILES_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_FILE_FIELD_NUMBER: _ClassVar[int]
+    WORKING_DIR_MIXED_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FILES_FIELD_NUMBER: _ClassVar[int]
+    DRIFT_FIELD_NUMBER: _ClassVar[int]
+    SERVICE_HASHES_FIELD_NUMBER: _ClassVar[int]
+    DOCKER_DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    COMPOSE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    WARNINGS_FIELD_NUMBER: _ClassVar[int]
+    ENVIRONMENT_FILES_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    working_dir: str
+    config_files: _containers.RepeatedScalarFieldContainer[str]
+    environment_file: str
+    working_dir_mixed: bool
+    files: _containers.RepeatedCompositeFieldContainer[DefinitionFile]
+    missing_files: _containers.RepeatedScalarFieldContainer[str]
+    drift: DefinitionDrift
+    service_hashes: _containers.RepeatedCompositeFieldContainer[ServiceHash]
+    docker_description: bytes
+    compose_version: str
+    warnings: _containers.RepeatedScalarFieldContainer[str]
+    environment_files: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, stack_key: _Optional[str] = ..., working_dir: _Optional[str] = ..., config_files: _Optional[_Iterable[str]] = ..., environment_file: _Optional[str] = ..., working_dir_mixed: _Optional[bool] = ..., files: _Optional[_Iterable[_Union[DefinitionFile, _Mapping]]] = ..., missing_files: _Optional[_Iterable[str]] = ..., drift: _Optional[_Union[DefinitionDrift, str]] = ..., service_hashes: _Optional[_Iterable[_Union[ServiceHash, _Mapping]]] = ..., docker_description: _Optional[bytes] = ..., compose_version: _Optional[str] = ..., warnings: _Optional[_Iterable[str]] = ..., environment_files: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class DefinitionFile(_message.Message):
+    __slots__ = ("path", "role", "content", "sha256", "mtime_unix_ms")
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    MTIME_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    role: FileRole
+    content: bytes
+    sha256: str
+    mtime_unix_ms: int
+    def __init__(self, path: _Optional[str] = ..., role: _Optional[_Union[FileRole, str]] = ..., content: _Optional[bytes] = ..., sha256: _Optional[str] = ..., mtime_unix_ms: _Optional[int] = ...) -> None: ...
+
+class ServiceHash(_message.Message):
+    __slots__ = ("service", "label_hash", "current_hash", "deployed_compose_version", "not_deployed")
+    SERVICE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_HASH_FIELD_NUMBER: _ClassVar[int]
+    CURRENT_HASH_FIELD_NUMBER: _ClassVar[int]
+    DEPLOYED_COMPOSE_VERSION_FIELD_NUMBER: _ClassVar[int]
+    NOT_DEPLOYED_FIELD_NUMBER: _ClassVar[int]
+    service: str
+    label_hash: str
+    current_hash: str
+    deployed_compose_version: str
+    not_deployed: bool
+    def __init__(self, service: _Optional[str] = ..., label_hash: _Optional[str] = ..., current_hash: _Optional[str] = ..., deployed_compose_version: _Optional[str] = ..., not_deployed: _Optional[bool] = ...) -> None: ...

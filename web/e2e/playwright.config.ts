@@ -9,8 +9,9 @@ export default defineConfig({
   reporter: [["list"]],
   workers: 1,
   retries: 0,
-  // Setup, sign-in, enrolment of a real agent; TOTP codes may need a wait for a fresh step.
-  timeout: 6 * 60_000,
+  // Setup, sign-in, enrolment of a real agent, definition reads; TOTP codes may need a wait for
+  // a fresh step.
+  timeout: 10 * 60_000,
   expect: { timeout: 15_000 },
   use: {
     baseURL: process.env.FW_BASE_URL ?? "http://central.example.test:8080",

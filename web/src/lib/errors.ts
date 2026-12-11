@@ -10,7 +10,14 @@ export type ErrorContext =
   | "createUser"
   | "createNode"
   | "revokeNode"
-  | "deleteNode";
+  | "deleteNode"
+  // Stage 4
+  | "component"
+  | "deleteStack"
+  | "nodeOperation"
+  | "portainer"
+  | "deletePortainer"
+  | "portainerInstall";
 
 /** Message key for each machine code the central sends in error bodies (`code`). */
 const CODE_KEYS: Record<string, string> = {
@@ -48,12 +55,47 @@ const CODE_KEYS: Record<string, string> = {
   name_invalid: "errors.nodeNameFormat",
   name_mismatch: "errors.nodeNameMismatch",
   not_revoked: "errors.nodeNotRevoked",
+  // Stage 4: codes of StackError, OperationRefusedError, PortainerError and NodeError in
+  // central/src/ferryway_central (stacks, operations, portainer, api/nodes.py).
+  component_locked: "errors.componentLocked",
+  component_not_choosable: "errors.componentNotChoosable",
+  stack_not_missing: "errors.stackNotMissing",
+  stack_missing: "errors.stackMissingRead",
+  node_not_connected: "errors.nodeOffline",
+  node_revoked: "errors.nodeAlreadyRevoked",
+  agent_outdated: "errors.agentOutdated",
+  definition_too_large: "errors.definitionTooLarge",
+  unreachable: "errors.portainerUnreachable",
+  timeout: "errors.portainerUnreachable",
+  certificate_changed: "errors.portainerCertChanged",
+  certificate_untrusted: "errors.portainerCertUntrusted",
+  certificate_invalid: "errors.portainerCertInvalid",
+  trust_conflict: "errors.portainerTrustConflict",
+  key_refused: "errors.portainerKeyRejected",
+  api_key_invalid: "errors.portainerKeyFormat",
+  api_key_required: "errors.portainerKeyAgain",
+  url_invalid: "errors.portainerUrl",
+  bad_answer: "errors.portainerBadAnswer",
+  too_large: "errors.portainerBadAnswer",
+  engine_in_use: "errors.environmentLinked",
+  environment_unsupported: "errors.environmentUnsupported",
+  environment_down: "errors.environmentDown",
+  agent_container_exists: "errors.agentContainerExists",
+  pull_failed: "errors.agentImagePull",
+  not_portainer: "errors.nodeNotPortainer",
+};
+
+/** Codes whose meaning depends on the flow (the same code is used for nodes and instances). */
+const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> = {
+  portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
+  deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
+  deleteStack: { name_mismatch: "errors.stackNameMismatch" },
 };
 
 /** The message key for the machine code of `err`, or null when it has no known code. */
-export function codeKey(err: unknown): string | null {
+export function codeKey(err: unknown, context: ErrorContext = "generic"): string | null {
   if (!(err instanceof ApiError) || !err.code) return null;
-  return CODE_KEYS[err.code] ?? null;
+  return CONTEXT_CODE_KEYS[context]?.[err.code] ?? CODE_KEYS[err.code] ?? null;
 }
 
 /**
@@ -67,9 +109,14 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
     return err.code === "account_locked" ? "errors.stepUpLocked" : "errors.stepUpRejected";
   }
   if (!(err instanceof ApiError)) return "errors.unknown";
-  const byCode = codeKey(err);
+  const byCode = codeKey(err, context);
   if (byCode) return byCode;
   const { status } = err;
+  // The central answers 502/504 when Portainer or an agent does not answer in time.
+  if ((status === 502 || status === 504) && (context === "portainer" || context === "portainerInstall")) {
+    return "errors.portainerUnreachable";
+  }
+  if ((status === 503 || status === 504) && context === "nodeOperation") return "errors.nodeOffline";
   if (status >= 500) return "errors.server";
   switch (status) {
     case 400:
@@ -77,6 +124,8 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
       if (context === "mfa" || context === "stepUp") return "errors.codeRejected";
       if (context === "revokeNode" || context === "deleteNode") return "errors.nodeNameMismatch";
       if (context === "createNode") return "errors.nodeNameFormat";
+      if (context === "deleteStack") return "errors.stackNameMismatch";
+      if (context === "deletePortainer") return "errors.portainerNameMismatch";
       return "errors.invalidInput";
     case 401:
       if (context === "setup") return "errors.setupCodeRejected";
@@ -93,6 +142,11 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
       if (context === "createUser") return "errors.usernameTaken";
       if (context === "createNode") return "errors.nodeNameTaken";
       if (context === "deleteNode") return "errors.nodeNotRevoked";
+      if (context === "component") return "errors.componentLocked";
+      if (context === "deleteStack") return "errors.stackNotMissing";
+      if (context === "portainer") return "errors.portainerNameTaken";
+      if (context === "portainerInstall") return "errors.portainerInstallConflict";
+      if (context === "nodeOperation") return "errors.nodeOffline";
       return "errors.conflict";
     case 423:
       return "errors.locked";

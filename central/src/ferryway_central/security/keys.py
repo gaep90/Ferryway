@@ -25,6 +25,7 @@ DERIVED_KEY_BYTES = 32
 
 LABEL_DB_SECRETS = "ferryway/v1/db-secrets"
 LABEL_CATALOG = "ferryway/v1/catalog"
+LABEL_DEFINITION_HMAC = "ferryway/v1/definition-hmac"
 LABEL_REPO_PASSWORD_PREFIX = "ferryway/v1/repo-password/"  # noqa: S105 - HKDF label
 
 _GROUP = 4
@@ -176,10 +177,13 @@ class KeySet:
     master: bytes
     db_secrets: bytes = field(init=False)
     catalog: bytes = field(init=False)
+    definition_hmac: bytes = field(init=False)
+    """HMAC-SHA256 key of saved stack definitions (version identity, masking tags)."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "db_secrets", derive(self.master, LABEL_DB_SECRETS))
         object.__setattr__(self, "catalog", derive(self.master, LABEL_CATALOG))
+        object.__setattr__(self, "definition_hmac", derive(self.master, LABEL_DEFINITION_HMAC))
 
     def repository_password(self, repository_id: UUID) -> str:
         """restic password of ``repository_id``."""

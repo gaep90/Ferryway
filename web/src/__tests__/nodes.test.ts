@@ -7,6 +7,7 @@ import { dockerOutdated, enrollmentDeadline, formatCountdown, nodeState, sameNod
 import { useAuthStore } from "@/stores/auth";
 import NodesView from "@/views/NodesView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
+import { ENVIRONMENTS, INSTANCE } from "./stack-fixtures";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 
@@ -187,7 +188,7 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     const portainer = w.get('[data-testid="method-portainer"]');
     expect(portainer.get("input").attributes("disabled")).toBeDefined();
-    expect(portainer.text()).toContain("Available later");
+    expect(portainer.text()).toContain("Register a Portainer instance in Settings first");
 
     await submitForm(w, "node-add-submit");
     expect(w.text()).toContain("This field is required.");
@@ -223,6 +224,151 @@ describe("nodes page", () => {
     await w.get('[data-testid="enrol-close"]').trigger("click");
     await flushPromises();
     expect(w.text()).not.toContain(ENROLLMENT.token);
+    w.unmount();
+  });
+
+  it("installs the agent through Portainer on an environment that is up, supported and not a node yet", async () => {
+    const api = mockApi({
+      "GET /nodes": [{ body: [] }, { body: [] }, { body: [{ ...CONNECTED, name: "node-portainer" }] }],
+      "GET /portainer-instances": { body: [INSTANCE] },
+      [`GET /portainer-instances/${INSTANCE.id}/environments`]: { body: ENVIRONMENTS },
+      "POST /nodes/enrollment/portainer": { status: 201, body: { node_pending: "node-portainer", expires_at: ENROLLMENT.expires_at } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN, "it");
+    await w.get('[data-testid="node-add"]').trigger("click");
+    await flushPromises();
+    const portainer = w.get('[data-testid="method-portainer"] input');
+    expect(portainer.attributes("disabled")).toBeUndefined();
+    await portainer.setValue(true);
+    await flushPromises();
+
+    // Only "agent-free": "local" is already a node, "agent-down" is down, "edge-site" and "kube"
+    // are not supported, "clone" shares its engine ID.
+    const options = w.findAll('[data-testid="portainer-environment"] option').map((o) => o.text());
+    expect(options).toEqual(["agent-free"]);
+    expect(w.text()).toContain("Compaiono solo gli ambienti Docker attivi");
+
+    await w.get('[data-testid="node-name"]').setValue("node-portainer");
+    await submitForm(w, "node-add-submit");
+    expect(w.get('[data-testid="stepup-summary"]').text()).toBe(
+      "Installare tramite Portainer l'agente del nodo node-portainer nell'ambiente agent-free di portainer-example.",
+    );
+    await confirmStepUp(w, "123456");
+    const post = api.find("POST", "/nodes/enrollment/portainer")[0]!;
+    expect(post.body).toEqual({ name: "node-portainer", instance_id: INSTANCE.id, endpoint_id: 2 });
+    expect(post.headers["x-ferryway-totp"]).toBe("123456");
+    expect(api.find("POST", "/nodes/enrollment")).toHaveLength(0);
+
+    const panel = w.get('[data-testid="portainer-install-panel"]');
+    expect(panel.text()).toContain("In attesa dell'agente di node-portainer");
+    expect(w.find('[data-testid="command-text"]').exists()).toBe(false);
+
+    await tick(5000);
+    expect(w.find('[data-testid="install-connected"]').exists()).toBe(true);
+    expect(w.text()).toContain("node-portainer è collegato");
+    w.unmount();
+  });
+
+  it("says what to check when the agent installed through Portainer does not connect", async () => {
+    mockApi({
+      "GET /nodes": { body: [] },
+      "GET /portainer-instances": { body: [INSTANCE] },
+      [`GET /portainer-instances/${INSTANCE.id}/environments`]: { body: ENVIRONMENTS },
+      "POST /nodes/enrollment/portainer": { status: 201, body: { expires_at: ENROLLMENT.expires_at } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="node-add"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="method-portainer"] input').setValue(true);
+    await flushPromises();
+    await w.get('[data-testid="node-name"]').setValue("node-portainer");
+    await submitForm(w, "node-add-submit");
+    await confirmStepUp(w, "123456");
+    expect(w.find('[data-testid="install-slow"]').exists()).toBe(false);
+    await tick(2 * 60_000);
+    expect(w.get('[data-testid="install-slow"]').text()).toContain("open the container ferryway-agent");
+    w.unmount();
+  });
+
+  it("explains an existing agent container when installing through Portainer", async () => {
+    mockApi({
+      "GET /nodes": { body: [] },
+      "GET /portainer-instances": { body: [INSTANCE] },
+      [`GET /portainer-instances/${INSTANCE.id}/environments`]: { body: ENVIRONMENTS },
+      "POST /nodes/enrollment/portainer": { status: 409, body: { detail: "exists", code: "agent_container_exists" } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="node-add"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="method-portainer"] input').setValue(true);
+    await flushPromises();
+    await w.get('[data-testid="node-name"]').setValue("node-portainer");
+    await submitForm(w, "node-add-submit");
+    await confirmStepUp(w, "123456");
+    expect(w.text()).toContain("A container named ferryway-agent already exists in this environment");
+    w.unmount();
+  });
+
+  it("shows duplicate engine IDs, a stale inventory and the Portainer link on the node", async () => {
+    mockApi({
+      "GET /nodes": {
+        body: [
+          { ...CONNECTED, portainer_match: "duplicate_engine_id", inventory_stale: true },
+          { ...LOST, portainer_match: "matched" },
+        ],
+      },
+    });
+    const { wrapper: w } = await mountAs(OBSERVER);
+    const row = w.get('[data-testid="node-row-node-example"]');
+    expect(row.get('[data-testid="duplicate-engine"]').text()).toContain("Same Docker engine ID");
+    expect(row.get('[data-testid="inventory-stale"]').text()).toContain("older than 30 minutes");
+    expect(w.get('[data-testid="node-row-node-example-2"] [data-testid="portainer-linked"]').text()).toBe("Linked to Portainer");
+    w.unmount();
+  });
+
+  it("shows unattached volumes and networks, excluded containers and inventory warnings on request", async () => {
+    mockApi({
+      "GET /nodes": { body: [CONNECTED] },
+      [`GET /nodes/${CONNECTED.id}`]: {
+        body: {
+          ...CONNECTED,
+          unattached_volumes: ["orphan_cache"],
+          unattached_networks: ["orphan_default"],
+          excluded_ferryway_containers: 2,
+          inventory_warnings: ["own_container_not_found", "config_files_comma:shop", "something_new"],
+        },
+      },
+    });
+    const { wrapper: w } = await mountAs(OBSERVER, "it");
+    const details = w.get('[data-testid="node-details"]');
+    (details.element as HTMLDetailsElement).open = true;
+    await details.trigger("toggle");
+    await flushPromises();
+    expect(details.get('[data-testid="unattached-volumes"]').text()).toBe("orphan_cache");
+    expect(details.get('[data-testid="unattached-networks"]').text()).toBe("orphan_default");
+    expect(details.get('[data-testid="node-excluded"]').text()).toContain("2");
+    const warnings = details.findAll("[data-warning]");
+    expect(warnings.map((x) => x.attributes("data-warning"))).toEqual(["own_container_not_found", "config_files_comma", "something_new"]);
+    expect(warnings[0]!.text()).toContain("non ha trovato il proprio container");
+    expect(warnings[1]!.text()).toContain("shop");
+    expect(warnings[2]!.text()).toContain("something_new");
+    w.unmount();
+  });
+
+  it("explains that nothing was removed when another node runs on the same host", async () => {
+    mockApi({
+      "GET /nodes": [{ body: [REVOKED] }, { body: [] }],
+      [`DELETE /nodes/${REVOKED.id}`]: {
+        body: { id: REVOKED.id, name: REVOKED.name, removal_command: "docker rm -f ferryway-agent", agent_in_use: true },
+      },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="delete-node-example-3"]').trigger("click");
+    await w.get('[data-testid="typed-name"]').setValue("node-example-3");
+    await submitForm(w, "typed-submit");
+    await confirmStepUp(w, "333333");
+    expect(w.get('[data-testid="removal-agent-in-use"]').text()).toContain("Nothing was removed");
+    expect(w.find('[data-testid="command-text"]').exists()).toBe(false);
     w.unmount();
   });
 
@@ -321,6 +467,43 @@ describe("nodes page", () => {
     // The agent keeps retrying: the command that removes it is shown right away.
     expect(w.get('[data-testid="command-text"]').text()).toBe("docker rm -f ferryway-agent");
     expect(w.text()).toContain("node-example revoked");
+    w.unmount();
+  });
+
+  it("deletes a Portainer-linked node and removes its agent container through Portainer", async () => {
+    const linked = { ...REVOKED, portainer_instance_id: INSTANCE.id, portainer_endpoint_id: 2 };
+    const api = mockApi({
+      "GET /nodes": { body: [linked] },
+      [`DELETE /nodes/${REVOKED.id}`]: [
+        { body: { id: REVOKED.id, name: REVOKED.name, removal_command: "docker rm -f ferryway-agent", portainer_removed: true } },
+        {
+          body: {
+            id: REVOKED.id,
+            name: REVOKED.name,
+            removal_command: "docker rm -f ferryway-agent",
+            portainer_removed: false,
+            portainer_error: "unreachable",
+          },
+        },
+      ],
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    const remove = async () => {
+      await w.get('[data-testid="delete-node-example-3"]').trigger("click");
+      expect((w.get('[data-testid="delete-portainer"]').element as HTMLInputElement).checked).toBe(true);
+      await w.get('[data-testid="typed-name"]').setValue("node-example-3");
+      await submitForm(w, "typed-submit");
+      await confirmStepUp(w, "333333");
+    };
+    await remove();
+    expect(api.find("DELETE", `/nodes/${REVOKED.id}`)[0]!.body).toEqual({ name: "node-example-3", remove_through_portainer: true });
+    expect(w.get('[data-testid="nodes-success"]').text()).toContain("removed through Portainer");
+    expect(w.find('[data-testid="command-text"]').exists()).toBe(false);
+
+    // Portainer failed: the manual command is shown with the reason to use it.
+    await remove();
+    expect(w.get('[data-testid="removal-portainer-failed"]').text()).toContain("Portainer could not remove the agent container");
+    expect(w.get('[data-testid="command-text"]').text()).toBe("docker rm -f ferryway-agent");
     w.unmount();
   });
 

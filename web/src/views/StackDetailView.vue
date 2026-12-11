@@ -1,0 +1,213 @@
+<script setup lang="ts">
+import { ArrowLeft, Database, Server, Trash2, TriangleAlert } from "@lucide/vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
+import { ApiError } from "@/api/client";
+import { nodesApi, stacksApi } from "@/api/endpoints";
+import type { StackComponent, StackDetail } from "@/api/types";
+import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
+import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
+import DefinitionPanel from "@/components/stacks/DefinitionPanel.vue";
+import DriftExplanation from "@/components/stacks/DriftExplanation.vue";
+import HealthLabel from "@/components/stacks/HealthLabel.vue";
+import StackComponents from "@/components/stacks/StackComponents.vue";
+import StackKindLabel from "@/components/stacks/StackKindLabel.vue";
+import UiAlert from "@/components/ui/UiAlert.vue";
+import UiBadge from "@/components/ui/UiBadge.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+import { errorKey } from "@/lib/errors";
+import { type PollRun, usePolling } from "@/lib/polling";
+import { containerCounts, hasDatabase, STACKS_POLL_MS, stackHealth, stackKind } from "@/lib/stacks";
+import { useAuthStore } from "@/stores/auth";
+
+const { t } = useI18n();
+const auth = useAuthStore();
+const route = useRoute();
+const router = useRouter();
+
+const id = computed(() => String(route.params.id ?? ""));
+const stack = ref<StackDetail | null>(null);
+const nodeName = ref("");
+const loadError = ref("");
+const notFound = ref(false);
+const refreshFailed = ref(false);
+
+async function load(run: PollRun = { background: false }) {
+  try {
+    const next = await stacksApi.get(id.value, { background: run.background });
+    stack.value = next;
+    loadError.value = "";
+    refreshFailed.value = false;
+    if (next.node_name) nodeName.value = next.node_name;
+    else if (!nodeName.value) {
+      const nodes = await nodesApi.list({ background: run.background }).catch(() => []);
+      nodeName.value = nodes.find((n) => n.id === next.node_id)?.name ?? "";
+    }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      notFound.value = true;
+      stack.value = null;
+    } else if (stack.value) refreshFailed.value = true;
+    else loadError.value = t(errorKey(err));
+  }
+}
+const { refresh } = usePolling(load, STACKS_POLL_MS);
+
+// Another stack opened from this page: start again from its own data.
+watch(id, () => {
+  stack.value = null;
+  nodeName.value = "";
+  notFound.value = false;
+  tab.value = "components";
+  void refresh();
+});
+
+type Tab = "components" | "definition" | "settings";
+const tab = ref<Tab>("components");
+// Observers never see the definition tab (design: observers see drift flags, not versions).
+const tabs = computed<{ id: Tab; label: string }[]>(() => [
+  { id: "components", label: t("stack.tabs.components") },
+  ...(auth.isAdmin ? [{ id: "definition" as const, label: t("stack.tabs.definition") }] : []),
+  { id: "settings", label: t("stack.tabs.settings") },
+]);
+watch(
+  () => auth.isAdmin,
+  (admin) => {
+    if (!admin && tab.value === "definition") tab.value = "components";
+  },
+);
+
+async function onTabKey(event: KeyboardEvent, index: number) {
+  const delta = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+  if (!delta) return;
+  const next = tabs.value[(index + delta + tabs.value.length) % tabs.value.length]!;
+  tab.value = next.id;
+  await nextTick();
+  document.getElementById(`tab-${next.id}`)?.focus();
+}
+
+function onComponentUpdated(component: StackComponent) {
+  if (!stack.value) return;
+  stack.value = {
+    ...stack.value,
+    components: stack.value.components.map((c) => (c.id === component.id ? { ...c, ...component } : c)),
+  };
+}
+
+function onStackUpdated(patch: Partial<StackDetail>) {
+  if (!stack.value) return;
+  stack.value = { ...stack.value, ...patch, components: patch.components ?? stack.value.components };
+}
+
+const kind = computed(() => (stack.value ? stackKind(stack.value) : "compose"));
+const counts = computed(() => (stack.value ? containerCounts(stack.value, stack.value.components) : null));
+
+// Remove a missing stack from the list (typed name).
+const removeOpen = ref(false);
+const removeError = ref("");
+
+async function onRemove(typed: string) {
+  if (!stack.value) return;
+  removeError.value = "";
+  const name = stack.value.name;
+  try {
+    await stacksApi.remove(stack.value.id, typed);
+    await router.push({ name: "stacks", query: { removed: name } });
+  } catch (err) {
+    removeError.value = t(errorKey(err, "deleteStack"));
+  }
+}
+</script>
+
+<template>
+  <section class="space-y-5">
+    <RouterLink to="/stacks" class="inline-flex items-center gap-1.5 text-sm text-teal-800 hover:underline dark:text-teal-300">
+      <ArrowLeft class="size-4" aria-hidden="true" />
+      {{ t("stack.back") }}
+    </RouterLink>
+
+    <UiAlert v-if="notFound" variant="warning" data-testid="stack-not-found">{{ t("stack.notFound") }}</UiAlert>
+    <UiAlert v-else-if="loadError" variant="error">
+      <p>{{ loadError }}</p>
+      <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
+    </UiAlert>
+    <p v-else-if="!stack" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+
+    <template v-else>
+      <header class="space-y-2">
+        <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+          <StackKindLabel :kind="kind" />
+          <span class="inline-flex items-center gap-1.5">
+            <Server class="size-4 text-zinc-500" aria-hidden="true" />
+            {{ t("stack.onNode", { node: nodeName || t("stacks.unknownNode") }) }}
+          </span>
+          <span v-if="counts" data-testid="stack-counts">{{ t("stacks.running", { running: counts.running, total: counts.total }) }}</span>
+          <HealthLabel :state="stackHealth(stack, stack.components)" />
+          <UiBadge v-if="hasDatabase(stack)" tone="info" :icon="Database" data-testid="badge-database">{{ t("stacks.badges.database") }}</UiBadge>
+          <UiBadge v-if="stack.status === 'missing'" tone="danger" :icon="TriangleAlert" data-testid="badge-missing">
+            {{ t("stacks.badges.missing") }}
+          </UiBadge>
+        </div>
+      </header>
+
+      <UiAlert v-if="refreshFailed" variant="warning">
+        {{ t("stack.stale") }}
+      </UiAlert>
+
+      <UiAlert v-if="stack.status === 'missing'" variant="warning" :title="t('stack.missingTitle')" data-testid="stack-missing">
+        <p>{{ t("stack.missingText") }}</p>
+        <UiButton v-if="auth.isAdmin" class="mt-3" variant="secondary" size="sm" data-testid="stack-remove" @click="removeOpen = true">
+          <Trash2 class="size-4" aria-hidden="true" />
+          {{ t("stack.remove") }}
+        </UiButton>
+      </UiAlert>
+      <UiAlert v-if="removeError" variant="error">{{ removeError }}</UiAlert>
+
+      <DriftExplanation :stack="stack" />
+
+      <div>
+        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
+          <button
+            v-for="(tb, i) in tabs"
+            :id="`tab-${tb.id}`"
+            :key="tb.id"
+            type="button"
+            role="tab"
+            :aria-selected="tab === tb.id"
+            :aria-controls="`panel-${tb.id}`"
+            :tabindex="tab === tb.id ? 0 : -1"
+            :data-testid="`tab-${tb.id}`"
+            :class="[
+              '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
+              tab === tb.id
+                ? 'border-teal-700 text-teal-900 dark:border-teal-400 dark:text-teal-100'
+                : 'border-transparent text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+            ]"
+            @click="tab = tb.id"
+            @keydown="onTabKey($event, i)"
+          >
+            {{ tb.label }}
+          </button>
+        </div>
+        <div :id="`panel-${tab}`" role="tabpanel" :aria-labelledby="`tab-${tab}`" class="pt-5">
+          <StackComponents v-if="tab === 'components'" :stack="stack" :admin="auth.isAdmin" @updated="onComponentUpdated" />
+          <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
+          <DatabaseSetting v-else-if="tab === 'settings'" :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
+        </div>
+      </div>
+
+      <TypedNameDialog
+        v-model:open="removeOpen"
+        :name="stack.name"
+        :title="t('stack.removeTitle', { name: stack.name })"
+        :description="t('stack.removeIntro')"
+        :typed-label="t('stack.removeLabel', { name: stack.name })"
+        :mismatch-text="t('stack.removeMismatch', { name: stack.name })"
+        :confirm-label="t('stack.remove')"
+        @confirm="onRemove"
+      />
+    </template>
+  </section>
+</template>

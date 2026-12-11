@@ -334,7 +334,8 @@ def test_channel_hello_welcome_heartbeat(
         assert out["docker_error"] == "socket not reachable"
         assert out["clock_skew_ms"] == 120_000 and out["clock_skew_warning"] is True
     wait_until(lambda: not node_json(client, node.node_id)["connected"])
-    assert rows(client, select(Node))[0].connected is False
+    # The row is updated by a task started when the connection closes, just after.
+    wait_until(lambda: rows(client, select(Node))[0].connected is False)
 
 
 def test_channel_refuses_unknown_certificates(env: tuple[TestClient, TestClient, Admin]) -> None:

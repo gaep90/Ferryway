@@ -2,8 +2,16 @@
 #
 #   docker build -f deploy/agent/Dockerfile --build-arg VERSION=0.0.0-dev -t ferryway-agent:dev .
 #
-# Final image: scratch with the static binary, CA certificates and an empty /state.
-# restic and the Compose plugin are added in later stages.
+# Final image: scratch with the static binary, CA certificates, the standalone
+# Compose binary and an empty /state. restic is added in a later stage.
+#
+# Compose: pinned 5.8.0 (spikes/stage4 K2: 5.0.1 computes wrong config hashes
+# for services with env_file; 5.7.1 and 5.8.0 are correct). docker/compose-bin
+# is a scratch image holding only /docker-compose, byte-identical to the release
+# binary, for linux/amd64 and linux/arm64 (K13). It runs standalone, without the
+# Docker CLI, HOME, a config dir or DOCKER_HOST (K13; standalone use:
+# https://docs.docker.com/compose/install/standalone/). The agent calls it only
+# inside the definition helper service container.
 #
 # The agent runs as root on purpose: it needs the Docker socket, which is
 # owned by root:docker on the host with mode 0660, and the docker group id
@@ -14,6 +22,10 @@
 # and no host network (the enrolment command does).
 
 ARG GO_VERSION=1.27
+ARG COMPOSE_VERSION=v5.8.0
+
+# Target platform on purpose (no --platform=$BUILDPLATFORM): the binary must match the image.
+FROM docker/compose-bin:${COMPOSE_VERSION} AS compose
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build
 ARG TARGETOS
@@ -29,10 +41,13 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
  && mkdir -p /out/state && chmod 0700 /out/state
 
 FROM scratch
+# Every container carrying this label is left out of the inventory.
+LABEL io.ferryway.component=agent
 # The agent trusts only the pinned Ferryway CA; system CA certificates are kept
 # for later stages (registries, destinations reached by the service container).
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/ferryway-agent /usr/local/bin/ferryway-agent
+COPY --from=compose /docker-compose /usr/local/bin/docker-compose
 # Empty state dir for the state volume. A named volume mounted here was seen as
 # 0755 (Engine 29.10); the agent sets 0700 at start.
 COPY --from=build /out/state /state

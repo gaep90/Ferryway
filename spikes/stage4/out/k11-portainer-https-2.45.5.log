@@ -1,0 +1,59 @@
+portainer 2.45.5
+PASS: admin init over HTTPS (200)
+  GET /api/ssl: HTTP 200 {"certPath": "/data/certs/cert.pem", "httpEnabled": true, "keyPath": "/data/certs/key.pem", "selfSigned": true}
+  plain HTTP on 9000 while HTTPS is on: HTTP 200
+== first start
+  certificate: subject=() issuer=() SAN=(('DNS', 'localhost'), ('IP Address', '0.0.0.0')) notBefore=Dec 10 19:00:31 2026 GMT notAfter=Dec 10 19:00:31 2031 GMT
+  Python 3.13.18, OpenSSL 3.5.9 29 Sep 2026; default verify_flags strict=True
+  presented cert as only CA, hostname check on: by container name: refused: Hostname mismatch, certificate is not valid for 'fw-s4-k11-portainer'.; as localhost: ok
+  presented cert as only CA, hostname check off: by container name: ok; as localhost: ok
+  pinned cert (first probe) as only CA, hostname check off: by container name: ok; as localhost: ok
+PASS: pinned certificate as the only trust anchor (hostname check off): ok; presented cert is the pinned one: True
+PASS: fingerprint of the certificate seen in a handshake equals the fetched one
+  openssl: CA:FALSE
+  openssl: Digital Signature
+  openssl: DNS:localhost, IP Address:0.0.0.0
+  openssl: Issuer: 
+  openssl: Not After : Dec 10 19:00:31 2031 GMT
+  openssl: Not Before: Dec 10 19:00:31 2026 GMT
+  openssl: Public-Key: (384 bit)
+  openssl: Public Key Algorithm: id-ecPublicKey
+  openssl: Signature Algorithm: ecdsa-with-SHA384
+  openssl: Signature Algorithm: ecdsa-with-SHA384
+  openssl: Subject: 
+  openssl: TLS Web Server Authentication
+  openssl: X509v3 Basic Constraints: critical
+  openssl: X509v3 Extended Key Usage: 
+  openssl: X509v3 Key Usage: critical
+  openssl: X509v3 Subject Alternative Name: critical
+  in /data/certs: cert.pem
+  in /data/certs: key.pem
+== after docker restart
+  certificate: subject=() issuer=() SAN=(('DNS', 'localhost'), ('IP Address', '0.0.0.0')) notBefore=Dec 10 19:00:31 2026 GMT notAfter=Dec 10 19:00:31 2031 GMT
+  same certificate as the previous probe: True
+  Python 3.13.18, OpenSSL 3.5.9 29 Sep 2026; default verify_flags strict=True
+  presented cert as only CA, hostname check on: by container name: refused: Hostname mismatch, certificate is not valid for 'fw-s4-k11-portainer'.; as localhost: ok
+  presented cert as only CA, hostname check off: by container name: ok; as localhost: ok
+  pinned cert (first probe) as only CA, hostname check off: by container name: ok; as localhost: ok
+PASS: pinned certificate as the only trust anchor (hostname check off): ok; presented cert is the pinned one: True
+PASS: fingerprint of the certificate seen in a handshake equals the fetched one
+== after recreate on the same data volume
+  certificate: subject=() issuer=() SAN=(('DNS', 'localhost'), ('IP Address', '0.0.0.0')) notBefore=Dec 10 19:00:31 2026 GMT notAfter=Dec 10 19:00:31 2031 GMT
+  same certificate as the previous probe: True
+  Python 3.13.18, OpenSSL 3.5.9 29 Sep 2026; default verify_flags strict=True
+  presented cert as only CA, hostname check on: by container name: refused: Hostname mismatch, certificate is not valid for 'fw-s4-k11-portainer'.; as localhost: ok
+  presented cert as only CA, hostname check off: by container name: ok; as localhost: ok
+  pinned cert (first probe) as only CA, hostname check off: by container name: ok; as localhost: ok
+PASS: pinned certificate as the only trust anchor (hostname check off): ok; presented cert is the pinned one: True
+PASS: fingerprint of the certificate seen in a handshake equals the fetched one
+== with a certificate from an invented CA (SAN = container name)
+  certificate: subject=((('commonName', 'fw-s4-k11-portainer'),),) issuer=((('commonName', 'fw-s4-test-ca'),),) SAN=(('DNS', 'fw-s4-k11-portainer'),) notBefore=Dec 10 19:00:46 2026 GMT notAfter=Dec 11 19:00:46 2026 GMT
+  same certificate as the previous probe: False
+  Python 3.13.18, OpenSSL 3.5.9 29 Sep 2026; default verify_flags strict=True
+  presented cert as only CA, hostname check on: by container name: ok; as localhost: refused: Hostname mismatch, certificate is not valid for 'localhost'.
+  presented cert as only CA, hostname check off: by container name: ok; as localhost: ok
+  pinned cert (first probe) as only CA, hostname check off: by container name: refused: unable to get local issuer certificate; as localhost: refused: unable to get local issuer certificate
+  own CA as cafile, hostname check on: by container name: ok; as localhost: refused: Hostname mismatch, certificate is not valid for 'localhost'.
+PASS: pinned certificate as the only trust anchor (hostname check off): refused: unable to get local issuer certificate; presented cert is the pinned one: False
+PASS: own CA given as cafile, default context, by name: ok
+PASS: fingerprint of the certificate seen in a handshake equals the fetched one

@@ -4,9 +4,11 @@ Startup (lifespan): check that no other central holds the instance lease (read o
 migrate the schema (SQLite copied first) -> load the master key, or enter setup mode when it
 does not exist yet -> take the single-instance lease -> purge expired rows (then hourly) ->
 mark every node disconnected -> load or create the internal proxy secret -> write the
-agent port certificate files (then hourly) -> start the node monitor. While setup is not
-completed a new setup code is generated and logged once at WARNING. Shutdown closes the
-agent channels, cancels the background tasks and releases the lease.
+agent port certificate files (then hourly) -> start the node monitor -> mark operations left
+open by a previous run as ``unknown``, start the operation sweeper and the Portainer matching
+(every 5 minutes). While setup is not completed a new setup code is generated and logged once
+at WARNING. Shutdown closes the agent channels, stops the operation and Portainer tasks,
+cancels the background tasks and releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
 application (:mod:`ferryway_central.agent_api`, port 8081) available as
@@ -46,6 +48,8 @@ from ferryway_central.db.migrate import upgrade_to_head
 from ferryway_central.db.models import Node
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.operations.dispatcher import Dispatcher
+from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
@@ -157,6 +161,13 @@ def create_app(
         except Exception:
             log.exception("could not write the agent port certificate; retried every hour")
         monitor = Monitor(runtime)
+        ops = runtime.ops = Dispatcher(runtime)
+        portainer = runtime.portainer = PortainerSync(runtime)
+        recovered = await ops.recover()
+        if recovered:
+            log.warning(
+                "%d operations were open when the central stopped: state unknown", recovered
+            )
         app.state.runtime = runtime
         app.state.monitor = monitor
         agent_app.state.runtime = runtime
@@ -165,13 +176,18 @@ def create_app(
             asyncio.create_task(purge_loop(runtime.session_factory)),
             asyncio.create_task(agent_endpoint.maintain(runtime)),
             asyncio.create_task(monitor.run()),
+            asyncio.create_task(ops.run()),
+            asyncio.create_task(portainer.run()),
         ]
+        portainer.trigger()
         try:
             yield
         finally:
             agent_app.state.runtime = None
             agent_app.state.proxy_secret = None
             await runtime.channels.close_all()
+            await ops.close()
+            await portainer.close()
             for task in tasks:
                 task.cancel()
             for task in tasks:

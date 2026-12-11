@@ -11,7 +11,7 @@ For the threat model and the security boundaries, see [security.md](security.md)
 >
 > - **Built**: implemented and tested (stage 2: central foundations).
 > - **In progress**: designed and being implemented (stage 3: agent channel, enrolment,
->   certificates).
+>   certificates; stage 4: inventory, stack definitions, Portainer).
 > - **Planned**: described in the specification, not implemented yet.
 >
 > Anything not marked otherwise in a section follows the mark given in its heading.
@@ -72,7 +72,8 @@ writes it out.
 | Agent-port proxy (Caddy) | Terminates mutual TLS on the agent port, forwards the verified node identity to the application | In progress |
 | Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Planned |
 | `rclone serve restic` | One process per destination, listening only inside the central, append-only towards nodes | Planned |
-| Scheduler, catalog, destinations, Portainer client, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
+| Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
+| Scheduler, destinations, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is
@@ -82,15 +83,16 @@ expired rows, serve. A second central pointed at the same database refuses to st
 ### Agent
 
 The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **in progress**
-for enrolment, channel, certificate renewal and Docker health; **planned** for every operation
-that touches stacks or data.
+for enrolment, channel, certificate renewal, Docker health and the two read operations
+(inventory, read a definition); **planned** for every operation that changes stacks or touches
+data.
 
 - It mounts the Docker socket and a small state volume (private key, certificate, CA
   certificate, operation journal).
 - It opens no listening port, does not use the host network and runs with a read-only root
   filesystem.
-- It executes only fixed, typed operations (planned): inventory, stop and start a stack, back up,
-  restore, read a definition, create a volume or network, export and import an image,
+- It executes only fixed, typed operations: inventory and read a definition (in progress); stop
+  and start a stack, back up, restore, create a volume or network, export and import an image,
   pre-migration checks, change restart policy, cancel, status, recreate a stack. There is no
   free-form Docker command, no shell, no free path and no image chosen by the central. Names in
   parameters must belong to the node's inventory.
@@ -104,9 +106,15 @@ trusted users should be allowed to control your Docker daemon", see
 <https://docs.docker.com/engine/security/>). This is why the agent container cannot run as a
 non-root user and why the closed list of operations is the security boundary on the node.
 
-### Service container (planned)
+### Service container (in progress for definitions; planned for data)
 
-To read or write stack data, the agent does not mount Docker's internal directories. It starts a
+In progress: to read a Compose project's files, the agent starts a short-lived helper container
+from its own image with only the project's directories mounted read-only at their own paths, no
+network, no Docker socket, a read-only root filesystem, every capability dropped except the one
+that reads files of any owner, Docker's default seccomp profile without the file-handle system
+calls, and memory and process limits (see the [stage 4 design](dev/stage4-design.md)).
+
+Planned: to read or write stack data, the agent does not mount Docker's internal directories. It starts a
 short-lived container from its own image with only that stack's volumes and bind folders
 mounted: read-only for a backup, writable for a restore. The container runs restic and is
 removed at the end. The repository password and the node's client certificate reach it on its
@@ -117,7 +125,8 @@ nor in `docker logs`, nor in `docker diff` (see
 ### Web UI
 
 Vue 3, served by the central, using the same public API as scripts. Built: setup wizard, login
-with TOTP, users, audit log, settings; English and Italian. In progress: nodes page.
+with TOTP, users, audit log, settings; English and Italian. In progress: nodes page, stacks and
+stack pages (components, include/exclude choices, definitions), Portainer settings.
 
 ## The three flows
 
@@ -125,9 +134,9 @@ Commands, data and definitions travel separately, each with its own protection.
 
 | Flow | Between | Carries | Protection | Status |
 | --- | --- | --- | --- | --- |
-| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | In progress (channel); planned (operations) |
+| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | In progress (channel, inventory and definition reads); planned (other operations) |
 | Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Planned |
-| Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | Planned |
+| Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | In progress |
 
 ### Command channel
 
@@ -194,9 +203,9 @@ sequenceDiagram
 From then on the agent presents only its certificate; the token is ignored once a certificate
 exists. Certificates last 90 days and are renewed automatically over the channel after two
 thirds of their lifetime, with a new key each time. Revoking a node closes its open channel at
-once and refuses its reconnections. On nodes managed by Portainer, the central will create the
-agent container through the Portainer API instead of showing a command (planned; checked
-against Portainer 2.45.5 and 2.39.9 in stage 0, check E3).
+once and refuses its reconnections. On nodes managed by Portainer, the central can create the
+agent container through the Portainer API instead of showing a command (in progress; checked
+against Portainer 2.45.5 and 2.39.9 in stage 0, check E3, and stage 4).
 
 ## Data path and encryption (planned)
 

@@ -43,6 +43,10 @@ services:
   caddy:
     image: caddy:2.11.9
     restart: unless-stopped
+    # Excluded from node inventories, like every Ferryway container (the app image carries the
+    # same label).
+    labels:
+      io.ferryway.component: central
     # Same ids as the app: the agent port key is written with mode 0600 by the app.
     user: "10001:10001"
     read_only: true

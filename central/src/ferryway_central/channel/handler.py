@@ -16,9 +16,10 @@
    written at most every :data:`LAST_SEEN_FLUSH` and when the connection ends (the API shows
    the in-memory value of an open connection). Heartbeats carry Docker health and the agent
    clock (stored at most every :data:`HEARTBEAT_MIN_GAP`); renewal frames run
-   :mod:`.renewal`, at most one per node every :func:`.renewal.min_interval`. Operation frames
-   are for later stages. More than :data:`MAX_FRAMES_PER_WINDOW` frames or
-   :data:`MAX_BYTES_PER_WINDOW` bytes in :data:`FRAME_WINDOW_SECONDS` close the connection.
+   :mod:`.renewal`, at most one per node every :func:`.renewal.min_interval`. Inventory and
+   operation frames go to :mod:`ferryway_central.operations.dispatcher` (stage 4). More than
+   :data:`MAX_FRAMES_PER_WINDOW` frames or :data:`MAX_BYTES_PER_WINDOW` bytes in
+   :data:`FRAME_WINDOW_SECONDS` close the connection.
 5. On close the node is marked disconnected only if this is still its current connection.
    The node monitor closes a connection whose certificate has expired.
 
@@ -73,6 +74,9 @@ MAX_BYTES_PER_WINDOW = 64 * 1024 * 1024
 FRAME_WINDOW_SECONDS = 10.0
 CLOSE_POLICY_VIOLATION = 1008
 _ADMISSION_LOG_EVERY = 60.0
+_OPERATION_FRAMES = frozenset(
+    {"inventory", "operation_accepted", "operation_rejected", "operation_result"}
+)
 _admission_log = {"last": float("-inf")}
 
 
@@ -242,17 +246,30 @@ class ChannelSession:
                     protocol.refused(refusal.reason, refusal.detail),
                 )
                 raise _Closed
+            registered_at = utcnow()
             old = self.hub.register(conn)
             self.hub.settle(self._admission)
             self._settled = True
         if old is not None:
             log.info("node %s reconnected: closing its previous connection", conn.node_name)
+            # The old connection's _finish sees a newer one and leaves the node alone; the
+            # operations sent on it are lost with it (the agent drops them), so they end here,
+            # before the welcome lets the agent ask for new ones.
+            if self.runtime.ops is not None:
+                try:
+                    await self.runtime.ops.on_disconnect(conn.node_id, before=registered_at)
+                except Exception:
+                    log.exception("could not end the operations of node %s", conn.node_name)
             detail = "a newer connection of this node replaced this one"
             await old.close(
                 protocol.CLOSE_SUPERSEDED,
                 "superseded",
                 protocol.refused(pb.REFUSED_REASON_SUPERSEDED, detail),
             )
+        if self.runtime.portainer is not None:
+            # Check the node's Portainer link (engine ID) now, not at the next periodic run.
+            # Triggered before Welcome: once the agent sees Welcome, the run is pending.
+            self.runtime.portainer.trigger()
         await conn.send(
             pb.Frame(
                 welcome=pb.Welcome(
@@ -355,8 +372,18 @@ class ChannelSession:
         ):
             await conn.close(protocol.CLOSE_PROTOCOL_ERROR, f"unexpected frame {body}")
             raise _Closed
+        elif self.runtime.ops is not None and body in _OPERATION_FRAMES:
+            ops = self.runtime.ops
+            if body == "inventory":
+                await ops.on_inventory(conn, frame.inventory)
+            elif body == "operation_accepted":
+                await ops.on_accepted(conn, frame.operation_accepted)
+            elif body == "operation_rejected":
+                await ops.on_rejected(conn, frame.operation_rejected)
+            else:
+                await ops.on_result(conn, frame.operation_result)
         else:
-            # Inventory, operation progress, logs and results arrive from stage 4 on.
+            # Progress and logs of long operations arrive from later stages on.
             log.debug("node %s sent %s; not handled yet", conn.node_name, body)
 
     async def _touch(self, node_id: UUID, now: datetime) -> None:
@@ -443,6 +470,8 @@ class ChannelSession:
         if not self.hub.unregister(conn):
             return
         log.info("node %s disconnected", conn.node_name)
+        if self.runtime.ops is not None:
+            self.runtime.ops.spawn(self.runtime.ops.on_disconnect(conn.node_id))
         task = asyncio.ensure_future(self._mark_disconnected(conn))
         self.hub.track(task)
         await asyncio.shield(task)

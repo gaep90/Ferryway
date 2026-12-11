@@ -4,6 +4,7 @@
 import os
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ferryway_central.db.engine import create_engine, create_session_factory
 from ferryway_central.db.migrate import run_command
+from ferryway_central.portainer import sync
 from ferryway_central.security import passwords
 
 PG_URL = os.environ.get("FERRYWAY_TEST_DATABASE_URL")
@@ -27,6 +29,13 @@ def cheap_password_hashing() -> Iterator[None]:
     previous = passwords.set_hasher(PasswordHasher(time_cost=1, memory_cost=8, parallelism=1))
     yield
     passwords.set_hasher(previous)
+
+
+@pytest.fixture(autouse=True)
+def immediate_portainer_triggers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Triggered Portainer matching starts at once instead of after the coalescing delay, so
+    :func:`tests.helpers.settle` can wait for it before results are checked."""
+    monkeypatch.setattr(sync, "TRIGGER_DELAY", timedelta(0))
 
 
 def _libpq(url: str) -> str:

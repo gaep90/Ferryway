@@ -1,0 +1,31 @@
+PASS: gitea user created
+PASS: gitea: private repository created (201)
+PASS: gitea: compose file pushed (201)
+PASS: gitea: anonymous clone refused (401)
+portainer 2.39.9
+PASS: admin init (200)
+== git stack fw-s4-k10a: credentials in RepositoryUsername/RepositoryPassword
+PASS: fw-s4-k10a: created (200)
+  create response: password present=False; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=['AuthorizationType', 'GitCredentialID', 'Password', 'Username']; Password=empty; Username set=True; URL has user-info=False
+  GET /api/stacks: password present=False; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=['AuthorizationType', 'GitCredentialID', 'Password', 'Username']; Password=empty; Username set=True; URL has user-info=False
+PASS: fw-s4-k10a: RepositoryPassword is not returned (Authentication.Password is empty)
+  GET /api/stacks/{id}: password present=False; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=['AuthorizationType', 'GitCredentialID', 'Password', 'Username']; Password=empty; Username set=True; URL has user-info=False
+  GET /api/stacks/{id}/file: HTTP 200, keys=['StackFileContent'], StackFileContent equals the repo file=True, password present=False
+  stack fields: Type=2 ProjectPath=/data/compose/1 EntryPoint=docker-compose.yml
+  container labels: working_dir=/data/compose/1 config_files=/data/compose/1/docker-compose.yml
+PASS: fw-s4-k10a: three-part stack match (EndpointId, Name, working_dir == ProjectPath) holds for a git stack
+  container inspect: password present=False
+== git stack fw-s4-k10b: credentials embedded in RepositoryURL
+PASS: fw-s4-k10b: created (200)
+  create response: password present=True; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=null; Password=absent; Username set=False; URL has user-info=True
+  GET /api/stacks: password present=True; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=null; Password=absent; Username set=False; URL has user-info=True
+  FINDING: credentials embedded in the URL are returned in GitConfig.URL: True
+  GET /api/stacks/{id}: password present=True; GitConfig keys=['Authentication', 'ConfigFilePath', 'ConfigHash', 'ReferenceName', 'TLSSkipVerify', 'URL']; Authentication=null; Password=absent; Username set=False; URL has user-info=True
+  GET /api/stacks/{id}/file: HTTP 200, keys=['StackFileContent'], StackFileContent equals the repo file=True, password present=False
+  stack fields: Type=2 ProjectPath=/data/compose/2 EntryPoint=docker-compose.yml
+  container labels: working_dir=/data/compose/2 config_files=/data/compose/2/docker-compose.yml
+PASS: fw-s4-k10b: three-part stack match (EndpointId, Name, working_dir == ProjectPath) holds for a git stack
+  container inspect: password present=False
+  delete stack 1: 204
+  delete stack 2: 204
+== at rest in Portainer's data volume (file names only)

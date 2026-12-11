@@ -1,12 +1,13 @@
 # End-to-end tests
 
 Real containers, no mocks: the central and Caddy from `deploy/central/compose.yaml`, real agent
-containers started with the command the central shows. Only Docker and bash are needed on the
-host.
+containers started with the command the central shows or installed through Portainer CE. Only
+Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api   (about 4-5 minutes)
-./dev e2e-ui   # browser test: web/e2e/stage3.spec.ts through tests/e2e/run.py ui
+./dev e2e      # API test: tests/e2e/run.py api   (about 8-9 minutes)
+./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 3 minutes)
+FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 ```
 
 ## How it runs
@@ -19,17 +20,44 @@ host.
 3. The runner gets the host's Docker socket and the repository mounted at its host path (so
    Compose resolves the bind mounts of `compose.yaml`), starts project `fw-e2e-<id>` with
    `compose.e2e.yaml` on top, and joins the project network.
-4. Nothing is published on the host. Inside the network the app is `central.example.test:8080`
+4. Agents never run on the host's engine: an agent inventories every container of its engine
+   and reads the definitions of the stacks it finds, and other projects may run on the host.
+   They run in node engines: privileged `docker:28.0.4-dind` containers (`fw-e2e-<id>-node`,
+   and `fw-e2e-<id>-node2` in the API test) on the project network, Engine 28.0 being the
+   oldest supported version. Images are copied in with `docker save | docker load`; everything
+   inside an engine goes away with its container. The runner reaches an engine's API at
+   `tcp://fw-e2e-<id>-node:2375` (inside the test network only).
+5. Name resolution inside the engines: containers on an engine's user-defined network
+   (`fw-e2e-agents`) use Docker's embedded DNS; containers on its default bridge (the agent
+   container Portainer creates) get a copy of the engine's `resolv.conf` (Docker docs,
+   "Networking overview", DNS services), whose only server is the loopback embedded DNS of the
+   test network, so Docker falls back to public servers (observed on Engine 28.0.4:
+   `8.8.8.8`, test names not found). They use the engine daemon's `--dns` server instead, a
+   small UDP relay in the runner (`fwe2e.DnsRelay`) that forwards to the runner's own embedded
+   DNS. With that `--dns` set, the embedded DNS of an engine's user-defined network did not
+   resolve single-label names of the test network (observed, Engine 28.0.4) while dotted
+   names worked, so the engines carry the dotted aliases `node.example.test` and
+   `node2.example.test`.
+6. Nothing is published on the host. Inside the network the app is `central.example.test:8080`
    and Caddy is `agent.example.test:8443` (the setup wizard stores that agent address, so the
    enrolment command works unchanged). The name `app` is not used in URLs: the `.app` top-level
    domain is on the HSTS preload list and Chromium would force HTTPS.
-5. Agent containers run the shown `docker run` line with only these changes: container and
-   state volume names get the `fw-e2e-<id>-` prefix, `--network` and a `fw-e2e=<id>` label are
-   added, and the default image `ferryway-agent:dev` is replaced by `fw-e2e-<id>-agent`
-   (`fwe2e.py`, `Stack.adapt_command`).
-6. Teardown removes the agent containers and volumes (by label), the Compose project with its
-   volumes and networks, and the runner, central and agent images, also on failure; `./dev` repeats it as a safety
-   net on exit or interrupt.
+7. Agent containers run the shown `docker run` line with only these changes: it runs against
+   the node engine (`docker -H`), container and state volume names get the `fw-e2e-<id>-`
+   prefix, `--network fw-e2e-agents` and a `fw-e2e=<id>` label are added, and the default image
+   `ferryway-agent:dev` is replaced by `fw-e2e-<id>-agent` (`fwe2e.py`,
+   `Stack.adapt_command`). The socket mount is kept: it is the node engine's socket.
+8. Portainer CE 2.45.5 runs in the node engine (its local-socket environment is that engine);
+   in the API test a Portainer Agent of the same version runs in the second engine (agent
+   environment), next to a registry (`registry:3.0.0`, `localhost:5000` inside that engine;
+   registries on 127.0.0.0/8 need no TLS, `dockerd` reference, "Insecure registries")
+   holding the agent image, because installation through Portainer pulls `nodes.agent_image`.
+   The Portainer administrator password and API key are generated per run.
+9. Teardown removes the node engines (with everything inside them), the Compose project with
+   its volumes and networks, and the runner, central and agent images, also on failure;
+   `./dev` repeats it as a safety net on exit or interrupt. Pinned public images
+   (`docker:28.0.4-dind`, `busybox:1.37.0`, `registry:3.0.0`, `portainer/portainer-ce:2.45.5`,
+   `portainer/agent:2.45.5`) are pulled once and kept, like the toolchain images.
 
 TOTP codes are computed in the tests (RFC 6238). The central accepts one step before and after
 the current one and never a step already used, so the helpers wait for a fresh step when needed.
@@ -53,3 +81,35 @@ the shown command run as a real agent, the node connected in the dialog and the 
 interface switched to Italian, revoke and delete through the dialogs (removal command shown
 after both).
 Browser errors and 5xx answers fail the test.
+
+Stage 4, API test (`stage4.py`), with invented secrets planted in a `.env`, an `env_file`, an
+inline `environment` value, a `--password=` argument, a standalone container's environment, a
+CIFS volume's options and a Portainer stack's environment:
+
+- fixtures in the node engine: a Compose project (`fw-e2e-app`, started with Compose 5.8.0, the
+  version in the agent image) with a `.env`, a relative bind folder, a named volume, the Docker
+  socket and a `db` service; a standalone `docker run` container with a volume and a bind
+  folder; a created container using the CIFS volume;
+- inventory on request: stacks and kinds (`compose`, `container`), components, the socket bind
+  locked as a system path, the CIFS volume locked as a network volume, the agents left out,
+  the database flag;
+- definitions: Compose files and `.env` saved (masked view), a second read creates no version;
+  the clear view needs the step-up code and is audited; a comment-only edit gives a new version
+  with drift `none`, a changed `.env` value and a real Compose change drift `newer` (source
+  falls back to Docker), a moved folder drift `moved`; the standalone container's definition is
+  its Docker description, its volume and image choices survive a new inventory, containers have
+  no choice; an observer sees stacks and drift but gets 403 on every definition route;
+- Portainer: instance registered with the pinned certificate (refused without step-up, the key
+  never returned), environments matched by engine ID (the local-socket environment to the stage
+  3 node), agent installed through Portainer in the agent environment (Engine 28) and enrolled,
+  a Portainer stack matched and read from Portainer;
+- every saved version of every stack viewed masked and compared with the previous one, then no
+  planted secret, nor the Portainer key or password, in any API answer except the clear view,
+  in the logs of the central, the proxy and the agents, or in the database file; the node
+  deleted with its agent container and state volume removed through Portainer.
+
+Browser test, stage 4 (same fixtures and Portainer server): Stacks page (kinds, database badge,
+agent not listed), include/exclude switches of a bind folder and of the standalone container's
+volume persist across reloads, the masked definition view, the clear view only after the
+step-up dialog (cleared when leaving the tab), the Portainer instance form with the fetched
+certificate fingerprint, and the local environment linked to the node.

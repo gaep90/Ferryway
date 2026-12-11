@@ -45,4 +45,10 @@ describe("router guards", () => {
     mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: OBSERVER } });
     expect((await navigate("/nodes")).name).toBe("nodes");
   });
+
+  it("lets observers read the stacks list and a stack page", async () => {
+    mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: OBSERVER } });
+    expect((await navigate("/stacks")).name).toBe("stacks");
+    expect((await navigate("/stacks/0190a0b2-0000-7000-8000-0000000000c1")).name).toBe("stack");
+  });
 });

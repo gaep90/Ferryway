@@ -45,6 +45,9 @@ ENV PATH=/opt/ferryway/venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     FERRYWAY_DATA_DIR=/data \
     FERRYWAY_WEB_DIR=/opt/ferryway/web
+# Inventories of the nodes exclude every container with this label (image labels are part of a
+# container's Config.Labels), so a central that runs on a node is never backed up as a stack.
+LABEL io.ferryway.component=central
 # Same user and group id as the internal proxy (caddy) in compose.yaml: it reads the agent
 # port key written here with mode 0600.
 USER 10001:10001

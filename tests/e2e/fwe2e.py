@@ -5,6 +5,11 @@ Docker CLI. Every Docker resource created here is named ``<project>-...`` where 
 name starts with ``fw-e2e-``, carries the label ``fw-e2e=<project>`` where Docker allows it,
 and is removed by :meth:`Stack.down` (``./dev`` removes leftovers by name and label too).
 
+Agents never run on the test host's engine (other projects run there, and an agent inventories
+every container of its engine): they run inside Docker-in-Docker engines (:class:`Engine`) on
+the test network, so the inventory, the definition reads and their service containers see
+only what the tests deploy.
+
 Values are invented: node names ``node-example-*``, the agent host ``agent.example.test``
 (a network alias of the proxy inside the test network), throw-away passwords generated per run.
 """
@@ -18,9 +23,11 @@ import os
 import re
 import secrets
 import shlex
+import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -35,6 +42,10 @@ AGENT_HOST = "agent.example.test"
 AGENT_PORT = 8443
 ADMIN_USER = "admin-example"
 DEFAULT_AGENT_IMAGE = "ferryway-agent:dev"  # default of the central's nodes.agent_image setting
+# Node engines: Docker Engine 28.0, the oldest supported version (stage 4 design, K8).
+NODE_IMAGE = "docker:28.0.4-dind"
+BUSYBOX_IMAGE = "busybox:1.37.0"
+AGENT_NETWORK = "fw-e2e-agents"  # user-defined network inside a node engine (embedded DNS)
 
 _T0 = time.monotonic()
 
@@ -59,9 +70,13 @@ def wait_for[T](what: str, probe: Callable[[], T | None], timeout: float, every:
         time.sleep(every)
 
 
-def sh(*args: str, check: bool = True, capture: bool = True) -> subprocess.CompletedProcess[str]:
+def sh(
+    *args: str, check: bool = True, capture: bool = True, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run a command (no shell). Output is captured unless ``capture`` is False."""
-    result = subprocess.run(list(args), text=True, capture_output=capture, check=False)  # noqa: S603
+    result = subprocess.run(  # noqa: S603
+        list(args), text=True, capture_output=capture, check=False, input=stdin
+    )
     if check and result.returncode != 0:
         raise E2EError(
             f"command failed ({result.returncode}): {args[0]} {args[1] if len(args) > 1 else ''}"
@@ -115,13 +130,16 @@ class ApiError(E2EError):
 
 
 class Api:
-    """JSON client of ``/api/v1`` with a cookie jar and the CSRF header."""
+    """JSON client of ``/api/v1`` with a cookie jar and the CSRF header. Every answer body is
+    kept in ``answers`` (for the leak checks) unless the call passes ``clear=True`` (the only
+    answers allowed to hold secrets: the clear view of a definition)."""
 
     def __init__(self, base_url: str) -> None:
         self.base = base_url.rstrip("/")
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
+        self.answers: list[tuple[str, str]] = []
 
     def call(
         self,
@@ -130,6 +148,7 @@ class Api:
         body: Any = None,
         headers: dict[str, str] | None = None,
         expect: int | tuple[int, ...] = (200, 201, 204),
+        clear: bool = False,
     ) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         url = self.base + "/api/v1" + path  # always the http:// URL of the app
@@ -146,10 +165,149 @@ class Api:
                 status, text = resp.status, resp.read().decode()
         except urllib.error.HTTPError as err:
             status, text = err.code, err.read().decode()
+        if not clear:
+            self.answers.append((f"{method} {path}", text))
         wanted = (expect,) if isinstance(expect, int) else expect
         if status not in wanted:
             raise ApiError(method, path, status, text)
         return json.loads(text) if text else None
+
+
+# --- node engines ---------------------------------------------------------------------------
+
+
+def ensure_images(*refs: str) -> None:
+    """Pull the pinned public images that are not on the test host yet."""
+    for ref in refs:
+        if sh("docker", "image", "inspect", ref, check=False).returncode != 0:
+            log(f"pulling {ref}")
+            sh("docker", "pull", "-q", ref)
+
+
+def container_ip(container: str, network: str) -> str:
+    out = sh("docker", "inspect", "-f", "{{json .NetworkSettings.Networks}}", container).stdout
+    ip = (json.loads(out).get(network) or {}).get("IPAddress")
+    if not ip:
+        raise E2EError(f"{container} has no address on {network}")
+    return str(ip)
+
+
+@dataclass
+class Engine:
+    """A Docker Engine for agents: privileged Docker-in-Docker (``NODE_IMAGE``) on the test
+    network, its API on ``tcp://<name>:2375`` inside that network only. Everything created in
+    it goes away with the container (its ``/var/lib/docker`` is an anonymous volume).
+
+    Containers on the engine's default bridge get the DNS servers of the engine's daemon
+    (``--dns``): the test runner's :class:`DnsRelay`, so they resolve the test names too (the
+    agent container that Portainer creates is on the default bridge). Containers on a
+    user-defined network inside the engine (``AGENT_NETWORK``) use Docker's embedded DNS,
+    which forwards to the same ``--dns`` servers. Docker's embedded DNS does not forward
+    single-label names, so containers inside the engine reach the test network by dotted names
+    (``<label>.example.test``, network aliases)."""
+
+    project: str
+    label: str  # name suffix: the container is <project>-<label>
+
+    @property
+    def name(self) -> str:
+        return f"{self.project}-{self.label}"
+
+    @property
+    def alias(self) -> str:
+        """Name of the engine on the test network that also resolves inside engines."""
+        return f"{self.label}.example.test"
+
+    @property
+    def host(self) -> str:
+        return f"tcp://{self.name}:2375"
+
+    def docker(
+        self, *args: str, check: bool = True, stdin: str | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        """The Docker CLI against this engine."""
+        return sh("docker", "-H", self.host, *args, check=check, stdin=stdin)
+
+    def exec(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+        """A command in the engine container itself (its file system is the node's host)."""
+        return sh("docker", "exec", "-i", self.name, *args, stdin=stdin)
+
+    def start(self, network: str, dns: str, extra_args: tuple[str, ...] = ()) -> None:
+        log(f"starting node engine {self.name}")
+        sh(
+            "docker", "run", "-d", "--privileged", "--name", self.name,
+            "--label", f"fw-e2e={self.project}", "--network", network,
+            "--network-alias", self.alias,
+            "-e", "DOCKER_TLS_CERTDIR=", *extra_args, NODE_IMAGE,
+            "--host=tcp://0.0.0.0:2375", "--host=unix:///var/run/docker.sock", "--tls=false",
+            f"--dns={dns}",
+        )  # fmt: skip
+        wait_for(
+            f"{self.name} to answer",
+            lambda: self.docker("version", check=False).returncode == 0,
+            90,
+            every=1,
+        )
+        self.docker("network", "create", AGENT_NETWORK)
+
+    def engine_id(self) -> str:
+        return self.docker("info", "--format", "{{.ID}}").stdout.strip()
+
+    def load(self, *images: str) -> None:
+        """Copy images from the test host's engine (``docker save | docker load``)."""
+        save = subprocess.Popen(  # noqa: S603
+            ["docker", "save", *images],  # noqa: S607
+            stdout=subprocess.PIPE,
+        )
+        assert save.stdout is not None
+        load = subprocess.run(  # noqa: S603
+            ["docker", "-H", self.host, "load", "-q"],  # noqa: S607
+            stdin=save.stdout,
+            capture_output=True,
+            check=False,
+        )
+        save.stdout.close()
+        if save.wait() != 0 or load.returncode != 0:
+            raise E2EError(f"could not copy {images} into {self.name}: {load.stderr[-300:]!r}")
+
+    def write_file(self, path: str, content: str) -> None:
+        """Write a file on the node's host (the engine container)."""
+        self.exec("sh", "-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", path, stdin=content)
+
+    def remove(self) -> None:
+        sh("docker", "rm", "-f", "-v", self.name, check=False)
+
+
+class DnsRelay:
+    """UDP DNS relay on the runner's address in the test network: each query is passed to
+    Docker's embedded DNS server (127.0.0.11) of the runner, which knows the test names. Node
+    engines use it as their ``--dns`` server (see :class:`Engine`). Unprivileged: Docker
+    lets containers bind ports below 1024 (``net.ipv4.ip_unprivileged_port_start=0``)."""
+
+    UPSTREAM = ("127.0.0.11", 53)
+
+    def __init__(self, address: str) -> None:
+        self.address = address
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((address, 53))
+        threading.Thread(target=self._serve, name="dns-relay", daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                query, client = self.sock.recvfrom(4096)
+            except OSError:
+                return
+            threading.Thread(target=self._answer, args=(query, client), daemon=True).start()
+
+    def _answer(self, query: bytes, client: tuple[str, int]) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as up:
+            up.settimeout(5)
+            try:
+                up.sendto(query, self.UPSTREAM)
+                self.sock.sendto(up.recv(4096), client)
+            except OSError:
+                pass  # the client retries
 
 
 # --- the composed stack ---------------------------------------------------------------------
@@ -159,11 +317,18 @@ class Api:
 class Stack:
     project: str
     runner: str | None = None  # this container's name, joined to the project network
-    agents: list[str] = field(default_factory=list)
+    agents: list[str] = field(default_factory=list)  # agent containers in ``node``
+    engines: list[Engine] = field(default_factory=list)
+    relay: DnsRelay | None = None
 
     @property
     def network(self) -> str:
         return f"{self.project}_internal"
+
+    @property
+    def node(self) -> Engine:
+        """The engine where the shown enrolment commands run (``node-example-*`` agents)."""
+        return Engine(self.project, "node")
 
     def compose(self, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
         files = [a for f in COMPOSE_FILES for a in ("-f", str(f))]
@@ -172,8 +337,19 @@ class Stack:
     def up(self) -> None:
         log(f"starting central + caddy (project {self.project})")
         self.compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120")
-        if self.runner:
-            sh("docker", "network", "connect", self.network, self.runner)
+        if not self.runner:
+            raise E2EError("FW_RUNNER is not set (run through ./dev e2e)")
+        sh("docker", "network", "connect", self.network, self.runner)
+        self.relay = DnsRelay(container_ip(self.runner, self.network))
+        ensure_images(NODE_IMAGE, BUSYBOX_IMAGE)
+        self.start_engine(self.node)
+        self.node.load(env("FW_AGENT_IMAGE"), BUSYBOX_IMAGE)
+
+    def start_engine(self, engine: Engine) -> Engine:
+        assert self.relay is not None
+        self.engines.append(engine)
+        engine.start(self.network, self.relay.address)
+        return engine
 
     def container(self, service: str) -> str:
         return f"{self.project}-{service}-1"
@@ -204,7 +380,7 @@ class Stack:
         self.compose("down", "-v", "--remove-orphans", "--timeout", "5", check=False)
 
     def labelled(self) -> list[str]:
-        """Agent containers of this project, also those started by the browser test."""
+        """Containers of this run on the test host (node engines and helpers)."""
         return sh(
             "docker",
             "ps",
@@ -217,24 +393,31 @@ class Stack:
         ).stdout.split()
 
     def dump_logs(self) -> None:
-        for name in [self.container("app"), self.container("caddy"), *self.labelled()]:
+        for name in [self.container("app"), self.container("caddy")]:
             print(f"----- logs of {name} -----", file=sys.stderr)
             print(self.logs(name)[-8000:], file=sys.stderr)
+        for engine in self.engines:
+            names = engine.docker("ps", "-a", "--format", "{{.Names}}", check=False).stdout
+            for name in names.split():
+                result = engine.docker("logs", name, check=False)
+                print(f"----- logs of {name} in {engine.label} -----", file=sys.stderr)
+                print((result.stdout + result.stderr)[-6000:], file=sys.stderr)
 
-    # --- agents ---------------------------------------------------------------------------
+    # --- agents (in the node engine) --------------------------------------------------------
 
     def adapt_command(self, command: str, label: str) -> tuple[list[str], str]:
-        """The ``docker run`` line shown by the central, adapted to the test: container and
-        state volume names prefixed with the project, the test network and a label added, and
-        the default agent image replaced by this run's ``fw-e2e-<id>-agent`` build
-        (``FW_AGENT_IMAGE``). Everything else (environment, socket mount, options) is kept
-        verbatim."""
+        """The ``docker run`` line shown by the central, adapted to the test: run against the
+        node engine (``docker -H``), container and state volume names prefixed with the
+        project, the engine's user-defined network and a label added, and the default agent
+        image replaced by this run's ``fw-e2e-<id>-agent`` build (``FW_AGENT_IMAGE``, copied
+        into the engine). Everything else (environment, socket mount, options) is kept
+        verbatim; the socket is the node engine's."""
         args = shlex.split(command)
         if args[:3] != ["docker", "run", "-d"]:
             raise E2EError(f"unexpected enrolment command start: {args[:3]}")
         name = f"{self.project}-{label}"
-        out: list[str] = []
-        i = 0
+        out: list[str] = ["docker", "-H", self.node.host]
+        i = 1
         while i < len(args):
             a = args[i]
             if a == "--name":
@@ -253,21 +436,25 @@ class Stack:
             if out[image_at] != DEFAULT_AGENT_IMAGE:
                 raise E2EError(f"unexpected agent image in the command: {out[image_at]}")
             out[image_at] = test_image
-        extra = ["--network", self.network, "--label", f"fw-e2e={self.project}"]
+        extra = ["--network", AGENT_NETWORK, "--label", f"fw-e2e={self.project}"]
         out[image_at:image_at] = extra
         return out, name
 
+    def agent_logs(self, name: str) -> str:
+        result = self.node.docker("logs", name, check=False)
+        return result.stdout + result.stderr
+
     def remove_agent(self, name: str) -> None:
-        sh("docker", "rm", "-f", "-v", name, check=False)
-        sh("docker", "volume", "rm", "-f", f"{name}-state", check=False)
+        self.node.docker("rm", "-f", "-v", name, check=False)
+        self.node.docker("volume", "rm", "-f", f"{name}-state", check=False)
         self.agents.remove(name)
 
     def run_agent(self, command: str, label: str) -> str:
         args, name = self.adapt_command(command, label)
         self.agents.append(name)
-        sh("docker", "volume", "create", "--label", f"fw-e2e={self.project}", f"{name}-state")
+        self.node.docker("volume", "create", "--label", f"fw-e2e={self.project}", f"{name}-state")
         sh(*args)
-        log(f"agent container {name} started")
+        log(f"agent container {name} started in {self.node.label}")
         return name
 
 

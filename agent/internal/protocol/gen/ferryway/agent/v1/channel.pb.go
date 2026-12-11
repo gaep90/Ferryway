@@ -251,6 +251,333 @@ func (RefusedReason) EnumDescriptor() ([]byte, []int) {
 	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{3}
 }
 
+type StackKind int32
+
+const (
+	StackKind_STACK_KIND_UNSPECIFIED      StackKind = 0
+	StackKind_STACK_KIND_COMPOSE_PROJECT  StackKind = 1
+	StackKind_STACK_KIND_SINGLE_CONTAINER StackKind = 2
+)
+
+// Enum value maps for StackKind.
+var (
+	StackKind_name = map[int32]string{
+		0: "STACK_KIND_UNSPECIFIED",
+		1: "STACK_KIND_COMPOSE_PROJECT",
+		2: "STACK_KIND_SINGLE_CONTAINER",
+	}
+	StackKind_value = map[string]int32{
+		"STACK_KIND_UNSPECIFIED":      0,
+		"STACK_KIND_COMPOSE_PROJECT":  1,
+		"STACK_KIND_SINGLE_CONTAINER": 2,
+	}
+)
+
+func (x StackKind) Enum() *StackKind {
+	p := new(StackKind)
+	*p = x
+	return p
+}
+
+func (x StackKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StackKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[4].Descriptor()
+}
+
+func (StackKind) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[4]
+}
+
+func (x StackKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StackKind.Descriptor instead.
+func (StackKind) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{4}
+}
+
+type MountType int32
+
+const (
+	MountType_MOUNT_TYPE_UNSPECIFIED MountType = 0
+	MountType_MOUNT_TYPE_BIND        MountType = 1
+	MountType_MOUNT_TYPE_VOLUME      MountType = 2
+	MountType_MOUNT_TYPE_TMPFS       MountType = 3
+	MountType_MOUNT_TYPE_OTHER       MountType = 4
+)
+
+// Enum value maps for MountType.
+var (
+	MountType_name = map[int32]string{
+		0: "MOUNT_TYPE_UNSPECIFIED",
+		1: "MOUNT_TYPE_BIND",
+		2: "MOUNT_TYPE_VOLUME",
+		3: "MOUNT_TYPE_TMPFS",
+		4: "MOUNT_TYPE_OTHER",
+	}
+	MountType_value = map[string]int32{
+		"MOUNT_TYPE_UNSPECIFIED": 0,
+		"MOUNT_TYPE_BIND":        1,
+		"MOUNT_TYPE_VOLUME":      2,
+		"MOUNT_TYPE_TMPFS":       3,
+		"MOUNT_TYPE_OTHER":       4,
+	}
+)
+
+func (x MountType) Enum() *MountType {
+	p := new(MountType)
+	*p = x
+	return p
+}
+
+func (x MountType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MountType) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[5].Descriptor()
+}
+
+func (MountType) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[5]
+}
+
+func (x MountType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MountType.Descriptor instead.
+func (MountType) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{5}
+}
+
+type VolumeKind int32
+
+const (
+	VolumeKind_VOLUME_KIND_UNSPECIFIED VolumeKind = 0
+	VolumeKind_VOLUME_KIND_LOCAL       VolumeKind = 1
+	VolumeKind_VOLUME_KIND_BIND_BACKED VolumeKind = 2 // local, type=none, o=bind
+	VolumeKind_VOLUME_KIND_NFS         VolumeKind = 3 // local, Options.type nfs or nfs4
+	VolumeKind_VOLUME_KIND_CIFS        VolumeKind = 4 // local, Options.type cifs
+	VolumeKind_VOLUME_KIND_PLUGIN      VolumeKind = 5 // driver other than local
+)
+
+// Enum value maps for VolumeKind.
+var (
+	VolumeKind_name = map[int32]string{
+		0: "VOLUME_KIND_UNSPECIFIED",
+		1: "VOLUME_KIND_LOCAL",
+		2: "VOLUME_KIND_BIND_BACKED",
+		3: "VOLUME_KIND_NFS",
+		4: "VOLUME_KIND_CIFS",
+		5: "VOLUME_KIND_PLUGIN",
+	}
+	VolumeKind_value = map[string]int32{
+		"VOLUME_KIND_UNSPECIFIED": 0,
+		"VOLUME_KIND_LOCAL":       1,
+		"VOLUME_KIND_BIND_BACKED": 2,
+		"VOLUME_KIND_NFS":         3,
+		"VOLUME_KIND_CIFS":        4,
+		"VOLUME_KIND_PLUGIN":      5,
+	}
+)
+
+func (x VolumeKind) Enum() *VolumeKind {
+	p := new(VolumeKind)
+	*p = x
+	return p
+}
+
+func (x VolumeKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VolumeKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[6].Descriptor()
+}
+
+func (VolumeKind) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[6]
+}
+
+func (x VolumeKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VolumeKind.Descriptor instead.
+func (VolumeKind) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{6}
+}
+
+type ImageOrigin int32
+
+const (
+	ImageOrigin_IMAGE_ORIGIN_UNSPECIFIED ImageOrigin = 0
+	ImageOrigin_IMAGE_ORIGIN_UNKNOWN     ImageOrigin = 1 // no Identity (API < 1.53, commit, import, classic store)
+	ImageOrigin_IMAGE_ORIGIN_PULLED      ImageOrigin = 2 // Identity.Pull present
+	ImageOrigin_IMAGE_ORIGIN_BUILT       ImageOrigin = 3 // Identity.Build present
+)
+
+// Enum value maps for ImageOrigin.
+var (
+	ImageOrigin_name = map[int32]string{
+		0: "IMAGE_ORIGIN_UNSPECIFIED",
+		1: "IMAGE_ORIGIN_UNKNOWN",
+		2: "IMAGE_ORIGIN_PULLED",
+		3: "IMAGE_ORIGIN_BUILT",
+	}
+	ImageOrigin_value = map[string]int32{
+		"IMAGE_ORIGIN_UNSPECIFIED": 0,
+		"IMAGE_ORIGIN_UNKNOWN":     1,
+		"IMAGE_ORIGIN_PULLED":      2,
+		"IMAGE_ORIGIN_BUILT":       3,
+	}
+)
+
+func (x ImageOrigin) Enum() *ImageOrigin {
+	p := new(ImageOrigin)
+	*p = x
+	return p
+}
+
+func (x ImageOrigin) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ImageOrigin) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[7].Descriptor()
+}
+
+func (ImageOrigin) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[7]
+}
+
+func (x ImageOrigin) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ImageOrigin.Descriptor instead.
+func (ImageOrigin) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{7}
+}
+
+type FileRole int32
+
+const (
+	FileRole_FILE_ROLE_UNSPECIFIED      FileRole = 0
+	FileRole_FILE_ROLE_COMPOSE          FileRole = 1 // config_files entry
+	FileRole_FILE_ROLE_DOTENV           FileRole = 2 // <working_dir>/.env
+	FileRole_FILE_ROLE_ENV_FILE_LABEL   FileRole = 3 // environment_file label (--env-file)
+	FileRole_FILE_ROLE_SERVICE_ENV_FILE FileRole = 4 // env_file of a service, inside working_dir
+)
+
+// Enum value maps for FileRole.
+var (
+	FileRole_name = map[int32]string{
+		0: "FILE_ROLE_UNSPECIFIED",
+		1: "FILE_ROLE_COMPOSE",
+		2: "FILE_ROLE_DOTENV",
+		3: "FILE_ROLE_ENV_FILE_LABEL",
+		4: "FILE_ROLE_SERVICE_ENV_FILE",
+	}
+	FileRole_value = map[string]int32{
+		"FILE_ROLE_UNSPECIFIED":      0,
+		"FILE_ROLE_COMPOSE":          1,
+		"FILE_ROLE_DOTENV":           2,
+		"FILE_ROLE_ENV_FILE_LABEL":   3,
+		"FILE_ROLE_SERVICE_ENV_FILE": 4,
+	}
+)
+
+func (x FileRole) Enum() *FileRole {
+	p := new(FileRole)
+	*p = x
+	return p
+}
+
+func (x FileRole) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FileRole) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[8].Descriptor()
+}
+
+func (FileRole) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[8]
+}
+
+func (x FileRole) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FileRole.Descriptor instead.
+func (FileRole) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{8}
+}
+
+type DefinitionDrift int32
+
+const (
+	DefinitionDrift_DEFINITION_DRIFT_UNSPECIFIED    DefinitionDrift = 0
+	DefinitionDrift_DEFINITION_DRIFT_NONE           DefinitionDrift = 1
+	DefinitionDrift_DEFINITION_DRIFT_NEWER          DefinitionDrift = 2 // files differ from what the containers run
+	DefinitionDrift_DEFINITION_DRIFT_MOVED          DefinitionDrift = 3 // a config file is missing
+	DefinitionDrift_DEFINITION_DRIFT_UNKNOWN        DefinitionDrift = 4 // could not compare
+	DefinitionDrift_DEFINITION_DRIFT_NOT_APPLICABLE DefinitionDrift = 5 // single container or read_compose_files = false
+)
+
+// Enum value maps for DefinitionDrift.
+var (
+	DefinitionDrift_name = map[int32]string{
+		0: "DEFINITION_DRIFT_UNSPECIFIED",
+		1: "DEFINITION_DRIFT_NONE",
+		2: "DEFINITION_DRIFT_NEWER",
+		3: "DEFINITION_DRIFT_MOVED",
+		4: "DEFINITION_DRIFT_UNKNOWN",
+		5: "DEFINITION_DRIFT_NOT_APPLICABLE",
+	}
+	DefinitionDrift_value = map[string]int32{
+		"DEFINITION_DRIFT_UNSPECIFIED":    0,
+		"DEFINITION_DRIFT_NONE":           1,
+		"DEFINITION_DRIFT_NEWER":          2,
+		"DEFINITION_DRIFT_MOVED":          3,
+		"DEFINITION_DRIFT_UNKNOWN":        4,
+		"DEFINITION_DRIFT_NOT_APPLICABLE": 5,
+	}
+)
+
+func (x DefinitionDrift) Enum() *DefinitionDrift {
+	p := new(DefinitionDrift)
+	*p = x
+	return p
+}
+
+func (x DefinitionDrift) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DefinitionDrift) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[9].Descriptor()
+}
+
+func (DefinitionDrift) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[9]
+}
+
+func (x DefinitionDrift) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DefinitionDrift.Descriptor instead.
+func (DefinitionDrift) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{9}
+}
+
 // Envelope for every frame on the channel.
 type Frame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -798,12 +1125,22 @@ func (x *DockerHealth) GetDockerVersion() string {
 
 // Inventory of the node (stage 4 fills the content).
 type Inventory struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	InventoryId   string                 `protobuf:"bytes,1,opt,name=inventory_id,json=inventoryId,proto3" json:"inventory_id,omitempty"`
-	TakenAtUnixMs int64                  `protobuf:"varint,2,opt,name=taken_at_unix_ms,json=takenAtUnixMs,proto3" json:"taken_at_unix_ms,omitempty"`
-	Payload       []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"` // reserved for stage 4: replaced by typed messages
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state                      protoimpl.MessageState `protogen:"open.v1"`
+	InventoryId                string                 `protobuf:"bytes,1,opt,name=inventory_id,json=inventoryId,proto3" json:"inventory_id,omitempty"`
+	TakenAtUnixMs              int64                  `protobuf:"varint,2,opt,name=taken_at_unix_ms,json=takenAtUnixMs,proto3" json:"taken_at_unix_ms,omitempty"`
+	Payload                    []byte                 `protobuf:"bytes,3,opt,name=payload,proto3" json:"payload,omitempty"`                            // reserved for stage 4: replaced by typed messages
+	OperationId                string                 `protobuf:"bytes,4,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"` // set when the inventory answers an "inventory" operation
+	ChunkIndex                 uint32                 `protobuf:"varint,5,opt,name=chunk_index,json=chunkIndex,proto3" json:"chunk_index,omitempty"`   // 0-based
+	ChunkCount                 uint32                 `protobuf:"varint,6,opt,name=chunk_count,json=chunkCount,proto3" json:"chunk_count,omitempty"`   // >= 1; the central assembles chunks by inventory_id
+	Host                       *InventoryHost         `protobuf:"bytes,7,opt,name=host,proto3" json:"host,omitempty"`                                  // chunk 0 only
+	Stacks                     []*InvStack            `protobuf:"bytes,8,rep,name=stacks,proto3" json:"stacks,omitempty"`
+	Volumes                    []*InvVolume           `protobuf:"bytes,9,rep,name=volumes,proto3" json:"volumes,omitempty"`
+	Networks                   []*InvNetwork          `protobuf:"bytes,10,rep,name=networks,proto3" json:"networks,omitempty"`
+	Images                     []*InvImage            `protobuf:"bytes,11,rep,name=images,proto3" json:"images,omitempty"`
+	ExcludedFerrywayContainers uint32                 `protobuf:"varint,12,opt,name=excluded_ferryway_containers,json=excludedFerrywayContainers,proto3" json:"excluded_ferryway_containers,omitempty"`
+	Warnings                   []string               `protobuf:"bytes,13,rep,name=warnings,proto3" json:"warnings,omitempty"` // short, never secrets
+	unknownFields              protoimpl.UnknownFields
+	sizeCache                  protoimpl.SizeCache
 }
 
 func (x *Inventory) Reset() {
@@ -853,6 +1190,76 @@ func (x *Inventory) GetTakenAtUnixMs() int64 {
 func (x *Inventory) GetPayload() []byte {
 	if x != nil {
 		return x.Payload
+	}
+	return nil
+}
+
+func (x *Inventory) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *Inventory) GetChunkIndex() uint32 {
+	if x != nil {
+		return x.ChunkIndex
+	}
+	return 0
+}
+
+func (x *Inventory) GetChunkCount() uint32 {
+	if x != nil {
+		return x.ChunkCount
+	}
+	return 0
+}
+
+func (x *Inventory) GetHost() *InventoryHost {
+	if x != nil {
+		return x.Host
+	}
+	return nil
+}
+
+func (x *Inventory) GetStacks() []*InvStack {
+	if x != nil {
+		return x.Stacks
+	}
+	return nil
+}
+
+func (x *Inventory) GetVolumes() []*InvVolume {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+func (x *Inventory) GetNetworks() []*InvNetwork {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *Inventory) GetImages() []*InvImage {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+func (x *Inventory) GetExcludedFerrywayContainers() uint32 {
+	if x != nil {
+		return x.ExcludedFerrywayContainers
+	}
+	return 0
+}
+
+func (x *Inventory) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
 	}
 	return nil
 }
@@ -1144,11 +1551,16 @@ func (x *LogLine) GetText() string {
 }
 
 type OperationResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	Outcome       OperationOutcome       `protobuf:"varint,2,opt,name=outcome,proto3,enum=ferryway.agent.v1.OperationOutcome" json:"outcome,omitempty"`
-	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
-	Payload       []byte                 `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"` // typed per operation in later stages
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	Outcome     OperationOutcome       `protobuf:"varint,2,opt,name=outcome,proto3,enum=ferryway.agent.v1.OperationOutcome" json:"outcome,omitempty"`
+	Detail      string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	Payload     []byte                 `protobuf:"bytes,4,opt,name=payload,proto3" json:"payload,omitempty"` // typed per operation in later stages
+	// Types that are valid to be assigned to TypedResult:
+	//
+	//	*OperationResult_Inventory
+	//	*OperationResult_Definition
+	TypedResult   isOperationResult_TypedResult `protobuf_oneof:"typed_result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1210,6 +1622,47 @@ func (x *OperationResult) GetPayload() []byte {
 	}
 	return nil
 }
+
+func (x *OperationResult) GetTypedResult() isOperationResult_TypedResult {
+	if x != nil {
+		return x.TypedResult
+	}
+	return nil
+}
+
+func (x *OperationResult) GetInventory() *InventoryResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_Inventory); ok {
+			return x.Inventory
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetDefinition() *DefinitionResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_Definition); ok {
+			return x.Definition
+		}
+	}
+	return nil
+}
+
+type isOperationResult_TypedResult interface {
+	isOperationResult_TypedResult()
+}
+
+type OperationResult_Inventory struct {
+	Inventory *InventoryResult `protobuf:"bytes,5,opt,name=inventory,proto3,oneof"`
+}
+
+type OperationResult_Definition struct {
+	Definition *DefinitionResult `protobuf:"bytes,6,opt,name=definition,proto3,oneof"`
+}
+
+func (*OperationResult_Inventory) isOperationResult_TypedResult() {}
+
+func (*OperationResult_Definition) isOperationResult_TypedResult() {}
 
 // Sent after Welcome on every (re)connection: state of the operations in the local journal.
 type Resync struct {
@@ -1543,8 +1996,13 @@ type Operation struct {
 	Type           string                 `protobuf:"bytes,2,opt,name=type,proto3" json:"type,omitempty"`
 	DeadlineUnixMs int64                  `protobuf:"varint,3,opt,name=deadline_unix_ms,json=deadlineUnixMs,proto3" json:"deadline_unix_ms,omitempty"`
 	Params         []byte                 `protobuf:"bytes,4,opt,name=params,proto3" json:"params,omitempty"` // typed per operation in later stages
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Types that are valid to be assigned to TypedParams:
+	//
+	//	*Operation_Inventory
+	//	*Operation_ReadDefinition
+	TypedParams   isOperation_TypedParams `protobuf_oneof:"typed_params"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Operation) Reset() {
@@ -1604,6 +2062,47 @@ func (x *Operation) GetParams() []byte {
 	}
 	return nil
 }
+
+func (x *Operation) GetTypedParams() isOperation_TypedParams {
+	if x != nil {
+		return x.TypedParams
+	}
+	return nil
+}
+
+func (x *Operation) GetInventory() *InventoryParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_Inventory); ok {
+			return x.Inventory
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetReadDefinition() *ReadDefinitionParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_ReadDefinition); ok {
+			return x.ReadDefinition
+		}
+	}
+	return nil
+}
+
+type isOperation_TypedParams interface {
+	isOperation_TypedParams()
+}
+
+type Operation_Inventory struct {
+	Inventory *InventoryParams `protobuf:"bytes,5,opt,name=inventory,proto3,oneof"`
+}
+
+type Operation_ReadDefinition struct {
+	ReadDefinition *ReadDefinitionParams `protobuf:"bytes,6,opt,name=read_definition,json=readDefinition,proto3,oneof"`
+}
+
+func (*Operation_Inventory) isOperation_TypedParams() {}
+
+func (*Operation_ReadDefinition) isOperation_TypedParams() {}
 
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1761,6 +2260,1438 @@ func (x *LogAck) GetSeq() uint64 {
 	return 0
 }
 
+type InventoryHost struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DockerRootDir string                 `protobuf:"bytes,1,opt,name=docker_root_dir,json=dockerRootDir,proto3" json:"docker_root_dir,omitempty"` // "DockerRootDir" of docker info
+	ImageStore    string                 `protobuf:"bytes,2,opt,name=image_store,json=imageStore,proto3" json:"image_store,omitempty"`            // "containerd" or the graph driver name
+	ApiVersion    string                 `protobuf:"bytes,3,opt,name=api_version,json=apiVersion,proto3" json:"api_version,omitempty"`            // negotiated
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryHost) Reset() {
+	*x = InventoryHost{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryHost) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryHost) ProtoMessage() {}
+
+func (x *InventoryHost) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryHost.ProtoReflect.Descriptor instead.
+func (*InventoryHost) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *InventoryHost) GetDockerRootDir() string {
+	if x != nil {
+		return x.DockerRootDir
+	}
+	return ""
+}
+
+func (x *InventoryHost) GetImageStore() string {
+	if x != nil {
+		return x.ImageStore
+	}
+	return ""
+}
+
+func (x *InventoryHost) GetApiVersion() string {
+	if x != nil {
+		return x.ApiVersion
+	}
+	return ""
+}
+
+type InvStack struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // "compose:<project>" | "container:<name>"
+	Kind          StackKind              `protobuf:"varint,2,opt,name=kind,proto3,enum=ferryway.agent.v1.StackKind" json:"kind,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // project label, or container name without "/"
+	Containers    []*InvContainer        `protobuf:"bytes,4,rep,name=containers,proto3" json:"containers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvStack) Reset() {
+	*x = InvStack{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvStack) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvStack) ProtoMessage() {}
+
+func (x *InvStack) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvStack.ProtoReflect.Descriptor instead.
+func (*InvStack) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *InvStack) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *InvStack) GetKind() StackKind {
+	if x != nil {
+		return x.Kind
+	}
+	return StackKind_STACK_KIND_UNSPECIFIED
+}
+
+func (x *InvStack) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *InvStack) GetContainers() []*InvContainer {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+type InvContainer struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name              string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                        // without leading "/"
+	ImageRef          string                 `protobuf:"bytes,3,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`                // Config.Image, as given
+	ImageId           string                 `protobuf:"bytes,4,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"`                   // .Image
+	State             string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`                                      // State.Status
+	Health            string                 `protobuf:"bytes,6,opt,name=health,proto3" json:"health,omitempty"`                                    // "" (no healthcheck) | starting | healthy | unhealthy
+	RestartPolicy     string                 `protobuf:"bytes,7,opt,name=restart_policy,json=restartPolicy,proto3" json:"restart_policy,omitempty"` // no | always | unless-stopped | on-failure
+	RestartMaxRetries uint32                 `protobuf:"varint,8,opt,name=restart_max_retries,json=restartMaxRetries,proto3" json:"restart_max_retries,omitempty"`
+	CreatedUnixMs     int64                  `protobuf:"varint,9,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	Compose           *ComposeLabels         `protobuf:"bytes,10,opt,name=compose,proto3" json:"compose,omitempty"` // unset when the container has no com.docker.compose.project
+	Mounts            []*InvMount            `protobuf:"bytes,11,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	Networks          []string               `protobuf:"bytes,12,rep,name=networks,proto3" json:"networks,omitempty"`                          // network names
+	NetworkMode       string                 `protobuf:"bytes,13,opt,name=network_mode,json=networkMode,proto3" json:"network_mode,omitempty"` // HostConfig.NetworkMode, "container:<id>" rewritten to "container:<name>"
+	Ports             []*PublishedPort       `protobuf:"bytes,14,rep,name=ports,proto3" json:"ports,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *InvContainer) Reset() {
+	*x = InvContainer{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvContainer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvContainer) ProtoMessage() {}
+
+func (x *InvContainer) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvContainer.ProtoReflect.Descriptor instead.
+func (*InvContainer) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *InvContainer) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *InvContainer) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *InvContainer) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
+	}
+	return ""
+}
+
+func (x *InvContainer) GetImageId() string {
+	if x != nil {
+		return x.ImageId
+	}
+	return ""
+}
+
+func (x *InvContainer) GetState() string {
+	if x != nil {
+		return x.State
+	}
+	return ""
+}
+
+func (x *InvContainer) GetHealth() string {
+	if x != nil {
+		return x.Health
+	}
+	return ""
+}
+
+func (x *InvContainer) GetRestartPolicy() string {
+	if x != nil {
+		return x.RestartPolicy
+	}
+	return ""
+}
+
+func (x *InvContainer) GetRestartMaxRetries() uint32 {
+	if x != nil {
+		return x.RestartMaxRetries
+	}
+	return 0
+}
+
+func (x *InvContainer) GetCreatedUnixMs() int64 {
+	if x != nil {
+		return x.CreatedUnixMs
+	}
+	return 0
+}
+
+func (x *InvContainer) GetCompose() *ComposeLabels {
+	if x != nil {
+		return x.Compose
+	}
+	return nil
+}
+
+func (x *InvContainer) GetMounts() []*InvMount {
+	if x != nil {
+		return x.Mounts
+	}
+	return nil
+}
+
+func (x *InvContainer) GetNetworks() []string {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *InvContainer) GetNetworkMode() string {
+	if x != nil {
+		return x.NetworkMode
+	}
+	return ""
+}
+
+func (x *InvContainer) GetPorts() []*PublishedPort {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+type ComposeLabels struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Project         string                 `protobuf:"bytes,1,opt,name=project,proto3" json:"project,omitempty"`
+	Service         string                 `protobuf:"bytes,2,opt,name=service,proto3" json:"service,omitempty"`
+	WorkingDir      string                 `protobuf:"bytes,3,opt,name=working_dir,json=workingDir,proto3" json:"working_dir,omitempty"`
+	ConfigFiles     []string               `protobuf:"bytes,4,rep,name=config_files,json=configFiles,proto3" json:"config_files,omitempty"`              // label split on ","
+	EnvironmentFile string                 `protobuf:"bytes,5,opt,name=environment_file,json=environmentFile,proto3" json:"environment_file,omitempty"`  // "" when the label is absent
+	ContainerNumber uint32                 `protobuf:"varint,6,opt,name=container_number,json=containerNumber,proto3" json:"container_number,omitempty"` // 0 when absent (one-off)
+	Oneoff          bool                   `protobuf:"varint,7,opt,name=oneoff,proto3" json:"oneoff,omitempty"`
+	DependsOn       []*ComposeDependency   `protobuf:"bytes,8,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"` // sorted by service
+	ConfigHash      string                 `protobuf:"bytes,9,opt,name=config_hash,json=configHash,proto3" json:"config_hash,omitempty"`
+	ComposeVersion  string                 `protobuf:"bytes,10,opt,name=compose_version,json=composeVersion,proto3" json:"compose_version,omitempty"` // "" for Portainer stacks
+	// environment_file label split on "," in label order (Compose 5.8.0 joins several
+	// --env-file paths with ","); empty when the label is absent.
+	EnvironmentFiles []string `protobuf:"bytes,11,rep,name=environment_files,json=environmentFiles,proto3" json:"environment_files,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ComposeLabels) Reset() {
+	*x = ComposeLabels{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ComposeLabels) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ComposeLabels) ProtoMessage() {}
+
+func (x *ComposeLabels) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ComposeLabels.ProtoReflect.Descriptor instead.
+func (*ComposeLabels) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ComposeLabels) GetProject() string {
+	if x != nil {
+		return x.Project
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetWorkingDir() string {
+	if x != nil {
+		return x.WorkingDir
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetConfigFiles() []string {
+	if x != nil {
+		return x.ConfigFiles
+	}
+	return nil
+}
+
+func (x *ComposeLabels) GetEnvironmentFile() string {
+	if x != nil {
+		return x.EnvironmentFile
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetContainerNumber() uint32 {
+	if x != nil {
+		return x.ContainerNumber
+	}
+	return 0
+}
+
+func (x *ComposeLabels) GetOneoff() bool {
+	if x != nil {
+		return x.Oneoff
+	}
+	return false
+}
+
+func (x *ComposeLabels) GetDependsOn() []*ComposeDependency {
+	if x != nil {
+		return x.DependsOn
+	}
+	return nil
+}
+
+func (x *ComposeLabels) GetConfigHash() string {
+	if x != nil {
+		return x.ConfigHash
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetComposeVersion() string {
+	if x != nil {
+		return x.ComposeVersion
+	}
+	return ""
+}
+
+func (x *ComposeLabels) GetEnvironmentFiles() []string {
+	if x != nil {
+		return x.EnvironmentFiles
+	}
+	return nil
+}
+
+type ComposeDependency struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Service       string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	Condition     string                 `protobuf:"bytes,2,opt,name=condition,proto3" json:"condition,omitempty"` // service_started | service_healthy | service_completed_successfully
+	Restart       bool                   `protobuf:"varint,3,opt,name=restart,proto3" json:"restart,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ComposeDependency) Reset() {
+	*x = ComposeDependency{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ComposeDependency) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ComposeDependency) ProtoMessage() {}
+
+func (x *ComposeDependency) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ComposeDependency.ProtoReflect.Descriptor instead.
+func (*ComposeDependency) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ComposeDependency) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *ComposeDependency) GetCondition() string {
+	if x != nil {
+		return x.Condition
+	}
+	return ""
+}
+
+func (x *ComposeDependency) GetRestart() bool {
+	if x != nil {
+		return x.Restart
+	}
+	return false
+}
+
+type InvMount struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Type          MountType              `protobuf:"varint,1,opt,name=type,proto3,enum=ferryway.agent.v1.MountType" json:"type,omitempty"`
+	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // host path (bind) or volume name (volume)
+	Destination   string                 `protobuf:"bytes,3,opt,name=destination,proto3" json:"destination,omitempty"`
+	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	Propagation   string                 `protobuf:"bytes,5,opt,name=propagation,proto3" json:"propagation,omitempty"`
+	SystemPath    bool                   `protobuf:"varint,6,opt,name=system_path,json=systemPath,proto3" json:"system_path,omitempty"`      // bind on the fixed exclusion list
+	SystemReason  string                 `protobuf:"bytes,7,opt,name=system_reason,json=systemReason,proto3" json:"system_reason,omitempty"` // which list entry matched
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvMount) Reset() {
+	*x = InvMount{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvMount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvMount) ProtoMessage() {}
+
+func (x *InvMount) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvMount.ProtoReflect.Descriptor instead.
+func (*InvMount) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *InvMount) GetType() MountType {
+	if x != nil {
+		return x.Type
+	}
+	return MountType_MOUNT_TYPE_UNSPECIFIED
+}
+
+func (x *InvMount) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *InvMount) GetDestination() string {
+	if x != nil {
+		return x.Destination
+	}
+	return ""
+}
+
+func (x *InvMount) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
+}
+
+func (x *InvMount) GetPropagation() string {
+	if x != nil {
+		return x.Propagation
+	}
+	return ""
+}
+
+func (x *InvMount) GetSystemPath() bool {
+	if x != nil {
+		return x.SystemPath
+	}
+	return false
+}
+
+func (x *InvMount) GetSystemReason() string {
+	if x != nil {
+		return x.SystemReason
+	}
+	return ""
+}
+
+type PublishedPort struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	HostIp        string                 `protobuf:"bytes,1,opt,name=host_ip,json=hostIp,proto3" json:"host_ip,omitempty"`
+	HostPort      uint32                 `protobuf:"varint,2,opt,name=host_port,json=hostPort,proto3" json:"host_port,omitempty"`
+	ContainerPort uint32                 `protobuf:"varint,3,opt,name=container_port,json=containerPort,proto3" json:"container_port,omitempty"`
+	Protocol      string                 `protobuf:"bytes,4,opt,name=protocol,proto3" json:"protocol,omitempty"` // tcp | udp | sctp
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PublishedPort) Reset() {
+	*x = PublishedPort{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PublishedPort) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PublishedPort) ProtoMessage() {}
+
+func (x *PublishedPort) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PublishedPort.ProtoReflect.Descriptor instead.
+func (*PublishedPort) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *PublishedPort) GetHostIp() string {
+	if x != nil {
+		return x.HostIp
+	}
+	return ""
+}
+
+func (x *PublishedPort) GetHostPort() uint32 {
+	if x != nil {
+		return x.HostPort
+	}
+	return 0
+}
+
+func (x *PublishedPort) GetContainerPort() uint32 {
+	if x != nil {
+		return x.ContainerPort
+	}
+	return 0
+}
+
+func (x *PublishedPort) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
+}
+
+type InvVolume struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Driver         string                 `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"`
+	Scope          string                 `protobuf:"bytes,3,opt,name=scope,proto3" json:"scope,omitempty"`
+	CreatedUnixMs  int64                  `protobuf:"varint,4,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	ComposeProject string                 `protobuf:"bytes,5,opt,name=compose_project,json=composeProject,proto3" json:"compose_project,omitempty"` // label com.docker.compose.project
+	ComposeVolume  string                 `protobuf:"bytes,6,opt,name=compose_volume,json=composeVolume,proto3" json:"compose_volume,omitempty"`    // label com.docker.compose.volume
+	Kind           VolumeKind             `protobuf:"varint,7,opt,name=kind,proto3,enum=ferryway.agent.v1.VolumeKind" json:"kind,omitempty"`
+	BindDevice     string                 `protobuf:"bytes,8,opt,name=bind_device,json=bindDevice,proto3" json:"bind_device,omitempty"` // Options.device, BIND_BACKED only
+	Anonymous      bool                   `protobuf:"varint,9,opt,name=anonymous,proto3" json:"anonymous,omitempty"`                    // 64-hex name
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *InvVolume) Reset() {
+	*x = InvVolume{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvVolume) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvVolume) ProtoMessage() {}
+
+func (x *InvVolume) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvVolume.ProtoReflect.Descriptor instead.
+func (*InvVolume) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *InvVolume) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *InvVolume) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *InvVolume) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *InvVolume) GetCreatedUnixMs() int64 {
+	if x != nil {
+		return x.CreatedUnixMs
+	}
+	return 0
+}
+
+func (x *InvVolume) GetComposeProject() string {
+	if x != nil {
+		return x.ComposeProject
+	}
+	return ""
+}
+
+func (x *InvVolume) GetComposeVolume() string {
+	if x != nil {
+		return x.ComposeVolume
+	}
+	return ""
+}
+
+func (x *InvVolume) GetKind() VolumeKind {
+	if x != nil {
+		return x.Kind
+	}
+	return VolumeKind_VOLUME_KIND_UNSPECIFIED
+}
+
+func (x *InvVolume) GetBindDevice() string {
+	if x != nil {
+		return x.BindDevice
+	}
+	return ""
+}
+
+func (x *InvVolume) GetAnonymous() bool {
+	if x != nil {
+		return x.Anonymous
+	}
+	return false
+}
+
+type InvNetwork struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Id             string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Driver         string                 `protobuf:"bytes,3,opt,name=driver,proto3" json:"driver,omitempty"`
+	Scope          string                 `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`
+	Internal       bool                   `protobuf:"varint,5,opt,name=internal,proto3" json:"internal,omitempty"`
+	Attachable     bool                   `protobuf:"varint,6,opt,name=attachable,proto3" json:"attachable,omitempty"`
+	EnableIpv6     bool                   `protobuf:"varint,7,opt,name=enable_ipv6,json=enableIpv6,proto3" json:"enable_ipv6,omitempty"`
+	ComposeProject string                 `protobuf:"bytes,8,opt,name=compose_project,json=composeProject,proto3" json:"compose_project,omitempty"`
+	ComposeNetwork string                 `protobuf:"bytes,9,opt,name=compose_network,json=composeNetwork,proto3" json:"compose_network,omitempty"`
+	Ipam           []*IpamPool            `protobuf:"bytes,10,rep,name=ipam,proto3" json:"ipam,omitempty"`
+	Parent         string                 `protobuf:"bytes,11,opt,name=parent,proto3" json:"parent,omitempty"` // Options.parent (macvlan/ipvlan), "" otherwise
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *InvNetwork) Reset() {
+	*x = InvNetwork{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvNetwork) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvNetwork) ProtoMessage() {}
+
+func (x *InvNetwork) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvNetwork.ProtoReflect.Descriptor instead.
+func (*InvNetwork) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *InvNetwork) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetDriver() string {
+	if x != nil {
+		return x.Driver
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetInternal() bool {
+	if x != nil {
+		return x.Internal
+	}
+	return false
+}
+
+func (x *InvNetwork) GetAttachable() bool {
+	if x != nil {
+		return x.Attachable
+	}
+	return false
+}
+
+func (x *InvNetwork) GetEnableIpv6() bool {
+	if x != nil {
+		return x.EnableIpv6
+	}
+	return false
+}
+
+func (x *InvNetwork) GetComposeProject() string {
+	if x != nil {
+		return x.ComposeProject
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetComposeNetwork() string {
+	if x != nil {
+		return x.ComposeNetwork
+	}
+	return ""
+}
+
+func (x *InvNetwork) GetIpam() []*IpamPool {
+	if x != nil {
+		return x.Ipam
+	}
+	return nil
+}
+
+func (x *InvNetwork) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+type IpamPool struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Subnet        string                 `protobuf:"bytes,1,opt,name=subnet,proto3" json:"subnet,omitempty"`
+	Gateway       string                 `protobuf:"bytes,2,opt,name=gateway,proto3" json:"gateway,omitempty"`
+	IpRange       string                 `protobuf:"bytes,3,opt,name=ip_range,json=ipRange,proto3" json:"ip_range,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IpamPool) Reset() {
+	*x = IpamPool{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IpamPool) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IpamPool) ProtoMessage() {}
+
+func (x *IpamPool) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IpamPool.ProtoReflect.Descriptor instead.
+func (*IpamPool) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *IpamPool) GetSubnet() string {
+	if x != nil {
+		return x.Subnet
+	}
+	return ""
+}
+
+func (x *IpamPool) GetGateway() string {
+	if x != nil {
+		return x.Gateway
+	}
+	return ""
+}
+
+func (x *IpamPool) GetIpRange() string {
+	if x != nil {
+		return x.IpRange
+	}
+	return ""
+}
+
+type InvImage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	RepoTags      []string               `protobuf:"bytes,2,rep,name=repo_tags,json=repoTags,proto3" json:"repo_tags,omitempty"`
+	RepoDigests   []string               `protobuf:"bytes,3,rep,name=repo_digests,json=repoDigests,proto3" json:"repo_digests,omitempty"`
+	Origin        ImageOrigin            `protobuf:"varint,4,opt,name=origin,proto3,enum=ferryway.agent.v1.ImageOrigin" json:"origin,omitempty"`
+	CreatedUnixMs int64                  `protobuf:"varint,5,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	SizeBytes     int64                  `protobuf:"varint,6,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InvImage) Reset() {
+	*x = InvImage{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InvImage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InvImage) ProtoMessage() {}
+
+func (x *InvImage) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InvImage.ProtoReflect.Descriptor instead.
+func (*InvImage) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *InvImage) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *InvImage) GetRepoTags() []string {
+	if x != nil {
+		return x.RepoTags
+	}
+	return nil
+}
+
+func (x *InvImage) GetRepoDigests() []string {
+	if x != nil {
+		return x.RepoDigests
+	}
+	return nil
+}
+
+func (x *InvImage) GetOrigin() ImageOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return ImageOrigin_IMAGE_ORIGIN_UNSPECIFIED
+}
+
+func (x *InvImage) GetCreatedUnixMs() int64 {
+	if x != nil {
+		return x.CreatedUnixMs
+	}
+	return 0
+}
+
+func (x *InvImage) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+type InventoryParams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryParams) Reset() {
+	*x = InventoryParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryParams) ProtoMessage() {}
+
+func (x *InventoryParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryParams.ProtoReflect.Descriptor instead.
+func (*InventoryParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{32}
+}
+
+type ReadDefinitionParams struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	StackKey         string                 `protobuf:"bytes,1,opt,name=stack_key,json=stackKey,proto3" json:"stack_key,omitempty"`                            // InvStack.key from the latest inventory; nothing else
+	ReadComposeFiles bool                   `protobuf:"varint,2,opt,name=read_compose_files,json=readComposeFiles,proto3" json:"read_compose_files,omitempty"` // false for stacks matched to a Portainer stack
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *ReadDefinitionParams) Reset() {
+	*x = ReadDefinitionParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadDefinitionParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadDefinitionParams) ProtoMessage() {}
+
+func (x *ReadDefinitionParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadDefinitionParams.ProtoReflect.Descriptor instead.
+func (*ReadDefinitionParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *ReadDefinitionParams) GetStackKey() string {
+	if x != nil {
+		return x.StackKey
+	}
+	return ""
+}
+
+func (x *ReadDefinitionParams) GetReadComposeFiles() bool {
+	if x != nil {
+		return x.ReadComposeFiles
+	}
+	return false
+}
+
+type InventoryResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	InventoryId   string                 `protobuf:"bytes,1,opt,name=inventory_id,json=inventoryId,proto3" json:"inventory_id,omitempty"`
+	ChunkCount    uint32                 `protobuf:"varint,2,opt,name=chunk_count,json=chunkCount,proto3" json:"chunk_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InventoryResult) Reset() {
+	*x = InventoryResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InventoryResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InventoryResult) ProtoMessage() {}
+
+func (x *InventoryResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InventoryResult.ProtoReflect.Descriptor instead.
+func (*InventoryResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *InventoryResult) GetInventoryId() string {
+	if x != nil {
+		return x.InventoryId
+	}
+	return ""
+}
+
+func (x *InventoryResult) GetChunkCount() uint32 {
+	if x != nil {
+		return x.ChunkCount
+	}
+	return 0
+}
+
+type DefinitionResult struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	StackKey          string                 `protobuf:"bytes,1,opt,name=stack_key,json=stackKey,proto3" json:"stack_key,omitempty"`
+	WorkingDir        string                 `protobuf:"bytes,2,opt,name=working_dir,json=workingDir,proto3" json:"working_dir,omitempty"` // labels of the most recently created container
+	ConfigFiles       []string               `protobuf:"bytes,3,rep,name=config_files,json=configFiles,proto3" json:"config_files,omitempty"`
+	EnvironmentFile   string                 `protobuf:"bytes,4,opt,name=environment_file,json=environmentFile,proto3" json:"environment_file,omitempty"`
+	WorkingDirMixed   bool                   `protobuf:"varint,5,opt,name=working_dir_mixed,json=workingDirMixed,proto3" json:"working_dir_mixed,omitempty"` // containers of the project disagree
+	Files             []*DefinitionFile      `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`
+	MissingFiles      []string               `protobuf:"bytes,7,rep,name=missing_files,json=missingFiles,proto3" json:"missing_files,omitempty"`
+	Drift             DefinitionDrift        `protobuf:"varint,8,opt,name=drift,proto3,enum=ferryway.agent.v1.DefinitionDrift" json:"drift,omitempty"`
+	ServiceHashes     []*ServiceHash         `protobuf:"bytes,9,rep,name=service_hashes,json=serviceHashes,proto3" json:"service_hashes,omitempty"`
+	DockerDescription []byte                 `protobuf:"bytes,10,opt,name=docker_description,json=dockerDescription,proto3" json:"docker_description,omitempty"` // normalised JSON (keys sorted, UTF-8); contains secrets
+	ComposeVersion    string                 `protobuf:"bytes,11,opt,name=compose_version,json=composeVersion,proto3" json:"compose_version,omitempty"`          // Compose used by the helper
+	Warnings          []string               `protobuf:"bytes,12,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	EnvironmentFiles  []string               `protobuf:"bytes,13,rep,name=environment_files,json=environmentFiles,proto3" json:"environment_files,omitempty"` // the label split on ",", in label order
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *DefinitionResult) Reset() {
+	*x = DefinitionResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DefinitionResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DefinitionResult) ProtoMessage() {}
+
+func (x *DefinitionResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DefinitionResult.ProtoReflect.Descriptor instead.
+func (*DefinitionResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *DefinitionResult) GetStackKey() string {
+	if x != nil {
+		return x.StackKey
+	}
+	return ""
+}
+
+func (x *DefinitionResult) GetWorkingDir() string {
+	if x != nil {
+		return x.WorkingDir
+	}
+	return ""
+}
+
+func (x *DefinitionResult) GetConfigFiles() []string {
+	if x != nil {
+		return x.ConfigFiles
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetEnvironmentFile() string {
+	if x != nil {
+		return x.EnvironmentFile
+	}
+	return ""
+}
+
+func (x *DefinitionResult) GetWorkingDirMixed() bool {
+	if x != nil {
+		return x.WorkingDirMixed
+	}
+	return false
+}
+
+func (x *DefinitionResult) GetFiles() []*DefinitionFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetMissingFiles() []string {
+	if x != nil {
+		return x.MissingFiles
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetDrift() DefinitionDrift {
+	if x != nil {
+		return x.Drift
+	}
+	return DefinitionDrift_DEFINITION_DRIFT_UNSPECIFIED
+}
+
+func (x *DefinitionResult) GetServiceHashes() []*ServiceHash {
+	if x != nil {
+		return x.ServiceHashes
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetDockerDescription() []byte {
+	if x != nil {
+		return x.DockerDescription
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetComposeVersion() string {
+	if x != nil {
+		return x.ComposeVersion
+	}
+	return ""
+}
+
+func (x *DefinitionResult) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+func (x *DefinitionResult) GetEnvironmentFiles() []string {
+	if x != nil {
+		return x.EnvironmentFiles
+	}
+	return nil
+}
+
+type DefinitionFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // absolute host path
+	Role          FileRole               `protobuf:"varint,2,opt,name=role,proto3,enum=ferryway.agent.v1.FileRole" json:"role,omitempty"`
+	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	Sha256        string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`                                 // hex of content
+	MtimeUnixMs   int64                  `protobuf:"varint,5,opt,name=mtime_unix_ms,json=mtimeUnixMs,proto3" json:"mtime_unix_ms,omitempty"` // informational, never hashed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DefinitionFile) Reset() {
+	*x = DefinitionFile{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DefinitionFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DefinitionFile) ProtoMessage() {}
+
+func (x *DefinitionFile) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DefinitionFile.ProtoReflect.Descriptor instead.
+func (*DefinitionFile) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *DefinitionFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *DefinitionFile) GetRole() FileRole {
+	if x != nil {
+		return x.Role
+	}
+	return FileRole_FILE_ROLE_UNSPECIFIED
+}
+
+func (x *DefinitionFile) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *DefinitionFile) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *DefinitionFile) GetMtimeUnixMs() int64 {
+	if x != nil {
+		return x.MtimeUnixMs
+	}
+	return 0
+}
+
+type ServiceHash struct {
+	state                  protoimpl.MessageState `protogen:"open.v1"`
+	Service                string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
+	LabelHash              string                 `protobuf:"bytes,2,opt,name=label_hash,json=labelHash,proto3" json:"label_hash,omitempty"`
+	CurrentHash            string                 `protobuf:"bytes,3,opt,name=current_hash,json=currentHash,proto3" json:"current_hash,omitempty"` // "" when it could not be computed
+	DeployedComposeVersion string                 `protobuf:"bytes,4,opt,name=deployed_compose_version,json=deployedComposeVersion,proto3" json:"deployed_compose_version,omitempty"`
+	// The service is in the Compose files (config --hash) but has no container:
+	// label_hash and deployed_compose_version are empty.
+	NotDeployed   bool `protobuf:"varint,5,opt,name=not_deployed,json=notDeployed,proto3" json:"not_deployed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServiceHash) Reset() {
+	*x = ServiceHash{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServiceHash) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServiceHash) ProtoMessage() {}
+
+func (x *ServiceHash) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServiceHash.ProtoReflect.Descriptor instead.
+func (*ServiceHash) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ServiceHash) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *ServiceHash) GetLabelHash() string {
+	if x != nil {
+		return x.LabelHash
+	}
+	return ""
+}
+
+func (x *ServiceHash) GetCurrentHash() string {
+	if x != nil {
+		return x.CurrentHash
+	}
+	return ""
+}
+
+func (x *ServiceHash) GetDeployedComposeVersion() string {
+	if x != nil {
+		return x.DeployedComposeVersion
+	}
+	return ""
+}
+
+func (x *ServiceHash) GetNotDeployed() bool {
+	if x != nil {
+		return x.NotDeployed
+	}
+	return false
+}
+
 var File_ferryway_agent_v1_channel_proto protoreflect.FileDescriptor
 
 const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
@@ -1801,11 +3732,24 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\fDockerHealth\x12\x1c\n" +
 	"\treachable\x18\x01 \x01(\bR\treachable\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12%\n" +
-	"\x0edocker_version\x18\x03 \x01(\tR\rdockerVersion\"q\n" +
+	"\x0edocker_version\x18\x03 \x01(\tR\rdockerVersion\"\xc7\x04\n" +
 	"\tInventory\x12!\n" +
 	"\finventory_id\x18\x01 \x01(\tR\vinventoryId\x12'\n" +
 	"\x10taken_at_unix_ms\x18\x02 \x01(\x03R\rtakenAtUnixMs\x12\x18\n" +
-	"\apayload\x18\x03 \x01(\fR\apayload\"6\n" +
+	"\apayload\x18\x03 \x01(\fR\apayload\x12!\n" +
+	"\foperation_id\x18\x04 \x01(\tR\voperationId\x12\x1f\n" +
+	"\vchunk_index\x18\x05 \x01(\rR\n" +
+	"chunkIndex\x12\x1f\n" +
+	"\vchunk_count\x18\x06 \x01(\rR\n" +
+	"chunkCount\x124\n" +
+	"\x04host\x18\a \x01(\v2 .ferryway.agent.v1.InventoryHostR\x04host\x123\n" +
+	"\x06stacks\x18\b \x03(\v2\x1b.ferryway.agent.v1.InvStackR\x06stacks\x126\n" +
+	"\avolumes\x18\t \x03(\v2\x1c.ferryway.agent.v1.InvVolumeR\avolumes\x129\n" +
+	"\bnetworks\x18\n" +
+	" \x03(\v2\x1d.ferryway.agent.v1.InvNetworkR\bnetworks\x123\n" +
+	"\x06images\x18\v \x03(\v2\x1b.ferryway.agent.v1.InvImageR\x06images\x12@\n" +
+	"\x1cexcluded_ferryway_containers\x18\f \x01(\rR\x1aexcludedFerrywayContainers\x12\x1a\n" +
+	"\bwarnings\x18\r \x03(\tR\bwarnings\"6\n" +
 	"\x11OperationAccepted\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\"\x87\x01\n" +
 	"\x11OperationRejected\x12!\n" +
@@ -1824,12 +3768,17 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\n" +
 	"at_unix_ms\x18\x02 \x01(\x03R\batUnixMs\x121\n" +
 	"\x05level\x18\x03 \x01(\x0e2\x1b.ferryway.agent.v1.LogLevelR\x05level\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"\xa5\x01\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\"\xc0\x02\n" +
 	"\x0fOperationResult\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12=\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2#.ferryway.agent.v1.OperationOutcomeR\aoutcome\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x12\x18\n" +
-	"\apayload\x18\x04 \x01(\fR\apayload\"C\n" +
+	"\apayload\x18\x04 \x01(\fR\apayload\x12B\n" +
+	"\tinventory\x18\x05 \x01(\v2\".ferryway.agent.v1.InventoryResultH\x00R\tinventory\x12E\n" +
+	"\n" +
+	"definition\x18\x06 \x01(\v2#.ferryway.agent.v1.DefinitionResultH\x00R\n" +
+	"definitionB\x0e\n" +
+	"\ftyped_result\"C\n" +
 	"\x06Resync\x129\n" +
 	"\aentries\x18\x01 \x03(\v2\x1f.ferryway.agent.v1.JournalEntryR\aentries\"\x9e\x01\n" +
 	"\fJournalEntry\x12!\n" +
@@ -1851,12 +3800,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"[\n" +
 	"\aRefused\x128\n" +
 	"\x06reason\x18\x01 \x01(\x0e2 .ferryway.agent.v1.RefusedReasonR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"\x84\x01\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xac\x02\n" +
 	"\tOperation\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12(\n" +
 	"\x10deadline_unix_ms\x18\x03 \x01(\x03R\x0edeadlineUnixMs\x12\x16\n" +
-	"\x06params\x18\x04 \x01(\fR\x06params\"+\n" +
+	"\x06params\x18\x04 \x01(\fR\x06params\x12B\n" +
+	"\tinventory\x18\x05 \x01(\v2\".ferryway.agent.v1.InventoryParamsH\x00R\tinventory\x12R\n" +
+	"\x0fread_definition\x18\x06 \x01(\v2'.ferryway.agent.v1.ReadDefinitionParamsH\x00R\x0ereadDefinitionB\x0e\n" +
+	"\ftyped_params\"+\n" +
 	"\x06Cancel\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\"|\n" +
 	"\x0eNewCertificate\x12'\n" +
@@ -1865,7 +3817,147 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x11not_after_unix_ms\x18\x03 \x01(\x03R\x0enotAfterUnixMs\"=\n" +
 	"\x06LogAck\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq*\xb8\x01\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\"y\n" +
+	"\rInventoryHost\x12&\n" +
+	"\x0fdocker_root_dir\x18\x01 \x01(\tR\rdockerRootDir\x12\x1f\n" +
+	"\vimage_store\x18\x02 \x01(\tR\n" +
+	"imageStore\x12\x1f\n" +
+	"\vapi_version\x18\x03 \x01(\tR\n" +
+	"apiVersion\"\xa3\x01\n" +
+	"\bInvStack\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x120\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x1c.ferryway.agent.v1.StackKindR\x04kind\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12?\n" +
+	"\n" +
+	"containers\x18\x04 \x03(\v2\x1f.ferryway.agent.v1.InvContainerR\n" +
+	"containers\"\xff\x03\n" +
+	"\fInvContainer\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1b\n" +
+	"\timage_ref\x18\x03 \x01(\tR\bimageRef\x12\x19\n" +
+	"\bimage_id\x18\x04 \x01(\tR\aimageId\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\x12\x16\n" +
+	"\x06health\x18\x06 \x01(\tR\x06health\x12%\n" +
+	"\x0erestart_policy\x18\a \x01(\tR\rrestartPolicy\x12.\n" +
+	"\x13restart_max_retries\x18\b \x01(\rR\x11restartMaxRetries\x12&\n" +
+	"\x0fcreated_unix_ms\x18\t \x01(\x03R\rcreatedUnixMs\x12:\n" +
+	"\acompose\x18\n" +
+	" \x01(\v2 .ferryway.agent.v1.ComposeLabelsR\acompose\x123\n" +
+	"\x06mounts\x18\v \x03(\v2\x1b.ferryway.agent.v1.InvMountR\x06mounts\x12\x1a\n" +
+	"\bnetworks\x18\f \x03(\tR\bnetworks\x12!\n" +
+	"\fnetwork_mode\x18\r \x01(\tR\vnetworkMode\x126\n" +
+	"\x05ports\x18\x0e \x03(\v2 .ferryway.agent.v1.PublishedPortR\x05ports\"\xb1\x03\n" +
+	"\rComposeLabels\x12\x18\n" +
+	"\aproject\x18\x01 \x01(\tR\aproject\x12\x18\n" +
+	"\aservice\x18\x02 \x01(\tR\aservice\x12\x1f\n" +
+	"\vworking_dir\x18\x03 \x01(\tR\n" +
+	"workingDir\x12!\n" +
+	"\fconfig_files\x18\x04 \x03(\tR\vconfigFiles\x12)\n" +
+	"\x10environment_file\x18\x05 \x01(\tR\x0fenvironmentFile\x12)\n" +
+	"\x10container_number\x18\x06 \x01(\rR\x0fcontainerNumber\x12\x16\n" +
+	"\x06oneoff\x18\a \x01(\bR\x06oneoff\x12C\n" +
+	"\n" +
+	"depends_on\x18\b \x03(\v2$.ferryway.agent.v1.ComposeDependencyR\tdependsOn\x12\x1f\n" +
+	"\vconfig_hash\x18\t \x01(\tR\n" +
+	"configHash\x12'\n" +
+	"\x0fcompose_version\x18\n" +
+	" \x01(\tR\x0ecomposeVersion\x12+\n" +
+	"\x11environment_files\x18\v \x03(\tR\x10environmentFiles\"e\n" +
+	"\x11ComposeDependency\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1c\n" +
+	"\tcondition\x18\x02 \x01(\tR\tcondition\x12\x18\n" +
+	"\arestart\x18\x03 \x01(\bR\arestart\"\xfb\x01\n" +
+	"\bInvMount\x120\n" +
+	"\x04type\x18\x01 \x01(\x0e2\x1c.ferryway.agent.v1.MountTypeR\x04type\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12 \n" +
+	"\vdestination\x18\x03 \x01(\tR\vdestination\x12\x1b\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnly\x12 \n" +
+	"\vpropagation\x18\x05 \x01(\tR\vpropagation\x12\x1f\n" +
+	"\vsystem_path\x18\x06 \x01(\bR\n" +
+	"systemPath\x12#\n" +
+	"\rsystem_reason\x18\a \x01(\tR\fsystemReason\"\x88\x01\n" +
+	"\rPublishedPort\x12\x17\n" +
+	"\ahost_ip\x18\x01 \x01(\tR\x06hostIp\x12\x1b\n" +
+	"\thost_port\x18\x02 \x01(\rR\bhostPort\x12%\n" +
+	"\x0econtainer_port\x18\x03 \x01(\rR\rcontainerPort\x12\x1a\n" +
+	"\bprotocol\x18\x04 \x01(\tR\bprotocol\"\xb7\x02\n" +
+	"\tInvVolume\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
+	"\x06driver\x18\x02 \x01(\tR\x06driver\x12\x14\n" +
+	"\x05scope\x18\x03 \x01(\tR\x05scope\x12&\n" +
+	"\x0fcreated_unix_ms\x18\x04 \x01(\x03R\rcreatedUnixMs\x12'\n" +
+	"\x0fcompose_project\x18\x05 \x01(\tR\x0ecomposeProject\x12%\n" +
+	"\x0ecompose_volume\x18\x06 \x01(\tR\rcomposeVolume\x121\n" +
+	"\x04kind\x18\a \x01(\x0e2\x1d.ferryway.agent.v1.VolumeKindR\x04kind\x12\x1f\n" +
+	"\vbind_device\x18\b \x01(\tR\n" +
+	"bindDevice\x12\x1c\n" +
+	"\tanonymous\x18\t \x01(\bR\tanonymous\"\xd6\x02\n" +
+	"\n" +
+	"InvNetwork\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06driver\x18\x03 \x01(\tR\x06driver\x12\x14\n" +
+	"\x05scope\x18\x04 \x01(\tR\x05scope\x12\x1a\n" +
+	"\binternal\x18\x05 \x01(\bR\binternal\x12\x1e\n" +
+	"\n" +
+	"attachable\x18\x06 \x01(\bR\n" +
+	"attachable\x12\x1f\n" +
+	"\venable_ipv6\x18\a \x01(\bR\n" +
+	"enableIpv6\x12'\n" +
+	"\x0fcompose_project\x18\b \x01(\tR\x0ecomposeProject\x12'\n" +
+	"\x0fcompose_network\x18\t \x01(\tR\x0ecomposeNetwork\x12/\n" +
+	"\x04ipam\x18\n" +
+	" \x03(\v2\x1b.ferryway.agent.v1.IpamPoolR\x04ipam\x12\x16\n" +
+	"\x06parent\x18\v \x01(\tR\x06parent\"W\n" +
+	"\bIpamPool\x12\x16\n" +
+	"\x06subnet\x18\x01 \x01(\tR\x06subnet\x12\x18\n" +
+	"\agateway\x18\x02 \x01(\tR\agateway\x12\x19\n" +
+	"\bip_range\x18\x03 \x01(\tR\aipRange\"\xd9\x01\n" +
+	"\bInvImage\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\trepo_tags\x18\x02 \x03(\tR\brepoTags\x12!\n" +
+	"\frepo_digests\x18\x03 \x03(\tR\vrepoDigests\x126\n" +
+	"\x06origin\x18\x04 \x01(\x0e2\x1e.ferryway.agent.v1.ImageOriginR\x06origin\x12&\n" +
+	"\x0fcreated_unix_ms\x18\x05 \x01(\x03R\rcreatedUnixMs\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x06 \x01(\x03R\tsizeBytes\"\x11\n" +
+	"\x0fInventoryParams\"a\n" +
+	"\x14ReadDefinitionParams\x12\x1b\n" +
+	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12,\n" +
+	"\x12read_compose_files\x18\x02 \x01(\bR\x10readComposeFiles\"U\n" +
+	"\x0fInventoryResult\x12!\n" +
+	"\finventory_id\x18\x01 \x01(\tR\vinventoryId\x12\x1f\n" +
+	"\vchunk_count\x18\x02 \x01(\rR\n" +
+	"chunkCount\"\xca\x04\n" +
+	"\x10DefinitionResult\x12\x1b\n" +
+	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x1f\n" +
+	"\vworking_dir\x18\x02 \x01(\tR\n" +
+	"workingDir\x12!\n" +
+	"\fconfig_files\x18\x03 \x03(\tR\vconfigFiles\x12)\n" +
+	"\x10environment_file\x18\x04 \x01(\tR\x0fenvironmentFile\x12*\n" +
+	"\x11working_dir_mixed\x18\x05 \x01(\bR\x0fworkingDirMixed\x127\n" +
+	"\x05files\x18\x06 \x03(\v2!.ferryway.agent.v1.DefinitionFileR\x05files\x12#\n" +
+	"\rmissing_files\x18\a \x03(\tR\fmissingFiles\x128\n" +
+	"\x05drift\x18\b \x01(\x0e2\".ferryway.agent.v1.DefinitionDriftR\x05drift\x12E\n" +
+	"\x0eservice_hashes\x18\t \x03(\v2\x1e.ferryway.agent.v1.ServiceHashR\rserviceHashes\x12-\n" +
+	"\x12docker_description\x18\n" +
+	" \x01(\fR\x11dockerDescription\x12'\n" +
+	"\x0fcompose_version\x18\v \x01(\tR\x0ecomposeVersion\x12\x1a\n" +
+	"\bwarnings\x18\f \x03(\tR\bwarnings\x12+\n" +
+	"\x11environment_files\x18\r \x03(\tR\x10environmentFiles\"\xab\x01\n" +
+	"\x0eDefinitionFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12/\n" +
+	"\x04role\x18\x02 \x01(\x0e2\x1b.ferryway.agent.v1.FileRoleR\x04role\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\x12\x16\n" +
+	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\"\n" +
+	"\rmtime_unix_ms\x18\x05 \x01(\x03R\vmtimeUnixMs\"\xc6\x01\n" +
+	"\vServiceHash\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x1d\n" +
+	"\n" +
+	"label_hash\x18\x02 \x01(\tR\tlabelHash\x12!\n" +
+	"\fcurrent_hash\x18\x03 \x01(\tR\vcurrentHash\x128\n" +
+	"\x18deployed_compose_version\x18\x04 \x01(\tR\x16deployedComposeVersion\x12!\n" +
+	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed*\xb8\x01\n" +
 	"\fRejectReason\x12\x1d\n" +
 	"\x19REJECT_REASON_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15REJECT_REASON_EXPIRED\x10\x01\x12\x1b\n" +
@@ -1890,7 +3982,43 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1fREFUSED_REASON_PROTOCOL_VERSION\x10\x01\x12\x1a\n" +
 	"\x16REFUSED_REASON_REVOKED\x10\x02\x12\x1f\n" +
 	"\x1bREFUSED_REASON_UNKNOWN_NODE\x10\x03\x12\x1d\n" +
-	"\x19REFUSED_REASON_SUPERSEDED\x10\x04B@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3"
+	"\x19REFUSED_REASON_SUPERSEDED\x10\x04*h\n" +
+	"\tStackKind\x12\x1a\n" +
+	"\x16STACK_KIND_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aSTACK_KIND_COMPOSE_PROJECT\x10\x01\x12\x1f\n" +
+	"\x1bSTACK_KIND_SINGLE_CONTAINER\x10\x02*\x7f\n" +
+	"\tMountType\x12\x1a\n" +
+	"\x16MOUNT_TYPE_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fMOUNT_TYPE_BIND\x10\x01\x12\x15\n" +
+	"\x11MOUNT_TYPE_VOLUME\x10\x02\x12\x14\n" +
+	"\x10MOUNT_TYPE_TMPFS\x10\x03\x12\x14\n" +
+	"\x10MOUNT_TYPE_OTHER\x10\x04*\xa0\x01\n" +
+	"\n" +
+	"VolumeKind\x12\x1b\n" +
+	"\x17VOLUME_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11VOLUME_KIND_LOCAL\x10\x01\x12\x1b\n" +
+	"\x17VOLUME_KIND_BIND_BACKED\x10\x02\x12\x13\n" +
+	"\x0fVOLUME_KIND_NFS\x10\x03\x12\x14\n" +
+	"\x10VOLUME_KIND_CIFS\x10\x04\x12\x16\n" +
+	"\x12VOLUME_KIND_PLUGIN\x10\x05*v\n" +
+	"\vImageOrigin\x12\x1c\n" +
+	"\x18IMAGE_ORIGIN_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14IMAGE_ORIGIN_UNKNOWN\x10\x01\x12\x17\n" +
+	"\x13IMAGE_ORIGIN_PULLED\x10\x02\x12\x16\n" +
+	"\x12IMAGE_ORIGIN_BUILT\x10\x03*\x90\x01\n" +
+	"\bFileRole\x12\x19\n" +
+	"\x15FILE_ROLE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11FILE_ROLE_COMPOSE\x10\x01\x12\x14\n" +
+	"\x10FILE_ROLE_DOTENV\x10\x02\x12\x1c\n" +
+	"\x18FILE_ROLE_ENV_FILE_LABEL\x10\x03\x12\x1e\n" +
+	"\x1aFILE_ROLE_SERVICE_ENV_FILE\x10\x04*\xc9\x01\n" +
+	"\x0fDefinitionDrift\x12 \n" +
+	"\x1cDEFINITION_DRIFT_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15DEFINITION_DRIFT_NONE\x10\x01\x12\x1a\n" +
+	"\x16DEFINITION_DRIFT_NEWER\x10\x02\x12\x1a\n" +
+	"\x16DEFINITION_DRIFT_MOVED\x10\x03\x12\x1c\n" +
+	"\x18DEFINITION_DRIFT_UNKNOWN\x10\x04\x12#\n" +
+	"\x1fDEFINITION_DRIFT_NOT_APPLICABLE\x10\x05B@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_ferryway_agent_v1_channel_proto_rawDescOnce sync.Once
@@ -1904,68 +4032,114 @@ func file_ferryway_agent_v1_channel_proto_rawDescGZIP() []byte {
 	return file_ferryway_agent_v1_channel_proto_rawDescData
 }
 
-var file_ferryway_agent_v1_channel_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_ferryway_agent_v1_channel_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_ferryway_agent_v1_channel_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_ferryway_agent_v1_channel_proto_msgTypes = make([]protoimpl.MessageInfo, 39)
 var file_ferryway_agent_v1_channel_proto_goTypes = []any{
 	(RejectReason)(0),                 // 0: ferryway.agent.v1.RejectReason
 	(LogLevel)(0),                     // 1: ferryway.agent.v1.LogLevel
 	(OperationOutcome)(0),             // 2: ferryway.agent.v1.OperationOutcome
 	(RefusedReason)(0),                // 3: ferryway.agent.v1.RefusedReason
-	(*Frame)(nil),                     // 4: ferryway.agent.v1.Frame
-	(*Hello)(nil),                     // 5: ferryway.agent.v1.Hello
-	(*Heartbeat)(nil),                 // 6: ferryway.agent.v1.Heartbeat
-	(*DockerHealth)(nil),              // 7: ferryway.agent.v1.DockerHealth
-	(*Inventory)(nil),                 // 8: ferryway.agent.v1.Inventory
-	(*OperationAccepted)(nil),         // 9: ferryway.agent.v1.OperationAccepted
-	(*OperationRejected)(nil),         // 10: ferryway.agent.v1.OperationRejected
-	(*Progress)(nil),                  // 11: ferryway.agent.v1.Progress
-	(*LogLines)(nil),                  // 12: ferryway.agent.v1.LogLines
-	(*LogLine)(nil),                   // 13: ferryway.agent.v1.LogLine
-	(*OperationResult)(nil),           // 14: ferryway.agent.v1.OperationResult
-	(*Resync)(nil),                    // 15: ferryway.agent.v1.Resync
-	(*JournalEntry)(nil),              // 16: ferryway.agent.v1.JournalEntry
-	(*CertificateRenewalRequest)(nil), // 17: ferryway.agent.v1.CertificateRenewalRequest
-	(*CertificateInstalled)(nil),      // 18: ferryway.agent.v1.CertificateInstalled
-	(*Welcome)(nil),                   // 19: ferryway.agent.v1.Welcome
-	(*Refused)(nil),                   // 20: ferryway.agent.v1.Refused
-	(*Operation)(nil),                 // 21: ferryway.agent.v1.Operation
-	(*Cancel)(nil),                    // 22: ferryway.agent.v1.Cancel
-	(*NewCertificate)(nil),            // 23: ferryway.agent.v1.NewCertificate
-	(*LogAck)(nil),                    // 24: ferryway.agent.v1.LogAck
-	nil,                               // 25: ferryway.agent.v1.Welcome.LogAcksEntry
+	(StackKind)(0),                    // 4: ferryway.agent.v1.StackKind
+	(MountType)(0),                    // 5: ferryway.agent.v1.MountType
+	(VolumeKind)(0),                   // 6: ferryway.agent.v1.VolumeKind
+	(ImageOrigin)(0),                  // 7: ferryway.agent.v1.ImageOrigin
+	(FileRole)(0),                     // 8: ferryway.agent.v1.FileRole
+	(DefinitionDrift)(0),              // 9: ferryway.agent.v1.DefinitionDrift
+	(*Frame)(nil),                     // 10: ferryway.agent.v1.Frame
+	(*Hello)(nil),                     // 11: ferryway.agent.v1.Hello
+	(*Heartbeat)(nil),                 // 12: ferryway.agent.v1.Heartbeat
+	(*DockerHealth)(nil),              // 13: ferryway.agent.v1.DockerHealth
+	(*Inventory)(nil),                 // 14: ferryway.agent.v1.Inventory
+	(*OperationAccepted)(nil),         // 15: ferryway.agent.v1.OperationAccepted
+	(*OperationRejected)(nil),         // 16: ferryway.agent.v1.OperationRejected
+	(*Progress)(nil),                  // 17: ferryway.agent.v1.Progress
+	(*LogLines)(nil),                  // 18: ferryway.agent.v1.LogLines
+	(*LogLine)(nil),                   // 19: ferryway.agent.v1.LogLine
+	(*OperationResult)(nil),           // 20: ferryway.agent.v1.OperationResult
+	(*Resync)(nil),                    // 21: ferryway.agent.v1.Resync
+	(*JournalEntry)(nil),              // 22: ferryway.agent.v1.JournalEntry
+	(*CertificateRenewalRequest)(nil), // 23: ferryway.agent.v1.CertificateRenewalRequest
+	(*CertificateInstalled)(nil),      // 24: ferryway.agent.v1.CertificateInstalled
+	(*Welcome)(nil),                   // 25: ferryway.agent.v1.Welcome
+	(*Refused)(nil),                   // 26: ferryway.agent.v1.Refused
+	(*Operation)(nil),                 // 27: ferryway.agent.v1.Operation
+	(*Cancel)(nil),                    // 28: ferryway.agent.v1.Cancel
+	(*NewCertificate)(nil),            // 29: ferryway.agent.v1.NewCertificate
+	(*LogAck)(nil),                    // 30: ferryway.agent.v1.LogAck
+	(*InventoryHost)(nil),             // 31: ferryway.agent.v1.InventoryHost
+	(*InvStack)(nil),                  // 32: ferryway.agent.v1.InvStack
+	(*InvContainer)(nil),              // 33: ferryway.agent.v1.InvContainer
+	(*ComposeLabels)(nil),             // 34: ferryway.agent.v1.ComposeLabels
+	(*ComposeDependency)(nil),         // 35: ferryway.agent.v1.ComposeDependency
+	(*InvMount)(nil),                  // 36: ferryway.agent.v1.InvMount
+	(*PublishedPort)(nil),             // 37: ferryway.agent.v1.PublishedPort
+	(*InvVolume)(nil),                 // 38: ferryway.agent.v1.InvVolume
+	(*InvNetwork)(nil),                // 39: ferryway.agent.v1.InvNetwork
+	(*IpamPool)(nil),                  // 40: ferryway.agent.v1.IpamPool
+	(*InvImage)(nil),                  // 41: ferryway.agent.v1.InvImage
+	(*InventoryParams)(nil),           // 42: ferryway.agent.v1.InventoryParams
+	(*ReadDefinitionParams)(nil),      // 43: ferryway.agent.v1.ReadDefinitionParams
+	(*InventoryResult)(nil),           // 44: ferryway.agent.v1.InventoryResult
+	(*DefinitionResult)(nil),          // 45: ferryway.agent.v1.DefinitionResult
+	(*DefinitionFile)(nil),            // 46: ferryway.agent.v1.DefinitionFile
+	(*ServiceHash)(nil),               // 47: ferryway.agent.v1.ServiceHash
+	nil,                               // 48: ferryway.agent.v1.Welcome.LogAcksEntry
 }
 var file_ferryway_agent_v1_channel_proto_depIdxs = []int32{
-	5,  // 0: ferryway.agent.v1.Frame.hello:type_name -> ferryway.agent.v1.Hello
-	6,  // 1: ferryway.agent.v1.Frame.heartbeat:type_name -> ferryway.agent.v1.Heartbeat
-	8,  // 2: ferryway.agent.v1.Frame.inventory:type_name -> ferryway.agent.v1.Inventory
-	9,  // 3: ferryway.agent.v1.Frame.operation_accepted:type_name -> ferryway.agent.v1.OperationAccepted
-	10, // 4: ferryway.agent.v1.Frame.operation_rejected:type_name -> ferryway.agent.v1.OperationRejected
-	11, // 5: ferryway.agent.v1.Frame.progress:type_name -> ferryway.agent.v1.Progress
-	12, // 6: ferryway.agent.v1.Frame.log_lines:type_name -> ferryway.agent.v1.LogLines
-	14, // 7: ferryway.agent.v1.Frame.operation_result:type_name -> ferryway.agent.v1.OperationResult
-	15, // 8: ferryway.agent.v1.Frame.resync:type_name -> ferryway.agent.v1.Resync
-	17, // 9: ferryway.agent.v1.Frame.certificate_renewal_request:type_name -> ferryway.agent.v1.CertificateRenewalRequest
-	18, // 10: ferryway.agent.v1.Frame.certificate_installed:type_name -> ferryway.agent.v1.CertificateInstalled
-	19, // 11: ferryway.agent.v1.Frame.welcome:type_name -> ferryway.agent.v1.Welcome
-	20, // 12: ferryway.agent.v1.Frame.refused:type_name -> ferryway.agent.v1.Refused
-	21, // 13: ferryway.agent.v1.Frame.operation:type_name -> ferryway.agent.v1.Operation
-	22, // 14: ferryway.agent.v1.Frame.cancel:type_name -> ferryway.agent.v1.Cancel
-	23, // 15: ferryway.agent.v1.Frame.new_certificate:type_name -> ferryway.agent.v1.NewCertificate
-	24, // 16: ferryway.agent.v1.Frame.log_ack:type_name -> ferryway.agent.v1.LogAck
-	7,  // 17: ferryway.agent.v1.Heartbeat.docker:type_name -> ferryway.agent.v1.DockerHealth
-	0,  // 18: ferryway.agent.v1.OperationRejected.reason:type_name -> ferryway.agent.v1.RejectReason
-	13, // 19: ferryway.agent.v1.LogLines.lines:type_name -> ferryway.agent.v1.LogLine
-	1,  // 20: ferryway.agent.v1.LogLine.level:type_name -> ferryway.agent.v1.LogLevel
-	2,  // 21: ferryway.agent.v1.OperationResult.outcome:type_name -> ferryway.agent.v1.OperationOutcome
-	16, // 22: ferryway.agent.v1.Resync.entries:type_name -> ferryway.agent.v1.JournalEntry
-	2,  // 23: ferryway.agent.v1.JournalEntry.outcome:type_name -> ferryway.agent.v1.OperationOutcome
-	25, // 24: ferryway.agent.v1.Welcome.log_acks:type_name -> ferryway.agent.v1.Welcome.LogAcksEntry
-	3,  // 25: ferryway.agent.v1.Refused.reason:type_name -> ferryway.agent.v1.RefusedReason
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	11, // 0: ferryway.agent.v1.Frame.hello:type_name -> ferryway.agent.v1.Hello
+	12, // 1: ferryway.agent.v1.Frame.heartbeat:type_name -> ferryway.agent.v1.Heartbeat
+	14, // 2: ferryway.agent.v1.Frame.inventory:type_name -> ferryway.agent.v1.Inventory
+	15, // 3: ferryway.agent.v1.Frame.operation_accepted:type_name -> ferryway.agent.v1.OperationAccepted
+	16, // 4: ferryway.agent.v1.Frame.operation_rejected:type_name -> ferryway.agent.v1.OperationRejected
+	17, // 5: ferryway.agent.v1.Frame.progress:type_name -> ferryway.agent.v1.Progress
+	18, // 6: ferryway.agent.v1.Frame.log_lines:type_name -> ferryway.agent.v1.LogLines
+	20, // 7: ferryway.agent.v1.Frame.operation_result:type_name -> ferryway.agent.v1.OperationResult
+	21, // 8: ferryway.agent.v1.Frame.resync:type_name -> ferryway.agent.v1.Resync
+	23, // 9: ferryway.agent.v1.Frame.certificate_renewal_request:type_name -> ferryway.agent.v1.CertificateRenewalRequest
+	24, // 10: ferryway.agent.v1.Frame.certificate_installed:type_name -> ferryway.agent.v1.CertificateInstalled
+	25, // 11: ferryway.agent.v1.Frame.welcome:type_name -> ferryway.agent.v1.Welcome
+	26, // 12: ferryway.agent.v1.Frame.refused:type_name -> ferryway.agent.v1.Refused
+	27, // 13: ferryway.agent.v1.Frame.operation:type_name -> ferryway.agent.v1.Operation
+	28, // 14: ferryway.agent.v1.Frame.cancel:type_name -> ferryway.agent.v1.Cancel
+	29, // 15: ferryway.agent.v1.Frame.new_certificate:type_name -> ferryway.agent.v1.NewCertificate
+	30, // 16: ferryway.agent.v1.Frame.log_ack:type_name -> ferryway.agent.v1.LogAck
+	13, // 17: ferryway.agent.v1.Heartbeat.docker:type_name -> ferryway.agent.v1.DockerHealth
+	31, // 18: ferryway.agent.v1.Inventory.host:type_name -> ferryway.agent.v1.InventoryHost
+	32, // 19: ferryway.agent.v1.Inventory.stacks:type_name -> ferryway.agent.v1.InvStack
+	38, // 20: ferryway.agent.v1.Inventory.volumes:type_name -> ferryway.agent.v1.InvVolume
+	39, // 21: ferryway.agent.v1.Inventory.networks:type_name -> ferryway.agent.v1.InvNetwork
+	41, // 22: ferryway.agent.v1.Inventory.images:type_name -> ferryway.agent.v1.InvImage
+	0,  // 23: ferryway.agent.v1.OperationRejected.reason:type_name -> ferryway.agent.v1.RejectReason
+	19, // 24: ferryway.agent.v1.LogLines.lines:type_name -> ferryway.agent.v1.LogLine
+	1,  // 25: ferryway.agent.v1.LogLine.level:type_name -> ferryway.agent.v1.LogLevel
+	2,  // 26: ferryway.agent.v1.OperationResult.outcome:type_name -> ferryway.agent.v1.OperationOutcome
+	44, // 27: ferryway.agent.v1.OperationResult.inventory:type_name -> ferryway.agent.v1.InventoryResult
+	45, // 28: ferryway.agent.v1.OperationResult.definition:type_name -> ferryway.agent.v1.DefinitionResult
+	22, // 29: ferryway.agent.v1.Resync.entries:type_name -> ferryway.agent.v1.JournalEntry
+	2,  // 30: ferryway.agent.v1.JournalEntry.outcome:type_name -> ferryway.agent.v1.OperationOutcome
+	48, // 31: ferryway.agent.v1.Welcome.log_acks:type_name -> ferryway.agent.v1.Welcome.LogAcksEntry
+	3,  // 32: ferryway.agent.v1.Refused.reason:type_name -> ferryway.agent.v1.RefusedReason
+	42, // 33: ferryway.agent.v1.Operation.inventory:type_name -> ferryway.agent.v1.InventoryParams
+	43, // 34: ferryway.agent.v1.Operation.read_definition:type_name -> ferryway.agent.v1.ReadDefinitionParams
+	4,  // 35: ferryway.agent.v1.InvStack.kind:type_name -> ferryway.agent.v1.StackKind
+	33, // 36: ferryway.agent.v1.InvStack.containers:type_name -> ferryway.agent.v1.InvContainer
+	34, // 37: ferryway.agent.v1.InvContainer.compose:type_name -> ferryway.agent.v1.ComposeLabels
+	36, // 38: ferryway.agent.v1.InvContainer.mounts:type_name -> ferryway.agent.v1.InvMount
+	37, // 39: ferryway.agent.v1.InvContainer.ports:type_name -> ferryway.agent.v1.PublishedPort
+	35, // 40: ferryway.agent.v1.ComposeLabels.depends_on:type_name -> ferryway.agent.v1.ComposeDependency
+	5,  // 41: ferryway.agent.v1.InvMount.type:type_name -> ferryway.agent.v1.MountType
+	6,  // 42: ferryway.agent.v1.InvVolume.kind:type_name -> ferryway.agent.v1.VolumeKind
+	40, // 43: ferryway.agent.v1.InvNetwork.ipam:type_name -> ferryway.agent.v1.IpamPool
+	7,  // 44: ferryway.agent.v1.InvImage.origin:type_name -> ferryway.agent.v1.ImageOrigin
+	46, // 45: ferryway.agent.v1.DefinitionResult.files:type_name -> ferryway.agent.v1.DefinitionFile
+	9,  // 46: ferryway.agent.v1.DefinitionResult.drift:type_name -> ferryway.agent.v1.DefinitionDrift
+	47, // 47: ferryway.agent.v1.DefinitionResult.service_hashes:type_name -> ferryway.agent.v1.ServiceHash
+	8,  // 48: ferryway.agent.v1.DefinitionFile.role:type_name -> ferryway.agent.v1.FileRole
+	49, // [49:49] is the sub-list for method output_type
+	49, // [49:49] is the sub-list for method input_type
+	49, // [49:49] is the sub-list for extension type_name
+	49, // [49:49] is the sub-list for extension extendee
+	0,  // [0:49] is the sub-list for field type_name
 }
 
 func init() { file_ferryway_agent_v1_channel_proto_init() }
@@ -1992,13 +4166,21 @@ func file_ferryway_agent_v1_channel_proto_init() {
 		(*Frame_NewCertificate)(nil),
 		(*Frame_LogAck)(nil),
 	}
+	file_ferryway_agent_v1_channel_proto_msgTypes[10].OneofWrappers = []any{
+		(*OperationResult_Inventory)(nil),
+		(*OperationResult_Definition)(nil),
+	}
+	file_ferryway_agent_v1_channel_proto_msgTypes[17].OneofWrappers = []any{
+		(*Operation_Inventory)(nil),
+		(*Operation_ReadDefinition)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ferryway_agent_v1_channel_proto_rawDesc), len(file_ferryway_agent_v1_channel_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   22,
+			NumEnums:      10,
+			NumMessages:   39,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

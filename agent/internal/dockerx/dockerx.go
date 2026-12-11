@@ -3,6 +3,9 @@
 // Client: github.com/moby/moby/client (pinned in go.mod). It negotiates the API
 // version on the first request (client.New docs, v0.6.4) and honours DOCKER_HOST
 // and friends through client.FromEnv; the default host is unix:///var/run/docker.sock.
+// Negotiation picks the highest version both sides support; the module itself goes down
+// to 1.40 (client.MinAPIVersion), Ferryway supports 1.48 (Engine 28.0) and later
+// (spikes/stage4 K7, K8: Engine 28.0.4 negotiates 1.48 with this module).
 package dockerx
 
 import (
@@ -13,7 +16,16 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
 )
+
+// MinAPIVersion is the lowest Docker API version Ferryway supports (Engine 28.0).
+const MinAPIVersion = "1.48"
+
+// APIBelowMinimum reports whether a negotiated API version is older than MinAPIVersion.
+func APIBelowMinimum(v string) bool {
+	return v != "" && versions.LessThan(v, MinAPIVersion)
+}
 
 // CheckInterval is the period of the health check.
 const CheckInterval = 15 * time.Second
@@ -132,6 +144,10 @@ func (m *Monitor) CheckOnce(ctx context.Context) Health {
 	switch {
 	case h.Reachable && !prev.Reachable:
 		m.log.Info("docker reachable", "docker_version", h.Version, "api_version", h.APIVersion)
+		if APIBelowMinimum(h.APIVersion) {
+			m.log.Warn("docker engine older than 28.0 (API below "+MinAPIVersion+"): not supported, inventory may be incomplete",
+				"api_version", h.APIVersion)
+		}
 	case !h.Reachable && (prev.Reachable || prev.CheckedAt.IsZero()):
 		m.log.Error("docker not reachable", "error", h.Error)
 	case h.Reachable && prev.Version != "" && h.Version != prev.Version:

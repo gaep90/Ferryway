@@ -500,3 +500,65 @@ func TestExpiredCertificateRetriesSlowly(t *testing.T) {
 		t.Fatalf("delay %v for a valid certificate", d)
 	}
 }
+
+// fakeOps records what the channel hands to the operation runner.
+type fakeOps struct {
+	mu        sync.Mutex
+	handled   []string
+	cancelled []string
+	pushes    int
+}
+
+func (f *fakeOps) Handle(_ context.Context, op *agentv1.Operation, send func(*agentv1.Frame) error) {
+	f.mu.Lock()
+	f.handled = append(f.handled, op.GetOperationId())
+	f.mu.Unlock()
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationAccepted{OperationAccepted: &agentv1.OperationAccepted{OperationId: op.GetOperationId()}}})
+}
+
+func (f *fakeOps) Cancel(id string) {
+	f.mu.Lock()
+	f.cancelled = append(f.cancelled, id)
+	f.mu.Unlock()
+}
+
+func (f *fakeOps) PushInventory(_ context.Context, send func(*agentv1.Frame) error) {
+	f.mu.Lock()
+	f.pushes++
+	f.mu.Unlock()
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_Inventory{Inventory: &agentv1.Inventory{InventoryId: "inv-1", ChunkCount: 1}}})
+}
+
+func TestOperationsRouted(t *testing.T) {
+	done, finish := doneOnce()
+	ops := &fakeOps{}
+	var pushed, accepted *agentv1.Frame
+	fc := newFakeCentral(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour), func(i int, p *peer) {
+		if i > 0 {
+			finish()
+			return
+		}
+		p.read() // Hello
+		p.welcome()
+		// Unsolicited inventory after Resync.
+		pushed = p.readUntil(func(f *agentv1.Frame) bool { return f.GetInventory() != nil })
+		p.write(&agentv1.Frame{Body: &agentv1.Frame_Operation{Operation: &agentv1.Operation{OperationId: "op-7", Type: "inventory"}}})
+		accepted = p.readUntil(func(f *agentv1.Frame) bool { return f.GetOperationAccepted() != nil })
+		p.write(&agentv1.Frame{Body: &agentv1.Frame_Cancel{Cancel: &agentv1.Cancel{OperationId: "op-7"}}})
+		// A second unsolicited inventory after the interval.
+		p.readUntil(func(f *agentv1.Frame) bool { return f.GetInventory() != nil })
+		p.refuse(agentv1.RefusedReason_REFUSED_REASON_SUPERSEDED)
+	})
+	c := fc.client(nil)
+	c.o.Ops = ops
+	c.o.InventoryInterval = 100 * time.Millisecond
+	runUntil(t, c, done)
+	if pushed.GetInventory().GetInventoryId() != "inv-1" || accepted.GetOperationAccepted().GetOperationId() != "op-7" {
+		t.Fatalf("pushed %v accepted %v", pushed, accepted)
+	}
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	if len(ops.handled) != 1 || ops.pushes < 2 || len(ops.cancelled) != 1 || ops.cancelled[0] != "op-7" {
+		t.Fatalf("handled %v pushes %d cancelled %v", ops.handled, ops.pushes, ops.cancelled)
+	}
+}
