@@ -107,8 +107,10 @@ Technical points settled here (none changes an owner decision).
     containers stay and the central offers to remove the project.
 14. **Health after recreate.** Up = running, not restarting, healthy when it has a healthcheck;
     or exited with code 0 as a run-once container (a service another waits for with
-    `service_completed_successfully`, or one whose restart policy, "no" or on-failure, does not
-    start it again); the exit code is reported. Polled every second until the health timeout
+    `service_completed_successfully`, or one whose restart policy is "no" or on-failure, which
+    restart only on a non-zero exit or never:
+    https://docs.docker.com/engine/containers/start-containers-automatically/); the exit code is
+    reported. Polled every second until the health timeout
     (default 300 s, specification), which also bounds each dependency wait of the description
     route: `service_started` (running or exited 0), `service_healthy`, and
     `service_completed_successfully` (exit 0; another code fails `not_healthy` at once). A
@@ -133,8 +135,9 @@ Technical points settled here (none changes an owner decision).
     `unauthorized`, `unreachable` or `error`. The Engine API carries no registry credentials, so an
     image of a private registry, like a locally built one, must already be on the node (or be
     imported by the migration's image operations). A present image whose local ID is not the one
-    the copy recorded is flagged `differs_from_copy` (informational: an updated tag, another
-    architecture, or another image store reports another ID). Engine errors of a container create
+    the copy recorded is flagged `differs_from_copy` (informational only: an updated tag or
+    another architecture gives another ID; whether another image store does is not checked here).
+    Same node, same image: not flagged (integration test). Engine errors of a container create
     or start are logged as a class only (`not_found`, `conflict`, ...): their text can echo the
     configuration.
 18. **Restart policy.** `SET_NO` sets "no" on every container of the stack and returns the previous
@@ -224,7 +227,8 @@ Technical points settled here (none changes an owner decision).
     restore container's legacy bind creates a missing bind folder.
 28. **Agent stopping.** On SIGTERM the agent cancels the running restore before closing the
     channel: no new operation is admitted, the service container gets SIGINT, 3 s of grace
-    (Docker's default stop timeout is 10 s), then is removed; the agent waits up to 7 s for the
+    (`docker stop` waits 10 s by default before SIGKILL:
+    https://docs.docker.com/reference/cli/docker/container/stop/), then is removed; the agent waits up to 7 s for the
     result (`cancelled`, detail `cancelled: agent_stopping`) to be sent and kept, then closes the
     channel. A restore never goes on writing after the agent is gone; the log line is the local
     record until the journal (integrator note 2).
@@ -383,7 +387,8 @@ recreate from a real description built with `definition.DescribeContainer` (user
 alias and fixed address, healthcheck, restart policy, a sidecar in the first container's network
 namespace): the description read again after the recreate is byte-identical; with the
 repository server paused, a cancel and a 5 s timeout end through SIGINT inside the stop grace,
-service containers removed; no service container left.
+and a service container that ignores SIGINT is killed and removed after a 2 s grace; no service
+container left.
 
 ## Evidence (stage 10 checks, `spikes/stage10/`)
 

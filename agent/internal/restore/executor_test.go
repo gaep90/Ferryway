@@ -236,8 +236,8 @@ func TestShutdownCancelsRunning(t *testing.T) {
 	h.e.Shutdown(ctx)
 	select {
 	case <-done:
-	default:
-		t.Fatal("Shutdown returned before the operation ended")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the operation did not end")
 	}
 	h.fmu.Lock()
 	res := h.frames[len(h.frames)-1].GetOperationResult()

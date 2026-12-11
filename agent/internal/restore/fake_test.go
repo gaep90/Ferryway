@@ -134,7 +134,8 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, o client.ContainerCreate
 	f.mu.Unlock()
 	id := dockerfake.ID(o.Name)
 	c := dockerfake.Container{ID: id, Name: o.Name, Image: "sha256:" + strings.Repeat("ab", 32), ImageRef: o.Config.Image,
-		Labels: o.Config.Labels, Status: "created", NetworkMode: string(o.HostConfig.NetworkMode)}
+		Labels: o.Config.Labels, Status: "created", NetworkMode: string(o.HostConfig.NetworkMode),
+		Restart: string(o.HostConfig.RestartPolicy.Name)}
 	f.AddContainer(c.JSON())
 	return client.ContainerCreateResult{ID: id}, nil
 }

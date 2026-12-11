@@ -511,3 +511,19 @@ func TestRecreateDependencyTimeout(t *testing.T) {
 		t.Fatalf("removed %v started %v states %v", h.f.removed, h.f.started, r.GetContainers())
 	}
 }
+
+// A container whose restart policy starts it again (unless-stopped, always) is not a
+// run-once one: exited with code 0, it is not up.
+func TestRecreateExitedServiceNotUp(t *testing.T) {
+	h := newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	h.f.startedExit["wa10-app-web-1"] = 0
+	h.answer = dumpAnswer(bundleJSON(t, nil,
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", ""),
+			map[string]any{"NetworkMode": "bridge", "RestartPolicy": map[string]any{"Name": "unless-stopped"}}, nil)))
+	res, _ := h.do(recreateOp("x1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+	r := res.GetRestoreStackRecreate()
+	if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY || len(r.GetContainers()) != 1 || r.GetContainers()[0].GetUp() {
+		t.Fatalf("got %v", res)
+	}
+}

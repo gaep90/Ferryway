@@ -706,8 +706,8 @@ message RestoreImageStatus {
   RestoreImageState state = 2;
   string reason = 3;                       // not_found | unauthorized | unreachable | error
   repeated string containers = 4;
-  // PRESENT, but the local image ID is not the one the copy recorded (informational: an
-  // updated tag, another architecture, or another image store reports another ID).
+  // PRESENT, but the local image ID is not the one the copy recorded (informational only:
+  // an updated tag or another architecture gives another ID).
   bool differs_from_copy = 5;
 }
 

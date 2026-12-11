@@ -55,7 +55,7 @@ const (
 	defaultRecreateTime = 60 * time.Minute
 	maxRecreateTime     = 6 * time.Hour
 	quickTimeout        = 2 * time.Minute
-	shutdownGrace       = 3 * time.Second // SIGINT to SIGKILL when the agent stops (Docker gives it 10 s)
+	shutdownGrace       = 3 * time.Second // SIGINT to SIGKILL when the agent stops (docker stop waits 10 s by default)
 	defaultHealth       = 300 * time.Second
 	maxHealth           = 60 * time.Minute
 	rememberedIDs       = 1000

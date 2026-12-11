@@ -184,7 +184,8 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	})
 	// On SIGTERM the running restore is cancelled first (its service container stopped
 	// and removed) while the channel stays open, so its result can still be sent; the
-	// budget fits Docker's default stop timeout (10 s).
+	// budget fits docker stop's default 10 s before SIGKILL
+	// (https://docs.docker.com/reference/cli/docker/container/stop/).
 	chCtx, closeChannel := context.WithCancel(context.WithoutCancel(ctx))
 	defer closeChannel()
 	go func() {

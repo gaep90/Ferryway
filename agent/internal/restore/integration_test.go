@@ -658,6 +658,11 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
 			t.Fatalf("got %v", r)
 		}
+		for _, im := range r.GetRestoreStackRecreate().GetImages() {
+			if im.GetState() != agentv1.RestoreImageState_RESTORE_IMAGE_STATE_PRESENT || im.GetDiffersFromCopy() {
+				t.Fatalf("same node, same image: %v", im)
+			}
+		}
 		after := describe()
 		if !bytes.Equal(before, after) {
 			t.Fatalf("description changed by the recreate:\nbefore %s\nafter  %s", before, after)
@@ -693,14 +698,17 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		if _, err := dc.VolumeCreate(ctx, client.VolumeCreateOptions{Name: target}); err != nil {
 			t.Fatal(err)
 		}
-		start := func(timeoutS uint32) (string, chan *agentv1.OperationResult) {
+		start := func(e *Executor, timeoutS uint32) (string, chan *agentv1.OperationResult) {
 			op := dataOp("", false, item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, src, target))
 			op.GetRestoreData().TimeoutS = timeoutS
 			op.OperationId, op.DeadlineUnixMs = "it-"+randHex(), time.Now().Add(time.Minute).UnixMilli()
 			out := make(chan *agentv1.OperationResult, 1)
-			go env.e.Handle(ctx, op, func(f *agentv1.Frame) error {
+			go e.Handle(ctx, op, func(f *agentv1.Frame) error {
 				if r := f.GetOperationResult(); r != nil {
 					out <- r
+				}
+				if rej := f.GetOperationRejected(); rej != nil {
+					out <- &agentv1.OperationResult{OperationId: rej.GetOperationId(), Detail: "rejected: " + rej.GetDetail()}
 				}
 				return nil
 			})
@@ -716,7 +724,7 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 			return nil
 		}
 
-		id, out := start(0)
+		id, out := start(env.e, 0)
 		for i := 0; ; i++ { // until the service container that reaches the repository runs
 			if _, networked := svcLeft(); networked {
 				break
@@ -742,7 +750,7 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		}
 
 		t0 = time.Now()
-		_, out = start(5)
+		_, out = start(env.e, 5)
 		r = result(out)
 		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT ||
 			r.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_TIMED_OUT {
@@ -753,6 +761,32 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		}
 		if left, _ := svcLeft(); len(left) > 0 {
 			t.Fatalf("service containers left after timeout: %v", left)
+		}
+
+		// A service container that ignores SIGINT: killed and removed after the grace.
+		deaf := &Executor{API: env.e.API, Scanner: env.e.Scanner, Identity: env.e.Identity, Log: env.e.Log,
+			HelperImage: itRestic, HelperCmd: []string{"/bin/sh", "-c", "trap '' INT; while :; do sleep 1; done"},
+			NamePrefix: env.e.NamePrefix, StopGrace: 2 * time.Second}
+		id, out = start(deaf, 0)
+		for i := 0; ; i++ {
+			if left, _ := svcLeft(); len(left) > 0 {
+				break
+			}
+			if i == 120 {
+				t.Fatal("no service container started")
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		time.Sleep(time.Second)
+		t0 = time.Now()
+		deaf.Cancel(id)
+		r = result(out)
+		took := time.Since(t0)
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED || took < 2*time.Second || took > 45*time.Second {
+			t.Fatalf("got %v after %v", r, took)
+		}
+		if left, _ := svcLeft(); len(left) > 0 {
+			t.Fatalf("service container left after the grace: %v", left)
 		}
 	})
 

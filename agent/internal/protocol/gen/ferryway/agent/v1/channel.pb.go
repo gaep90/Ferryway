@@ -5803,8 +5803,8 @@ type RestoreImageStatus struct {
 	State      RestoreImageState      `protobuf:"varint,2,opt,name=state,proto3,enum=ferryway.agent.v1.RestoreImageState" json:"state,omitempty"`
 	Reason     string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"` // not_found | unauthorized | unreachable | error
 	Containers []string               `protobuf:"bytes,4,rep,name=containers,proto3" json:"containers,omitempty"`
-	// PRESENT, but the local image ID is not the one the copy recorded (informational: an
-	// updated tag, another architecture, or another image store reports another ID).
+	// PRESENT, but the local image ID is not the one the copy recorded (informational only:
+	// an updated tag or another architecture gives another ID).
 	DiffersFromCopy bool `protobuf:"varint,5,opt,name=differs_from_copy,json=differsFromCopy,proto3" json:"differs_from_copy,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
