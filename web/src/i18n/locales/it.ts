@@ -1222,6 +1222,8 @@ const it: MessageSchema = {
       inventory_failed: "Il nodo non ha inviato un inventario aggiornato. Controlla che il suo agente sia in esecuzione.",
       definition_missing: "Non è stato possibile leggere la definizione dello stack. Apri la pagina dello stack e leggila di nuovo.",
       nothing_to_copy: "Tutti i volumi e le cartelle dello stack sono esclusi, quindi non c'è niente da copiare.",
+      unsafe_path:
+        "Una cartella bind o un volume dello stack è una cartella di sistema o contiene i dati di Docker. Escludilo dal backup nelle impostazioni dello stack; i dettagli indicano quale.",
       stack_missing: "Lo stack non è più sul nodo.",
       node_revoked: "Il nodo è stato revocato.",
       queue_expired: "Il nodo non era disponibile per avviarla in tempo.",

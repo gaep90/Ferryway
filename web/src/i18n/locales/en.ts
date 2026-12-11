@@ -1223,6 +1223,8 @@ const en = {
       inventory_failed: "The node did not send a fresh inventory. Check that its agent is running.",
       definition_missing: "The stack definition could not be read. Open the stack page and read it again.",
       nothing_to_copy: "Every volume and folder of the stack is excluded, so there is nothing to copy.",
+      unsafe_path:
+        "A bind folder or volume of the stack is a system folder or holds the data of Docker. Exclude it from the backup in the stack settings; the details name it.",
       stack_missing: "The stack is no longer on the node.",
       node_revoked: "The node was revoked.",
       queue_expired: "The node was not available to start it in time.",

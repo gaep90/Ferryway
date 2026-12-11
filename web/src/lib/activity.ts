@@ -69,6 +69,7 @@ export const KNOWN_REASONS = [
   "inventory_failed",
   "definition_missing",
   "nothing_to_copy",
+  "unsafe_path",
   "stack_missing",
   "node_revoked",
   "queue_expired",

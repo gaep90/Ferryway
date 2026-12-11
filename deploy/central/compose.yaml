@@ -25,6 +25,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+      # Metadata tree of a copy (stack definition in clear for a moment) before restic
+      # encrypts it into the repository; owned by the app user, never on disk.
+      - /ferryway:uid=10001,gid=10001,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     environment:

@@ -603,10 +603,10 @@ Integrator notes are marked **(integrator)**.
 1. **Operation model:** the stage 4 `operations` table is extended in place (revision `s6c1`,
    all new columns nullable), not replaced: `failure_reason`, `warnings`, `retry_of`,
    `schedule_id`, `repository_id`, `copy_kind`, `sent_at`, `unknown_since`,
-   `unknown_alerted_at`, `cancel_requested_at`, `closed_by`, `result` (safe summary only).
+   `unknown_alerted_at`, `cancel_requested_at`, `closed_by`, `result` (safe summary only); revision `s6c3` adds a partial unique index.
    Steps, log lines, locks and copies live in `db/models_operations.py`. The stored state for
    "waiting" stays `pending` (stage 4 value); the API returns it as `state: "waiting"` and keeps
-   `status` for stage 4 clients. **(integrator)** revisions `s6c1`/`s6c2` have non-numeric ids
+   `status` for stage 4 clients. **(integrator)** revisions `s6c1`/`s6c2`/`s6c3` have non-numeric ids
    and follow `0003`; renumber them after the merge.
 2. **Routes:** `GET /operations/{id}` moved from `api/stacks.py` to `api/operations.py` (same
    fields plus the stage 6 ones); backups are in `api/backups.py`. One registration line each.
@@ -643,7 +643,8 @@ Integrator notes are marked **(integrator)**.
     without a Copy row: a known, finished operation gets its Copy (this completes the agent's
     `copy_outcome_unknown` recovery; completeness from the stored restic exit code); an
     operation still active or `unknown` is left to its result; an unknown snapshot raises the
-    "unknown copy" alert once per central process (an in-memory set, so a restart may repeat it).
+    "unknown copy" alert once per central process (an in-memory set, so a restart may repeat it;
+    see 21).
 11. **Stale lock:** on `preflight_locked` the central runs `restic unlock --remove-all` only
     when no other operation holds the repository lock, then queues one retry (`retry_of`); a
     retry never unlocks again. A result with `stale_lock_possible` gets the same conditional
@@ -667,6 +668,57 @@ Integrator notes are marked **(integrator)**.
     operation page (`/activity/:id`, 2 s polling of the detail and of the log by `after_seq`,
     stopping once the operation is final and the log is complete), stack "Backups" tab and
     backup settings. i18n keys under `activity` and `backup`.
+17. **Dispatch and cancel race:** the dispatch claims a queued backup with a compare-and-set
+    (`pending` and no cancel request) in the transaction that takes its locks; cancel and the
+    queue expiry lock the operation row first (PostgreSQL), so neither finalizes an operation
+    that is taking locks. Every early return of the preparation releases the locks, and the
+    sweep (every 5 s) and the start free any lock still held by a final operation, except the
+    repository lock kept for the first metadata attempt or the stale lock removal.
+18. **Admission window:** the agent writes its journal entry after its Docker scan (up to
+    60 s), so a `Resync` sent meanwhile omits the operation. An operation never accepted and
+    absent from a `Resync` becomes `unknown` (locks and grant kept) and is sent again with the
+    same id only after its delivery deadline + 90 s, by the `Resync` or by the sweep once the
+    node's current connection has been resynced. A step, log or progress frame of an `unknown`
+    operation proves it runs (`OperationAccepted` may have left on the closed connection):
+    `running`, with its start time. Nothing is sent on a connection before its `Resync` is
+    processed. **(agent track)** listing the operation being admitted as `running` in the
+    `Resync` would shorten the wait; the central needs no change for it.
+19. **Cancel of an `unknown` operation** is sent at once when the node is connected (it may
+    have gone `unknown` through silence on an open connection), and again when a frame or a
+    `Resync` shows it still runs.
+20. **One open backup per stack** is also a partial unique index on `operations(stack_id)`
+    for `type = 'backup'` and the open states (revision `s6c3`): two concurrent requests give
+    one backup and one `backup_already_queued`.
+21. **Orphan scan:** a snapshot is known first by (repository, snapshot id), so copies whose
+    operation expired (180 days) never raise "unknown copy". A snapshot that names an
+    operation is recorded only when its host is the operation's node and its `fw-stack` tag
+    its stack; otherwise it is an unknown copy. A scanned copy takes the definition version of
+    the operation; a result that arrives later corrects completeness, counts and downtime.
+22. **Snapshot ids** from the node or restic are stored (and used as parents) only when they
+    are 64 hex characters; otherwise the result gets the warning `invalid_snapshot_id` and no
+    copy.
+23. **Stale lock removal** waits for the metadata attempt of its operation and holds the
+    repository lock exclusively while `unlock --remove-all` runs.
+24. **Unsafe folders:** the preparation fails (`unsafe_path`, stack untouched) when an
+    included bind folder or bind-backed volume is a system path or contains the data
+    directory of Docker (the node's `DockerRootDir`) or containerd, with the folder to exclude
+    in the message; the agent refuses the same paths (agent items 18–19).
+25. **Close as failed:** the step-up code is spent and `operation.close` audited in the
+    transaction that closes the operation; a close refused because a result arrived spends and
+    records nothing.
+26. **Estimate:** `GET /stacks/{id}/estimate` is admin only (it goes with "back up now"); the
+    stack page asks for it only for administrators.
+27. **Operation log page:** after the end, the log is read until three empty pages (about
+    6 s), so lines stored just after the result still appear.
+28. **(integrator) Central image:** the metadata snapshot needs `restic` in the central image
+    (stage 5 adds `COPY --from=restic/restic:0.20.0`; this track does not, to avoid a duplicate)
+    and a writable `metadata_dir` (`/ferryway`) under `read_only`: `compose.yaml` now mounts a
+    tmpfs there (uid 10001, mode 0700; not tested here, images were not built). Without both,
+    every copy stays `meta_pending` and the metadata retry logs the reason.
+29. **(integrator) Merge:** this file changed on both stage 6 tracks; keep the agent track's
+    items and open questions and append this section. `GET /operations/{id}` moved from
+    `api/stacks.py` to `api/operations.py`: drop it from `api/stacks.py` if stage 5 touched
+    that file.
 
 ## Web UI (en + it)
 
