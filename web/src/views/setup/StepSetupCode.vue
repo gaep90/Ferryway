@@ -39,7 +39,7 @@ function restore() {
 
 <template>
   <div class="space-y-5">
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.code.intro") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("setup.code.intro") }}</p>
     <UiAlert v-if="rejected" variant="error" :title="t('setup.code.rejectedTitle')">
       {{ t("errors.setupCodeRejected") }}
     </UiAlert>
@@ -62,12 +62,12 @@ function restore() {
         {{ t("common.continue") }}
       </UiButton>
     </form>
-    <div class="border-t border-zinc-200 pt-4 dark:border-zinc-800">
+    <div class="border-t border-border pt-4">
       <UiButton variant="secondary" aria-describedby="restore-hint" data-testid="restore-start" @click="restore">
         <History class="size-4" aria-hidden="true" />
         {{ t("setup.code.restore") }}
       </UiButton>
-      <p id="restore-hint" class="mt-2 text-xs text-zinc-600 dark:text-zinc-400">{{ t("recovery.entryHint") }}</p>
+      <p id="restore-hint" class="mt-2 text-xs text-muted-foreground">{{ t("recovery.entryHint") }}</p>
     </div>
   </div>
 </template>

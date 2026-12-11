@@ -191,11 +191,11 @@ async function onStepUpDone() {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 id="destinations-title" class="flex items-center gap-2 text-2xl font-semibold">
-          <HardDrive class="size-6 text-zinc-500" aria-hidden="true" />
+          <HardDrive class="size-6 text-muted-foreground" aria-hidden="true" />
           {{ t("destinations.title") }}
         </h1>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.intro") }}</p>
-        <p v-if="!auth.isAdmin" class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.readOnly") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("destinations.intro") }}</p>
+        <p v-if="!auth.isAdmin" class="mt-1 text-sm text-muted-foreground">{{ t("destinations.readOnly") }}</p>
       </div>
       <UiButton v-if="auth.isAdmin" data-testid="destination-add" @click="openForm()">
         <Plus class="size-4" aria-hidden="true" />
@@ -206,8 +206,8 @@ async function onStepUpDone() {
     <UiAlert v-if="success" variant="success" data-testid="destination-success">{{ success }}</UiAlert>
     <UiAlert v-if="actionError" variant="error" data-testid="destination-error">{{ actionError }}</UiAlert>
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="destinations.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="destinations-empty">
+    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="destinations.length === 0" class="text-sm text-muted-foreground" data-testid="destinations-empty">
       {{ t("destinations.empty") }}
     </p>
 
@@ -215,7 +215,7 @@ async function onStepUpDone() {
       <li
         v-for="d in destinations"
         :key="d.id"
-        class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+        class="space-y-3 rounded-xl border border-border bg-card p-4"
         :data-testid="`destination-${d.name}`"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
@@ -231,24 +231,24 @@ async function onStepUpDone() {
               <UiBadge v-if="almostFull(d)" tone="warning" :icon="TriangleAlert">{{ t("destinations.space.almostFull") }}</UiBadge>
             </p>
             <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.kind") }}</dt>
+              <dt class="text-muted-foreground">{{ t("destinations.columns.kind") }}</dt>
               <dd>{{ t(`destinations.kinds.${d.kind}`) }}</dd>
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.root") }}</dt>
+              <dt class="text-muted-foreground">{{ t("destinations.columns.root") }}</dt>
               <dd class="font-mono text-xs break-all">{{ d.root }}</dd>
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.space") }}</dt>
+              <dt class="text-muted-foreground">{{ t("destinations.columns.space") }}</dt>
               <dd data-testid="destination-space">
                 {{ spaceText(d) }}
-                <span v-if="d.space_used !== null" class="text-zinc-600 dark:text-zinc-400" data-testid="destination-used">
+                <span v-if="d.space_used !== null" class="text-muted-foreground" data-testid="destination-used">
                   · {{ t("destinations.space.used", { used: formatBytes(d.space_used, locale) }) }}
                 </span>
               </dd>
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.repositories") }}</dt>
+              <dt class="text-muted-foreground">{{ t("destinations.columns.repositories") }}</dt>
               <dd data-testid="destination-repos">{{ d.repository_count }}</dd>
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.columns.lastTest") }}</dt>
+              <dt class="text-muted-foreground">{{ t("destinations.columns.lastTest") }}</dt>
               <dd data-testid="destination-last-test">{{ lastTestText(d) }}</dd>
             </dl>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400" data-testid="destination-process">{{ t(`destinations.process.${d.process}`) }}</p>
-            <p v-if="d.last_error" class="font-mono text-xs break-all text-red-800 dark:text-red-300">{{ d.last_error }}</p>
+            <p class="text-xs text-muted-foreground" data-testid="destination-process">{{ t(`destinations.process.${d.process}`) }}</p>
+            <p v-if="d.last_error" class="font-mono text-xs break-all text-danger">{{ d.last_error }}</p>
           </div>
           <div class="flex flex-wrap gap-1.5">
             <template v-if="auth.isAdmin">
@@ -282,20 +282,20 @@ async function onStepUpDone() {
           </div>
         </div>
 
-        <p v-if="tests[d.id]?.busy" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.test.running") }}</p>
+        <p v-if="tests[d.id]?.busy" role="status" class="text-sm text-muted-foreground">{{ t("destinations.test.running") }}</p>
         <TestSteps v-else-if="tests[d.id]?.result" :result="tests[d.id]!.result!" />
         <UiAlert v-else-if="tests[d.id]?.error" variant="error">{{ tests[d.id]!.error }}</UiAlert>
 
         <div v-if="repos[d.id]?.open" class="space-y-2" :data-testid="`repositories-${d.name}`">
           <h2 class="text-sm font-semibold">{{ t("destinations.repositories.title", { name: d.name }) }}</h2>
           <UiAlert v-if="repos[d.id]!.error" variant="error">{{ repos[d.id]!.error }}</UiAlert>
-          <p v-else-if="!repos[d.id]!.items" role="status" class="text-sm text-zinc-600">{{ t("common.loading") }}</p>
-          <p v-else-if="repos[d.id]!.items!.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">
+          <p v-else-if="!repos[d.id]!.items" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+          <p v-else-if="repos[d.id]!.items!.length === 0" class="text-sm text-muted-foreground">
             {{ t("destinations.repositories.empty") }}
           </p>
           <div v-else class="overflow-x-auto">
             <table class="w-full text-left text-sm">
-              <thead class="text-zinc-600 dark:text-zinc-400">
+              <thead class="text-muted-foreground">
                 <tr>
                   <th class="py-1 pr-3 font-medium">{{ t("destinations.repositories.stack") }}</th>
                   <th class="py-1 pr-3 font-medium">{{ t("destinations.repositories.node") }}</th>
@@ -304,7 +304,7 @@ async function onStepUpDone() {
                   <th class="py-1 font-medium">{{ t("destinations.repositories.lastCheck") }}</th>
                 </tr>
               </thead>
-              <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+              <tbody class="divide-y divide-border">
                 <tr v-for="r in repos[d.id]!.items" :key="r.id" :data-testid="`repository-${r.stack_name}`">
                   <td class="py-1 pr-3">
                     <RouterLink :to="`/stacks/${r.stack_id}`" class="underline-offset-2 hover:underline">{{ r.stack_name }}</RouterLink>

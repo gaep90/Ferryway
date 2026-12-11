@@ -8,16 +8,10 @@ const props = withDefaults(defineProps<{ variant?: "info" | "success" | "warning
 });
 
 const styles = {
-  info: { icon: Info, cls: "border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-100" },
-  success: {
-    icon: CircleCheck,
-    cls: "border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100",
-  },
-  warning: {
-    icon: TriangleAlert,
-    cls: "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100",
-  },
-  error: { icon: CircleX, cls: "border-red-300 bg-red-50 text-red-950 dark:border-red-800 dark:bg-red-950/40 dark:text-red-100" },
+  info: { icon: Info, cls: "border-info-line bg-info-soft text-info-ink" },
+  success: { icon: CircleCheck, cls: "border-success-line bg-success-soft text-success-ink" },
+  warning: { icon: TriangleAlert, cls: "border-warning-line bg-warning-soft text-warning-ink" },
+  error: { icon: CircleX, cls: "border-danger-line bg-danger-soft text-danger-ink" },
 };
 const style = computed(() => styles[props.variant]);
 </script>

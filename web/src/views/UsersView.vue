@@ -178,7 +178,7 @@ function resetTotp(u: User) {
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">{{ t("users.title") }}</h1>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+        <p class="mt-1 text-sm text-muted-foreground">
           {{ auth.isAdmin ? t("users.intro") : t("users.readOnly") }}
         </p>
       </div>
@@ -193,15 +193,15 @@ function resetTotp(u: User) {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="loading" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="users.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("users.empty") }}</p>
+    <p v-else-if="loading" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="users.length === 0" class="text-sm text-muted-foreground">{{ t("users.empty") }}</p>
 
     <div
       v-else
-      class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+      class="overflow-x-auto rounded-xl border border-border bg-card"
     >
       <table class="w-full min-w-[44rem] text-left text-sm" data-testid="users-table">
-        <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+        <thead class="border-b border-border text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("users.columns.username") }}</th>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("users.columns.role") }}</th>
@@ -213,11 +213,11 @@ function resetTotp(u: User) {
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr v-for="u in users" :key="u.id" :data-testid="`user-row-${u.username}`">
             <th scope="row" class="px-4 py-3 font-medium">
               {{ u.username }}
-              <span v-if="isSelf(u)" class="ml-1 text-xs font-normal text-zinc-500">{{ t("users.you") }}</span>
+              <span v-if="isSelf(u)" class="ml-1 text-xs font-normal text-muted-foreground">{{ t("users.you") }}</span>
             </th>
             <td class="px-4 py-3"><RoleBadge :role="u.role" /></td>
             <td class="px-4 py-3">
@@ -228,7 +228,7 @@ function resetTotp(u: User) {
               <UiBadge v-if="u.disabled" tone="danger" :icon="Ban">{{ t("users.status.disabled") }}</UiBadge>
               <UiBadge v-else tone="success" :icon="CircleCheck">{{ t("users.status.active") }}</UiBadge>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-zinc-600 dark:text-zinc-400">
+            <td class="px-4 py-3 whitespace-nowrap text-muted-foreground">
               {{ formatDateTime(u.created_at, locale) }}
             </td>
             <td v-if="auth.isAdmin" class="px-4 py-3">
@@ -247,7 +247,7 @@ function resetTotp(u: User) {
                   {{ t("users.actions.reset") }}
                 </UiButton>
               </div>
-              <p v-else class="text-right text-xs text-zinc-500">{{ t("users.selfHint") }}</p>
+              <p v-else class="text-right text-xs text-muted-foreground">{{ t("users.selfHint") }}</p>
             </td>
           </tr>
         </tbody>
@@ -291,10 +291,10 @@ function resetTotp(u: User) {
         <fieldset class="space-y-2">
           <legend class="sr-only">{{ t("users.create.role") }}</legend>
           <label v-for="o in roleOptions()" :key="o.value" class="flex items-start gap-2 text-sm">
-            <input v-model="newRole" type="radio" name="role" :value="o.value" class="mt-0.5 size-4 accent-teal-700" />
+            <input v-model="newRole" type="radio" name="role" :value="o.value" class="mt-0.5 size-4 accent-primary" />
             <span>
               <span class="font-medium">{{ o.label }}</span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t(`roles.${o.value}Hint`) }}</span>
+              <span class="block text-muted-foreground">{{ t(`roles.${o.value}Hint`) }}</span>
             </span>
           </label>
         </fieldset>

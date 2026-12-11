@@ -66,7 +66,7 @@ async function submit() {
 
 <template>
   <form class="space-y-4" novalidate @submit.prevent="submit">
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.globals.intro") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("setup.globals.intro") }}</p>
     <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
     <div class="grid gap-4 sm:grid-cols-[1fr_9rem]">
       <UiInput

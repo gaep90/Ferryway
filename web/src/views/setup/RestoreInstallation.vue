@@ -127,11 +127,11 @@ function differenceText(kindName: string): string {
 <template>
   <div v-if="report" class="space-y-4" data-testid="restore-done">
     <p class="flex items-center gap-2 text-lg font-semibold">
-      <CircleCheck class="size-6 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+      <CircleCheck class="size-6 text-success" aria-hidden="true" />
       {{ t("recovery.doneTitle") }}
     </p>
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("recovery.doneText") }}</p>
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("recovery.agents") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("recovery.doneText") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("recovery.agents") }}</p>
     <section class="space-y-2" aria-labelledby="restore-report">
       <h3 id="restore-report" class="text-base font-semibold">{{ t("recovery.reportTitle") }}</h3>
       <UiAlert v-if="!report.catalog_checked" variant="info">{{ t("recovery.catalogNotChecked") }}</UiAlert>
@@ -142,7 +142,7 @@ function differenceText(kindName: string): string {
       </ul>
       <p v-if="!report.differences.length" class="text-sm" data-testid="restore-no-differences">{{ t("recovery.noDifferences") }}</p>
       <ul v-else class="space-y-1 text-sm" data-testid="restore-differences">
-        <li v-for="(d, i) in report.differences" :key="i" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/40">
+        <li v-for="(d, i) in report.differences" :key="i" class="rounded-md border border-warning-line bg-warning-soft px-3 py-2">
           {{ differenceText(d.kind) }}
           <span v-if="d.repository_id" class="font-mono text-xs"> · {{ d.repository_id }}</span>
           <span v-if="d.count" class="text-xs"> · {{ t("recovery.copies", { n: d.count }) }}</span>
@@ -156,7 +156,7 @@ function differenceText(kindName: string): string {
   </div>
 
   <div v-else class="space-y-5">
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("recovery.intro") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("recovery.intro") }}</p>
     <form class="space-y-4" novalidate @submit.prevent="inspect">
       <div class="space-y-1">
         <UiInput
@@ -173,7 +173,7 @@ function differenceText(kindName: string): string {
         />
         <button
           type="button"
-          class="inline-flex items-center gap-1.5 text-sm text-teal-800 underline-offset-2 hover:underline dark:text-teal-300"
+          class="inline-flex items-center gap-1.5 text-sm text-primary underline-offset-2 hover:underline"
           :aria-pressed="showKey"
           data-testid="restore-key-toggle"
           @click="showKey = !showKey"
@@ -209,19 +209,19 @@ function differenceText(kindName: string): string {
 
     <section
       v-if="found"
-      class="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800"
+      class="space-y-3 rounded-lg border border-border p-4"
       aria-labelledby="restore-found"
       data-testid="restore-found"
     >
       <h3 id="restore-found" class="text-base font-semibold">{{ t("recovery.foundTitle") }}</h3>
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("recovery.foundDate") }}</dt>
+        <dt class="text-muted-foreground">{{ t("recovery.foundDate") }}</dt>
         <dd>{{ date(found.created_at) }}</dd>
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("recovery.foundVersion") }}</dt>
+        <dt class="text-muted-foreground">{{ t("recovery.foundVersion") }}</dt>
         <dd>{{ found.ferryway_version }}</dd>
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("recovery.foundContent") }}</dt>
+        <dt class="text-muted-foreground">{{ t("recovery.foundContent") }}</dt>
         <dd>{{ t("recovery.foundCounts", { users: count("users"), nodes: count("nodes"), stacks: count("stacks") }) }}</dd>
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("recovery.foundVersions") }}</dt>
+        <dt class="text-muted-foreground">{{ t("recovery.foundVersions") }}</dt>
         <dd>{{ formatNumber(found.versions, locale) }}</dd>
       </dl>
       <UiAlert v-if="!found.compatible" variant="error" data-testid="restore-incompatible">

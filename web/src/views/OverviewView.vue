@@ -9,11 +9,11 @@ const { t } = useI18n();
   <section class="space-y-5">
     <h1 class="text-2xl font-semibold">{{ t("overview.title") }}</h1>
     <div
-      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center dark:border-zinc-700 dark:bg-zinc-900"
+      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-input bg-card px-6 py-12 text-center"
     >
-      <Ship class="size-10 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+      <Ship class="size-10 text-primary" aria-hidden="true" />
       <p class="font-medium">{{ t("overview.empty") }}</p>
-      <p class="max-w-md text-sm text-zinc-600 dark:text-zinc-400">{{ t("overview.later") }}</p>
+      <p class="max-w-md text-sm text-muted-foreground">{{ t("overview.later") }}</p>
     </div>
   </section>
 </template>

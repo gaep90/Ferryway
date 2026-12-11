@@ -81,7 +81,7 @@ const severe = computed(() => state.value === "newer" || state.value === "moved"
 
 <template>
   <section
-    class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-3 rounded-xl border border-border bg-card p-4"
     aria-labelledby="drift-title"
     data-testid="drift-explanation"
   >
@@ -89,7 +89,7 @@ const severe = computed(() => state.value === "newer" || state.value === "moved"
       <h2 id="drift-title" class="font-semibold">{{ t("stack.drift.title") }}</h2>
       <DriftBadge :state="state" :source="stack.definition_source" />
     </div>
-    <p class="text-sm text-zinc-700 dark:text-zinc-300" data-testid="drift-text">{{ text.text }}</p>
+    <p class="text-sm text-foreground-soft" data-testid="drift-text">{{ text.text }}</p>
     <UiAlert v-if="text.todo" :variant="severe ? 'warning' : 'info'" data-testid="drift-todo">{{ text.todo }}</UiAlert>
     <ul v-if="flags.length || warnings.length" class="space-y-2" data-testid="drift-flags">
       <li v-for="f in flags" :key="f.key">

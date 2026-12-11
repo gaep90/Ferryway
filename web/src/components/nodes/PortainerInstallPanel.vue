@@ -32,7 +32,7 @@ const slow = computed(() => !connected.value && now.value - started >= SLOW_AFTE
 
 <template>
   <div class="space-y-4" data-testid="portainer-install-panel">
-    <p class="flex items-center gap-1.5 text-sm text-zinc-700 dark:text-zinc-300">
+    <p class="flex items-center gap-1.5 text-sm text-foreground-soft">
       <Anchor class="size-4" aria-hidden="true" />
       {{ t("nodes.portainerInstall.environment", { environment, instance }) }}
     </p>
@@ -49,7 +49,7 @@ const slow = computed(() => !connected.value && now.value - started >= SLOW_AFTE
     <UiAlert v-else-if="slow" variant="warning" :title="t('nodes.portainerInstall.slowTitle')">
       <span data-testid="install-slow">{{ t("nodes.portainerInstall.slowText") }}</span>
     </UiAlert>
-    <p v-if="!connected" class="flex items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400" role="status">
+    <p v-if="!connected" class="flex items-center gap-1.5 text-sm text-muted-foreground" role="status">
       <LoaderCircle class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
       {{ t("nodes.portainerInstall.waiting", { name }) }}
     </p>

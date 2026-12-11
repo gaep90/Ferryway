@@ -21,16 +21,14 @@ const emit = defineEmits<{ change: [value: boolean] }>();
     <span
       :class="[
         'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors',
-        checked
-          ? 'border-teal-700 bg-teal-700 dark:border-teal-500 dark:bg-teal-500'
-          : 'border-zinc-400 bg-zinc-200 dark:border-zinc-600 dark:bg-zinc-700',
+        checked ? 'border-primary bg-primary' : 'border-input bg-muted',
       ]"
       aria-hidden="true"
     >
       <span
         :class="[
-          'inline-block size-3.5 rounded-full bg-white shadow transition-transform',
-          checked ? 'translate-x-[1.125rem]' : 'translate-x-0.5',
+          'inline-block size-3.5 rounded-full shadow transition-transform',
+          checked ? 'translate-x-[1.125rem] bg-primary-foreground' : 'translate-x-0.5 bg-input',
         ]"
       />
     </span>

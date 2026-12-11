@@ -22,10 +22,10 @@ const describedBy = computed(() => (props.hint ? hintId : undefined));
       v-model="model"
       v-bind="$attrs"
       :aria-describedby="describedBy"
-      class="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+      class="block w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
     >
       <option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option>
     </select>
-    <p v-if="hint" :id="hintId" class="text-xs text-zinc-600 dark:text-zinc-400">{{ hint }}</p>
+    <p v-if="hint" :id="hintId" class="text-xs text-muted-foreground">{{ hint }}</p>
   </div>
 </template>

@@ -127,26 +127,26 @@ async function setIncluded(c: StackComponent, include: boolean) {
 
 <template>
   <div class="space-y-5" data-testid="stack-components">
-    <p class="max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">
+    <p class="max-w-3xl text-sm text-muted-foreground">
       {{ isContainerUnit ? t("stack.components.containerIntro") : t("stack.components.intro") }}
     </p>
     <section
       v-for="section in sections"
       :key="section.kind"
-      class="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+      class="rounded-xl border border-border bg-card"
       :aria-labelledby="`section-${section.kind}`"
       :data-testid="`section-${section.kind}`"
     >
-      <h3 :id="`section-${section.kind}`" class="flex items-center gap-2 border-b border-zinc-200 px-4 py-2.5 font-semibold dark:border-zinc-800">
-        <component :is="icons[section.kind]" class="size-4 text-zinc-500" aria-hidden="true" />
+      <h3 :id="`section-${section.kind}`" class="flex items-center gap-2 border-b border-border px-4 py-2.5 font-semibold">
+        <component :is="icons[section.kind]" class="size-4 text-muted-foreground" aria-hidden="true" />
         {{ sectionTitle[section.kind]() }}
-        <span class="text-sm font-normal text-zinc-500">({{ section.items.length }})</span>
+        <span class="text-sm font-normal text-muted-foreground">({{ section.items.length }})</span>
       </h3>
-      <p v-if="section.kind === 'image' && section.items.length" class="px-4 pt-2 text-xs text-zinc-600 dark:text-zinc-400">
+      <p v-if="section.kind === 'image' && section.items.length" class="px-4 pt-2 text-xs text-muted-foreground">
         {{ t("stack.components.imageHint") }}
       </p>
-      <p v-if="section.items.length === 0" class="px-4 py-3 text-sm text-zinc-500">{{ t("stack.components.none") }}</p>
-      <ul v-else class="divide-y divide-zinc-200 dark:divide-zinc-800">
+      <p v-if="section.items.length === 0" class="px-4 py-3 text-sm text-muted-foreground">{{ t("stack.components.none") }}</p>
+      <ul v-else class="divide-y divide-border">
         <li
           v-for="c in section.items"
           :key="c.id"
@@ -157,42 +157,42 @@ async function setIncluded(c: StackComponent, include: boolean) {
             <p class="font-mono text-sm break-all">{{ c.key }}</p>
             <!-- container -->
             <template v-if="c.kind === 'container'">
-              <p class="flex flex-wrap items-center gap-2 text-xs text-zinc-600 dark:text-zinc-400">
+              <p class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>{{ stateText(c.summary?.state) }}</span>
                 <HealthLabel v-if="typeof c.summary?.health === 'string'" :state="containerHealth(c.summary.health)" />
                 <span v-if="c.summary?.compose?.service">{{ t("stack.components.service", { service: c.summary.compose.service }) }}</span>
                 <span v-if="c.summary?.restart_policy">{{ t("stack.components.restart", { policy: c.summary.restart_policy }) }}</span>
               </p>
-              <p v-if="c.summary?.image_ref" class="font-mono text-xs break-all text-zinc-500">{{ c.summary.image_ref }}</p>
-              <p v-if="isOneOff(c)" class="text-xs text-zinc-600 dark:text-zinc-400" data-testid="one-off">
+              <p v-if="c.summary?.image_ref" class="font-mono text-xs break-all text-muted-foreground">{{ c.summary.image_ref }}</p>
+              <p v-if="isOneOff(c)" class="text-xs text-muted-foreground" data-testid="one-off">
                 <UiBadge>{{ t("stack.components.oneOff") }}</UiBadge>
                 {{ t("stack.components.oneOffHint") }}
               </p>
             </template>
             <!-- volume -->
             <template v-else-if="c.kind === 'volume'">
-              <p class="text-xs text-zinc-600 dark:text-zinc-400">
+              <p class="text-xs text-muted-foreground">
                 {{ volumeKind(c) }}<template v-if="c.summary?.anonymous"> · {{ t("stack.components.anonymous") }}</template>
               </p>
-              <p v-for="d in destinations(c)" :key="d" class="text-xs text-zinc-500">{{ t("stack.components.mountedAt", { path: d }) }}</p>
+              <p v-for="d in destinations(c)" :key="d" class="text-xs text-muted-foreground">{{ t("stack.components.mountedAt", { path: d }) }}</p>
             </template>
             <!-- bind -->
             <template v-else-if="c.kind === 'bind'">
-              <p v-for="d in destinations(c)" :key="d" class="text-xs text-zinc-500">
+              <p v-for="d in destinations(c)" :key="d" class="text-xs text-muted-foreground">
                 {{ t("stack.components.mountedAt", { path: d }) }}
                 <template v-if="c.summary?.read_only"> · {{ t("stack.components.readOnly") }}</template>
               </p>
             </template>
             <!-- image -->
             <template v-else-if="c.kind === 'image'">
-              <p class="text-xs text-zinc-600 dark:text-zinc-400" data-testid="image-origin">
+              <p class="text-xs text-muted-foreground" data-testid="image-origin">
                 {{ originText(c.summary?.origin) }}
                 <template v-if="typeof c.summary?.size_bytes === 'number'"> · {{ formatBytes(c.summary.size_bytes, locale) }}</template>
               </p>
             </template>
             <!-- network -->
             <template v-else-if="c.kind === 'network'">
-              <p v-if="c.summary?.driver" class="text-xs text-zinc-600 dark:text-zinc-400">{{ c.summary.driver }}</p>
+              <p v-if="c.summary?.driver" class="text-xs text-muted-foreground">{{ c.summary.driver }}</p>
             </template>
             <UiBadge v-if="c.present === false" tone="warning">{{ t("stack.components.notPresent") }}</UiBadge>
             <UiAlert v-if="errors[c.id]" variant="error">{{ errors[c.id] }}</UiAlert>
@@ -201,7 +201,7 @@ async function setIncluded(c: StackComponent, include: boolean) {
 
           <div class="shrink-0">
             <template v-if="c.kind === 'container' || c.kind === 'network'">
-              <span class="text-xs text-zinc-600 dark:text-zinc-400" data-testid="always-saved">{{ t("stack.components.alwaysSaved") }}</span>
+              <span class="text-xs text-muted-foreground" data-testid="always-saved">{{ t("stack.components.alwaysSaved") }}</span>
             </template>
             <UiBadge v-else-if="c.locked_reason" :icon="Lock" data-testid="locked">
               {{ lockedText[c.locked_reason]?.() ?? c.locked_reason }}

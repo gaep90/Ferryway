@@ -25,6 +25,22 @@ const it: MessageSchema = {
     audit: "Registro",
     settings: "Impostazioni",
     mainLabel: "Navigazione principale",
+    activity: "Attività",
+    destinations: "Destinazioni",
+    schedules: "Pianificazioni",
+    restore: "Ripristino",
+    alerts: "Avvisi",
+    groups: {
+      work: "Lavoro",
+      infrastructure: "Infrastruttura",
+      system: "Sistema",
+    },
+    collapse: "Riduci la barra laterale",
+    expand: "Espandi la barra laterale",
+    openMenu: "Apri il menu",
+    closeMenu: "Chiudi il menu",
+    menuTitle: "Menu",
+    accountMenu: "Account e preferenze",
     skip: "Vai al contenuto",
   },
   account: {
@@ -902,7 +918,6 @@ const it: MessageSchema = {
     home: "Vai alla panoramica",
   },
   destinations: {
-    nav: "Destinazioni",
     title: "Destinazioni",
     intro:
       "Dove finiscono i backup. Ogni stack usa una destinazione e il suo repository sta lì. Solo il centrale scrive sulle destinazioni; i nodi possono aggiungere dati durante le proprie operazioni, mai cancellarli.",
@@ -1107,7 +1122,6 @@ const it: MessageSchema = {
   },
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.
   activity: {
-    nav: "Attività",
     title: "Attività",
     intro: "Operazioni in corso, in attesa e concluse su tutti i nodi. L'elenco si aggiorna da solo.",
     system: "Ferryway",

@@ -109,7 +109,7 @@ function lastCopy(target: CatalogTargetState): string {
 
 <template>
   <section
-    class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-4 rounded-xl border border-border bg-card p-5"
     aria-labelledby="catalog-title"
     data-testid="catalog-panel"
   >
@@ -118,21 +118,21 @@ function lastCopy(target: CatalogTargetState): string {
         <DatabaseBackup class="size-5" aria-hidden="true" />
         {{ t("recovery.panel.title") }}
       </h2>
-      <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("recovery.panel.intro") }}</p>
+      <p class="mt-1 text-sm text-muted-foreground">{{ t("recovery.panel.intro") }}</p>
     </div>
 
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
-    <p v-else-if="!copyState" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-else-if="!copyState" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
     <template v-else>
       <UiAlert v-if="generalError" variant="error" data-testid="catalog-general-error">{{ codeText(generalError.code) }}</UiAlert>
-      <p v-if="!targets.length" class="text-sm text-zinc-700 dark:text-zinc-300" data-testid="catalog-no-targets">
+      <p v-if="!targets.length" class="text-sm text-foreground-soft" data-testid="catalog-no-targets">
         {{ t("recovery.panel.noTargets") }}
       </p>
       <ul v-else class="space-y-2" data-testid="catalog-targets">
         <li
           v-for="target in targets"
           :key="target.key"
-          class="space-y-1 rounded-lg border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800"
+          class="space-y-1 rounded-lg border border-border px-3 py-2 text-sm"
           :data-testid="`catalog-target-${target.key}`"
         >
           <div class="flex flex-wrap items-center gap-2">
@@ -140,9 +140,9 @@ function lastCopy(target: CatalogTargetState): string {
             <UiBadge v-if="target.ok" tone="success" :icon="CircleCheck">{{ t("recovery.panel.ok") }}</UiBadge>
             <UiBadge v-else tone="danger" :icon="CircleAlert">{{ t("recovery.panel.failed") }}</UiBadge>
           </div>
-          <p class="text-zinc-600 dark:text-zinc-400">{{ lastCopy(target) }}</p>
+          <p class="text-muted-foreground">{{ lastCopy(target) }}</p>
           <template v-if="!target.ok">
-            <p class="text-red-700 dark:text-red-400">
+            <p class="text-danger">
               {{ t("recovery.panel.failedAt", { date: date(target.at) }) }} {{ codeText(target.code) }}
             </p>
             <div v-if="target.code === 'catalog_not_found'" class="space-y-2">
@@ -154,7 +154,7 @@ function lastCopy(target: CatalogTargetState): string {
           </template>
         </li>
       </ul>
-      <p class="text-xs text-zinc-600 dark:text-zinc-400">
+      <p class="text-xs text-muted-foreground">
         {{ t("recovery.panel.keep", { n: copyState.keep }) }}
         <span v-if="copyState.pending"> {{ t("recovery.panel.pending") }}</span>
       </p>
@@ -164,11 +164,11 @@ function lastCopy(target: CatalogTargetState): string {
         {{ t("recovery.panel.copyNow") }}
       </UiButton>
 
-      <section class="space-y-2 border-t border-zinc-200 pt-4 dark:border-zinc-800" aria-labelledby="catalog-report" data-testid="catalog-report">
+      <section class="space-y-2 border-t border-border pt-4" aria-labelledby="catalog-report" data-testid="catalog-report">
         <h3 id="catalog-report" class="text-base font-semibold">{{ t("recovery.reportTitle") }}</h3>
-        <p v-if="!report" class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("recovery.panel.noReport") }}</p>
+        <p v-if="!report" class="text-sm text-foreground-soft">{{ t("recovery.panel.noReport") }}</p>
         <template v-else>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("recovery.panel.reportDate", { date: date(report.created_at) }) }}</p>
+          <p class="text-sm text-muted-foreground">{{ t("recovery.panel.reportDate", { date: date(report.created_at) }) }}</p>
           <UiAlert v-if="!report.catalog_checked" variant="info">{{ t("recovery.catalogNotChecked") }}</UiAlert>
           <ul class="list-disc space-y-1 pl-5 text-sm">
             <li v-for="d in report.destinations" :key="d.label">
@@ -180,7 +180,7 @@ function lastCopy(target: CatalogTargetState): string {
             <li
               v-for="(d, i) in report.differences"
               :key="i"
-              class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/40"
+              class="rounded-md border border-warning-line bg-warning-soft px-3 py-2"
             >
               {{ differenceText(d.kind) }}
               <span v-if="d.repository_id" class="font-mono text-xs"> · {{ d.repository_id }}</span>

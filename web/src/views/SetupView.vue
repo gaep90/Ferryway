@@ -130,7 +130,7 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
 <template>
   <BareLayout wide>
     <h1 class="text-2xl font-semibold">{{ t("setup.title") }}</h1>
-    <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("setup.subtitle") }}</p>
+    <p class="mt-1 text-sm text-muted-foreground">{{ t("setup.subtitle") }}</p>
 
     <UiAlert v-if="loadFailed" variant="error" class="mt-6">
       <p>{{ t("errors.statusFailed") }}</p>
@@ -139,7 +139,7 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
 
     <section
       v-else-if="!loading && restoring"
-      class="mt-6 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900"
+      class="mt-6 rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6"
       aria-labelledby="step-title"
     >
       <h2 id="step-title" class="mb-4 text-xl font-semibold" data-testid="step-title">{{ t("recovery.title") }}</h2>
@@ -161,11 +161,11 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
             :aria-current="stepState(s) === 'current' ? 'step' : undefined"
             :class="[
               'flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm',
-              stepState(s) === 'current' ? 'bg-teal-50 font-semibold text-teal-900 dark:bg-teal-950/60 dark:text-teal-100' : '',
-              stepState(s) === 'upcoming' ? 'text-zinc-500 dark:text-zinc-500' : '',
+              stepState(s) === 'current' ? 'bg-primary-soft font-semibold text-primary-ink' : '',
+              stepState(s) === 'upcoming' ? 'text-muted-foreground' : '',
             ]"
           >
-            <CircleCheck v-if="stepState(s) === 'done'" class="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <CircleCheck v-if="stepState(s) === 'done'" class="size-4 text-success" aria-hidden="true" />
             <CircleDot v-else-if="stepState(s) === 'current'" class="size-4" aria-hidden="true" />
             <Circle v-else class="size-4" aria-hidden="true" />
             <span :class="stepState(s) === 'current' ? '' : 'sr-only md:not-sr-only'">
@@ -177,10 +177,10 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
       </nav>
 
       <section
-        class="rounded-xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900"
+        class="rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6"
         aria-labelledby="step-title"
       >
-        <p class="text-xs font-medium tracking-wide text-zinc-500 uppercase">
+        <p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
           {{ t("setup.stepOf", { current, total: WIZARD_STEPS.length }) }}
         </p>
         <h2 id="step-title" class="mt-1 mb-4 text-xl font-semibold" data-testid="step-title">

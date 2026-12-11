@@ -7,11 +7,11 @@ withDefaults(defineProps<{ tone?: "neutral" | "success" | "warning" | "danger" |
 });
 
 const tones = {
-  neutral: "bg-zinc-100 text-zinc-800 ring-zinc-300 dark:bg-zinc-800 dark:text-zinc-200 dark:ring-zinc-700",
-  success: "bg-emerald-50 text-emerald-900 ring-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:ring-emerald-800",
-  warning: "bg-amber-50 text-amber-900 ring-amber-300 dark:bg-amber-950/50 dark:text-amber-200 dark:ring-amber-800",
-  danger: "bg-red-50 text-red-900 ring-red-300 dark:bg-red-950/50 dark:text-red-200 dark:ring-red-800",
-  info: "bg-sky-50 text-sky-900 ring-sky-300 dark:bg-sky-950/50 dark:text-sky-200 dark:ring-sky-800",
+  neutral: "bg-muted text-foreground-soft ring-border",
+  success: "bg-success-soft text-success-ink ring-success-line",
+  warning: "bg-warning-soft text-warning-ink ring-warning-line",
+  danger: "bg-danger-soft text-danger-ink ring-danger-line",
+  info: "bg-info-soft text-info-ink ring-info-line",
 };
 </script>
 

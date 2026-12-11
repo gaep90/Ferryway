@@ -80,14 +80,14 @@ async function createRepository() {
 <template>
   <section class="space-y-3" aria-labelledby="stack-destination-title" data-testid="stack-destination">
     <h2 id="stack-destination-title" class="flex items-center gap-2 text-base font-semibold">
-      <HardDrive class="size-4 text-zinc-500" aria-hidden="true" />
+      <HardDrive class="size-4 text-muted-foreground" aria-hidden="true" />
       {{ t("destinations.stack.title") }}
     </h2>
-    <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.stack.intro") }}</p>
+    <p class="text-sm text-muted-foreground">{{ t("destinations.stack.intro") }}</p>
     <template v-if="loaded">
       <UiAlert v-if="!current" variant="warning" data-testid="stack-destination-none">{{ t("destinations.stack.none") }}</UiAlert>
       <p v-else class="text-sm" data-testid="stack-destination-current">{{ currentName }}</p>
-      <p v-if="admin && destinations.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.stack.noDestinations") }}</p>
+      <p v-if="admin && destinations.length === 0" class="text-sm text-muted-foreground">{{ t("destinations.stack.noDestinations") }}</p>
       <div v-else-if="admin" class="flex flex-wrap items-end gap-2">
         <div class="min-w-[14rem]">
           <UiSelect v-model="chosen" :label="t('destinations.stack.choose')" :options="options" data-testid="stack-destination-select" />
@@ -102,7 +102,7 @@ async function createRepository() {
         </UiBadge>
       </p>
       <div v-else-if="current" class="flex flex-wrap items-center gap-2 text-sm">
-        <span class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.stack.noRepository") }}</span>
+        <span class="text-muted-foreground">{{ t("destinations.stack.noRepository") }}</span>
         <UiButton v-if="admin" variant="secondary" size="sm" :loading="busy" data-testid="stack-repository-create" @click="createRepository">
           {{ t("destinations.stack.createRepository") }}
         </UiButton>

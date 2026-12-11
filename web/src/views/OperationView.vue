@@ -225,7 +225,7 @@ async function onClosed() {
 
 <template>
   <section class="space-y-5">
-    <RouterLink to="/activity" class="inline-flex items-center gap-1.5 text-sm text-teal-800 hover:underline dark:text-teal-300">
+    <RouterLink to="/activity" class="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
       <ArrowLeft class="size-4" aria-hidden="true" />
       {{ t("activity.detail.back") }}
     </RouterLink>
@@ -235,7 +235,7 @@ async function onClosed() {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="!op" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-else-if="!op" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
 
     <template v-else>
       <header class="flex flex-wrap items-start justify-between gap-3">
@@ -268,69 +268,69 @@ async function onClosed() {
         {{ reason }}
       </UiAlert>
 
-      <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-zinc-200 bg-white p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-900">
+      <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-border bg-card p-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div v-if="op.stack_id">
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.stack") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.stack") }}</dt>
           <dd>
-            <RouterLink :to="{ name: 'stack', params: { id: op.stack_id } }" class="break-all text-teal-800 hover:underline dark:text-teal-300">
+            <RouterLink :to="{ name: 'stack', params: { id: op.stack_id } }" class="break-all text-primary hover:underline">
               {{ op.stack_name ?? op.stack_id }}
             </RouterLink>
           </dd>
         </div>
         <div>
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.node") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.node") }}</dt>
           <dd class="break-all">{{ op.node_name ?? "–" }}</dd>
         </div>
         <div>
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.requestedBy") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.requestedBy") }}</dt>
           <dd>{{ requester }}</dd>
         </div>
         <div>
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.created") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.created") }}</dt>
           <dd>{{ formatDateTime(op.created_at, locale) }}</dd>
         </div>
         <div v-if="op.started_at || op.sent_at">
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.started") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.started") }}</dt>
           <dd>{{ formatDateTime(op.started_at ?? op.sent_at, locale) }}</dd>
         </div>
         <div v-if="op.finished_at">
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.finished") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.finished") }}</dt>
           <dd>{{ formatDateTime(op.finished_at, locale) }}</dd>
         </div>
         <div v-if="op.duration_s !== null">
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.duration") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.duration") }}</dt>
           <dd>{{ shortDuration(op.duration_s) }}</dd>
         </div>
         <div v-if="op.downtime_ms !== null">
-          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.downtime") }}</dt>
+          <dt class="text-muted-foreground">{{ t("activity.detail.downtime") }}</dt>
           <dd data-testid="operation-downtime">{{ shortDuration(op.downtime_ms / 1000) }}</dd>
         </div>
       </dl>
 
       <section v-if="steps.length" aria-labelledby="steps-title" class="space-y-2">
         <h2 id="steps-title" class="text-lg font-semibold">{{ t("activity.steps.title") }}</h2>
-        <ol class="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900" data-testid="operation-steps">
+        <ol class="divide-y divide-border rounded-xl border border-border bg-card" data-testid="operation-steps">
           <li v-for="s in steps" :key="s.name" class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm" :data-testid="`step-${s.name}`">
             <span class="w-40 font-medium">{{ stepLabel(s.name) }}</span>
             <UiBadge :tone="stateLook(s.state).tone" :icon="stateLook(s.state).icon">{{ t(`activity.steps.states.${s.state}`) }}</UiBadge>
-            <span v-if="s.duration_s !== null" class="text-zinc-600 dark:text-zinc-400">{{ shortDuration(s.duration_s) }}</span>
-            <span v-if="s.message" class="w-full text-zinc-700 sm:w-auto dark:text-zinc-300">{{ stepMessage(s.message) }}</span>
+            <span v-if="s.duration_s !== null" class="text-muted-foreground">{{ shortDuration(s.duration_s) }}</span>
+            <span v-if="s.message" class="w-full text-foreground-soft sm:w-auto">{{ stepMessage(s.message) }}</span>
           </li>
         </ol>
       </section>
 
       <section v-if="progress" aria-labelledby="progress-title" class="space-y-2" data-testid="operation-progress">
         <h2 id="progress-title" class="text-lg font-semibold">{{ t("activity.progress.title") }}</h2>
-        <div class="space-y-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="space-y-2 rounded-xl border border-border bg-card p-4 text-sm">
           <div
             role="progressbar"
             :aria-valuenow="percent ?? undefined"
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-label="t('activity.progress.title')"
-            class="h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800"
+            class="h-2 w-full overflow-hidden rounded-full bg-muted"
           >
-            <div class="h-full bg-teal-700 dark:bg-teal-400" :style="{ width: `${percent ?? 0}%` }" />
+            <div class="h-full bg-primary" :style="{ width: `${percent ?? 0}%` }" />
           </div>
           <p>
             {{
@@ -354,24 +354,24 @@ async function onClosed() {
               · {{ t("activity.progress.remaining", { time: shortDuration(progress.seconds_remaining) }) }}
             </template>
           </p>
-          <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("activity.progress.note") }}</p>
+          <p class="text-xs text-muted-foreground">{{ t("activity.progress.note") }}</p>
         </div>
       </section>
 
       <section v-if="result && op.type === 'backup' && !active" aria-labelledby="result-title" class="space-y-2" data-testid="operation-result">
         <h2 id="result-title" class="text-lg font-semibold">{{ t("activity.result.title") }}</h2>
-        <div class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="space-y-3 rounded-xl border border-border bg-card p-4 text-sm">
           <dl v-if="op.copy" class="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.snapshot") }}</dt>
+              <dt class="text-muted-foreground">{{ t("activity.result.snapshot") }}</dt>
               <dd class="font-mono text-xs" data-testid="result-snapshot">{{ op.copy.data_snapshot_id.slice(0, 12) }}</dd>
             </div>
             <div v-if="op.copy.size_bytes !== null">
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.size") }}</dt>
+              <dt class="text-muted-foreground">{{ t("activity.result.size") }}</dt>
               <dd>{{ formatBytes(op.copy.size_bytes, locale) }}</dd>
             </div>
             <div v-if="op.copy.data_added_bytes !== null">
-              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.added") }}</dt>
+              <dt class="text-muted-foreground">{{ t("activity.result.added") }}</dt>
               <dd>{{ formatBytes(op.copy.data_added_bytes, locale) }}</dd>
             </div>
             <div>
@@ -389,7 +389,7 @@ async function onClosed() {
             <ul class="mt-1 list-inside list-disc font-mono text-xs break-all">
               <li v-for="path in unreadable" :key="path">{{ path }}</li>
             </ul>
-            <p v-if="unreadableCount > unreadable.length" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+            <p v-if="unreadableCount > unreadable.length" class="mt-1 text-xs text-muted-foreground">
               {{ t("activity.result.moreUnreadable", { n: formatNumber(unreadableCount - unreadable.length, locale) }) }}
             </p>
           </div>
@@ -406,23 +406,23 @@ async function onClosed() {
           <div class="flex flex-wrap items-end gap-4">
             <UiSelect v-model="levelModel" class="min-w-48" :label="t('activity.log.level')" :options="levelOptions" data-testid="log-level" />
             <label class="flex items-center gap-2 pb-2 text-sm">
-              <input v-model="follow" type="checkbox" class="size-4 accent-teal-700" data-testid="log-follow" />
+              <input v-model="follow" type="checkbox" class="size-4 accent-primary" data-testid="log-follow" />
               {{ t("activity.log.follow") }}
             </label>
           </div>
         </div>
         <div
           ref="logBox"
-          class="max-h-96 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-800"
+          class="max-h-96 overflow-y-auto rounded-xl border border-border bg-code p-3 font-mono text-xs text-code-foreground"
           role="log"
           aria-live="off"
           :aria-label="t('activity.log.title')"
           data-testid="operation-log"
         >
-          <p v-if="lines.length === 0" class="text-zinc-400">{{ t("activity.log.empty") }}</p>
+          <p v-if="lines.length === 0" class="text-code-muted">{{ t("activity.log.empty") }}</p>
           <p v-for="line in lines" :key="line.seq" class="break-all whitespace-pre-wrap" :data-level="line.level">
-            <span class="text-zinc-500">{{ formatDateTime(line.at, locale) }}</span>
-            <span :class="line.level === 'error' ? 'text-red-300' : line.level === 'warn' ? 'text-amber-300' : 'text-zinc-400'">
+            <span class="text-muted-foreground">{{ formatDateTime(line.at, locale) }}</span>
+            <span :class="line.level === 'error' ? 'text-code-danger' : line.level === 'warn' ? 'text-code-warning' : 'text-code-muted'">
               {{ line.level.toUpperCase() }}</span
             >
             {{ line.text }}

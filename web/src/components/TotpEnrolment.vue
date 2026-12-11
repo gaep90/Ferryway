@@ -23,7 +23,7 @@ const plainSecret = computed(() => props.secret || secretFromOtpauth(props.otpau
           {{ groupKey(plainSecret).join(" ") }}
         </p>
         <CopyButton :text="plainSecret" :label="t('enrol.copySecret')" />
-        <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("enrol.manualHint") }}</p>
+        <p class="text-xs text-muted-foreground">{{ t("enrol.manualHint") }}</p>
       </div>
     </div>
   </div>

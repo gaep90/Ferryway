@@ -299,17 +299,17 @@ function onDeleteTyped(typed: string) {
 
 <template>
   <section
-    class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-4 rounded-xl border border-border bg-card p-5"
     aria-labelledby="portainer-title"
     data-testid="portainer-settings"
   >
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h2 id="portainer-title" class="flex items-center gap-2 text-lg font-semibold">
-          <Anchor class="size-5 text-zinc-500" aria-hidden="true" />
+          <Anchor class="size-5 text-muted-foreground" aria-hidden="true" />
           {{ t("portainer.title") }}
         </h2>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ auth.isAdmin ? t("portainer.intro") : t("portainer.readOnly") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ auth.isAdmin ? t("portainer.intro") : t("portainer.readOnly") }}</p>
       </div>
       <UiButton v-if="auth.isAdmin" size="sm" data-testid="portainer-add" @click="openForm()">
         <Plus class="size-4" aria-hidden="true" />
@@ -319,17 +319,17 @@ function onDeleteTyped(typed: string) {
 
     <UiAlert v-if="success" variant="success" data-testid="portainer-success">{{ success }}</UiAlert>
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="instances.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="portainer-empty">
+    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="instances.length === 0" class="text-sm text-muted-foreground" data-testid="portainer-empty">
       {{ t("portainer.empty") }}
     </p>
 
-    <ul v-else class="divide-y divide-zinc-200 dark:divide-zinc-800">
+    <ul v-else class="divide-y divide-border">
       <li v-for="i in instances" :key="i.id" class="space-y-3 py-3" :data-testid="`portainer-${i.name}`">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 space-y-1 text-sm">
             <p class="font-medium">{{ i.name }}</p>
-            <p class="font-mono text-xs break-all text-zinc-600 dark:text-zinc-400">{{ i.url }}</p>
+            <p class="font-mono text-xs break-all text-muted-foreground">{{ i.url }}</p>
             <p class="flex flex-wrap items-center gap-1.5">
               <UiBadge v-if="tlsMode(i) === 'http'" tone="warning" :icon="TriangleAlert" data-testid="tls-mode">{{ t("portainer.tls.http") }}</UiBadge>
               <UiBadge v-else-if="tlsMode(i) === 'pinned'" :icon="ShieldCheck" data-testid="tls-mode">
@@ -337,14 +337,14 @@ function onDeleteTyped(typed: string) {
               </UiBadge>
               <UiBadge v-else-if="tlsMode(i) === 'ca'" :icon="ShieldCheck" data-testid="tls-mode">{{ t("portainer.tls.ca") }}</UiBadge>
               <UiBadge v-else :icon="ShieldCheck" data-testid="tls-mode">{{ t("portainer.tls.system") }}</UiBadge>
-              <span v-if="i.version" class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("portainer.columns.version") }} {{ i.version }}</span>
+              <span v-if="i.version" class="text-xs text-muted-foreground">{{ t("portainer.columns.version") }} {{ i.version }}</span>
               <UiBadge v-if="i.version && i.version_supported === false" tone="warning" :icon="TriangleAlert" data-testid="version-unsupported">
                 {{ t("portainer.versionUnchecked") }}
               </UiBadge>
             </p>
-            <p class="text-xs text-zinc-600 dark:text-zinc-400" data-testid="portainer-status">
+            <p class="text-xs text-muted-foreground" data-testid="portainer-status">
               <template v-if="i.last_error">
-                <span class="font-mono text-red-800 dark:text-red-300">{{ i.last_error }}</span>
+                <span class="font-mono text-danger">{{ i.last_error }}</span>
               </template>
               <template v-else-if="i.last_ok_at">{{ t("portainer.lastOk", { time: formatDateTime(i.last_ok_at, locale) }) }}</template>
               <template v-else>{{ t("portainer.neverChecked") }}</template>
@@ -423,7 +423,7 @@ function onDeleteTyped(typed: string) {
 
         <div v-if="isHttp" class="space-y-2" data-testid="portainer-http">
           <label class="flex items-start gap-2 text-sm">
-            <input v-model="form.allowHttp" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="portainer-allow-http" />
+            <input v-model="form.allowHttp" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="portainer-allow-http" />
             <span class="font-medium">{{ t("portainer.form.allowHttp") }}</span>
           </label>
           <UiAlert variant="warning">{{ t("portainer.form.allowHttpWarning") }}</UiAlert>
@@ -432,22 +432,22 @@ function onDeleteTyped(typed: string) {
         <fieldset v-else class="space-y-3">
           <legend class="text-sm font-medium">{{ t("portainer.form.tls") }}</legend>
           <label class="flex items-start gap-2 text-sm">
-            <input v-model="form.tls" type="radio" name="tls" value="system" class="mt-0.5 size-4 accent-teal-700" data-testid="tls-system" />
+            <input v-model="form.tls" type="radio" name="tls" value="system" class="mt-0.5 size-4 accent-primary" data-testid="tls-system" />
             <span>
               <span class="font-medium">{{ t("portainer.form.tlsSystem") }}</span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.tlsSystemHint") }}</span>
+              <span class="block text-muted-foreground">{{ t("portainer.form.tlsSystemHint") }}</span>
             </span>
           </label>
           <label class="flex items-start gap-2 text-sm">
-            <input v-model="form.tls" type="radio" name="tls" value="pinned" class="mt-0.5 size-4 accent-teal-700" data-testid="tls-pinned" />
+            <input v-model="form.tls" type="radio" name="tls" value="pinned" class="mt-0.5 size-4 accent-primary" data-testid="tls-pinned" />
             <span>
               <span class="font-medium">{{ t("portainer.form.tlsPinned") }}</span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.tlsPinnedHint") }}</span>
+              <span class="block text-muted-foreground">{{ t("portainer.form.tlsPinnedHint") }}</span>
             </span>
           </label>
           <div v-if="form.tls === 'pinned'" class="space-y-3 pl-6">
             <label v-if="editing?.pinned_cert_sha256 && !cert" class="flex items-start gap-2 text-sm">
-              <input v-model="form.keepPinned" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="keep-pinned" />
+              <input v-model="form.keepPinned" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="keep-pinned" />
               <span class="break-all">{{ t("portainer.form.keepPinned", { fingerprint: editing.pinned_cert_sha256 }) }}</span>
             </label>
             <UiButton variant="secondary" size="sm" :loading="certBusy" data-testid="cert-fetch" @click="fetchCertificate">
@@ -455,36 +455,36 @@ function onDeleteTyped(typed: string) {
               {{ t("portainer.form.fetch") }}
             </UiButton>
             <UiAlert v-if="certError" variant="error">{{ certError }}</UiAlert>
-            <div v-if="cert" class="space-y-2 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700" data-testid="cert-details">
+            <div v-if="cert" class="space-y-2 rounded-lg border border-border p-3 text-sm" data-testid="cert-details">
               <p class="font-medium">{{ t("portainer.form.fetched", { url: form.url.trim() }) }}</p>
               <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
-                <dt class="text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.fingerprint") }}</dt>
+                <dt class="text-muted-foreground">{{ t("portainer.form.fingerprint") }}</dt>
                 <dd class="font-mono text-xs break-all" data-testid="cert-fingerprint">{{ cert.sha256 }}</dd>
                 <template v-if="cert.subject">
-                  <dt class="text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.subject") }}</dt>
+                  <dt class="text-muted-foreground">{{ t("portainer.form.subject") }}</dt>
                   <dd class="break-all">{{ cert.subject }}</dd>
                 </template>
                 <template v-if="cert.san?.length">
-                  <dt class="text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.san") }}</dt>
+                  <dt class="text-muted-foreground">{{ t("portainer.form.san") }}</dt>
                   <dd class="break-all">{{ cert.san.join(", ") }}</dd>
                 </template>
                 <template v-if="cert.not_after">
-                  <dt class="text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.expires") }}</dt>
+                  <dt class="text-muted-foreground">{{ t("portainer.form.expires") }}</dt>
                   <dd>{{ formatDateTime(cert.not_after, locale) }}</dd>
                 </template>
               </dl>
               <label class="flex items-start gap-2">
-                <input v-model="form.trust" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="cert-trust" />
+                <input v-model="form.trust" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="cert-trust" />
                 <span>{{ t("portainer.form.trust") }}</span>
               </label>
             </div>
-            <p v-if="errs.tls" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ errs.tls }}</p>
+            <p v-if="errs.tls" role="alert" class="text-sm text-danger">{{ errs.tls }}</p>
           </div>
           <label class="flex items-start gap-2 text-sm">
-            <input v-model="form.tls" type="radio" name="tls" value="ca" class="mt-0.5 size-4 accent-teal-700" data-testid="tls-ca" />
+            <input v-model="form.tls" type="radio" name="tls" value="ca" class="mt-0.5 size-4 accent-primary" data-testid="tls-ca" />
             <span>
               <span class="font-medium">{{ t("portainer.form.tlsCa") }}</span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.tlsCaHint") }}</span>
+              <span class="block text-muted-foreground">{{ t("portainer.form.tlsCaHint") }}</span>
             </span>
           </label>
           <div v-if="form.tls === 'ca'" class="space-y-1 pl-6">
@@ -495,11 +495,11 @@ function onDeleteTyped(typed: string) {
               rows="5"
               spellcheck="false"
               :aria-invalid="errs.caPem ? true : undefined"
-              class="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+              class="block w-full rounded-lg border border-input bg-card px-3 py-2 font-mono text-xs"
               data-testid="portainer-ca"
             />
-            <p v-if="editing?.has_ca_pem" class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("portainer.form.caKeep") }}</p>
-            <p v-if="errs.caPem" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ errs.caPem }}</p>
+            <p v-if="editing?.has_ca_pem" class="text-xs text-muted-foreground">{{ t("portainer.form.caKeep") }}</p>
+            <p v-if="errs.caPem" role="alert" class="text-sm text-danger">{{ errs.caPem }}</p>
           </div>
         </fieldset>
 

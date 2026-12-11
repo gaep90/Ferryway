@@ -45,11 +45,11 @@ function typeName(type: number): string {
   <div class="space-y-2" :data-testid="`environments-${instance.name}`">
     <h4 class="text-sm font-semibold">{{ t("portainer.environments.title", { name: instance.name }) }}</h4>
     <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="environments.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("portainer.environments.empty") }}</p>
+    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="environments.length === 0" class="text-sm text-muted-foreground">{{ t("portainer.environments.empty") }}</p>
     <div v-else class="overflow-x-auto">
       <table class="w-full min-w-[36rem] text-left text-sm">
-        <thead class="text-xs text-zinc-600 uppercase dark:text-zinc-400">
+        <thead class="text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="py-1.5 pr-3 font-medium">{{ t("portainer.environments.columns.name") }}</th>
             <th scope="col" class="py-1.5 pr-3 font-medium">{{ t("portainer.environments.columns.type") }}</th>
@@ -57,11 +57,11 @@ function typeName(type: number): string {
             <th scope="col" class="py-1.5 font-medium">{{ t("portainer.environments.columns.node") }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr
             v-for="e in environments"
             :key="e.id"
-            :class="['align-top', environmentSupported(e) ? '' : 'text-zinc-500 dark:text-zinc-500']"
+            :class="['align-top', environmentSupported(e) ? '' : 'text-muted-foreground']"
             :data-testid="`environment-${e.name}`"
             :data-supported="environmentSupported(e)"
           >
@@ -82,13 +82,13 @@ function typeName(type: number): string {
               <template v-if="environmentSupported(e)">
                 <div v-if="e.match === 'duplicate_engine_id'" data-testid="environment-duplicate">
                   <UiBadge tone="warning" :icon="TriangleAlert">{{ t("portainer.environments.duplicate") }}</UiBadge>
-                  <p class="mt-1 max-w-64 text-xs text-zinc-600 dark:text-zinc-400">{{ t("portainer.environments.duplicateHint") }}</p>
+                  <p class="mt-1 max-w-64 text-xs text-muted-foreground">{{ t("portainer.environments.duplicateHint") }}</p>
                 </div>
                 <span v-else-if="e.node_id" class="inline-flex items-center gap-1" data-testid="environment-node">
                   <Link class="size-3.5" aria-hidden="true" />
                   {{ t("portainer.environments.linked", { node: e.node_name || e.node_id }) }}
                 </span>
-                <span v-else class="text-zinc-500">{{ t("portainer.environments.noNode") }}</span>
+                <span v-else class="text-muted-foreground">{{ t("portainer.environments.noNode") }}</span>
               </template>
             </td>
           </tr>

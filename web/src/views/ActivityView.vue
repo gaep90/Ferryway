@@ -127,11 +127,11 @@ function requester(op: ActivityOperation): string {
   <section class="space-y-5">
     <div>
       <h1 class="text-2xl font-semibold">{{ t("activity.title") }}</h1>
-      <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("activity.intro") }}</p>
+      <p class="mt-1 text-sm text-muted-foreground">{{ t("activity.intro") }}</p>
     </div>
 
     <div
-      class="flex flex-wrap items-end gap-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+      class="flex flex-wrap items-end gap-4 rounded-xl border border-border bg-card p-4"
     >
       <UiSelect v-model="state" class="min-w-44" :label="t('activity.filters.state')" :options="stateOptions" data-testid="filter-state" />
       <UiSelect v-model="type" class="min-w-44" :label="t('activity.filters.type')" :options="typeOptions" data-testid="filter-type" />
@@ -147,14 +147,14 @@ function requester(op: ActivityOperation): string {
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
     <UiAlert v-if="stale" variant="warning">{{ t("activity.stale") }}</UiAlert>
-    <p v-if="!loaded && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="loaded && shown.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="activity-empty">
+    <p v-if="!loaded && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="loaded && shown.length === 0" class="text-sm text-muted-foreground" data-testid="activity-empty">
       {{ t("activity.empty") }}
     </p>
 
-    <div v-if="shown.length > 0" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+    <div v-if="shown.length > 0" class="overflow-x-auto rounded-xl border border-border bg-card">
       <table class="w-full min-w-[56rem] text-left text-sm" data-testid="activity-table">
-        <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+        <thead class="border-b border-border text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("activity.columns.state") }}</th>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("activity.columns.type") }}</th>
@@ -166,7 +166,7 @@ function requester(op: ActivityOperation): string {
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("activity.columns.downtime") }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr v-for="op in shown" :key="op.id" class="align-middle" :data-testid="`activity-row-${op.id}`">
             <td class="px-4 py-2.5">
               <RouterLink :to="{ name: 'operation', params: { id: op.id } }" class="hover:underline" :data-testid="`activity-link-${op.id}`">
@@ -178,7 +178,7 @@ function requester(op: ActivityOperation): string {
               <RouterLink
                 v-if="op.stack_id"
                 :to="{ name: 'stack', params: { id: op.stack_id } }"
-                class="text-teal-800 hover:underline dark:text-teal-300"
+                class="text-primary hover:underline"
                 >{{ op.stack_name ?? op.stack_id }}</RouterLink
               >
               <span v-else>–</span>

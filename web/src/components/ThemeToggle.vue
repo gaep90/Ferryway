@@ -12,7 +12,7 @@ const label = computed(() => (next.value === "dark" ? t("theme.toDark") : t("the
 <template>
   <button
     type="button"
-    class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-zinc-700 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-800"
+    class="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-sm text-foreground-soft hover:bg-accent"
     :aria-label="label"
     :title="label"
     @click="setTheme(next)"

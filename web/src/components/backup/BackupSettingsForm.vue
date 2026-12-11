@@ -58,16 +58,16 @@ async function save() {
 <template>
   <section
     id="backup-settings"
-    class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-4 rounded-xl border border-border bg-card p-5"
     aria-labelledby="backup-settings-title"
     data-testid="backup-settings"
   >
     <div>
       <h3 id="backup-settings-title" class="flex items-center gap-2 text-lg font-semibold">
-        <Timer class="size-5 text-zinc-500" aria-hidden="true" />
+        <Timer class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("backup.settings.title") }}
       </h3>
-      <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("backup.settings.intro") }}</p>
+      <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("backup.settings.intro") }}</p>
     </div>
     <form v-if="admin" class="grid max-w-2xl gap-4 sm:grid-cols-2" novalidate @submit.prevent="save">
       <UiInput

@@ -64,7 +64,7 @@ const connected = computed(() => props.node !== null && nodeState(props.node) ==
       </UiAlert>
     </template>
     <template v-else>
-      <ol class="list-decimal space-y-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+      <ol class="list-decimal space-y-1 pl-5 text-sm text-foreground-soft">
         <li>{{ t("nodes.enrol.step1") }}</li>
         <li>{{ t("nodes.enrol.step2") }}</li>
         <li>{{ t("nodes.enrol.step3") }}</li>
@@ -76,20 +76,20 @@ const connected = computed(() => props.node !== null && nodeState(props.node) ==
           <Timer class="size-4" aria-hidden="true" />
           {{ t("nodes.enrol.validFor", { time: formatCountdown(remaining) }) }}
         </p>
-        <p class="flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400" role="status">
+        <p class="flex items-center gap-1.5 text-muted-foreground" role="status">
           <LoaderCircle class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
           {{ t("nodes.enrol.waiting", { name }) }}
         </p>
       </div>
-      <details class="rounded-lg border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-700">
+      <details class="rounded-lg border border-border px-3 py-2 text-sm">
         <summary class="cursor-pointer font-medium">{{ t("nodes.enrol.details") }}</summary>
         <dl class="mt-2 space-y-2">
           <div>
-            <dt class="text-zinc-600 dark:text-zinc-400">{{ t("nodes.enrol.agentUrl") }}</dt>
+            <dt class="text-muted-foreground">{{ t("nodes.enrol.agentUrl") }}</dt>
             <dd class="font-mono text-xs break-all" data-testid="enrol-url">{{ enrollment.agent_url }}</dd>
           </div>
           <div>
-            <dt class="text-zinc-600 dark:text-zinc-400">{{ t("nodes.enrol.fingerprint") }}</dt>
+            <dt class="text-muted-foreground">{{ t("nodes.enrol.fingerprint") }}</dt>
             <dd class="font-mono text-xs break-all" data-testid="enrol-fingerprint">{{ enrollment.ca_fingerprint }}</dd>
           </div>
         </dl>

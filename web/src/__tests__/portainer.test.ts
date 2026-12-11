@@ -216,7 +216,7 @@ describe("settings: Portainer instances", () => {
     expect(env("clone").get('[data-testid="environment-duplicate"]').text()).toContain("Same engine ID as another node");
     for (const name of ["edge-site", "kube"]) {
       expect(env(name).attributes("data-supported")).toBe("false");
-      expect(env(name).classes()).toContain("text-zinc-500");
+      expect(env(name).classes()).toContain("text-muted-foreground");
       expect(env(name).get('[data-testid="environment-unsupported"]').text()).toBe("Not supported");
     }
     expect(env("edge-site").text()).toContain("Edge Agent on Docker");

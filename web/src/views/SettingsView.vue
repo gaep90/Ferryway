@@ -71,18 +71,18 @@ function onPasswordChanged() {
     <h1 class="text-2xl font-semibold">{{ t("settings.title") }}</h1>
 
     <section
-      class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="lang-title"
     >
       <div>
         <h2 id="lang-title" class="text-lg font-semibold">{{ t("settings.language.title") }}</h2>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("settings.language.intro") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("settings.language.intro") }}</p>
       </div>
       <form class="space-y-4" @submit.prevent="saveLanguage">
         <fieldset class="flex flex-wrap gap-4">
           <legend class="sr-only">{{ t("settings.language.title") }}</legend>
           <label v-for="l in SUPPORTED_LOCALES" :key="l" class="flex items-center gap-2 text-sm">
-            <input v-model="language" type="radio" name="language" :value="l" class="size-4 accent-teal-700" />
+            <input v-model="language" type="radio" name="language" :value="l" class="size-4 accent-primary" />
             {{ languageName(l) }}
           </label>
         </fieldset>
@@ -92,14 +92,14 @@ function onPasswordChanged() {
     </section>
 
     <section
-      class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="theme-title"
     >
       <div>
         <h2 id="theme-title" class="text-lg font-semibold">{{ t("theme.label") }}</h2>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("settings.theme.intro") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("settings.theme.intro") }}</p>
       </div>
-      <div class="inline-flex flex-wrap gap-1 rounded-lg border border-zinc-300 p-1 dark:border-zinc-700" role="group" :aria-label="t('theme.label')">
+      <div class="inline-flex flex-wrap gap-1 rounded-lg border border-input p-1" role="group" :aria-label="t('theme.label')">
         <button
           v-for="p in THEME_PREFS"
           :key="p"
@@ -108,8 +108,8 @@ function onPasswordChanged() {
           :class="[
             'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm',
             themePref === p
-              ? 'bg-teal-700 font-semibold text-white dark:bg-teal-500 dark:text-zinc-950'
-              : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800',
+              ? 'bg-primary font-semibold text-primary-foreground'
+              : 'text-foreground-soft hover:bg-accent',
           ]"
           @click="setTheme(p)"
         >
@@ -120,12 +120,12 @@ function onPasswordChanged() {
     </section>
 
     <section
-      class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="pw-title"
     >
       <div>
         <h2 id="pw-title" class="text-lg font-semibold">{{ t("settings.password.title") }}</h2>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("settings.password.intro") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("settings.password.intro") }}</p>
       </div>
       <UiAlert v-if="pwDone" variant="success">{{ t("settings.password.done") }}</UiAlert>
       <form class="space-y-4" novalidate @submit.prevent="submitPassword">

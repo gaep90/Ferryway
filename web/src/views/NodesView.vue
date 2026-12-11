@@ -345,7 +345,7 @@ function onTyped(typedName: string) {
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">{{ t("nodes.title") }}</h1>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
+        <p class="mt-1 text-sm text-muted-foreground">
           {{ auth.isAdmin ? t("nodes.intro") : t("nodes.readOnly") }}
         </p>
       </div>
@@ -367,25 +367,25 @@ function onTyped(typedName: string) {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
     <div
       v-else-if="nodes.length === 0"
-      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center dark:border-zinc-700 dark:bg-zinc-900"
+      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-input bg-card px-6 py-12 text-center"
       data-testid="nodes-empty"
     >
-      <Server class="size-10 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+      <Server class="size-10 text-primary" aria-hidden="true" />
       <p class="font-medium">{{ t("nodes.empty") }}</p>
-      <p class="max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+      <p class="max-w-md text-sm text-muted-foreground">
         {{ auth.isAdmin ? t("nodes.emptyAdmin") : t("nodes.emptyObserver") }}
       </p>
     </div>
 
     <div
       v-else
-      class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+      class="overflow-x-auto rounded-xl border border-border bg-card"
     >
       <table class="w-full min-w-[52rem] text-left text-sm" data-testid="nodes-table">
-        <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+        <thead class="border-b border-border text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("nodes.columns.name") }}</th>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("nodes.columns.status") }}</th>
@@ -397,36 +397,36 @@ function onTyped(typedName: string) {
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr v-for="n in nodes" :key="n.id" :data-testid="`node-row-${n.name}`" class="align-top">
             <th scope="row" class="px-4 py-3 font-medium">
               {{ n.name }}
-              <span v-if="n.architecture" class="block text-xs font-normal text-zinc-500">{{ n.architecture }}</span>
+              <span v-if="n.architecture" class="block text-xs font-normal text-muted-foreground">{{ n.architecture }}</span>
               <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" />
             </th>
             <td class="space-y-1.5 px-4 py-3">
               <NodeStatusBadge :state="nodeState(n)" />
               <div v-if="n.status !== 'revoked' && n.portainer_match === 'duplicate_engine_id'" data-testid="duplicate-engine">
                 <UiBadge tone="warning" :icon="Copy">{{ t("nodes.duplicateEngine") }}</UiBadge>
-                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">{{ t("nodes.duplicateEngineHint") }}</p>
+                <p class="mt-1 max-w-56 text-xs text-muted-foreground">{{ t("nodes.duplicateEngineHint") }}</p>
               </div>
               <div v-if="n.status !== 'revoked' && n.inventory_stale" data-testid="inventory-stale">
                 <UiBadge tone="warning" :icon="TriangleAlert">{{ t("nodes.inventoryStale") }}</UiBadge>
-                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">{{ t("nodes.inventoryStaleHint") }}</p>
+                <p class="mt-1 max-w-56 text-xs text-muted-foreground">{{ t("nodes.inventoryStaleHint") }}</p>
               </div>
               <UiBadge v-if="n.status !== 'revoked' && n.portainer_match === 'matched'" :icon="Link" data-testid="portainer-linked">
                 {{ t("nodes.portainerLinked") }}
               </UiBadge>
               <div v-if="clockSkew(n) !== null" data-testid="clock-skew">
                 <UiBadge tone="warning" :icon="Clock">{{ t("nodes.clockSkew.badge") }}</UiBadge>
-                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">
+                <p class="mt-1 max-w-56 text-xs text-muted-foreground">
                   {{ t("nodes.clockSkew.text", { amount: formatDuration(clockSkew(n)!, locale) }) }}
                 </p>
               </div>
             </td>
             <td class="space-y-1.5 px-4 py-3">
               <p>{{ n.agent_version || t("common.unknown") }}</p>
-              <p v-if="typeof n.protocol_version === 'number'" class="text-xs text-zinc-500">
+              <p v-if="typeof n.protocol_version === 'number'" class="text-xs text-muted-foreground">
                 {{ t("nodes.protocol", { n: n.protocol_version }) }}
               </p>
               <UiBadge v-if="isOutdated(n)" tone="info" :icon="CircleArrowUp" data-testid="outdated">
@@ -435,12 +435,12 @@ function onTyped(typedName: string) {
             </td>
             <td class="space-y-1.5 px-4 py-3">
               <p>{{ n.docker_version || t("common.unknown") }}</p>
-              <p v-if="n.docker_api_version" class="text-xs text-zinc-500">
+              <p v-if="n.docker_api_version" class="text-xs text-muted-foreground">
                 {{ t("nodes.dockerApi", { v: n.docker_api_version }) }}
               </p>
               <div v-if="dockerDown(n)" data-testid="docker-down">
                 <UiBadge tone="danger" :icon="TriangleAlert">{{ t("nodes.dockerDown") }}</UiBadge>
-                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">
+                <p class="mt-1 max-w-56 text-xs text-muted-foreground">
                   <span v-if="n.docker_error" class="block font-mono break-words" data-testid="docker-error">{{
                     n.docker_error
                   }}</span>
@@ -449,7 +449,7 @@ function onTyped(typedName: string) {
               </div>
               <div v-if="dockerOutdated(n)" data-testid="docker-outdated">
                 <UiBadge tone="warning" :icon="CircleArrowUp">{{ t("nodes.dockerOutdated") }}</UiBadge>
-                <p class="mt-1 max-w-56 text-xs text-zinc-600 dark:text-zinc-400">
+                <p class="mt-1 max-w-56 text-xs text-muted-foreground">
                   {{ t("nodes.dockerOutdatedHint", { min: MIN_DOCKER_MAJOR }) }}
                 </p>
               </div>
@@ -457,9 +457,9 @@ function onTyped(typedName: string) {
             <td class="px-4 py-3 whitespace-nowrap">
               <template v-if="n.last_seen_at">
                 <time :datetime="n.last_seen_at">{{ formatRelative(n.last_seen_at, now, locale) }}</time>
-                <span class="block text-xs text-zinc-500">{{ formatDateTime(n.last_seen_at, locale) }}</span>
+                <span class="block text-xs text-muted-foreground">{{ formatDateTime(n.last_seen_at, locale) }}</span>
               </template>
-              <span v-else class="text-zinc-500">{{ t("nodes.never") }}</span>
+              <span v-else class="text-muted-foreground">{{ t("nodes.never") }}</span>
             </td>
             <td v-if="auth.isAdmin" class="px-4 py-3">
               <div class="flex flex-wrap justify-end gap-1.5">
@@ -489,7 +489,7 @@ function onTyped(typedName: string) {
         </tbody>
       </table>
     </div>
-    <p v-if="loaded && nodes.length > 0" class="text-xs text-zinc-500">{{ t("nodes.autoRefresh") }}</p>
+    <p v-if="loaded && nodes.length > 0" class="text-xs text-muted-foreground">{{ t("nodes.autoRefresh") }}</p>
 
     <UiDialog v-model:open="addOpen" :title="t('nodes.add.title')" :description="t('nodes.add.intro')">
       <form class="space-y-4" novalidate @submit.prevent="submitAdd">
@@ -506,17 +506,17 @@ function onTyped(typedName: string) {
         <fieldset class="space-y-2">
           <legend class="text-sm font-medium">{{ t("nodes.add.method") }}</legend>
           <label class="flex items-start gap-2 text-sm">
-            <input v-model="method" type="radio" name="method" value="command" class="mt-0.5 size-4 accent-teal-700" data-testid="method-command" />
+            <input v-model="method" type="radio" name="method" value="command" class="mt-0.5 size-4 accent-primary" data-testid="method-command" />
             <span>
               <span class="flex items-center gap-1.5 font-medium">
                 <Terminal class="size-4" aria-hidden="true" />
                 {{ t("nodes.add.command") }}
               </span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t("nodes.add.commandHint") }}</span>
+              <span class="block text-muted-foreground">{{ t("nodes.add.commandHint") }}</span>
             </span>
           </label>
           <label
-            :class="['flex items-start gap-2 text-sm', instances.length === 0 ? 'text-zinc-500 dark:text-zinc-500' : '']"
+            :class="['flex items-start gap-2 text-sm', instances.length === 0 ? 'text-muted-foreground' : '']"
             data-testid="method-portainer"
           >
             <input
@@ -525,28 +525,28 @@ function onTyped(typedName: string) {
               name="method"
               value="portainer"
               :disabled="instances.length === 0"
-              class="mt-0.5 size-4 accent-teal-700"
+              class="mt-0.5 size-4 accent-primary"
             />
             <span>
               <span class="flex flex-wrap items-center gap-1.5 font-medium">
                 <Anchor class="size-4" aria-hidden="true" />
                 {{ t("nodes.add.portainer") }}
               </span>
-              <span class="block" :class="instances.length ? 'text-zinc-600 dark:text-zinc-400' : ''">{{ t("nodes.add.portainerHint") }}</span>
+              <span class="block" :class="instances.length ? 'text-muted-foreground' : ''">{{ t("nodes.add.portainerHint") }}</span>
               <span v-if="instances.length === 0" class="block" data-testid="portainer-none">
                 {{ t("nodes.add.noInstance") }} ·
-                <RouterLink to="/settings" class="text-teal-800 underline dark:text-teal-300" @click="addOpen = false">{{
+                <RouterLink to="/settings" class="text-primary underline" @click="addOpen = false">{{
                   t("nodes.add.toSettings")
                 }}</RouterLink>
               </span>
             </span>
           </label>
         </fieldset>
-        <div v-if="method === 'portainer' && instances.length" class="space-y-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-700" data-testid="portainer-choice">
+        <div v-if="method === 'portainer' && instances.length" class="space-y-3 rounded-lg border border-border p-3" data-testid="portainer-choice">
           <UiSelect v-model="instanceId" :label="t('nodes.add.instance')" :options="instanceOptions" data-testid="portainer-instance" />
-          <p v-if="environmentsLoading" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("nodes.add.loadingEnvironments") }}</p>
+          <p v-if="environmentsLoading" role="status" class="text-sm text-muted-foreground">{{ t("nodes.add.loadingEnvironments") }}</p>
           <UiAlert v-else-if="environmentsError" variant="error">{{ environmentsError }}</UiAlert>
-          <p v-else-if="environments.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="portainer-no-environment">
+          <p v-else-if="environments.length === 0" class="text-sm text-muted-foreground" data-testid="portainer-no-environment">
             {{ t("nodes.add.noEnvironment") }}
           </p>
           <UiSelect
@@ -557,7 +557,7 @@ function onTyped(typedName: string) {
             :options="environmentOptions"
             data-testid="portainer-environment"
           />
-          <p v-if="envError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ envError }}</p>
+          <p v-if="envError" role="alert" class="text-sm text-danger">{{ envError }}</p>
         </div>
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="addOpen = false">{{ t("common.cancel") }}</UiButton>
@@ -610,7 +610,7 @@ function onTyped(typedName: string) {
       :confirm-label="t('common.continue')"
       @confirm="onTyped"
     >
-      <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+      <ul class="list-disc space-y-1 pl-5 text-sm text-foreground-soft">
         <template v-if="typed.kind === 'revoke'">
           <li>{{ t("nodes.revoke.point1") }}</li>
           <li>{{ t("nodes.revoke.point2") }}</li>
@@ -622,7 +622,7 @@ function onTyped(typedName: string) {
         </template>
       </ul>
       <label v-if="typedPortainerLinked" class="flex items-start gap-2 text-sm">
-        <input v-model="removeThroughPortainer" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="delete-portainer" />
+        <input v-model="removeThroughPortainer" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="delete-portainer" />
         <span>{{ t("nodes.delete.portainer") }}</span>
       </label>
     </TypedNameDialog>

@@ -221,15 +221,15 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
 
 <template>
   <div class="space-y-5" data-testid="definition-panel">
-    <p class="max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">
+    <p class="max-w-3xl text-sm text-muted-foreground">
       {{ isContainerUnit ? t("stack.definition.containerIntro") : t("stack.definition.intro") }}
     </p>
 
-    <section class="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+    <section class="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border bg-card p-4">
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("stack.definition.source") }}</dt>
+        <dt class="text-muted-foreground">{{ t("stack.definition.source") }}</dt>
         <dd class="font-medium" data-testid="definition-source">{{ sourceText }}</dd>
-        <dt class="text-zinc-600 dark:text-zinc-400">{{ t("stack.definition.lastRead") }}</dt>
+        <dt class="text-muted-foreground">{{ t("stack.definition.lastRead") }}</dt>
         <dd>{{ stack.definition_read_at ? formatDateTime(stack.definition_read_at, locale) : t("stack.definition.never") }}</dd>
       </dl>
       <UiButton
@@ -243,7 +243,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
         <RefreshCw class="size-4" aria-hidden="true" />
         {{ t("stack.definition.readNow") }}
       </UiButton>
-      <p v-if="read.busy" role="status" class="flex w-full items-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+      <p v-if="read.busy" role="status" class="flex w-full items-center gap-1.5 text-sm text-muted-foreground">
         <LoaderCircle class="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
         {{ t("stack.definition.reading") }}
       </p>
@@ -255,16 +255,16 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
     <section class="space-y-3" aria-labelledby="versions-title">
       <div>
         <h3 id="versions-title" class="text-lg font-semibold">{{ t("stack.definition.versions") }}</h3>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("stack.definition.versionsIntro") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("stack.definition.versionsIntro") }}</p>
       </div>
       <UiAlert v-if="versionsError" variant="error">{{ versionsError }}</UiAlert>
-      <p v-else-if="!versionsLoaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-      <p v-else-if="versions.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="no-versions">
+      <p v-else-if="!versionsLoaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+      <p v-else-if="versions.length === 0" class="text-sm text-muted-foreground" data-testid="no-versions">
         {{ t("stack.definition.noVersions") }}
       </p>
-      <div v-else class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <div v-else class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[48rem] text-left text-sm" data-testid="versions-table">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("stack.definition.columns.version") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("stack.definition.columns.source") }}</th>
@@ -274,7 +274,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
               <th scope="col" class="px-4 py-2.5"><span class="sr-only">{{ t("nodes.columns.actions") }}</span></th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="v in versions" :key="v.version" :data-testid="`version-${v.version}`" class="align-top">
               <th scope="row" class="px-4 py-3 font-medium">{{ v.version }}</th>
               <td class="px-4 py-3">{{ sourceLabel(v.source) }}</td>
@@ -313,7 +313,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
       </div>
     </section>
 
-    <p v-if="loadingShown" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-if="loadingShown" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
     <UiAlert v-if="shownError" variant="error">{{ shownError }}</UiAlert>
 
     <section v-if="shown" class="space-y-3" aria-labelledby="shown-title" :data-testid="`shown-${shown.mode}`">
@@ -342,27 +342,27 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
           data-testid="compare-against"
           @update:model-value="onAgainstChange"
         />
-        <p class="flex flex-wrap gap-4 text-xs text-zinc-600 dark:text-zinc-400">
-          <span><span class="font-mono font-semibold text-emerald-800 dark:text-emerald-300">+</span> {{ t("stack.definition.legendAdded") }}</span>
-          <span><span class="font-mono font-semibold text-red-800 dark:text-red-300">-</span> {{ t("stack.definition.legendRemoved") }}</span>
+        <p class="flex flex-wrap gap-4 text-xs text-muted-foreground">
+          <span><span class="font-mono font-semibold text-success">+</span> {{ t("stack.definition.legendAdded") }}</span>
+          <span><span class="font-mono font-semibold text-danger">-</span> {{ t("stack.definition.legendRemoved") }}</span>
         </p>
-        <p v-if="diffEmpty" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="diff-empty">{{ t("stack.definition.noChanges") }}</p>
+        <p v-if="diffEmpty" class="text-sm text-muted-foreground" data-testid="diff-empty">{{ t("stack.definition.noChanges") }}</p>
         <figure v-for="p in shown.diff.parts" v-else :key="p.name" class="space-y-1">
           <figcaption class="font-mono text-sm font-medium break-all">{{ partName(p.name) }}</figcaption>
-          <p v-if="!p.diff || !p.diff.trim()" class="text-sm text-zinc-500">{{ t("stack.definition.unchanged") }}</p>
+          <p v-if="!p.diff || !p.diff.trim()" class="text-sm text-muted-foreground">{{ t("stack.definition.unchanged") }}</p>
           <pre
             v-else
-            class="max-h-[32rem] overflow-auto rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs leading-relaxed dark:border-zinc-700 dark:bg-zinc-950"
+            class="max-h-[32rem] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed"
             data-testid="diff-text"
           ><code><span
             v-for="(line, i) in p.diff.split('\n')"
             :key="i"
             :class="[
               'block whitespace-pre-wrap break-all',
-              diffLineKind(line) === 'add' ? 'bg-emerald-100 text-emerald-950 dark:bg-emerald-950/60 dark:text-emerald-100' : '',
-              diffLineKind(line) === 'del' ? 'bg-red-100 text-red-950 dark:bg-red-950/60 dark:text-red-100' : '',
-              diffLineKind(line) === 'hunk' ? 'text-sky-800 dark:text-sky-300' : '',
-              diffLineKind(line) === 'meta' ? 'text-zinc-500' : '',
+              diffLineKind(line) === 'add' ? 'bg-success-soft text-success-ink' : '',
+              diffLineKind(line) === 'del' ? 'bg-danger-soft text-danger-ink' : '',
+              diffLineKind(line) === 'hunk' ? 'text-info' : '',
+              diffLineKind(line) === 'meta' ? 'text-muted-foreground' : '',
             ]"
             :data-line="diffLineKind(line)"
           >{{ line }}</span></code></pre>
@@ -373,7 +373,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
         <figure v-for="p in shown.content.parts" :key="p.name" class="space-y-1">
           <figcaption class="font-mono text-sm font-medium break-all">{{ partName(p.name) }}</figcaption>
           <pre
-            class="max-h-[32rem] overflow-auto rounded-lg border border-zinc-200 bg-zinc-50 p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap dark:border-zinc-700 dark:bg-zinc-950"
+            class="max-h-[32rem] overflow-auto rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed break-all whitespace-pre-wrap"
             :data-testid="shown.mode === 'clear' ? 'revealed-text' : 'masked-text'"
           ><code>{{ p.content }}</code></pre>
         </figure>

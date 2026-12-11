@@ -91,7 +91,7 @@ function watchErrors(page: Page): string[] {
 }
 
 async function nav(page: Page, name: string) {
-  await page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
+  await page.getByTestId("sidebar-nav").getByRole("link", { name, exact: true }).click();
 }
 
 async function stepUp(page: Page, totp: Totp, mentions: string) {

@@ -31,8 +31,8 @@ async function finish() {
 
 <template>
   <div v-if="!done" class="space-y-4">
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.finish.intro") }}</p>
-    <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+    <p class="text-sm text-foreground-soft">{{ t("setup.finish.intro") }}</p>
+    <ul class="list-disc space-y-1 pl-5 text-sm text-foreground-soft">
       <li>{{ t("setup.finish.ca") }}</li>
       <li>{{ t("setup.finish.close") }}</li>
       <li>{{ t("setup.finish.audit") }}</li>
@@ -42,10 +42,10 @@ async function finish() {
   </div>
   <div v-else class="space-y-4" data-testid="setup-done">
     <p class="flex items-center gap-2 text-lg font-semibold">
-      <CircleCheck class="size-6 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+      <CircleCheck class="size-6 text-success" aria-hidden="true" />
       {{ t("setup.finish.doneTitle") }}
     </p>
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.finish.doneText") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("setup.finish.doneText") }}</p>
     <UiButton @click="emit('signIn')">
       <LogIn class="size-4" aria-hidden="true" />
       {{ t("setup.finish.toLogin") }}

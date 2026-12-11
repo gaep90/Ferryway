@@ -13,12 +13,12 @@ function onChange(event: Event) {
 </script>
 
 <template>
-  <label class="inline-flex items-center gap-1.5 text-sm text-zinc-700 dark:text-zinc-300">
+  <label class="inline-flex items-center gap-1.5 text-sm text-foreground-soft">
     <Languages class="size-4" aria-hidden="true" />
     <span class="sr-only">{{ t("language.label") }}</span>
     <select
       :value="locale"
-      class="rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+      class="rounded-md border border-input bg-card px-2 py-1 text-sm"
       @change="onChange"
     >
       <option v-for="l in SUPPORTED_LOCALES" :key="l" :value="l">{{ languageName(l) }}</option>

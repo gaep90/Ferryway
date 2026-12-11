@@ -14,14 +14,10 @@ const props = withDefaults(
 );
 
 const variants = {
-  primary:
-    "bg-teal-700 text-white hover:bg-teal-800 dark:bg-teal-500 dark:text-zinc-950 dark:hover:bg-teal-400 border-transparent",
-  secondary:
-    "bg-white text-zinc-900 border-zinc-300 hover:bg-zinc-100 dark:bg-zinc-900 dark:text-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800",
-  danger:
-    "bg-red-700 text-white hover:bg-red-800 dark:bg-red-500 dark:text-zinc-950 dark:hover:bg-red-400 border-transparent",
-  ghost:
-    "bg-transparent text-zinc-700 border-transparent hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-800",
+  primary: "bg-primary text-primary-foreground hover:bg-primary-hover border-transparent",
+  secondary: "bg-card text-foreground border-input hover:bg-accent",
+  danger: "bg-danger text-danger-foreground hover:bg-danger-hover border-transparent",
+  ghost: "bg-transparent text-foreground-soft border-transparent hover:bg-accent",
 };
 
 const classes = computed(() => [

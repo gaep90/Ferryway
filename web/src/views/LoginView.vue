@@ -126,7 +126,7 @@ function toggleRecovery() {
 <template>
   <BareLayout :wide="phase === 'enrol' || phase === 'recovery'">
     <section
-      class="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+      class="rounded-xl border border-border bg-card p-6 shadow-sm"
       aria-labelledby="login-title"
     >
       <h1 id="login-title" class="text-xl font-semibold" data-testid="login-title">
@@ -161,11 +161,11 @@ function toggleRecovery() {
 
         <template v-else-if="phase === 'code' || phase === 'enrol'">
           <template v-if="phase === 'enrol'">
-            <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("login.enrolIntro") }}</p>
+            <p class="text-sm text-foreground-soft">{{ t("login.enrolIntro") }}</p>
             <TotpEnrolment v-if="challenge?.otpauth" :otpauth="challenge.otpauth" />
             <UiAlert v-else variant="error">{{ t("errors.enrolMissing") }}</UiAlert>
           </template>
-          <p v-else class="text-sm text-zinc-700 dark:text-zinc-300">
+          <p v-else class="text-sm text-foreground-soft">
             {{ useRecovery ? t("login.recoveryIntro") : t("login.codeIntro") }}
           </p>
           <form class="space-y-4" novalidate @submit.prevent="submitCode">
@@ -185,13 +185,13 @@ function toggleRecovery() {
             <button
               v-if="phase === 'code'"
               type="button"
-              class="text-teal-800 underline underline-offset-2 dark:text-teal-300"
+              class="text-primary underline underline-offset-2"
               data-testid="toggle-recovery"
               @click="toggleRecovery"
             >
               {{ useRecovery ? t("login.useTotp") : t("login.useRecovery") }}
             </button>
-            <button type="button" class="inline-flex items-center gap-1 text-zinc-600 dark:text-zinc-400" @click="restart()">
+            <button type="button" class="inline-flex items-center gap-1 text-muted-foreground" @click="restart()">
               <ArrowLeft class="size-4" aria-hidden="true" />
               {{ t("login.startOver") }}
             </button>
@@ -199,7 +199,7 @@ function toggleRecovery() {
         </template>
 
         <template v-else>
-          <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("login.recoveryCodesIntro") }}</p>
+          <p class="text-sm text-foreground-soft">{{ t("login.recoveryCodesIntro") }}</p>
           <RecoveryCodesPanel :codes="recoveryCodes" @done="pendingUser && complete(pendingUser)" />
         </template>
       </div>

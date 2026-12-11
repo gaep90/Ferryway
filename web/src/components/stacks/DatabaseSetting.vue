@@ -51,17 +51,17 @@ const options = computed(() => [
 
 <template>
   <section
-    class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-4 rounded-xl border border-border bg-card p-5"
     aria-labelledby="database-title"
     data-testid="database-setting"
   >
     <div>
       <h3 id="database-title" class="flex items-center gap-2 text-lg font-semibold">
-        <Database class="size-5 text-zinc-500" aria-hidden="true" />
+        <Database class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("stack.settings.database") }}:
         <span data-testid="database-effective">{{ hasDatabase(stack) ? t("stack.settings.yes") : t("stack.settings.no") }}</span>
       </h3>
-      <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("stack.settings.databaseIntro") }}</p>
+      <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("stack.settings.databaseIntro") }}</p>
       <p class="mt-2 text-sm" data-testid="database-detected">
         {{ t("stack.settings.detected", { value: detected ? t("stack.settings.yes") : t("stack.settings.no") }) }}
       </p>
@@ -74,17 +74,17 @@ const options = computed(() => [
           name="database"
           :value="o.value"
           :checked="choice === o.value"
-          class="mt-0.5 size-4 accent-teal-700"
+          class="mt-0.5 size-4 accent-primary"
           :data-testid="`database-${o.value}`"
           @change="choose(o.value)"
         />
         <span>
           <span class="font-medium">{{ o.label }}</span>
-          <span v-if="o.hint" class="block text-zinc-600 dark:text-zinc-400">{{ o.hint }}</span>
+          <span v-if="o.hint" class="block text-muted-foreground">{{ o.hint }}</span>
         </span>
       </label>
     </fieldset>
-    <p v-else class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("stack.settings.readOnly") }}</p>
+    <p v-else class="text-sm text-muted-foreground">{{ t("stack.settings.readOnly") }}</p>
     <UiButton v-if="admin && choice !== 'auto'" variant="secondary" size="sm" :loading="busy" data-testid="database-reset" @click="choose('auto')">
       <RotateCcw class="size-4" aria-hidden="true" />
       {{ t("stack.settings.reset") }}

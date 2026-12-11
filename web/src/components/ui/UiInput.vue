@@ -29,14 +29,14 @@ const describedBy = computed(
       :aria-invalid="error ? true : undefined"
       :aria-describedby="describedBy"
       :class="[
-        'block w-full rounded-lg border bg-white px-3 py-2 text-sm shadow-xs dark:bg-zinc-900',
-        'placeholder:text-zinc-400 dark:placeholder:text-zinc-500',
-        error ? 'border-red-600 dark:border-red-400' : 'border-zinc-300 dark:border-zinc-700',
+        'block w-full rounded-lg border bg-card px-3 py-2 text-sm shadow-xs',
+        'placeholder:text-muted-foreground',
+        error ? 'border-danger' : 'border-input',
         mono ? 'font-mono tracking-wider' : '',
       ]"
     />
-    <p v-if="hint" :id="hintId" class="text-xs text-zinc-600 dark:text-zinc-400">{{ hint }}</p>
-    <p v-if="error" :id="errorId" class="flex items-start gap-1.5 text-sm text-red-700 dark:text-red-400">
+    <p v-if="hint" :id="hintId" class="text-xs text-muted-foreground">{{ hint }}</p>
+    <p v-if="error" :id="errorId" class="flex items-start gap-1.5 text-sm text-danger">
       <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span>{{ error }}</span>
     </p>

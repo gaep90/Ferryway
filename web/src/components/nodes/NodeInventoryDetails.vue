@@ -36,11 +36,11 @@ function onToggle(event: Event) {
 
 <template>
   <details class="mt-1 text-xs font-normal" data-testid="node-details" @toggle="onToggle">
-    <summary class="cursor-pointer text-zinc-600 underline-offset-2 hover:underline dark:text-zinc-400">
+    <summary class="cursor-pointer text-muted-foreground underline-offset-2 hover:underline">
       {{ t("nodes.details.toggle") }}
     </summary>
     <div class="mt-2 max-w-72 space-y-2">
-      <p v-if="loading && !detail" class="text-zinc-500">{{ t("nodes.details.loading") }}</p>
+      <p v-if="loading && !detail" class="text-muted-foreground">{{ t("nodes.details.loading") }}</p>
       <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
       <template v-if="detail">
         <p data-testid="node-excluded">
@@ -51,16 +51,16 @@ function onToggle(event: Event) {
           <ul v-if="detail.unattached_volumes.length" class="font-mono break-all" data-testid="unattached-volumes">
             <li v-for="v in detail.unattached_volumes" :key="v">{{ v }}</li>
           </ul>
-          <p v-else class="text-zinc-500">{{ t("nodes.details.none") }}</p>
+          <p v-else class="text-muted-foreground">{{ t("nodes.details.none") }}</p>
         </div>
         <div>
           <p class="font-medium">{{ t("nodes.details.unattachedNetworks") }}</p>
           <ul v-if="detail.unattached_networks.length" class="font-mono break-all" data-testid="unattached-networks">
             <li v-for="n in detail.unattached_networks" :key="n">{{ n }}</li>
           </ul>
-          <p v-else class="text-zinc-500">{{ t("nodes.details.none") }}</p>
+          <p v-else class="text-muted-foreground">{{ t("nodes.details.none") }}</p>
         </div>
-        <p class="text-zinc-500">{{ t("nodes.details.unattachedHint") }}</p>
+        <p class="text-muted-foreground">{{ t("nodes.details.unattachedHint") }}</p>
         <ul v-if="detail.inventory_warnings.length" class="space-y-1" data-testid="inventory-warnings">
           <li v-for="w in nodeWarnings(detail.inventory_warnings)" :key="`${w.code}:${w.detail}`">
             <UiAlert variant="warning" :data-warning="w.code">

@@ -120,7 +120,7 @@ function actorLabel(e: AuditEntry): string {
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">{{ t("audit.title") }}</h1>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("audit.intro") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("audit.intro") }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
         <UiButton variant="secondary" :loading="exporting === 'csv'" data-testid="export-csv" @click="exportAs('csv')">
@@ -136,7 +136,7 @@ function actorLabel(e: AuditEntry): string {
     <UiAlert v-if="exportError" variant="error">{{ exportError }}</UiAlert>
 
     <form
-      class="grid gap-4 rounded-xl border border-zinc-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5"
       :aria-label="t('audit.filters.title')"
       novalidate
       @submit.prevent="apply"
@@ -162,17 +162,17 @@ function actorLabel(e: AuditEntry): string {
       <p>{{ error }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="loading && entries.length === 0" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">
+    <p v-else-if="loading && entries.length === 0" role="status" class="text-sm text-muted-foreground">
       {{ t("common.loading") }}
     </p>
-    <p v-else-if="entries.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="audit-empty">
+    <p v-else-if="entries.length === 0" class="text-sm text-muted-foreground" data-testid="audit-empty">
       {{ t("audit.empty") }}
     </p>
 
     <template v-else>
-      <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <div class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[56rem] text-left text-sm" :aria-busy="loading" data-testid="audit-table">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("audit.columns.at") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("audit.columns.actor") }}</th>
@@ -183,7 +183,7 @@ function actorLabel(e: AuditEntry): string {
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("audit.columns.detail") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="e in entries" :key="e.id" class="align-middle">
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatDateTime(e.at, locale) }}</td>
               <td class="px-4 py-2.5">{{ actorLabel(e) }}</td>
@@ -197,19 +197,19 @@ function actorLabel(e: AuditEntry): string {
               </td>
               <td class="px-4 py-2.5">
                 <details v-if="e.detail && Object.keys(e.detail).length">
-                  <summary class="cursor-pointer text-teal-800 dark:text-teal-300">{{ t("audit.showDetail") }}</summary>
-                  <pre class="mt-2 max-w-md overflow-x-auto rounded bg-zinc-100 p-2 text-xs dark:bg-zinc-800">{{
+                  <summary class="cursor-pointer text-primary">{{ t("audit.showDetail") }}</summary>
+                  <pre class="mt-2 max-w-md overflow-x-auto rounded bg-muted p-2 text-xs">{{
                     JSON.stringify(e.detail, null, 2)
                   }}</pre>
                 </details>
-                <span v-else class="text-zinc-500">–</span>
+                <span v-else class="text-muted-foreground">–</span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
       <nav class="flex flex-wrap items-center justify-between gap-3 text-sm" :aria-label="t('audit.pagination')">
-        <span class="text-zinc-600 dark:text-zinc-400">
+        <span class="text-muted-foreground">
           <template v-if="pages !== null && total !== null">
             {{ t("audit.pageOf", { page, pages }) }} · {{ t("audit.total", { n: formatNumber(total, locale) }) }}
           </template>

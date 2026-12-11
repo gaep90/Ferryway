@@ -127,7 +127,7 @@ async function requestInventory(group: Group) {
   <section class="space-y-5">
     <div>
       <h1 class="text-2xl font-semibold">{{ t("stacks.title") }}</h1>
-      <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("stacks.intro") }}</p>
+      <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("stacks.intro") }}</p>
     </div>
 
     <div class="flex flex-wrap gap-4">
@@ -144,15 +144,15 @@ async function requestInventory(group: Group) {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
     <div
       v-else-if="groups.length === 0"
-      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-zinc-300 bg-white px-6 py-12 text-center dark:border-zinc-700 dark:bg-zinc-900"
+      class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-input bg-card px-6 py-12 text-center"
       data-testid="stacks-empty"
     >
-      <Layers class="size-10 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+      <Layers class="size-10 text-primary" aria-hidden="true" />
       <p class="font-medium">{{ t("stacks.empty") }}</p>
-      <p class="max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+      <p class="max-w-md text-sm text-muted-foreground">
         {{ nodes.length === 0 ? t("stacks.noNodes") : t("stacks.emptyHint") }}
       </p>
     </div>
@@ -160,13 +160,13 @@ async function requestInventory(group: Group) {
     <section
       v-for="g in groups"
       :key="g.nodeId"
-      class="rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+      class="rounded-xl border border-border bg-card"
       :aria-labelledby="`node-${g.nodeId}`"
       :data-testid="`stack-group-${g.name}`"
     >
-      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-800">
+      <header class="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
         <h2 :id="`node-${g.nodeId}`" class="flex items-center gap-2 font-semibold">
-          <Server class="size-4 text-zinc-500" aria-hidden="true" />
+          <Server class="size-4 text-muted-foreground" aria-hidden="true" />
           {{ g.name }}
           <UiBadge v-if="g.node?.inventory_stale" tone="warning" :icon="TriangleAlert" data-testid="inventory-stale">
             {{ t("nodes.inventoryStale") }}
@@ -184,10 +184,10 @@ async function requestInventory(group: Group) {
           {{ t("stacks.refreshInventory") }}
         </UiButton>
       </header>
-      <p v-if="g.stacks.length === 0" class="px-4 py-6 text-sm text-zinc-600 dark:text-zinc-400">{{ t("stacks.nodeEmpty") }}</p>
+      <p v-if="g.stacks.length === 0" class="px-4 py-6 text-sm text-muted-foreground">{{ t("stacks.nodeEmpty") }}</p>
       <div v-else class="overflow-x-auto">
         <table class="w-full min-w-[56rem] text-left text-sm">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("stacks.columns.name") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("stacks.columns.kind") }}</th>
@@ -197,17 +197,17 @@ async function requestInventory(group: Group) {
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("stacks.columns.lastSeen") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr
               v-for="s in g.stacks"
               :key="s.id"
               :data-testid="`stack-row-${s.name}`"
-              :class="['align-top', s.status === 'missing' ? 'text-zinc-500 dark:text-zinc-400' : '']"
+              :class="['align-top', s.status === 'missing' ? 'text-muted-foreground' : '']"
             >
               <th scope="row" class="px-4 py-3 font-medium">
                 <RouterLink
                   :to="{ name: 'stack', params: { id: s.id } }"
-                  class="text-teal-800 underline-offset-2 hover:underline dark:text-teal-300"
+                  class="text-primary underline-offset-2 hover:underline"
                   >{{ s.name }}</RouterLink
                 >
                 <span class="mt-1 flex flex-wrap gap-1">
@@ -224,14 +224,14 @@ async function requestInventory(group: Group) {
                 <template v-if="containerCounts(s)">
                   {{ t("stacks.running", { running: containerCounts(s)!.running, total: containerCounts(s)!.total }) }}
                 </template>
-                <span v-else class="text-zinc-500">{{ t("common.unknown") }}</span>
+                <span v-else class="text-muted-foreground">{{ t("common.unknown") }}</span>
               </td>
               <td class="px-4 py-3"><HealthLabel :state="stackHealth(s)" /></td>
               <td class="px-4 py-3"><DriftBadge :state="driftState(s)" :source="s.definition_source" /></td>
               <td class="px-4 py-3 whitespace-nowrap">
                 <template v-if="s.last_seen_at">
                   <time :datetime="s.last_seen_at">{{ formatRelative(s.last_seen_at, now, locale) }}</time>
-                  <span class="block text-xs text-zinc-500">{{ formatDateTime(s.last_seen_at, locale) }}</span>
+                  <span class="block text-xs text-muted-foreground">{{ formatDateTime(s.last_seen_at, locale) }}</span>
                 </template>
               </td>
             </tr>

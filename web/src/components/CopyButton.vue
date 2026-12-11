@@ -29,7 +29,7 @@ async function copy() {
       <Copy v-else class="size-4" aria-hidden="true" />
       {{ state === "copied" ? t("common.copied") : label || t("common.copy") }}
     </UiButton>
-    <p v-if="state === 'failed'" role="alert" class="flex items-start gap-1 text-xs text-red-700 dark:text-red-400">
+    <p v-if="state === 'failed'" role="alert" class="flex items-start gap-1 text-xs text-danger">
       <TriangleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
       {{ t("errors.copyFailed") }}
     </p>

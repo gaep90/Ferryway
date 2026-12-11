@@ -237,11 +237,11 @@ watch(stepUpOpen, (isOpen) => {
       <fieldset v-if="form.kind === 'sftp'" class="space-y-2">
         <legend class="text-sm font-medium">{{ t("destinations.form.auth") }}</legend>
         <label class="mr-4 inline-flex items-center gap-2 text-sm">
-          <input v-model="form.sftpAuth" type="radio" value="password" class="size-4 accent-teal-700" />
+          <input v-model="form.sftpAuth" type="radio" value="password" class="size-4 accent-primary" />
           {{ t("destinations.form.authPassword") }}
         </label>
         <label class="inline-flex items-center gap-2 text-sm">
-          <input v-model="form.sftpAuth" type="radio" value="key" class="size-4 accent-teal-700" data-testid="dest-auth-key" />
+          <input v-model="form.sftpAuth" type="radio" value="key" class="size-4 accent-primary" data-testid="dest-auth-key" />
           {{ t("destinations.form.authKey") }}
         </label>
       </fieldset>
@@ -249,17 +249,17 @@ watch(stepUpOpen, (isOpen) => {
       <fieldset v-if="form.kind === 'ftp'" class="space-y-2" data-testid="dest-tls">
         <legend class="text-sm font-medium">{{ t("destinations.form.tls") }}</legend>
         <label v-for="mode in ['explicit', 'implicit', 'none'] as const" :key="mode" class="flex items-center gap-2 text-sm">
-          <input v-model="form.tls" type="radio" :value="mode" class="size-4 accent-teal-700" :data-testid="`dest-tls-${mode}`" />
+          <input v-model="form.tls" type="radio" :value="mode" class="size-4 accent-primary" :data-testid="`dest-tls-${mode}`" />
           {{ t(`destinations.form.tls${mode[0]!.toUpperCase()}${mode.slice(1)}`) }}
         </label>
         <UiAlert v-if="form.tls === 'none'" variant="warning" data-testid="plain-ftp-warning">{{ t("destinations.form.plainFtpWarning") }}</UiAlert>
-        <details v-else class="rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700">
+        <details v-else class="rounded-lg border border-border p-3 text-sm">
           <summary class="cursor-pointer font-medium">{{ t("destinations.form.advanced") }}</summary>
           <label class="mt-2 flex items-start gap-2">
-            <input v-model="form.tls12Only" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="dest-tls12" />
+            <input v-model="form.tls12Only" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="dest-tls12" />
             <span>
               <span class="font-medium">{{ t("destinations.form.tls12Only") }}</span>
-              <span class="block text-zinc-600 dark:text-zinc-400">{{ t("destinations.form.tls12OnlyHint") }}</span>
+              <span class="block text-muted-foreground">{{ t("destinations.form.tls12OnlyHint") }}</span>
             </span>
           </label>
         </details>
@@ -281,7 +281,7 @@ watch(stepUpOpen, (isOpen) => {
           <UiInput v-model="form.region" :label="t('destinations.form.region')" spellcheck="false" />
         </div>
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="form.forcePathStyle" type="checkbox" class="size-4 accent-teal-700" />
+          <input v-model="form.forcePathStyle" type="checkbox" class="size-4 accent-primary" />
           {{ t("destinations.form.forcePathStyle") }}
         </label>
       </template>
@@ -293,9 +293,9 @@ watch(stepUpOpen, (isOpen) => {
           v-model="form.caPem"
           rows="3"
           spellcheck="false"
-          class="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+          class="block w-full rounded-lg border border-input bg-card px-3 py-2 font-mono text-xs"
         />
-        <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("destinations.form.caHint") }}</p>
+        <p class="text-xs text-muted-foreground">{{ t("destinations.form.caHint") }}</p>
       </div>
 
       <!-- Write-only secrets -->
@@ -318,11 +318,11 @@ watch(stepUpOpen, (isOpen) => {
           spellcheck="false"
           autocomplete="off"
           :aria-invalid="errs.privateKey ? true : undefined"
-          class="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+          class="block w-full rounded-lg border border-input bg-card px-3 py-2 font-mono text-xs"
           data-testid="dest-private-key"
         />
-        <p v-if="stored.private_key" class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("destinations.form.keepStored") }}</p>
-        <p v-if="errs.privateKey" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ errs.privateKey }}</p>
+        <p v-if="stored.private_key" class="text-xs text-muted-foreground">{{ t("destinations.form.keepStored") }}</p>
+        <p v-if="errs.privateKey" role="alert" class="text-sm text-danger">{{ errs.privateKey }}</p>
       </div>
       <template v-if="form.kind === 's3'">
         <UiInput
@@ -355,7 +355,7 @@ watch(stepUpOpen, (isOpen) => {
       />
 
       <p v-if="editing && pinnedFingerprint" class="flex items-center gap-2 text-sm" data-testid="dest-pinned">
-        <KeyRound class="size-4 text-zinc-500" aria-hidden="true" />
+        <KeyRound class="size-4 text-muted-foreground" aria-hidden="true" />
         <span class="font-mono text-xs break-all">{{ t("destinations.form.hostKey.pinned", { fingerprint: pinnedFingerprint }) }}</span>
       </p>
 
@@ -364,21 +364,21 @@ watch(stepUpOpen, (isOpen) => {
           <Cable class="size-4" aria-hidden="true" />
           {{ t("destinations.form.test") }}
         </UiButton>
-        <p v-if="testing" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("destinations.test.running") }}</p>
+        <p v-if="testing" role="status" class="text-sm text-muted-foreground">{{ t("destinations.test.running") }}</p>
         <TestSteps v-if="testResult" :result="testResult" />
         <div
           v-if="presentedKey"
-          class="space-y-2 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700"
+          class="space-y-2 rounded-lg border border-border p-3 text-sm"
           data-testid="dest-host-key"
         >
           <p class="font-medium">{{ t("destinations.form.hostKey.title") }}</p>
-          <p class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.form.hostKey.intro") }}</p>
+          <p class="text-muted-foreground">{{ t("destinations.form.hostKey.intro") }}</p>
           <p>
-            <span class="text-zinc-600 dark:text-zinc-400">{{ t("destinations.form.hostKey.fingerprint") }}:</span>
+            <span class="text-muted-foreground">{{ t("destinations.form.hostKey.fingerprint") }}:</span>
             <span class="font-mono text-xs break-all" data-testid="dest-fingerprint"> {{ testResult?.host_key_fingerprint }}</span>
           </p>
           <label class="flex items-start gap-2">
-            <input v-model="trustKey" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="dest-trust-key" />
+            <input v-model="trustKey" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="dest-trust-key" />
             <span>{{ t("destinations.form.hostKey.trust") }}</span>
           </label>
         </div>

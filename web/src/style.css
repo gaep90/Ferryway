@@ -3,19 +3,222 @@
 /* Dark mode follows the `dark` class on <html>, set from the user's choice or the system preference. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/*
+ * Ferryway theme. Every colour is a token: the raw values live in --fw-* custom properties, one
+ * set for light and one for dark, and Tailwind utilities (bg-primary, text-muted-foreground...)
+ * read them. Values are hex so contrast can be checked (src/__tests__/theme.test.ts enforces
+ * WCAG AA: 4.5:1 for text, 3:1 for control boundaries and focus rings).
+ */
+:root {
+  /* Surfaces and text */
+  --fw-background: #f5f7fa;
+  --fw-card: #ffffff;
+  --fw-muted: #edf1f6;
+  --fw-accent: #e3eaf3;
+  --fw-foreground: #0e1a2b;
+  --fw-foreground-soft: #2c3a4f;
+  --fw-muted-foreground: #4a586c;
+  --fw-border: #d5dde8;
+  /* Control boundaries (inputs, switch track): at least 3:1 on every surface. */
+  --fw-input: #7b8aa0;
+  --fw-overlay: rgb(6 17 31 / 0.6);
+  /* Always white: QR codes need a light quiet zone in both themes. */
+  --fw-paper: #ffffff;
+
+  /* Brand: sea blue */
+  --fw-primary: #0b5cad;
+  --fw-primary-hover: #094c90;
+  --fw-primary-foreground: #ffffff;
+  --fw-primary-soft: #e6f0fb;
+  --fw-primary-ink: #08427d;
+  --fw-ring: #0b5cad;
+
+  /* Status */
+  --fw-success: #17794a;
+  --fw-success-soft: #e8f5ee;
+  --fw-success-line: #8fcca9;
+  --fw-success-ink: #0d4a2c;
+  --fw-warning: #8f5300;
+  --fw-warning-soft: #fdf3e1;
+  --fw-warning-line: #e7b867;
+  --fw-warning-ink: #5c3500;
+  --fw-danger: #b42318;
+  --fw-danger-hover: #93190f;
+  --fw-danger-foreground: #ffffff;
+  --fw-danger-soft: #fdecea;
+  --fw-danger-line: #f0a39b;
+  --fw-danger-ink: #7a1710;
+  --fw-info: #0b5cad;
+  --fw-info-soft: #e6f0fb;
+  --fw-info-line: #9cc2ea;
+  --fw-info-ink: #08427d;
+
+  /* Terminal-like blocks (commands, logs): dark in both themes. */
+  --fw-code: #0a111d;
+  --fw-code-foreground: #e5ecf5;
+  --fw-code-muted: #9aa9bd;
+  --fw-code-danger: #f8a59d;
+  --fw-code-warning: #f3c47a;
+
+  --fw-radius: 0.625rem;
+}
+
+.dark {
+  --fw-background: #0a111d;
+  --fw-card: #101a2a;
+  --fw-muted: #172235;
+  --fw-accent: #1d2a40;
+  --fw-foreground: #e5ecf5;
+  --fw-foreground-soft: #c3cedc;
+  --fw-muted-foreground: #9aa9bd;
+  --fw-border: #253349;
+  --fw-input: #66778f;
+  --fw-overlay: rgb(2 6 12 / 0.7);
+  --fw-paper: #ffffff;
+
+  --fw-primary: #5aa6ee;
+  --fw-primary-hover: #7ab8f2;
+  --fw-primary-foreground: #06111f;
+  --fw-primary-soft: #11294a;
+  --fw-primary-ink: #b9d9f8;
+  --fw-ring: #7ab8f2;
+
+  --fw-success: #4cc38a;
+  --fw-success-soft: #0f2a1f;
+  --fw-success-line: #1f6b47;
+  --fw-success-ink: #b4ecd0;
+  --fw-warning: #e9a23b;
+  --fw-warning-soft: #2c1f0b;
+  --fw-warning-line: #7a5317;
+  --fw-warning-ink: #f8dcae;
+  --fw-danger: #f47b6f;
+  --fw-danger-hover: #f79a90;
+  --fw-danger-foreground: #06111f;
+  --fw-danger-soft: #33151a;
+  --fw-danger-line: #8a2f2a;
+  --fw-danger-ink: #fbc7c1;
+  --fw-info: #5aa6ee;
+  --fw-info-soft: #11294a;
+  --fw-info-line: #2c5d93;
+  --fw-info-ink: #b9d9f8;
+
+  --fw-code: #050a12;
+  --fw-code-foreground: #e5ecf5;
+  --fw-code-muted: #9aa9bd;
+  --fw-code-danger: #f8a59d;
+  --fw-code-warning: #f3c47a;
+}
+
+@theme inline {
+  --color-background: var(--fw-background);
+  --color-card: var(--fw-card);
+  --color-muted: var(--fw-muted);
+  --color-accent: var(--fw-accent);
+  --color-foreground: var(--fw-foreground);
+  --color-foreground-soft: var(--fw-foreground-soft);
+  --color-muted-foreground: var(--fw-muted-foreground);
+  --color-border: var(--fw-border);
+  --color-input: var(--fw-input);
+  --color-overlay: var(--fw-overlay);
+  --color-paper: var(--fw-paper);
+
+  --color-primary: var(--fw-primary);
+  --color-primary-hover: var(--fw-primary-hover);
+  --color-primary-foreground: var(--fw-primary-foreground);
+  --color-primary-soft: var(--fw-primary-soft);
+  --color-primary-ink: var(--fw-primary-ink);
+  --color-ring: var(--fw-ring);
+
+  --color-success: var(--fw-success);
+  --color-success-soft: var(--fw-success-soft);
+  --color-success-line: var(--fw-success-line);
+  --color-success-ink: var(--fw-success-ink);
+  --color-warning: var(--fw-warning);
+  --color-warning-soft: var(--fw-warning-soft);
+  --color-warning-line: var(--fw-warning-line);
+  --color-warning-ink: var(--fw-warning-ink);
+  --color-danger: var(--fw-danger);
+  --color-danger-hover: var(--fw-danger-hover);
+  --color-danger-foreground: var(--fw-danger-foreground);
+  --color-danger-soft: var(--fw-danger-soft);
+  --color-danger-line: var(--fw-danger-line);
+  --color-danger-ink: var(--fw-danger-ink);
+  --color-info: var(--fw-info);
+  --color-info-soft: var(--fw-info-soft);
+  --color-info-line: var(--fw-info-line);
+  --color-info-ink: var(--fw-info-ink);
+
+  --color-code: var(--fw-code);
+  --color-code-foreground: var(--fw-code-foreground);
+  --color-code-muted: var(--fw-code-muted);
+  --color-code-danger: var(--fw-code-danger);
+  --color-code-warning: var(--fw-code-warning);
+
+  /* Radius scale from one base value. */
+  --radius-sm: calc(var(--fw-radius) * 0.4);
+  --radius-md: calc(var(--fw-radius) * 0.7);
+  --radius-lg: var(--fw-radius);
+  --radius-xl: calc(var(--fw-radius) * 1.4);
+  --radius-2xl: calc(var(--fw-radius) * 1.8);
+}
+
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Type scale: compact body, headings a step apart with tighter tracking. */
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-lg--letter-spacing: -0.005em;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.75rem;
+  --text-xl--letter-spacing: -0.01em;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 2.125rem;
+  --text-2xl--letter-spacing: -0.015em;
 }
 
 @layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
   html {
-    @apply bg-zinc-50 text-zinc-900 antialiased dark:bg-zinc-950 dark:text-zinc-100;
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   body {
-    @apply min-h-screen bg-zinc-50 dark:bg-zinc-950;
+    min-height: 100vh;
+    background-color: var(--color-background);
   }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  ::selection {
+    background-color: var(--color-primary-soft);
+    color: var(--color-primary-ink);
+  }
+  /* One focus ring for every control. */
   :focus-visible {
-    @apply outline-2 outline-offset-2 outline-teal-600 dark:outline-teal-400;
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* The navigation drawer on narrow screens slides in from the left. */
+@keyframes fw-drawer-in {
+  from {
+    transform: translateX(-100%);
   }
 }

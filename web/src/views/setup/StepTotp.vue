@@ -41,7 +41,7 @@ async function submit() {
 
 <template>
   <div class="space-y-5">
-    <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.totp.intro") }}</p>
+    <p class="text-sm text-foreground-soft">{{ t("setup.totp.intro") }}</p>
     <TotpEnrolment v-if="enrol" :otpauth="enrol.otpauth" :secret="enrol.secret" />
     <template v-else>
       <UiAlert variant="warning" :title="t('setup.totp.resumedTitle')">{{ t("setup.totp.resumed") }}</UiAlert>

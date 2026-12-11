@@ -26,6 +26,22 @@ const en = {
     audit: "Audit log",
     settings: "Settings",
     mainLabel: "Main navigation",
+    activity: "Activity",
+    destinations: "Destinations",
+    schedules: "Schedules",
+    restore: "Restore",
+    alerts: "Alerts",
+    groups: {
+      work: "Work",
+      infrastructure: "Infrastructure",
+      system: "System",
+    },
+    collapse: "Collapse sidebar",
+    expand: "Expand sidebar",
+    openMenu: "Open menu",
+    closeMenu: "Close menu",
+    menuTitle: "Menu",
+    accountMenu: "Account and preferences",
     skip: "Skip to content",
   },
   account: {
@@ -903,7 +919,6 @@ const en = {
     home: "Go to the overview",
   },
   destinations: {
-    nav: "Destinations",
     title: "Destinations",
     intro:
       "Where backups are kept. Each stack uses one destination, and its repository lives there. Only the central writes to a destination; nodes can add data during their own operations but never delete it.",
@@ -1108,7 +1123,6 @@ const en = {
   },
   // Stage 6: the Activity page (long operations) and backups.
   activity: {
-    nav: "Activity",
     title: "Activity",
     intro: "Operations running, waiting and finished on every node. The list refreshes by itself.",
     system: "Ferryway",

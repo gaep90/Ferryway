@@ -66,9 +66,9 @@ async function submit() {
   <UiDialog v-model:open="open" :title="t('stepUp.title')" :description="t('stepUp.intro')">
     <form class="space-y-4" novalidate @submit.prevent="submit">
       <div
-        class="flex items-start gap-2 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-sm dark:border-zinc-700 dark:bg-zinc-800/60"
+        class="flex items-start gap-2 rounded-lg border border-border bg-muted p-3 text-sm"
       >
-        <ShieldCheck class="mt-0.5 size-4 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden="true" />
+        <ShieldCheck class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
         <span data-testid="stepup-summary">{{ summary }}</span>
       </div>
       <UiAlert v-if="actionError" variant="error">{{ actionError }}</UiAlert>

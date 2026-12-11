@@ -93,8 +93,8 @@ async function confirm() {
 <template>
   <div class="space-y-5">
     <template v-if="phase === 'intro'">
-      <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.masterKey.intro") }}</p>
-      <ul class="list-disc space-y-1 pl-5 text-sm text-zinc-700 dark:text-zinc-300">
+      <p class="text-sm text-foreground-soft">{{ t("setup.masterKey.intro") }}</p>
+      <ul class="list-disc space-y-1 pl-5 text-sm text-foreground-soft">
         <li>{{ t("setup.masterKey.point1") }}</li>
         <li>{{ t("setup.masterKey.point2") }}</li>
         <li>{{ t("setup.masterKey.point3") }}</li>
@@ -109,18 +109,18 @@ async function confirm() {
     <template v-else-if="phase === 'show'">
       <UiAlert variant="warning" :title="t('setup.masterKey.onceTitle')">{{ t("setup.masterKey.once") }}</UiAlert>
       <ol
-        class="grid grid-cols-3 gap-2 rounded-lg border border-zinc-200 bg-zinc-100 p-4 sm:grid-cols-5 dark:border-zinc-800 dark:bg-zinc-900"
+        class="grid grid-cols-3 gap-2 rounded-lg border border-border bg-muted p-4 sm:grid-cols-5"
         :aria-label="t('setup.masterKey.keyLabel')"
         data-testid="mk-groups"
       >
         <li v-for="(g, i) in groups" :key="i" class="flex flex-col items-center">
-          <span class="text-[0.65rem] text-zinc-500">{{ i + 1 }}</span>
+          <span class="text-[0.65rem] text-muted-foreground">{{ i + 1 }}</span>
           <span class="font-mono text-base font-semibold tracking-widest">{{ g }}</span>
         </li>
       </ol>
       <CopyButton :text="keyText" :label="t('setup.masterKey.copy')" />
       <label class="flex items-start gap-2 text-sm">
-        <input v-model="stored" type="checkbox" class="mt-0.5 size-4 accent-teal-700" data-testid="mk-ack" />
+        <input v-model="stored" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="mk-ack" />
         <span>{{ t("setup.masterKey.ack") }}</span>
       </label>
       <UiButton :disabled="!stored" data-testid="mk-to-confirm" @click="toConfirm">{{ t("setup.masterKey.toConfirm") }}</UiButton>
@@ -128,7 +128,7 @@ async function confirm() {
 
     <template v-else>
       <UiAlert v-if="resumed" variant="info">{{ t("setup.masterKey.resumed") }}</UiAlert>
-      <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("setup.masterKey.confirmIntro") }}</p>
+      <p class="text-sm text-foreground-soft">{{ t("setup.masterKey.confirmIntro") }}</p>
       <form class="space-y-4" novalidate @submit.prevent="confirm">
         <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
         <div class="grid gap-4 sm:grid-cols-2">

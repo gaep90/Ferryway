@@ -12,5 +12,5 @@ const src = computed(
 </script>
 
 <template>
-  <img :src="src" :alt="alt" width="192" height="192" class="size-48 rounded-lg bg-white p-1 ring-1 ring-zinc-300" />
+  <img :src="src" :alt="alt" width="192" height="192" class="size-48 rounded-lg bg-paper p-1 ring-1 ring-border" />
 </template>

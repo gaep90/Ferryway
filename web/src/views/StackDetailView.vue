@@ -133,7 +133,7 @@ async function onRemove(typed: string) {
 
 <template>
   <section class="space-y-5">
-    <RouterLink to="/stacks" class="inline-flex items-center gap-1.5 text-sm text-teal-800 hover:underline dark:text-teal-300">
+    <RouterLink to="/stacks" class="inline-flex items-center gap-1.5 text-sm text-primary hover:underline">
       <ArrowLeft class="size-4" aria-hidden="true" />
       {{ t("stack.back") }}
     </RouterLink>
@@ -143,15 +143,15 @@ async function onRemove(typed: string) {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-else-if="!stack" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-else-if="!stack" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
 
     <template v-else>
       <header class="space-y-2">
         <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
-        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground-soft">
           <StackKindLabel :kind="kind" />
           <span class="inline-flex items-center gap-1.5">
-            <Server class="size-4 text-zinc-500" aria-hidden="true" />
+            <Server class="size-4 text-muted-foreground" aria-hidden="true" />
             {{ t("stack.onNode", { node: nodeName || t("stacks.unknownNode") }) }}
           </span>
           <span v-if="counts" data-testid="stack-counts">{{ t("stacks.running", { running: counts.running, total: counts.total }) }}</span>
@@ -179,7 +179,7 @@ async function onRemove(typed: string) {
       <DriftExplanation :stack="stack" />
 
       <div>
-        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
+        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 border-b border-border">
           <button
             v-for="(tb, i) in tabs"
             :id="`tab-${tb.id}`"
@@ -193,8 +193,8 @@ async function onRemove(typed: string) {
             :class="[
               '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
               tab === tb.id
-                ? 'border-teal-700 text-teal-900 dark:border-teal-400 dark:text-teal-100'
-                : 'border-transparent text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+                ? 'border-primary text-primary-ink'
+                : 'border-transparent text-muted-foreground hover:text-foreground',
             ]"
             @click="tab = tb.id"
             @keydown="onTabKey($event, i)"

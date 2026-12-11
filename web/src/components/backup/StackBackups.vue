@@ -97,15 +97,15 @@ function outcomeLabel(state: string): string {
   <div class="space-y-6" data-testid="stack-backups">
     <section
       v-if="admin"
-      class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-3 rounded-xl border border-border bg-card p-5"
       aria-labelledby="backup-now-title"
     >
       <div>
         <h3 id="backup-now-title" class="flex items-center gap-2 text-lg font-semibold">
-          <Play class="size-5 text-zinc-500" aria-hidden="true" />
+          <Play class="size-5 text-muted-foreground" aria-hidden="true" />
           {{ t("backup.now.title") }}
         </h3>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("backup.now.intro") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("backup.now.intro") }}</p>
       </div>
       <UiAlert v-if="showFirstCopy" variant="warning" :title="t('backup.estimate.firstTitle')" data-testid="backup-first-copy">
         <p>{{ t("backup.estimate.firstText") }}</p>
@@ -122,7 +122,7 @@ function outcomeLabel(state: string): string {
         <p>{{ started.queued ? t("backup.now.queued") : t("backup.now.started") }}</p>
         <RouterLink
           :to="{ name: 'operation', params: { id: started.id } }"
-          class="mt-1 inline-block text-teal-800 underline dark:text-teal-300"
+          class="mt-1 inline-block text-primary underline"
           data-testid="backup-started-link"
           >{{ t("backup.now.open") }}</RouterLink
         >
@@ -132,7 +132,7 @@ function outcomeLabel(state: string): string {
 
     <RouterLink
       :to="{ name: 'activity', query: { stack_id: stack.id, stack: stack.name } }"
-      class="inline-block text-sm text-teal-800 hover:underline dark:text-teal-300"
+      class="inline-block text-sm text-primary hover:underline"
       data-testid="backup-activity-link"
       >{{ t("backup.activityLink") }}</RouterLink
     >
@@ -144,16 +144,16 @@ function outcomeLabel(state: string): string {
 
     <section aria-labelledby="copies-title" class="space-y-2">
       <h3 id="copies-title" class="flex items-center gap-2 text-lg font-semibold">
-        <Archive class="size-5 text-zinc-500" aria-hidden="true" />
+        <Archive class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("backup.copies.title") }}
       </h3>
-      <p v-if="copies === null && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-      <p v-else-if="copies && copies.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="copies-empty">
+      <p v-if="copies === null && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+      <p v-else-if="copies && copies.length === 0" class="text-sm text-muted-foreground" data-testid="copies-empty">
         {{ t("backup.copies.empty") }}
       </p>
-      <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[44rem] text-left text-sm" data-testid="copies-table">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.date") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.kind") }}</th>
@@ -163,13 +163,13 @@ function outcomeLabel(state: string): string {
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.state") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="c in copies" :key="c.id" :data-testid="`copy-${c.id}`">
               <td class="px-4 py-2.5 whitespace-nowrap">
                 <RouterLink
                   v-if="c.operation_id"
                   :to="{ name: 'operation', params: { id: c.operation_id } }"
-                  class="text-teal-800 hover:underline dark:text-teal-300"
+                  class="text-primary hover:underline"
                   >{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</RouterLink
                 >
                 <span v-else>{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
@@ -195,26 +195,26 @@ function outcomeLabel(state: string): string {
 
     <section aria-labelledby="downtime-title" class="space-y-2">
       <h3 id="downtime-title" class="flex items-center gap-2 text-lg font-semibold">
-        <History class="size-5 text-zinc-500" aria-hidden="true" />
+        <History class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("backup.downtime.title") }}
       </h3>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("backup.downtime.intro") }}</p>
-      <p v-if="downtime && downtime.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="downtime-empty">
+      <p class="text-sm text-muted-foreground">{{ t("backup.downtime.intro") }}</p>
+      <p v-if="downtime && downtime.length === 0" class="text-sm text-muted-foreground" data-testid="downtime-empty">
         {{ t("backup.downtime.empty") }}
       </p>
-      <div v-else-if="downtime" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <div v-else-if="downtime" class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[32rem] text-left text-sm" data-testid="downtime-table">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.at") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.downtime") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.outcome") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="d in downtime" :key="d.operation_id">
               <td class="px-4 py-2.5 whitespace-nowrap">
-                <RouterLink :to="{ name: 'operation', params: { id: d.operation_id } }" class="text-teal-800 hover:underline dark:text-teal-300">
+                <RouterLink :to="{ name: 'operation', params: { id: d.operation_id } }" class="text-primary hover:underline">
                   {{ formatDateTime(d.at, locale) }}
                 </RouterLink>
               </td>

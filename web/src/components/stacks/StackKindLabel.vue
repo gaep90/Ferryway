@@ -16,7 +16,7 @@ const labels = {
 
 <template>
   <span class="inline-flex items-center gap-1.5 whitespace-nowrap" :data-kind="kind" data-testid="stack-kind">
-    <component :is="icons[kind]" class="size-4 shrink-0 text-zinc-500 dark:text-zinc-400" aria-hidden="true" />
+    <component :is="icons[kind]" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     {{ labels[kind]() }}
   </span>
 </template>
