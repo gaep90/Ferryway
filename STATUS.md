@@ -1,10 +1,10 @@
 # Ferryway – status
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 ## State
-Phase 1. Stages 0–3 done and pushed to the private repo `gaep90/Ferryway`. Stage 4 (inventory,
-definitions, Portainer) in progress.
+Phase 1. Stages 0–4 done. Stages 5, 6, 10 (agent side) and 11 built in parallel tracks and
+integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own track.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -23,12 +23,25 @@ definitions, Portainer) in progress.
   242 (PostgreSQL), 63 web tests. Design: `docs/dev/stage3-design.md`.
 - Public docs: `docs/architecture.md`, `docs/security.md`. Stage 4 tool checks: `spikes/stage4/`.
 
-## In progress
-- Stage 4: `docs/dev/stage4-design.md` (owner decisions of 10 Dec: config-hash drift,
-  include/exclude on volumes/binds/images, step-up for Portainer instances, standalone containers
-  as backup units). Install guide and user manual being written.
-  `./dev e2e` and `./dev e2e-ui` cover stage 4 (agents in Docker-in-Docker node engines,
-  Portainer CE 2.45.5; `FW_PORTAINER_VERSION=2.39.9` for the other line).
+- Stage 4: inventory, definitions (config-hash drift, include/exclude), Portainer instances and
+  agent installation through Portainer. Design: `docs/dev/stage4-design.md`.
+- Integration of 11 Dec (`main`, one Alembic line 0001–0006):
+  - Stage 5: destinations (local/NFS, SMB, SFTP, FTP/FTPS, S3), supervised `rclone serve
+    restic` per destination behind Caddy, repositories, data grants checked per request.
+    `docs/dev/stage5-design.md`.
+  - Stage 6: backup, agent side (journal, stop/copy/restart, health rule, service container
+    with restic) and central side (queue, locks, preparation, results, copies, metadata
+    snapshot, orphan scan, Activity page). Stage 5 grants and a stage 5 adapter
+    (`destinations/backup_storage.py`) are wired in. `docs/dev/stage6-design.md`.
+  - Stage 10, agent side: the `restore.*` operations; one long-operation slot per node shared
+    with the backup. The central side of the restore is not built. `docs/dev/stage10-design.md`.
+  - Stage 11: catalog copy to every enabled destination (`<root>/catalog`), restore of an
+    installation from the setup screen, comparison report. `docs/dev/stage11-design.md`.
+  - Images: central with restic 0.20.0 and rclone 1.76.1 and a `/ferryway` tmpfs; agent with
+    restic 0.20.0 and Compose 5.8.0.
+  - Checks passed on the integrated `main`: py-lint, py-test (+restic), py-test-pg, py-test-data,
+    go-lint, go-test, go-it, go-integration-backup, go-it-restore, web-test, web-build, images,
+    e2e, e2e-ui.
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -39,10 +52,15 @@ definitions, Portainer) in progress.
 - Wave D: stage 12 closing (leak test, i18n audit, headers, full e2e, docs, local images).
 - Prepared on branch `prep-stage5`: stage 5/6 designs and tool checks, retention and schedule modules.
 - Owner questions collected locally, work continues with the stated defaults.
+- 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Stage 4 commit after e2e.
-2. Stage 5: destinations, rclone processes, repositories, data permission per request.
+1. Merge stage 7 (alerts) and set `Runtime.backup_alerts`; stages 8 (schedules, then
+   `notify_round_finished()` of the catalog copy) and 9 (retention, integrity: reconcile the
+   stage 5 in-memory maintenance lock with the stage 6 lock table).
+2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent).
+3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).
+4. Stage 12 closing.
 
 ## Before version 0 (repo goes public)
 - README, `docs/` (architecture, security, recovery), user manual, installation guide. Written
@@ -58,3 +76,9 @@ definitions, Portainer) in progress.
 - Client IP behind the user's reverse proxy: `FERRYWAY_TRUSTED_PROXIES` must be set at deploy.
 - PostgreSQL: no automatic copy before schema migrations yet (only a warning).
 - Central-wide sign-in cap (300 per 15 min) set by the stage 2 fixer: may need an owner decision.
+- A restored central writes and prunes catalog copies on the real destinations at once (stage 11
+  open question 3, default: no pause); to be confirmed.
+- Two repository locks: stage 5 in-memory maintenance lock and the stage 6 lock table; stage 9
+  must use one.
+- Stage 10 integrator notes still open: 0 (stop/start operations), 2 (restore results in the
+  journal), 5 (log lines), 6 (shared health rule), 10 (agent-written definition).
