@@ -632,3 +632,38 @@ export interface RestoreApplyResponse {
   ca_fingerprint: string | null;
   report: RecoveryReport;
 }
+
+/** One destination in the catalog copy state (no secret). */
+export interface CatalogTargetState {
+  label: string;
+  location?: string | null;
+  ok: boolean;
+  /** Last attempt. */
+  at: string;
+  last_success_at: string | null;
+  snapshot_id: string | null;
+  error: string | null;
+  code: string | null;
+}
+
+export interface CatalogCopyState {
+  state: {
+    last_attempt_at?: string;
+    last_success_at?: string;
+    last_reason?: string;
+    last_error?: { ok: false; code: string | null } | null;
+    targets?: Record<string, CatalogTargetState>;
+  };
+  pending: boolean;
+  keep: number;
+}
+
+export interface CatalogCopyResult {
+  key: string;
+  label: string;
+  ok: boolean;
+  skipped: boolean;
+  snapshot_id: string | null;
+  error: string | null;
+  code: string | null;
+}

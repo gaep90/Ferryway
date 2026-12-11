@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, CircleCheck, History, LogIn, Search } from "@lucide/vue";
+import { ArrowLeft, CircleCheck, Eye, EyeOff, History, LogIn, Search } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError } from "@/api/client";
@@ -33,6 +33,7 @@ const CODES: Record<string, string> = {
 
 // The master key stays in this component only and is wiped when it is left or the restore ends.
 const masterKey = ref("");
+const showKey = ref(false);
 const kinds = ref<string[]>(["local"]);
 const kind = ref("local");
 const path = ref("");
@@ -153,17 +154,30 @@ function differenceText(kindName: string): string {
   <div v-else class="space-y-5">
     <p class="text-sm text-zinc-700 dark:text-zinc-300">{{ t("recovery.intro") }}</p>
     <form class="space-y-4" novalidate @submit.prevent="inspect">
-      <UiInput
-        v-model="masterKey"
-        :label="t('recovery.key')"
-        :hint="t('recovery.keyHint')"
-        :error="keyError"
-        mono
-        autocomplete="off"
-        autocapitalize="characters"
-        spellcheck="false"
-        data-testid="restore-key"
-      />
+      <div class="space-y-1">
+        <UiInput
+          v-model="masterKey"
+          :type="showKey ? 'text' : 'password'"
+          :label="t('recovery.key')"
+          :hint="t('recovery.keyHint')"
+          :error="keyError"
+          mono
+          autocomplete="off"
+          autocapitalize="characters"
+          spellcheck="false"
+          data-testid="restore-key"
+        />
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 text-sm text-teal-800 underline-offset-2 hover:underline dark:text-teal-300"
+          :aria-pressed="showKey"
+          data-testid="restore-key-toggle"
+          @click="showKey = !showKey"
+        >
+          <component :is="showKey ? EyeOff : Eye" class="size-4" aria-hidden="true" />
+          {{ showKey ? t("recovery.hideKey") : t("recovery.showKey") }}
+        </button>
+      </div>
       <UiSelect v-model="kind" :label="t('recovery.kind')" :options="kindOptions" data-testid="restore-kind" />
       <UiInput
         v-model="path"

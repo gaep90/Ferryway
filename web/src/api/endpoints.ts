@@ -12,6 +12,8 @@ import type {
   BackupEstimate,
   BackupSettings,
   BackupStarted,
+  CatalogCopyResult,
+  CatalogCopyState,
   Language,
   LogLevel,
   LoginResponse,
@@ -294,4 +296,8 @@ export const recoveryApi = {
       body: { master_key: masterKey, destination, snapshot_id: snapshotId },
     }),
   report: () => request<{ report: RecoveryReport | null }>("GET", "/recovery/report"),
+  catalog: () => request<CatalogCopyState>("GET", "/recovery/catalog"),
+  copy: (recreate = false) =>
+    request<{ results: CatalogCopyResult[] }>("POST", "/recovery/catalog/copy", recreate ? { body: { recreate: true } } : {}),
+  compare: () => request<{ report: RecoveryReport | null }>("POST", "/recovery/compare"),
 };

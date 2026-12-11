@@ -1,7 +1,9 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useAuthStore } from "@/stores/auth";
+import SettingsView from "@/views/SettingsView.vue";
 import SetupView from "@/views/SetupView.vue";
-import { mockApi, mountApp } from "./helpers";
+import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
 
 // Obviously fake values.
 const SETUP_CODE = "TEST-SETU-PCOD-E000";
@@ -73,6 +75,13 @@ describe("restore an existing installation", () => {
     expect(w.text()).toContain("The master key has 52 letters and digits");
     expect(w.text()).toContain("Enter an absolute path");
     expect(api.find("POST", "/setup/restore/inspect")).toHaveLength(0);
+
+    // The key is masked until the user asks to see it.
+    expect(w.get('[data-testid="restore-key"]').attributes("type")).toBe("password");
+    await w.get('[data-testid="restore-key-toggle"]').trigger("click");
+    expect(w.get('[data-testid="restore-key"]').attributes("type")).toBe("text");
+    await w.get('[data-testid="restore-key-toggle"]').trigger("click");
+    expect(w.get('[data-testid="restore-key"]').attributes("type")).toBe("password");
 
     await type(w, "restore-key", MASTER_KEY.toLowerCase());
     await type(w, "restore-path", "/mnt/backup");
@@ -155,5 +164,99 @@ describe("restore an existing installation", () => {
     await flushPromises();
     expect(title(w)).toBe("Setup code");
     expect(w.text()).toContain("Setup code not accepted");
+  });
+});
+
+const COPY_STATE = {
+  state: {
+    last_attempt_at: "2026-12-10T08:00:00+00:00",
+    last_reason: "config_change",
+    last_error: null,
+    targets: {
+      "dest-1": {
+        label: "NAS example",
+        location: "local:/mnt/nas/ferryway/catalog",
+        ok: true,
+        at: "2026-12-10T08:00:00+00:00",
+        last_success_at: "2026-12-10T08:00:00+00:00",
+        snapshot_id: SNAPSHOT,
+        error: null,
+        code: null,
+      },
+      "dest-2": {
+        label: "Offsite example",
+        location: "local:/mnt/offsite/ferryway/catalog",
+        ok: false,
+        at: "2026-12-10T08:00:00+00:00",
+        last_success_at: "2026-12-09T08:00:00+00:00",
+        snapshot_id: SNAPSHOT,
+        error: "the catalog repository is missing at this destination",
+        code: "catalog_not_found",
+      },
+    },
+  },
+  pending: false,
+  keep: 30,
+};
+
+async function mountSettings(user: typeof ADMIN | typeof OBSERVER, locale: "en" | "it" = "en") {
+  const ctx = await mountApp(SettingsView, { path: "/settings", locale });
+  useAuthStore().setUser(user);
+  await flushPromises();
+  return ctx;
+}
+
+describe("settings: catalog copy", () => {
+  it("shows each destination, copies now, recreates a vanished copy and compares again", async () => {
+    const api = mockApi({
+      "GET /portainer-instances": { body: [] },
+      "GET /recovery/catalog": { body: COPY_STATE },
+      "GET /recovery/report": { body: { report: null } },
+      "POST /recovery/catalog/copy": [
+        { body: { results: [{ key: "dest-1", label: "NAS example", ok: true, skipped: true, snapshot_id: SNAPSHOT, error: null, code: null }, { key: "dest-2", label: "Offsite example", ok: false, skipped: false, snapshot_id: null, error: "x", code: "catalog_not_found" }] } },
+        { body: { results: [{ key: "dest-2", label: "Offsite example", ok: true, skipped: false, snapshot_id: SNAPSHOT, error: null, code: null }] } },
+      ],
+      "POST /recovery/compare": { body: { report: REPORT } },
+    });
+    const { wrapper: w } = await mountSettings(ADMIN);
+    const panel = () => w.get('[data-testid="catalog-panel"]');
+    expect(w.get('[data-testid="catalog-target-dest-1"]').text()).toContain("Up to date");
+    const failing = w.get('[data-testid="catalog-target-dest-2"]').text();
+    expect(failing).toContain("Failing");
+    expect(failing).toContain("missing at this destination although it was written there before");
+    expect(panel().text()).toContain("not been compared");
+
+    await w.get('[data-testid="catalog-copy"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/recovery/catalog/copy")[0]?.body).toBeUndefined();
+    expect(w.get('[data-testid="catalog-message"]').text()).toContain("failed on 1 of 2 destinations");
+
+    await w.get('[data-testid="catalog-recreate"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/recovery/catalog/copy")[1]?.body).toEqual({ recreate: true });
+
+    await w.get('[data-testid="catalog-compare"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="catalog-differences"]').text()).toContain("A repository does not open with the master key.");
+    w.unmount();
+  });
+
+  it("says when there is no destination yet, in Italian too", async () => {
+    mockApi({
+      "GET /portainer-instances": { body: [] },
+      "GET /recovery/catalog": { body: { state: {}, pending: false, keep: 30 } },
+      "GET /recovery/report": { body: { report: null } },
+    });
+    const { wrapper: w } = await mountSettings(ADMIN, "it");
+    expect(w.get('[data-testid="catalog-no-targets"]').text()).toContain("nessuna destinazione");
+    w.unmount();
+  });
+
+  it("is not shown to observers", async () => {
+    const api = mockApi({ "GET /portainer-instances": { body: [] } });
+    const { wrapper: w } = await mountSettings(OBSERVER);
+    expect(w.find('[data-testid="catalog-panel"]').exists()).toBe(false);
+    expect(api.find("GET", "/recovery/catalog")).toHaveLength(0);
+    w.unmount();
   });
 });
