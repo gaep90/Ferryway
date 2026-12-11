@@ -22,8 +22,10 @@ All names and addresses below are examples (`example.test`, `/mnt/nas`).
 Try the restore once after installing Ferryway, so you know it works before you need it, but
 **never point a test central at the real destinations**: a restored central is a full copy of
 the production one and, once destinations are configured, it writes its own catalog copies (and
-removes old versions) there. For the test, copy the `catalog/` folder of one destination (see
-below) to a scratch folder on a spare machine, restore from that copy, check the result, then
+removes old versions) there. The restored catalog holds the real destinations with their
+credentials, so the test machine must not be able to reach them (no NAS mount, no network route
+to the SFTP or S3 servers). For the test, copy the `catalog/` folder of one destination (see
+below) to a scratch folder on that spare machine, restore from that copy, check the result, then
 stop and delete the test central.
 
 ## What Ferryway saves for you

@@ -78,7 +78,7 @@ function summary(results: CatalogCopyResult[]): { ok: boolean; text: string } {
   return { ok: false, text: t("recovery.panel.copyFailed", { failed, n: results.length }) };
 }
 
-async function copy(recreate = false) {
+async function copy(recreate?: string) {
   copyBusy.value = true;
   message.value = null;
   try {
@@ -147,7 +147,7 @@ function lastCopy(target: CatalogTargetState): string {
             </p>
             <div v-if="target.code === 'catalog_not_found'" class="space-y-2">
               <UiAlert variant="warning">{{ t("recovery.panel.recreateWarning") }}</UiAlert>
-              <UiButton size="sm" variant="secondary" :loading="copyBusy" data-testid="catalog-recreate" @click="copy(true)">
+              <UiButton size="sm" variant="secondary" :loading="copyBusy" data-testid="catalog-recreate" @click="copy(target.key)">
                 {{ t("recovery.panel.recreate") }}
               </UiButton>
             </div>

@@ -233,7 +233,7 @@ describe("settings: catalog copy", () => {
 
     await w.get('[data-testid="catalog-recreate"]').trigger("click");
     await flushPromises();
-    expect(api.find("POST", "/recovery/catalog/copy")[1]?.body).toEqual({ recreate: true });
+    expect(api.find("POST", "/recovery/catalog/copy")[1]?.body).toEqual({ recreate: "dest-2" });
 
     await w.get('[data-testid="catalog-compare"]').trigger("click");
     await flushPromises();

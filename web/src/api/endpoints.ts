@@ -297,7 +297,8 @@ export const recoveryApi = {
     }),
   report: () => request<{ report: RecoveryReport | null }>("GET", "/recovery/report"),
   catalog: () => request<CatalogCopyState>("GET", "/recovery/catalog"),
-  copy: (recreate = false) =>
-    request<{ results: CatalogCopyResult[] }>("POST", "/recovery/catalog/copy", recreate ? { body: { recreate: true } } : {}),
+  /** ``recreate``: key of the one destination whose vanished catalog copy may be started again. */
+  copy: (recreate?: string) =>
+    request<{ results: CatalogCopyResult[] }>("POST", "/recovery/catalog/copy", recreate ? { body: { recreate } } : {}),
   compare: () => request<{ report: RecoveryReport | null }>("POST", "/recovery/compare"),
 };

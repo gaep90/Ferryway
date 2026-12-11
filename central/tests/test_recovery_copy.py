@@ -509,41 +509,99 @@ async def test_a_vanished_catalog_repository_is_not_recreated(
     tmp_path: Path,
     registry_reset: None,  # noqa: F811
 ) -> None:
-    """An unmounted destination folder must not get a new, empty catalog repository."""
+    """An unmounted destination folder must not get a new, empty catalog repository; the admin
+    can start one again on one destination only."""
     import shutil
 
     await populate(session_factory, keyset())
-    good = tmp_path / "good"
-    bad = tmp_path / "bad"
-    good.mkdir()
-    bad.mkdir()
+    one, two = tmp_path / "one", tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
     provide_destinations(
-        local_access(good, destination_id="dest-1"),
+        local_access(one, destination_id="dest-1"),
+        local_access(two, destination_id="dest-2"),
         locations.DestinationAccess(
-            kind="local", params={"path": "not-absolute"}, destination_id="dest-2", label="bad"
+            kind="local", params={"path": "not-absolute"}, destination_id="dest-3", label="bad"
         ),
     )
     cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory), restic_binary=RESTIC)  # type: ignore[arg-type]
     try:
         first = await cp.copy_now("test")
-        assert [(r.key, r.ok) for r in first] == [("dest-1", True), ("dest-2", False)]
-        catalog_dir = good / "ferryway" / "catalog"
-        shutil.rmtree(good / "ferryway")
+        assert [(r.key, r.ok) for r in first] == [
+            ("dest-1", True),
+            ("dest-2", True),
+            ("dest-3", False),
+        ]
+        shutil.rmtree(one / "ferryway")
+        shutil.rmtree(two / "ferryway")
         async with session_factory() as s:
             await audit.record(s, action="node.revoke", actor="system")
             await s.commit()
         second = await cp.copy_now("test")
         assert [(r.ok, r.code) for r in second] == [
             (False, "catalog_not_found"),
+            (False, "catalog_not_found"),
             (False, "destination_invalid"),
         ]
-        assert not catalog_dir.exists()
+        assert not (one / "ferryway").exists() and not (two / "ferryway").exists()
         async with session_factory() as s:
             state = await settings_store.get(s, copier.CATALOG_STATE)
         target = state["targets"]["dest-1"]
         assert target["ok"] is False and target["last_success_at"]
         assert target["snapshot_id"] == first[0].snapshot_id
-        third = await cp.copy_now("manual", recreate=True)
-        assert third[0].ok and catalog_dir.is_dir()
+        third = await cp.copy_now("manual", recreate="dest-1")
+        assert [(r.key, r.ok, r.code) for r in third[:2]] == [
+            ("dest-1", True, None),
+            ("dest-2", False, "catalog_not_found"),
+        ]
+        assert (one / "ferryway" / "catalog").is_dir()
+        assert not (two / "ferryway").exists()
+    finally:
+        await cp.close()
+
+
+async def test_a_failed_copy_keeps_the_location_of_the_last_success(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    tmp_path: Path,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    """A destination moved to a new place whose first write fails: the state still names the
+    old place, so the next attempt may create the repository at the new one."""
+    old_label = "local:/mnt/old-example/ferryway/catalog"
+    async with session_factory() as s:
+        await settings_store.set_value(
+            s,
+            copier.CATALOG_STATE,
+            {
+                "targets": {
+                    "dest-1": {
+                        "label": "local test destination",
+                        "location": old_label,
+                        "ok": True,
+                        "at": "2026-12-10T08:00:00+00:00",
+                        "last_success_at": "2026-12-10T08:00:00+00:00",
+                        "snapshot_id": "a" * 64,
+                        "digest": "0" * 64,
+                        "error": None,
+                        "code": None,
+                    }
+                }
+            },
+        )
+        await s.commit()
+    provide_destinations(local_access(tmp_path))
+    cp = copier.CatalogCopier(
+        FakeRuntime(migrated, session_factory),  # type: ignore[arg-type]
+        restic_binary=str(tmp_path / "no-restic-here"),
+    )
+    try:
+        results = await cp.copy_now("test")
+        assert [r.ok for r in results] == [False]
+        async with session_factory() as s:
+            state = await settings_store.get(s, copier.CATALOG_STATE)
+        target = state["targets"]["dest-1"]
+        assert target["location"] == old_label
+        assert target["snapshot_id"] == "a" * 64
     finally:
         await cp.close()

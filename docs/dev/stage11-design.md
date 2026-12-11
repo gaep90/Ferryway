@@ -173,9 +173,11 @@ Technical points settled here (no owner decision needed).
     at its current location (state `location` + `last_success_at`). A target that had a copy
     and now answers "repository not found" (exit 10) fails with `catalog_not_found`: an
     unmounted folder must not get a fresh repository on the central's own disk. An admin can
-    ask for a new one (`POST /recovery/catalog/copy` with `{"recreate": true}`, recorded in the
-    `catalog.copy_request` detail; the Settings panel offers it on that error only, with a
-    warning). A destination whose location changed (stage 5 edit) starts a new repository.
+    ask for a new one on one destination (`POST /recovery/catalog/copy` with
+    `{"recreate": "<destination key>"}`, recorded in the `catalog.copy_request` detail; the
+    Settings panel offers it on that error only, with a warning); the other destinations keep
+    the rule. The state's `location` is where the last successful copy is (a failure keeps it),
+    so a destination moved by a stage 5 edit starts a new repository at its new place.
 20. **Admin panel.** Settings → Catalog copy (admins only; observers get 403 on all four
     `/recovery` routes, tested): last copy and failure reason per destination, copy now,
     recreate, the stored comparison report and "compare again". The stage 7 alert remains a

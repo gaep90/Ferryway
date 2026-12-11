@@ -52,7 +52,7 @@ def test_admin_endpoints_need_an_admin(
         assert r.status_code == 200 and r.json()["state"] == {} and r.json()["keep"] == 30
         r = client.post("/api/v1/recovery/catalog/copy")
         assert r.status_code == 200 and r.json() == {"results": []}  # no destination yet
-        r = client.post("/api/v1/recovery/catalog/copy", json={"recreate": True})
+        r = client.post("/api/v1/recovery/catalog/copy", json={"recreate": "dest-1"})
         assert r.status_code == 200 and r.json() == {"results": []}
         r = client.post("/api/v1/recovery/catalog/copy", json={"other": 1})
         assert r.status_code == 422

@@ -195,15 +195,15 @@ class CopyOut(BaseModel):
 
 
 class CopyIn(Input):
-    recreate: bool = False
-    """Start a new catalog repository on a destination whose catalog copy disappeared."""
+    recreate: Annotated[str | None, Field(min_length=1, max_length=256)] = None
+    """Key of the one destination whose vanished catalog copy may be started again."""
 
 
 @admin.post("/catalog/copy")
 async def catalog_copy(
     request: Request, runtime: RuntimeDep, user: AdminUser, db: Db, body: CopyIn | None = None
 ) -> CopyOut:
-    recreate = body.recreate if body is not None else False
+    recreate = body.recreate if body is not None else None
     if runtime.catalog is None:
         raise restore.RecoveryError(
             "the catalog copy is not running", status=503, code="catalog_unavailable"
@@ -214,7 +214,7 @@ async def catalog_copy(
         actor=user.id,
         actor_name=user.username,
         ip=client_ip(request),
-        detail={"recreate": True} if recreate else None,
+        detail={"recreate": recreate} if recreate else None,
     )
     await db.commit()
     results = await runtime.catalog.copy_now("manual", recreate=recreate)

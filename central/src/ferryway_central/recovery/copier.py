@@ -18,8 +18,8 @@ target that already holds it.
 A target that already holds a catalog copy is never re-created automatically: if its catalog
 repository disappears (an unmounted folder, a replaced bucket) the copy fails with
 ``catalog_not_found`` instead of starting a new repository somewhere unexpected. An admin can
-ask for a new one (``copy_now(recreate=True)``). A target whose location changed starts a new
-repository.
+ask for a new one on that target (``copy_now(recreate=<key>)``). A target whose location
+changed since its last successful copy starts a new repository.
 
 State lives in the setting ``catalog.state`` (not exported). Successful copies write no audit
 entry; a failure does (``catalog.copy``, outcome ``failure``) when the target was not already
@@ -147,7 +147,8 @@ class TargetResult:
     def as_state(
         self, at: str, digest: str | None, location: str | None, previous: dict[str, Any]
     ) -> dict[str, Any]:
-        """The target's new state; a failure keeps the last successful copy's fields."""
+        """The target's new state; a failure keeps the last successful copy's fields, its
+        location included (``location`` is where the last successful copy is)."""
         if self.ok:
             return {
                 "label": self.label,
@@ -162,7 +163,7 @@ class TargetResult:
             }
         return {
             "label": self.label,
-            "location": location if location is not None else previous.get("location"),
+            "location": previous.get("location"),
             "ok": False,
             "at": at,
             "last_success_at": previous.get("last_success_at"),
@@ -289,12 +290,13 @@ class CatalogCopier:
     # --- copy ----------------------------------------------------------------------------
 
     async def copy_now(
-        self, reason: str = "manual", *, recreate: bool = False
+        self, reason: str = "manual", *, recreate: str | None = None
     ) -> list[TargetResult]:
         """Write the catalog to every target now. Returns one result per target (empty when
         the central has no key yet or no destination). Never raises: an unexpected error is
-        logged, audited and returned as one failed result without a key. ``recreate`` lets a
-        target whose catalog repository disappeared start a new one."""
+        logged, audited and returned as one failed result without a key. ``recreate`` is the
+        key of one target whose catalog repository disappeared: only that one may start a new
+        repository."""
         runtime = self._runtime
         async with self._lock:
             keys = runtime.keys
@@ -310,14 +312,15 @@ class CatalogCopier:
                 await self._save_safely({}, [failed], None, reason, {})
                 return [failed]
 
-    async def _copy(self, keys: KeySet, reason: str, recreate: bool) -> list[TargetResult]:
+    async def _copy(self, keys: KeySet, reason: str, recreate: str | None) -> list[TargetResult]:
         runtime = self._runtime
         async with runtime.session_factory() as session:
             targets = await locations.catalog_targets(session, keys)
-            state = await settings_store.get(session, CATALOG_STATE)
         if not targets:
             log.info("catalog copy (%s): no destination to write to", reason)
             return []
+        async with runtime.session_factory() as session:
+            state = await settings_store.get(session, CATALOG_STATE)
         where = {t.key: t.location.label for t in targets if t.location is not None}
         try:
             catalog = await catalog_format.read_catalog(runtime.engine)
@@ -365,7 +368,7 @@ class CatalogCopier:
                 continue
             # Never written here before (or moved, or the admin asked): a new repository may be
             # created. Otherwise a missing repository is an error, not a fresh start.
-            create = recreate or not (same_place and previous.get("last_success_at"))
+            create = recreate == target.key or not (same_place and previous.get("last_success_at"))
             results.append(await self._write(target, data, catalog.schema_revision, keys, create))
         await self._save_safely(state, results, digest, reason, where)
         return results
