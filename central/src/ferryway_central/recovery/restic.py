@@ -67,6 +67,9 @@ class RepositoryLocation:
     label: str
     options: tuple[str, ...] = ()
     env: Mapping[str, str] = field(default_factory=dict)
+    hidden: tuple[str, ...] = ()
+    """Further values never shown in a message (a destination password in clear, when the
+    environment holds it obscured)."""
 
     def __repr__(self) -> str:
         return f"RepositoryLocation({self.label!r})"
@@ -198,7 +201,9 @@ class Restic:
         code = proc.returncode
         if code == EXIT_OK:
             return out
-        message = safe_message(err, [self._password, *self.location.env.values()])
+        message = safe_message(
+            err, [self._password, *self.location.env.values(), *self.location.hidden]
+        )
         error_type: type[ResticError] = {
             EXIT_NO_REPOSITORY: RepositoryNotFoundError,
             EXIT_WRONG_PASSWORD: WrongPasswordError,

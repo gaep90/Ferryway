@@ -14,6 +14,8 @@ from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.destinations import recovery_link
 from ferryway_central.recovery import compare, locations
+from ferryway_central.recovery.restic import Restic, ResticError
+from tests import fake_tools
 from tests.agents import add_node
 from tests.destinations_fixtures import (
     Env,
@@ -141,3 +143,19 @@ def test_expected_repositories(env: Env) -> None:
     found = env.call(expected)
     assert found == [compare.ExpectedRepository(str(repo_id), dest["id"], frozenset({SNAP, META}))]
     assert UUID(found[0].id) == repo_id
+
+
+def test_clear_password_never_in_a_restic_error(env: Env) -> None:
+    """rclone may print the clear password of a refused login; the catalog's restic error
+    (shown to admins, logged) never carries it."""
+    access = locations.DestinationAccess(
+        kind="smb",
+        params={"host": "nas.example.test", "user": "backup", "share": "backup"},
+        secrets={"password": fake_tools.WRONG_PASSWORD},
+    )
+    location = locations.catalog_location(access)
+    restic = Restic(location, "test-only-catalog-pw", binary=str(env.settings.restic_program))
+    with pytest.raises(ResticError) as err:
+        env.call(restic.snapshots)
+    assert "login refused" in str(err.value)
+    assert fake_tools.WRONG_PASSWORD not in str(err.value)

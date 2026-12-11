@@ -71,11 +71,13 @@ class RcloneKind:
 
     def location(self, access: DestinationAccess, folder: str) -> RepositoryLocation:
         s = self._settings(access)
+        env = self._env(access, s)
         return RepositoryLocation(
             repository=f"rclone:{kinds.remote_root(s)}/{folder}",
             label=f"{access.kind}:{access.describe()}",
             options=("-o", f"rclone.program={self.tools.rclone}"),
-            env=self._env(access, s),
+            env=env,
+            hidden=tuple(kinds.secret_values(s, env)),
         )
 
     async def list_folders(self, access: DestinationAccess, folder: str) -> list[str] | None:
