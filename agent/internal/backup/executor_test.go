@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"ferryway/agent/internal/longslot"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
@@ -787,5 +788,27 @@ func TestJournalWriteFailures(t *testing.T) {
 	}
 	if !slices.ContainsFunc(h.ex.ResyncEntries(), func(je *agentv1.JournalEntry) bool { return je.GetOperationId() == "op-j1" }) {
 		t.Fatal("in-memory result not in resync")
+	}
+}
+
+func TestSharedSlotWithRestore(t *testing.T) {
+	e := newFakeStack()
+	e.script = okScript
+	h := newHarness(t, e)
+	h.ex.Slot = &longslot.Slot{}
+	if !h.ex.Slot.Acquire("restore-1") { // a restore.* operation holds the node's slot
+		t.Fatal("slot")
+	}
+	h.handle("op-s", params())
+	if r := h.rejected("op-s"); r.GetReason() != agentv1.RejectReason_REJECT_REASON_BUSY || h.ex.Journal.Has("op-s") {
+		t.Fatalf("busy %v", r)
+	}
+	h.ex.Slot.Release("restore-1")
+	h.handle("op-s", params())
+	if r := h.result("op-s"); r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("op-s %v", r)
+	}
+	if got := h.ex.Slot.Holder(); got != "" {
+		t.Fatalf("slot still held by %q", got)
 	}
 }

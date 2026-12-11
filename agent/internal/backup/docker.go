@@ -16,6 +16,7 @@ import (
 
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+	"ferryway/agent/internal/svc"
 )
 
 // Labels of the service containers. LabelComponent is the label every
@@ -108,7 +109,14 @@ func (d *DockerEngine) DockerRootDir(ctx context.Context) (string, error) {
 // DAC_READ_SEARCH, which restic needs to read 0000 files and other users' 0700
 // directories (B3, exit 3 without it); no-new-privileges; no log driver (the
 // output is read through attach); no restart policy; every data mount read-only.
-func ServiceCreateOptions(s ServiceSpec) client.ContainerCreateOptions {
+// Seccomp: Docker's default profile without open_by_handle_at and
+// name_to_handle_at (svc.SeccompProfile): with DAC_READ_SEARCH the default
+// profile allows them, and they open any inode of a filesystem behind a mount.
+func ServiceCreateOptions(s ServiceSpec) (client.ContainerCreateOptions, error) {
+	profile, err := svc.SeccompProfile()
+	if err != nil {
+		return client.ContainerCreateOptions{}, fmt.Errorf("seccomp profile: %w", err)
+	}
 	mounts := make([]mount.Mount, 0, len(s.Mounts))
 	for _, m := range s.Mounts {
 		mm := mount.Mount{Type: mount.TypeBind, Source: m.Source, Target: m.Target, ReadOnly: true}
@@ -122,7 +130,7 @@ func ServiceCreateOptions(s ServiceSpec) client.ContainerCreateOptions {
 		ReadonlyRootfs: true,
 		CapDrop:        []string{"ALL"},
 		CapAdd:         []string{"DAC_READ_SEARCH"},
-		SecurityOpt:    []string{"no-new-privileges"},
+		SecurityOpt:    []string{"no-new-privileges", "seccomp=" + profile},
 		Tmpfs: map[string]string{
 			"/run/fw": "rw,noexec,nosuid,nodev,size=1m,mode=0700",
 			"/tmp":    "rw,nosuid,nodev,size=1g",
@@ -156,7 +164,7 @@ func ServiceCreateOptions(s ServiceSpec) client.ContainerCreateOptions {
 		},
 		HostConfig:       hc,
 		NetworkingConfig: nc,
-	}
+	}, nil
 }
 
 type dockerService struct {
@@ -174,7 +182,11 @@ func (s *dockerService) Done() <-chan int  { return s.done }
 // RunService implements Engine. The container is not removed here: the caller
 // removes it after reading the exit code.
 func (d *DockerEngine) RunService(ctx context.Context, spec ServiceSpec) (Service, error) {
-	created, err := d.API.ContainerCreate(ctx, ServiceCreateOptions(spec))
+	opts, err := ServiceCreateOptions(spec)
+	if err != nil {
+		return nil, err
+	}
+	created, err := d.API.ContainerCreate(ctx, opts)
 	if err != nil {
 		return nil, fmt.Errorf("create service container: %w", err)
 	}

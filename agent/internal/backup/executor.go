@@ -17,6 +17,7 @@ import (
 	cerrdefs "github.com/containerd/errdefs"
 
 	"ferryway/agent/internal/inventory"
+	"ferryway/agent/internal/longslot"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
@@ -119,6 +120,9 @@ type Executor struct {
 	TLS     func() (caPEM, clientPEM []byte, err error)
 	Service ServiceConfig
 	Timing  Timing
+	// Slot is the node's long-operation slot, shared with the restore
+	// operations; nil: this executor's own rule only.
+	Slot *longslot.Slot
 
 	link   Link
 	logs   *LogBook
@@ -250,7 +254,7 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		reject(send, id, agentv1.RejectReason_REJECT_REASON_EXPIRED, "deadline missing or already passed")
 		return
 	}
-	if e.current != nil || e.reserved {
+	if e.current != nil || e.reserved || !e.Slot.Acquire(id) {
 		e.mu.Unlock()
 		reject(send, id, agentv1.RejectReason_REJECT_REASON_BUSY, "another long operation is running")
 		return
@@ -262,6 +266,7 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		e.mu.Lock()
 		e.reserved, e.pendingID, e.pendingCancel = false, "", false
 		e.mu.Unlock()
+		e.Slot.Release(id)
 	}
 
 	p := op.GetBackup()
@@ -1315,6 +1320,7 @@ func (e *Executor) finish(r *run, outcome agentv1.OperationOutcome, detail strin
 	e.results[r.id] = res
 	if e.current == r {
 		e.current = nil
+		e.Slot.Release(r.id)
 	}
 	e.mu.Unlock()
 	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}})

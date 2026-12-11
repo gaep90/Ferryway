@@ -9,20 +9,20 @@ import (
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
-// fakeLong records what the dispatcher hands to the long-operation runner.
-type fakeLong struct {
+// fakeRestore records what the dispatcher hands to the long-operation runner.
+type fakeRestore struct {
 	handled   []string
 	cancelled []string
 	resync    int
 }
 
-func (f *fakeLong) Handles(t string) bool { return strings.HasPrefix(t, "restore.") }
-func (f *fakeLong) Handle(_ context.Context, op *agentv1.Operation, _ Sender) {
+func (f *fakeRestore) Handles(t string) bool { return strings.HasPrefix(t, "restore.") }
+func (f *fakeRestore) Handle(_ context.Context, op *agentv1.Operation, _ Sender) {
 	f.handled = append(f.handled, op.GetOperationId())
 }
-func (f *fakeLong) Cancel(id string) { f.cancelled = append(f.cancelled, id) }
-func (f *fakeLong) Running() string  { return "r1" }
-func (f *fakeLong) ResyncEntries(Sender) []*agentv1.JournalEntry {
+func (f *fakeRestore) Cancel(id string) { f.cancelled = append(f.cancelled, id) }
+func (f *fakeRestore) Running() string  { return "r1" }
+func (f *fakeRestore) ResyncEntries(Sender) []*agentv1.JournalEntry {
 	f.resync++
 	return []*agentv1.JournalEntry{{OperationId: "r1", State: "running"}}
 }
@@ -32,7 +32,7 @@ func TestLongOpsHook(t *testing.T) {
 	if d.ResyncEntries(nil) != nil {
 		t.Fatal("no long runner: no entries")
 	}
-	long := &fakeLong{}
+	long := &fakeRestore{}
 	d.Restore = long
 	rec := &recorder{}
 	deadline := time.Now().Add(time.Minute).UnixMilli()

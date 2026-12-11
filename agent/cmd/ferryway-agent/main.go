@@ -35,6 +35,7 @@ import (
 	"ferryway/agent/internal/dockerx"
 	"ferryway/agent/internal/enroll"
 	"ferryway/agent/internal/inventory"
+	"ferryway/agent/internal/longslot"
 	"ferryway/agent/internal/ops"
 	"ferryway/agent/internal/restore"
 	"ferryway/agent/internal/state"
@@ -145,6 +146,8 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}
 
 	scanner := &inventory.Scanner{API: dc, Hostname: os.Hostname}
+	// One long operation per node: the backup and the restore operations share one slot.
+	slot := &longslot.Slot{}
 	executor, err := newExecutor(cfg, store, dc, scanner, log.With("component", "backup"))
 	if err != nil {
 		return err
@@ -155,13 +158,14 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		return err
 	}
 	execCtx, stopExec := context.WithCancel(ctx)
+	executor.Slot = slot
 	executor.Start(execCtx)
 	defer func() {
 		stopExec()
 		waitExecutor(executor, log)
 	}()
 	restorer := &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, StateDir: store.Dir(),
-		Log: log.With("component", "restore")}
+		Log: log.With("component", "restore"), Slot: slot}
 	if _, err := restorer.Recover(ctx); err != nil {
 		log.Warn("could not check for leftover restore service containers", "error", err.Error())
 	}

@@ -454,10 +454,22 @@ func TestHelperMain(t *testing.T) {
 }
 
 func TestServiceCreateOptions(t *testing.T) {
-	o := ServiceCreateOptions(ServiceSpec{Name: "ferryway-backup-op", OperationID: "op", Image: "img", Cmd: []string{"/a", "b"},
+	o, err := ServiceCreateOptions(ServiceSpec{Name: "ferryway-backup-op", OperationID: "op", Image: "img", Cmd: []string{"/a", "b"},
 		Networks: []string{"n1", "n2"},
 		Mounts:   []Mount{{Volume: true, Source: "v", Target: VolumesRoot + "v"}, {Source: "/srv/x y,z:w", Target: BindsRoot + "/srv/x y,z:w"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	hc := o.HostConfig
+	seccomp := ""
+	for _, opt := range hc.SecurityOpt {
+		if strings.HasPrefix(opt, "seccomp=") {
+			seccomp = opt
+		}
+	}
+	if seccomp == "" || strings.Contains(seccomp, "open_by_handle_at") {
+		t.Fatal("service container without the restricted seccomp profile")
+	}
 	if !hc.ReadonlyRootfs || !slices.Equal(hc.CapDrop, []string{"ALL"}) || !slices.Equal(hc.CapAdd, []string{"DAC_READ_SEARCH"}) ||
 		!slices.Contains(hc.SecurityOpt, "no-new-privileges") || hc.Tmpfs["/run/fw"] == "" || hc.Tmpfs["/tmp"] == "" ||
 		string(hc.NetworkMode) != "n1" || len(o.NetworkingConfig.EndpointsConfig) != 2 {

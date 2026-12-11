@@ -456,6 +456,21 @@ missing build-only image exits 1 and builds nothing.
     the agent into its own data snapshot at backup time (or signed by it), read back by the
     recreate instead of the central-written metadata snapshot.
 
+Integration on the main line (stages 6 and 10 together):
+
+- Note 1: done. `ops.Dispatcher` routes `backup` to the backup executor and `restore.*` to the
+  restore executor; both take the node's one long-operation slot (`internal/longslot`), so a
+  backup and a restore never run at once (the second gets BUSY). Cancel goes to both.
+- Note 3: done. The agent image has restic 0.20.0 at `/usr/local/bin/restic` (stage 6).
+- Note 8: done. The heartbeat reports the running backup, or else the running restore.
+- Resync lists the backup journal entries, then the restore entries.
+- The restore service container takes the stage 4 service-container profile (`svc`: seccomp
+  without `open_by_handle_at`/`name_to_handle_at`, process limit) without its memory limit
+  (restic's memory grows with the repository index); the backup service container gets the
+  same seccomp profile.
+- Still open: notes 0, 2, 4 (checked when the central restore is built), 5, 6, 7 (optional)
+  and 10.
+
 ## Owner questions (defaults adopted)
 
 1. **Bind folders in a restore.** The specification speaks of volumes; copies also hold bind

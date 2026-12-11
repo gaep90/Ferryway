@@ -78,7 +78,13 @@ func (e *Executor) createOptions(own *inventory.Container, s *svcSpec) (client.C
 	if cmd == nil {
 		cmd = []string{AgentBinary, HelperCommand}
 	}
-	opts := svc.ContainerConfig(svc.Spec{Name: e.containerName(s.opID), Image: image, Cmd: cmd, CapAdd: s.caps})
+	opts, err := svc.ContainerConfig(svc.Spec{Name: e.containerName(s.opID), Image: image, Cmd: cmd, CapAdd: s.caps})
+	if err != nil {
+		return opts, fail(agentv1.RestoreFailure_RESTORE_FAILURE_HELPER, "service container profile")
+	}
+	// restic's memory grows with the repository index: no memory limit (like the backup's
+	// service container); the process limit of svc stays.
+	opts.HostConfig.Resources.Memory = 0
 	opts.Config.Labels[LabelOperation] = s.opID
 	opts.Config.Labels[LabelRestore] = "true"
 	opts.HostConfig.Mounts = append(append([]mount.Mount{}, e.HelperMounts...), s.mounts...)

@@ -30,6 +30,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"ferryway/agent/internal/inventory"
+	"ferryway/agent/internal/longslot"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 	"ferryway/agent/internal/state"
 )
@@ -83,7 +84,10 @@ type Executor struct {
 	HelperMounts []mount.Mount // extra mounts given to every service container
 	NamePrefix   string        // "ferryway-svc-"
 	StopGrace    time.Duration // SIGINT then SIGKILL after this (15 s)
-	Poll         time.Duration // container state polling (1 s)
+	// Slot is the node's long-operation slot, shared with the backup; nil: only
+	// one restore at a time.
+	Slot *longslot.Slot
+	Poll time.Duration // container state polling (1 s)
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
@@ -96,10 +100,10 @@ type Executor struct {
 	cancel   context.CancelFunc
 	stopping bool          // Shutdown called: no new operation, short stop grace
 	idle     chan struct{} // closed when the running operation ends
-	seen    map[string]bool
-	order   []string
-	kept    []*kept
-	latest  Sender
+	seen     map[string]bool
+	order    []string
+	kept     []*kept
+	latest   Sender
 }
 
 type kept struct {
@@ -230,6 +234,9 @@ func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (age
 	if e.running != "" {
 		return agentv1.RejectReason_REJECT_REASON_BUSY, "a restore operation is already running", false
 	}
+	if !e.Slot.Acquire(id) {
+		return agentv1.RejectReason_REJECT_REASON_BUSY, "another long operation is running", false
+	}
 	e.running, e.cancel, e.idle = id, cancel, make(chan struct{})
 	e.seen[id] = true
 	e.order = append(e.order, id)
@@ -245,6 +252,7 @@ func (e *Executor) release() {
 	if e.idle != nil {
 		close(e.idle)
 	}
+	e.Slot.Release(e.running)
 	e.running, e.cancel, e.idle = "", nil, nil
 	e.mu.Unlock()
 }
