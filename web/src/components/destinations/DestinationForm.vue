@@ -275,6 +275,7 @@ watch(stepUpOpen, (isOpen) => {
           spellcheck="false"
           data-testid="dest-endpoint"
         />
+        <UiAlert v-if="(form.endpoint ?? '').trim().toLowerCase().startsWith('http://')" variant="warning" data-testid="plain-s3-warning">{{ t("destinations.form.plainS3Warning") }}</UiAlert>
         <div class="grid gap-3 sm:grid-cols-2">
           <UiInput v-model="form.bucket" :label="t('destinations.form.bucket')" :error="errs.bucket" spellcheck="false" data-testid="dest-bucket" />
           <UiInput v-model="form.region" :label="t('destinations.form.region')" spellcheck="false" />

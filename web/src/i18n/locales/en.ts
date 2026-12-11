@@ -1003,6 +1003,8 @@ const en = {
       tlsNone: "Plain FTP, no encryption",
       plainFtpWarning:
         "Plain FTP sends the password and the backup data in clear over the network. Use it only on a network you fully trust, and prefer FTPS.",
+      plainS3Warning:
+        "An http:// address sends the access keys and the backup data in clear over the network. Use it only on a network you fully trust, and prefer https://.",
       advanced: "Advanced FTPS options",
       tls12Only: "TLS 1.2 only",
       tls12OnlyHint:
@@ -1082,6 +1084,7 @@ const en = {
     },
     warnings: {
       plain_ftp: "Plain FTP: password and data in clear",
+      plain_s3: "Plain HTTP: keys and data in clear",
     },
     errors: {
       required: "This field is required.",
@@ -1097,6 +1100,9 @@ const en = {
       stackHasNoDestination: "Choose a destination for this stack first.",
       stackHasRepository: "The copies of this stack are in a repository on its current destination, so it cannot move.",
       repositoryBusy: "The repository is busy with an operation or maintenance. Try again later.",
+      secretsRequired: "The server or its encryption changed: enter the password or keys again.",
+      pathReserved: "This folder overlaps the central's own data. Choose another path.",
+      repositoriesNotFound: "The repositories of this destination are not found with the new settings, so nothing was saved. Check the server, port and user.",
       disabled: "The destination of this stack is disabled. Enable it first.",
     },
   },

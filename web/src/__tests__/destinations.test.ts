@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Destination, TestResult } from "@/api/destinations";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
-import { almostFull, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { ApiError } from "@/api/client";
+import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
 import { useAuthStore } from "@/stores/auth";
 import DestinationsView from "@/views/DestinationsView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
@@ -211,6 +212,18 @@ describe("destinations page", () => {
     w.unmount();
   });
 
+  it("warns about an http:// S3 endpoint", async () => {
+    mockApi({ "GET /destinations": { body: [] } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("s3");
+    await w.get('[data-testid="dest-endpoint"]').setValue("https://s3.example.test");
+    expect(w.find('[data-testid="plain-s3-warning"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-endpoint"]').setValue("http://198.51.100.7:3900");
+    expect(w.get('[data-testid="plain-s3-warning"]').text()).toContain("in clear");
+    w.unmount();
+  });
+
   it("deletes a destination after the typed name and a step-up code, and explains refusals", async () => {
     const api = mockApi({
       "GET /destinations": { body: [NAS] },
@@ -289,5 +302,13 @@ describe("destination helpers", () => {
     expect(formatBytes(1_500_000_000_000, "en")).toBe("1.5 TB");
     expect(almostFull({ space_total: 100 * 1024 ** 3, space_free: 4 * 1024 ** 3 })).toBe(true);
     expect(almostFull({ space_total: null, space_free: null })).toBe(false);
+  });
+
+  it("maps the refusals of a destination change to messages", () => {
+    expect(destinationErrorKey(new ApiError(422, "secrets_required"))).toBe("destinations.errors.secretsRequired");
+    expect(destinationErrorKey(new ApiError(422, "path_reserved"))).toBe("destinations.errors.pathReserved");
+    expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
+      "destinations.errors.repositoriesNotFound",
+    );
   });
 });

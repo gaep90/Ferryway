@@ -1002,6 +1002,8 @@ const it: MessageSchema = {
       tlsNone: "FTP semplice, senza cifratura",
       plainFtpWarning:
         "L'FTP semplice manda la password e i dati dei backup in chiaro sulla rete. Usalo solo su una rete di cui ti fidi del tutto e preferisci l'FTPS.",
+      plainS3Warning:
+        "Un indirizzo http:// manda le chiavi di accesso e i dati dei backup in chiaro sulla rete. Usalo solo su una rete di cui ti fidi del tutto e preferisci https://.",
       advanced: "Opzioni avanzate FTPS",
       tls12Only: "Solo TLS 1.2",
       tls12OnlyHint:
@@ -1081,6 +1083,7 @@ const it: MessageSchema = {
     },
     warnings: {
       plain_ftp: "FTP semplice: password e dati in chiaro",
+      plain_s3: "HTTP semplice: chiavi e dati in chiaro",
     },
     errors: {
       required: "Questo campo è obbligatorio.",
@@ -1096,6 +1099,9 @@ const it: MessageSchema = {
       stackHasNoDestination: "Prima scegli una destinazione per questo stack.",
       stackHasRepository: "Le copie di questo stack sono in un repository sulla sua destinazione attuale, quindi non può spostarsi.",
       repositoryBusy: "Il repository è occupato da un'operazione o da una manutenzione. Riprova più tardi.",
+      secretsRequired: "Il server o la sua cifratura sono cambiati: inserisci di nuovo la password o le chiavi.",
+      pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
+      repositoriesNotFound: "Con le nuove impostazioni i repository di questa destinazione non si trovano, quindi non è stato salvato nulla. Controlla server, porta e utente.",
       disabled: "La destinazione di questo stack è disattivata. Prima attivala.",
     },
   },

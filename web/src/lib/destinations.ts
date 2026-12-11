@@ -233,6 +233,9 @@ const CODES: Record<string, string> = {
   stack_has_repository: "destinations.errors.stackHasRepository",
   repository_busy: "destinations.errors.repositoryBusy",
   destination_disabled: "destinations.errors.disabled",
+  secrets_required: "destinations.errors.secretsRequired",
+  path_reserved: "destinations.errors.pathReserved",
+  repositories_not_found: "destinations.errors.repositoriesNotFound",
 };
 
 /** Message key of an error in the destination flows. */

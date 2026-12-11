@@ -13,6 +13,7 @@ of 10 Dec); several may exist and each stack uses exactly one.
 """
 
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -34,7 +35,7 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Node, Outcome, Stack, User
+from ferryway_central.db.models import Node, Outcome, Role, Stack, User
 from ferryway_central.db.models_destinations import (
     Destination,
     DestinationKind,
@@ -86,7 +87,7 @@ class DestinationOut(BaseModel):
     secrets_set: dict[str, bool]
     """Which secret fields are stored (values are never returned)."""
     warnings: list[str]
-    """``plain_ftp``: password and data travel in clear."""
+    """``plain_ftp``, ``plain_s3``: credentials and data travel in clear."""
     host_key_fingerprint: str | None
     """SHA-256 fingerprint of the pinned SFTP host key."""
     last_test_at: datetime | None
@@ -105,6 +106,10 @@ def _warnings(row: Destination) -> list[str]:
     out = []
     if row.kind == DestinationKind.FTP and row.params.get("tls") == "none":
         out.append("plain_ftp")
+    endpoint = row.params.get("endpoint")
+    is_http = isinstance(endpoint, str) and endpoint.lower().startswith("http://")
+    if row.kind == DestinationKind.S3 and is_http:
+        out.append("plain_s3")
     return out
 
 
@@ -118,7 +123,22 @@ def _fingerprint(row: Destination) -> str | None:
         return None
 
 
-async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> DestinationOut:
+def _is_admin(user: User) -> bool:
+    return user.role == Role.ADMIN.value
+
+
+def _test_for(user: User, result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The stored test result; for observers without the step messages (server errors with
+    host and user names are for administrators only)."""
+    if result is None or _is_admin(user):
+        return result
+    steps = [{**st, "message": None} for st in result.get("steps", []) if isinstance(st, dict)]
+    return {**result, "steps": steps}
+
+
+async def _out(
+    db: Db, keys: KeySet, runtime: Runtime, row: Destination, user: User
+) -> DestinationOut:
     repos = await db.scalar(
         select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
     )
@@ -138,14 +158,14 @@ async def _out(db: Db, keys: KeySet, runtime: Runtime, row: Destination) -> Dest
         enabled=row.enabled,
         status=row.status,
         status_since=row.status_since,
-        last_error=row.last_error,
+        last_error=row.last_error if _is_admin(user) else None,
         process=sup.state(row.id) if sup else "stopped",
         params=dict(row.params),
         secrets_set=store.secret_flags(keys, row),
         warnings=_warnings(row),
         host_key_fingerprint=_fingerprint(row),
         last_test_at=row.last_test_at,
-        last_test_result=row.last_test_result,
+        last_test_result=_test_for(user, row.last_test_result),
         space_total=row.space_total,
         space_used=row.space_used,
         space_free=row.space_free,
@@ -268,6 +288,41 @@ def _require_pinned(s: kinds.Settings) -> None:
         )
 
 
+def _check_reserved(runtime: Runtime, s: kinds.Settings) -> None:
+    """A ``local`` destination folder may not overlap the central's own folders (database and
+    keys, rclone sockets, restic cache) in either direction."""
+    if s.kind != DestinationKind.LOCAL:
+        return
+    full = Path(s.params["path"]) / s.root.lstrip("/")
+    st = runtime.settings
+    own = (st.data_dir, st.rclone_socket_dir, st.restic_cache_dir)
+    reserved = [Path(d).absolute() for d in own]
+    key_file = Path(st.master_key_file).absolute() if st.master_key_file else None
+    if any(full == d or d in full.parents or full in d.parents for d in reserved) or (
+        key_file is not None and full in key_file.parents
+    ):
+        raise DestinationError(
+            "this folder overlaps the central's own data; choose another path",
+            code="path_reserved",
+            status=422,
+        )
+
+
+LOCATION_PARAMS = ("path", "share", "bucket")
+"""Parameters that are part of every repository's path: frozen, like the root folder, while
+repositories exist."""
+CONNECTION_PARAMS = ("host", "port", "user", "domain", "endpoint", "region", "provider")
+"""Parameters that may point at another server or login folder: while repositories exist, a
+change is saved only when a repository still opens there with its stored id."""
+SECRET_BOUND_PARAMS = ("host", "port", "endpoint", "tls")
+"""A change of these needs the secrets typed again: stored credentials are never replayed to
+another server or over another transport."""
+
+
+def _changed(a: kinds.Settings, b: kinds.Settings, keys: tuple[str, ...]) -> bool:
+    return any(a.params.get(k) != b.params.get(k) for k in keys)
+
+
 def _record_test(row: Destination, result: probe.ProbeResult) -> None:
     row.last_test_at = utcnow()
     row.last_test_result = result.as_dict()
@@ -291,10 +346,10 @@ async def _in_use(db: Db, destination_id: UUID) -> None:
 
 @router.get("/destinations")
 async def list_destinations(
-    _user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
+    user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
 ) -> list[DestinationOut]:
     rows = list(await db.scalars(select(Destination).order_by(Destination.name)))
-    return [await _out(db, keys, runtime, r) for r in rows]
+    return [await _out(db, keys, runtime, r, user) for r in rows]
 
 
 class ToolsOut(BaseModel):
@@ -313,15 +368,16 @@ async def tool_versions(_user: CurrentUser, runtime: RuntimeDep) -> ToolsOut:
 
 @router.get("/destinations/{destination_id}")
 async def get_destination(
-    destination_id: UUID, _user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
+    destination_id: UUID, user: CurrentUser, db: Db, keys: Keys, runtime: RuntimeDep
 ) -> DestinationOut:
-    return await _out(db, keys, runtime, await _get(db, destination_id))
+    return await _out(db, keys, runtime, await _get(db, destination_id), user)
 
 
 @router.post("/destinations/test", dependencies=[Depends(require_admin)])
 async def test_form(body: FormIn, db: Db, runtime: RuntimeDep) -> TestOut:
     """Test a form without saving it."""
     s = kinds.validate(body.kind, body.root, body.params, body.secrets)
+    _check_reserved(runtime, s)
     await db.commit()
     return _test_out(await probe.probe(_tools(runtime), s))
 
@@ -345,6 +401,7 @@ async def create_destination(
             )
         s = kinds.validate(body.kind, body.root, body.params, body.secrets)
         _require_pinned(s)
+        _check_reserved(runtime, s)
         await _name_free(db, body.name, None)
         await db.commit()  # no transaction open during the test
     except DestinationError as err:
@@ -378,7 +435,7 @@ async def create_destination(
     sup = _supervisor(runtime)
     if sup is not None and row.enabled:
         await sup.apply(row.id)
-    return await _out(db, keys, runtime, row)
+    return await _out(db, keys, runtime, row, admin)
 
 
 @router.patch("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP, response_model=None)
@@ -405,23 +462,36 @@ async def update_destination(
             stored_secrets=current.secrets,
         )
         _require_pinned(s)
+        _check_reserved(runtime, s)
+        if _changed(s, current, SECRET_BOUND_PARAMS) and current.secrets:
+            try:
+                kinds.validate(row.kind, s.root, s.params, body.secrets or {})
+            except DestinationError:
+                raise DestinationError(
+                    "the server or its encryption changed: enter the credentials again",
+                    code="secrets_required",
+                    status=422,
+                ) from None
         if body.name is not None:
             await _name_free(db, body.name, row.id)
         connection_changed = s != current or (body.enabled is True and not row.enabled)
         restart_needed = connection_changed or (
             body.enabled is not None and body.enabled != row.enabled
         )
-        if s.root != row.root:
-            repos = await db.scalar(
-                select(func.count())
-                .select_from(Repository)
+        known = list(
+            await db.scalars(
+                select(Repository)
                 .where(Repository.destination_id == row.id)
+                .order_by(Repository.created_at)
             )
-            if repos:
-                raise DestinationError(
-                    "the root folder cannot change while repositories live under it",
-                    code="destination_has_repositories",
-                )
+        )
+        if known and (s.root != row.root or _changed(s, current, LOCATION_PARAMS)):
+            raise DestinationError(
+                "the folder cannot change while repositories live under it",
+                code="destination_has_repositories",
+            )
+        sample = next((r for r in known if r.restic_id), None)
+        verify = sample if sample and _changed(s, current, CONNECTION_PARAMS) else None
         if restart_needed:
             await _in_use(db, row.id)
         await db.commit()
@@ -435,6 +505,13 @@ async def update_destination(
         if not result.ok:
             await _refused(db, request, admin, "destination.update", target, "test_failed")
             return _test_failed(result)
+    if verify is not None and not await repositories.opens_at(runtime, s, verify):
+        code = "repositories_not_found"
+        await _refused(db, request, admin, "destination.update", target, code)
+        raise DestinationError(
+            "the destination's repositories are not found with the new settings; nothing was saved",
+            code=code,
+        )
     row = await _get(db, destination_id)
     if restart_needed:
         try:
@@ -463,7 +540,7 @@ async def update_destination(
     sup = _supervisor(runtime)
     if sup is not None and restart_needed:
         await sup.apply(row.id)
-    return await _out(db, keys, runtime, row)
+    return await _out(db, keys, runtime, row, admin)
 
 
 class ConfirmIn(Input):
@@ -578,7 +655,15 @@ class RepositoryOut(BaseModel):
     created_at: datetime
 
 
-async def _repo_out(db: Db, rows: list[Repository]) -> list[RepositoryOut]:
+def _check_for(user: User, result: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The last check or open result; for observers only whether it passed (restic error
+    lines are for administrators)."""
+    if result is None or _is_admin(user):
+        return result
+    return {"ok": result["ok"]} if isinstance(result.get("ok"), bool) else {"ok": False}
+
+
+async def _repo_out(db: Db, rows: list[Repository], user: User) -> list[RepositoryOut]:
     out = []
     for r in rows:
         stack = await db.get(Stack, r.stack_id)
@@ -597,7 +682,7 @@ async def _repo_out(db: Db, rows: list[Repository]) -> list[RepositoryOut]:
                 restic_id=r.restic_id,
                 repo_version=r.repo_version,
                 last_check_at=r.last_check_at,
-                last_check_result=r.last_check_result,
+                last_check_result=_check_for(user, r.last_check_result),
                 created_at=r.created_at,
             )
         )
@@ -606,7 +691,7 @@ async def _repo_out(db: Db, rows: list[Repository]) -> list[RepositoryOut]:
 
 @router.get("/repositories")
 async def list_repositories(
-    _user: CurrentUser,
+    user: CurrentUser,
     db: Db,
     destination_id: Annotated[UUID | None, Query()] = None,
     stack_id: Annotated[UUID | None, Query()] = None,
@@ -616,7 +701,7 @@ async def list_repositories(
         stmt = stmt.where(Repository.destination_id == destination_id)
     if stack_id is not None:
         stmt = stmt.where(Repository.stack_id == stack_id)
-    return await _repo_out(db, list(await db.scalars(stmt)))
+    return await _repo_out(db, list(await db.scalars(stmt)), user)
 
 
 class RepositoryIn(Input):
@@ -656,7 +741,7 @@ async def create_repository(
         Outcome.SUCCESS if repo.status == "ready" else Outcome.FAILURE,
     )
     await db.commit()
-    (out,) = await _repo_out(db, [repo])
+    (out,) = await _repo_out(db, [repo], admin)
     return EnsuredOut(repository=out, created=ensured.created, message=ensured.message)
 
 

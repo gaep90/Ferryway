@@ -22,7 +22,7 @@ from uuid import UUID
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central.db.models import Operation, OperationStatus
+from ferryway_central.db.models import Operation, OperationStatus, Stack
 from ferryway_central.db.models_destinations import (
     DataGrant,
     GrantEndReason,
@@ -47,6 +47,13 @@ END_REASON = {
     OperationStatus.CANCELLED.value: GrantEndReason.CANCELLED,
 }
 """Final operation states that end its grants (``unknown`` keeps them)."""
+
+WRITE_TYPES = frozenset({"backup"})
+"""Operation types that may write to their stack's repository (stage 6 ``backup``). Later
+stages that write (e.g. the source side of a migration, if it is not a ``backup``) add theirs."""
+
+NON_DATA_TYPES = frozenset({"inventory", "definition.read", "stack.size"})
+"""Operation types that never reach a repository: refused for any grant."""
 
 USABLE = (RepositoryStatus.READY.value, RepositoryStatus.CHECK_FAILED.value)
 """Repository states that accept grants: a failed check marks the repository "to verify" and
@@ -73,13 +80,31 @@ async def create(
     mode: GrantMode,
     now: datetime,
 ) -> DataGrant:
-    """A grant for the operation's node on ``repository`` (flushes; the caller commits)."""
+    """A grant for the operation's node on ``repository`` (flushes; the caller commits).
+
+    Refused (``grant_mismatch``) unless the operation is on the repository's stack and its type
+    fits the mode: ``write`` only for a backup by the node of that stack; ``read`` for the
+    reading types (restore, restore test, migration target: possibly on another node), never
+    for the types that do not use a repository."""
     if LOCKS.in_maintenance(repository.id):
         raise DestinationError("the central is maintaining this repository", code="repository_busy")
     if operation.stack_id is None or operation.stack_id != repository.stack_id:
         raise DestinationError(
             "the operation is not on this repository's stack", code="grant_mismatch"
         )
+    if operation.type in NON_DATA_TYPES:
+        raise DestinationError("this operation does not use a repository", code="grant_mismatch")
+    if GrantMode(mode) == GrantMode.WRITE:
+        if operation.type not in WRITE_TYPES:
+            raise DestinationError("only a backup may write to a repository", code="grant_mismatch")
+        stack = await db.get(Stack, repository.stack_id)
+        if stack is None or stack.node_id != operation.node_id:
+            raise DestinationError(
+                "a write grant is only for the node of the repository's stack",
+                code="grant_mismatch",
+            )
+    elif operation.type in WRITE_TYPES:
+        raise DestinationError("a backup needs a write grant", code="grant_mismatch")
     if repository.status not in USABLE:
         raise DestinationError("the repository is not ready", code="repository_not_ready")
     grant = DataGrant(
@@ -196,5 +221,17 @@ async def find_for_request(
             Repository.destination_id == destination_id,
             *_active(now),
         )
+    )
+    return list(rows)
+
+
+async def held_on_repository(db: AsyncSession, repository_id: UUID) -> list[Operation]:
+    """Operations that were granted this repository and are still sent, running or "outcome
+    unknown", whatever the state of the grant itself (expired, or ended by a revocation)."""
+    rows = await db.scalars(
+        select(Operation)
+        .join(DataGrant, DataGrant.operation_id == Operation.id)
+        .where(DataGrant.repository_id == repository_id, Operation.status.in_(IN_PROGRESS))
+        .distinct()
     )
     return list(rows)

@@ -11,9 +11,10 @@ environment only, never stored.
 Exit codes of restic 0.20.0 (https://restic.readthedocs.io/en/stable/075_scripting.html; 10
 and 11 since 0.17.0, 12 since 0.17.1): 10 repository missing, 11 locked, 12 wrong password.
 
-Maintenance (:func:`maintenance`) runs only while no data grant is in force on the repository
-and blocks new grants meanwhile (:mod:`.locks`); restic's own locks are the second layer. Exit
-11 means "busy, retry in the next window" (D4); the central does not use ``--retry-lock``.
+Maintenance (:func:`maintenance`) runs only while no operation granted the repository is in
+progress or "outcome unknown", and blocks new grants meanwhile (:mod:`.locks`); restic's own
+locks are the second layer. Exit 11 means "busy, retry in the next window" (D4); the central
+does not use ``--retry-lock``.
 """
 
 import json
@@ -81,16 +82,40 @@ async def restic_for(
     keys = runtime.keys
     if keys is None:
         raise DestinationError("the central is not set up", code="not_ready", status=503)
-    tools = rclone.Tools.of(runtime.settings)
     settings = store.settings_of(keys, destination)
+    async with restic_with(runtime, settings, repository_id, ca_name=destination.id) as restic:
+        yield restic
+
+
+@asynccontextmanager
+async def restic_with(
+    runtime: Runtime,
+    settings: kinds.Settings,
+    repository_id: UUID,
+    ca_name: object | None = None,
+) -> AsyncIterator[Restic]:
+    """restic on ``repository_id`` with explicit destination settings (also unsaved ones)."""
+    keys = runtime.keys
+    if keys is None:
+        raise DestinationError("the central is not set up", code="not_ready", status=503)
+    tools = rclone.Tools.of(runtime.settings)
     password = keys.repository_password(repository_id)
-    with rclone.remote(tools, settings, ca_name=destination.id) as r:
+    with rclone.remote(tools, settings, ca_name=ca_name) as r:
         env = dict(r.env)
         env["RCLONE_CONFIG"] = "notfound"
         env["RESTIC_PASSWORD"] = password
         env["RESTIC_CACHE_DIR"] = str(tools.cache_dir)
         url = f"rclone:{r.repos}/{repository_id}"
         yield Restic(tools, repository_id, url, env, [password, *r.hidden])
+
+
+async def opens_at(runtime: Runtime, settings: kinds.Settings, repository: Repository) -> bool:
+    """True when ``repository`` opens with ``settings`` and has its stored restic id (used
+    before saving new connection settings of a destination that holds repositories)."""
+    async with restic_with(runtime, settings, repository.id) as restic:
+        result = await restic.run("--no-lock", "cat", "config", "--json")
+    config = _config(result.out) if result.code == 0 else None
+    return config is not None and str(config.get("id", ""))[:64] == repository.restic_id
 
 
 def _config(out: bytes) -> dict[str, Any] | None:
@@ -296,17 +321,19 @@ class Maintenance:
 @asynccontextmanager
 async def maintenance(runtime: Runtime, repository_id: UUID) -> AsyncIterator[Maintenance]:
     """Hold the repository for the central's maintenance: refused (409 ``repository_busy``)
-    while a data grant is in force or another maintenance runs; new grants are refused until
-    it ends."""
+    while an operation that was granted this repository is still sent, running or "outcome
+    unknown" (also after its grant expired or was ended by a revocation: the block stays until
+    the agent reports or an administrator closes the operation; specification), or while
+    another maintenance runs; new grants are refused until it ends."""
     async with LOCKS.guard(repository_id):
         async with runtime.session_factory() as db:
             repo = await db.get(Repository, repository_id)
             if repo is None:
                 raise DestinationError("repository not found", code="not_found", status=404)
-            active = await grants.active_on_repositories(db, [repository_id], utcnow())
+            held = await grants.held_on_repository(db, repository_id)
             destination = await db.get(Destination, repo.destination_id)
             assert destination is not None
-        if active:
+        if held:
             raise DestinationError("an operation is using this repository", code="repository_busy")
         if not LOCKS.mark(repository_id):
             raise DestinationError("maintenance already running", code="repository_busy")

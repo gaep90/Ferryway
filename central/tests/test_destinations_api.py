@@ -238,6 +238,23 @@ def test_observer_reads_but_cannot_change(env: Env) -> None:
             f"/api/v1/destinations/{out['id']}", json={"name": "x"}, headers=step_up(env.c, secret)
         )
         assert r.status_code == 403
+        r = obs.post(
+            "/api/v1/destinations",
+            json=local_form(env.work / "obs", name="obs-example"),
+            headers=step_up(env.c, secret),
+        )
+        assert r.status_code == 403
+        r = obs.request(
+            "DELETE",
+            f"/api/v1/destinations/{out['id']}",
+            json={"name": "nas-example"},
+            headers=step_up(env.c, secret),
+        )
+        assert r.status_code == 403
+        stack = str(uuid.uuid4())
+        r = obs.put(f"/api/v1/stacks/{stack}/destination", json={"destination_id": out["id"]})
+        assert r.status_code == 403
+        assert obs.post("/api/v1/repositories", json={"stack_id": stack}).status_code == 403
 
 
 def test_repository_creation_and_stack_destination(env: Env) -> None:
@@ -509,3 +526,188 @@ def test_check_failed_is_kept_when_the_repository_opens(env: Env) -> None:
     assert _ensure(env, stack_id)["repository"]["status"] == "check_failed"
     env.call(repositories.record_check, env.runtime, repo_id, True, "no errors were found")
     assert _ensure(env, stack_id)["repository"]["status"] == "ready"
+
+
+def test_observers_get_no_server_messages(env: Env) -> None:
+    form = smb_form()
+    out = create_destination(env, form)
+    # A failing saved test leaves a server message (with the user name) on the destination.
+    env.call(_set_wrong_password, env, out["id"])
+    r = env.client.post(f"/api/v1/destinations/{out['id']}/test")
+    assert r.json()["ok"] is False
+    admin_view = env.client.get(f"/api/v1/destinations/{out['id']}").json()
+    assert admin_view["last_error"] and admin_view["last_test_result"]["steps"][0]["message"]
+    r = env.client.post(
+        "/api/v1/users",
+        json={
+            "username": "observer-example",
+            "password": "observer-pass-12345",
+            "role": "observer",
+        },
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 201, r.text
+    with other_client(env.client, headers={"X-Requested-With": "ferryway"}) as obs:
+        enrol_user(obs, env.c, "observer-example", "observer-pass-12345")
+        seen = obs.get(f"/api/v1/destinations/{out['id']}").json()
+        assert seen["last_error"] is None
+        assert all(st["message"] is None for st in seen["last_test_result"]["steps"])
+        assert seen["last_test_result"]["ok"] is False
+
+
+async def _set_wrong_password(env: Env, destination_id: str) -> None:
+    from ferryway_central.destinations import kinds, store
+
+    async with env.runtime.session_factory() as db:
+        row = await db.get(Destination, uuid.UUID(destination_id))
+        assert row is not None
+        current = store.settings_of(env.runtime.keys, row)
+        s = kinds.validate(
+            row.kind,
+            row.root,
+            row.params,
+            {"password": fake_tools.WRONG_PASSWORD},
+            stored_secrets=current.secrets,
+        )
+        store.apply(env.runtime.keys, row, s)
+        await db.commit()
+
+
+def _smb_with_repository(env: Env) -> tuple[dict[str, Any], str]:
+    out = create_destination(env, smb_form())
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, out["id"])
+    repo = _ensure(env, stack_id)["repository"]
+    assert repo["status"] == "ready"
+    return out, repo["id"]
+
+
+def test_changes_that_would_move_repositories_are_refused(env: Env) -> None:
+    out, _repo = _smb_with_repository(env)
+    url = f"/api/v1/destinations/{out['id']}"
+    params = {"host": "nas.example.test", "user": "backup", "share": "backup"}
+
+    def patch(body: dict[str, Any]) -> Any:
+        return env.client.patch(url, json=body, headers=step_up(env.c, env.admin.secret))
+
+    # The share is part of every repository's path: frozen.
+    r = patch({"params": {**params, "share": "other"}})
+    assert r.status_code == 409 and r.json()["code"] == "destination_has_repositories"
+    # Another host: the stored password is not replayed there.
+    r = patch({"params": {**params, "host": "192.0.2.40"}})
+    assert r.status_code == 422 and r.json()["code"] == "secrets_required"
+    # With the password typed again, the repositories are not found there: nothing saved.
+    r = patch({"params": {**params, "host": "192.0.2.40"}, "secrets": {"password": PASSWORD}})
+    assert r.status_code == 409 and r.json()["code"] == "repositories_not_found"
+    assert env.client.get(url).json()["params"]["host"] == "nas.example.test"
+    # A change where the repositories still open is saved (the fake ignores the user name).
+    r = patch({"params": {**params, "user": "backup2"}})
+    assert r.status_code == 200, r.text
+    audit = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.update"))
+    assert [e.detail.get("reason") for e in audit[-4:-1]] == [
+        "destination_has_repositories",
+        "secrets_required",
+        "repositories_not_found",
+    ]
+
+
+def test_ftp_transport_change_needs_the_password_again(env: Env) -> None:
+    form = {
+        "name": "ftp-example",
+        "kind": "ftp",
+        "params": {"host": "ftp.example.test", "user": "backup"},
+        "secrets": {"password": PASSWORD},
+    }
+    out = create_destination(env, form)
+    url = f"/api/v1/destinations/{out['id']}"
+    plain = {"params": {**form["params"], "tls": "none"}}
+    r = env.client.patch(url, json=plain, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 422 and r.json()["code"] == "secrets_required"
+    r = env.client.patch(
+        url,
+        json={**plain, "secrets": {"password": PASSWORD}},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200 and r.json()["warnings"] == ["plain_ftp"]
+
+
+def test_plain_http_s3_is_a_warning(env: Env) -> None:
+    body = {
+        "name": "s3-example",
+        "kind": "s3",
+        "params": {
+            "provider": "Other",
+            "endpoint": "http://198.51.100.7:3900",
+            "bucket": "bucket-a",
+        },
+        "secrets": {"access_key_id": S3_KEY_ID, "secret_access_key": S3_SECRET},
+    }
+    assert create_destination(env, body)["warnings"] == ["plain_s3"]
+    tls_params = {**body["params"], "endpoint": "https://s3.example.test"}
+    https = {**body, "name": "s3-tls", "params": tls_params}
+    assert create_destination(env, https)["warnings"] == []
+
+
+def test_local_path_may_not_overlap_the_central(env: Env) -> None:
+    for path, root in (
+        (env.settings.data_dir, "ferryway"),
+        (env.settings.restic_cache_dir.parent, "cache"),
+        (env.settings.rclone_socket_dir, "ferryway"),
+        (env.settings.data_dir.parent, "ferryway-parent"),
+    ):
+        form = local_form(path, root=root)
+        if path == env.settings.data_dir.parent:
+            form = local_form(Path("/"), root=str(env.settings.data_dir.parent).strip("/"))
+        r = env.client.post(
+            "/api/v1/destinations", json=form, headers=step_up(env.c, env.admin.secret)
+        )
+        assert r.status_code == 422 and r.json()["code"] == "path_reserved", (path, r.text)
+        r = env.client.post(
+            "/api/v1/destinations/test", json={k: v for k, v in form.items() if k != "name"}
+        )
+        assert r.status_code == 422 and r.json()["code"] == "path_reserved"
+    assert rows(env, select(Destination)) == []
+
+
+def test_ready_timeout_counts_as_down(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An rclone that runs but never answers is killed and restarted, and the destination
+    becomes failing after FAILING_AFTER."""
+    monkeypatch.setattr(supervisor, "BACKOFF_MIN", 0.05)
+    monkeypatch.setattr(supervisor, "READY_TIMEOUT", 0.5)
+    monkeypatch.setattr(supervisor, "FAILING_AFTER", 1.0)
+
+    async def silent(path: Path, timeout: float = 2.0) -> bool:
+        return False
+
+    monkeypatch.setattr(supervisor, "socket_answers", silent)
+    out = create_destination(env, local_form(env.work / "nas"))
+    url = f"/api/v1/destinations/{out['id']}"
+    proc = env.runtime.destinations.processes[uuid.UUID(out["id"])]
+    wait_until(lambda: proc.restarts >= 2, timeout=15)
+    wait_until(lambda: env.client.get(url).json()["status"] == "failing", timeout=15)
+    body = env.client.get(url).json()
+    assert body["process"] == "starting" and "did not answer" in body["last_error"]
+
+
+def test_space_read_error_keeps_the_last_values(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ferryway_central.destinations import probe
+
+    out = create_destination(env, local_form(env.work / "nas"))
+    before = env.client.get(f"/api/v1/destinations/{out['id']}").json()
+    assert before["space_free"] is not None
+
+    async def broken(tools: Any, r: Any) -> tuple[None, str]:
+        return None, "couldn't connect"
+
+    monkeypatch.setattr(probe, "free_space", broken)
+    env.call(env.runtime.destinations.refresh_space, uuid.UUID(out["id"]))
+    after = env.client.get(f"/api/v1/destinations/{out['id']}").json()
+    assert after["space_free"] == before["space_free"] and after["space_at"] == before["space_at"]
+
+    async def unsupported(tools: Any, r: Any) -> tuple[None, str]:
+        return None, "not reported"
+
+    monkeypatch.setattr(probe, "free_space", unsupported)
+    env.call(env.runtime.destinations.refresh_space, uuid.UUID(out["id"]))
+    assert env.client.get(f"/api/v1/destinations/{out['id']}").json()["space_free"] is None

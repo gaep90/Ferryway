@@ -101,6 +101,7 @@ def test_write_grant_and_p8_p9(w: World) -> None:
     assert w.ask(w.a, "DELETE", f"data/{H}") == 403
     assert w.ask(w.a, "DELETE", f"index/{H}") == 403
     assert w.ask(w.a, "DELETE", f"keys/{H}") == 403
+    assert w.ask(w.a, "POST", f"keys/{H}") == 403  # a backup never adds a key file
     assert w.ask(w.a, "POST", "config") == 403
     assert w.ask(w.a, "POST", "?create=true") == 403
     assert w.ask(w.a, "PUT", f"data/{H}") == 403
@@ -280,3 +281,92 @@ def test_check_failed_repository_still_accepts_grants(w: World) -> None:
     w.env.call(repositories.record_check, w.env.runtime, w.repo_a, False, "pack damaged")
     start_operation(w.env, w.a.node_id, w.stack_a, w.repo_a)
     assert w.ask(w.a, "GET", "config") == 204
+
+
+def test_unknown_outcome_blocks_maintenance_after_the_grant_expired(w: World) -> None:
+    """The block of an operation in "outcome unknown" stays until it is closed, also after
+    its grant expired (specification: blocks kept until the agent reports or an admin
+    closes the operation)."""
+    from ferryway_central.clock import utcnow
+
+    op, _grant = start_operation(
+        w.env, w.a.node_id, w.stack_a, w.repo_a, deadline=timedelta(minutes=1)
+    )
+    w.env.call(store.finish, w.env.runtime, op, None, OperationStatus.UNKNOWN, "node_disconnected")
+    w.env.c.advance(minutes=30)
+
+    async def expire() -> int:
+        async with w.env.runtime.session_factory() as db:
+            n = await grants.expire(db, utcnow())
+            await db.commit()
+            return n
+
+    assert w.env.call(expire) == 1
+    assert w.ask(w.a, "GET", "config") == 403
+
+    async def maintain() -> str:
+        try:
+            async with repositories.maintenance(w.env.runtime, w.repo_a):
+                return "ran"
+        except DestinationError as err:
+            return err.code
+
+    assert w.env.call(maintain) == "repository_busy"
+    closed = w.env.call(
+        lambda: store.transition(
+            w.env.runtime,
+            op,
+            None,
+            OperationStatus.FAILED,
+            from_=(OperationStatus.UNKNOWN.value,),
+            detail="closed by an administrator",
+        )
+    )
+    assert closed
+    assert w.env.call(maintain) == "ran"
+
+
+def _try_grant(
+    w: World, node_id: str, stack_id: UUID, repo_id: UUID, type_: str, mode: GrantMode
+) -> str:
+    from ferryway_central.clock import utcnow
+    from ferryway_central.db.models import Operation
+    from ferryway_central.db.models_destinations import Repository
+
+    async def go() -> str:
+        async with w.env.runtime.session_factory() as db:
+            op = Operation(
+                type=type_,
+                node_id=UUID(node_id),
+                stack_id=stack_id,
+                status="sent",
+                requested_by="system",
+                params={},
+                deadline_at=utcnow() + timedelta(hours=1),
+            )
+            db.add(op)
+            await db.flush()
+            repo = await db.get(Repository, repo_id)
+            assert repo is not None
+            try:
+                await grants.create(db, operation=op, repository=repo, mode=mode, now=utcnow())
+            except DestinationError as err:
+                return err.code
+            return "created"
+
+    result: str = w.env.call(go)
+    return result
+
+
+def test_grant_type_and_node_must_fit_the_mode(w: World) -> None:
+    write, read = GrantMode.WRITE, GrantMode.READ
+    # A write grant only for a backup, by the node of the repository's stack.
+    assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "backup", write) == "created"
+    assert _try_grant(w, w.b.node_id, w.stack_a, w.repo_a, "backup", write) == "grant_mismatch"
+    assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "restore", write) == "grant_mismatch"
+    # Read: a restore may run on another node (migration target, test node); a backup or an
+    # operation that does not use a repository may not hold a read grant.
+    assert _try_grant(w, w.b.node_id, w.stack_a, w.repo_a, "restore", read) == "created"
+    assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "backup", read) == "grant_mismatch"
+    for type_ in ("inventory", "definition.read", "stack.size"):
+        assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, type_, read) == "grant_mismatch"

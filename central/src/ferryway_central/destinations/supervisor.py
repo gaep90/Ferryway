@@ -9,14 +9,16 @@ destination (specification: the central runs the rclone processes; owner decisio
 - Before every start the socket file is removed: after a SIGKILL or a crash it stays and the new
   process exits with "bind: address already in use" (D2). A SIGTERM removes it.
 - Ready when an HTTP request over the socket gets any answer (``HEAD /<random>/config``
-  answers 404; D2).
+  answers 404; D2). No answer within :data:`READY_TIMEOUT`: the process is killed and counts
+  as down (restart with backoff, ``failing`` after :data:`FAILING_AFTER`).
 - Restart on exit with backoff 1 s to 60 s (full jitter), reset after 60 s up. Down for
   :data:`FAILING_AFTER`: the destination becomes ``failing`` (alert hook: stage 7); up again:
   ``ok``.
 - rclone's log lines go to the logger ``rclone.<destination name>``, secrets replaced by
   ``***``; they hold object paths and server errors, never the environment.
 - Stop: SIGTERM, 10 s, then SIGKILL.
-- Free space: ``rclone about`` every :data:`SPACE_EVERY` (and after each successful test).
+- Free space: ``rclone about`` at the first housekeeping round after startup, then every
+  :data:`SPACE_EVERY` (and after each successful test); a failed read keeps the last values.
 
 A restart fails every backup in flight on that destination (D2: append-only refuses the
 retried upload), so changes to a destination in use are refused by the API.
@@ -26,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import random
 import re
 import secrets
@@ -51,6 +54,7 @@ RESET_AFTER = 60.0
 FAILING_AFTER = 300.0
 STOP_GRACE = 10.0
 READY_TIMEOUT = 30.0
+LOG_LINE_LIMIT = 1024 * 1024
 SPACE_EVERY = timedelta(hours=6)
 HOUSEKEEPING_EVERY = timedelta(minutes=1)
 _LEVELS = {
@@ -140,7 +144,11 @@ class RcloneProcess:
         """Forward log lines; returns the last few (redacted) for the error message."""
         tail: list[str] = []
         while True:
-            raw = await stream.readline()
+            try:
+                raw = await stream.readline()
+            except ValueError:  # a line over the limit: dropped, the stream keeps draining
+                self.log.warning("rclone log line too long, skipped")
+                continue
             if not raw:
                 return tail
             text = rclone.redact(raw.decode("utf-8", "replace").strip(), hidden)
@@ -170,7 +178,17 @@ class RcloneProcess:
                     log.exception("could not record the state of destination %s", self.name)
                 return
             await asyncio.sleep(0.2)
-        log.warning("rclone for destination %s did not answer in time", self.name)
+        log.warning("rclone for destination %s did not answer in time; restarting", self.name)
+        self.last_error = "rclone did not answer in time"
+        self._kill()
+
+    def _kill(self) -> None:
+        """SIGKILL to the child's process group (it runs in its own session)."""
+        proc = self._proc
+        if proc is None or proc.returncode is not None:
+            return
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
 
     async def _attempt(self) -> list[str]:
         """Start rclone once and wait for it to exit; the last error lines."""
@@ -186,18 +204,28 @@ class RcloneProcess:
                     stdout=asyncio.subprocess.DEVNULL,
                     stderr=asyncio.subprocess.PIPE,
                     start_new_session=True,
+                    limit=LOG_LINE_LIMIT,
                 )
             except (FileNotFoundError, PermissionError):
                 self._proc = None
                 return ["rclone program not found"]
             assert self._proc.stderr is not None
+            self.last_error = None
             pump = asyncio.create_task(self._pump(self._proc.stderr, r.hidden))
             ready = asyncio.create_task(self._wait_ready())
-            code = await self._proc.wait()
+            try:
+                code = await self._proc.wait()
+            except asyncio.CancelledError:  # stop() raced the start: never leave rclone behind
+                self._kill()
+                ready.cancel()
+                pump.cancel()
+                raise
             ready.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await ready
             tail = await pump
+            if self.last_error and not tail:
+                tail = [self.last_error]
             if not self._stopping:
                 log.warning("rclone for destination %s exited with code %s", self.name, code)
             return tail
@@ -338,7 +366,10 @@ class RcloneSupervisor:
                 return
             settings = store.settings_of(keys, row)
         with rclone.remote(self.tools, settings) as r:
-            space, _message = await probe.free_space(self.tools, r)
+            space, message = await probe.free_space(self.tools, r)
+        if space is None and message != "not reported":
+            log.warning("could not read the free space of destination %s", row.name)
+            return  # keep the last values
         async with self.runtime.session_factory() as db:
             row = await db.get(Destination, destination_id)
             if row is None:
@@ -351,7 +382,7 @@ class RcloneSupervisor:
     ) -> None:
         """Task: close expired data grants every ``every``, read the free space of every
         running destination every ``space_every``."""
-        last_space = time.monotonic()
+        last_space: float | None = None  # first read at the first round
         while True:
             await asyncio.sleep(every.total_seconds())
             try:
@@ -362,7 +393,8 @@ class RcloneSupervisor:
                     log.info("%d data grants expired", expired)
             except Exception:
                 log.exception("could not close expired data grants")
-            if time.monotonic() - last_space < space_every.total_seconds():
+            every_s = space_every.total_seconds()
+            if last_space is not None and time.monotonic() - last_space < every_s:
                 continue
             last_space = time.monotonic()
             for destination_id in list(self.processes):

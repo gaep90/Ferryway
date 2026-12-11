@@ -16,8 +16,9 @@ Checks, in order (the specification's five checks, plus shape and method):
    create repositories), no ``%``, no ``..``, no ``//``;
 4. a grant in force for (node, repository) whose operation is in progress, assigned to that
    node, on a repository of that destination (:func:`.grants.find_for_request`);
-5. the method fits the grant: ``write`` = GET, HEAD, POST of a named file (never ``config``
-   or a folder), DELETE of a lock file only; ``read`` = GET and HEAD only.
+5. the method fits the grant: ``write`` = GET, HEAD, POST of a named file under ``data``,
+   ``index``, ``snapshots`` or ``locks`` (never ``config``, ``keys`` or a folder), DELETE of a
+   lock file only; ``read`` = GET and HEAD only.
 
 ``rclone serve restic --append-only`` is the second layer: it refuses overwriting a file and
 any delete but a lock's (checks C1, D2).
@@ -49,6 +50,8 @@ _PATH = re.compile(
     r"(?P<rest>config|(?P<type>data|keys|locks|snapshots|index)/(?P<name>[0-9a-f]{64})?)$"
 )
 READ_METHODS = frozenset({"GET", "HEAD"})
+WRITE_TYPES = frozenset({"data", "index", "snapshots", "locks"})
+"""Folders a backup writes to; never ``keys`` (only ``init`` and ``key add`` write there)."""
 
 
 @dataclass(frozen=True)
@@ -82,7 +85,7 @@ def method_allowed(mode: str, method: str, target: Target) -> bool:
     if mode != GrantMode.WRITE.value:
         return False
     if method == "POST":
-        return target.name is not None and not target.is_config
+        return target.name is not None and target.type in WRITE_TYPES
     if method == "DELETE":
         return target.type == "locks" and target.name is not None
     return False
