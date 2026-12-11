@@ -24,7 +24,25 @@ function lookup(key: string): unknown {
   return key.split(".").reduce<unknown>((o, p) => (o as Record<string, unknown> | undefined)?.[p], messages.en);
 }
 
-beforeEach(() => window.localStorage.clear());
+function narrow() {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+  );
+}
+
+async function openDrawer(w: Awaited<ReturnType<typeof mountShell>>["wrapper"]) {
+  // Not focused first: Safari does not focus a button on click, so focus return cannot rely on
+  // whatever had focus when the drawer opened.
+  (document.activeElement as HTMLElement | null)?.blur();
+  await w.get('[data-testid="menu-open"]').trigger("click");
+  await flushPromises();
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  document.documentElement.classList.remove("dark");
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
@@ -86,22 +104,39 @@ describe("application shell", () => {
 
   it("collapses to icons, keeps the names for assistive technology and remembers the choice", async () => {
     const first = await mountShell(ADMIN);
-    const toggle = first.wrapper.get('[data-testid="sidebar-toggle"]');
-    expect(toggle.attributes("aria-expanded")).toBe("true");
-    expect(toggle.text()).toBe("Collapse sidebar");
-    await toggle.trigger("click");
-    expect(toggle.attributes("aria-expanded")).toBe("false");
+    const toggle = () => first.wrapper.get('[data-testid="sidebar-toggle"]');
+    expect(toggle().text()).toBe("Collapse sidebar");
+    // The label already says what the button does next: no aria-expanded on a sidebar that never hides.
+    expect(toggle().attributes("aria-expanded")).toBeUndefined();
+    expect(toggle().attributes("aria-controls")).toBeUndefined();
+    await toggle().trigger("click");
+    await flushPromises();
+    expect(toggle().text()).toBe("Expand sidebar");
     expect(window.localStorage.getItem("ferryway.sidebar")).toBe("collapsed");
     const link = first.wrapper.get('[data-testid="nav-nodes"]');
     expect(link.text()).toBe("Nodes");
     expect(link.get("span").classes()).toContain("sr-only");
-    expect(link.attributes("title")).toBe("Nodes");
+    // The name also shows beside the icon on keyboard focus, not only on hover.
+    expect(document.querySelector('[data-testid="collapsed-hint"]')).toBeNull();
+    await link.trigger("focus");
+    await flushPromises();
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="collapsed-hint"]')?.textContent).toContain("Nodes"));
     first.wrapper.unmount();
 
     const second = await mountShell(ADMIN);
     expect(second.wrapper.get('[data-testid="sidebar"]').attributes("data-collapsed")).toBe("true");
     expect(second.wrapper.get('[data-testid="sidebar-toggle"]').text()).toBe("Expand sidebar");
     second.wrapper.unmount();
+  });
+
+  it("skips an entry whose route needs parameters instead of failing", async () => {
+    const mounted = await mountApp(AppShell, { path: "/" });
+    mounted.router.addRoute({ path: "/restore/:id", name: "restore", component: Stub });
+    useAuthStore().setUser({ ...ADMIN, disabled: false });
+    await flushPromises();
+    expect(navNames(mounted.wrapper)).not.toContain("restore");
+    expect(navNames(mounted.wrapper)).toContain("stacks");
+    mounted.wrapper.unmount();
   });
 
   it("still works when the browser blocks storage", async () => {
@@ -119,34 +154,89 @@ describe("application shell", () => {
   });
 
   it("on a narrow screen opens the navigation in a drawer that Escape and navigation close", async () => {
-    vi.stubGlobal(
-      "matchMedia",
-      vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
-    );
+    narrow();
     const { wrapper: w, router } = await mountShell(ADMIN);
     expect(w.find('[data-testid="sidebar-nav"]').exists()).toBe(false);
-    const open = w.get('[data-testid="menu-open"]');
-    expect(open.attributes("aria-label")).toBe("Open menu");
-    expect(open.attributes("aria-expanded")).toBe("false");
+    const open = () => w.get('[data-testid="menu-open"]');
+    expect(open().attributes("aria-label")).toBe("Open menu");
+    expect(open().attributes("aria-expanded")).toBe("false");
+    expect(open().attributes("aria-controls")).toBeUndefined();
 
-    await open.trigger("click");
-    await flushPromises();
+    await openDrawer(w);
     const drawer = () => document.querySelector('[data-testid="drawer"]');
     expect(drawer()?.getAttribute("role")).toBe("dialog");
     expect(drawer()?.querySelectorAll('[data-testid="sidebar-nav"]')).toHaveLength(1);
-    expect(open.attributes("aria-expanded")).toBe("true");
+    expect(open().attributes("aria-expanded")).toBe("true");
+    expect(open().attributes("aria-controls")).toBe(drawer()?.id);
+    expect(document.querySelector('[data-testid="drawer-title"]')?.textContent).toContain("Ferryway menu");
 
+    // Closing gives focus back to the menu button, not to the page body.
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await flushPromises();
     expect(drawer()).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(open().element));
 
-    await open.trigger("click");
-    await flushPromises();
+    await openDrawer(w);
     expect(drawer()).not.toBeNull();
     await router.push("/nodes");
     await flushPromises();
     await nextTick();
     expect(drawer()).toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(open().element));
+    w.unmount();
+  });
+
+  it("on a narrow screen opens the user menu inside the drawer", async () => {
+    narrow();
+    const api = mockApi({ "POST /auth/logout": { status: 204 } });
+    const { wrapper: w, router } = await mountShell(ADMIN);
+    await openDrawer(w);
+    const drawer = () => document.querySelector('[data-testid="drawer"]');
+    const menu = () => document.querySelector('[data-testid="user-menu-content"]');
+    const trigger = () => drawer()!.querySelector('[data-testid="user-menu"]') as HTMLElement;
+
+    trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+    expect(menu()).not.toBeNull();
+    (document.querySelector('[data-testid="menu-theme-dark"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(menu()).toBeNull();
+    expect(drawer()).not.toBeNull();
+
+    // The first Escape closes only the menu, the second the drawer.
+    trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+    expect(menu()).not.toBeNull();
+    (document.activeElement ?? document).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flushPromises();
+    expect(menu()).toBeNull();
+    expect(drawer()).not.toBeNull();
+
+    trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flushPromises();
+    (document.querySelector('[data-testid="menu-sign-out"]') as HTMLElement).click();
+    await flushPromises();
+    await nextTick();
+    expect(api.find("POST", "/auth/logout")).toHaveLength(1);
+    expect(router.currentRoute.value.name).toBe("login");
+    expect(drawer()).toBeNull();
+    w.unmount();
+  });
+
+  it("keeps the language when the account does not save it, and says so", async () => {
+    mockApi({ "PATCH /auth/me": { status: 500, body: { detail: "boom" } } });
+    const { wrapper: w } = await mountShell(ADMIN);
+    await w.get('[data-testid="user-menu"]').trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    (document.querySelector('[data-testid="menu-lang-it"]') as HTMLElement).click();
+    await flushPromises();
+    expect(document.documentElement.lang).not.toBe("it");
+    expect(w.get('[data-testid="nav-nodes"]').text()).toBe("Nodes");
+    const alert = w.get('[data-testid="language-error"]');
+    expect(alert.get('[role="alert"]').text()).toContain("The language was not saved to your account");
+    await alert.get("button").trigger("click");
+    expect(w.find('[data-testid="language-error"]').exists()).toBe(false);
     w.unmount();
   });
 

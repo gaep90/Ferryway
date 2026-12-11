@@ -74,7 +74,13 @@ export function visibleNav(router: Router, isAdmin: boolean): { label: string | 
     label: group.label,
     items: group.items.flatMap((item) => {
       if (!router.hasRoute(item.name)) return [];
-      const target = router.resolve({ name: item.name });
+      let target;
+      try {
+        target = router.resolve({ name: item.name });
+      } catch {
+        // A route that needs parameters (/restore/:id) is not a page the sidebar can open.
+        return [];
+      }
       if (target.meta.admin && !isAdmin) return [];
       return [{ ...item, path: target.path }];
     }),

@@ -34,7 +34,7 @@
   --fw-ring: #0b5cad;
 
   /* Status */
-  --fw-success: #17794a;
+  --fw-success: #16744a;
   --fw-success-soft: #e8f5ee;
   --fw-success-line: #8fcca9;
   --fw-success-ink: #0d4a2c;
@@ -110,6 +110,9 @@
 }
 
 @theme inline {
+  /* Drop Tailwind's default palette: only the tokens below exist, so a stray "teal-600" builds no colour. */
+  --color-*: initial;
+
   --color-background: var(--fw-background);
   --color-card: var(--fw-card);
   --color-muted: var(--fw-muted);

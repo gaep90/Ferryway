@@ -38,7 +38,7 @@ const TEXT: [string, string[]][] = [
   ["primary-ink", ["primary-soft"]],
   ["danger-foreground", ["danger", "danger-hover"]],
   ...(["success", "warning", "danger", "info"].flatMap((s) => [
-    [s, surfaces],
+    [s, [...surfaces, "accent"]],
     [`${s}-ink`, [`${s}-soft`]],
   ]) as [string, string[]][]),
   ["code-foreground", ["code"]],
@@ -48,7 +48,7 @@ const TEXT: [string, string[]][] = [
 ];
 const NON_TEXT: [string, string[]][] = [
   ["input", [...surfaces, "accent"]],
-  ["ring", surfaces],
+  ["ring", [...surfaces, "accent", "primary-soft"]],
   ["primary", ["primary-soft", "card"]],
 ];
 

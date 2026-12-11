@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronsUpDown, Languages, LogOut, Palette } from "@lucide/vue";
+import { Check, ChevronsUpDown, Languages, LogOut, Palette, X } from "@lucide/vue";
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -12,13 +12,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "reka-ui";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { isLocale, languageName, SUPPORTED_LOCALES, useLocale } from "@/i18n";
+import { errorKey } from "@/lib/errors";
 import { setTheme, THEME_PREFS, themePref, type ThemePref } from "@/lib/theme";
 import { useAuthStore } from "@/stores/auth";
 import RoleBadge from "./RoleBadge.vue";
+import UiAlert from "./ui/UiAlert.vue";
 
 withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false });
 
@@ -34,14 +36,19 @@ const themeLabels = computed<Record<ThemePref, string>>(() => ({
   dark: t("theme.dark"),
 }));
 
+// Shown outside the menu, which closes on select; not teleported, so it stays inside the drawer.
+const languageError = ref<string | null>(null);
+
 async function chooseLanguage(value: unknown) {
   if (!isLocale(value) || value === locale.value) return;
-  setLocale(value);
+  languageError.value = null;
   try {
-    // Saved on the account, like the choice on the Settings page.
+    // Saved on the account first, like the choice on the Settings page: the page switches only
+    // once the account has it, so the two never disagree.
     await auth.setLanguage(value);
-  } catch {
-    // The language still applies to this page; Settings reports errors when saving there.
+    setLocale(value);
+  } catch (err) {
+    languageError.value = errorKey(err);
   }
 }
 
@@ -125,4 +132,19 @@ const labelClass = "flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-semibold
       </DropdownMenuContent>
     </DropdownMenuPortal>
   </DropdownMenuRoot>
+  <div v-if="languageError" class="fixed right-4 bottom-4 z-50 w-80 max-w-[calc(100vw-2rem)] shadow-xl" data-testid="language-error">
+    <UiAlert variant="error" :title="t('nav.languageNotSaved')">
+      <div class="flex items-start gap-2">
+        <span class="flex-1">{{ t(languageError) }}</span>
+        <button
+          type="button"
+          class="-mt-0.5 -mr-1 inline-flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-danger-line/40"
+          :aria-label="t('common.close')"
+          @click="languageError = null"
+        >
+          <X class="size-4" aria-hidden="true" />
+        </button>
+      </div>
+    </UiAlert>
+  </div>
 </template>

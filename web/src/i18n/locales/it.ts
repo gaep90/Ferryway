@@ -31,7 +31,7 @@ const it: MessageSchema = {
     restore: "Ripristino",
     alerts: "Avvisi",
     groups: {
-      work: "Lavoro",
+      work: "Operazioni",
       infrastructure: "Infrastruttura",
       system: "Sistema",
     },
@@ -39,7 +39,8 @@ const it: MessageSchema = {
     expand: "Espandi la barra laterale",
     openMenu: "Apri il menu",
     closeMenu: "Chiudi il menu",
-    menuTitle: "Menu",
+    menuTitle: "Menu di {app}",
+    languageNotSaved: "La lingua non è stata salvata sull'account",
     accountMenu: "Account e preferenze",
     skip: "Vai al contenuto",
   },
