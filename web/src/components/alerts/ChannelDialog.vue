@@ -131,7 +131,8 @@ function payload(): ChannelInput {
     input.telegram = {
       chat_id: form.chatId.trim(),
       ...(form.token ? { token: form.token.trim() } : {}),
-      ...(form.apiUrl.trim() ? { api_url: form.apiUrl.trim() } : {}),
+      // Always sent: an empty field means the public Bot API server (omitted would keep the stored one).
+      api_url: form.apiUrl.trim() || null,
     };
   } else {
     input.webhook = {

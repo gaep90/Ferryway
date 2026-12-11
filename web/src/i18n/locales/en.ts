@@ -1505,7 +1505,7 @@ const en = {
     events: {
       stack_not_restarted: {
         name: "Stack not running after an operation",
-        title: "Stack {stack} on {node} did not come back up after an operation",
+        title: "Stack {stack} on {node} did not come back up after an operation (container {container}: {container_state})",
         resolved: "Stack {stack} on {node} is running again",
       },
       integrity_check_failed: {
@@ -1580,8 +1580,8 @@ const en = {
       },
       round_summary: {
         name: "End of round summary",
-        title: "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped",
-        resolved: "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped",
+        title: "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}",
+        resolved: "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}",
       },
     },
     message: {
@@ -1704,6 +1704,7 @@ const en = {
       placeholder_unknown: "The body template uses a placeholder that does not exist.",
       body_invalid: "The body template does not give valid JSON. Check quotes and commas.",
       secret_missing: "Enter the token or URL: this channel has none saved yet.",
+      secrets_required: "The address changed: enter the token, the header values and the signing secret again. Saved secrets are only sent to the address they were entered for.",
       not_lasting: "Only alerts about a lasting problem can be closed.",
       already_closed: "This alert is already closed.",
       decrypt_failed: "The saved channel settings cannot be read. Enter them again.",

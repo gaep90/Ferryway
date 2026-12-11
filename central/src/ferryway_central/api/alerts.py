@@ -3,7 +3,8 @@
 - ``/alerts`` (every role): list, summary for the unread badge, detail with deliveries, mark
   read (each user's own state). Closing an alert by hand needs the admin role.
 - ``/alerts/channels`` (admin only, also for reading): Telegram and webhook channels. Secret
-  parameters are write-only: an empty value on update keeps the stored one.
+  parameters are write-only: an empty value on update keeps the stored one, but only while the
+  destination (scheme, host, port) stays the same; otherwise ``secrets_required``.
 - ``/alerts/settings``: public web address for links and alert retention (every role reads,
   admins write).
 - ``/health`` (no session): status only, for external monitors.
@@ -286,9 +287,11 @@ async def close_alert(alert_id: UUID, request: Request, admin: AdminUser, db: Db
     row = await _alert(db, alert_id)
     if not EVENTS[EventId(row.event)].lasting:
         raise ChannelError("only lasting alerts can be closed", code="not_lasting", status=409)
-    if row.status != AlertStatus.OPEN.value:
+    # Locked like the system's own close, so a parallel close queues "resolved" only once.
+    locked = await service.find_open(db, row.event, row.key, lock=True)
+    if locked is None or locked.id != row.id:
         raise ChannelError("the alert is already closed", code="already_closed", status=409)
-    await service.close(db, row, by=str(admin.id))
+    await service.close(db, locked, by=str(admin.id))
     await audit.record(
         db,
         action="alert.close",
@@ -365,15 +368,16 @@ class TelegramIn(Input):
     token: SecretText | None = None
     chat_id: Annotated[str, Field(min_length=1, max_length=70)]
     api_url: Annotated[str, Field(min_length=1, max_length=512)] | None = None
+    """Omitted: the stored server (on create the public one); null: the public server."""
 
 
 class WebhookIn(Input):
+    """Omitted fields keep the stored values (on create: the defaults)."""
+
     url: SecretText | None = None
-    method: Literal["POST", "PUT", "PATCH", "GET"] = "POST"
-    headers: Annotated[list[HeaderIn], Field(max_length=channels.MAX_HEADERS)] = Field(
-        default_factory=list
-    )
-    body_format: Literal["json", "form", "text"] = "json"
+    method: Literal["POST", "PUT", "PATCH", "GET"] | None = None
+    headers: Annotated[list[HeaderIn], Field(max_length=channels.MAX_HEADERS)] | None = None
+    body_format: Literal["json", "form", "text"] | None = None
     body_template: Annotated[str, Field(max_length=channels.MAX_TEMPLATE)] | None = None
     hmac_secret: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     hmac_remove: bool = False
@@ -458,14 +462,27 @@ def _language(value: str) -> str:
     return value
 
 
+def _moved() -> ChannelError:
+    return ChannelError(
+        "the destination changed: enter the stored secrets again", code="secrets_required"
+    )
+
+
 def _telegram(body: TelegramIn, stored: TelegramConfig | None) -> TelegramConfig:
-    token = body.token or (stored.token if stored else None)
+    if "api_url" in body.model_fields_set:
+        api_url = body.api_url or channels.TELEGRAM_API
+    else:
+        api_url = stored.api_url if stored else channels.TELEGRAM_API
+    token = body.token
+    if token is None and stored is not None:
+        # The stored token only goes to the server it was entered for.
+        if channels.origin(api_url) != channels.origin(stored.api_url):
+            raise _moved()
+        token = stored.token
     if not token:
         raise ChannelError("the bot token is missing", code="secret_missing")
     return channels.validate_telegram(
-        TelegramConfig(
-            token=token, chat_id=body.chat_id, api_url=body.api_url or channels.TELEGRAM_API
-        )
+        TelegramConfig(token=token, chat_id=body.chat_id, api_url=api_url)
     )
 
 
@@ -473,25 +490,42 @@ def _webhook(body: WebhookIn, stored: WebhookConfig | None) -> WebhookConfig:
     url = body.url or (stored.url if stored else None)
     if not url:
         raise ChannelError("the URL is missing", code="secret_missing")
-    old_headers = {h.name.lower(): h.value for h in stored.headers} if stored else {}
-    headers = []
-    for header in body.headers:
-        value = header.value if header.value is not None else old_headers.get(header.name.lower())
-        if value is None:
-            raise ChannelError("a header value is missing", code="channel_invalid")
-        headers.append(Header(name=header.name, value=value))
-    secret = None if body.hmac_remove else body.hmac_secret
-    if secret is None and not body.hmac_remove and stored is not None:
-        secret = stored.hmac_secret
+    reused = False  # a header value or the signing secret comes from the stored settings
+    headers: list[Header]
+    if body.headers is None:
+        headers = list(stored.headers) if stored else []
+        reused = bool(headers)
+    else:
+        old_headers = {h.name.lower(): h.value for h in stored.headers} if stored else {}
+        headers = []
+        for header in body.headers:
+            value = header.value
+            if value is None:
+                value = old_headers.get(header.name.lower())
+                if value is None:
+                    raise ChannelError("a header value is missing", code="channel_invalid")
+                reused = True
+            headers.append(Header(name=header.name, value=value))
+    secret: str | None
+    if body.hmac_remove:
+        secret = None
+    elif body.hmac_secret is not None:
+        secret = body.hmac_secret
+    else:
+        secret = stored.hmac_secret if stored else None
+        reused = reused or secret is not None
+    # Stored secrets only go to the scheme, host and port they were entered for.
+    if stored is not None and reused and channels.origin(url) != channels.origin(stored.url):
+        raise _moved()
     template = body.body_template
     if template is None:
         template = stored.body_template if stored else channels.DEFAULT_TEMPLATE
     return channels.validate_webhook(
         WebhookConfig(
             url=url,
-            method=body.method,
+            method=body.method or (stored.method if stored else "POST"),
             headers=headers,
-            body_format=body.body_format,
+            body_format=body.body_format or (stored.body_format if stored else "json"),
             body_template=template,
             hmac_secret=secret,
         )

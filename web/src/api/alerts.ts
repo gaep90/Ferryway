@@ -118,7 +118,8 @@ export interface TelegramInput {
   /** Omitted: keep the stored token. */
   token?: string;
   chat_id: string;
-  api_url?: string;
+  /** Omitted: keep the stored server; null: the public Bot API server. */
+  api_url?: string | null;
 }
 
 export interface WebhookInput {

@@ -7,7 +7,8 @@ deliveries are written together with the change that caused them. The delivery w
 - Lasting event: at most one open alert per ``(event, key)``, held by a partial unique index.
   A repeat while open only counts (``occurrences``, ``last_seen_at``) and sends nothing.
 - :func:`close_alert` closes it and queues a "resolved" message for each channel that was sent
-  the opening one; an opening message still waiting is cancelled instead.
+  the opening one; an opening message still waiting is cancelled instead. When that message
+  was already on its way, the worker records it as sent and queues the "resolved" one.
 - One-shot event: created closed, a message for each matching channel.
 """
 
@@ -209,30 +210,39 @@ async def close(
     alert.closed_at = now
     alert.closed_by = by
     await db.flush()
+    # Locked: the worker records a send under the same lock, so an opening message that was
+    # being sent while the alert closed is seen either as sent here or as cancelled there.
     openings = list(
         await db.scalars(
-            select(AlertDelivery).where(
+            select(AlertDelivery)
+            .where(
                 AlertDelivery.alert_id == alert.id,
                 AlertDelivery.kind == DeliveryKind.OPEN.value,
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
     )
     for delivery in openings:
         if delivery.status == DeliveryStatus.PENDING.value:
             delivery.status = DeliveryStatus.CANCELLED.value
         elif delivery.status == DeliveryStatus.SENT.value:
-            db.add(
-                AlertDelivery(
-                    alert_id=alert.id,
-                    channel_id=delivery.channel_id,
-                    kind=DeliveryKind.RESOLVED.value,
-                    status=DeliveryStatus.PENDING.value,
-                    next_attempt_at=now,
-                    created_at=now,
-                )
-            )
+            queue_resolved(db, alert, delivery.channel_id, now)
     await db.flush()
     log.info("alert closed: %s (%s)", alert.event, alert.id)
+
+
+def queue_resolved(db: AsyncSession, alert: Alert, channel_id: UUID, now: datetime) -> None:
+    db.add(
+        AlertDelivery(
+            alert_id=alert.id,
+            channel_id=channel_id,
+            kind=DeliveryKind.RESOLVED.value,
+            status=DeliveryStatus.PENDING.value,
+            next_attempt_at=now,
+            created_at=now,
+        )
+    )
 
 
 async def close_alert(

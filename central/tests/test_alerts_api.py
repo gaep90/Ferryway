@@ -227,6 +227,70 @@ def test_channel_validation(env: tuple[TestClient, Admin], rx: FakeReceiver) -> 
     assert client.post("/api/v1/alerts/channels", json=body).status_code == 201
 
 
+def test_stored_secrets_stay_with_their_destination(
+    env: tuple[TestClient, Admin], rx: FakeReceiver
+) -> None:
+    client, _admin = env
+    tg = client.post("/api/v1/alerts/channels", json=telegram_body(rx)).json()
+    wh = client.post(
+        "/api/v1/alerts/channels",
+        json=webhook_body(rx, method="PUT", body_format="text", body_template="{{title}}"),
+    ).json()
+    with fake_receiver(telegram_token=TOKEN) as other:
+        # Telegram: another server needs the token again; leaving api_url out keeps the server.
+        r = client.patch(
+            f"/api/v1/alerts/channels/{tg['id']}",
+            json={"telegram": {"chat_id": "-100123", "api_url": other.url}},
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "secrets_required")
+        r = client.patch(
+            f"/api/v1/alerts/channels/{tg['id']}", json={"telegram": {"chat_id": "-200"}}
+        )
+        assert r.json()["summary"]["api_url"] == rx.url
+        # Webhook: another host needs the header values and the signing secret again.
+        moved = f"{other.url}/hook"
+        for webhook in (
+            {"url": moved},
+            {"url": moved, "headers": [{"name": "X-Api-Key"}], "hmac_remove": True},
+            {"url": moved, "headers": [{"name": "X-Api-Key", "value": "test-only-new-value"}]},
+        ):
+            r = client.patch(f"/api/v1/alerts/channels/{wh['id']}", json={"webhook": webhook})
+            assert (r.status_code, r.json()["code"]) == (422, "secrets_required"), webhook
+        for channel in (tg, wh):
+            assert client.post(f"/api/v1/alerts/channels/{channel['id']}/test").json()["ok"]
+        assert other.requests == []
+        r = client.patch(
+            f"/api/v1/alerts/channels/{wh['id']}",
+            json={
+                "webhook": {
+                    "url": moved,
+                    "headers": [{"name": "X-Api-Key", "value": "test-only-new-value"}],
+                    "hmac_remove": True,
+                }
+            },
+        )
+        assert r.status_code == 200, r.text
+        # Omitted webhook fields keep their stored values.
+        assert r.json()["summary"]["method"] == "PUT"
+        assert r.json()["summary"]["body_format"] == "text"
+        assert r.json()["summary"]["body_template"] == "{{title}}"
+        assert client.post(f"/api/v1/alerts/channels/{wh['id']}/test").json()["ok"]
+        (req,) = other.requests
+        assert req.method == "PUT" and req.headers["X-Api-Key"] == "test-only-new-value"
+        # Same destination, other path: the stored values still go with it.
+        r = client.patch(
+            f"/api/v1/alerts/channels/{wh['id']}", json={"webhook": {"url": f"{other.url}/b"}}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["summary"]["headers"] == ["X-Api-Key"]
+        # The public Bot API server is chosen with an explicit null.
+        r = client.patch(
+            f"/api/v1/alerts/channels/{tg['id']}",
+            json={"telegram": {"chat_id": "-200", "api_url": None, "token": TOKEN}},
+        )
+        assert r.json()["summary"]["api_url"] == channels.TELEGRAM_API
+
+
 def test_observer_sees_alerts_not_channels(
     env: tuple[TestClient, Admin], c: Clock, rx: FakeReceiver
 ) -> None:
@@ -460,6 +524,43 @@ def test_monitor_alerts_are_reconciled(env: tuple[TestClient, Admin], c: Clock) 
     assert client.get("/api/v1/alerts").json()["items"] == []
     with session_of(client) as db:
         assert {a.status for a in db(select(Alert))} == {"closed"}
+
+
+def test_monitor_retries_and_reopens(
+    env: tuple[TestClient, Admin], c: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _admin = env
+    monitor = client.app.state.monitor  # type: ignore[attr-defined]
+    assert client.portal is not None
+
+    async def add_node(db: Any) -> Node:
+        node = Node(name="node-example")
+        db.add(node)
+        return node
+
+    call(client, add_node)
+    client.portal.call(monitor.tick, c.now)  # the unreachable period starts
+    c.advance(minutes=10)
+    real = alerts.node_unreachable
+
+    async def failing(*_args: Any) -> Any:
+        raise RuntimeError("database unavailable")
+
+    # A failed write: the next tick raises the alert.
+    monkeypatch.setattr(alerts, "node_unreachable", failing)
+    with pytest.raises(RuntimeError):
+        client.portal.call(monitor.tick, c.now)
+    monkeypatch.setattr(alerts, "node_unreachable", real)
+    client.portal.call(monitor.tick, c.now)
+    (item,) = client.get("/api/v1/alerts").json()["items"]
+    assert item["event"] == "node_unreachable"
+    # Closed by hand while the node is still unreachable: the next check opens a new alert.
+    r = client.post(f"/api/v1/alerts/{item['id']}/close")
+    assert r.status_code == 200 and r.json()["closed_by"] == "user"
+    assert client.post(f"/api/v1/alerts/{item['id']}/close").json()["code"] == "already_closed"
+    client.portal.call(monitor.tick, c.now)
+    (again,) = client.get("/api/v1/alerts").json()["items"]
+    assert again["event"] == "node_unreachable" and again["id"] != item["id"]
 
 
 # --- leak ----------------------------------------------------------------------------------------

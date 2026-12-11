@@ -94,7 +94,9 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
   delivery per enabled channel that selects the event and whose minimum severity it reaches.
 - `close_alert(db, event, key)`: closes the open alert; for every channel whose opening delivery
   was `sent`, a `resolved` delivery. An opening delivery still `pending` is `cancelled` and no
-  "resolved" is sent: the user hears nothing about a problem that is already over.
+  "resolved" is sent: the user hears nothing about a problem that is already over. If that
+  opening message was already on its way, the worker records it as `sent` and queues the
+  "resolved" one (both sides lock the delivery row, so exactly one of them queues it).
 - Parameter values: strings (at most 200 characters), numbers, booleans, null, lists of strings.
   Keys that look like secrets are refused, as in the audit log. Hooks pass names, ids, times and
   counts only: never definitions, variables, passwords or log lines.
@@ -110,6 +112,11 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
   `retry_after` (HTTP 429) is honoured when longer, capped at 1 hour. After the fourth failure
   the delivery is `failed`; the alert and the channel show it in the web app.
 - A channel that is disabled or deleted meanwhile: its pending deliveries are `cancelled`.
+- A delivery whose message cannot be prepared (an unexpected error before the send) counts as a
+  failed attempt with code `other`, so it ends `failed` instead of coming back forever.
+- Sends run one at a time. A channel that times out or cannot be reached is not tried again in
+  the same run: its other messages wait for the next run, so a dead channel costs at most one
+  timeout per run. The HMAC timestamp is taken at the moment of each request.
 - At least once: a central that stops between the send and the database update sends that
   message again after the restart.
 - Unknown operations: an operation in `unknown` whose `finished_at` (set by every path to
@@ -161,9 +168,13 @@ operation. A "resolved" message uses the event's resolved title.
 - The whole parameter set is one sealed blob. The API never returns the Telegram token, header
   values, the HMAC secret or the webhook URL path and query (only `scheme://host[:port]` as a
   hint). The body template and header names are shown: secrets belong in headers or the HMAC
-  secret. A field left empty on update keeps the stored value.
+  secret. A field left empty on update keeps the stored value, and an omitted field (webhook
+  method, body format, headers, template; Telegram server) keeps the stored one. Stored secrets
+  only go to the destination they were entered for: when the scheme, host or port of the
+  Telegram server or of the webhook URL changes, the token, every header value and the signing
+  secret must be entered again (or the secret removed), otherwise `secrets_required`.
 - Error codes stored and shown are fixed (`timeout`, `unreachable`, `tls`, `http_<status>`,
-  `telegram_refused`, `redirect`, `decrypt_failed`); exception text from the HTTP client is
+  `telegram_refused`, `redirect`, `decrypt_failed`, `other`); exception text from the HTTP client is
   never stored or logged. The HTTP client's own request logger is silenced for these calls.
 - Channel creation, change, deletion and test are audited with name and kind only.
 
@@ -229,6 +240,7 @@ placeholders. A new language needs no Python change.
 2. Read flag per user; observers can mark alerts read (it is their own state).
 3. Closing by hand is admin-only. Observers see alerts but not channel settings.
 4. Channel changes need the admin role, not a step-up code (not in the specification's step-up list).
+   A change of destination needs the stored secrets again (see "Secrets in channel parameters").
 5. Default for a new channel: every event, minimum severity `medium`, the installation language.
 6. "Resolved" goes only to channels that were sent the opening message.
 7. Repeated failed sign-ins: raised when a user is locked (5 failures), closed at that user's next
@@ -258,6 +270,22 @@ placeholders. A new language needs no Python change.
     inside a database session leaves its connection to the garbage collector). They wait with
     `loops.pause` and are ended with `loops.stop_task`: the current run (at most one send)
     finishes, a loop still busy after 15 s is cancelled. The worker stops between deliveries.
+    The central's Compose file sets `stop_grace_period: 30s` (the Compose default is 10 s,
+    Compose file reference, `stop_grace_period`), so the loops finish before SIGKILL.
+21. Stored secrets are tied to the destination's scheme, host and port (`secrets_required`);
+    a path or query change on the same host keeps them. Telegram `api_url`: omitted keeps the
+    stored server, `null` selects the public one (the web form always sends it).
+22. The node monitor decides from the open alerts in the database, not from memory: a failed
+    write is retried on the next tick, and after a manual close of an alert whose condition
+    lasts, the next tick (one minute) opens a new alert with a new message.
+23. Unknown copy: one alert per snapshot (key `repository:<id>:snapshot:<id>`): every unknown
+    copy may be a forged one (specification, threat table), so each gets its own message.
+24. `stack_not_restarted` carries the container name and its last state as Docker reports it;
+    `round_summary` carries the round duration and, per stack, "name (duration s / downtime s)"
+    (specification: backup steps and end of round summary).
+25. The manual close locks the alert row like the system close (`FOR UPDATE` on PostgreSQL).
+26. Messages link to the alert; the alert page shows the operation id. A link to the operation
+    follows when an operations page exists.
 
 ## Open points for the integrator
 

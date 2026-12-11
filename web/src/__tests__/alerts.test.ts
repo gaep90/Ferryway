@@ -38,7 +38,7 @@ const SUMMARY_NOTICE: AlertItem = {
   severity: "info",
   kind: "one_shot",
   status: "closed",
-  params: { round: "nightly-example", succeeded: 4, failed: 0, skipped: 1 },
+  params: { round: "nightly-example", succeeded: 4, failed: 0, skipped: 1, duration_s: 95, stacks: ["app-example (60 s / 12 s)"] },
   occurrences: 1,
   closed_at: "2026-12-10T09:10:00Z",
   closed_by: "system",
@@ -198,7 +198,9 @@ describe("AlertsView", () => {
     await flushPromises();
     expect(api.find("POST", `/alerts/${OPEN.id}/close`)).toHaveLength(1);
     await openTab(wrapper, "closed");
-    expect(wrapper.get('[data-testid="alert-title"]').text()).toBe("Round nightly-example finished: 4 succeeded, 0 failed, 1 skipped");
+    expect(wrapper.get('[data-testid="alert-title"]').text()).toBe(
+      "Round nightly-example finished in 95 s: 4 succeeded, 0 failed, 1 skipped. Per stack (duration / downtime): app-example (60 s / 12 s)",
+    );
     expect(wrapper.find('[data-testid="close-alert"]').exists()).toBe(false);
   });
 
@@ -295,6 +297,25 @@ describe("channels", () => {
     expect(webhook.hmac_secret).toBeUndefined();
     expect(webhook.headers).toEqual([{ name: "X-Api-Key" }]);
     expect(webhook.body_template).toBe('{"t": "{{title}}"}');
+  });
+
+  it("sends the Telegram server explicitly, so an empty field means the public one", async () => {
+    const api = baseApi({
+      [`PATCH /alerts/channels/${TELEGRAM.id}`]: {
+        status: 422,
+        body: { detail: "x", code: "secrets_required" },
+      },
+    });
+    const { wrapper } = await mountAs(ADMIN);
+    await openTab(wrapper, "channels");
+    await wrapper.get('[data-testid="edit-telegram-example"]').trigger("click");
+    await flushPromises();
+    wrapper.get('[data-testid="channel-form"]').element.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    const [call] = api.find("PATCH", `/alerts/channels/${TELEGRAM.id}`);
+    const telegram = (call!.body as { telegram: Record<string, unknown> }).telegram;
+    expect(telegram).toEqual({ chat_id: "-100123", api_url: null });
+    expect(wrapper.get('[data-testid="channel-error"]').text()).toContain("The address changed");
   });
 
   it("shows the reason of a refused channel", async () => {

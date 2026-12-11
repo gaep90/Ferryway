@@ -464,9 +464,12 @@ def test_reachability_timing_and_alert(
 ) -> None:
     client, agent, admin = env
     calls: list[tuple[str, Any]] = []
+    real = alerts.node_unreachable
 
-    async def node_unreachable(_db: Any, n: Any, since: Any) -> None:
+    # The real hook: the monitor raises the alert only while none is open in the database.
+    async def node_unreachable(db: Any, n: Any, since: Any) -> Any:
         calls.append((n.name, since))
+        return await real(db, n, since)
 
     monkeypatch.setattr(alerts, "node_unreachable", node_unreachable)
     monitor = client.app.state.monitor  # type: ignore[attr-defined]
@@ -501,9 +504,11 @@ def test_certificate_expiry_alert(
 ) -> None:
     client, agent, admin = env
     calls: list[str] = []
+    real = alerts.certificate_not_renewed
 
-    async def certificate_not_renewed(_db: Any, _node: Any, cert: Any) -> None:
+    async def certificate_not_renewed(db: Any, node: Any, cert: Any) -> Any:
         calls.append(cert.serial)
+        return await real(db, node, cert)
 
     monkeypatch.setattr(alerts, "certificate_not_renewed", certificate_not_renewed)
     monitor = client.app.state.monitor  # type: ignore[attr-defined]

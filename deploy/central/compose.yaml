@@ -21,6 +21,10 @@ services:
       context: ../..
       dockerfile: deploy/central/Dockerfile
     restart: unless-stopped
+    # Background loops get 15 s to finish their current run at shutdown; the Compose default
+    # of 10 s would kill them first
+    # (https://docs.docker.com/reference/compose-file/services/#stop_grace_period).
+    stop_grace_period: 30s
     user: "10001:10001"
     read_only: true
     tmpfs:

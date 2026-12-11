@@ -126,6 +126,20 @@ def url_hint(url: str) -> str:
     return f"{parts.scheme}://{host}{port}"
 
 
+def origin(url: str) -> tuple[str, str, int | None]:
+    """``(scheme, host, port)`` of a URL, the port made explicit for http and https: where
+    the stored secrets of a channel are sent."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port is None:
+        port = {"http": 80, "https": 443}.get(scheme)
+    return scheme, (parts.hostname or "").lower(), port
+
+
 def template_placeholders(template: str) -> set[str]:
     return set(_PLACEHOLDER.findall(template))
 

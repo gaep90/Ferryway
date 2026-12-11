@@ -2,14 +2,17 @@
 
 - Reachability: a node is reachable while its channel is open and its last frame is younger
   than 90 seconds. A node unreachable for 10 minutes calls
-  :func:`ferryway_central.alerts.node_unreachable`, once until it is reachable again. The
-  unreachable period starts 90 seconds after the last frame, but never before the monitor
+  :func:`ferryway_central.alerts.node_unreachable` when it has no open alert of that event.
+  The unreachable period starts 90 seconds after the last frame, but never before the monitor
   started (a restart of the central does not raise alerts for nodes that are reconnecting).
-- Certificates: an active certificate that should have been renewed by now calls
-  :func:`ferryway_central.alerts.certificate_not_renewed`, once per certificate. Agents renew
-  at two thirds of the lifetime, so the alert window is 14 days before expiry, or a sixth of
-  the lifetime when that is shorter (short test lifetimes would otherwise alert before
-  renewal is even due).
+- Certificates: a node with an active certificate that should have been renewed by now calls
+  :func:`ferryway_central.alerts.certificate_not_renewed` when it has no open alert of that
+  event. Agents renew at two thirds of the lifetime, so the alert window is 14 days before
+  expiry, or a sixth of the lifetime when that is shorter (short test lifetimes would otherwise
+  alert before renewal is even due).
+- Whether an alert is due is decided from the open alerts in the database, not from memory: a
+  failed write is tried again on the next tick, and after an administrator closes an alert
+  whose condition lasts, the next tick opens a new one.
 - Both alerts are reconciled with the database on every tick: an open alert whose node is
   reachable again (or no longer active), or no longer has a late certificate, is closed. This
   also closes alerts left open by a previous run of the central.
@@ -56,8 +59,6 @@ class Monitor:
         self.runtime = runtime
         self.started_at = now or utcnow()
         self._unreachable_since: dict[UUID, datetime] = {}
-        self._alerted: set[UUID] = set()
-        self._cert_alerted: set[UUID] = set()
         self.stop = asyncio.Event()
         """Set by :func:`ferryway_central.loops.stop_task`: the loop ends after the current tick."""
 
@@ -92,13 +93,23 @@ class Monitor:
             open_certs = await service.open_keys(db, EventId.CERTIFICATE_NOT_RENEWED)
         await self._close_expired(now)
         by_id = {node.id: node for node in nodes}
-        to_alert = [node for node in nodes if self._check_reachability(node, now)]
+        to_alert = [
+            node
+            for node in nodes
+            if self._unreachable_due(node, now) and alerts.node_key(node.id) not in open_unreachable
+        ]
         for stale in set(self._unreachable_since) - set(by_id):
             self._unreachable_since.pop(stale, None)
-            self._alerted.discard(stale)
-        late_certs = [cert for cert in certs if cert.node_id in by_id]
-        new_certs = [cert for cert in late_certs if cert.id not in self._cert_alerted]
-        late = {cert.node_id for cert in late_certs}
+        late_certs: dict[UUID, Certificate] = {}
+        for cert in sorted(certs, key=lambda c: c.not_after):
+            if cert.node_id in by_id:
+                late_certs.setdefault(cert.node_id, cert)
+        new_certs = [
+            cert
+            for node_id, cert in late_certs.items()
+            if alerts.node_key(node_id) not in open_certs
+        ]
+        late = set(late_certs)
         # Open alerts whose condition is gone (also those left by a previous run).
         gone_unreachable = {
             key
@@ -112,7 +123,14 @@ class Monitor:
             return
         async with self.runtime.session_factory() as db:
             for node in to_alert:
-                await alerts.node_unreachable(db, node, self._unreachable_since[node.id])
+                since = self._unreachable_since[node.id]
+                log.warning(
+                    "node %s (%s) unreachable since %s",
+                    node.name,
+                    node.id,
+                    since.isoformat(timespec="seconds"),
+                )
+                await alerts.node_unreachable(db, node, since)
             for cert in new_certs:
                 await alerts.certificate_not_renewed(db, by_id[cert.node_id], cert)
             for key in gone_unreachable:
@@ -120,7 +138,6 @@ class Monitor:
             for key in gone_certs:
                 await service.close_alert(db, EventId.CERTIFICATE_NOT_RENEWED, key, now=now)
             await db.commit()
-        self._cert_alerted.update(cert.id for cert in new_certs)
 
     async def _close_expired(self, now: datetime) -> None:
         for conn in self.hub.connections():
@@ -135,28 +152,18 @@ class Monitor:
                     protocol.refused(EXPIRED.reason, EXPIRED.detail),
                 )
 
-    def _check_reachability(self, node: Node, now: datetime) -> bool:
-        """Track the unreachable period; True when the alert is due now."""
+    def _unreachable_due(self, node: Node, now: datetime) -> bool:
+        """Track the unreachable period; True when it has lasted long enough for the alert."""
         if self.hub.reachable(node.id, now):
-            if node.id in self._alerted:
+            since = self._unreachable_since.pop(node.id, None)
+            if since is not None and now - since >= protocol.UNREACHABLE_ALERT_AFTER:
                 log.info("node %s is reachable again", node.name)
-            self._unreachable_since.pop(node.id, None)
-            self._alerted.discard(node.id)
             return False
         since = self._unreachable_since.get(node.id)
         if since is None:
             start = node.last_seen_at + protocol.REACHABLE_WINDOW if node.last_seen_at else now
             since = self._unreachable_since[node.id] = max(self.started_at, min(now, start))
-        if now - since >= protocol.UNREACHABLE_ALERT_AFTER and node.id not in self._alerted:
-            self._alerted.add(node.id)
-            log.warning(
-                "node %s (%s) unreachable since %s",
-                node.name,
-                node.id,
-                since.isoformat(timespec="seconds"),
-            )
-            return True
-        return False
+        return now - since >= protocol.UNREACHABLE_ALERT_AFTER
 
     async def run(self, every: timedelta = protocol.MONITOR_INTERVAL) -> None:
         """Tick until :attr:`stop` is set (as a task); errors are logged and the loop goes on."""

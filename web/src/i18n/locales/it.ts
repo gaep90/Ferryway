@@ -1504,7 +1504,7 @@ const it: MessageSchema = {
     events: {
       stack_not_restarted: {
         name: "Stack non ripartito dopo un'operazione",
-        title: "Lo stack {stack} su {node} non è ripartito dopo un'operazione",
+        title: "Lo stack {stack} su {node} non è ripartito dopo un'operazione (container {container}: {container_state})",
         resolved: "Lo stack {stack} su {node} è di nuovo in funzione",
       },
       integrity_check_failed: {
@@ -1534,7 +1534,7 @@ const it: MessageSchema = {
       },
       node_unreachable: {
         name: "Nodo non raggiungibile da 10 minuti",
-        title: "Il nodo {node} non è raggiungibile da {since}",
+        title: "Il nodo {node} non è raggiungibile dal {since}",
         resolved: "Il nodo {node} è di nuovo raggiungibile",
       },
       operation_unknown: {
@@ -1579,8 +1579,8 @@ const it: MessageSchema = {
       },
       round_summary: {
         name: "Riepilogo di fine giro",
-        title: "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati",
-        resolved: "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati",
+        title: "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}",
+        resolved: "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}",
       },
     },
     message: {
@@ -1703,6 +1703,7 @@ const it: MessageSchema = {
       placeholder_unknown: "Il modello del corpo usa un segnaposto che non esiste.",
       body_invalid: "Il modello del corpo non dà un JSON valido. Controlla virgolette e virgole.",
       secret_missing: "Inserisci il token o l'URL: questo canale non ne ha ancora uno salvato.",
+      secrets_required: "L'indirizzo è cambiato: inserisci di nuovo il token, i valori delle intestazioni e il segreto di firma. I segreti salvati vanno solo all'indirizzo per cui sono stati inseriti.",
       not_lasting: "Si possono chiudere solo gli avvisi su un problema che dura.",
       already_closed: "Questo avviso è già chiuso.",
       decrypt_failed: "Le impostazioni salvate del canale non si possono leggere. Inseriscile di nuovo.",

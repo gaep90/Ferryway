@@ -22,7 +22,7 @@ from datetime import timedelta
 import httpx2 as httpx
 
 from ferryway_central.notify.channels import ChannelError, check_url
-from ferryway_central.notify.senders import TIMEOUT, USER_AGENT, quiet
+from ferryway_central.notify.senders import TIMEOUT, USER_AGENT, error_code, quiet
 
 log = logging.getLogger(__name__)
 
@@ -62,10 +62,8 @@ async def _once(url: str, transport: httpx.AsyncBaseTransport | None) -> str | N
             ) as client:
                 response = await client.send(client.build_request("GET", url), stream=True)
                 await response.aclose()  # the body is not needed
-    except httpx.TimeoutException:
-        return "timeout"
-    except httpx.TransportError:
-        return "unreachable"
+    except Exception as err:  # every failure becomes a fixed code (the URL is a secret)
+        return error_code(err)
     if 200 <= response.status_code < 300:
         return None
     if 300 <= response.status_code < 400:
@@ -80,7 +78,9 @@ async def ping(
     transport: httpx.AsyncBaseTransport | None = None,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> PingResult:
-    """Call ``url`` with retries; returns the outcome (never raises for network errors)."""
+    """Call ``url`` with retries; returns the outcome with a fixed error code (``timeout``,
+    ``unreachable``, ``tls``, ``redirect``, ``http_<status>``, ``other``). Raises only
+    :class:`PingUrlError` for a URL that is not valid."""
     validate_ping_url(url)
     attempts = 0
     error: str | None = None

@@ -37,8 +37,9 @@ from ferryway_central.db.models_alerts import (
 )
 from ferryway_central.notify import service
 from ferryway_central.notify import settings as alert_settings
-from ferryway_central.notify.channels import ChannelError, unseal
+from ferryway_central.notify.channels import ChannelError, Config, unseal
 from ferryway_central.notify.events import EventId
+from ferryway_central.notify.events import get as get_event
 from ferryway_central.notify.senders import Message, Result, Sender
 from ferryway_central.security.keys import KeySet
 
@@ -54,6 +55,8 @@ MAX_RETRY_AFTER = timedelta(hours=1)
 CLAIM = timedelta(minutes=1)
 """A delivery being sent is not due again before this (longer than the request timeout)."""
 UNKNOWN_AFTER = timedelta(hours=1)
+SLOW_ERRORS = frozenset({"timeout", "unreachable"})
+"""Failures after which a channel's other messages wait for the next run."""
 FAST_READS = ("inventory", "definition.read")
 """Operation types without a journal on the agent (stage 4): never alerted as unknown."""
 
@@ -77,15 +80,17 @@ class Notifier:
     # --- deliveries ---------------------------------------------------------------------
 
     async def deliver_due(self, now: datetime | None = None) -> int:
-        """Send the due deliveries; returns how many were attempted."""
+        """Send the due deliveries; returns how many were attempted. A channel that times out
+        or cannot be reached is not tried again in the same run: its other messages wait for
+        the next run, so one dead channel does not hold up the others for long."""
         now = now or utcnow()
         key_set = self.keys()
         if key_set is None:
             return 0
         async with self.session_factory() as db:
             due = list(
-                await db.scalars(
-                    select(AlertDelivery.id)
+                await db.execute(
+                    select(AlertDelivery.id, AlertDelivery.channel_id)
                     .where(
                         AlertDelivery.status == DeliveryStatus.PENDING.value,
                         AlertDelivery.next_attempt_at <= now,
@@ -94,16 +99,25 @@ class Notifier:
                     .limit(BATCH)
                 )
             )
-        for delivery_id in due:
+        attempted = 0
+        slow: set[UUID] = set()
+        for delivery_id, channel_id in due:
             if self.stop.is_set():
                 break
+            if channel_id in slow:
+                continue
+            attempted += 1
             try:
-                await self._deliver(delivery_id, key_set, now)
+                result = await self._deliver(delivery_id, key_set, now)
             except Exception:
                 log.exception("alert delivery %s failed unexpectedly", delivery_id)
-        return len(due)
+                continue
+            if result is not None and result.error in SLOW_ERRORS:
+                slow.add(channel_id)
+        return attempted
 
-    async def _deliver(self, delivery_id: UUID, key_set: KeySet, now: datetime) -> None:
+    async def _deliver(self, delivery_id: UUID, key_set: KeySet, now: datetime) -> Result | None:
+        """Claim, prepare, send and record one delivery; None when there was nothing to send."""
         async with self.session_factory() as db:
             # Claim it: a parallel run (or a second call) skips a delivery being sent.
             claimed = await db.execute(
@@ -118,48 +132,90 @@ class Notifier:
             await db.commit()
             assert isinstance(claimed, CursorResult)
             if claimed.rowcount != 1:
-                return
-            delivery = await db.get(AlertDelivery, delivery_id)
-            if delivery is None:
-                return
-            channel = await db.get(AlertChannel, delivery.channel_id)
-            alert = await db.get(Alert, delivery.alert_id)
-            if channel is None or alert is None or not channel.enabled:
-                delivery.status = DeliveryStatus.CANCELLED.value
-                await db.commit()
-                return
-            message = service.build_message(
-                alert,
-                language=channel.language,
-                resolved=delivery.kind == DeliveryKind.RESOLVED.value,
-                web_url=await service.web_url(db),
-                zone=await service.installation_zone(db),
-            )
+                return None
             try:
-                cfg = unseal(key_set.db_secrets, channel)
-            except ChannelError as err:
-                result = Result(False, err.code)
-            else:
-                await db.rollback()  # no transaction stays open during the request
-                result = await self.sender.send(cfg, message, now=now)
+                prepared = await self._prepare(db, delivery_id, key_set)
+            except Exception:
+                # Counted as a failed attempt, so it ends as failed instead of coming back
+                # after every claim.
+                log.exception("alert message %s could not be prepared", delivery_id)
+                prepared = Result(False, "other")
+        if prepared is None:
+            return None
+        if isinstance(prepared, Result):
+            result = prepared
+        else:
+            cfg, message = prepared
+            result = await self.sender.send(cfg, message)
+        async with self.session_factory() as db:  # a fresh session: the first may be broken
             await self._record(db, delivery_id, result, now)
+        return result
+
+    async def _prepare(
+        self, db: AsyncSession, delivery_id: UUID, key_set: KeySet
+    ) -> tuple[Config, Message] | Result | None:
+        """The parameters and the message of a claimed delivery; a failure result when the
+        parameters cannot be read; None when it was cancelled (channel or alert gone)."""
+        delivery = await db.get(AlertDelivery, delivery_id)
+        if delivery is None:
+            return None
+        channel = await db.get(AlertChannel, delivery.channel_id)
+        alert = await db.get(Alert, delivery.alert_id)
+        if channel is None or alert is None or not channel.enabled:
+            delivery.status = DeliveryStatus.CANCELLED.value
+            await db.commit()
+            return None
+        message = service.build_message(
+            alert,
+            language=channel.language,
+            resolved=delivery.kind == DeliveryKind.RESOLVED.value,
+            web_url=await service.web_url(db),
+            zone=await service.installation_zone(db),
+        )
+        try:
+            cfg = unseal(key_set.db_secrets, channel)
+        except ChannelError as err:
+            return Result(False, err.code)
+        finally:
+            await db.rollback()  # no transaction stays open during the request
+        return cfg, message
 
     async def _record(
         self, db: AsyncSession, delivery_id: UUID, result: Result, now: datetime
     ) -> None:
-        delivery = await db.get(AlertDelivery, delivery_id, populate_existing=True)
-        if delivery is None or delivery.status != DeliveryStatus.PENDING.value:
+        # Locked, like the openings in service.close: see the cancelled case below.
+        delivery = await db.get(
+            AlertDelivery, delivery_id, populate_existing=True, with_for_update=True
+        )
+        if delivery is None:
             await db.commit()
             return
         channel = await db.get(AlertChannel, delivery.channel_id, populate_existing=True)
-        delivery.attempts += 1
+        if delivery.status == DeliveryStatus.CANCELLED.value:
+            # Cancelled while it was on its way (the alert closed, or the channel was switched
+            # off). A message that went out is recorded as sent, and the "resolved" message the
+            # close could not queue yet follows it.
+            if result.ok:
+                self._sent(delivery, channel, now)
+                alert = await db.get(Alert, delivery.alert_id, populate_existing=True)
+                if (
+                    delivery.kind == DeliveryKind.OPEN.value
+                    and alert is not None
+                    and alert.status == AlertStatus.CLOSED.value
+                    and get_event(alert.event).lasting
+                    and channel is not None
+                    and channel.enabled
+                ):
+                    service.queue_resolved(db, alert, channel.id, now)
+            await db.commit()
+            return
+        if delivery.status != DeliveryStatus.PENDING.value:
+            await db.commit()
+            return
         if result.ok:
-            delivery.status = DeliveryStatus.SENT.value
-            delivery.sent_at = now
-            delivery.last_error = None
-            if channel is not None:
-                channel.last_sent_at = now
+            self._sent(delivery, channel, now)
         else:
+            delivery.attempts += 1
             delivery.last_error = result.error
             if channel is not None:
                 channel.last_error = result.error
@@ -179,6 +235,15 @@ class Notifier:
                 delivery.next_attempt_at = now + wait
         await db.commit()
 
+    @staticmethod
+    def _sent(delivery: AlertDelivery, channel: AlertChannel | None, now: datetime) -> None:
+        delivery.attempts += 1
+        delivery.status = DeliveryStatus.SENT.value
+        delivery.sent_at = now
+        delivery.last_error = None
+        if channel is not None:
+            channel.last_sent_at = now
+
     async def send_test(self, channel_id: UUID, now: datetime | None = None) -> Result:
         """One attempt, no retry, nothing stored but the channel's last result."""
         now = now or utcnow()
@@ -196,7 +261,7 @@ class Notifier:
             message: Message = service.test_message(
                 channel.name, language=channel.language, web_url=await service.web_url(db), now=now
             )
-        return await self.sender.send(cfg, message, now=now)
+        return await self.sender.send(cfg, message)
 
     # --- checks ---------------------------------------------------------------------------
 

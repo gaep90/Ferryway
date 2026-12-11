@@ -7,6 +7,8 @@ raising an open alert again only counts it, closing a closed one does nothing. P
 names, ids, times and counts: never definitions, variables, passwords or log lines.
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -94,14 +96,27 @@ def _stack_params(stack: Stack, node_name: str | None) -> dict[str, str | None]:
 
 
 async def stack_not_restarted(
-    db: AsyncSession, stack: Stack, node_name: str | None, operation_id: UUID | None
+    db: AsyncSession,
+    stack: Stack,
+    node_name: str | None,
+    operation_id: UUID | None,
+    *,
+    container: str | None,
+    container_state: str | None,
 ) -> Alert:
-    """The stack is not up after an operation (most severe event)."""
+    """The stack is not up after an operation (most severe event). ``container`` is the
+    container that did not come back and ``container_state`` its last state as Docker reports
+    it (``exited (1)``, ``restarting``, ``unhealthy``...); specification, backup steps."""
     return await raise_alert(
         db,
         EventId.STACK_NOT_RESTARTED,
         stack_key(stack.id),
-        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        {
+            **_stack_params(stack, node_name),
+            "operation_id": _id(operation_id),
+            "container": container,
+            "container_state": container_state,
+        },
         node_id=stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,
@@ -200,11 +215,12 @@ async def unknown_copy(
     destination_name: str,
     snapshot: str,
 ) -> Alert:
-    """A snapshot that is not in the catalog. Closed by an administrator."""
+    """A snapshot that is not in the catalog. Closed by an administrator. One alert (and one
+    message) per snapshot: each unknown copy may be a forged one (specification, threats)."""
     return await raise_alert(
         db,
         EventId.UNKNOWN_COPY,
-        f"repository:{repository_id}",
+        f"repository:{repository_id}:snapshot:{snapshot}",
         {"stack": stack.name, "destination": destination_name, "snapshot": snapshot},
         node_id=stack.node_id,
         stack_id=stack.id,
@@ -260,6 +276,16 @@ async def node_back_for_rounds(db: AsyncSession, node_id: UUID) -> bool:
     return await close_alert(db, EventId.STACK_SKIPPED_NODE_UNREACHABLE, node_key(node_id))
 
 
+@dataclass(frozen=True)
+class RoundStack:
+    """One stack of a finished round: its name, how long its backup took and how long the
+    stack was stopped (seconds)."""
+
+    name: str
+    duration_s: int
+    downtime_s: int
+
+
 async def round_summary(
     db: AsyncSession,
     round_name: str,
@@ -268,8 +294,10 @@ async def round_summary(
     failed: int,
     skipped: int,
     duration_s: int,
+    stacks: Sequence[RoundStack] = (),
 ) -> Alert:
-    """End of round summary (one-shot, informative)."""
+    """End of round summary (one-shot, informative): counts, round duration and, per stack,
+    duration and downtime (specification, "riepilogo")."""
     return await raise_alert(
         db,
         EventId.ROUND_SUMMARY,
@@ -280,6 +308,7 @@ async def round_summary(
             "failed": failed,
             "skipped": skipped,
             "duration_s": duration_s,
+            "stacks": [f"{s.name} ({s.duration_s} s / {s.downtime_s} s)" for s in stacks],
         },
     )
 

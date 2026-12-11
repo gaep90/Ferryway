@@ -13,16 +13,26 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
 
+import httpx2 as httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import alerts, audit, clock, loops, settings_store
-from ferryway_central.db.models import AuditEntry, Node, Operation, OperationStatus, Stack
+from ferryway_central.db.models import (
+    AuditEntry,
+    Node,
+    Operation,
+    OperationStatus,
+    Role,
+    Stack,
+    User,
+)
 from ferryway_central.db.models_alerts import (
     Alert,
     AlertChannel,
     AlertDelivery,
+    AlertRead,
     AlertStatus,
     DeliveryStatus,
 )
@@ -30,6 +40,7 @@ from ferryway_central.notify import catalog, channels, ping, service
 from ferryway_central.notify import settings as alert_settings
 from ferryway_central.notify.channels import Header, TelegramConfig, WebhookConfig
 from ferryway_central.notify.events import EVENTS, EventId, Kind, Severity
+from ferryway_central.notify.senders import Message, Result, Sender
 from ferryway_central.notify.worker import MAX_ATTEMPTS, RETRY_WAITS, Notifier
 from ferryway_central.security.keys import KeySet
 from tests.fake_receiver import Reply, fake_receiver
@@ -238,7 +249,13 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
         await add_channel(session_factory, webhook(rx.url), min_severity=Severity.INFO)
         async with session_factory.begin() as db:
             a = await alerts.round_summary(
-                db, "nightly-example", succeeded=3, failed=1, skipped=0, duration_s=60
+                db,
+                "nightly-example",
+                succeeded=3,
+                failed=1,
+                skipped=0,
+                duration_s=60,
+                stacks=[alerts.RoundStack("app-example", 42, 7)],
             )
             b = await alerts.round_summary(
                 db, "nightly-example", succeeded=4, failed=0, skipped=0, duration_s=50
@@ -246,7 +263,10 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
         assert a.id != b.id and a.status == b.status == AlertStatus.CLOSED.value
         await notifier.deliver_due(T0 + timedelta(days=1))
         titles = [r.json()["title"] for r in rx.requests]
-        assert "Round nightly-example finished: 3 succeeded, 1 failed, 0 skipped" in titles
+        assert (
+            "Round nightly-example finished in 60 s: 3 succeeded, 1 failed, 0 skipped. "
+            "Per stack (duration / downtime): app-example (42 s / 7 s)"
+        ) in titles
         assert len(titles) == 2
 
 
@@ -354,7 +374,7 @@ async def test_telegram_message_and_retry_after(
         assert "parse_mode" not in payload
         assert payload["link_preview_options"] == {"is_disabled": True}
         assert payload["text"] == (
-            "Alta · Il nodo node-example non è raggiungibile da 2026-12-10 09:00 CET\n"
+            "Alta · Il nodo node-example non è raggiungibile dal 2026-12-10 09:00 CET\n"
             f"Dettagli: https://ferryway.example.test/alerts/{alert.id}"
         )
     assert not [r for r in caplog.records if TOKEN in r.getMessage()]
@@ -549,15 +569,158 @@ async def test_unknown_operation_after_one_hour(
 
 
 async def test_purge_closed_alerts(session_factory: Factory, notifier: Notifier) -> None:
-    await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:old")
-    await close_(session_factory, EventId.NODE_UNREACHABLE, "node:old", T0)
-    await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:open")
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        old = await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:old")
+        await notifier.deliver_due(T0)
+        await close_(session_factory, EventId.NODE_UNREACHABLE, "node:old", T0)
+        kept = await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:open")
+    async with session_factory.begin() as db:
+        user = User(username="observer-example", role=Role.OBSERVER)
+        db.add(user)
+        await db.flush()
+        db.add_all([AlertRead(alert_id=a.id, user_id=user.id) for a in (old, kept)])
+    async with session_factory() as db:
+        # The closed alert has its opening and its "resolved" delivery and a read mark.
+        rows = await db.scalars(select(AlertDelivery.kind).where(AlertDelivery.alert_id == old.id))
+        assert sorted(rows) == ["open", "resolved"]
     assert await notifier.purge(T0 + timedelta(days=89)) == 0
     assert await notifier.purge(T0 + timedelta(days=91)) == 1
     async with session_factory() as db:
         assert [a.key for a in await db.scalars(select(Alert))] == ["node:open"]
+        # Deliveries and read marks went with it (database cascade).
+        assert {d.alert_id for d in await db.scalars(select(AlertDelivery))} == {kept.id}
+        assert [r.alert_id for r in await db.scalars(select(AlertRead))] == [kept.id]
         entry = await db.scalar(select(AuditEntry).where(AuditEntry.action == "alerts.purge"))
         assert entry is not None and entry.actor == audit.SYSTEM
+
+
+async def test_close_while_the_opening_message_is_sent(
+    session_factory: Factory, notifier: Notifier
+) -> None:
+    """The alert closes while the worker sends its opening message: the message is recorded
+    as sent and the "resolved" message follows."""
+
+    class ClosingSender(Sender):
+        async def send(self, cfg: channels.Config, message: Message) -> Result:
+            if message.state == "open":
+                assert await close_(session_factory, EventId.NODE_UNREACHABLE, "node:x", T0)
+            return await super().send(cfg, message)
+
+    notifier.sender = ClosingSender()
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x", node="n")
+        await notifier.deliver_due(T0)
+        assert [(d.kind, d.status) for d in await deliveries(session_factory)] == [
+            ("open", "sent"),
+            ("resolved", "pending"),
+        ]
+        await notifier.deliver_due(T0)
+        assert [r.json()["state"] for r in rx.requests] == ["open", "resolved"]
+        assert [d.status for d in await deliveries(session_factory)] == ["sent", "sent"]
+
+
+async def test_one_shot_cancelled_while_sent_gets_no_resolved(
+    session_factory: Factory, notifier: Notifier
+) -> None:
+    channel_id: list[Any] = []
+
+    class DisablingSender(Sender):
+        async def send(self, cfg: channels.Config, message: Message) -> Result:
+            async with session_factory.begin() as db:
+                await service.cancel_pending(db, channel_id[0])
+            return await super().send(cfg, message)
+
+    notifier.sender = DisablingSender()
+    with fake_receiver() as rx:
+        channel = await add_channel(session_factory, webhook(rx.url), min_severity=Severity.INFO)
+        channel_id.append(channel.id)
+        async with session_factory.begin() as db:
+            await alerts.round_summary(
+                db, "nightly-example", succeeded=1, failed=0, skipped=0, duration_s=1
+            )
+        await notifier.deliver_due(T0)
+        assert len(rx.requests) == 1
+        assert [(d.kind, d.status) for d in await deliveries(session_factory)] == [("open", "sent")]
+
+
+async def test_a_message_that_cannot_be_prepared_ends_failed(
+    session_factory: Factory, notifier: Notifier, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> Message:
+        raise KeyError("title")
+
+    monkeypatch.setattr(service, "build_message", broken)
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x")
+        now = T0
+        await notifier.deliver_due(now)
+        (d,) = await deliveries(session_factory)
+        assert (d.status, d.attempts, d.last_error) == ("pending", 1, "other")
+        assert d.next_attempt_at == now + RETRY_WAITS[0]
+        for wait in RETRY_WAITS:
+            now += wait
+            await notifier.deliver_due(now)
+        (d,) = await deliveries(session_factory)
+        assert (d.status, d.attempts) == ("failed", MAX_ATTEMPTS)
+        assert rx.requests == []
+
+
+async def test_a_dead_channel_does_not_hold_up_the_others(
+    session_factory: Factory, notifier: Notifier
+) -> None:
+    with fake_receiver() as gone:
+        dead_url = gone.url
+    await add_channel(session_factory, webhook(dead_url), name="dead")
+    await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:a")
+    await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:b", T0 + timedelta(seconds=1))
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url), name="alive")
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:c", T0 + timedelta(seconds=2))
+        assert await notifier.deliver_due(T0 + timedelta(seconds=3)) == 2
+        assert len(rx.requests) == 1
+    rows = await deliveries(session_factory)
+    # The dead channel: one attempt, its two other messages wait; the live one was sent.
+    assert sorted((d.attempts, d.status) for d in rows) == [
+        (0, "pending"),
+        (0, "pending"),
+        (1, "pending"),
+        (1, "sent"),
+    ]
+
+
+async def test_hooks_with_details(session_factory: Factory) -> None:
+    async with session_factory.begin() as db:
+        node = Node(name="node-example")
+        db.add(node)
+        await db.flush()
+        stack = Stack(
+            node_id=node.id,
+            key="compose:app",
+            kind="compose",
+            name="app-example",
+            has_database_detected=False,
+            max_downtime_minutes=30,
+            health_timeout_minutes=5,
+        )
+        db.add(stack)
+        await db.flush()
+        down = await alerts.stack_not_restarted(
+            db, stack, node.name, None, container="app-example-db-1", container_state="exited (1)"
+        )
+        repo = node.id
+        first = await alerts.unknown_copy(db, repo, stack, "dest-example", "a1b2c3d4")
+        second = await alerts.unknown_copy(db, repo, stack, "dest-example", "e5f6a7b8")
+        again = await alerts.unknown_copy(db, repo, stack, "dest-example", "e5f6a7b8")
+    assert down.params["container"] == "app-example-db-1"
+    assert down.params["container_state"] == "exited (1)"
+    values = service.display_values(down.params, service.ZoneInfo("UTC"))
+    title = catalog.event_title("en", EventId.STACK_NOT_RESTARTED, values, resolved=False)
+    assert title.endswith("(container app-example-db-1: exited (1))")
+    # One alert per unknown snapshot; the same snapshot again only counts.
+    assert first.id != second.id and again.id == second.id and second.occurrences == 2
 
 
 # --- heartbeat ping ------------------------------------------------------------------------
@@ -593,6 +756,15 @@ async def test_round_ping() -> None:
         assert (await ping.ping(ok, waits=())).error == "redirect"
     with pytest.raises(ping.PingUrlError):
         ping.validate_ping_url("ftp://monitor.example.test/x")
+
+    class Broken(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            raise ValueError(f"cannot call {request.url}")
+
+    result = await ping.ping(
+        "https://monitor.example.test/api/push/test-only-push", waits=(), transport=Broken()
+    )
+    assert (result.ok, result.error) == (False, "other")
 
 
 @pytest.mark.parametrize("delay", [0.0, 0.001, 0.004])

@@ -34,6 +34,9 @@ export const TITLE_PARAMS = [
   "succeeded",
   "failed",
   "skipped",
+  "container",
+  "container_state",
+  "duration_s",
 ];
 
 export function titleParams(
@@ -68,6 +71,7 @@ export function apiErrorKey(code: string | null): string | null {
     "placeholder_unknown",
     "body_invalid",
     "secret_missing",
+    "secrets_required",
     "not_lasting",
     "already_closed",
     "decrypt_failed",

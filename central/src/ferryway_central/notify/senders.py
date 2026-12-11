@@ -23,11 +23,11 @@ import logging
 import ssl
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 import httpx2 as httpx
 
+from ferryway_central.clock import utcnow
 from ferryway_central.notify.channels import (
     CONTENT_TYPES,
     SIGNATURE_HEADER,
@@ -121,18 +121,18 @@ class Sender:
             **kwargs,
         )
 
-    async def send(self, cfg: Config, message: Message, *, now: datetime) -> Result:
+    async def send(self, cfg: Config, message: Message) -> Result:
         with quiet():
             try:
                 async with self._client() as client:
                     if isinstance(cfg, TelegramConfig):
                         return await _telegram(client, cfg, message)
-                    return await _webhook(client, cfg, message, now)
+                    return await _webhook(client, cfg, message)
             except Exception as err:  # every failure becomes a fixed code
-                return Result(False, _error_code(err))
+                return Result(False, error_code(err))
 
 
-def _error_code(err: BaseException) -> str:
+def error_code(err: BaseException) -> str:
     cause: BaseException | None = err
     while cause is not None:
         if isinstance(cause, ssl.SSLError):
@@ -218,9 +218,7 @@ def sign(secret: str, timestamp: int, body: bytes) -> str:
     return f"sha256={mac.hexdigest()}"
 
 
-async def _webhook(
-    client: httpx.AsyncClient, cfg: WebhookConfig, message: Message, now: datetime
-) -> Result:
+async def _webhook(client: httpx.AsyncClient, cfg: WebhookConfig, message: Message) -> Result:
     headers = {h.name: h.value for h in cfg.headers}
     body: bytes | None = None
     if cfg.method != "GET":
@@ -228,7 +226,7 @@ async def _webhook(
         if not any(name.lower() == "content-type" for name in headers):
             headers["Content-Type"] = CONTENT_TYPES[cfg.body_format]
     if cfg.hmac_secret:
-        timestamp = int(now.timestamp())
+        timestamp = int(utcnow().timestamp())  # the time of this request, for replay checks
         headers[TIMESTAMP_HEADER] = str(timestamp)
         headers[SIGNATURE_HEADER] = sign(cfg.hmac_secret, timestamp, body or b"")
     status, data, response_headers = await _request(client, cfg.method, cfg.url, headers, body)

@@ -3,7 +3,7 @@
     "events": {
       "stack_not_restarted": {
         "name": "Stack not running after an operation",
-        "title": "Stack {stack} on {node} did not come back up after an operation",
+        "title": "Stack {stack} on {node} did not come back up after an operation (container {container}: {container_state})",
         "resolved": "Stack {stack} on {node} is running again"
       },
       "integrity_check_failed": {
@@ -78,8 +78,8 @@
       },
       "round_summary": {
         "name": "End of round summary",
-        "title": "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped",
-        "resolved": "Round {round} finished: {succeeded} succeeded, {failed} failed, {skipped} skipped"
+        "title": "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}",
+        "resolved": "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}"
       }
     },
     "severities": {
@@ -99,7 +99,7 @@
     "events": {
       "stack_not_restarted": {
         "name": "Stack non ripartito dopo un'operazione",
-        "title": "Lo stack {stack} su {node} non è ripartito dopo un'operazione",
+        "title": "Lo stack {stack} su {node} non è ripartito dopo un'operazione (container {container}: {container_state})",
         "resolved": "Lo stack {stack} su {node} è di nuovo in funzione"
       },
       "integrity_check_failed": {
@@ -129,7 +129,7 @@
       },
       "node_unreachable": {
         "name": "Nodo non raggiungibile da 10 minuti",
-        "title": "Il nodo {node} non è raggiungibile da {since}",
+        "title": "Il nodo {node} non è raggiungibile dal {since}",
         "resolved": "Il nodo {node} è di nuovo raggiungibile"
       },
       "operation_unknown": {
@@ -174,8 +174,8 @@
       },
       "round_summary": {
         "name": "Riepilogo di fine giro",
-        "title": "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati",
-        "resolved": "Giro {round} finito: {succeeded} riusciti, {failed} falliti, {skipped} saltati"
+        "title": "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}",
+        "resolved": "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}"
       }
     },
     "severities": {
