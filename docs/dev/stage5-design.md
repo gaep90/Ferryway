@@ -74,7 +74,9 @@ Technical points settled while building stage 5; the sections below are updated 
     form-level test; saving runs the test on the server with the stored secrets merged
     (422 `test_failed`). The list's "Test" button tests the saved settings.
 13. **Test messages** (the last rclone error line, secrets replaced by `***`) are shown to
-    administrators in the test result; everything else in the UI comes from message keys.
+    administrators only: for observers the API sends `last_error` as null, the stored test
+    result without step messages and a repository's `last_check_result` as `{ok}` only.
+    Everything else in the UI comes from message keys.
 14. **Tool versions** are served at `GET /api/v1/destinations/tools` (there is no settings
     "about" endpoint yet).
 15. **Settings** (environment): `FERRYWAY_RCLONE_PROGRAM` (`/usr/local/bin/rclone`),
@@ -93,8 +95,46 @@ Technical points settled while building stage 5; the sections below are updated 
     a whole step (the FTPS write step runs up to 20 commands). Data requests with a `pending`
     certificate (a renewal not confirmed yet by the agent's next Hello) are refused: only the
     `active` certificate counts.
-19. **Grant binding.** `grants.create` refuses an operation whose stack is not the
-    repository's stack (`grant_mismatch`), and a repository that is not `ready`.
+19. **Grant binding.** `grants.create` refuses (`grant_mismatch`) an operation whose stack is
+    not the repository's stack; a `write` grant for anything but a `backup` (`grants.WRITE_TYPES`)
+    or for a node that is not the stack's node; a `read` grant for a `backup` or for a type
+    that never uses a repository (`inventory`, `definition.read`, `stack.size`). A read grant
+    may go to another node (migration target, restore test node). It also refuses a repository
+    that is neither `ready` nor `check_failed` (`repository_not_ready`): a failed check marks
+    the repository "to verify" and backups continue (specification, integrity check).
+20. **A known repository is never initialised again.** `ensure_repository` runs `init` only
+    for a row without `restic_id`. A row with one whose path answers "missing" (an unmounted
+    share, a moved folder, another server) or opens a repository with another id becomes
+    `missing`, keeps its stored id and gets the message in `last_check_result.ensure`; the
+    backup stage's preparation then fails instead of writing into a fresh empty repository.
+    `check_failed` stays when the repository opens: only a passing check clears it. Making a
+    lost repository anew is an explicit admin action of a later stage.
+21. **Destination changes with repositories.** The root folder and the parameters that are
+    part of every repository's path (`path`, `share`, `bucket`) are frozen (409
+    `destination_has_repositories`). A change of `host`, `port`, `user`, `domain`, `endpoint`,
+    `region` or `provider` is saved only when, after the test, the oldest initialised
+    repository still opens with the new settings and has its stored id (one restic call; 409
+    `repositories_not_found` otherwise, nothing saved). One repository is enough to show that
+    the place is the same; point 20 covers the rest at the next backup.
+22. **Secrets are not replayed.** When `host`, `port`, `endpoint` or `tls` change, the stored
+    secrets are not reused: the request must carry them again (422 `secrets_required`), so a
+    password never goes to another server or over plain FTP without the admin typing it.
+23. **Maintenance and "outcome unknown".** `repositories.maintenance` is refused while any
+    operation that was granted the repository is `sent`, `running` or `unknown`, whatever its
+    grant (expired, or ended by a revocation): the block stays until the agent reports or an
+    administrator closes the operation (specification, delivery of operations).
+24. **No key files from nodes.** A write grant allows POST only under `data/`, `index/`,
+    `snapshots/` and `locks/`: a backup never writes `keys/` (only `init` and `key add` do).
+25. **`local` paths** may not overlap the central's own folders in either direction (data
+    folder with database and keys, rclone socket folder, restic cache, the master key file):
+    422 `path_reserved`, also for the form test.
+26. **Plain transports are flagged.** Besides `plain_ftp`, an S3 `http://` endpoint gives the
+    warning `plain_s3` (list badge and form alert): keys and data travel in clear.
+27. **rclone supervision details.** No answer on the socket within 30 s kills the process
+    group and counts as down (restart with backoff, `failing` after 5 minutes). Log lines over
+    1 MiB are dropped, the stream keeps draining. A stop racing a start kills the child. Free
+    space is read at the first housekeeping round (one minute after startup), then every 6 h;
+    a failed `about` keeps the last values ("not reported" clears them).
 
 ## Topology
 
@@ -186,7 +226,7 @@ Rules (each from a D1 result):
 
 `POST /api/v1/destinations/test` (admin) with the full form, or `POST /destinations/{id}/test`
 for a saved one. Runs one-shot rclone processes with the same environment as the long-lived
-one; timeout 60 s per step; returns the list of steps with `ok`, duration and a safe message
+one; timeout 60 s per rclone command (point 18); returns the list of steps with `ok`, duration and a safe message
 (rclone's last error line with the host and user kept and nothing else). Steps:
 
 1. `sftp` only: host key (pin flow above), unless `host_keys` is already set.
@@ -216,6 +256,7 @@ Module `destinations/supervisor.py`, one `RcloneProcess` per enabled destination
   with "bind: address already in use" (D2). A graceful stop (SIGTERM) removes it.
 - Ready when an HTTP request over the socket gets any answer (`HEAD /<random>/config` answers 404;
   D2).
+  No answer within 30 s: killed and counted as down (point 27).
   Restart on exit with backoff 1 s → 60 s (full jitter), reset after 60 s up; status
   `failing` and the alert hook (stage 7 TODO) after 5 minutes down.
 - Logs: rclone stderr lines go to the central log under `rclone.<destination-name>`; they contain
@@ -284,8 +325,9 @@ specification's five checks, plus shape and method):
    `now < expires_at`. The grant exists only while an operation assigned to that node runs on
    that repository: this is the owner decision of 10 Dec, and it implies "the stack belongs to
    the node" and "the path is inside that stack's repository".
-5. Method by grant mode: `write` (backup) = GET, HEAD, POST, and DELETE on `locks/<id>` only;
-   POST never on `config` or a bare type folder. `read` (restore) = GET, HEAD only, so the node
+5. Method by grant mode: `write` (backup) = GET, HEAD, POST of a named file under `data/`,
+   `index/`, `snapshots/` or `locks/`, and DELETE on `locks/<id>` only; POST never on
+   `config`, `keys/` or a bare type folder (point 24). `read` (restore) = GET, HEAD only, so the node
    runs `restic --no-lock` (E4, D2: a locked restore is refused, `--no-lock` works, backup
    refused).
 
@@ -299,8 +341,8 @@ operation deadline + 10 min. Ended when the operation's result arrives, on cance
 for every grant of a node that is revoked (P3: the next data request gets 403; in D2 the backup
 stopped with "unable to save snapshot … 403" once its in-flight uploads were refused). An operation in "outcome unknown" keeps its grant until
 `expires_at`, so an agent that lost the channel can finish the upload; after that the node is
-refused. The endpoint keeps the active grants in memory (single instance, stage 2 lease),
-reloaded on change; D2 counted 25 permission calls for a 200 MB backup.
+refused. The endpoint keeps no cache: each request reads the grant from the database (point
+9); D2 counted 25 permission calls for a 200 MB backup.
 
 When a grant ends during a backup, restic stops at the next request and leaves its lock (it may
 not delete it any more; D2). The central removes such locks (`unlock --remove-all`) only when
@@ -322,8 +364,10 @@ name, so the destination learns nothing about stacks) and, later, `catalog/`.
 
 1. `restic -r rclone:DEST:<remote>/repos/<id> cat config --json`, exit codes from restic 0.20.0
    (D3; documented since 0.17.0/0.17.1): 0 → `ready` (also the rebuild case: an existing
-   repository opens with the derived password); 10 → step 2; 12 → `password_mismatch` (alert,
-   never re-initialised); others → `unreachable`.
+   repository opens with the derived password; `check_failed` is kept), but `missing` when the
+   row already has another `restic_id`; 10 → step 2 for a row never initialised, `missing`
+   for one that was (point 20); 12 → `password_mismatch` (alert, never re-initialised);
+   others → `unreachable`.
 2. `restic init` with default chunker parameters. A second `init` on an existing repository is
    refused (exit 1, "config file already exists") and leaves it untouched (D3), so a race cannot
    overwrite data.
@@ -340,8 +384,9 @@ the backup stage calls `ensure_repository` in its preparation step.
 
 ## Free space
 
-`rclone about --json` with a one-shot process: after each successful test, every 6 h, and in a
-backup's preparation step. Stored on the destination; `null` when not reported (FTP and S3 in D1). The
+`rclone about --json` with a one-shot process: after each successful test, at the first
+housekeeping round after startup and then every 6 h, and in a backup's preparation step; a
+failed read keeps the last values (point 27). Stored on the destination; `null` when not reported (FTP and S3 in D1). The
 "destination almost full" alert (stage 7) uses free < 10 % or < 5 GiB, only when reported.
 
 ## Maintenance access (central)
@@ -353,7 +398,8 @@ backup's preparation step. Stored on the destination; `null` when not reported (
 - Primitives (functions, used by later stages): `snapshots`, `forget <id>…` (explicit IDs only,
   never a policy), `prune`, `check --read-data-subset=<n>/8`, `unlock --remove-all`. All tested
   on a repository written by a node through the append-only route (D4).
-- They run only while the central's repository lock is free (no data grant on that repository);
+- They run only while the central's repository lock is free (no operation that was granted the
+  repository still in progress or "outcome unknown", point 23);
   restic's own locks are the second layer. D4, while a node backup held its (shared) lock:
   `prune`, `forget` and `check` exit 11 at once ("repository is already locked"; `check` takes an
   exclusive lock in 0.20.0), `snapshots` works; `prune --retry-lock 5m` waited for the backup and
@@ -375,7 +421,7 @@ backup's preparation step. Stored on the destination; `null` when not reported (
 | `GET /destinations`, `GET /destinations/{id}` | params, `has_secret` flags, status, space, last test; never secrets |
 | `POST /destinations/test` | admin; form not saved; step results |
 | `POST /destinations` | admin + step-up (owner decision of 10 Dec); test must pass |
-| `PATCH /destinations/{id}` | admin + step-up (specification); secrets write-only (omitted = unchanged); test again; 409 while in use |
+| `PATCH /destinations/{id}` | admin + step-up (specification); secrets write-only (omitted = unchanged, but 422 `secrets_required` when host, port, endpoint or TLS change); test again; 409 while in use; folder frozen and connection changes verified with repositories (points 21, 22) |
 | `DELETE /destinations/{id}` | admin + step-up + typed name; 409 with repositories |
 | `POST /destinations/{id}/test` | admin |
 | `GET /repositories?destination_id=&stack_id=` | status, last check |
@@ -383,8 +429,8 @@ backup's preparation step. Stored on the destination; `null` when not reported (
 | `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination; `PUT` admin, 409 `stack_has_repository` |
 | `GET /destinations/tools` | rclone and restic versions |
 
-Audit: `destination.create|update|delete|test`, `repository.create`, `data_grant.end_revoked`
-(stack, node, operation ids only).
+Audit: `destination.create|update|delete|test`, `repository.create`, `stack.destination`,
+`data_grant.end_revoked` (stack, node, operation ids only).
 
 ## Web UI
 
@@ -401,7 +447,7 @@ destination. Repositories tab: stack, path, status. Observers see everything exc
 
 - `deploy/central/Dockerfile`: `COPY --from=restic/restic:0.20.0 /usr/bin/restic` and
   `COPY --from=rclone/rclone:1.76.1 /usr/local/bin/rclone` (pinned images; the binaries' paths
-  are those of the D-checks), versions printed by `GET /api/v1/settings/about`.
+  are those of the D-checks), versions served at `GET /api/v1/destinations/tools` (point 14).
 - `compose.yaml`: volume `rclone-sockets` (app and caddy), volume `restic-cache` (app);
   `local` destinations need a bind mount added by the operator (documented, example path
   `/srv/ferryway-backup`).
@@ -431,7 +477,17 @@ destination. Repositories tab: stack, path, status. Observers see everything exc
 
 ## Open questions
 
-Owner: none open; the earlier owner questions are answered under "Resolved decisions (10 Dec)".
+Owner (each with the default in force):
+
+1. A destination whose repositories belong only to removed stacks cannot be deleted: no API
+   removes repository rows (their copies are still on the destination). Default: it stays
+   blocked; removing a stack's copies is a later, explicit action.
+2. Creating a repository and choosing a stack's destination need the admin role but no
+   step-up code. Default: admin only, no step-up (neither carries credentials nor deletes).
+3. A repository marked `missing` (point 20) is never made again automatically. Default: the
+   admin fixes the mount or server; an explicit "create anew" action comes with a later stage.
+
+The earlier owner questions are answered under "Resolved decisions (10 Dec)".
 
 Technical:
 
