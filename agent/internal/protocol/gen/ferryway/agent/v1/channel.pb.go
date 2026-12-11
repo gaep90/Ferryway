@@ -6093,8 +6093,9 @@ type RestoreContainerState struct {
 	Status       string                 `protobuf:"bytes,2,opt,name=status,proto3" json:"status,omitempty"`
 	Health       string                 `protobuf:"bytes,3,opt,name=health,proto3" json:"health,omitempty"`
 	RestartCount uint32                 `protobuf:"varint,4,opt,name=restart_count,json=restartCount,proto3" json:"restart_count,omitempty"`
-	// Running (healthy when it has a healthcheck), or exited with code 0 when another
-	// container waits for it with service_completed_successfully (a run-once service).
+	// Running (healthy when it has a healthcheck), or exited with code 0 as a run-once
+	// container: another waits for it with service_completed_successfully, or its restart
+	// policy ("no", on-failure) does not start it again after a clean exit.
 	Up            bool  `protobuf:"varint,5,opt,name=up,proto3" json:"up,omitempty"`
 	ExitCode      int32 `protobuf:"varint,6,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
 	unknownFields protoimpl.UnknownFields

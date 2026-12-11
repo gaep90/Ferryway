@@ -46,12 +46,16 @@ type fakeEngine struct {
 	startErr map[string]error
 	// startedHealth is the health given to a started container ("" = no healthcheck).
 	startedHealth map[string]string
+	// startedExit makes a started container exit at once with that code (run-once).
+	startedExit map[string]int
+	exitCode    map[string]int
 }
 
 func newFake() *fakeEngine {
 	return &fakeEngine{Engine: dockerfake.New(), networks: map[string]client.NetworkCreateOptions{},
 		updates: map[string]container.RestartPolicy{}, status: map[string]string{}, health: map[string]string{},
 		present: map[string]bool{}, imageIDs: map[string]string{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{},
+		startedExit: map[string]int{}, exitCode: map[string]int{},
 		startErr: map[string]error{}}
 }
 
@@ -66,6 +70,7 @@ func (f *fakeEngine) ContainerInspect(ctx context.Context, id string, o client.C
 	if s, ok := f.status[name]; ok {
 		r.Container.State.Status = container.ContainerState(s)
 		r.Container.State.Running = s == "running"
+		r.Container.State.ExitCode = f.exitCode[name]
 	}
 	if h, ok := f.health[name]; ok {
 		if h == "" {
@@ -142,6 +147,9 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.Conta
 	}
 	f.started = append(f.started, id)
 	f.status[id] = "running"
+	if code, ok := f.startedExit[id]; ok {
+		f.status[id], f.exitCode[id] = "exited", code
+	}
 	if h, ok := f.startedHealth[id]; ok {
 		f.health[id] = h
 	}

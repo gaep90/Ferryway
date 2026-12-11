@@ -746,8 +746,9 @@ message RestoreContainerState {
   string status = 2;
   string health = 3;
   uint32 restart_count = 4;
-  // Running (healthy when it has a healthcheck), or exited with code 0 when another
-  // container waits for it with service_completed_successfully (a run-once service).
+  // Running (healthy when it has a healthcheck), or exited with code 0 as a run-once
+  // container: another waits for it with service_completed_successfully, or its restart
+  // policy ("no", on-failure) does not start it again after a clean exit.
   bool up = 5;
   int32 exit_code = 6;
 }

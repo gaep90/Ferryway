@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -115,6 +116,7 @@ func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE, strings.Join(missing, ", "))
 	}
 
+	health := bounded(p.GetHealthTimeoutS(), defaultHealth, maxHealth)
 	var started []string
 	if compose {
 		started, err = e.recreateCompose(ctx, r, scan.Own, bd, project, p, res)
@@ -123,13 +125,13 @@ func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation
 		if err := e.checkDescriptionAccess(ctx, r, scan.Own, d, res); err != nil {
 			return out, err
 		}
-		started, err = e.recreateFromDescription(ctx, r, d, res)
+		started, err = e.recreateFromDescription(ctx, r, d, health, res)
 	}
 	if err != nil {
 		return out, err
 	}
 	r.progress("health", -1)
-	return out, e.waitUp(ctx, started, bounded(p.GetHealthTimeoutS(), defaultHealth, maxHealth), res)
+	return out, e.waitUp(ctx, started, health, completedServices(d), res)
 }
 
 // composeRoots returns the directories to mount for the files: the working directory
@@ -381,7 +383,7 @@ func (e *Executor) checkDescriptionAccess(ctx context.Context, r *run, own *inve
 
 // recreateFromDescription creates every container with its inspected configuration,
 // then starts the non one-off ones in dependency order.
-func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Description,
+func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Description, health time.Duration,
 	res *agentv1.RestoreStackRecreateResult) ([]string, error) {
 	byName := map[string]*DescContainer{}
 	for i := range d.Containers {
@@ -418,9 +420,10 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 	if cycle {
 		e.log().Warn("dependency cycle in the description: name order used for the rest", "operation_id", r.id)
 	}
-	// On a failure before the health wait, what this run created is removed, so a retry
-	// does not stop at stack_exists. Containers that started but are not healthy stay,
-	// for diagnosis (the result lists their states).
+	// On a create or start failure, what this run created is removed, so a retry does not
+	// stop at stack_exists. Containers that started but are not healthy stay, for
+	// diagnosis (the result lists their states), also when a dependency does not get
+	// there in the health timeout.
 	var created []string
 	ok := false
 	defer func() {
@@ -460,7 +463,12 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 		}
 		for _, dep := range deps[name] {
 			if slices.Contains(started, dep.target) {
-				if err := e.waitOne(ctx, dep.target, dep.healthy, defaultHealth); err != nil {
+				if err := e.waitOne(ctx, dep.target, dep.cond, health); err != nil {
+					var fe *failErr
+					if errors.As(err, &fe) && fe.code == agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY {
+						ok = true // started containers stay (resolved point 13)
+						e.states(ctx, started, completedServices(d), res)
+					}
 					return started, err
 				}
 			}
@@ -573,9 +581,11 @@ func nonEmpty(s string) []string {
 	return []string{s}
 }
 
-// containerUp reads one container: running, not restarting, healthy when it has a
-// healthcheck.
-func (e *Executor) containerUp(ctx context.Context, name string) (*agentv1.RestoreContainerState, error) {
+// containerUp reads one container: up when running, not restarting and healthy when it
+// has a healthcheck; or, done, when it exited with code 0 and is a run-once container: a
+// service another waits for with service_completed_successfully (oneShot), or one whose
+// restart policy does not start it again after a clean exit ("no", on-failure).
+func (e *Executor) containerUp(ctx context.Context, name string, oneShot map[string]bool) (*agentv1.RestoreContainerState, error) {
 	c, err := e.API.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
 	if err != nil {
 		return nil, err
@@ -583,12 +593,26 @@ func (e *Executor) containerUp(ctx context.Context, name string) (*agentv1.Resto
 	st := &agentv1.RestoreContainerState{Name: name, RestartCount: uint32(max(c.Container.RestartCount, 0))}
 	if s := c.Container.State; s != nil {
 		st.Status = string(s.Status)
+		st.ExitCode = int32(s.ExitCode)
 		if s.Health != nil {
 			st.Health = string(s.Health.Status)
 		}
-		st.Up = s.Running && !s.Restarting && (s.Health == nil || s.Health.Status == container.Healthy)
+		runOnce := c.Container.Config != nil && oneShot[c.Container.Config.Labels[inventory.LabelService]]
+		if hc := c.Container.HostConfig; hc != nil {
+			switch hc.RestartPolicy.Name {
+			case "", container.RestartPolicyDisabled, container.RestartPolicyOnFailure:
+				runOnce = true
+			}
+		}
+		st.Up = s.Running && !s.Restarting && (s.Health == nil || s.Health.Status == container.Healthy) ||
+			exitedClean(s) && runOnce
 	}
 	return st, nil
+}
+
+// exitedClean reports a container that exited with code 0 and is not being restarted.
+func exitedClean(s *container.State) bool {
+	return s.Status == container.StateExited && !s.Restarting && s.ExitCode == 0
 }
 
 func (e *Executor) poll() time.Duration {
@@ -598,13 +622,33 @@ func (e *Executor) poll() time.Duration {
 	return time.Second
 }
 
-// waitOne waits for a dependency: running, or healthy when the condition asks for it.
-func (e *Executor) waitOne(ctx context.Context, name string, healthy bool, limit time.Duration) error {
+// waitOne waits for a dependency until its condition holds: service_started, running
+// or exited with code 0; service_healthy, running and healthy (or no healthcheck);
+// service_completed_successfully, exited with code 0 (another exit code fails at once).
+func (e *Executor) waitOne(ctx context.Context, name, cond string, limit time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for {
-		st, err := e.containerUp(ctx, name)
-		if err == nil && (st.Up || !healthy && st.Status == "running") {
-			return nil
+		c, err := e.API.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+		if err == nil && c.Container.State != nil {
+			s := c.Container.State
+			healthy := s.Running && !s.Restarting && (s.Health == nil || s.Health.Status == container.Healthy)
+			switch cond {
+			case condCompleted:
+				if exitedClean(s) {
+					return nil
+				}
+				if s.Status == container.StateExited && !s.Restarting {
+					return fail(agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY, name)
+				}
+			case condHealthy:
+				if healthy {
+					return nil
+				}
+			default:
+				if s.Running || exitedClean(s) {
+					return nil
+				}
+			}
 		}
 		if time.Now().After(deadline) {
 			return fail(agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY, name)
@@ -617,22 +661,28 @@ func (e *Executor) waitOne(ctx context.Context, name string, healthy bool, limit
 	}
 }
 
+// states reads the state of every started container into the result.
+func (e *Executor) states(ctx context.Context, names []string, oneShot map[string]bool, res *agentv1.RestoreStackRecreateResult) bool {
+	res.Containers = res.Containers[:0]
+	allUp := true
+	for _, n := range names {
+		st, err := e.containerUp(ctx, n, oneShot)
+		if err != nil {
+			st = &agentv1.RestoreContainerState{Name: n, Status: "missing"}
+		}
+		res.Containers = append(res.Containers, st)
+		allUp = allUp && st.Up
+	}
+	return allUp
+}
+
 // waitUp waits until every started container is up or the health timeout passes, and
 // reports their states.
-func (e *Executor) waitUp(ctx context.Context, names []string, limit time.Duration, res *agentv1.RestoreStackRecreateResult) error {
+func (e *Executor) waitUp(ctx context.Context, names []string, limit time.Duration, oneShot map[string]bool,
+	res *agentv1.RestoreStackRecreateResult) error {
 	deadline := time.Now().Add(limit)
 	for {
-		res.Containers = res.Containers[:0]
-		allUp := true
-		for _, n := range names {
-			st, err := e.containerUp(ctx, n)
-			if err != nil {
-				st = &agentv1.RestoreContainerState{Name: n, Status: "missing"}
-			}
-			res.Containers = append(res.Containers, st)
-			allUp = allUp && st.Up
-		}
-		if allUp {
+		if e.states(ctx, names, oneShot, res) {
 			return nil
 		}
 		if time.Now().After(deadline) {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
@@ -445,5 +446,68 @@ func TestCreateConfigSharedNamespace(t *testing.T) {
 	cfg, hc = createConfig(&c2)
 	if cfg.Hostname != "wa10-host" || hc.DNS == nil || cfg.Image != c2.Image {
 		t.Fatalf("cfg %+v", cfg)
+	}
+}
+
+// A run-once service (depends_on service_completed_successfully) is done when it exits
+// with code 0; another exit code fails at once and leaves the started containers.
+func TestRecreateRunOnceService(t *testing.T) {
+	bundle := func(t *testing.T) []byte {
+		return bundleJSON(t, nil,
+			descContainer("wa10-app-migrate-1", "busybox:1.37", projectLabels("wa10-app", "migrate", ""), nil, nil),
+			descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", "migrate:service_completed_successfully:false"), nil, nil))
+	}
+	h := newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	h.f.startedExit["wa10-app-migrate-1"] = 0
+	h.answer = dumpAnswer(bundle(t))
+	res, _ := h.do(recreateOp("o1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION))
+	r := res.GetRestoreStackRecreate()
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(r.GetContainers()) != 2 {
+		t.Fatalf("got %v", res)
+	}
+	if m := r.GetContainers()[0]; m.GetName() != "wa10-app-migrate-1" || !m.GetUp() || m.GetStatus() != "exited" || m.GetExitCode() != 0 {
+		t.Fatalf("migrate: %v", m)
+	}
+	if !slices.Equal(h.f.started, []string{"wa10-app-migrate-1", "wa10-app-web-1"}) {
+		t.Fatalf("started %v", h.f.started)
+	}
+
+	h = newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	h.f.startedExit["wa10-app-migrate-1"] = 3
+	h.answer = dumpAnswer(bundle(t))
+	op := recreateOp("o2", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION)
+	op.GetRestoreStackRecreate().HealthTimeoutS = 60
+	start := time.Now()
+	res, _ = h.do(op)
+	r = res.GetRestoreStackRecreate()
+	if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY || time.Since(start) > 10*time.Second {
+		t.Fatalf("got %v after %v", res, time.Since(start))
+	}
+	if len(h.f.removed) != 0 || len(r.GetContainers()) != 1 || r.GetContainers()[0].GetExitCode() != 3 || r.GetContainers()[0].GetUp() {
+		t.Fatalf("removed %v states %v", h.f.removed, r.GetContainers())
+	}
+}
+
+// The dependency wait honours health_timeout_s, and a dependency that never gets
+// healthy leaves the started containers in place (resolved point 13).
+func TestRecreateDependencyTimeout(t *testing.T) {
+	h := newHarness(t)
+	h.f.present["busybox:1.37"] = true
+	h.f.startedHealth["wa10-app-db-1"] = "starting"
+	h.answer = dumpAnswer(bundleJSON(t, nil,
+		descContainer("wa10-app-db-1", "busybox:1.37", projectLabels("wa10-app", "db", ""), nil, nil),
+		descContainer("wa10-app-web-1", "busybox:1.37", projectLabels("wa10-app", "web", "db:service_healthy:false"), nil, nil)))
+	start := time.Now()
+	res, _ := h.do(recreateOp("d1", agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION)) // health 1 s
+	r := res.GetRestoreStackRecreate()
+	if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY || res.GetDetail() != "not_healthy: wa10-app-db-1" ||
+		time.Since(start) > 10*time.Second {
+		t.Fatalf("got %v after %v", res, time.Since(start))
+	}
+	if len(h.f.removed) != 0 || !slices.Equal(h.f.started, []string{"wa10-app-db-1"}) || len(r.GetContainers()) != 1 ||
+		r.GetContainers()[0].GetHealth() != "starting" {
+		t.Fatalf("removed %v started %v states %v", h.f.removed, h.f.started, r.GetContainers())
 	}
 }

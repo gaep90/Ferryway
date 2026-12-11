@@ -7,10 +7,43 @@ import (
 	"ferryway/agent/internal/inventory"
 )
 
-// dependency is one edge: the container waits for target (healthy when health is set).
+// Compose depends_on conditions (Compose specification); the namespace and volumes_from
+// edges use condStarted.
+const (
+	condStarted   = "service_started"
+	condHealthy   = "service_healthy"
+	condCompleted = "service_completed_successfully"
+)
+
+// dependency is one edge: the container waits for target until cond holds.
 type dependency struct {
-	target  string
-	healthy bool
+	target string
+	cond   string
+}
+
+// condRank orders conditions by strength: the strongest wins when an edge repeats.
+func condRank(c string) int {
+	switch c {
+	case condCompleted:
+		return 2
+	case condHealthy:
+		return 1
+	}
+	return 0
+}
+
+// completedServices returns the services another container waits for with
+// service_completed_successfully: run-once services, done when they exit with code 0.
+func completedServices(d *Description) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range d.Containers {
+		for _, dep := range inventory.ParseDependsOn(c.Config.Labels[inventory.LabelDependsOn]) {
+			if dep.GetCondition() == condCompleted {
+				out[dep.GetService()] = true
+			}
+		}
+	}
+	return out
 }
 
 // dependencies returns, per container of the description, the containers it needs:
@@ -27,33 +60,38 @@ func dependencies(d *Description) map[string][]dependency {
 		}
 	}
 	deps := map[string][]dependency{}
-	add := func(from, to string, healthy bool) {
+	add := func(from, to, cond string) {
 		if to == from || !names[to] {
 			return
 		}
+		if cond != condHealthy && cond != condCompleted {
+			cond = condStarted
+		}
 		for i, x := range deps[from] {
 			if x.target == to {
-				deps[from][i].healthy = x.healthy || healthy
+				if condRank(cond) > condRank(x.cond) {
+					deps[from][i].cond = cond
+				}
 				return
 			}
 		}
-		deps[from] = append(deps[from], dependency{target: to, healthy: healthy})
+		deps[from] = append(deps[from], dependency{target: to, cond: cond})
 	}
 	for _, c := range d.Containers {
 		for _, dep := range inventory.ParseDependsOn(c.Config.Labels[inventory.LabelDependsOn]) {
 			for _, t := range byService[dep.GetService()] {
-				add(c.Name, t, dep.GetCondition() == "service_healthy")
+				add(c.Name, t, dep.GetCondition())
 			}
 		}
 		hc := c.HostConfig
 		for _, mode := range []string{string(hc.NetworkMode), string(hc.PidMode), string(hc.IpcMode)} {
 			if t, ok := strings.CutPrefix(mode, "container:"); ok {
-				add(c.Name, t, false)
+				add(c.Name, t, condStarted)
 			}
 		}
 		for _, vf := range hc.VolumesFrom {
 			t, _, _ := strings.Cut(vf, ":")
-			add(c.Name, t, false)
+			add(c.Name, t, condStarted)
 		}
 	}
 	return deps
