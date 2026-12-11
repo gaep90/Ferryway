@@ -55,6 +55,7 @@ const (
 	defaultRecreateTime = 60 * time.Minute
 	maxRecreateTime     = 6 * time.Hour
 	quickTimeout        = 2 * time.Minute
+	shutdownGrace       = 3 * time.Second // SIGINT to SIGKILL when the agent stops (Docker gives it 10 s)
 	defaultHealth       = 300 * time.Second
 	maxHealth           = 60 * time.Minute
 	rememberedIDs       = 1000
@@ -90,9 +91,11 @@ type Executor struct {
 	policyOnce sync.Once
 	policies   *policyStore
 
-	mu      sync.Mutex
-	running string
-	cancel  context.CancelFunc
+	mu       sync.Mutex
+	running  string
+	cancel   context.CancelFunc
+	stopping bool          // Shutdown called: no new operation, short stop grace
+	idle     chan struct{} // closed when the running operation ends
 	seen    map[string]bool
 	order   []string
 	kept    []*kept
@@ -221,10 +224,13 @@ func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (age
 	if e.seen[id] {
 		return agentv1.RejectReason_REJECT_REASON_DUPLICATE, "operation id already executed", false
 	}
+	if e.stopping {
+		return agentv1.RejectReason_REJECT_REASON_BUSY, "the agent is stopping", false
+	}
 	if e.running != "" {
 		return agentv1.RejectReason_REJECT_REASON_BUSY, "a restore operation is already running", false
 	}
-	e.running, e.cancel = id, cancel
+	e.running, e.cancel, e.idle = id, cancel, make(chan struct{})
 	e.seen[id] = true
 	e.order = append(e.order, id)
 	if len(e.order) > rememberedIDs {
@@ -236,8 +242,42 @@ func (e *Executor) admit(id string, cancel context.CancelFunc, send Sender) (age
 
 func (e *Executor) release() {
 	e.mu.Lock()
-	e.running, e.cancel = "", nil
+	if e.idle != nil {
+		close(e.idle)
+	}
+	e.running, e.cancel, e.idle = "", nil, nil
 	e.mu.Unlock()
+}
+
+// Shutdown is called when the agent stops: it refuses new operations, cancels the
+// running one (its service container gets SIGINT, then a short grace, then is removed:
+// a restore must not go on writing after the agent is gone) and waits until its result
+// is delivered and kept, or ctx ends. Call it before the channel closes, so the result
+// can still reach the central; until the journal (integrator note 2) the log line is the
+// local record.
+func (e *Executor) Shutdown(ctx context.Context) {
+	e.mu.Lock()
+	e.stopping = true
+	id, idle := e.running, e.idle
+	if e.cancel != nil {
+		e.cancel()
+	}
+	e.mu.Unlock()
+	if idle == nil {
+		return
+	}
+	e.log().Warn("agent stopping: restore operation cancelled", "operation_id", id)
+	select {
+	case <-idle:
+	case <-ctx.Done():
+		e.log().Warn("agent stopping: restore operation still ending", "operation_id", id)
+	}
+}
+
+func (e *Executor) isStopping() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopping
 }
 
 // Recover removes the restore service containers left by a previous run of the agent
@@ -301,6 +341,9 @@ func (e *Executor) finish(ctx context.Context, id string, res *agentv1.Operation
 		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_TIMED_OUT)
 	case errors.Is(ctx.Err(), context.Canceled):
 		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED, "cancelled"
+		if e.isStopping() {
+			res.Detail = "cancelled: agent_stopping"
+		}
 		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_CANCELLED)
 	case errors.As(err, &fe):
 		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, bound(fe.Error())

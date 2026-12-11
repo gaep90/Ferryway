@@ -182,7 +182,23 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		Ops:        dispatcher,
 		Long:       executor,
 	})
-	return ch.Run(ctx)
+	// On SIGTERM the running restore is cancelled first (its service container stopped
+	// and removed) while the channel stays open, so its result can still be sent; the
+	// budget fits Docker's default stop timeout (10 s).
+	chCtx, closeChannel := context.WithCancel(context.WithoutCancel(ctx))
+	defer closeChannel()
+	go func() {
+		select {
+		case <-ctx.Done():
+		case <-chCtx.Done():
+			return
+		}
+		sctx, cancel := context.WithTimeout(context.Background(), restoreStopBudget)
+		restorer.Shutdown(sctx)
+		cancel()
+		closeChannel()
+	}()
+	return ch.Run(chCtx)
 }
 
 // shutdownWait bounds the wait for a backup to restart its stack at shutdown.
@@ -236,6 +252,9 @@ func newExecutor(cfg *config.Config, store *state.Store, dc *client.Client, scan
 		},
 	}, nil
 }
+
+// restoreStopBudget bounds the wait for a cancelled restore when the agent stops.
+const restoreStopBudget = 7 * time.Second
 
 // checkStoredCA refuses to start when the fingerprint given on the command
 // line names a different CA than the one stored at enrolment.

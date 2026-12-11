@@ -206,3 +206,52 @@ func TestProgressFollowsReconnect(t *testing.T) {
 		t.Fatalf("old %d new %d", old, cur)
 	}
 }
+
+// When the agent stops, the running restore is cancelled (not left writing), its result
+// delivered and kept before Shutdown returns, and new operations are refused.
+func TestShutdownCancelsRunning(t *testing.T) {
+	h := newHarness(t)
+	h.f.AddContainer(composeContainer("wa10-app", "web", "exited", vol("wa10-app_data")).JSON())
+	h.f.AddVolume(volJSON("wa10-app_data", nil))
+	entered := make(chan struct{}, 1)
+	h.e.helper = func(ctx context.Context, _ *inventory.Container, s *svcSpec) (*HelperResult, error) {
+		if s.req.Action != ActionRestore {
+			return defaultAnswer(s)
+		}
+		entered <- struct{}{}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	op := dataOp("s1", "", item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-app_data", "wa10-app_data"))
+	op.GetRestoreData().StackKey = "compose:wa10-app"
+	op.DeadlineUnixMs = time.Now().Add(time.Minute).UnixMilli()
+	done := make(chan struct{})
+	go func() {
+		h.e.Handle(context.Background(), op, h.send)
+		close(done)
+	}()
+	<-entered
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h.e.Shutdown(ctx)
+	select {
+	case <-done:
+	default:
+		t.Fatal("Shutdown returned before the operation ended")
+	}
+	h.fmu.Lock()
+	res := h.frames[len(h.frames)-1].GetOperationResult()
+	h.fmu.Unlock()
+	if res.GetOperationId() != "s1" || res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED ||
+		res.GetDetail() != "cancelled: agent_stopping" {
+		t.Fatalf("result %v", res)
+	}
+	if e := h.e.ResyncEntries(nil); len(e) != 1 || e[0].GetState() != "finished" {
+		t.Fatalf("kept %v", e)
+	}
+	_, rej := h.do(policyOp("s2"))
+	if rej.GetReason() != agentv1.RejectReason_REJECT_REASON_BUSY {
+		t.Fatalf("after shutdown: %v", rej)
+	}
+	h.e.Shutdown(ctx) // nothing running: returns at once
+}

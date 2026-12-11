@@ -222,6 +222,9 @@ func (e *Executor) runHelper(ctx context.Context, own *inventory.Container, s *s
 	if grace <= 0 {
 		grace = 15 * time.Second
 	}
+	if e.isStopping() && grace > shutdownGrace {
+		grace = shutdownGrace
+	}
 	select {
 	case <-wait.Result:
 	case <-wait.Error:
