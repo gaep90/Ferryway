@@ -43,6 +43,9 @@ type Clock interface {
 
 type realClock struct{}
 
+// SystemClock is the real clock (for the users of LogBook outside this package).
+var SystemClock Clock = realClock{}
+
 func (realClock) Now() time.Time                         { return time.Now() }
 func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 

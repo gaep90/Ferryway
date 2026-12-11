@@ -13,8 +13,14 @@
 // These are long operations: one at a time (BUSY otherwise), run on a context detached
 // from the channel (a dropped connection does not stop a restore half-way), bounded by
 // their own timeout; Operation.deadline_unix_ms is only the delivery deadline. Results are
-// kept in memory (24 h, at most 50) and reported in every Resync: without an
-// acknowledgement a sent frame may still be lost; the central ignores a duplicate.
+// written to the stage 6 journal (kind = the operation type, no secret) and reported in
+// every Resync until the central acknowledges them (BackupResultAck), also after an agent
+// restart; without a journal (unit tests) they are kept in memory (24 h, at most 50).
+//
+// The same executor runs the stage 10 central-side operations (docs/dev/stage10-central-
+// design.md): restore.data.check and restore.stack.check (the checks of restore.data and
+// restore.stack.recreate, nothing written), and stack.stop / stack.start, which hold a
+// stack stopped between two operations (hold.go, stackops.go).
 package restore
 
 import (
@@ -29,6 +35,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"ferryway/agent/internal/backup"
 	"ferryway/agent/internal/inventory"
 	"ferryway/agent/internal/longslot"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
@@ -43,6 +50,10 @@ const (
 	TypeImagesCheck   = "restore.images.check"
 	TypeStackRecreate = "restore.stack.recreate"
 	TypeRestartPolicy = "restore.restart_policy"
+	TypeDataCheck     = "restore.data.check"
+	TypeStackCheck    = "restore.stack.check"
+	TypeStackStop     = "stack.stop"
+	TypeStackStart    = "stack.start"
 )
 
 // TypePrefix is the common prefix of the operation types of this package.
@@ -56,6 +67,7 @@ const (
 	defaultRecreateTime = 60 * time.Minute
 	maxRecreateTime     = 6 * time.Hour
 	quickTimeout        = 2 * time.Minute
+	defaultDataCheckTime = 10 * time.Minute
 	shutdownGrace       = 3 * time.Second // SIGINT to SIGKILL when the agent stops (docker stop waits 10 s by default)
 	defaultHealth       = 300 * time.Second
 	maxHealth           = 60 * time.Minute
@@ -88,6 +100,22 @@ type Executor struct {
 	// one restore at a time.
 	Slot *longslot.Slot
 	Poll time.Duration // container state polling (1 s)
+	// Stability is the health rule's window (stage 6: 10 s): a container counts as up
+	// once it has been up, with the same restart count and start time, this long.
+	Stability time.Duration
+	// Journal is the stage 6 journal: results and stack holds survive an agent restart.
+	// nil: results in memory, holds in memory (unit tests).
+	Journal *backup.Journal
+	// Logs numbers and sends the step messages of these operations as LogLines (stage
+	// 10 integrator note 5); nil: Progress only.
+	Logs *backup.LogBook
+	// HoldTick is how often the holds are checked (idle timeout, pruning): 30 s.
+	HoldTick time.Duration
+
+	holdMu   sync.Mutex
+	memHolds map[string]*backup.Entry // holds without a journal (unit tests)
+	lastBusy time.Time                // the slot was last seen busy
+	lastPrune time.Time
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
@@ -125,6 +153,10 @@ var specs = map[string]opSpec{
 	TypeImagesCheck:   {validate: validateImagesCheck, timeout: imagesTimeout, run: runImagesCheck},
 	TypeStackRecreate: {validate: validateRecreate, timeout: recreateTimeout, run: runRecreate},
 	TypeRestartPolicy: {validate: validateRestartPolicy, timeout: fixed(quickTimeout), run: runRestartPolicy},
+	TypeDataCheck:     {validate: validateData, timeout: fixed(defaultDataCheckTime), run: runData},
+	TypeStackCheck:    {validate: validateRecreate, timeout: recreateTimeout, run: runRecreate},
+	TypeStackStop:     {validate: validateStackStop, timeout: stackStopTimeout, run: runStackStop},
+	TypeStackStart:    {validate: validateStackStart, timeout: stackStartTimeout, run: runStackStart},
 }
 
 func fixed(d time.Duration) func(*agentv1.Operation) time.Duration {
@@ -145,7 +177,12 @@ func bounded(s uint32, def, max time.Duration) time.Duration {
 
 // Handles reports whether t is one of this package's operation types (unknown restore.*
 // types are answered UNKNOWN_TYPE here).
-func (e *Executor) Handles(t string) bool { return strings.HasPrefix(t, TypePrefix) }
+func (e *Executor) Handles(t string) bool {
+	return strings.HasPrefix(t, TypePrefix) || t == TypeStackStop || t == TypeStackStart
+}
+
+// isStackType reports the stack.stop and stack.start operations (StackFailure codes).
+func isStackType(t string) bool { return t == TypeStackStop || t == TypeStackStart }
 
 func (e *Executor) now() time.Time {
 	if e.Now != nil {
@@ -204,14 +241,21 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 		return
 	}
 	defer e.release()
+	if !isStackType(op.GetType()) {
+		// stack.stop writes its own entry (the hold) before anything changes.
+		e.journalStart(id, op.GetType(), "")
+	}
+	e.logOpen(id, op)
 	_ = send(&agentv1.Frame{Body: &agentv1.Frame_OperationAccepted{OperationAccepted: &agentv1.OperationAccepted{OperationId: id}}})
 
 	start := e.now()
-	r := &run{id: id, send: send, e: e}
+	r := &run{id: id, send: send, e: e, opType: op.GetType()}
 	res, err := spec.run(ctx, e, r, op)
-	out := e.finish(ctx, id, res, err)
+	out := e.finish(ctx, op.GetType(), id, res, err)
 	e.log().Info("operation finished", "operation_id", id, "type", op.GetType(), "outcome", out.GetOutcome().String(),
 		"detail", out.GetDetail(), "duration_ms", e.now().Sub(start).Milliseconds())
+	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "finished: %s %s", strings.TrimPrefix(out.GetOutcome().String(), "OPERATION_OUTCOME_"), out.GetDetail())
+	e.journalFinish(op.GetType(), out)
 	e.deliver(out, send)
 }
 
@@ -346,11 +390,14 @@ func (e *Executor) Running() string {
 }
 
 // finish turns the run's outcome into the OperationResult.
-func (e *Executor) finish(ctx context.Context, id string, res *agentv1.OperationResult, err error) *agentv1.OperationResult {
+func (e *Executor) finish(ctx context.Context, opType, id string, res *agentv1.OperationResult, err error) *agentv1.OperationResult {
 	if res == nil {
 		res = &agentv1.OperationResult{}
 	}
 	res.OperationId = id
+	if isStackType(opType) {
+		return finishStack(ctx, opType, res, err, e.isStopping())
+	}
 	var fe *failErr
 	switch {
 	case err == nil:
@@ -411,35 +458,14 @@ func (e *Executor) pruneLocked() {
 	e.kept = out
 }
 
-// ResyncEntries returns the journal entries of restore operations for the Resync frame:
-// the running one and every kept result (a frame sent without acknowledgement can be
-// lost; the central ignores a late duplicate). send is the new connection's sender: a
-// result produced later goes there.
-func (e *Executor) ResyncEntries(send Sender) []*agentv1.JournalEntry {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if send != nil {
-		e.latest = send
-	}
-	e.pruneLocked()
-	var out []*agentv1.JournalEntry
-	if e.running != "" {
-		out = append(out, &agentv1.JournalEntry{OperationId: e.running, State: "running"})
-	}
-	for _, k := range e.kept {
-		out = append(out, &agentv1.JournalEntry{
-			OperationId: k.result.GetOperationId(), State: "finished", Outcome: k.result.GetOutcome(),
-			Detail: k.result.GetDetail(), RestoreResult: k.result,
-		})
-	}
-	return out
-}
-
 // run is the context of one running operation.
 type run struct {
-	id   string
-	send Sender
-	e    *Executor
+	id     string
+	send   Sender
+	e      *Executor
+	opType string
+	// lastStep is the last step announced, so a step is logged once (run goroutine only).
+	lastStep string
 }
 
 // progress sends a Progress frame on the latest connection (a reconnect during a long
@@ -454,6 +480,10 @@ func (r *run) progress(step string, percent int32) {
 	_ = send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
 		OperationId: r.id, Step: step, Percent: percent,
 	}}})
+	if step != r.lastStep {
+		r.lastStep = step
+		r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "step: %s", step)
+	}
 }
 
 // failErr is a typed failure: the code goes into the typed result, the text into detail.
@@ -494,6 +524,10 @@ func setFailure(res *agentv1.OperationResult, code agentv1.RestoreFailure) {
 		t.RestoreStackRecreate.Failure = code
 	case *agentv1.OperationResult_RestoreRestartPolicy:
 		t.RestoreRestartPolicy.Failure = code
+	case *agentv1.OperationResult_RestoreDataCheck:
+		t.RestoreDataCheck.Failure = code
+	case *agentv1.OperationResult_RestoreStackCheck:
+		t.RestoreStackCheck.Failure = code
 	}
 }
 

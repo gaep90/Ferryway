@@ -147,6 +147,7 @@ class RestoreItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESTORE_ITEM_KIND_UNSPECIFIED: _ClassVar[RestoreItemKind]
     RESTORE_ITEM_KIND_VOLUME: _ClassVar[RestoreItemKind]
     RESTORE_ITEM_KIND_BIND: _ClassVar[RestoreItemKind]
+    RESTORE_ITEM_KIND_BIND_TO_VOLUME: _ClassVar[RestoreItemKind]
 
 class RestoreImageState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -167,6 +168,34 @@ class RestorePolicyAction(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESTORE_POLICY_ACTION_UNSPECIFIED: _ClassVar[RestorePolicyAction]
     RESTORE_POLICY_ACTION_SET_NO: _ClassVar[RestorePolicyAction]
     RESTORE_POLICY_ACTION_RESTORE: _ClassVar[RestorePolicyAction]
+
+class StackHoldPurpose(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STACK_HOLD_PURPOSE_UNSPECIFIED: _ClassVar[StackHoldPurpose]
+    STACK_HOLD_PURPOSE_RESTORE_IN_PLACE: _ClassVar[StackHoldPurpose]
+    STACK_HOLD_PURPOSE_RELOCATE: _ClassVar[StackHoldPurpose]
+
+class StackFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STACK_FAILURE_UNSPECIFIED: _ClassVar[StackFailure]
+    STACK_FAILURE_NONE: _ClassVar[StackFailure]
+    STACK_FAILURE_STACK_UNKNOWN: _ClassVar[StackFailure]
+    STACK_FAILURE_DOCKER: _ClassVar[StackFailure]
+    STACK_FAILURE_JOURNAL: _ClassVar[StackFailure]
+    STACK_FAILURE_STOP: _ClassVar[StackFailure]
+    STACK_FAILURE_POLICY: _ClassVar[StackFailure]
+    STACK_FAILURE_START: _ClassVar[StackFailure]
+    STACK_FAILURE_NOT_HEALTHY: _ClassVar[StackFailure]
+    STACK_FAILURE_HOLD_NOT_FOUND: _ClassVar[StackFailure]
+    STACK_FAILURE_HELD: _ClassVar[StackFailure]
+    STACK_FAILURE_CANCELLED: _ClassVar[StackFailure]
+
+class StackStartMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    STACK_START_MODE_UNSPECIFIED: _ClassVar[StackStartMode]
+    STACK_START_MODE_HELD: _ClassVar[StackStartMode]
+    STACK_START_MODE_CHECK: _ClassVar[StackStartMode]
+    STACK_START_MODE_LISTED: _ClassVar[StackStartMode]
 REJECT_REASON_UNSPECIFIED: RejectReason
 REJECT_REASON_EXPIRED: RejectReason
 REJECT_REASON_DUPLICATE: RejectReason
@@ -269,6 +298,7 @@ RESTORE_FAILURE_STATE: RestoreFailure
 RESTORE_ITEM_KIND_UNSPECIFIED: RestoreItemKind
 RESTORE_ITEM_KIND_VOLUME: RestoreItemKind
 RESTORE_ITEM_KIND_BIND: RestoreItemKind
+RESTORE_ITEM_KIND_BIND_TO_VOLUME: RestoreItemKind
 RESTORE_IMAGE_STATE_UNSPECIFIED: RestoreImageState
 RESTORE_IMAGE_STATE_PRESENT: RestoreImageState
 RESTORE_IMAGE_STATE_PULLED: RestoreImageState
@@ -280,6 +310,25 @@ RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION: RestoreDefinitionSource
 RESTORE_POLICY_ACTION_UNSPECIFIED: RestorePolicyAction
 RESTORE_POLICY_ACTION_SET_NO: RestorePolicyAction
 RESTORE_POLICY_ACTION_RESTORE: RestorePolicyAction
+STACK_HOLD_PURPOSE_UNSPECIFIED: StackHoldPurpose
+STACK_HOLD_PURPOSE_RESTORE_IN_PLACE: StackHoldPurpose
+STACK_HOLD_PURPOSE_RELOCATE: StackHoldPurpose
+STACK_FAILURE_UNSPECIFIED: StackFailure
+STACK_FAILURE_NONE: StackFailure
+STACK_FAILURE_STACK_UNKNOWN: StackFailure
+STACK_FAILURE_DOCKER: StackFailure
+STACK_FAILURE_JOURNAL: StackFailure
+STACK_FAILURE_STOP: StackFailure
+STACK_FAILURE_POLICY: StackFailure
+STACK_FAILURE_START: StackFailure
+STACK_FAILURE_NOT_HEALTHY: StackFailure
+STACK_FAILURE_HOLD_NOT_FOUND: StackFailure
+STACK_FAILURE_HELD: StackFailure
+STACK_FAILURE_CANCELLED: StackFailure
+STACK_START_MODE_UNSPECIFIED: StackStartMode
+STACK_START_MODE_HELD: StackStartMode
+STACK_START_MODE_CHECK: StackStartMode
+STACK_START_MODE_LISTED: StackStartMode
 
 class Frame(_message.Message):
     __slots__ = ("hello", "heartbeat", "inventory", "operation_accepted", "operation_rejected", "progress", "log_lines", "operation_result", "resync", "certificate_renewal_request", "certificate_installed", "welcome", "refused", "operation", "cancel", "new_certificate", "log_ack", "backup_step_event", "backup_result_ack")
@@ -448,7 +497,7 @@ class LogLine(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., at_unix_ms: _Optional[int] = ..., level: _Optional[_Union[LogLevel, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class OperationResult(_message.Message):
-    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy")
+    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
@@ -462,6 +511,10 @@ class OperationResult(_message.Message):
     RESTORE_IMAGES_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_RECREATE_FIELD_NUMBER: _ClassVar[int]
     RESTORE_RESTART_POLICY_FIELD_NUMBER: _ClassVar[int]
+    STACK_STOP_FIELD_NUMBER: _ClassVar[int]
+    STACK_START_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     outcome: OperationOutcome
     detail: str
@@ -475,7 +528,11 @@ class OperationResult(_message.Message):
     restore_images_check: RestoreImagesCheckResult
     restore_stack_recreate: RestoreStackRecreateResult
     restore_restart_policy: RestoreRestartPolicyResult
-    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ...) -> None: ...
+    stack_stop: StackStopResult
+    stack_start: StackStartResult
+    restore_data_check: RestoreDataResult
+    restore_stack_check: RestoreStackRecreateResult
+    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopResult, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartResult, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ...) -> None: ...
 
 class Resync(_message.Message):
     __slots__ = ("entries",)
@@ -484,7 +541,7 @@ class Resync(_message.Message):
     def __init__(self, entries: _Optional[_Iterable[_Union[JournalEntry, _Mapping]]] = ...) -> None: ...
 
 class JournalEntry(_message.Message):
-    __slots__ = ("operation_id", "state", "outcome", "detail", "backup", "type", "restore_result")
+    __slots__ = ("operation_id", "state", "outcome", "detail", "backup", "type", "restore_result", "stack_hold")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
@@ -492,6 +549,7 @@ class JournalEntry(_message.Message):
     BACKUP_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     RESTORE_RESULT_FIELD_NUMBER: _ClassVar[int]
+    STACK_HOLD_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     state: str
     outcome: OperationOutcome
@@ -499,7 +557,8 @@ class JournalEntry(_message.Message):
     backup: BackupResult
     type: str
     restore_result: OperationResult
-    def __init__(self, operation_id: _Optional[str] = ..., state: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., type: _Optional[str] = ..., restore_result: _Optional[_Union[OperationResult, _Mapping]] = ...) -> None: ...
+    stack_hold: StackHoldState
+    def __init__(self, operation_id: _Optional[str] = ..., state: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., type: _Optional[str] = ..., restore_result: _Optional[_Union[OperationResult, _Mapping]] = ..., stack_hold: _Optional[_Union[StackHoldState, _Mapping]] = ...) -> None: ...
 
 class CertificateRenewalRequest(_message.Message):
     __slots__ = ("csr_pem",)
@@ -541,7 +600,7 @@ class Refused(_message.Message):
     def __init__(self, reason: _Optional[_Union[RefusedReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Operation(_message.Message):
-    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy")
+    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
@@ -555,6 +614,10 @@ class Operation(_message.Message):
     RESTORE_IMAGES_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_RECREATE_FIELD_NUMBER: _ClassVar[int]
     RESTORE_RESTART_POLICY_FIELD_NUMBER: _ClassVar[int]
+    STACK_STOP_FIELD_NUMBER: _ClassVar[int]
+    STACK_START_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     type: str
     deadline_unix_ms: int
@@ -568,7 +631,11 @@ class Operation(_message.Message):
     restore_images_check: RestoreImagesCheckParams
     restore_stack_recreate: RestoreStackRecreateParams
     restore_restart_policy: RestoreRestartPolicyParams
-    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ...) -> None: ...
+    stack_stop: StackStopParams
+    stack_start: StackStartParams
+    restore_data_check: RestoreDataParams
+    restore_stack_check: RestoreStackRecreateParams
+    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopParams, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartParams, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ...) -> None: ...
 
 class Cancel(_message.Message):
     __slots__ = ("operation_id",)
@@ -1115,7 +1182,7 @@ class RestoreDataParams(_message.Message):
     def __init__(self, repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., snapshot_id: _Optional[str] = ..., stack_key: _Optional[str] = ..., items: _Optional[_Iterable[_Union[RestoreDataItem, _Mapping]]] = ..., overwrite_nonempty: _Optional[bool] = ..., timeout_s: _Optional[int] = ...) -> None: ...
 
 class RestoreItemResult(_message.Message):
-    __slots__ = ("kind", "source", "target", "done", "was_empty", "total_files", "files_restored", "files_skipped", "files_deleted", "total_bytes", "bytes_restored", "restic_exit_code", "failure")
+    __slots__ = ("kind", "source", "target", "done", "was_empty", "total_files", "files_restored", "files_skipped", "files_deleted", "total_bytes", "bytes_restored", "restic_exit_code", "failure", "in_use_by_stack")
     KIND_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
@@ -1129,6 +1196,7 @@ class RestoreItemResult(_message.Message):
     BYTES_RESTORED_FIELD_NUMBER: _ClassVar[int]
     RESTIC_EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     FAILURE_FIELD_NUMBER: _ClassVar[int]
+    IN_USE_BY_STACK_FIELD_NUMBER: _ClassVar[int]
     kind: RestoreItemKind
     source: str
     target: str
@@ -1142,7 +1210,8 @@ class RestoreItemResult(_message.Message):
     bytes_restored: int
     restic_exit_code: int
     failure: RestoreFailure
-    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., done: _Optional[bool] = ..., was_empty: _Optional[bool] = ..., total_files: _Optional[int] = ..., files_restored: _Optional[int] = ..., files_skipped: _Optional[int] = ..., files_deleted: _Optional[int] = ..., total_bytes: _Optional[int] = ..., bytes_restored: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., failure: _Optional[_Union[RestoreFailure, str]] = ...) -> None: ...
+    in_use_by_stack: bool
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., done: _Optional[bool] = ..., was_empty: _Optional[bool] = ..., total_files: _Optional[int] = ..., files_restored: _Optional[int] = ..., files_skipped: _Optional[int] = ..., files_deleted: _Optional[int] = ..., total_bytes: _Optional[int] = ..., bytes_restored: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., failure: _Optional[_Union[RestoreFailure, str]] = ..., in_use_by_stack: _Optional[bool] = ...) -> None: ...
 
 class RestoreDataResult(_message.Message):
     __slots__ = ("failure", "items")
@@ -1277,3 +1346,97 @@ class RestoreRestartPolicyResult(_message.Message):
     missing: _containers.RepeatedScalarFieldContainer[str]
     running: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., previous: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., applied: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., missing: _Optional[_Iterable[str]] = ..., running: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class StackStopParams(_message.Message):
+    __slots__ = ("stack_key", "stack_id", "purpose", "set_restart_policy_no", "hold_idle_timeout_s", "timeout_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    STACK_ID_FIELD_NUMBER: _ClassVar[int]
+    PURPOSE_FIELD_NUMBER: _ClassVar[int]
+    SET_RESTART_POLICY_NO_FIELD_NUMBER: _ClassVar[int]
+    HOLD_IDLE_TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    stack_id: str
+    purpose: StackHoldPurpose
+    set_restart_policy_no: bool
+    hold_idle_timeout_s: int
+    timeout_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., set_restart_policy_no: _Optional[bool] = ..., hold_idle_timeout_s: _Optional[int] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class StackStopResult(_message.Message):
+    __slots__ = ("failure", "stopped", "already_stopped", "previous_policies", "held", "containers", "stopped_at_unix_ms")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    STOPPED_FIELD_NUMBER: _ClassVar[int]
+    ALREADY_STOPPED_FIELD_NUMBER: _ClassVar[int]
+    PREVIOUS_POLICIES_FIELD_NUMBER: _ClassVar[int]
+    HELD_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    STOPPED_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    failure: StackFailure
+    stopped: _containers.RepeatedScalarFieldContainer[str]
+    already_stopped: _containers.RepeatedScalarFieldContainer[str]
+    previous_policies: _containers.RepeatedCompositeFieldContainer[RestoreContainerPolicy]
+    held: bool
+    containers: _containers.RepeatedCompositeFieldContainer[RestoreContainerState]
+    stopped_at_unix_ms: int
+    def __init__(self, failure: _Optional[_Union[StackFailure, str]] = ..., stopped: _Optional[_Iterable[str]] = ..., already_stopped: _Optional[_Iterable[str]] = ..., previous_policies: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., held: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., stopped_at_unix_ms: _Optional[int] = ...) -> None: ...
+
+class StackStartParams(_message.Message):
+    __slots__ = ("stack_key", "mode", "hold_operation_id", "restore_restart_policy", "policies", "containers", "health_timeout_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    HOLD_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_RESTART_POLICY_FIELD_NUMBER: _ClassVar[int]
+    POLICIES_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    HEALTH_TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    mode: StackStartMode
+    hold_operation_id: str
+    restore_restart_policy: bool
+    policies: _containers.RepeatedCompositeFieldContainer[RestoreContainerPolicy]
+    containers: _containers.RepeatedScalarFieldContainer[str]
+    health_timeout_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., mode: _Optional[_Union[StackStartMode, str]] = ..., hold_operation_id: _Optional[str] = ..., restore_restart_policy: _Optional[bool] = ..., policies: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., containers: _Optional[_Iterable[str]] = ..., health_timeout_s: _Optional[int] = ...) -> None: ...
+
+class StackStartResult(_message.Message):
+    __slots__ = ("failure", "started", "already_running", "missing", "policies_restored", "hold_released", "healthy", "containers", "healthy_at_unix_ms")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    STARTED_FIELD_NUMBER: _ClassVar[int]
+    ALREADY_RUNNING_FIELD_NUMBER: _ClassVar[int]
+    MISSING_FIELD_NUMBER: _ClassVar[int]
+    POLICIES_RESTORED_FIELD_NUMBER: _ClassVar[int]
+    HOLD_RELEASED_FIELD_NUMBER: _ClassVar[int]
+    HEALTHY_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    HEALTHY_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    failure: StackFailure
+    started: _containers.RepeatedScalarFieldContainer[str]
+    already_running: _containers.RepeatedScalarFieldContainer[str]
+    missing: _containers.RepeatedScalarFieldContainer[str]
+    policies_restored: bool
+    hold_released: bool
+    healthy: bool
+    containers: _containers.RepeatedCompositeFieldContainer[RestoreContainerState]
+    healthy_at_unix_ms: int
+    def __init__(self, failure: _Optional[_Union[StackFailure, str]] = ..., started: _Optional[_Iterable[str]] = ..., already_running: _Optional[_Iterable[str]] = ..., missing: _Optional[_Iterable[str]] = ..., policies_restored: _Optional[bool] = ..., hold_released: _Optional[bool] = ..., healthy: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., healthy_at_unix_ms: _Optional[int] = ...) -> None: ...
+
+class StackHoldState(_message.Message):
+    __slots__ = ("hold_operation_id", "stack_key", "purpose", "state", "released_by", "released_at_unix_ms", "healthy", "running")
+    HOLD_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    PURPOSE_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    RELEASED_BY_FIELD_NUMBER: _ClassVar[int]
+    RELEASED_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    HEALTHY_FIELD_NUMBER: _ClassVar[int]
+    RUNNING_FIELD_NUMBER: _ClassVar[int]
+    hold_operation_id: str
+    stack_key: str
+    purpose: StackHoldPurpose
+    state: str
+    released_by: str
+    released_at_unix_ms: int
+    healthy: bool
+    running: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, hold_operation_id: _Optional[str] = ..., stack_key: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., state: _Optional[str] = ..., released_by: _Optional[str] = ..., released_at_unix_ms: _Optional[int] = ..., healthy: _Optional[bool] = ..., running: _Optional[_Iterable[str]] = ...) -> None: ...

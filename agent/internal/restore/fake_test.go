@@ -44,6 +44,8 @@ type fakeEngine struct {
 	pulled   []string
 	removed  []string
 	startErr map[string]error
+	stopErr  map[string]error // by container name
+	stopped  []string         // container names, in order
 	// startedHealth is the health given to a started container ("" = no healthcheck).
 	startedHealth map[string]string
 	// startedExit makes a started container exit at once with that code (run-once).
@@ -56,7 +58,7 @@ func newFake() *fakeEngine {
 		updates: map[string]container.RestartPolicy{}, status: map[string]string{}, health: map[string]string{},
 		present: map[string]bool{}, imageIDs: map[string]string{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{},
 		startedExit: map[string]int{}, exitCode: map[string]int{},
-		startErr: map[string]error{}}
+		startErr: map[string]error{}, stopErr: map[string]error{}}
 }
 
 func (f *fakeEngine) ContainerInspect(ctx context.Context, id string, o client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
@@ -140,7 +142,10 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, o client.ContainerCreate
 	return client.ContainerCreateResult{ID: id}, nil
 }
 
-func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
+func (f *fakeEngine) ContainerStart(ctx context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
+	if r, err := f.Engine.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err == nil {
+		id = strings.TrimPrefix(r.Container.Name, "/") // state overrides are kept by name
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.startErr[id]; err != nil {
@@ -155,6 +160,22 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.Conta
 		f.health[id] = h
 	}
 	return client.ContainerStartResult{}, nil
+}
+
+func (f *fakeEngine) ContainerStop(ctx context.Context, id string, _ client.ContainerStopOptions) (client.ContainerStopResult, error) {
+	r, err := f.Engine.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return client.ContainerStopResult{}, err
+	}
+	name := strings.TrimPrefix(r.Container.Name, "/")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.stopErr[name]; err != nil {
+		return client.ContainerStopResult{}, err
+	}
+	f.stopped = append(f.stopped, name)
+	f.status[name] = "exited"
+	return client.ContainerStopResult{}, nil
 }
 
 func (f *fakeEngine) ContainerAttach(context.Context, string, client.ContainerAttachOptions) (client.ContainerAttachResult, error) {
@@ -260,7 +281,8 @@ func newHarness(t *testing.T) *harness {
 		Identity: func() (*state.Identity, error) {
 			return &state.Identity{NodeID: "node-example", Key: key, Cert: cert, CertPEM: testpki.CertPEM(cert), CA: ca.Cert}, nil
 		},
-		Poll: time.Millisecond,
+		Poll:      time.Millisecond,
+		Stability: time.Millisecond,
 	}
 	h.e.helper = func(_ context.Context, _ *inventory.Container, s *svcSpec) (*HelperResult, error) {
 		h.fmu.Lock()

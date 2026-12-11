@@ -85,9 +85,16 @@ type Entry struct {
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Reported  bool            `json:"reported"`
+	// Hold is the stack hold of a stack.stop entry (stage 10, restore package): the
+	// entry outlives its operation while the hold is active (State is not "finished").
+	Hold json.RawMessage `json:"hold,omitempty"`
 
 	lastHealth map[string]ContainerStatus // last health read, for the result; not journaled
 }
+
+// IsBackup reports whether the entry is a backup's: the journal directory is shared with
+// the stage 10 restore and stack operations, which have their own kinds and recovery.
+func (e *Entry) IsBackup() bool { return e.Kind == "" || e.Kind == TypeBackup }
 
 // Finished reports whether the operation reached its outcome.
 func (e *Entry) Finished() bool { return e.State == StateFinished }

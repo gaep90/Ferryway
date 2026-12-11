@@ -47,6 +47,7 @@ type svcSpec struct {
 	req     *HelperRequest
 	onLine  func(line []byte) // every stdout line but the result
 	timeout time.Duration
+	tmpfs   []string // extra tmpfs mounts (absolute paths), e.g. the copy of a project's files
 }
 
 func (e *Executor) containerName(opID string) string {
@@ -90,6 +91,9 @@ func (e *Executor) createOptions(own *inventory.Container, s *svcSpec) (client.C
 	opts.HostConfig.Mounts = append(append([]mount.Mount{}, e.HelperMounts...), s.mounts...)
 	opts.HostConfig.Binds = s.binds
 	opts.HostConfig.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=64m", "/state": "rw,nosuid,nodev,noexec,size=1m"}
+	for _, p := range s.tmpfs {
+		opts.HostConfig.Tmpfs[p] = "rw,nosuid,nodev,noexec,size=16m"
+	}
 	if s.network {
 		mode, endpoints := ownNetworks(own)
 		if mode == "" {

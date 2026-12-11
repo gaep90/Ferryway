@@ -123,6 +123,12 @@ type HelperRequest struct {
 	Files       []HelperFile   `json:"files,omitempty"`
 	Confirm     bool           `json:"confirm,omitempty"`
 	Compose     *HelperCompose `json:"compose,omitempty"`
+	// DryRun (write-files): compare only, write nothing (restore.stack.check).
+	DryRun bool `json:"dry_run,omitempty"`
+	// TmpCopy (compose-config): Files are first written under Roots, which are tmpfs mounts
+	// of the service container at the same paths, so the model is read from a copy and
+	// nothing is written on the host (restore.stack.check).
+	TmpCopy bool `json:"tmp_copy,omitempty"`
 }
 
 // RestoreSummary is restic's restore summary (keys omitted when zero, so all optional).
@@ -781,6 +787,14 @@ func (h *helperRun) writeFiles() *HelperResult {
 			todo = append(todo, plan{f: f, exists: true})
 		}
 	}
+	if r.DryRun {
+		for _, p := range todo {
+			if !p.exists {
+				res.Written = append(res.Written, p.f.Path) // would be written
+			}
+		}
+		return res
+	}
 	if len(res.Differ) > 0 && !r.Confirm {
 		res.Error, res.What = HErrFilesDiffer, ""
 		return res
@@ -911,6 +925,19 @@ func (h *helperRun) composeConfig(ctx context.Context) *HelperResult {
 	args, ok := composeArgs(h.req.Compose)
 	if !ok {
 		return &HelperResult{Error: HErrInvalid}
+	}
+	if h.req.TmpCopy {
+		for _, f := range h.req.Files {
+			if !isAbsClean(f.Path) || !slices.ContainsFunc(h.req.Roots, func(root string) bool { return f.Path != root && within(f.Path, root) }) {
+				return &HelperResult{Error: HErrInvalid}
+			}
+			if err := os.MkdirAll(filepath.Dir(f.Path), 0o700); err != nil {
+				return &HelperResult{Error: HErrWrite, What: f.Path}
+			}
+			if err := writeOne(f, false); err != nil {
+				return &HelperResult{Error: HErrWrite, What: f.Path}
+			}
+		}
 	}
 	args = append(args, "config", "--format", "json")
 	var out bytes.Buffer

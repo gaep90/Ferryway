@@ -39,10 +39,19 @@ var (
 	restoreHostCaps = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID"}
 )
 
+// dataParams returns the parameters of restore.data or restore.data.check (the check runs
+// the same checks and writes nothing).
+func dataParams(op *agentv1.Operation) *agentv1.RestoreDataParams {
+	if op.GetType() == TypeDataCheck {
+		return op.GetRestoreDataCheck()
+	}
+	return op.GetRestoreData()
+}
+
 func validateData(op *agentv1.Operation) error {
-	p := op.GetRestoreData()
+	p := dataParams(op)
 	if p == nil {
-		return invalid("restore.data parameters missing")
+		return invalid("%s parameters missing", op.GetType())
 	}
 	if err := validRepository(p.GetRepository()); err != nil {
 		return err
@@ -67,6 +76,16 @@ func validateData(op *agentv1.Operation) error {
 				return invalid("volume given twice")
 			}
 			volumes = append(volumes, it.GetTarget())
+		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME:
+			// Mode 2: a bind folder of the copy into a new volume (never its host path).
+			s := it.GetSource()
+			if !isAbsClean(s) || s == "/" || strings.ContainsAny(s, ":,\x00") || !objectNamePattern.MatchString(it.GetTarget()) {
+				return invalid("invalid bind path or volume name")
+			}
+			if slices.Contains(volumes, it.GetTarget()) {
+				return invalid("volume given twice")
+			}
+			volumes = append(volumes, it.GetTarget())
 		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND:
 			s := it.GetSource()
 			if !isAbsClean(s) || s == "/" || strings.ContainsAny(s, ":,\x00") || (it.GetTarget() != "" && it.GetTarget() != s) {
@@ -84,7 +103,7 @@ func validateData(op *agentv1.Operation) error {
 }
 
 func dataTimeout(op *agentv1.Operation) time.Duration {
-	return bounded(op.GetRestoreData().GetTimeoutS(), maxDataTimeout, maxDataTimeout)
+	return bounded(dataParams(op).GetTimeoutS(), maxDataTimeout, maxDataTimeout)
 }
 
 // inspected is one container of the node, Ferryway's own included.
@@ -122,9 +141,14 @@ func (e *Executor) allContainers(ctx context.Context) ([]inspected, error) {
 }
 
 // checkUsers applies the specification's rules to the containers using a target: none
-// may be running, and none may be outside the stack.
-func checkUsers(users []inspected, stack map[string]bool, what string) error {
+// may be running, and none may be outside the stack. In a check (restore.data.check), a
+// running container of the stack is reported (it will be stopped first), not refused.
+func checkUsers(users []inspected, stack map[string]bool, what string, check bool, res *agentv1.RestoreItemResult) error {
 	for _, u := range users {
+		if u.running && check && stack[u.name] {
+			res.InUseByStack = true
+			continue
+		}
 		if u.running {
 			return fail(agentv1.RestoreFailure_RESTORE_FAILURE_IN_USE, what+" used by "+u.name)
 		}
@@ -146,6 +170,8 @@ type dataTarget struct {
 	host   string       // host directory written: the bind, or the device of a bind-backed volume
 	source string       // path in the snapshot
 	probe  string       // mount point of a volume target in the probe
+	// missing: a volume target that does not exist yet (restore.data.check only).
+	missing bool
 }
 
 func (t *dataTarget) attach(at string, readOnly bool) ([]mount.Mount, []string) {
@@ -242,9 +268,13 @@ func tiedToStack(it *agentv1.RestoreDataItem, v *volume.Volume, project string, 
 }
 
 func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
-	p := op.GetRestoreData()
+	p := dataParams(op)
+	check := op.GetType() == TypeDataCheck
 	res := &agentv1.RestoreDataResult{}
 	out := &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_RestoreData{RestoreData: res}}
+	if check {
+		out.TypedResult = &agentv1.OperationResult_RestoreDataCheck{RestoreDataCheck: res}
+	}
 	r.progress("check", -1)
 
 	scan, err := e.Scanner.Scan(ctx)
@@ -288,11 +318,20 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		targets = append(targets, t)
 		var users []inspected
 		switch it.GetKind() {
-		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME:
+		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME:
 			t.source = snapVolumes + it.GetSource()
+			if it.GetKind() == agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME {
+				t.source = snapBinds + it.GetSource()
+			}
 			v, err := vc.get(ctx, it.GetTarget())
 			if err != nil {
 				return out, err
+			}
+			if v == nil && check {
+				// A volume created by the restore before the write: reported, checked as new.
+				t.res.Failure = agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING
+				t.res.WasEmpty, t.missing = true, true
+				continue
 			}
 			if v == nil {
 				return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_VOLUME_MISSING, it.GetTarget())
@@ -338,7 +377,7 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 				}
 			}
 		}
-		if err := checkUsers(users, stack, t.name()); err != nil {
+		if err := checkUsers(users, stack, t.name(), check, t.res); err != nil {
 			return out, t.failedErr(err)
 		}
 	}
@@ -351,6 +390,9 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		mounts: []mount.Mount{hostRootMount()}}
 	var paths []string
 	for i, t := range targets {
+		if t.missing {
+			continue
+		}
 		if t.mount != nil {
 			t.probe = fmt.Sprintf("%s%d", probeMount, i)
 			m, _ := t.attach(t.probe, true)
@@ -393,6 +435,9 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	// 3. Real paths: no symlink in a target, the rules again, users by real path.
 	var notEmpty []string
 	for _, t := range targets {
+		if t.missing {
+			continue
+		}
 		if t.host != "" {
 			info, ok := pr.Paths[t.host]
 			if !ok || info.Symlink || info.Error || info.Exists && !info.Dir {
@@ -404,7 +449,7 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 					users = append(users, c)
 				}
 			}
-			if err := checkUsers(users, stack, t.name()); err != nil {
+			if err := checkUsers(users, stack, t.name(), check, t.res); err != nil {
 				return out, t.failedErr(err)
 			}
 		}
@@ -426,7 +471,7 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 			return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK, t.name())
 		}
 	}
-	if len(notEmpty) > 0 && !p.GetOverwriteNonempty() {
+	if len(notEmpty) > 0 && !p.GetOverwriteNonempty() && !check {
 		for _, t := range targets {
 			if !t.res.WasEmpty {
 				t.res.Failure = agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY
@@ -464,6 +509,13 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 			}
 		}
 		return out, err
+	}
+
+	if check {
+		// Nothing is written: the checks are the result (non-empty targets in was_empty,
+		// running containers of the stack in in_use_by_stack).
+		r.progress("done", 100)
+		return out, nil
 	}
 
 	// 5. Restore item by item.

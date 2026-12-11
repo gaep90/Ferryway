@@ -123,6 +123,9 @@ type Executor struct {
 	// Slot is the node's long-operation slot, shared with the restore
 	// operations; nil: this executor's own rule only.
 	Slot *longslot.Slot
+	// Held reports a stack held stopped by a stack.stop (stage 10): a backup would
+	// start it again, so it is refused (INVALID, stack_held). nil: no hold.
+	Held func(stackKey string) bool
 
 	link   Link
 	logs   *LogBook
@@ -276,6 +279,9 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 	settings, err := ValidateShape(p, e.RepositoryBase)
 	if err == nil && (e.NodeID == nil || e.NodeID() == "") {
 		err = invalid("node id unknown")
+	}
+	if err == nil && e.Held != nil && e.Held(p.GetStackKey()) {
+		err = invalid("stack_held: the stack is held stopped by a restore")
 	}
 	if err != nil {
 		release()
@@ -1364,7 +1370,7 @@ func (e *Executor) ResyncEntries() []*agentv1.JournalEntry {
 	withResult := 0
 	slices.Reverse(entries) // newest first
 	for _, en := range entries {
-		if en.Reported {
+		if en.Reported || !en.IsBackup() {
 			continue
 		}
 		seen[en.OperationID] = true
@@ -1447,7 +1453,7 @@ func (e *Executor) Recover(ctx context.Context) error {
 		e.Log.Error("journal entry unreadable; kept for inspection", "file", b)
 	}
 	for _, en := range entries {
-		if en.Reported {
+		if en.Reported || !en.IsBackup() {
 			continue
 		}
 		e.logs.Open(en.OperationID)

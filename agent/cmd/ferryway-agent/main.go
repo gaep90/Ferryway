@@ -164,11 +164,20 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		stopExec()
 		waitExecutor(executor, log)
 	}()
+	// Restore and stack operations share the stage 6 journal (results, holds) and its
+	// numbered logs (stage 10 integrator notes 2 and 5).
+	restoreLog := log.With("component", "restore")
 	restorer := &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, StateDir: store.Dir(),
-		Log: log.With("component", "restore"), Slot: slot}
-	if _, err := restorer.Recover(ctx); err != nil {
+		Log: restoreLog, Slot: slot, Journal: executor.Journal,
+		Logs: &backup.LogBook{Journal: executor.Journal, Link: &backup.Link{}, Clock: backup.SystemClock, Log: restoreLog}}
+	// Before the channel opens: leftover service containers, interrupted operations, and
+	// the stack holds (an in-place hold is released at once: guaranteed restart).
+	if _, err := restorer.RecoverAll(ctx); err != nil {
 		log.Warn("could not check for leftover restore service containers", "error", err.Error())
 	}
+	executor.Held = restorer.Held
+	go restorer.RunHolds(execCtx)
+	go restorer.Logs.Run(execCtx, time.Second)
 	dispatcher := &ops.Dispatcher{
 		Inventory:   &inventory.Collector{Scanner: scanner},
 		Definitions: &definition.Reader{Scanner: scanner, Runner: &svc.Runner{API: dc}},

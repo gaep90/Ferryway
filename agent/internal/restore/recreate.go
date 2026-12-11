@@ -18,10 +18,19 @@ import (
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
+// recreateParams returns the parameters of restore.stack.recreate or restore.stack.check
+// (the check runs the same checks and creates nothing).
+func recreateParams(op *agentv1.Operation) *agentv1.RestoreStackRecreateParams {
+	if op.GetType() == TypeStackCheck {
+		return op.GetRestoreStackCheck()
+	}
+	return op.GetRestoreStackRecreate()
+}
+
 func validateRecreate(op *agentv1.Operation) error {
-	p := op.GetRestoreStackRecreate()
+	p := recreateParams(op)
 	if p == nil {
-		return invalid("restore.stack.recreate parameters missing")
+		return invalid("%s parameters missing", op.GetType())
 	}
 	if err := validRepository(p.GetRepository()); err != nil {
 		return err
@@ -39,7 +48,10 @@ func validateRecreate(op *agentv1.Operation) error {
 }
 
 func recreateTimeout(op *agentv1.Operation) time.Duration {
-	return bounded(op.GetRestoreStackRecreate().GetTimeoutS(), defaultRecreateTime, maxRecreateTime)
+	if op.GetType() == TypeStackCheck {
+		return bounded(recreateParams(op).GetTimeoutS(), defaultImageTimeout, maxRecreateTime)
+	}
+	return bounded(recreateParams(op).GetTimeoutS(), defaultRecreateTime, maxRecreateTime)
 }
 
 // runRecreate recreates a stack on a node without Portainer from the definition stored in
@@ -49,9 +61,13 @@ func recreateTimeout(op *agentv1.Operation) time.Duration {
 // description. Volumes, their data and external networks are restored before (separate
 // operations); this one refuses when they are missing.
 func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
-	p := op.GetRestoreStackRecreate()
+	p := recreateParams(op)
+	check := op.GetType() == TypeStackCheck
 	res := &agentv1.RestoreStackRecreateResult{}
 	out := &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_RestoreStackRecreate{RestoreStackRecreate: res}}
+	if check {
+		out.TypedResult = &agentv1.OperationResult_RestoreStackCheck{RestoreStackCheck: res}
+	}
 	r.progress("definition", -1)
 	scan, err := e.Scanner.Scan(ctx)
 	if err != nil {
@@ -116,6 +132,9 @@ func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE, strings.Join(missing, ", "))
 	}
 
+	if check {
+		return out, e.checkRecreate(ctx, r, scan.Own, bd, d, project, compose, p, res)
+	}
 	health := bounded(p.GetHealthTimeoutS(), defaultHealth, maxHealth)
 	var started []string
 	if compose {
@@ -680,28 +699,143 @@ func (e *Executor) states(ctx context.Context, names []string, oneShot map[strin
 	return allUp
 }
 
-// waitUp waits until every started container is up or the health timeout passes, and
-// reports their states.
+// waitUp waits until every started container is up, stable for the health rule's window,
+// or the health timeout passes, and reports their states.
 func (e *Executor) waitUp(ctx context.Context, names []string, limit time.Duration, oneShot map[string]bool,
 	res *agentv1.RestoreStackRecreateResult) error {
-	deadline := time.Now().Add(limit)
-	for {
-		if e.states(ctx, names, oneShot, res) {
-			return nil
-		}
-		if time.Now().After(deadline) {
-			var down []string
-			for _, st := range res.Containers {
-				if !st.Up {
-					down = append(down, st.Name)
-				}
-			}
-			return fail(agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY, strings.Join(down, ", "))
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(e.poll()):
+	states, up, _ := e.waitHealthy(ctx, names, limit, oneShot)
+	res.Containers = states
+	if up {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return fail(agentv1.RestoreFailure_RESTORE_FAILURE_NOT_HEALTHY, downNames(states))
+}
+
+// checkRecreate runs the checks of restore.stack.recreate without writing or creating
+// anything (restore.stack.check): for the Compose route, the files that differ (compared,
+// never written) and the host-access rule on the project model read from a copy of the
+// files in the service container's tmpfs; for the description route, the host-access
+// rule. Refused settings come first; files that differ fail only without the confirmation.
+func (e *Executor) checkRecreate(ctx context.Context, r *run, own *inventory.Container, bd *Bundle, d *Description,
+	project string, compose bool, p *agentv1.RestoreStackRecreateParams, res *agentv1.RestoreStackRecreateResult) error {
+	r.progress("host_access", -1)
+	if !compose {
+		return e.checkDescriptionAccess(ctx, r, own, d, res)
+	}
+	c := bd.Compose
+	if c == nil || len(c.ConfigFiles) == 0 || len(c.MissingFiles) > 0 {
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING, "compose files")
+	}
+	root := e.dockerRoot(ctx)
+	if err := hostPathOK(c.WorkingDir, root); err != nil {
+		return err
+	}
+	files, err := c.decodeFiles()
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := hostPathOK(f.Path, root); err != nil {
+			return err
 		}
 	}
+	for _, cf := range append(slices.Clone(c.ConfigFiles), nonEmpty(c.EnvironmentFile)...) {
+		if !slices.ContainsFunc(files, func(f HelperFile) bool { return f.Path == cf }) {
+			return fail(agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_MISSING, cf)
+		}
+	}
+	roots := composeRoots(c.WorkingDir, files)
+	infos, err := e.probePaths(ctx, r, own, roots)
+	if err != nil {
+		return err
+	}
+	var existing []mount.Mount
+	var existingRoots []string
+	for _, rt := range roots {
+		info, ok := infos[rt]
+		if !ok || info.Symlink || info.Error || info.Exists && !info.Dir {
+			return fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH, rt)
+		}
+		if info.Exists {
+			// Mounted read-only with the mount API: a missing source is never created.
+			existing = append(existing, mount.Mount{Type: mount.TypeBind, Source: rt, Target: rt, ReadOnly: true})
+			existingRoots = append(existingRoots, rt)
+		}
+	}
+	// 1. Files that differ: compared in place, nothing written.
+	if len(existing) > 0 {
+		var inExisting []HelperFile
+		for _, f := range files {
+			if slices.ContainsFunc(existingRoots, func(rt string) bool { return within(f.Path, rt) }) {
+				inExisting = append(inExisting, f)
+			} else {
+				res.FilesWritten = append(res.FilesWritten, f.Path)
+			}
+		}
+		hr, err := e.runHelper(ctx, own, &svcSpec{opID: r.id, mounts: existing, caps: []string{"DAC_READ_SEARCH"},
+			timeout: 2 * time.Minute, req: &HelperRequest{Action: ActionWriteFiles, Roots: existingRoots, Files: inExisting, DryRun: true}})
+		if err != nil {
+			return err
+		}
+		if hr.Error != "" {
+			return helperFailure(hr)
+		}
+		res.FilesWritten = append(res.FilesWritten, hr.Written...)
+		res.FilesUnchanged, res.FilesDiffer = hr.Unchanged, hr.Differ
+	} else {
+		for _, f := range files {
+			res.FilesWritten = append(res.FilesWritten, f.Path)
+		}
+	}
+	// 2. The model from a copy of the files in tmpfs, through the host-access rule.
+	hc := &HelperCompose{Project: project, WorkingDir: c.WorkingDir, ConfigFiles: c.ConfigFiles, EnvFile: c.EnvironmentFile}
+	hr, err := e.runHelper(ctx, own, &svcSpec{opID: r.id, tmpfs: roots, timeout: 2 * time.Minute,
+		req: &HelperRequest{Action: ActionComposeConfig, Compose: hc, Roots: roots, Files: files, TmpCopy: true}})
+	if err != nil {
+		return err
+	}
+	if hr.Error != "" || hr.Config == nil {
+		return helperFailure(hr)
+	}
+	refused := slices.Clone(hr.Config.Unsafe)
+	var uses []hostUse
+	for _, b := range hr.Config.Binds {
+		uses = append(uses, hostUse{owner: b.Service, path: b.Source, readOnly: b.ReadOnly})
+	}
+	vc := &volumeCache{e: e}
+	for _, v := range hr.Config.Volumes {
+		if v.Device != "" {
+			uses = append(uses, hostUse{owner: "volume " + v.Name, path: v.Device, device: true})
+			continue
+		}
+		if !objectNamePattern.MatchString(v.Name) {
+			continue
+		}
+		dev, err := vc.device(ctx, v.Name)
+		if err != nil {
+			return err
+		}
+		if dev != "" {
+			uses = append(uses, hostUse{owner: "volume " + v.Name, path: dev, device: true})
+		}
+	}
+	sock := socketSource(own)
+	if sock == "" {
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER, "docker socket")
+	}
+	more, err := e.checkHostUses(ctx, r, own, uses, root, sock)
+	if err != nil {
+		return err
+	}
+	if refused = append(refused, more...); len(refused) > 0 {
+		res.UnsafeSettings = refused
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING, strings.Join(refused, ", "))
+	}
+	if len(res.FilesDiffer) > 0 && !p.GetConfirmOverwriteFiles() {
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_FILES_DIFFER, "")
+	}
+	return nil
 }

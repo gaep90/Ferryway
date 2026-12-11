@@ -137,6 +137,44 @@ func (d *Dispatcher) Cancel(id string) {
 	}
 }
 
+// longAcks is implemented by the restore executor (stage 10): result and log
+// acknowledgements and the connection's sender for its numbered logs.
+type longAcks interface {
+	AckResult(id string)
+	AckLogs(id string, seq uint64)
+	Connected(send Sender, logAcks map[string]uint64)
+	Disconnected()
+}
+
+// AckResult forwards a BackupResultAck (the central stored the result) to the restore
+// and stack operations; the backup executor gets it from the channel directly.
+func (d *Dispatcher) AckResult(id string) {
+	if a, ok := d.Restore.(longAcks); ok {
+		a.AckResult(id)
+	}
+}
+
+// AckLogs forwards a LogAck to the restore and stack operations.
+func (d *Dispatcher) AckLogs(id string, seq uint64) {
+	if a, ok := d.Restore.(longAcks); ok {
+		a.AckLogs(id, seq)
+	}
+}
+
+// Connected gives the restore and stack operations the new connection (after Resync).
+func (d *Dispatcher) Connected(send Sender, logAcks map[string]uint64) {
+	if a, ok := d.Restore.(longAcks); ok {
+		a.Connected(send, logAcks)
+	}
+}
+
+// Disconnected is called when the connection ends.
+func (d *Dispatcher) Disconnected() {
+	if a, ok := d.Restore.(longAcks); ok {
+		a.Disconnected()
+	}
+}
+
 // CurrentOperation returns the running long operation for the heartbeat, "" if none.
 func (d *Dispatcher) CurrentOperation() string {
 	if d.Restore == nil {

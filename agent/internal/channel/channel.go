@@ -85,6 +85,15 @@ type LongOperations interface {
 // currentOperation is implemented by Operations that run long operations (stage 10).
 type currentOperation interface{ CurrentOperation() string }
 
+// opsLong is implemented by Operations that run journaled operations of their own (stage
+// 10 restore and stack operations): acknowledgements and the connection for their logs.
+type opsLong interface {
+	AckResult(operationID string)
+	AckLogs(operationID string, seq uint64)
+	Connected(send func(*agentv1.Frame) error, logAcks map[string]uint64)
+	Disconnected()
+}
+
 // resyncer is implemented by Operations that report long operations in Resync (stage 10).
 type resyncer interface {
 	ResyncEntries(send func(*agentv1.Frame) error) []*agentv1.JournalEntry
@@ -485,6 +494,10 @@ func (s *session) run(ctx context.Context) (res result) {
 						o.Long.Connected(s.send, b.Welcome.GetLogAcks())
 						defer o.Long.Disconnected()
 					}
+					if ol, ok := o.Ops.(opsLong); ok {
+						ol.Connected(s.send, b.Welcome.GetLogAcks())
+						defer ol.Disconnected()
+					}
 					t := time.NewTicker(o.HeartbeatInterval)
 					defer t.Stop()
 					heartbeat = t.C
@@ -549,9 +562,15 @@ func (s *session) run(ctx context.Context) (res result) {
 				if o.Long != nil {
 					o.Long.AckLogs(b.LogAck.GetOperationId(), b.LogAck.GetSeq())
 				}
+				if ol, ok := o.Ops.(opsLong); ok {
+					ol.AckLogs(b.LogAck.GetOperationId(), b.LogAck.GetSeq())
+				}
 			case *agentv1.Frame_BackupResultAck:
 				if o.Long != nil {
 					o.Long.AckResult(b.BackupResultAck.GetOperationId())
+				}
+				if ol, ok := o.Ops.(opsLong); ok {
+					ol.AckResult(b.BackupResultAck.GetOperationId())
 				}
 			default:
 				log.Debug("frame ignored", "type", fmt.Sprintf("%T", f.Body))

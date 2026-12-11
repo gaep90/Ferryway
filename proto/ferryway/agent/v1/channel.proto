@@ -158,6 +158,11 @@ message OperationResult {
     RestoreImagesCheckResult restore_images_check = 303;
     RestoreStackRecreateResult restore_stack_recreate = 304;
     RestoreRestartPolicyResult restore_restart_policy = 305;
+    // Stage 10, central side (docs/dev/stage10-central-design.md), 310-319.
+    StackStopResult stack_stop = 310;
+    StackStartResult stack_start = 311;
+    RestoreDataResult restore_data_check = 312;           // restore.data.check
+    RestoreStackRecreateResult restore_stack_check = 313; // restore.stack.check
   }
 }
 
@@ -187,6 +192,9 @@ message JournalEntry {
   // Stage 10: the full result of a restore.* operation (typed result included), so
   // the central can close an operation whose result was lost with the connection.
   OperationResult restore_result = 300;
+  // Stage 10, central side: a stack hold (stack.stop) not yet released and reported, or
+  // released by the agent itself (idle timeout, agent start, pruned).
+  StackHoldState stack_hold = 310;
 }
 
 // Sent at two thirds of the certificate lifetime.
@@ -239,6 +247,11 @@ message Operation {
     RestoreImagesCheckParams restore_images_check = 303;
     RestoreStackRecreateParams restore_stack_recreate = 304;
     RestoreRestartPolicyParams restore_restart_policy = 305;
+    // Stage 10, central side (docs/dev/stage10-central-design.md), 310-319.
+    StackStopParams stack_stop = 310;
+    StackStartParams stack_start = 311;
+    RestoreDataParams restore_data_check = 312;           // restore.data.check
+    RestoreStackRecreateParams restore_stack_check = 313; // restore.stack.check
   }
 }
 
@@ -652,6 +665,7 @@ enum RestoreItemKind {
   RESTORE_ITEM_KIND_UNSPECIFIED = 0;
   RESTORE_ITEM_KIND_VOLUME = 1;            // /data/volumes/<source> into volume <target>
   RESTORE_ITEM_KIND_BIND = 2;              // /data/binds<source> into the same host path
+  RESTORE_ITEM_KIND_BIND_TO_VOLUME = 3;    // /data/binds<source> into the new volume <target>
 }
 
 message RestoreDataItem {
@@ -686,6 +700,9 @@ message RestoreItemResult {
   uint64 bytes_restored = 11;
   int32 restic_exit_code = 12;
   RestoreFailure failure = 13;
+  // restore.data.check: a running container of the given stack uses the target (it will be
+  // stopped before the write); restore.data refuses it (IN_USE).
+  bool in_use_by_stack = 310;
 }
 
 message RestoreDataResult {
@@ -796,4 +813,91 @@ message RestoreRestartPolicyResult {
   repeated RestoreContainerPolicy applied = 3;
   repeated string missing = 4;             // RESTORE: containers not found (tolerated)
   repeated string running = 5;             // containers running at the end
+}
+
+// ---------------------------------------------------------------- stack stop and start (stage 10, central side)
+//
+// docs/dev/stage10-central-design.md, "New agent operations". Operation types stack.stop and
+// stack.start: long, journaled operations (the agent's single long-operation slot). stack.stop
+// leaves the stack stopped and "held" (journal entry kind stack.hold, id = the stop operation
+// id); stack.start releases the hold. Field numbers 310-319 of the shared messages.
+
+enum StackHoldPurpose {
+  STACK_HOLD_PURPOSE_UNSPECIFIED = 0;
+  STACK_HOLD_PURPOSE_RESTORE_IN_PLACE = 1;  // guaranteed restart: idle timeout, agent restart
+  STACK_HOLD_PURPOSE_RELOCATE = 2;          // never restarts by itself
+}
+
+enum StackFailure {
+  STACK_FAILURE_UNSPECIFIED = 0;
+  STACK_FAILURE_NONE = 1;
+  STACK_FAILURE_STACK_UNKNOWN = 2;    // no container of that key on the node
+  STACK_FAILURE_DOCKER = 3;
+  STACK_FAILURE_JOURNAL = 4;          // journal not written: nothing stopped
+  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again
+  STACK_FAILURE_POLICY = 6;           // restart policy not changed: nothing stopped
+  STACK_FAILURE_START = 7;
+  STACK_FAILURE_NOT_HEALTHY = 8;
+  STACK_FAILURE_HOLD_NOT_FOUND = 9;   // HELD start with an unknown hold id (and no LISTED fallback)
+  STACK_FAILURE_HELD = 10;            // another hold already holds this stack
+  STACK_FAILURE_CANCELLED = 11;
+}
+
+message StackStopParams {
+  string stack_key = 1;               // InvStack.key
+  string stack_id = 2;                // central stack UUID (journal and logs only)
+  StackHoldPurpose purpose = 3;
+  bool set_restart_policy_no = 4;     // SET_NO before the first stop, previous policies journaled
+  uint32 hold_idle_timeout_s = 5;     // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
+  uint32 timeout_s = 6;               // stop phase: 0 = 600
+}
+
+message StackStopResult {
+  StackFailure failure = 1;
+  repeated string stopped = 2;                          // stopped by this operation
+  repeated string already_stopped = 3;
+  repeated RestoreContainerPolicy previous_policies = 4;  // before SET_NO
+  bool held = 5;                                        // a hold now exists (id = this operation id)
+  repeated RestoreContainerState containers = 6;        // state at the end
+  int64 stopped_at_unix_ms = 7;                         // first stop request, 0 when none
+}
+
+enum StackStartMode {
+  STACK_START_MODE_UNSPECIFIED = 0;
+  STACK_START_MODE_HELD = 1;          // start the containers the hold stopped; release the hold
+  STACK_START_MODE_CHECK = 2;         // start nothing; wait until every non-one-off container is up
+  STACK_START_MODE_LISTED = 3;        // start the listed containers (fallback when the hold is gone)
+}
+
+message StackStartParams {
+  string stack_key = 1;
+  StackStartMode mode = 2;
+  string hold_operation_id = 3;       // HELD: the stack.stop operation id
+  bool restore_restart_policy = 4;    // put back the journaled policies before starting
+  repeated RestoreContainerPolicy policies = 5;  // fallback when the agent's record is gone
+  repeated string containers = 6;     // LISTED; also the HELD fallback when the hold is not found
+  uint32 health_timeout_s = 7;        // 0 = 300
+}
+
+message StackStartResult {
+  StackFailure failure = 1;
+  repeated string started = 2;
+  repeated string already_running = 3;
+  repeated string missing = 4;
+  bool policies_restored = 5;
+  bool hold_released = 6;
+  bool healthy = 7;
+  repeated RestoreContainerState containers = 8;
+  int64 healthy_at_unix_ms = 9;       // 0 when not healthy
+}
+
+message StackHoldState {               // Resync, for every hold not yet released and reported
+  string hold_operation_id = 1;
+  string stack_key = 2;
+  StackHoldPurpose purpose = 3;
+  string state = 4;                   // stopping | held | starting | released
+  string released_by = 5;             // start | idle_timeout | agent_start | pruned
+  int64 released_at_unix_ms = 6;
+  bool healthy = 7;                   // after a release by the agent itself
+  repeated string running = 8;        // RELOCATE: containers of the hold found running (started by hand)
 }
