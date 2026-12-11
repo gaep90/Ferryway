@@ -203,7 +203,9 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
         )
         bundle = bundles.decrypt(keys, version) if version is not None else None
         op_tag = str(copy.operation_id) if copy.operation_id else str(copy.id)
-        op_known = copy.operation_id is not None
+        # A copy whose operation was purged, or whose node was removed, has nothing left to
+        # check its data snapshot against.
+        op_known = copy.operation_id is not None and copy.node_id is not None
         host = str(copy.node_id) if copy.node_id else ""
         snapshot_time = copy.snapshot_time
         data_id = copy.data_snapshot_id
@@ -230,7 +232,6 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
         # The data snapshot must be this operation's, written by this node for this stack:
         # a node could report the id of an older copy (retention would then forget both
         # through one id) or of a snapshot it wrote with other tags.
-        # (A copy whose operation was purged has no operation id left to check it with.)
         data = await restic.snapshots([f"fw-op={op_tag}", "fw-kind=data"]) if op_known else []
         if op_known and not any(
             str(snap.get("id", "")) == data_id

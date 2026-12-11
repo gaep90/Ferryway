@@ -989,6 +989,7 @@ def test_orphan_scan_after_purge(env: Env, node: EnrolledNode) -> None:
         accept(ws, serve_until_backup(ws))
         send(ws, pb.Frame(operation_result=backup_result(old_id)))
         env.wait_state(old_id, "succeeded")
+        wait_until(lambda: _steps(env, old_id)["metadata"]["state"] == "done")
     # Purged as 181 days from now (the clock stays: the node certificate would expire).
     later = env.c.now + timedelta(days=181)
     assert call(env.client, runtime.backups.purge, later) == 1

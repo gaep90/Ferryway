@@ -170,6 +170,21 @@ def test_restore_an_existing_installation(
             headers=sc(code),
         )
         assert (r.status_code, r.json()["code"]) == (422, "destination_invalid")
+        # SFTP without a pinned host key would send the password to any server.
+        r = client.post(
+            "/api/v1/setup/restore/inspect",
+            json={
+                "master_key": key,
+                "destination": {
+                    "kind": "sftp",
+                    "params": {"host": "192.0.2.50", "user": "backup"},
+                    "secrets": {"password": "test-only-sftp-pass"},
+                },
+            },
+            headers=sc(code),
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "host_key_required")
+        assert "test-only-sftp-pass" not in r.text
 
         r = inspect(client, code, key, dest)
         assert r.status_code == 200, r.text

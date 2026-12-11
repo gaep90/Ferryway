@@ -1907,6 +1907,11 @@ class BackupService:
                         if op_id is not None
                         else None
                     )
+                    if copy_of_op is not None and snapshot_id in (
+                        copy_of_op.data_snapshot_id,
+                        copy_of_op.meta_snapshot_id,
+                    ):
+                        continue  # recorded since the list of known ids was read
                     if kind == "meta":
                         # The central's own write of a copy still meta_pending (in flight,
                         # or adopted at the next attempt once its content is checked).
