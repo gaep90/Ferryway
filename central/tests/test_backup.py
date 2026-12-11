@@ -16,7 +16,7 @@ from starlette.testclient import WebSocketTestSession
 
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.config import Settings
-from ferryway_central.db.models import AuditEntry, Operation
+from ferryway_central.db.models import AuditEntry, Operation, TotpCredential
 from ferryway_central.db.models_grants import DataGrant
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
@@ -497,6 +497,10 @@ def test_rejections(env: Env, node: EnrolledNode) -> None:
             ),
         )
         env.wait_state(op_id, "unknown")
+        # In the agent's journal: never sent again, even after the admission window.
+        env.c.advance(minutes=7)
+        call(env.client, runtime.backups.sweep)  # type: ignore[union-attr]
+        assert env.op(op_id)["state"] == "unknown"
         # The journal answers: it ran and failed before the stop.
         send(
             ws,
@@ -667,8 +671,10 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
     assert r.status_code == 403  # step-up required
     r = client.post(url, json={"name": "wrong"}, headers=step_up(c, admin.secret))
     assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
+    before = env.rows(select(TotpCredential.last_used_step))
     r = client.post(url, json={"name": "example"}, headers=step_up(c, admin.secret))
     assert r.status_code == 200, r.text
+    assert env.rows(select(TotpCredential.last_used_step)) != before  # code spent
     body = env.op(op_id)
     assert body["state"] == "failed" and body["failure_reason"] == "closed_by_admin"
     assert env.rows(select(ResourceLock)) == []
@@ -1104,7 +1110,7 @@ def test_bind_with_docker_data_fails_in_preparation(env: Env, node: EnrolledNode
         setup_node(env, ws)
         op_id = env.start()["operation_id"]
         with pytest.raises(TimeoutError):  # reads answered, no backup sent
-            serve_until_backup(ws, inventory=inv, timeout=0.5)
+            serve_until_backup(ws, inventory=inv, timeout=3)
         body = env.wait_state(op_id, "failed")
         assert body["failure_reason"] == "unsafe_path"
         assert "/var/lib" in body["detail"] and "Docker" in body["detail"]

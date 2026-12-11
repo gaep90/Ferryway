@@ -927,8 +927,10 @@ class BackupService:
             ):
                 return
             if msg.reason == pb.REJECT_REASON_DUPLICATE:
-                # The agent has the id in its journal: the Resync tells the outcome.
+                # The agent has the id in its journal: the Resync tells the outcome. It was
+                # accepted once, so it is never sent again.
                 op.status = OperationStatus.UNKNOWN.value
+                op.started_at = op.started_at or now
                 op.unknown_since = op.unknown_since or now
                 op.detail = "duplicate"
                 await db.commit()
@@ -1246,6 +1248,8 @@ class BackupService:
         try:
             await self._metadata(copy_id, op_id)
         finally:
+            # An unexpected error must not keep the repository lock: the sweep frees it.
+            self._meta_holds.discard(op_id)
             if after is not None:
                 await after()
 
@@ -1501,6 +1505,7 @@ class BackupService:
             )
             for op in stale:
                 if str(op.id) in entries:
+                    op.started_at = op.started_at or now  # in the journal: never resent
                     continue
                 if op.started_at is None and self._admission_over(op, now):
                     # Never accepted, not in the journal and too late to be admitted now:
