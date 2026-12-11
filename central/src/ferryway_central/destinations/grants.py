@@ -225,11 +225,12 @@ async def find_for_request(
     return list(rows)
 
 
-async def held_on_repository(db: AsyncSession, repository_id: UUID) -> list[Operation]:
-    """Operations that were granted this repository and are still sent, running or "outcome
-    unknown", whatever the state of the grant itself (expired, or ended by a revocation)."""
+async def held_on_repository(db: AsyncSession, repository_id: UUID) -> list[UUID]:
+    """Ids of the operations that were granted this repository and are still sent, running or
+    "outcome unknown", whatever the state of the grant itself (expired, or ended by a
+    revocation). Ids only: DISTINCT over a JSON column fails on PostgreSQL."""
     rows = await db.scalars(
-        select(Operation)
+        select(Operation.id)
         .join(DataGrant, DataGrant.operation_id == Operation.id)
         .where(DataGrant.repository_id == repository_id, Operation.status.in_(IN_PROGRESS))
         .distinct()

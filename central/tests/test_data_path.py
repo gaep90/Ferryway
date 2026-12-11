@@ -41,6 +41,7 @@ from ferryway_central.__main__ import _AgentServer
 from ferryway_central.db.models import OperationStatus
 from ferryway_central.db.models_destinations import GrantMode
 from ferryway_central.destinations import obscure, repositories, supervisor
+from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.operations import store
 from tests.agents import EnrolledNode, add_node, wait_until
 from tests.conftest import REPO_ROOT
@@ -356,7 +357,7 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
         assert restic(route, pem_a, url_a, "snapshots", password=pw_a).returncode != 0
 
         # Restore grant: read-only; restic needs --no-lock.
-        start_operation(env, a.node_id, stack_a, ra, GrantMode.READ)
+        op_read, _ = start_operation(env, a.node_id, stack_a, ra, GrantMode.READ)
         out_dir = env.work / "restored"
         res = restic(
             route,
@@ -384,7 +385,7 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
         assert restic(route, pem_a, url_a, "backup", str(data), password=pw_a).returncode != 0
 
         # P3: revoke node A through the API: its next request is refused.
-        start_operation(env, a.node_id, stack_a, ra)
+        op_last, _ = start_operation(env, a.node_id, stack_a, ra)
         assert raw(route, pem_a, "GET", f"/repo/{dest}/{ra}/config") == 200
         r = env.client.post(
             f"/api/v1/nodes/{a.node_id}/revoke",
@@ -401,7 +402,19 @@ def test_route_p8_p9_p3_through_caddy(env: Env) -> None:
             await m.forget([snaps[0]["id"]])
             return snaps
 
-    # Node B's grant is still in force on its own repository, not on A's: maintenance on A runs.
+    # A's restore and last backup are still in progress (revocation ends grants, not
+    # operations): maintenance waits until they are closed, then runs. Node B's grant is still
+    # in force on its own repository, not on A's.
+    async def busy() -> str:
+        try:
+            async with repositories.maintenance(env.runtime, ra):
+                return "ran"
+        except DestinationError as err:
+            return err.code
+
+    assert env.call(busy) == "repository_busy"
+    for op in (op_read, op_last):
+        env.call(store.finish, env.runtime, op, None, OperationStatus.FAILED, "closed")
     snaps = env.call(central_snapshots)
     assert [s["short_id"] for s in snaps] == [snap[:8]]
 
