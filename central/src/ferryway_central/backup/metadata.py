@@ -11,8 +11,10 @@ the data snapshot's host and the tags ``fw-stack``, ``fw-op``, ``fw-kind=meta``:
 - ``docker-description.json``.
 
 restic encrypts the tree; it is removed from the tmpfs right after. One tree at a time (a
-process-wide lock). Before writing, an existing metadata snapshot for the operation (found by
-tags, for example written just before a crash) is adopted instead of writing a second one.
+process-wide lock). Before writing, the data snapshot the node reported is checked (tags
+``fw-op``/``fw-kind=data``/``fw-stack`` and host); an existing metadata snapshot for the operation
+(found by tags, for example written just before a crash) is adopted instead of writing a second
+one only when its manifest and bundle are the central's (a node knows the tags and the password).
 """
 
 import asyncio
@@ -53,6 +55,61 @@ _tree_lock = asyncio.Lock()
 
 class MetadataError(Exception):
     """The metadata snapshot could not be written; the message is safe."""
+
+
+class DataSnapshotMismatchError(MetadataError):
+    """The node reported a data snapshot that is not its own for this operation (another
+    copy's, or one with other tags or another host): the copy must not be kept."""
+
+
+async def _dump_json(restic: Any, snapshot_id: str, path: str) -> Any:
+    try:
+        return json.loads(await restic.dump(snapshot_id, path))
+    except (ResticError, StorageError, ValueError):
+        return None
+
+
+async def _adoptable(
+    restic: Any,
+    snap: dict[str, Any],
+    root: Path,
+    host: str,
+    data_id: str,
+    op_tag: str,
+    definition_doc: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """The manifest of an existing metadata snapshot when it is what the central would have
+    written for this copy (host, data snapshot, operation, definition and the bundle's
+    SHA-256); None otherwise."""
+    snapshot_id = str(snap.get("id", ""))
+    if str(snap.get("hostname", "")) != host or not snapshot_id:
+        return None
+    doc = await _dump_json(restic, snapshot_id, f"{root}/manifest.json")
+    if (
+        not isinstance(doc, dict)
+        or doc.get("data_snapshot_id") != data_id
+        or doc.get("operation_id") != op_tag
+        or doc.get("definition") != definition_doc
+    ):
+        return None
+    if definition_doc is not None:
+        try:
+            raw = await restic.dump(snapshot_id, f"{root}/definition/bundle.json")
+        except (ResticError, StorageError):
+            return None
+        if hashlib.sha256(raw).hexdigest() != definition_doc.get("sha256"):
+            return None
+    return doc
+
+
+UNEXPECTED = "the metadata snapshot could not be written (unexpected error, see the log)"
+"""Safe message of an attempt that failed with an error other than :class:`MetadataError`."""
+
+
+async def record_failure(runtime: Runtime, copy_id: UUID, message: str) -> None:
+    """Count a failed attempt (an unexpected error raised outside :func:`write`'s own
+    handling)."""
+    await _record(runtime, copy_id, None, message, None)
 
 
 def _write_tree(root: Path, manifest_doc: dict[str, Any], bundle: dict[str, Any] | None) -> None:
@@ -146,6 +203,7 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
         )
         bundle = bundles.decrypt(keys, version) if version is not None else None
         op_tag = str(copy.operation_id) if copy.operation_id else str(copy.id)
+        op_known = copy.operation_id is not None
         host = str(copy.node_id) if copy.node_id else ""
         snapshot_time = copy.snapshot_time
         data_id = copy.data_snapshot_id
@@ -166,16 +224,41 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
             if version is not None
             else None
         )
+    root = runtime.settings.metadata_dir
     try:
         restic = runtime.backup_storage.restic(repository_id)
-        existing = await restic.snapshots([f"fw-op={op_tag}", "fw-kind=meta"])
-        if existing:
-            snapshot_id = str(existing[0].get("id", ""))
-            items: list[manifest.Item] = []
-            doc = None
-        else:
+        # The data snapshot must be this operation's, written by this node for this stack:
+        # a node could report the id of an older copy (retention would then forget both
+        # through one id) or of a snapshot it wrote with other tags.
+        # (A copy whose operation was purged has no operation id left to check it with.)
+        data = await restic.snapshots([f"fw-op={op_tag}", "fw-kind=data"]) if op_known else []
+        if op_known and not any(
+            str(snap.get("id", "")) == data_id
+            and str(snap.get("hostname", "")) == host
+            and stack_tag in (snap.get("tags") or [])
+            for snap in data
+        ):
+            raise DataSnapshotMismatchError(
+                "the data snapshot reported by the node is not this operation's"
+            )
+        snapshot_id = ""
+        doc = None
+        # A metadata snapshot already tagged for the operation (written just before a crash)
+        # is adopted only when its content is the central's: the node knows the operation
+        # id and the repository password, and could have written one itself.
+        for snap in await restic.snapshots([f"fw-op={op_tag}", "fw-kind=meta"]):
+            found = await _adoptable(restic, snap, root, host, data_id, op_tag, definition_doc)
+            if found is not None:
+                snapshot_id, doc = str(snap.get("id", "")), found
+                break
+            log.warning(
+                "metadata snapshot %s of copy %s not adopted: its content is not the central's",
+                str(snap.get("id", ""))[:12],
+                copy_id,
+            )
+        if not snapshot_id:
             nodes = await restic.ls(data_id)
-            items = manifest.count_items(
+            items: list[manifest.Item] = manifest.count_items(
                 list(params.get("volumes") or []), list(params.get("binds") or []), nodes
             )
             doc = manifest.build(
@@ -193,7 +276,6 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
                 items=items,
                 network_volumes=network_volumes,
             )
-            root = runtime.settings.metadata_dir
             async with _tree_lock:
                 try:
                     await asyncio.to_thread(_write_tree, root, doc, bundle)
@@ -208,6 +290,9 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
             snapshot_id = str(result.get("snapshot_id", ""))
         if not snapshot_id:
             raise MetadataError("restic reported no snapshot id")
+    except DataSnapshotMismatchError:
+        await _record(runtime, copy_id, None, "data_snapshot_mismatch", None)
+        raise
     except (ResticError, StorageError, OSError) as err:
         message = "the metadata tree could not be written" if isinstance(err, OSError) else str(err)
         await _record(runtime, copy_id, None, message, None)
@@ -239,4 +324,4 @@ async def _record(
         await db.commit()
 
 
-__all__ = ["MetadataError", "write"]
+__all__ = ["UNEXPECTED", "DataSnapshotMismatchError", "MetadataError", "record_failure", "write"]

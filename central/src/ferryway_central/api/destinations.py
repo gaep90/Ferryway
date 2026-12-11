@@ -314,7 +314,7 @@ repositories exist."""
 CONNECTION_PARAMS = ("host", "port", "user", "domain", "endpoint", "region", "provider")
 """Parameters that may point at another server or login folder: while repositories exist, a
 change is saved only when a repository still opens there with its stored id."""
-SECRET_BOUND_PARAMS = ("host", "port", "endpoint", "tls")
+SECRET_BOUND_PARAMS = ("host", "port", "endpoint", "tls", "host_keys", "ca_pem")
 """A change of these needs the secrets typed again: stored credentials are never replayed to
 another server or over another transport."""
 
@@ -464,7 +464,12 @@ async def update_destination(
         _require_pinned(s)
         _check_reserved(runtime, s)
         if _changed(s, current, SECRET_BOUND_PARAMS) and current.secrets:
+            # Every stored secret must be typed again: one kept from before would go to the
+            # new server (a kind whose secrets are optional validates without them).
+            typed = {k for k, v in (body.secrets or {}).items() if v}
             try:
+                if not set(k for k, v in current.secrets.items() if v) <= typed:
+                    raise DestinationError("missing", code="secrets_required")
                 kinds.validate(row.kind, s.root, s.params, body.secrets or {})
             except DestinationError:
                 raise DestinationError(

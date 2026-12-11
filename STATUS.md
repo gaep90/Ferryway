@@ -49,6 +49,16 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
     stopped polling while the central's metadata step still ran. The node engines now keep
     `/run` on a tmpfs (a killed engine did not start again otherwise).
 
+- Fixer pass after the integration review (11 Dec): host-access rule of the recreate
+  (shared namespaces and volumes of outside containers, file secrets and configs, custom
+  seccomp/AppArmor profiles), data restore into host directories (no device nodes or
+  setuid files), restore ids kept on disk, copies a node cannot fake (reused or unverified
+  snapshot ids, metadata snapshots adopted only when their content is the central's, orphan
+  scan over every snapshot), post-restore start of the destinations and recovery of backups,
+  pinned SFTP key in the restore wizard, secrets typed again after a key or CA change, row
+  locks on PostgreSQL, admission window 180 s, step messages as translated codes. Designs:
+  stage 6 items 30–33, stage 10 points 24 and 29.
+
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
   (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
@@ -91,4 +101,9 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
 - `./dev py-test`: intermittent "unclosed database" ResourceWarning (1 run of 3 on 11 Dec)
   and one run stalled; the stage 7 track fixes a node-monitor shutdown leak of this kind.
 - Stage 10 integrator notes still open: 0 (stop/start operations), 2 (restore results in the
-  journal), 5 (log lines), 6 (shared health rule), 10 (agent-written definition).
+  journal; accepted ids are now kept on disk), 5 (log lines), 6 (shared health rule), 10
+  (agent-written definition).
+- A stack with nothing to copy gets no copy (`nothing_to_copy`); a definition-only copy is an
+  owner question (stage 6 open question 3).
+- No unique index on `(repository_id, data_snapshot_id)` yet (application check under the
+  repository lock); add it with the next migration once stage 7's chain is merged.

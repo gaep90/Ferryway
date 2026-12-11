@@ -93,6 +93,14 @@ def test_safe_message_masks_and_shortens() -> None:
     assert restic.safe_message(b"plain last line\n\n") == "plain last line"
 
 
+def test_safe_message_masks_the_longest_secret_first() -> None:
+    # A short value found inside a longer secret must not leave the secret's other part.
+    key = "invented-key-22-material"
+    stderr = f"Fatal: rclone said {key}".encode()
+    out = restic.safe_message(stderr, ["22", key])
+    assert out == "Fatal: rclone said ***" and "material" not in out
+
+
 def test_location_repr_hides_the_environment() -> None:
     loc = RepositoryLocation("rclone:DEST:root/catalog", "dest", env={"X": "test-only-cred"})
     assert "test-only-cred" not in repr(loc)

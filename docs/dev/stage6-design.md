@@ -603,7 +603,7 @@ Integrator notes are marked **(integrator)**.
 1. **Operation model:** the stage 4 `operations` table is extended in place (revision `s6c1`,
    all new columns nullable), not replaced: `failure_reason`, `warnings`, `retry_of`,
    `schedule_id`, `repository_id`, `copy_kind`, `sent_at`, `unknown_since`,
-   `unknown_alerted_at`, `cancel_requested_at`, `closed_by`, `result` (safe summary only); revision `s6c3` adds a partial unique index.
+   `unknown_alerted_at`, `cancel_requested_at`, `closed_by`, `result` (safe summary only); revision `0006` (was `s6c3`) adds a partial unique index.
    Steps, log lines, locks and copies live in `db/models_operations.py`. The stored state for
    "waiting" stays `pending` (stage 4 value); the API returns it as `state: "waiting"` and keeps
    `status` for stage 4 clients. **(integrator)** revisions `s6c1`/`s6c2`/`s6c3` have non-numeric ids
@@ -653,8 +653,8 @@ Integrator notes are marked **(integrator)**.
    A metadata failure leaves the copy `meta_pending` (retried every 10 minutes and at start);
    the operation's outcome does not change. Running steps still open at the result close as
    `failed`.
-10. **Orphan scan:** every 10 minutes, after the metadata retry, data snapshots tagged
-    `fw-kind=data` in repositories used in the last 7 days (by a copy or a backup operation)
+10. **Orphan scan:** every 10 minutes, after the metadata retry, snapshots (all of them since
+    item 30; data snapshots tagged `fw-kind=data` before) in repositories used in the last 7 days (by a copy or a backup operation)
     without a Copy row: a known, finished operation gets its Copy (this completes the agent's
     `copy_outcome_unknown` recovery; completeness from the stored restic exit code); an
     operation still active or `unknown` is left to its result; an unknown snapshot raises the
@@ -689,10 +689,11 @@ Integrator notes are marked **(integrator)**.
     that is taking locks. Every early return of the preparation releases the locks, and the
     sweep (every 5 s) and the start free any lock still held by a final operation, except the
     repository lock kept for the first metadata attempt or the stale lock removal.
-18. **Admission window:** the agent writes its journal entry after its Docker scan (up to
-    60 s), so a `Resync` sent meanwhile omits the operation. An operation never accepted and
-    absent from a `Resync` becomes `unknown` (locks and grant kept) and is sent again with the
-    same id only after its delivery deadline + 90 s, by the `Resync` or by the sweep once the
+18. **Admission window:** the agent writes its journal entry after its Docker scan and its
+    volume check (each bounded by the 60 s scan timeout, so up to 120 s), so a `Resync` sent
+    meanwhile omits the operation. An operation never accepted and absent from a `Resync`
+    becomes `unknown` (locks and grant kept) and is sent again with the same id only after its
+    delivery deadline + 180 s (fixer, 11 Dec: was 90 s, shorter than the agent's two phases), by the `Resync` or by the sweep once the
     node's current connection has been resynced. A step, log or progress frame of an `unknown`
     operation proves it runs (`OperationAccepted` may have left on the closed connection):
     `running`, with its start time. Nothing is sent on a connection before its `Resync` is
@@ -702,7 +703,7 @@ Integrator notes are marked **(integrator)**.
     have gone `unknown` through silence on an open connection), and again when a frame or a
     `Resync` shows it still runs.
 20. **One open backup per stack** is also a partial unique index on `operations(stack_id)`
-    for `type = 'backup'` and the open states (revision `s6c3`): two concurrent requests give
+    for `type = 'backup'` and the open states (revision `0006`): two concurrent requests give
     one backup and one `backup_already_queued`.
 21. **Orphan scan:** a snapshot is known first by (repository, snapshot id), so copies whose
     operation expired (180 days) never raise "unknown copy". A snapshot that names an
@@ -736,6 +737,43 @@ Integrator notes are marked **(integrator)**.
     items and open questions and append this section. `GET /operations/{id}` moved from
     `api/stacks.py` to `api/operations.py`: drop it from `api/stacks.py` if stage 5 touched
     that file.
+30. **(fixer, 11 Dec) Copies the node cannot fake.** A node holds a write grant and the
+    repository password during its operation, so the central trusts nothing it can write:
+    - a result whose snapshot id is already another copy's in the same repository records no
+      copy (warning `snapshot_reused`; retention forgets by id, so the new copy would take the
+      older one's data with it);
+    - the metadata step first lists `fw-op=<op>,fw-kind=data` and requires the reported id there
+      with the node as host and the stack's `fw-stack` tag; otherwise the copy row is removed,
+      the operation gets the warning `snapshot_not_verified`, `backup.copy_refused` is audited
+      and the "unknown copy" alert is raised (a real snapshot of the operation is found again
+      by the orphan scan). A copy whose operation was purged is not checked (no id left);
+    - an existing metadata snapshot of the operation is adopted only when its `manifest.json`
+      names the same data snapshot, operation and definition and its `definition/bundle.json`
+      has the catalogue's SHA-256 (both read with `restic dump`); otherwise a new one is written
+      and the stray one is left to the orphan scan;
+    - the orphan scan lists every snapshot (no tag filter); known are the data and metadata
+      snapshot ids of the repository's copies. A metadata snapshot is accepted silently only
+      while its copy is `meta_pending` (the central's own write in flight); a second data
+      snapshot of an operation that has a copy, any other kind or no tags raise the alert;
+    - restic exit 3 is accepted for `backup` only; an incomplete metadata snapshot is
+      forgotten at once and the attempt fails (retried).
+    No unique index on `(repository_id, data_snapshot_id)`: the check above runs under the
+    repository lock, and a migration now would collide with the stage 7 track's chain.
+31. **(fixer, 11 Dec) Nothing to copy.** A stack with no volume and no bind folder, or with
+    all of them excluded, fails the preparation with `nothing_to_copy` (stack untouched), and
+    the agent refuses the same case. The message tells the two cases apart. Its definition is
+    still saved: every version lives in the catalogue, which is copied to every destination.
+    Owner question 3 (a definition-only copy in the stack's repository).
+32. **(fixer, 11 Dec) Metadata errors.** Any error of a metadata attempt (not only restic,
+    storage or file errors) counts as a failed attempt: the step ends `failed`, the copy keeps
+    `meta_pending` with a fixed message (only the error type is logged), and one copy's error
+    never stops the retry of the others or the orphan scan.
+33. **(fixer, 11 Dec) Row locks (PostgreSQL).** Frame handlers, the result, the Resync and the
+    sweep's requeue and alert selects read the operation row `FOR UPDATE`, as cancel and close
+    do, so a status read before a close commits never overwrites it. The stale-lock removal and
+    a backup start both lock the repository row first, so the free check and the exclusive lock
+    cannot overlap a start. `unknown_alerted_at` is cleared whenever an operation leaves
+    `unknown`: a later unknown period alerts again.
 
 ## Web UI (en + it)
 
@@ -824,6 +862,11 @@ from the review and have a default in the code):
 2. A bind-backed local volume (`type=none,o=bind,device=<dir>`) is copied like a bind when its
    directory is not a system path. Alternative: treat it as "recreate only" like a network volume.
    Default: copy.
+3. A stack with nothing to copy (no volume or bind folder, or all excluded) gets no copy
+   (`nothing_to_copy`); its definition is kept in the catalogue and its copies. Alternative: a
+   definition-only copy written by the central into the stack's repository, so the stack can be
+   recreated on another node from the repository alone (needs a copy with no data snapshot in
+   the schema and the restore). Default: no copy.
 
 Technical:
 1. The 5-minute repository-unreachable grace is a proposal. restic was still retrying 90 s after the repository went away (B3 §12) and, in a manual probe with no kept log, still after 373 s; when it gives up on its own is not measured.

@@ -62,11 +62,45 @@ class FakeRestic:
     fail_backup: str | None = None
     calls: list[tuple[str, Any]] = field(default_factory=list)
     trees: list[dict[str, Any]] = field(default_factory=list)
+    files: dict[str, dict[str, bytes]] = field(default_factory=dict)
+    """Content of snapshots for ``dump``: id -> {path relative to the tree root: bytes}."""
+    honest_node: bool = True
+    """The node wrote the data snapshot it reported: a query by ``fw-op`` and
+    ``fw-kind=data`` with no listed match answers that copy's snapshot as the agent tags it."""
+    runtime: Runtime | None = None
 
     async def snapshots(self, tags: Any) -> list[dict[str, Any]]:
         self.calls.append(("snapshots", list(tags)))
         wanted = set(tags)
-        return [s for s in self.snapshots_result if wanted <= set(s.get("tags", []))]
+        found = [s for s in self.snapshots_result if wanted <= set(s.get("tags", []))]
+        op_tag = next((t for t in wanted if t.startswith("fw-op=")), None)
+        if found or not self.honest_node or op_tag is None or "fw-kind=data" not in wanted:
+            return found
+        assert self.runtime is not None
+        from sqlalchemy import select
+
+        from ferryway_central.db.models_operations import BackupCopy
+
+        async with self.runtime.session_factory() as db:
+            copy = await db.scalar(
+                select(BackupCopy).where(BackupCopy.operation_id == UUID(op_tag[6:]))
+            )
+        if copy is None:
+            return []
+        return [
+            {
+                "id": copy.data_snapshot_id,
+                "hostname": str(copy.node_id),
+                "tags": [f"fw-stack={copy.stack_id}", op_tag, "fw-kind=data"],
+            }
+        ]
+
+    async def dump(self, snapshot_id: str, path: str) -> bytes:
+        self.calls.append(("dump", (snapshot_id, path)))
+        for rel, content in self.files.get(snapshot_id, {}).items():
+            if path.endswith("/" + rel):
+                return content
+        raise ResticError("path not found in snapshot", code="failed", exit_code=1)
 
     async def ls(self, snapshot_id: str) -> list[dict[str, Any]]:
         self.calls.append(("ls", snapshot_id))
@@ -82,6 +116,9 @@ class FakeRestic:
             if p.is_file()
         }
         self.trees.append(files)
+        self.files[META] = {
+            str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()
+        }
         return {"message_type": "summary", "snapshot_id": META}
 
     async def unlock_remove_all(self) -> None:
@@ -119,6 +156,7 @@ class FakeStorage:
         return Space(self.free_bytes, None)
 
     def restic(self, repository_id: UUID) -> FakeRestic:
+        self.restic_.runtime = self.runtime
         return self.restic_
 
 

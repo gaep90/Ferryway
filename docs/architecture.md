@@ -82,39 +82,42 @@ expired rows, serve. A second central pointed at the same database refuses to st
 
 ### Agent
 
-The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **in progress**
-for enrolment, channel, certificate renewal, Docker health and the two read operations
-(inventory, read a definition); **planned** for every operation that changes stacks or touches
-data.
+The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **built** for
+enrolment, channel, certificate renewal, Docker health, the two read operations (inventory, read a
+definition), the backup (stage 6) and the restore operations (stage 10, agent side);
+**planned** for stop and start of a stack as operations of their own, image export and import
+and the pre-migration checks.
 
 - It mounts the Docker socket and a small state volume (private key, certificate, CA
   certificate, operation journal).
 - It opens no listening port, does not use the host network and runs with a read-only root
   filesystem.
-- It executes only fixed, typed operations: inventory and read a definition (in progress); stop
-  and start a stack, back up, restore, create a volume or network, export and import an image,
+- It executes only fixed, typed operations: inventory, read a definition, back up, restore,
+  create a volume or network, recreate a stack, change restart policy (built); stop and start a
+  stack, export and import an image,
   pre-migration checks, change restart policy, cancel, status, recreate a stack. There is no
   free-form Docker command, no shell, no free path and no image chosen by the central. Names in
   parameters must belong to the node's inventory.
-- One long operation at a time; the queue lives on the central (planned).
+- One long operation at a time (a backup or a restore); the queue lives on the central
+  (built).
 - A local journal written before a container is stopped and updated at each step, read back at
   startup, guarantees that stopped containers are restarted even after a crash or a reboot
-  (planned).
+  (built for backups; restore ids are recorded on disk so a resent one never runs twice).
 
 Access to the Docker socket is equivalent to root on the node (Docker's own guidance: "only
 trusted users should be allowed to control your Docker daemon", see
 <https://docs.docker.com/engine/security/>). This is why the agent container cannot run as a
 non-root user and why the closed list of operations is the security boundary on the node.
 
-### Service container (in progress for definitions; planned for data)
+### Service container (built)
 
-In progress: to read a Compose project's files, the agent starts a short-lived helper container
+To read a Compose project's files, the agent starts a short-lived helper container
 from its own image with only the project's directories mounted read-only at their own paths, no
 network, no Docker socket, a read-only root filesystem, every capability dropped except the one
 that reads files of any owner, Docker's default seccomp profile without the file-handle system
 calls, and memory and process limits (see the [stage 4 design](dev/stage4-design.md)).
 
-Planned: to read or write stack data, the agent does not mount Docker's internal directories. It starts a
+To read or write stack data (built: backup and restore), the agent does not mount Docker's internal directories. It starts a
 short-lived container from its own image with only that stack's volumes and bind folders
 mounted: read-only for a backup, writable for a restore. The container runs restic and is
 removed at the end. The repository password and the node's client certificate reach it on its
@@ -134,8 +137,8 @@ Commands, data and definitions travel separately, each with its own protection.
 
 | Flow | Between | Carries | Protection | Status |
 | --- | --- | --- | --- | --- |
-| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | In progress (channel, inventory and definition reads); planned (other operations) |
-| Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Planned |
+| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | Built (channel, reads, backup); restore orchestration planned |
+| Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Built (stage 5) |
 | Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | In progress |
 
 ### Command channel
@@ -153,7 +156,7 @@ from which Go and Python types are generated; one message per binary frame.
 - A new connection from the same node replaces the old one.
 - Reconnection uses exponential backoff from 1 to 60 seconds with jitter.
 
-Delivery rules for operations (planned), meant to never stop a stack twice:
+Delivery rules for operations (built for backups), meant to never stop a stack twice:
 
 - Every operation has a unique id created by the central; the agent runs each id at most once.
 - Every operation has a deadline; a late operation is refused.
@@ -171,7 +174,7 @@ Delivery rules for operations (planned), meant to never stop a stack twice:
 | Port | Used by | How to publish | Status |
 | --- | --- | --- | --- |
 | 8080 | Browsers and scripts: web UI and API | Behind your own HTTPS reverse proxy; list its address in `FERRYWAY_TRUSTED_PROXIES` | Built |
-| 8443 | Agents: command channel and (planned) backup data | Directly, with no proxy that terminates TLS in front: node certificates must reach the central | In progress |
+| 8443 | Agents: command channel and backup and restore data | Directly, with no proxy that terminates TLS in front: node certificates must reach the central | In progress |
 | 8081 | Agent endpoints of the application, behind the agent-port proxy | Never published; internal network of the central only | In progress |
 
 The application accepts the node identity forwarded by the proxy only on the internal port,
@@ -317,7 +320,7 @@ flowchart TD
   in [`testdata/key-derivation-vectors.json`](../testdata/key-derivation-vectors.json).
 - **Encrypted columns** (built): AES-256-GCM, with the table, column and row id as associated
   data so a value cannot be moved to another row or column.
-- **What the agent gets** (planned): only the password of the repository it is working on, for
+- **What the agent gets** (built): only the password of the repository it is working on, for
   the duration of the operation, plus a time-limited data permission. Destination credentials
   never reach an agent.
 - **Offline recovery**: with the master key, a small offline tool
@@ -325,7 +328,7 @@ flowchart TD
   then be opened with plain restic, without Ferryway; it also gives the catalog password
   ([recovery guide](recovery.md)).
 
-## Backup flow (planned)
+## Backup flow (built; scheduled rounds planned)
 
 ```mermaid
 sequenceDiagram
@@ -354,7 +357,7 @@ The agent restarts the stack in every case: success, error, timeout, cancellatio
 connection, agent or node restart. Only containers that were running are restarted. If the stack
 does not become healthy within the time limit, the most severe alert is raised.
 
-## Losing the central (catalog copy planned with destinations)
+## Losing the central (built)
 
 The central is protected by a copy of its own catalog (nodes, stacks, schedules, destinations,
 copies, definitions, users, settings and the certificate authority), stored in a dedicated

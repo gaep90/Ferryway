@@ -100,11 +100,58 @@ export const KNOWN_REASONS = [
   "restart_unhealthy",
   "interrupted",
   "service_container",
+  "stack_deleted",
+  "stack_moved",
+  "round_inactive",
+  "node_not_connected",
+  "timed_out",
+  "failed",
+  "rejected",
+  "unavailable",
+  "not_ready",
+  "restic_failed",
+  "repository_locked",
 ] as const;
 export type KnownReason = (typeof KNOWN_REASONS)[number];
 
 export function isKnownReason(code: string | null | undefined): code is KnownReason {
   return !!code && (KNOWN_REASONS as readonly string[]).includes(code);
+}
+
+/** Step messages the central writes as codes ("<code>" or "<code>:<number>"). */
+export const STEP_MESSAGES = [
+  "central_checks",
+  "node_busy",
+  "definition_read_failed",
+  "metadata_retry",
+  "data_snapshot_mismatch",
+] as const;
+export type StepMessage = (typeof STEP_MESSAGES)[number];
+
+export type StepText =
+  | { kind: "step"; key: StepMessage; value: string }
+  | { kind: "reason"; key: KnownReason; value: string }
+  | { kind: "text"; text: string };
+
+/**
+ * How to show one step message: the central's own messages and failure reasons are codes,
+ * "<code>" or "<code>:<value>" (a version, a folder), translated; anything else is a node's
+ * detail, shown as it came. Several messages may be joined with "; ".
+ */
+export function stepTexts(message: string | null | undefined): StepText[] {
+  if (!message) return [];
+  return message.split("; ").map((part): StepText => {
+    const m = /^([a-z_]+)(?::(\S.*))?$/.exec(part);
+    if (m) {
+      const code = m[1] as string;
+      const value = m[2] ?? "";
+      if ((STEP_MESSAGES as readonly string[]).includes(code)) {
+        return { kind: "step", key: code as StepMessage, value };
+      }
+      if (isKnownReason(code)) return { kind: "reason", key: code, value };
+    }
+    return { kind: "text", text: part };
+  });
 }
 
 /** Error codes of the backup and operation routes, with their own message. */

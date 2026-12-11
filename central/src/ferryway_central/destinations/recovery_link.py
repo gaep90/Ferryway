@@ -50,12 +50,20 @@ class RcloneKind:
 
     def _settings(self, access: DestinationAccess) -> kinds.Settings:
         try:
-            return kinds.validate(access.kind, access.root, access.params, access.secrets)
+            s = kinds.validate(access.kind, access.root, access.params, access.secrets)
         except DestinationError:
             raise LocationError(
                 "the destination settings are not valid for this version",
                 code="destination_invalid",
             ) from None
+        # As for a saved destination (stage 5): without a pinned host key rclone would
+        # accept any SFTP server and send it the password or the private key.
+        if s.kind == DestinationKind.SFTP and not s.params.get("host_keys"):
+            raise LocationError(
+                "the SFTP server's host key must be given (pinned) before connecting",
+                code="host_key_required",
+            )
+        return s
 
     def _env(self, access: DestinationAccess, s: kinds.Settings) -> dict[str, str]:
         ca = s.params.get("ca_pem")

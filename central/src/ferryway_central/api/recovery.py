@@ -130,6 +130,17 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
         await agent_endpoint.refresh(runtime)
     except Exception:
         log.exception("could not write the agent port certificate; it is retried every hour")
+    try:  # the destinations' rclone processes: the setup mode started none (no keys)
+        if runtime.destinations is not None:
+            await runtime.destinations.start()
+    except Exception:
+        log.exception("could not start the destinations' rclone processes")
+    try:  # restored backups that were open: sent/running become unknown, pending ones
+        # give their locks back (a restored lock would block the node's queue for good)
+        if runtime.backups is not None:
+            await runtime.backups.recover()
+    except Exception:
+        log.exception("could not mark the restored open backups as unknown")
     try:
         if runtime.ops is not None:
             reopened = await runtime.ops.recover()

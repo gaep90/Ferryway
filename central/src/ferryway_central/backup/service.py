@@ -64,7 +64,7 @@ from ferryway_central.db.models import (
     Stack,
     StackStatus,
 )
-from ferryway_central.db.models_destinations import GrantEndReason
+from ferryway_central.db.models_destinations import GrantEndReason, Repository
 from ferryway_central.db.models_operations import (
     BackupCopy,
     CopyKind,
@@ -106,9 +106,12 @@ class BackupRefusedError(StackError):
 
 
 class PrepareFailedError(Exception):
-    def __init__(self, message: str, *, code: str) -> None:
+    """``subject`` (a component key) is added to the step message code: ``<code>:<subject>``."""
+
+    def __init__(self, message: str, *, code: str, subject: str | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.subject = subject
 
 
 def _ms(at: datetime) -> int:
@@ -139,6 +142,12 @@ def _unsafe_component(comps: list[Component], docker_root: str | None) -> str | 
     """The message for the first included bind folder or bind-backed volume that the agent
     refuses (stage 6 agent items 18 and 19): a system path, or a folder that contains the data
     of Docker or containerd. The backup fails in preparation instead of on every run."""
+    found = _unsafe_component_of(comps, docker_root)
+    return found[0] if found is not None else None
+
+
+def _unsafe_component_of(comps: list[Component], docker_root: str | None) -> tuple[str, str] | None:
+    """:func:`_unsafe_component` with the component's key: ``(message, key)``."""
     for c in sorted(comps, key=lambda x: (x.kind, x.key)):
         if not c.included:
             continue
@@ -153,11 +162,15 @@ def _unsafe_component(comps: list[Component], docker_root: str | None) -> str | 
         if not path.startswith("/"):
             continue
         if system_paths.system_reason(path, docker_root) is not None:
-            return f"{what} is a system path; exclude it from the backup in the stack settings"
+            return (
+                f"{what} is a system path; exclude it from the backup in the stack settings",
+                c.key,
+            )
         if _holds_docker_data(path, docker_root):
             return (
                 f"{what} contains the data of Docker; exclude it from the backup in the stack "
-                "settings"
+                "settings",
+                c.key,
             )
     return None
 
@@ -334,6 +347,7 @@ class BackupService:
         op.status = OperationStatus.RUNNING.value
         op.started_at = op.started_at or now
         op.unknown_since = None
+        op.unknown_alerted_at = None  # a new unknown period alerts again
         return was_unknown and op.cancel_requested_at is not None
 
     # --- requests (API) ---------------------------------------------------------------------
@@ -625,6 +639,9 @@ class BackupService:
             await self._fail_unsent(op_id, err.code, str(err))
             return True
         async with self.runtime.session_factory() as db:
+            # The repository row first (PostgreSQL): a stale-lock removal checking that the
+            # repository is free holds it too, so the two never overlap (_unlock).
+            await self._lock_repository_row(db, repo.id)
             # Compare-and-set before the locks: a cancel or the queue expiry that finalized
             # the operation meanwhile wins, and no lock is left on a final operation.
             claimed = await db.execute(
@@ -653,12 +670,12 @@ class BackupService:
             if not taken:
                 await db.rollback()
                 return False  # prune or check on the repository: woken when it ends
-            await self._set_step(db, op.id, "prepare", StepState.RUNNING, "central checks")
+            await self._set_step(db, op.id, "prepare", StepState.RUNNING, "central_checks")
             await db.commit()
         try:
             plan = await self._prepare(op_id, repo)
         except PrepareFailedError as err:
-            await self._fail_unsent(op_id, err.code, str(err))
+            await self._fail_unsent(op_id, err.code, str(err), err.subject)
             return True
         await self._send(op_id, repo, plan)
         return True
@@ -720,7 +737,7 @@ class BackupService:
                     code="definition_missing",
                 )
             if not read_ok:
-                notes.append(f"definition read failed: version {version.version} is used")
+                notes.append(f"definition_read_failed:{version.version}")  # a code (web text)
             comps = list(
                 await db.scalars(
                     select(Component).where(
@@ -738,9 +755,9 @@ class BackupService:
             docker_root = await db.scalar(
                 select(NodeInventory.docker_root_dir).where(NodeInventory.node_id == node_id)
             )
-            unsafe = _unsafe_component(comps, docker_root)
+            unsafe = _unsafe_component_of(comps, docker_root)
             if unsafe is not None:
-                raise PrepareFailedError(unsafe, code="unsafe_path")
+                raise PrepareFailedError(unsafe[0], code="unsafe_path", subject=unsafe[1])
             parent = await db.scalar(
                 select(BackupCopy.data_snapshot_id)
                 .where(BackupCopy.stack_id == stack_id, BackupCopy.repository_id == repo.id)
@@ -759,8 +776,15 @@ class BackupService:
                 "definition_version": version.version,
             }
         if not volumes and not binds:
+            # Stage 6 design, nothing to copy: no data copy is made (the definition stays in
+            # the catalogue and its copies). The message tells the two cases apart.
+            has_data = any(
+                c.kind in (ComponentKind.VOLUME.value, ComponentKind.BIND.value) for c in comps
+            )
             raise PrepareFailedError(
-                "nothing to copy: every volume and bind folder of the stack is excluded",
+                "nothing to copy: every volume and bind folder of the stack is excluded"
+                if has_data
+                else "nothing to copy: the stack has no volume and no bind folder",
                 code="nothing_to_copy",
             )
         if not containers:
@@ -779,7 +803,9 @@ class BackupService:
         plan["notes"] = notes
         return plan
 
-    async def _fail_unsent(self, op_id: UUID, code: str, message: str) -> None:
+    async def _fail_unsent(
+        self, op_id: UUID, code: str, message: str, subject: str | None = None
+    ) -> None:
         """Failure before the frame left: the stack was never touched."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
@@ -792,7 +818,9 @@ class BackupService:
                 await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
                 await db.commit()
                 return
-            await self._set_step(db, op.id, "prepare", StepState.FAILED, message)
+            # Step messages are codes the web translates; the English text stays in the detail.
+            step = f"{code}:{subject}" if subject else code
+            await self._set_step(db, op.id, "prepare", StepState.FAILED, step)
             await self._finalize(db, op, OperationStatus.FAILED, code, detail=message, now=now)
             op.result = {"outcome": "failed", "failure": code, "stack_touched": False}
             ref = await self._ref(db, op)
@@ -902,7 +930,9 @@ class BackupService:
     # --- frames from the agent --------------------------------------------------------------
 
     async def _own_op(self, db: AsyncSession, conn: Connection, op_id: UUID) -> Operation | None:
-        op = await db.get(Operation, op_id)
+        # Row lock (PostgreSQL; SQLite serialises writers): a close or cancel that commits
+        # meanwhile is seen, never overwritten by a status read before it.
+        op = await db.get(Operation, op_id, with_for_update=True, populate_existing=True)
         if op is None or op.type != m.TYPE_BACKUP or op.node_id != conn.node_id:
             return None
         return op
@@ -919,6 +949,7 @@ class BackupService:
             op.status = OperationStatus.RUNNING.value
             op.started_at = op.started_at or now
             op.unknown_since = None
+            op.unknown_alerted_at = None  # a new unknown period alerts again
             cancel = op.cancel_requested_at is not None
             await db.commit()
         if cancel:
@@ -958,7 +989,7 @@ class BackupService:
                 op.sent_at = None
                 await locks.release(db, op.id)
                 await grants.end(db, op.id, GrantEndReason.CANCELLED, now)
-                await self._set_step(db, op.id, "prepare", StepState.PENDING, "the node is busy")
+                await self._set_step(db, op.id, "prepare", StepState.PENDING, "node_busy")
                 await db.commit()
                 return
             code = {
@@ -966,7 +997,7 @@ class BackupService:
                 pb.REJECT_REASON_EXPIRED: "expired",
                 pb.REJECT_REASON_INVALID: "invalid",
             }.get(msg.reason, "rejected")
-            await self._set_step(db, op.id, "prepare", StepState.FAILED, detail or code)
+            await self._set_step(db, op.id, "prepare", StepState.FAILED, code)
             await self._finalize(db, op, OperationStatus.FAILED, code, detail=detail, now=now)
             op.result = {"outcome": "failed", "failure": code, "stack_touched": False}
             ref = await self._ref(db, op)
@@ -1100,7 +1131,7 @@ class BackupService:
         copy_id: UUID | None = None
         alerts: list[tuple[str, Any]] = []
         async with self.runtime.session_factory() as db:
-            op = await db.get(Operation, op_id)
+            op = await db.get(Operation, op_id, with_for_update=True, populate_existing=True)
             if op is None:
                 return True  # expired from the catalogue: nothing to store
             if op.type != m.TYPE_BACKUP or op.node_id != node_id:
@@ -1136,6 +1167,22 @@ class BackupService:
                 summary["snapshot_id"] = ""
                 summary["warnings"] = [*(summary.get("warnings") or []), "invalid_snapshot_id"]
                 snapshot = ""
+            if snapshot and op.repository_id is not None:
+                # One snapshot is one copy: the id of a copy the catalogue already holds is
+                # never recorded again (retention forgets by id, so the new copy would take
+                # the older one's data with it).
+                reused = await db.scalar(
+                    select(BackupCopy.id).where(
+                        BackupCopy.repository_id == op.repository_id,
+                        BackupCopy.data_snapshot_id == snapshot,
+                        or_(BackupCopy.operation_id.is_(None), BackupCopy.operation_id != op.id),
+                    )
+                )
+                if reused is not None:
+                    log.warning("backup %s: the node reported another copy's snapshot id", op.id)
+                    summary["snapshot_id"] = ""
+                    summary["warnings"] = [*(summary.get("warnings") or []), "snapshot_reused"]
+                    snapshot = ""
             if snapshot and op.repository_id is not None and op.stack_id is not None:
                 existing_copy = await db.scalar(
                     select(BackupCopy).where(BackupCopy.operation_id == op.id)
@@ -1285,10 +1332,27 @@ class BackupService:
         message: str | None = None
         try:
             await metadata.write(self.runtime, copy_id)
+        except metadata.DataSnapshotMismatchError:
+            ok = False
+            message = "data_snapshot_mismatch"
+            await self._drop_unverified_copy(copy_id)
         except metadata.MetadataError as err:
             ok = False
             message = str(err)
             log.warning("metadata snapshot of copy %s not written: %s", copy_id, err)
+        except Exception as err:
+            # Any other error (a definition that no longer decrypts, a malformed archive):
+            # a failed attempt like the others, never a step left running. Only the type is
+            # logged: the text could carry definition content.
+            ok = False
+            message = metadata.UNEXPECTED
+            log.error(
+                "metadata snapshot of copy %s not written: unexpected %s",
+                copy_id,
+                type(err).__name__,
+            )
+            with contextlib.suppress(Exception):
+                await metadata.record_failure(self.runtime, copy_id, message)
         finally:
             self._meta_busy.discard(copy_id)
         if op_id is None:
@@ -1303,7 +1367,9 @@ class BackupService:
                         op_id,
                         "metadata",
                         StepState.DONE if ok else StepState.FAILED,
-                        None if ok else f"{message}; retried every 10 minutes",
+                        None
+                        if ok
+                        else (message if message == "data_snapshot_mismatch" else "metadata_retry"),
                     )
                     await self._set_step(db, op_id, "close", StepState.DONE)
                     if holds and op.status in m.FINAL:
@@ -1316,7 +1382,52 @@ class BackupService:
                 self._meta_holds.discard(op_id)
         return ok
 
+    async def _drop_unverified_copy(self, copy_id: UUID) -> None:
+        """The node reported a data snapshot that is not its own for the operation (another
+        copy's id, or one with other tags or another host): the copy row is removed, never
+        kept (retention forgets by id: a reused id would delete the other copy's data), the
+        operation gets a warning and the "unknown copy" alert is raised. A real snapshot of
+        the operation, if any, is found again by the orphan scan."""
+        async with self.runtime.session_factory() as db:
+            copy = await db.get(BackupCopy, copy_id)
+            if copy is None or copy.status != CopyStatus.META_PENDING.value:
+                return
+            repository_id, snapshot_id = copy.repository_id, copy.data_snapshot_id
+            op = await db.get(Operation, copy.operation_id) if copy.operation_id else None
+            tag = str(copy.operation_id or "")
+            await db.delete(copy)
+            if op is not None:
+                result = dict(op.result or {})
+                result["warnings"] = [*(result.get("warnings") or []), "snapshot_not_verified"]
+                op.result = result
+                op.warnings = (op.warnings or 0) + 1
+            await audit.record(
+                db,
+                action="backup.copy_refused",
+                outcome="failure",
+                target=f"repository:{repository_id}",
+                detail={"operation": tag, "reason": "data_snapshot_mismatch"},
+            )
+            await db.commit()
+        log.warning("backup %s: the reported data snapshot is not its own: copy removed", tag)
+        self._alert_unknown_copy(repository_id, snapshot_id, tag)
+
+    def _alert_unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
+        """The "unknown copy" alert, once per snapshot and central process."""
+        if (repository_id, snapshot_id) not in self._unknown_copies:
+            self._unknown_copies.add((repository_id, snapshot_id))
+            self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+
     # --- stale locks ------------------------------------------------------------------------
+
+    @staticmethod
+    async def _lock_repository_row(db: AsyncSession, repository_id: UUID) -> None:
+        """``SELECT ... FOR UPDATE`` on the repository row (no-op on SQLite, where writers are
+        serialised): the free check and the lock taken after it are atomic against a backup
+        start, which takes the same row lock before its shared repository lock."""
+        await db.execute(
+            select(Repository.id).where(Repository.id == repository_id).with_for_update()
+        )
 
     async def _repository_free(
         self, db: AsyncSession, repository_id: UUID, except_op: UUID
@@ -1348,6 +1459,7 @@ class BackupService:
             if op is None or op.repository_id is None:
                 return None
             repository_id, node_id = op.repository_id, op.node_id
+            await self._lock_repository_row(db, repository_id)
             if not await self._repository_free(db, repository_id, op.id):
                 log.info("stale lock on repository %s kept: it is in use", repository_id)
                 return None
@@ -1499,6 +1611,7 @@ class BackupService:
                         op.status = OperationStatus.RUNNING.value
                         op.started_at = op.started_at or utcnow()
                         op.unknown_since = None
+                        op.unknown_alerted_at = None  # a new unknown period alerts again
                         cancel = op.cancel_requested_at is not None
                         await db.commit()
                         if cancel:
@@ -1507,11 +1620,13 @@ class BackupService:
         async with self.runtime.session_factory() as db:
             stale = list(
                 await db.scalars(
-                    select(Operation).where(
+                    select(Operation)
+                    .where(
                         Operation.node_id == conn.node_id,
                         Operation.type == m.TYPE_BACKUP,
                         Operation.status.in_(m.IN_FLIGHT),
                     )
+                    .with_for_update()
                 )
             )
             for op in stale:
@@ -1543,6 +1658,7 @@ class BackupService:
         op.status = OperationStatus.PENDING.value
         op.sent_at = None
         op.unknown_since = None
+        op.unknown_alerted_at = None  # a new unknown period alerts again
         op.detail = detail
         queue = (op.params or {}).get("queue_deadline")
         op.deadline_at = datetime.fromisoformat(queue) if queue else now
@@ -1616,23 +1732,27 @@ class BackupService:
             # Sent, never accepted, absent from the Resync of the node's current connection
             # and past the admission window: the agent never got it; send it again.
             for op in await db.scalars(
-                select(Operation).where(
+                select(Operation)
+                .where(
                     Operation.type == m.TYPE_BACKUP,
                     Operation.status == OperationStatus.UNKNOWN.value,
                     Operation.started_at.is_(None),
                     Operation.sent_at.is_not(None),
                 )
+                .with_for_update()
             ):
                 if self._ready_conn(op.node_id) is not None and self._admission_over(op, now):
                     await self._requeue(db, op, now, "resent: the node had not received it")
                     nodes.add(op.node_id)
             for op in await db.scalars(
-                select(Operation).where(
+                select(Operation)
+                .where(
                     Operation.type == m.TYPE_BACKUP,
                     Operation.status == OperationStatus.UNKNOWN.value,
                     Operation.unknown_alerted_at.is_(None),
                     Operation.unknown_since <= now - m.UNKNOWN_ALERT_AFTER,
                 )
+                .with_for_update()
             ):
                 op.unknown_alerted_at = now
                 assert op.unknown_since is not None
@@ -1672,7 +1792,10 @@ class BackupService:
 
     async def _meta_round(self) -> None:
         """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan."""
-        await self.retry_metadata()
+        try:
+            await self.retry_metadata()
+        except Exception as err:  # never on cancellation: the central is stopping
+            log.error("metadata retry round failed: unexpected %s", type(err).__name__)
         await self.scan_orphans()
 
     async def retry_metadata(self) -> int:
@@ -1688,14 +1811,23 @@ class BackupService:
             )
         done = 0
         for copy_id, op_id in pending:
-            if await self._metadata(copy_id, op_id):
-                done += 1
+            try:  # one copy's error never stops the others nor the orphan scan
+                if await self._metadata(copy_id, op_id):
+                    done += 1
+            except Exception as err:
+                log.error(
+                    "metadata retry of copy %s failed: unexpected %s", copy_id, type(err).__name__
+                )
         return done
 
     async def scan_orphans(self, now: datetime | None = None) -> int:
-        """Data snapshots without a catalogue copy, in repositories written in the last 7
-        days (B4): a known operation gets its copy row (metadata follows); an unknown one
-        raises the "unknown copy" alert. Returns the number of copies added.
+        """Snapshots without a catalogue copy, in repositories written in the last 7 days
+        (B4). Every snapshot is listed; known are the data and metadata snapshot ids of the
+        repository's copies. A data snapshot of a finished operation with no copy gets its
+        copy row (metadata follows); a metadata snapshot of a copy still ``meta_pending`` is
+        the central's own write in flight. Anything else (other tags, none, a second data
+        snapshot of an operation, a metadata snapshot nobody recorded) raises the "unknown
+        copy" alert once. Returns the number of copies added.
 
         The repositories are those of recent copies and of recent backup operations: a first
         copy whose result had no snapshot id (agent warning ``copy_outcome_unknown``) has no
@@ -1726,12 +1858,22 @@ class BackupService:
         added = 0
         for repository_id in sorted(repos):
             try:
-                snaps = await self.runtime.backup_storage.restic(repository_id).snapshots(
-                    ["fw-kind=data"]
-                )
+                # Every snapshot, whatever its tags: a node may add snapshots with other
+                # tags, none, or fw-kind=meta (specification: an unknown copy raises an alert).
+                snaps = await self.runtime.backup_storage.restic(repository_id).snapshots([])
             except (ResticError, StorageError) as err:
                 log.info("orphan scan of repository %s skipped: %s", repository_id, err)
                 continue
+            async with self.runtime.session_factory() as db:
+                known: set[str] = set()
+                for data_id, meta_id in await db.execute(
+                    select(BackupCopy.data_snapshot_id, BackupCopy.meta_snapshot_id).where(
+                        BackupCopy.repository_id == repository_id
+                    )
+                ):
+                    known.add(data_id)
+                    if meta_id:
+                        known.add(meta_id)
             for snap in snaps:
                 tags = [t for t in snap.get("tags") or [] if isinstance(t, str)]
 
@@ -1740,22 +1882,44 @@ class BackupService:
 
                 tag = tag_value("fw-op=")
                 snapshot_id = str(snap.get("id", ""))
-                if not m.snapshot_id_ok(snapshot_id):
-                    continue
+                if snapshot_id in known:
+                    continue  # a copy's data or metadata snapshot (its operation may be purged)
                 op_id = _uuid(tag)
+                kind = tag_value("fw-kind=")
+
+                def unknown(
+                    repository_id: UUID = repository_id,
+                    snapshot_id: str = snapshot_id,
+                    tag: str = tag,
+                ) -> None:
+                    self._alert_unknown_copy(repository_id, snapshot_id, tag)
+
+                if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
+                    unknown()
+                    continue
                 async with self.runtime.session_factory() as db:
-                    # Known by its snapshot first: a copy whose operation expired from the
-                    # catalogue has no operation id any more.
-                    if await db.scalar(
-                        select(BackupCopy.id).where(
-                            BackupCopy.repository_id == repository_id,
-                            BackupCopy.data_snapshot_id == snapshot_id,
+                    copy_of_op = (
+                        await db.scalar(
+                            select(BackupCopy)
+                            .where(or_(BackupCopy.operation_id == op_id, BackupCopy.id == op_id))
+                            .limit(1)
                         )
-                    ):
+                        if op_id is not None
+                        else None
+                    )
+                    if kind == "meta":
+                        # The central's own write of a copy still meta_pending (in flight,
+                        # or adopted at the next attempt once its content is checked).
+                        if (
+                            copy_of_op is None
+                            or copy_of_op.status != CopyStatus.META_PENDING.value
+                            or copy_of_op.repository_id != repository_id
+                        ):
+                            unknown()
                         continue
-                    if op_id is not None and await db.scalar(
-                        select(BackupCopy.id).where(BackupCopy.operation_id == op_id)
-                    ):
+                    if copy_of_op is not None:
+                        # The operation's copy holds another data snapshot: a second one.
+                        unknown()
                         continue
                     op = await db.get(Operation, op_id) if op_id is not None else None
                     ours = (
@@ -1768,9 +1932,7 @@ class BackupService:
                     )
                     if op is None or not ours:
                         # Unknown, or its host or stack differ from the operation it names.
-                        if (repository_id, snapshot_id) not in self._unknown_copies:
-                            self._unknown_copies.add((repository_id, snapshot_id))
-                            self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+                        unknown()
                         continue
                     assert op.stack_id is not None
                     if op.status not in m.FINAL:

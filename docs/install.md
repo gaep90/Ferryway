@@ -8,11 +8,12 @@ day-to-day use, see the [user manual](manual.md).
 > **Status legend.** Ferryway is in early development and not ready for production data.
 >
 > - **Built**: implemented and tested (central foundations, agent channel, node enrolment and
->   certificates).
-> - **In progress**: designed and being implemented (inventory of stacks and standalone
->   containers, stack definitions, Portainer).
-> - **Planned**: described in the specification, not implemented yet (backups, restore,
->   upgrades, backup of the central).
+>   certificates, inventory, definitions, Portainer, destinations, manual backups, copy of the
+>   catalog and restore of an installation).
+> - **In progress**: designed and being implemented (restore of a stack: the node side is built,
+>   the central side is not; alerts).
+> - **Planned**: described in the specification, not implemented yet (schedules, retention,
+>   upgrades).
 >
 > A section without its own mark is built.
 
@@ -250,7 +251,7 @@ continues from the same step once the setup code is entered again (a restart pri
    sign in with the administrator account.
 
 The specification also has the wizard offer the first destination and the first node; in this
-version you add nodes from the Nodes page, and destinations are planned.
+version you add them afterwards, from the Destinations and Nodes pages.
 
 ## Save the master key
 
@@ -378,13 +379,14 @@ There is no supported upgrade procedure yet. What already exists:
 Planned: one version number for central, agent and interface, and agent updates done by the
 central on Portainer nodes.
 
-## Backing up the central (planned)
+## Backing up the central
 
 The central protects itself with an encrypted copy of its catalog (nodes, stacks, schedules,
 destinations, copies, definitions, users, settings, certificate authority) on every destination,
 and "Restore an existing installation" in the setup wizard rebuilds a lost central from it with
-the master key: see the [recovery guide](recovery.md). The restore is available now; the
-copies are written once destinations can be added to the central (planned).
+the master key: see the [recovery guide](recovery.md). The copy is written to every enabled
+destination a few minutes after each configuration change; **Copy now** in the "Catalog copy"
+panel of the Settings page starts one at once.
 
 Keep the master key saved outside Ferryway. The `data` volume holds the whole state;
 if you copy it, treat the copy like the master key itself, since it contains the key file.

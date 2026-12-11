@@ -61,6 +61,10 @@ class Restic(Protocol):
         """``restic unlock --remove-all``."""
         ...
 
+    async def dump(self, snapshot_id: str, path: str) -> bytes:
+        """Content of one file of a snapshot (``restic dump <id> <path>``)."""
+        ...
+
 
 def _json_lines(data: bytes) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -116,7 +120,15 @@ class ResticProcess:
         base.update(self.env)
         return base
 
-    async def run(self, *args: str, cwd: Path | None = None) -> bytes:
+    async def run(self, *args: str, cwd: Path | None = None, ok: Sequence[int] = (0,)) -> bytes:
+        """Run one command; an exit code outside ``ok`` raises :class:`ResticError`. Exit 3
+        means "incomplete snapshot" for ``backup`` only: every other command accepts 0."""
+        _code, stdout = await self._run(args, cwd, ok)
+        return stdout
+
+    async def _run(
+        self, args: Sequence[str], cwd: Path | None, ok: Sequence[int]
+    ) -> tuple[int, bytes]:
         argv = [self.program, "-r", self.repository, *self.extra_args, *args]
         secrets = [v for k, v in self.env.items() if "PASS" in k or "SECRET" in k]
         secrets += [v for v in self.hidden if v]
@@ -141,10 +153,10 @@ class ResticProcess:
                 f"restic {args[0]} did not finish within {self.timeout:.0f} s", code="timeout"
             ) from None
         code = proc.returncode or 0
-        if code not in (0, 3):
+        if code not in ok:
             message = safe_error(stderr, secrets) or f"restic {args[0]} failed"
             raise ResticError(message, code=EXIT_CODES.get(code, "failed"), exit_code=code)
-        return stdout
+        return code, stdout
 
     async def snapshots(self, tags: Sequence[str]) -> list[dict[str, Any]]:
         args = ["snapshots", "--json", "--no-lock"]
@@ -167,11 +179,33 @@ class ResticProcess:
         args = ["backup", "--json", "--host", host, "--tag", ",".join(tags)]
         if parent:
             args += ["--parent", parent]
-        out = await self.run(*args, str(root))
-        for value in reversed(_json_lines(out)):
-            if value.get("message_type") == "summary" and value.get("snapshot_id"):
-                return dict(value)
-        raise ResticError("restic backup printed no summary", code="failed")
+        code, out = await self._run([*args, str(root)], None, (0, 3))
+        summary = next(
+            (
+                dict(v)
+                for v in reversed(_json_lines(out))
+                if v.get("message_type") == "summary" and v.get("snapshot_id")
+            ),
+            None,
+        )
+        if code == 3:
+            # Some files could not be read: the snapshot is incomplete. The central's own
+            # trees must be whole, so it is removed (never adopted later) and the attempt
+            # fails.
+            if summary is not None:
+                try:
+                    await self.run("forget", str(summary["snapshot_id"]))
+                except ResticError as err:
+                    log.warning("incomplete snapshot not removed: %s", err)
+            raise ResticError(
+                "restic could not read every file of the tree", code="incomplete", exit_code=3
+            )
+        if summary is None:
+            raise ResticError("restic backup printed no summary", code="failed")
+        return summary
+
+    async def dump(self, snapshot_id: str, path: str) -> bytes:
+        return await self.run("dump", "--no-lock", snapshot_id, path)
 
     async def unlock_remove_all(self) -> None:
         await self.run("unlock", "--remove-all")

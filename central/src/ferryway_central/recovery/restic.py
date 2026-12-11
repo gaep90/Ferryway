@@ -121,9 +121,9 @@ def safe_message(stderr: bytes, secrets: Sequence[str] = ()) -> str:
         if not message:
             message = line
     message = " ".join(message.split())
-    for secret in secrets:
-        if secret:
-            message = message.replace(secret, "***")
+    # Longest first: a shorter value inside a longer secret must not break its match.
+    for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+        message = message.replace(secret, "***")
     return message[:_MESSAGE_MAX]
 
 
@@ -201,9 +201,9 @@ class Restic:
         code = proc.returncode
         if code == EXIT_OK:
             return out
-        message = safe_message(
-            err, [self._password, *self.location.env.values(), *self.location.hidden]
-        )
+        # Only real secrets: the location's environment also holds short plain values
+        # (port, kind, user) that would cut a longer secret before it is masked.
+        message = safe_message(err, [self._password, *self.location.hidden])
         error_type: type[ResticError] = {
             EXIT_NO_REPOSITORY: RepositoryNotFoundError,
             EXIT_WRONG_PASSWORD: WrongPasswordError,

@@ -306,9 +306,15 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		t.Fatal("FW_IT_BINDS not set")
 	}
 	bindDir := filepath.Join(binds, "bind") // created by the first legacy bind
-	env.run(itAlpine, nil, []string{"sh", "-c", fill}, &container.HostConfig{Binds: []string{bindDir + ":/v"}, NetworkMode: "none"}, false)
+	// A host folder gets no setuid/setgid file from a copy (stage 10 point 29): the bind
+	// fixture keeps a setgid directory only; a second folder holds the setgid file.
+	bindFill := strings.Replace(fill, "chmod 2755 /v/g", "chmod 755 /v/g && mkdir /v/shared && chmod 2775 /v/shared", 1)
+	env.run(itAlpine, nil, []string{"sh", "-c", bindFill}, &container.HostConfig{Binds: []string{bindDir + ":/v"}, NetworkMode: "none"}, false)
+	setgidDir := filepath.Join(binds, "setgid")
+	env.run(itAlpine, nil, []string{"sh", "-c", fill}, &container.HostConfig{Binds: []string{setgidDir + ":/v"}, NetworkMode: "none"}, false)
 	wantVol, wantBind := env.manifest(src), env.manifest(bindDir)
-	env.restic([]string{src + ":/data/volumes/" + src + ":ro", bindDir + ":/data/binds" + bindDir + ":ro"},
+	env.restic([]string{src + ":/data/volumes/" + src + ":ro", bindDir + ":/data/binds" + bindDir + ":ro",
+		setgidDir + ":/data/binds" + setgidDir + ":ro"},
 		"backup", "--host", "node-example", "--tag", "fw-kind=data", "/data")
 	dataSnap := snapshotID(t, env.restic(nil, "snapshots", "--json", "--tag", "fw-kind=data"))
 
@@ -437,6 +443,20 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		}
 		if got := env.manifest(bindDir); got != wantBind {
 			t.Fatalf("bind folder differs:\nwant\n%s\ngot\n%s", wantBind, got)
+		}
+	})
+
+	t.Run("bind folder with a setgid file is refused", func(t *testing.T) {
+		env.run(itAlpine, nil, []string{"sh", "-c", "echo changed > /v/a.txt"},
+			&container.HostConfig{Binds: []string{setgidDir + ":/v"}, NetworkMode: "none"}, false)
+		before := env.manifest(setgidDir)
+		r := env.op(dataOp("", true, item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND, setgidDir, "")))
+		if r.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_UNSUPPORTED_PATH ||
+			!strings.HasSuffix(r.GetDetail(), "setuid_file") {
+			t.Fatalf("got %v", r)
+		}
+		if got := env.manifest(setgidDir); got != before {
+			t.Fatal("the refused folder was written")
 		}
 	})
 

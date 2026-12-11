@@ -31,10 +31,12 @@ FINAL = (
 QUEUE_DEADLINE = timedelta(hours=12)
 """A queued backup that could not start within this time is ``skipped`` (``queue_expired``)."""
 DELIVERY_DEADLINE = timedelta(minutes=5)
-ADMISSION_GRACE = timedelta(seconds=90)
+ADMISSION_GRACE = timedelta(seconds=180)
 """After the delivery deadline, how long the agent may still be admitting an operation it
-received in time (its Docker scan lasts up to 60 s) before writing the journal entry: until
-then an operation absent from a ``Resync`` may still be starting, so it is not sent again."""
+received in time before writing the journal entry: its Docker scan and its volume check run
+one after the other, each bounded by the agent's scan timeout (60 s), so up to 120 s, plus a
+margin. Until then an operation absent from a ``Resync`` may still be starting, so it is not
+sent again."""
 BUSY_RETRY = timedelta(seconds=30)
 SILENCE = timedelta(seconds=90)
 """No frame from the node for this long: an operation sent or running becomes ``unknown``."""

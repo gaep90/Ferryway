@@ -339,3 +339,49 @@ def test_restore_answers_ready_when_a_later_step_fails(
     logged = "\n".join(rec.getMessage() for rec in caplog.records)
     assert "certificate authority cannot be read" in logged
     assert "could not be written to the audit log" in logged
+
+
+def test_restore_starts_the_destinations_and_recovers_backups(
+    tmp_path: Path,
+    database_url: str,
+    fresh: Callable[[str], Settings],
+    dest: Path,
+    c: Clock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The setup mode starts no rclone (no keys) and recovers no backup: both run once the
+    catalog is restored, or every data request gets a 502 and a restored pending backup keeps
+    its node lock until the central restarts."""
+    from ferryway_central.backup.service import BackupService
+    from ferryway_central.destinations.supervisor import RcloneSupervisor
+
+    original = build_original(tmp_path, database_url, dest, c, caplog)
+    settings = fresh("sixth")
+    seen: list[tuple[str, bool]] = []
+    start, recover = RcloneSupervisor.start, BackupService.recover
+
+    async def spy_start(self: RcloneSupervisor) -> None:
+        seen.append(("rclone", self.runtime.keys is not None))
+        await start(self)
+
+    async def spy_recover(self: BackupService) -> None:
+        seen.append(("backups", self.runtime.keys is not None))
+        await recover(self)
+
+    monkeypatch.setattr(RcloneSupervisor, "start", spy_start)
+    monkeypatch.setattr(BackupService, "recover", spy_recover)
+    with running(settings, caplog) as (client, code):
+        assert seen == [("rclone", False), ("backups", False)]  # setup mode: nothing to do
+        info = inspect(client, code, original.admin.master_key, dest).json()
+        r = client.post(
+            "/api/v1/setup/restore/apply",
+            json={
+                "master_key": original.admin.master_key,
+                "destination": destination(dest),
+                "snapshot_id": info["snapshot_id"],
+            },
+            headers=sc(code),
+        )
+        assert r.status_code == 200, r.text
+        assert seen[2:] == [("rclone", True), ("backups", True)]

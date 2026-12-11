@@ -6,6 +6,9 @@ import { BACKGROUND_HEADER } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
 import ActivityView from "@/views/ActivityView.vue";
 import OperationView from "@/views/OperationView.vue";
+import { KNOWN_REASONS, stepTexts } from "@/lib/activity";
+import enCatalog from "@/i18n/locales/en";
+import itCatalog from "@/i18n/locales/it";
 import { ADMIN, type Call, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
@@ -153,6 +156,43 @@ describe("Activity list", () => {
     mockApi({ "GET /operations": { body: { items: [{ ...BASE_OP, state: "unknown", status: "unknown" }], next_cursor: null } } });
     const { wrapper: w } = await mountAs(ActivityView, OBSERVER, "/activity", "it");
     expect(w.text()).toContain("Esito sconosciuto");
+    w.unmount();
+  });
+});
+
+describe("Step messages and reasons", () => {
+  it("parses the central's codes and keeps a node's own text", () => {
+    expect(stepTexts("definition_read_failed:3")).toEqual([{ kind: "step", key: "definition_read_failed", value: "3" }]);
+    expect(stepTexts("unsafe_path:/var/lib")).toEqual([{ kind: "reason", key: "unsafe_path", value: "/var/lib" }]);
+    expect(stepTexts("node_busy; central_checks").map((p) => p.kind)).toEqual(["step", "step"]);
+    expect(stepTexts("stop: container wa-db did not stop")).toEqual([{ kind: "text", text: "stop: container wa-db did not stop" }]);
+    expect(stepTexts(null)).toEqual([]);
+  });
+
+  it("has a text for every known reason in both languages", () => {
+    for (const code of KNOWN_REASONS) {
+      expect(enCatalog.activity.reasons[code], code).toBeTruthy();
+      expect(itCatalog.activity.reasons[code], code).toBeTruthy();
+    }
+  });
+
+  it("translates the central's step messages on the operation page", async () => {
+    const steps = STEPS.map((s): ActivityStep => {
+      if (s.name === "prepare") return { ...s, message: "central_checks; definition_read_failed:4" };
+      if (s.name === "stop") return { ...s, message: "stop: container wa-db did not stop" };
+      if (s.name === "metadata") return { ...s, state: "failed", message: "metadata_retry" };
+      return { ...s };
+    });
+    mockApi({
+      [`GET /operations/${OP}`]: { body: detail({ steps, failure_reason: "node_not_connected", state: "failed" }) },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`, "it");
+    expect(w.get('[data-testid="step-prepare"]').text()).toContain("si usa la versione 4");
+    expect(w.get('[data-testid="step-prepare"]').text()).not.toContain("central_checks");
+    expect(w.get('[data-testid="step-stop"]').text()).toContain("stop: container wa-db did not stop");
+    expect(w.get('[data-testid="step-metadata"]').text()).toContain("si riprova ogni 10 minuti");
+    expect(w.get('[data-testid="operation-reason"]').text()).toContain("Il nodo si è scollegato");
     w.unmount();
   });
 });

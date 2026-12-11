@@ -24,6 +24,7 @@ from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.security.keys import parse_master_key, repository_password
 from tests import inventory_fixtures as fx
 from tests.agents import EnrolledNode, add_node, agent_client, send, wait_until
+from tests.conftest import PG_URL
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -390,7 +391,10 @@ def test_never_accepted_operation_is_sent_again(env: Env, node: EnrolledNode) ->
         assert len(env.rows(select(ResourceLock))) == 2
         call(env.client, runtime.backups.sweep)
         assert env.op(op_id)["state"] == "unknown"
-        env.c.advance(minutes=5, seconds=91)  # delivery deadline + admission window
+        env.c.advance(minutes=5, seconds=150)  # past the old 90 s window: still admitting
+        call(env.client, runtime.backups.sweep)
+        assert env.op(op_id)["state"] == "unknown"
+        env.c.advance(seconds=31)  # delivery deadline + admission window
         call(env.client, runtime.backups.sweep)
         again = serve_until_backup(ws)
         assert again.operation_id == op_id
@@ -404,7 +408,7 @@ def test_late_reconnect_resends_at_once(env: Env, node: EnrolledNode) -> None:
         op_id = env.start()["operation_id"]
         serve_until_backup(ws)
     env.wait_state(op_id, "unknown")
-    env.c.advance(minutes=7)
+    env.c.advance(minutes=8, seconds=1)  # past delivery deadline + admission window
     with agent_session(env.agent, node) as (ws, _):  # empty journal: never received
         again = serve_until_backup(ws)
         assert again.operation_id == op_id
@@ -502,7 +506,7 @@ def test_rejections(env: Env, node: EnrolledNode) -> None:
         )
         env.wait_state(op_id, "unknown")
         # In the agent's journal: never sent again, even after the admission window.
-        env.c.advance(minutes=7)
+        env.c.advance(minutes=9)
         call(env.client, runtime.backups.sweep)  # type: ignore[union-attr]
         assert env.op(op_id)["state"] == "unknown"
         # The journal answers: it ran and failed before the stop.
@@ -736,6 +740,22 @@ def test_unknown_alert_after_one_hour(env: Env, node: EnrolledNode) -> None:
     call(env.client, runtime.backups.sweep)
     call(env.client, runtime.backups.sweep)
     assert env.alerts.events == [("unknown", op_id)]
+
+    # The node speaks again, then goes silent again: a new unknown period, a new alert. (The
+    # admin session expired with the clock: the state is read from the database.)
+    def state_is(state: str) -> bool:
+        rows = env.rows(select(Operation.status).where(Operation.id == UUID(op_id)))
+        return bool(rows == [state])
+
+    with agent_session(env.agent, node, pb.JournalEntry(operation_id=op_id, state="running")) as (
+        ws,
+        _,
+    ):
+        wait_until(lambda: state_is("running"))
+    wait_until(lambda: state_is("unknown"))
+    env.c.advance(minutes=61)
+    call(env.client, runtime.backups.sweep)
+    assert env.alerts.events == [("unknown", op_id), ("unknown", op_id)]
 
 
 def test_silent_node_and_central_restart(env: Env, node: EnrolledNode) -> None:
@@ -1177,3 +1197,213 @@ def test_close_is_refused_without_spending_the_code(env: Env, node: EnrolledNode
         env.wait_state(op_id, "succeeded")
     call(env.client, close)
     assert confirmed == []
+
+
+@pytest.mark.skipif(not PG_URL, reason="row locks: PostgreSQL only (SQLite serialises writers)")
+def test_frame_waits_for_a_close_in_progress(env: Env, node: EnrolledNode) -> None:
+    """An admin close holds the operation row; a progress frame read before it commits must
+    not bring the closed operation back to ``running`` (lost update)."""
+    import asyncio
+
+    from ferryway_central.clock import utcnow
+
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    backups = runtime.backups
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        env.wait_state(op_id, "running")
+    env.wait_state(op_id, "unknown")
+    with agent_session(env.agent, node) as (ws, _):
+
+        async def interleave() -> bool:
+            conn = backups._conn(UUID(node.node_id))
+            assert conn is not None
+            async with runtime.session_factory() as db:
+                op = await db.scalar(
+                    select(Operation).where(Operation.id == UUID(op_id)).with_for_update()
+                )
+                assert op is not None and op.status == "unknown"
+                op.status, op.finished_at, op.failure_reason = "failed", utcnow(), "closed_by_admin"
+                await db.flush()
+                frame = pb.Progress(operation_id=op_id, step="copy", percent=10)
+                task = asyncio.create_task(backups.on_progress(conn, frame))
+                await asyncio.sleep(0.5)
+                blocked = not task.done()
+                await db.commit()
+            await task
+            return blocked
+
+        assert call(env.client, interleave) is True
+        assert env.op(op_id)["state"] == "failed"
+
+
+def _finish(env: Env, ws: WebSocketTestSession, snapshot: str = SNAP_1) -> str:
+    op_id: str = env.start()["operation_id"]
+    accept(ws, serve_until_backup(ws))
+    send(ws, pb.Frame(operation_result=backup_result(op_id, snapshot=snapshot)))
+    env.wait_state(op_id, "succeeded")
+    return op_id
+
+
+def _steps(env: Env, op_id: str) -> dict[str, Any]:
+    return {s["name"]: s for s in env.op(op_id)["steps"]}
+
+
+def test_reused_snapshot_id_is_not_recorded(env: Env, node: EnrolledNode) -> None:
+    """A node reporting the snapshot of an older copy gets no second copy row: retention
+    forgets by id and would take the older copy's data with the new one."""
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        first = _finish(env, ws)
+        wait_until(lambda: _steps(env, first)["metadata"]["state"] == "done")
+        second = _finish(env, ws)  # the fake agent reports SNAP_1 again
+        body = env.op(second)
+        assert body["copy"] is None and "snapshot_reused" in body["result"]["warnings"]
+    assert [c.data_snapshot_id for c in env.rows(select(BackupCopy))] == [SNAP_1]
+
+
+def test_unverified_data_snapshot_drops_the_copy(env: Env, node: EnrolledNode) -> None:
+    """The reported snapshot is not among the operation's data snapshots (another host or
+    stack, other tags): the copy is removed and the "unknown copy" alert raised."""
+    env.storage.restic_.honest_node = False
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        env.storage.restic_.snapshots_result = [
+            data_snap(env, op_id, hostname=str(UUID(int=7)))  # written by another host
+        ]
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(op_id)))
+        env.wait_state(op_id, "succeeded")
+        wait_until(lambda: _steps(env, op_id)["metadata"]["state"] == "failed")
+    assert env.rows(select(BackupCopy)) == []
+    body = env.op(op_id)
+    assert body["copy"] is None and "snapshot_not_verified" in body["result"]["warnings"]
+    assert ("unknown_copy", SNAP_1) in env.alerts.events
+    assert "backup.copy_refused" in {e.action for e in env.rows(select(AuditEntry))}
+    assert not [c for c in env.storage.restic_.calls if c[0] == "backup"]  # nothing written
+
+
+def test_forged_metadata_snapshot_is_not_adopted(env: Env, node: EnrolledNode) -> None:
+    """A metadata snapshot tagged for the operation but not written by the central (the node
+    knows the tags and the password) is never adopted: a new one is written, and the orphan
+    scan reports the stray one."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    forged = "f" * 64
+    restic = env.storage.restic_
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        assert env.node is not None
+        restic.snapshots_result = [
+            {
+                "id": forged,
+                "hostname": env.node.node_id,
+                "tags": [f"fw-op={op_id}", "fw-kind=meta"],
+            }
+        ]
+        restic.files[forged] = {
+            "manifest.json": json.dumps(
+                {"data_snapshot_id": SNAP_1, "operation_id": op_id, "definition": None}
+            ).encode(),
+            "definition/bundle.json": b'{"files":"chosen by the node"}',
+        }
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(op_id)))
+        env.wait_state(op_id, "succeeded")
+        wait_until(lambda: _steps(env, op_id)["metadata"]["state"] == "done")
+    copy = env.rows(select(BackupCopy))[0]
+    assert copy.meta_snapshot_id == META and copy.status == "ok"
+    assert len([c for c in restic.calls if c[0] == "backup"]) == 1
+    restic.snapshots_result.append(data_snap(env, op_id))
+    call(env.client, runtime.backups.scan_orphans)
+    assert ("unknown_copy", forged) in env.alerts.events
+
+
+def test_own_metadata_snapshot_is_adopted(env: Env, node: EnrolledNode) -> None:
+    """The central's own snapshot left by a crash before it was recorded is adopted once its
+    manifest and bundle match the catalogue."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    restic = env.storage.restic_
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = _finish(env, ws)
+        wait_until(lambda: _steps(env, op_id)["metadata"]["state"] == "done")
+    written = restic.files[META]
+    own = "c" * 64
+    assert env.node is not None
+    restic.snapshots_result = [
+        {"id": own, "hostname": env.node.node_id, "tags": [f"fw-op={op_id}", "fw-kind=meta"]}
+    ]
+    restic.files[own] = written
+
+    async def forget_record() -> None:
+        async with runtime.session_factory() as db:
+            copy = (await db.scalars(select(BackupCopy))).one()
+            copy.status, copy.meta_snapshot_id = "meta_pending", None
+            await db.commit()
+
+    call(env.client, forget_record)
+    assert call(env.client, runtime.backups.retry_metadata) == 1
+    copy = env.rows(select(BackupCopy))[0]
+    assert copy.meta_snapshot_id == own and copy.manifest is not None
+    assert len([c for c in restic.calls if c[0] == "backup"]) == 1
+
+
+def test_orphan_scan_sees_every_snapshot(env: Env, node: EnrolledNode) -> None:
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = _finish(env, ws)
+        wait_until(lambda: _steps(env, op_id)["metadata"]["state"] == "done")
+    env.storage.restic_.snapshots_result = [
+        data_snap(env, op_id),  # the copy's data snapshot: known
+        {"id": META, "tags": [f"fw-op={op_id}", "fw-kind=meta"]},  # its metadata: known
+        {"id": "a" * 64, "tags": []},  # no tags
+        {"id": "b" * 64, "tags": ["fw-kind=other"]},
+        data_snap(env, op_id, "d" * 64),  # a second data snapshot of the same operation
+    ]
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    unknown = {v for k, v in env.alerts.events if k == "unknown_copy"}
+    assert unknown == {"a" * 64, "b" * 64, "d" * 64}
+
+
+def test_unexpected_metadata_error_is_a_failed_attempt(
+    env: Env, node: EnrolledNode, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An error other than restic's (a definition that no longer decrypts) must not leave the
+    step running, and the retry round must still reach the orphan scan."""
+    from ferryway_central.backup import metadata
+
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    backups = runtime.backups
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise ValueError("test-only definition content")
+
+    monkeypatch.setattr(metadata.bundles, "decrypt", broken)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = _finish(env, ws)
+        wait_until(lambda: _steps(env, op_id)["metadata"]["state"] == "failed")
+    copy = env.rows(select(BackupCopy))[0]
+    assert copy.status == "meta_pending" and copy.meta_attempts == 1
+    assert copy.meta_error == metadata.UNEXPECTED
+    scanned: list[bool] = []
+    scan = backups.scan_orphans
+
+    async def spy(now: Any = None) -> int:
+        scanned.append(True)
+        return await scan(now)
+
+    monkeypatch.setattr(backups, "scan_orphans", spy)
+    call(env.client, backups._meta_round)
+    assert scanned == [True]
+    assert env.rows(select(BackupCopy))[0].meta_attempts == 2

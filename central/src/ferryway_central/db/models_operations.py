@@ -166,5 +166,5 @@ Index(
     sqlite_where=text(_OPEN_BACKUP),
     postgresql_where=text(_OPEN_BACKUP),
 )
-"""At most one open backup per stack (revision ``s6c3``): two concurrent requests cannot
+"""At most one open backup per stack (revision ``0006``): two concurrent requests cannot
 both queue one (the second gets ``backup_already_queued``)."""

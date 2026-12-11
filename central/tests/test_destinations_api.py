@@ -477,6 +477,36 @@ def test_pinned_fingerprint_is_reported(env: Env) -> None:
     assert out["last_test_result"]["host_key_fingerprint"] is None
 
 
+def test_new_pinned_key_needs_the_password_again(env: Env) -> None:
+    import base64
+    import struct
+
+    form = {
+        "name": "sftp-pin-example",
+        "kind": "sftp",
+        "params": {"host": "192.0.2.31", "user": "backup", "host_keys": fake_tools.HOST_KEY},
+        "secrets": {"password": PASSWORD},
+    }
+    out = create_destination(env, form)
+    algo = b"ssh-ed25519"
+    blob = struct.pack(">I", len(algo)) + algo + struct.pack(">I", 32) + bytes(range(32, 64))
+    other = "ssh-ed25519 " + base64.b64encode(blob).decode()
+    url = f"/api/v1/destinations/{out['id']}"
+    repinned = {"params": {**form["params"], "host_keys": other}}
+    # The stored password never goes to the server that matches the new key...
+    r = env.client.patch(url, json=repinned, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 422 and r.json()["code"] == "secrets_required"
+    assert env.client.get(url).json()["params"]["host_keys"] == fake_tools.HOST_KEY
+    # ...unless the admin types it again; then the connection test runs (and here fails: the
+    # fake server still presents the old key).
+    r = env.client.patch(
+        url,
+        json={**repinned, "secrets": {"password": PASSWORD}},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 422 and r.json()["code"] == "test_failed", r.text
+
+
 def _ensure(env: Env, stack_id: uuid.UUID) -> dict[str, Any]:
     r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
     assert r.status_code == 200, r.text

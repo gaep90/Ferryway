@@ -18,6 +18,7 @@ import {
   backupErrorKey,
   isActive,
   isKnownReason,
+  stepTexts,
   typeKey,
   OPERATION_POLL_MS,
   shortDuration,
@@ -147,6 +148,19 @@ const steps = computed(() => {
       (STEP_NAMES as readonly string[]).indexOf(a.name) - (STEP_NAMES as readonly string[]).indexOf(b.name),
   );
 });
+/** A step message: the central's codes translated, a node's own detail shown as it came. */
+function stepMessage(message: string | null): string {
+  return stepTexts(message)
+    .map((p) => {
+      if (p.kind === "step") return t(`activity.steps.messages.${p.key}`, { value: p.value });
+      if (p.kind === "reason") {
+        const text = t(`activity.reasons.${p.key}`);
+        return p.value ? t("activity.steps.withSubject", { text, subject: p.value }) : text;
+      }
+      return p.text;
+    })
+    .join(" ");
+}
 function stepLabel(name: string): string {
   return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
 }
@@ -300,7 +314,7 @@ async function onClosed() {
             <span class="w-40 font-medium">{{ stepLabel(s.name) }}</span>
             <UiBadge :tone="stateLook(s.state).tone" :icon="stateLook(s.state).icon">{{ t(`activity.steps.states.${s.state}`) }}</UiBadge>
             <span v-if="s.duration_s !== null" class="text-zinc-600 dark:text-zinc-400">{{ shortDuration(s.duration_s) }}</span>
-            <span v-if="s.message" class="w-full text-zinc-700 sm:w-auto dark:text-zinc-300">{{ s.message }}</span>
+            <span v-if="s.message" class="w-full text-zinc-700 sm:w-auto dark:text-zinc-300">{{ stepMessage(s.message) }}</span>
           </li>
         </ol>
       </section>

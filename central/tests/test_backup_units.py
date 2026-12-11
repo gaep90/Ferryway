@@ -117,3 +117,26 @@ async def test_restic_process_exit_codes_and_secrets(tmp_path: Path) -> None:
     with pytest.raises(ResticError) as err:
         await missing.snapshots([])
     assert err.value.code == "not_found"
+
+
+async def test_restic_exit_3_only_for_backup(tmp_path: Path) -> None:
+    """Exit 3 ("incomplete snapshot") is a backup result only: any other command fails, and
+    an incomplete metadata tree is removed and fails the attempt (never adopted later)."""
+    args_file = tmp_path / "args"
+    script = _script(
+        tmp_path,
+        f'echo "$@" >> {args_file}\n'
+        'case "$3" in\n'
+        '  backup) echo \'{"message_type":"summary","snapshot_id":"inc"}\'; exit 3 ;;\n'
+        "  forget) exit 0 ;;\n"
+        "  *) echo 'partial' >&2; exit 3 ;;\n"
+        "esac\n",
+    )
+    restic = ResticProcess("r", {"RESTIC_PASSWORD": PASSWORD}, str(script))
+    with pytest.raises(ResticError) as err:
+        await restic.snapshots([])
+    assert err.value.exit_code == 3
+    with pytest.raises(ResticError) as err:
+        await restic.backup(tmp_path, host="h", tags=["a=b"], parent=None)
+    assert err.value.code == "incomplete"
+    assert "-r r forget inc" in args_file.read_text()

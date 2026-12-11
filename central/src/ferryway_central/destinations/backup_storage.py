@@ -164,3 +164,7 @@ class DestinationRestic:
     async def unlock_remove_all(self) -> None:
         async with self._process() as p:
             await p.unlock_remove_all()
+
+    async def dump(self, snapshot_id: str, path: str) -> bytes:
+        async with self._process() as p:
+            return await p.dump(snapshot_id, path)

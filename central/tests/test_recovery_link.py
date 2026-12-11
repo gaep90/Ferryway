@@ -159,3 +159,17 @@ def test_clear_password_never_in_a_restic_error(env: Env) -> None:
         env.call(restic.snapshots)
     assert "login refused" in str(err.value)
     assert fake_tools.WRONG_PASSWORD not in str(err.value)
+
+
+def test_sftp_without_a_pinned_key_is_refused(env: Env) -> None:
+    # The restore wizard reaches the same kinds: rclone without HOST_KEYS would accept any
+    # server and send it the password (MITM).
+    access = locations.DestinationAccess(
+        kind="sftp",
+        params={"host": "192.0.2.50", "user": "backup"},
+        secrets={"password": PASSWORD},
+    )
+    with pytest.raises(locations.LocationError) as err:
+        env.call(locations.repository_folders, access)
+    assert err.value.code == "host_key_required"
+    assert PASSWORD not in str(err.value)
