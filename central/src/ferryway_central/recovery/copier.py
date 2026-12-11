@@ -15,8 +15,15 @@ not in :data:`NOT_CONFIG_PREFIXES` (and is not a ``*.test``) counts. A failed co
 after :data:`RETRY_DELAY`. An identical catalog (same keyed digest) is not written again to a
 target that already holds it.
 
+A target that already holds a catalog copy is never re-created automatically: if its catalog
+repository disappears (an unmounted folder, a replaced bucket) the copy fails with
+``catalog_not_found`` instead of starting a new repository somewhere unexpected. An admin can
+ask for a new one (``copy_now(recreate=True)``). A target whose location changed starts a new
+repository.
+
 State lives in the setting ``catalog.state`` (not exported). Successful copies write no audit
-entry, failures do (``catalog.copy``, outcome ``failure``).
+entry; a failure does (``catalog.copy``, outcome ``failure``) when the target was not already
+failing with the same reason, so a lasting failure is recorded once, not every retry.
 """
 
 import asyncio
@@ -68,8 +75,10 @@ NOT_CONFIG_PREFIXES = (
 )
 
 CATALOG_STATE = SettingDef[dict[str, Any]]("catalog.state", dict[str, Any], {})
-"""``{"last_attempt_at", "last_success_at", "last_reason", "targets": {key: {"label", "ok",
-"at", "snapshot_id", "digest", "error"}}}``; no secret."""
+"""``{"last_attempt_at", "last_success_at", "last_reason", "last_error", "targets": {key:
+{"label", "location", "ok", "at", "last_success_at", "snapshot_id", "digest", "error",
+"code"}}}``: ``at`` is the last attempt, ``snapshot_id``/``digest``/``last_success_at`` the last
+successful copy; no secret."""
 
 
 def snapshot_tags(revision: str) -> list[str]:
@@ -85,12 +94,17 @@ def to_forget(snapshots: Sequence[Snapshot], keep: int = KEEP) -> list[str]:
     return [s.id for s in newest_first(snapshots)[keep:]]
 
 
-async def write_catalog(restic: Restic, data: bytes, revision: str, *, keep: int = KEEP) -> str:
-    """Store one catalog version (creating the repository if needed), then keep the newest
-    ``keep``. Returns the new snapshot id."""
+async def write_catalog(
+    restic: Restic, data: bytes, revision: str, *, keep: int = KEEP, create: bool = True
+) -> str:
+    """Store one catalog version, then keep the newest ``keep``. Returns the new snapshot id.
+    A missing repository is created only when ``create``; otherwise the
+    :class:`RepositoryNotFoundError` is raised."""
     try:
         await restic.snapshots(TAG)
     except RepositoryNotFoundError:
+        if not create:
+            raise
         await restic.init()
     snapshot_id = await restic.backup_stdin(
         data, filename=catalog_format.FILENAME, host=HOST, tags=snapshot_tags(revision)
@@ -130,15 +144,36 @@ class TargetResult:
     error: str | None = None
     code: str | None = None
 
-    def as_state(self, at: str, digest: str | None) -> dict[str, Any]:
+    def as_state(
+        self, at: str, digest: str | None, location: str | None, previous: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The target's new state; a failure keeps the last successful copy's fields."""
+        if self.ok:
+            return {
+                "label": self.label,
+                "location": location,
+                "ok": True,
+                "at": at,
+                "last_success_at": at,
+                "snapshot_id": self.snapshot_id,
+                "digest": digest,
+                "error": None,
+                "code": None,
+            }
         return {
             "label": self.label,
-            "ok": self.ok,
+            "location": location if location is not None else previous.get("location"),
+            "ok": False,
             "at": at,
-            "snapshot_id": self.snapshot_id,
-            "digest": digest if self.ok else None,
+            "last_success_at": previous.get("last_success_at"),
+            "snapshot_id": previous.get("snapshot_id"),
+            "digest": None,
             "error": self.error,
+            "code": self.code,
         }
+
+
+GENERIC_FAILURE = "the catalog copy failed; the central's log has the details"
 
 
 def _error_code(err: Exception) -> str:
@@ -147,6 +182,11 @@ def _error_code(err: Exception) -> str:
             err.exit_code or -1, "destination_unreachable"
         )
     return getattr(err, "code", "catalog_copy_failed")
+
+
+def _targets_state(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    targets = state.get("targets")
+    return dict(targets) if isinstance(targets, dict) else {}
 
 
 class CatalogCopier:
@@ -170,9 +210,13 @@ class CatalogCopier:
         self._retry_delay = retry_delay.total_seconds()
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
-        self._due: float | None = None
+        # Two deadlines: the debounced configuration change (moves later with every change,
+        # up to the cap) and the next round or retry (only ever earlier). The copy runs at
+        # the earlier of the two.
+        self._change_due: float | None = None
         self._first_change: float | None = None
-        self._reason = ""
+        self._soon_due: float | None = None
+        self._soon_reason = ""
         self._closed = False
         _listeners.add(self._on_change)
 
@@ -181,10 +225,15 @@ class CatalogCopier:
     def _on_change(self, _action: str) -> None:
         self.notify_config_change()
 
+    @property
+    def _due(self) -> float | None:
+        dues = [d for d in (self._change_due, self._soon_due) if d is not None]
+        return min(dues) if dues else None
+
     def _schedule(self, due: float, reason: str) -> None:
-        if self._due is None or due < self._due:
-            self._due = due
-            self._reason = reason
+        if self._soon_due is None or due < self._soon_due:
+            self._soon_due = due
+            self._soon_reason = reason
         self._wake.set()
 
     def notify_config_change(self) -> None:
@@ -192,9 +241,9 @@ class CatalogCopier:
         now = time.monotonic()
         if self._first_change is None:
             self._first_change = now
-        due = min(now + self._change_delay, self._first_change + self._change_max_delay)
-        self._due = due  # a later change moves the copy, up to the cap
-        self._reason = "config_change"
+        # A later change moves this copy, up to the cap; it never delays a round or a retry.
+        cap = self._first_change + self._change_max_delay
+        self._change_due = min(now + self._change_delay, cap)
         self._wake.set()
 
     def notify_round_finished(self) -> None:
@@ -210,14 +259,20 @@ class CatalogCopier:
     async def run(self) -> None:
         """Background task: waits for the next due copy and writes it."""
         while not self._closed:
-            timeout = None if self._due is None else max(0.0, self._due - time.monotonic())
+            due = self._due
+            timeout = None if due is None else max(0.0, due - time.monotonic())
             self._wake.clear()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout)
-            if self._due is None or time.monotonic() < self._due:
+            due = self._due
+            if due is None or time.monotonic() < due:
                 continue
-            reason = self._reason
-            self._due = self._first_change = None
+            reason = (
+                self._soon_reason
+                if self._soon_due is not None and self._soon_due <= due
+                else "config_change"
+            )
+            self._change_due = self._first_change = self._soon_due = None
             try:
                 results = await self.copy_now(reason)
             except Exception:
@@ -233,60 +288,115 @@ class CatalogCopier:
 
     # --- copy ----------------------------------------------------------------------------
 
-    async def copy_now(self, reason: str = "manual") -> list[TargetResult]:
+    async def copy_now(
+        self, reason: str = "manual", *, recreate: bool = False
+    ) -> list[TargetResult]:
         """Write the catalog to every target now. Returns one result per target (empty when
-        the central has no key yet or no destination)."""
+        the central has no key yet or no destination). Never raises: an unexpected error is
+        logged, audited and returned as one failed result without a key. ``recreate`` lets a
+        target whose catalog repository disappeared start a new one."""
         runtime = self._runtime
         async with self._lock:
             keys = runtime.keys
             if keys is None or not runtime.setup_completed:
                 return []
-            async with runtime.session_factory() as session:
-                targets = await locations.catalog_targets(session, keys)
-            if not targets:
-                log.info("catalog copy (%s): no destination to write to", reason)
-                return []
             try:
-                catalog = await catalog_format.read_catalog(runtime.engine)
-            except catalog_format.CatalogError as err:
+                return await self._copy(keys, reason, recreate)
+            except Exception:
+                log.exception("catalog copy (%s) failed", reason)
+                failed = TargetResult(
+                    "", "", ok=False, error=GENERIC_FAILURE, code="catalog_copy_failed"
+                )
+                await self._save_safely({}, [failed], None, reason, {})
+                return [failed]
+
+    async def _copy(self, keys: KeySet, reason: str, recreate: bool) -> list[TargetResult]:
+        runtime = self._runtime
+        async with runtime.session_factory() as session:
+            targets = await locations.catalog_targets(session, keys)
+            state = await settings_store.get(session, CATALOG_STATE)
+        if not targets:
+            log.info("catalog copy (%s): no destination to write to", reason)
+            return []
+        where = {t.key: t.location.label for t in targets if t.location is not None}
+        try:
+            catalog = await catalog_format.read_catalog(runtime.engine)
+        except Exception as err:
+            if isinstance(err, catalog_format.CatalogError):
                 log.error("catalog copy (%s): the database cannot be exported: %s", reason, err)
-                async with runtime.session_factory() as session:
-                    state = await settings_store.get(session, CATALOG_STATE)
-                failed = [
-                    TargetResult(t.key, t.label, ok=False, error=str(err), code=err.code)
-                    for t in targets
-                ]
-                await self._save(state, failed, None, reason)
-                return failed
-            data = catalog_format.encode(catalog)
-            digest = catalog_format.content_digest(catalog, keys.catalog)
-            async with runtime.session_factory() as session:
-                state = await settings_store.get(session, CATALOG_STATE)
-            known = state.get("targets", {}) if isinstance(state.get("targets"), dict) else {}
-            results: list[TargetResult] = []
-            for target in targets:
-                previous = known.get(target.key) or {}
-                if previous.get("ok") and previous.get("digest") == digest:
-                    results.append(
-                        TargetResult(
-                            target.key,
-                            target.label,
-                            ok=True,
-                            skipped=True,
-                            snapshot_id=previous.get("snapshot_id"),
-                        )
+                message, code = str(err), err.code
+            else:
+                log.exception("catalog copy (%s): the database cannot be exported", reason)
+                message, code = "the database cannot be exported", "catalog_export_failed"
+            failed = [
+                TargetResult(t.key, t.label, ok=False, error=message, code=code) for t in targets
+            ]
+            await self._save_safely(state, failed, None, reason, where)
+            return failed
+        data = catalog_format.encode(catalog)
+        digest = catalog_format.content_digest(catalog, keys.catalog)
+        known = _targets_state(state)
+        results: list[TargetResult] = []
+        for target in targets:
+            previous = known.get(target.key) or {}
+            if target.location is None:
+                problem = target.error
+                results.append(
+                    TargetResult(
+                        target.key,
+                        target.label,
+                        ok=False,
+                        error=str(problem) if problem else "the destination cannot be used",
+                        code=problem.code if problem else "destination_invalid",
                     )
-                    continue
-                results.append(await self._write(target, data, catalog.schema_revision, keys))
-            await self._save(state, results, digest, reason)
-            return results
+                )
+                continue
+            same_place = previous.get("location") == target.location.label
+            if same_place and previous.get("ok") and previous.get("digest") == digest:
+                results.append(
+                    TargetResult(
+                        target.key,
+                        target.label,
+                        ok=True,
+                        skipped=True,
+                        snapshot_id=previous.get("snapshot_id"),
+                    )
+                )
+                continue
+            # Never written here before (or moved, or the admin asked): a new repository may be
+            # created. Otherwise a missing repository is an error, not a fresh start.
+            create = recreate or not (same_place and previous.get("last_success_at"))
+            results.append(await self._write(target, data, catalog.schema_revision, keys, create))
+        await self._save_safely(state, results, digest, reason, where)
+        return results
 
     async def _write(
-        self, target: locations.CatalogTarget, data: bytes, revision: str, keys: KeySet
+        self,
+        target: locations.CatalogTarget,
+        data: bytes,
+        revision: str,
+        keys: KeySet,
+        create: bool,
     ) -> TargetResult:
+        assert target.location is not None
         restic = Restic(target.location, keys.catalog_password(), binary=self._binary)
         try:
-            snapshot_id = await write_catalog(restic, data, revision, keep=self._keep)
+            snapshot_id = await write_catalog(
+                restic, data, revision, keep=self._keep, create=create
+            )
+        except RepositoryNotFoundError as err:
+            log.warning(
+                "catalog copy to %s failed: its catalog repository is missing although a copy "
+                "was written there before; no new one is created (is the destination mounted?)",
+                target.label,
+            )
+            return TargetResult(
+                target.key,
+                target.label,
+                ok=False,
+                error="the catalog repository is missing at this destination",
+                code=_error_code(err),
+            )
         except ResticError as err:
             log.warning("catalog copy to %s failed: %s", target.label, err)
             return TargetResult(
@@ -295,33 +405,67 @@ class CatalogCopier:
         log.info("catalog copy written to %s (snapshot %s)", target.label, snapshot_id[:8])
         return TargetResult(target.key, target.label, ok=True, snapshot_id=snapshot_id)
 
+    async def _save_safely(
+        self,
+        state: dict[str, Any],
+        results: list[TargetResult],
+        digest: str | None,
+        reason: str,
+        where: dict[str, str],
+    ) -> None:
+        try:
+            await self._save(state, results, digest, reason, where)
+        except Exception:
+            log.exception("the catalog copy state could not be saved")
+
     async def _save(
-        self, state: dict[str, Any], results: list[TargetResult], digest: str | None, reason: str
+        self,
+        state: dict[str, Any],
+        results: list[TargetResult],
+        digest: str | None,
+        reason: str,
+        where: dict[str, str],
     ) -> None:
         now = clock.utcnow().isoformat()
-        targets = dict(state.get("targets") or {})
-        for result in results:
-            if result.skipped:
-                continue
-            targets[result.key] = result.as_state(now, digest)
-        new_state = {
-            **state,
-            "last_attempt_at": now,
-            "last_reason": reason,
-            "targets": targets,
-        }
-        if results and all(r.ok for r in results):
-            new_state["last_success_at"] = now
         async with self._runtime.session_factory() as session:
-            await settings_store.set_value(session, CATALOG_STATE, new_state)
+            if not state:  # re-read: the caller may not have it (unexpected failure)
+                state = await settings_store.get(session, CATALOG_STATE)
+            targets = _targets_state(state)
+            to_audit: list[TargetResult] = []
             for result in results:
+                if result.skipped:
+                    continue
                 if not result.ok:
-                    await audit.record(
-                        session,
-                        action="catalog.copy",
-                        outcome=Outcome.FAILURE,
-                        target=f"destination:{result.key}",
-                        detail={"reason": result.code or "catalog_copy_failed"},
+                    before = targets.get(result.key) if result.key else state.get("last_error")
+                    if not (
+                        isinstance(before, dict)
+                        and before.get("ok") is False
+                        and before.get("code") == result.code
+                    ):
+                        to_audit.append(result)
+                if result.key:
+                    previous = targets.get(result.key) or {}
+                    targets[result.key] = result.as_state(
+                        now, digest, where.get(result.key), previous
                     )
+            general = next((r for r in results if not r.key and not r.ok), None)
+            new_state = {
+                **state,
+                "last_attempt_at": now,
+                "last_reason": reason,
+                "last_error": {"ok": False, "code": general.code} if general else None,
+                "targets": targets,
+            }
+            if results and all(r.ok for r in results):
+                new_state["last_success_at"] = now
+            await settings_store.set_value(session, CATALOG_STATE, new_state)
+            for result in to_audit:
+                await audit.record(
+                    session,
+                    action="catalog.copy",
+                    outcome=Outcome.FAILURE,
+                    target=f"destination:{result.key}" if result.key else "catalog",
+                    detail={"reason": result.code or "catalog_copy_failed"},
+                )
             await session.commit()
         # TODO(stage 7): alert hook "catalog copy failed" for failed targets.

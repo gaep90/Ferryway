@@ -96,11 +96,10 @@ def parse_key(text: str) -> keys.KeySet:
 
 
 def revision_known(revision: str) -> bool:
+    """Exactly one of this installation's revision ids (no prefix, no symbol such as
+    ``head``)."""
     script = ScriptDirectory.from_config(alembic_config())
-    try:
-        return script.get_revision(revision) is not None
-    except CommandError:
-        return False
+    return any(s.revision == revision for s in script.walk_revisions())
 
 
 def check_compatible(catalog: Catalog) -> None:
@@ -275,28 +274,39 @@ async def apply(
             key_file.unlink(missing_ok=True)
         raise
 
+    # The database is restored: from here on nothing may turn the answer into an error (the
+    # setup code is gone with setup mode). Each step logs its own failure.
     runtime.set_keys(keyset)
     runtime.finish_setup()
-    wizard.drop_setup_key(runtime.settings)
-    async with runtime.session_factory() as session:
-        try:
+    try:
+        wizard.drop_setup_key(runtime.settings)
+    except Exception:
+        log.exception("the temporary setup key could not be removed")
+    fingerprint: str | None = None
+    try:
+        async with runtime.session_factory() as session:
             ca = await pki.load_ca(session, keyset.db_secrets)
-        except DecryptionError:
-            ca = None
-            log.error("the restored certificate authority cannot be decrypted")
-        fingerprint = pki.fingerprint(ca.cert) if ca is not None else None
-        await audit.record(
-            session,
-            action="catalog.restore",
-            ip=ip,
-            target=f"snapshot:{snapshot.id[:16]}",
-            detail={
-                "schema_revision": catalog.schema_revision,
-                "catalog_created_at": catalog.created_at.isoformat(),
-                "ferryway_version": catalog.ferryway_version,
-            },
-        )
-        await session.commit()
+            fingerprint = pki.fingerprint(ca.cert) if ca is not None else None
+    except DecryptionError:
+        log.error("the restored certificate authority cannot be decrypted")
+    except Exception:
+        log.exception("the restored certificate authority cannot be read")
+    try:
+        async with runtime.session_factory() as session:
+            await audit.record(
+                session,
+                action="catalog.restore",
+                ip=ip,
+                target=f"snapshot:{snapshot.id[:16]}",
+                detail={
+                    "schema_revision": catalog.schema_revision,
+                    "catalog_created_at": catalog.created_at.isoformat(),
+                    "ferryway_version": catalog.ferryway_version,
+                },
+            )
+            await session.commit()
+    except Exception:
+        log.exception("the restore could not be written to the audit log")
     log.info(
         "installation restored from the catalog of %s (schema %s)",
         catalog.created_at.isoformat(),

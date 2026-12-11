@@ -390,3 +390,70 @@ async def test_digest_ignores_the_date_only(
     assert catalog_format.content_digest(fourth, ks.catalog) == catalog_format.content_digest(
         third, ks.catalog
     )
+
+
+def test_only_exact_revision_ids_are_known() -> None:
+    assert restore.revision_known("0003")
+    for value in ("head", "heads", "base", "000", "", "0003@head"):
+        assert not restore.revision_known(value), value
+
+
+async def test_sql_null_json_stays_sql_null(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    target: AsyncEngine,
+) -> None:
+    """A nullable JSON column keeps SQL NULL (``IS NULL``) after the restore; a JSON ``null``
+    in a NOT NULL JSON column (settings.value) still loads."""
+    from ferryway_central.db.models import AuditEntry
+
+    async with session_factory() as s:
+        s.add(AuditEntry(actor="system", action="test.without_detail", outcome="success"))
+        s.add(Setting(key="example.none", value=None))
+        await s.commit()
+    query = "SELECT COUNT(*) FROM audit_entries WHERE detail IS NULL"
+    async with migrated.connect() as conn:
+        before = (await conn.execute(text(query))).scalar_one()
+    assert before >= 1
+    await rebuild(target, roundtrip(await catalog_format.read_catalog(migrated)))
+    async with target.connect() as conn:
+        after = (await conn.execute(text(query))).scalar_one()
+        loaded = (
+            await conn.execute(
+                text(
+                    "SELECT COUNT(*) FROM settings WHERE key = 'example.none' AND value IS NOT NULL"
+                )
+            )
+        ).scalar_one()
+    assert after == before
+    assert loaded == 1  # JSON null in a NOT NULL column
+
+
+@pytest.mark.skipif(bool(PG_URL), reason="SQLite locking")
+async def test_sqlite_export_reads_a_snapshot_without_the_write_lock(
+    migrated: AsyncEngine,
+) -> None:
+    """The export transaction (deferred BEGIN, WAL) does not block a writer and does not see
+    what the writer commits meanwhile."""
+    from ferryway_central.db.engine import SQLITE_READ_ONLY
+
+    count = "SELECT COUNT(*) FROM settings"
+    async with migrated.connect() as reader:
+        reader = await reader.execution_options(**{SQLITE_READ_ONLY: True})
+        async with reader.begin():
+            first = (await reader.execute(text(count))).scalar_one()
+            # With the write lock held by the reader this would wait 5 s and fail.
+            writer_engine = create_engine(migrated.url.render_as_string(hide_password=False))
+            try:
+                async with writer_engine.connect() as writer, writer.begin():
+                    await writer.execute(
+                        text(
+                            "INSERT INTO settings (key, value, updated_at) "
+                            "VALUES ('example.writer', '1', '2026-12-10 10:00:00')"
+                        )
+                    )
+            finally:
+                await writer_engine.dispose()
+            assert (await reader.execute(text(count))).scalar_one() == first
+    async with migrated.connect() as conn:
+        assert (await conn.execute(text(count))).scalar_one() == first + 1

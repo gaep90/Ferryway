@@ -7,7 +7,10 @@ https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#serializable-isolation-sa
 ``IMMEDIATE`` takes the write lock when the transaction starts: transactions that read and then
 write are serialised (waiting up to the busy timeout) instead of failing with
 ``SQLITE_BUSY_SNAPSHOT`` when another connection committed in between. Keep slow work (password
-hashing) outside transactions.
+hashing) outside transactions. A long read-only transaction (the catalog export) asks for a
+deferred ``BEGIN`` with the execution option :data:`SQLITE_READ_ONLY` instead: in WAL mode it
+reads one consistent snapshot without holding the write lock
+(https://www.sqlite.org/isolation.html, https://www.sqlite.org/wal.html#concurrency).
 
 Statement parameters are never put into exception messages (``hide_parameters``): they can be
 password hashes, encrypted secrets or token hashes, and errors end up in logs.
@@ -26,6 +29,8 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import ConnectionPoolEntry
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
+SQLITE_READ_ONLY = "ferryway_sqlite_read_only"
+"""Execution option: begin the transaction with a deferred ``BEGIN`` (reads only)."""
 
 
 def is_sqlite(url: str) -> bool:
@@ -45,7 +50,10 @@ def _sqlite_on_connect(dbapi_connection: Any, _record: ConnectionPoolEntry) -> N
 
 
 def _sqlite_on_begin(conn: Connection) -> None:
-    conn.exec_driver_sql("BEGIN IMMEDIATE")
+    if conn.get_execution_options().get(SQLITE_READ_ONLY):
+        conn.exec_driver_sql("BEGIN DEFERRED")
+    else:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def create_engine(url: str, **kwargs: Any) -> AsyncEngine:

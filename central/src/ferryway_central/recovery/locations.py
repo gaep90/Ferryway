@@ -153,11 +153,14 @@ async def repository_folders(access: DestinationAccess) -> list[str] | None:
 
 @dataclass(frozen=True, repr=False)
 class CatalogTarget:
-    """One catalog repository: ``key`` is stable (the destination id), ``label`` safe."""
+    """One catalog repository: ``key`` is stable (the destination id), ``label`` safe.
+    ``location`` is None when the destination cannot be used (``error`` says why): the copy
+    records it as a failed target instead of stopping the other targets."""
 
     key: str
     label: str
-    location: RepositoryLocation
+    location: RepositoryLocation | None
+    error: LocationError | None = None
 
     def __repr__(self) -> str:
         return f"CatalogTarget({self.key!r})"
@@ -186,11 +189,15 @@ async def destinations(session: AsyncSession, keys: KeySet) -> list[DestinationA
 
 
 async def catalog_targets(session: AsyncSession, keys: KeySet) -> list[CatalogTarget]:
-    """The catalog repository of every destination whose kind is known."""
+    """The catalog repository of every destination whose kind is known; a destination with
+    invalid parameters gives a target with ``error`` set."""
     targets: list[CatalogTarget] = []
     for access in await destinations(session, keys):
         if access.kind not in _KINDS:
             continue
         key = access.destination_id or access.describe()
-        targets.append(CatalogTarget(key, access.describe(), catalog_location(access)))
+        try:
+            targets.append(CatalogTarget(key, access.describe(), catalog_location(access)))
+        except LocationError as err:
+            targets.append(CatalogTarget(key, access.describe(), None, err))
     return targets

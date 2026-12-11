@@ -54,6 +54,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.types import TypeEngine
 
 from ferryway_central import __version__, clock
+from ferryway_central.db.engine import SQLITE_READ_ONLY
 from ferryway_central.db.models import Base
 from ferryway_central.db.types import UTCDateTime
 
@@ -266,10 +267,13 @@ def read_tables(conn: Connection) -> Catalog:
 
 async def read_catalog(engine: AsyncEngine) -> Catalog:
     """A consistent copy of the database: one transaction, ``REPEATABLE READ`` on PostgreSQL
-    (one snapshot for every statement), ``BEGIN IMMEDIATE`` on SQLite (the engine's default)."""
+    (one snapshot for every statement), a deferred read transaction on SQLite (WAL: one
+    snapshot, writers are not blocked while a large database is read)."""
     async with engine.connect() as conn:
         if conn.dialect.name == "postgresql":
             conn = await conn.execution_options(isolation_level="REPEATABLE READ")
+        else:
+            conn = await conn.execution_options(**{SQLITE_READ_ONLY: True})
         async with conn.begin():
             return await conn.run_sync(read_tables)
 
@@ -393,14 +397,30 @@ def _chunks(rows: Sequence[list[Any]], size: int) -> Iterable[Sequence[list[Any]
         yield rows[start : start + size]
 
 
+_JSON_SQL_NULL = JSON(none_as_null=True)
+
+
+def _load_type(kind: str, nullable: bool) -> TypeEngine[Any]:
+    """The type a column is loaded with. A missing JSON value becomes SQL NULL in a nullable
+    column (so ``IS NULL`` filters behave as before the restore; the export cannot tell SQL
+    NULL from JSON ``null``) and JSON ``null`` in a NOT NULL column."""
+    if kind == "json" and nullable:
+        return _JSON_SQL_NULL
+    return TYPES[kind]
+
+
 def load_tables(conn: Connection, catalog: Catalog) -> None:
     """Insert the catalog rows into the (empty) schema ``conn`` sees, parents first."""
     check_against_schema(conn, catalog)
+    insp = inspect(conn)
     for data in catalog.tables:
         if data.name in EXCLUDED_TABLES or not data.rows:
             continue
+        nullable = {c["name"]: bool(c.get("nullable", True)) for c in insp.get_columns(data.name)}
         table = Table(
-            data.name, MetaData(), *[Column(name, TYPES[kind]) for name, kind in data.columns]
+            data.name,
+            MetaData(),
+            *[Column(name, _load_type(kind, nullable[name])) for name, kind in data.columns],
         )
         names = [name for name, _ in data.columns]
         key_index = names.index("key") if data.name == SETTINGS_TABLE and "key" in names else None

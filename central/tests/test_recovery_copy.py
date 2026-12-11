@@ -397,3 +397,153 @@ async def test_export_failure_is_recorded(
         assert entries[0].detail == {"reason": "catalog_unknown_table"}
     finally:
         await cp.close()
+
+
+# --- failures (review fixes) ----------------------------------------------------------------
+
+
+async def _audit_failures(sessions: async_sessionmaker[AsyncSession]) -> list[AuditEntry]:
+    async with sessions() as s:
+        entries, _ = await audit.query(s, audit.AuditFilter(action="catalog.copy"), limit=50)
+    return list(entries)
+
+
+async def test_invalid_destination_is_a_failed_target_and_audited_once(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    bad = locations.DestinationAccess(
+        kind="local", params={"path": "relative/path"}, destination_id="dest-bad", label="bad"
+    )
+    provide_destinations(bad)
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    try:
+        results = await cp.copy_now("test")
+        assert [(r.key, r.ok, r.code) for r in results] == [
+            ("dest-bad", False, "destination_invalid")
+        ]
+        again = await cp.copy_now("test")  # the same lasting failure
+        assert [(r.ok, r.code) for r in again] == [(False, "destination_invalid")]
+        async with session_factory() as s:
+            state = await settings_store.get(s, copier.CATALOG_STATE)
+        assert state["targets"]["dest-bad"]["code"] == "destination_invalid"
+        assert state["targets"]["dest-bad"]["last_success_at"] is None
+        entries = await _audit_failures(session_factory)
+        assert [e.detail for e in entries] == [{"reason": "destination_invalid"}]
+    finally:
+        await cp.close()
+
+
+async def test_unexpected_export_error_is_recorded_without_sql(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    from sqlalchemy.exc import OperationalError
+
+    async def broken(_engine: AsyncEngine) -> None:
+        raise OperationalError("SELECT secret_column FROM t", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr(catalog_format, "read_catalog", broken)
+    provide_destinations(local_access(tmp_path))
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    try:
+        results = await cp.copy_now("test")
+        assert [(r.ok, r.code) for r in results] == [(False, "catalog_export_failed")]
+        assert "SELECT" not in (results[0].error or "")
+        entries = await _audit_failures(session_factory)
+        assert [e.detail for e in entries] == [{"reason": "catalog_export_failed"}]
+    finally:
+        await cp.close()
+
+
+async def test_a_broken_destinations_provider_does_not_raise(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    async def provider(_s: AsyncSession, _k: keys.KeySet) -> list[locations.DestinationAccess]:
+        raise RuntimeError("cannot decrypt")
+
+    locations.set_destinations_provider(provider)
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    try:
+        results = await cp.copy_now("test")
+        assert [(r.key, r.ok, r.code) for r in results] == [("", False, "catalog_copy_failed")]
+        await cp.copy_now("test")
+        entries = await _audit_failures(session_factory)
+        assert [(e.target, e.detail) for e in entries] == [
+            ("catalog", {"reason": "catalog_copy_failed"})
+        ]
+        async with session_factory() as s:
+            state = await settings_store.get(s, copier.CATALOG_STATE)
+        assert state["last_error"] == {"ok": False, "code": "catalog_copy_failed"}
+        assert state["targets"] == {}
+    finally:
+        await cp.close()
+
+
+async def test_a_config_change_does_not_delay_a_round() -> None:
+    cp = copier.CatalogCopier(
+        FakeRuntime(None, None),  # type: ignore[arg-type]
+        change_delay=timedelta(minutes=5),
+    )
+    try:
+        cp.notify_round_finished()
+        round_due = cp._due
+        cp.notify_config_change()
+        assert cp._due == round_due
+        cp.notify_config_change()
+        assert cp._due == round_due
+    finally:
+        await cp.close()
+
+
+@needs_restic
+async def test_a_vanished_catalog_repository_is_not_recreated(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    tmp_path: Path,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    """An unmounted destination folder must not get a new, empty catalog repository."""
+    import shutil
+
+    await populate(session_factory, keyset())
+    good = tmp_path / "good"
+    bad = tmp_path / "bad"
+    good.mkdir()
+    bad.mkdir()
+    provide_destinations(
+        local_access(good, destination_id="dest-1"),
+        locations.DestinationAccess(
+            kind="local", params={"path": "not-absolute"}, destination_id="dest-2", label="bad"
+        ),
+    )
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory), restic_binary=RESTIC)  # type: ignore[arg-type]
+    try:
+        first = await cp.copy_now("test")
+        assert [(r.key, r.ok) for r in first] == [("dest-1", True), ("dest-2", False)]
+        catalog_dir = good / "ferryway" / "catalog"
+        shutil.rmtree(good / "ferryway")
+        async with session_factory() as s:
+            await audit.record(s, action="node.revoke", actor="system")
+            await s.commit()
+        second = await cp.copy_now("test")
+        assert [(r.ok, r.code) for r in second] == [
+            (False, "catalog_not_found"),
+            (False, "destination_invalid"),
+        ]
+        assert not catalog_dir.exists()
+        async with session_factory() as s:
+            state = await settings_store.get(s, copier.CATALOG_STATE)
+        target = state["targets"]["dest-1"]
+        assert target["ok"] is False and target["last_success_at"]
+        assert target["snapshot_id"] == first[0].snapshot_id
+        third = await cp.copy_now("manual", recreate=True)
+        assert third[0].ok and catalog_dir.is_dir()
+    finally:
+        await cp.close()

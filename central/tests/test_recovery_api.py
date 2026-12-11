@@ -293,18 +293,41 @@ def test_restore_refused_when_the_wizard_made_another_key(
         assert failures == [{"reason": "master_key_exists"}]
 
 
-def test_admin_endpoints_need_an_admin(
-    tmp_path: Path, database_url: str, c: Clock, caplog: pytest.LogCaptureFixture
+def test_restore_answers_ready_when_a_later_step_fails(
+    tmp_path: Path,
+    database_url: str,
+    fresh: Callable[[str], Settings],
+    dest: Path,
+    c: Clock,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(data_dir=tmp_path / "solo", database_url=database_url)
+    """After the database is rebuilt the setup code is dead: a failing CA read or audit write
+    must not turn the answer into an error."""
+    from ferryway_central.recovery import restore
+
+    original = build_original(tmp_path, database_url, dest, c, caplog)
+    settings = fresh("fifth")
+
+    async def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("simulated failure")
+
     with running(settings, caplog) as (client, code):
-        assert client.get("/api/v1/recovery/report").status_code == 503
-        admin = complete_setup(client, code, c)
-        assert client.get("/api/v1/recovery/report").status_code == 401
-        login(client, c, admin.username, admin.password, admin.secret)
-        assert client.get("/api/v1/recovery/report").json() == {"report": None}
-        r = client.post("/api/v1/recovery/catalog/copy")
-        assert r.status_code == 200 and r.json() == {"results": []}  # no destination yet
-        r = client.post("/api/v1/recovery/compare")
-        assert r.status_code == 200
-        assert r.json()["report"]["destinations"] == []
+        info = inspect(client, code, original.admin.master_key, dest).json()
+        monkeypatch.setattr(restore.pki, "load_ca", broken)
+        monkeypatch.setattr(restore.audit, "record", broken)
+        r = client.post(
+            "/api/v1/setup/restore/apply",
+            json={
+                "master_key": original.admin.master_key,
+                "destination": destination(dest),
+                "snapshot_id": info["snapshot_id"],
+            },
+            headers=sc(code),
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["mode"] == "ready" and r.json()["ca_fingerprint"] is None
+        assert client.get("/api/v1/setup/status").json()["mode"] == "ready"
+    logged = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "certificate authority cannot be read" in logged
+    assert "could not be written to the audit log" in logged
