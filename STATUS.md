@@ -45,8 +45,9 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
   - `./dev e2e` now runs real backups after stage 4 (`tests/e2e/backup.py`, about 8 of its
     15 minutes): acceptance tests P4 (manual part), P5, P6 (agent kill and node power loss),
     P7, P8, P9 and the data part of P3, on a local-folder and an SFTP destination, files checked
-    by restoring with plain restic. No product bug surfaced; the node engines now keep `/run` on
-    a tmpfs (a killed engine did not start again otherwise).
+    by restoring with plain restic. One product bug surfaced and is fixed: the operation page
+    stopped polling while the central's metadata step still ran. The node engines now keep
+    `/run` on a tmpfs (a killed engine did not start again otherwise).
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -85,5 +86,9 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
   open question 3, default: no pause); to be confirmed.
 - Two repository locks: stage 5 in-memory maintenance lock and the stage 6 lock table; stage 9
   must use one.
+- The central never sends `repository_unreachable_grace_s`: the agent's 5-minute default
+  applies (a node cut off from the central is bounded by min(5 min, downtime limit)).
+- `./dev py-test`: intermittent "unclosed database" ResourceWarning (1 run of 3 on 11 Dec)
+  and one run stalled; the stage 7 track fixes a node-monitor shutdown leak of this kind.
 - Stage 10 integrator notes still open: 0 (stop/start operations), 2 (restore results in the
   journal), 5 (log lines), 6 (shared health rule), 10 (agent-written definition).
