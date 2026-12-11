@@ -346,6 +346,18 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		if r := env.op(mk()); r.GetRestoreNetworkCreate().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_CONFLICT {
 			t.Fatalf("got %v", r)
 		}
+		// Made by hand (no labels, Engine defaults for attachable and the IPAM driver):
+		// existed, labels reported.
+		plain := env.name("plain")
+		if _, err := dc.NetworkCreate(ctx, plain, client.NetworkCreateOptions{Driver: "bridge"}); err != nil {
+			t.Fatal(err)
+		}
+		r := env.op(&agentv1.Operation{Type: TypeNetworkCreate, TypedParams: &agentv1.Operation_RestoreNetworkCreate{
+			RestoreNetworkCreate: &agentv1.RestoreNetworkCreateParams{Name: plain,
+				Labels: map[string]string{inventory.LabelProject: env.name("proj"), inventory.LabelNetwork: "plain"}}}})
+		if !r.GetRestoreNetworkCreate().GetExisted() || !r.GetRestoreNetworkCreate().GetLabelsDiffer() {
+			t.Fatalf("got %v", r)
+		}
 	})
 
 	dataOp := func(stack string, overwrite bool, items ...*agentv1.RestoreDataItem) *agentv1.Operation {
@@ -649,6 +661,98 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		after := describe()
 		if !bytes.Equal(before, after) {
 			t.Fatalf("description changed by the recreate:\nbefore %s\nafter  %s", before, after)
+		}
+	})
+
+	t.Run("cancel and timeout with the repository stalled", func(t *testing.T) {
+		// The repository server is paused: restic hangs on its first request. A cancel sends
+		// SIGINT to the service container, whose helper interrupts restic: the result must
+		// come well inside the stop grace (so not from the SIGKILL path), and the container
+		// is removed. A timeout takes the same path.
+		svcLeft := func() (left []string, networked bool) {
+			list, _ := dc.ContainerList(ctx, client.ContainerListOptions{All: true})
+			for _, c := range list.Items {
+				for _, n := range c.Names {
+					if strings.HasPrefix(strings.TrimPrefix(n, "/"), env.name("svc-")) {
+						left = append(left, n)
+						networked = networked || c.HostConfig.NetworkMode != "none"
+					}
+				}
+			}
+			return left, networked
+		}
+		rc := env.name("rclone")
+		if _, err := dc.ContainerPause(ctx, rc, client.ContainerPauseOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _, _ = dc.ContainerUnpause(context.Background(), rc, client.ContainerUnpauseOptions{}) }()
+		const grace = 12 * time.Second
+		env.e.StopGrace = grace
+		defer func() { env.e.StopGrace = 0 }()
+		target := env.name("stall")
+		if _, err := dc.VolumeCreate(ctx, client.VolumeCreateOptions{Name: target}); err != nil {
+			t.Fatal(err)
+		}
+		start := func(timeoutS uint32) (string, chan *agentv1.OperationResult) {
+			op := dataOp("", false, item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, src, target))
+			op.GetRestoreData().TimeoutS = timeoutS
+			op.OperationId, op.DeadlineUnixMs = "it-"+randHex(), time.Now().Add(time.Minute).UnixMilli()
+			out := make(chan *agentv1.OperationResult, 1)
+			go env.e.Handle(ctx, op, func(f *agentv1.Frame) error {
+				if r := f.GetOperationResult(); r != nil {
+					out <- r
+				}
+				return nil
+			})
+			return op.OperationId, out
+		}
+		result := func(out chan *agentv1.OperationResult) *agentv1.OperationResult {
+			select {
+			case r := <-out:
+				return r
+			case <-time.After(2 * time.Minute):
+				t.Fatal("no result")
+			}
+			return nil
+		}
+
+		id, out := start(0)
+		for i := 0; ; i++ { // until the service container that reaches the repository runs
+			if _, networked := svcLeft(); networked {
+				break
+			}
+			if i == 120 {
+				t.Fatal("no service container reached the repository")
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		time.Sleep(2 * time.Second) // restic is waiting on the paused server
+		t0 := time.Now()
+		env.e.Cancel(id)
+		r := result(out)
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED ||
+			r.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_CANCELLED {
+			t.Fatalf("got %v", r)
+		}
+		if took := time.Since(t0); took >= grace {
+			t.Fatalf("cancel took %v: the helper did not stop on SIGINT", took)
+		}
+		if left, _ := svcLeft(); len(left) > 0 {
+			t.Fatalf("service containers left after cancel: %v", left)
+		}
+
+		t0 = time.Now()
+		_, out = start(5)
+		r = result(out)
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT ||
+			r.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_TIMED_OUT {
+			t.Fatalf("got %v", r)
+		}
+		if took := time.Since(t0); took >= 5*time.Second+grace {
+			t.Fatalf("timeout took %v: the helper did not stop on SIGINT", took)
+		}
+		if left, _ := svcLeft(); len(left) > 0 {
+			t.Fatalf("service containers left after timeout: %v", left)
 		}
 	})
 
