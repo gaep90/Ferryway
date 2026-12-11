@@ -31,6 +31,10 @@ FINAL = (
 QUEUE_DEADLINE = timedelta(hours=12)
 """A queued backup that could not start within this time is ``skipped`` (``queue_expired``)."""
 DELIVERY_DEADLINE = timedelta(minutes=5)
+ADMISSION_GRACE = timedelta(seconds=90)
+"""After the delivery deadline, how long the agent may still be admitting an operation it
+received in time (its Docker scan lasts up to 60 s) before writing the journal entry: until
+then an operation absent from a ``Resync`` may still be starting, so it is not sent again."""
 BUSY_RETRY = timedelta(seconds=30)
 SILENCE = timedelta(seconds=90)
 """No frame from the node for this long: an operation sent or running becomes ``unknown``."""
@@ -49,6 +53,12 @@ MAX_LOG_TEXT = 1024
 UNREADABLE_SHOWN = 100
 
 _FAILURE_PREFIX = "BACKUP_FAILURE_"
+_HEX = frozenset("0123456789abcdef")
+
+
+def snapshot_id_ok(value: str) -> bool:
+    """A full restic snapshot id: 64 lowercase hex characters."""
+    return len(value) == 64 and set(value) <= _HEX
 
 
 def failure_code(value: int) -> str:

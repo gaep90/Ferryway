@@ -17,6 +17,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit
 from ferryway_central.api.schemas import Input
@@ -390,8 +391,20 @@ async def close_operation(
     stack = await db.get(Stack, op.stack_id) if op.stack_id else None
     if stack is None or body.name != stack.name:
         raise StackError("type the stack name exactly to confirm", status=422, code="name_mismatch")
-    await step_up.spend(db)
-    await _audit(db, request, admin, "operation.close", op)
-    await db.commit()
-    await service.close_as_failed(operation_id, str(admin.id))
+    actor, name, ip = admin.id, admin.username, client_ip(request)
+    await db.commit()  # the close, the step-up code and the audit share the service's transaction
+
+    async def confirm(tx: AsyncSession, closed: Operation) -> None:
+        await step_up.spend(tx)
+        await audit.record(
+            tx,
+            action="operation.close",
+            actor=actor,
+            actor_name=name,
+            target=f"operation:{closed.id}",
+            ip=ip,
+            detail={"stack": str(closed.stack_id) if closed.stack_id else None},
+        )
+
+    await service.close_as_failed(operation_id, str(admin.id), confirm=confirm)
     return CancelOut(id=operation_id, state=OperationStatus.FAILED.value)

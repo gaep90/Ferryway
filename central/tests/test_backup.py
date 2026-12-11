@@ -150,6 +150,18 @@ def accept(ws: WebSocketTestSession, op: pb.Operation) -> None:
     send(ws, pb.Frame(operation_accepted=pb.OperationAccepted(operation_id=op.operation_id)))
 
 
+def data_snap(env: Env, op_id: str, snap: str = SNAP_1, **extra: Any) -> dict[str, Any]:
+    """``restic snapshots --json`` entry of a data snapshot as the agent writes it."""
+    assert env.node is not None
+    stack_id = env.stacks["compose:example"]["id"]
+    return {
+        "id": snap,
+        "hostname": env.node.node_id,
+        "tags": [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data"],
+        **extra,
+    }
+
+
 def password(env: Env) -> str:
     return repository_password(parse_master_key(env.admin.master_key), REPO_ID)
 
@@ -357,16 +369,69 @@ def test_unknown_outcome_then_resync(env: Env, node: EnrolledNode) -> None:
 
 
 def test_never_accepted_operation_is_sent_again(env: Env, node: EnrolledNode) -> None:
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
         op_id = env.start()["operation_id"]
         serve_until_backup(ws)
     env.wait_state(op_id, "unknown")
-    with agent_session(env.agent, node) as (ws, _):  # empty journal: never received
+    with agent_session(env.agent, node) as (ws, _):  # empty journal
+        # The agent may still be admitting it (Docker scan before the journal entry): kept
+        # unknown, with its locks, until the admission window has passed.
+        with pytest.raises(TimeoutError):
+            expect_body(ws, "operation", timeout=0.5)
+        body = env.op(op_id)
+        assert body["state"] == "unknown"
+        assert len(env.rows(select(ResourceLock))) == 2
+        call(env.client, runtime.backups.sweep)
+        assert env.op(op_id)["state"] == "unknown"
+        env.c.advance(minutes=5, seconds=91)  # delivery deadline + admission window
+        call(env.client, runtime.backups.sweep)
         again = serve_until_backup(ws)
         assert again.operation_id == op_id
         accept(ws, again)
         env.wait_state(op_id, "running")
+
+
+def test_late_reconnect_resends_at_once(env: Env, node: EnrolledNode) -> None:
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        serve_until_backup(ws)
+    env.wait_state(op_id, "unknown")
+    env.c.advance(minutes=7)
+    with agent_session(env.agent, node) as (ws, _):  # empty journal: never received
+        again = serve_until_backup(ws)
+        assert again.operation_id == op_id
+
+
+def test_frames_revive_an_operation_admitted_during_a_reconnect(
+    env: Env, node: EnrolledNode
+) -> None:
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        serve_until_backup(ws)
+    env.wait_state(op_id, "unknown")
+    r = env.client.post(f"/api/v1/operations/{op_id}/cancel")
+    assert r.status_code == 200 and r.json()["state"] == "unknown"
+    with agent_session(env.agent, node) as (ws, _):  # admitted after the Resync was sent
+        # OperationAccepted went out on the old connection; a step event proves it runs.
+        send(
+            ws,
+            pb.Frame(
+                backup_step_event=pb.BackupStepEvent(
+                    operation_id=op_id, step="prepare", state="running"
+                )
+            ),
+        )
+        body = env.wait_state(op_id, "running")
+        assert body["started_at"] is not None
+        assert expect_body(ws, "cancel").cancel.operation_id == op_id
+        env.c.advance(minutes=10)
+        call(env.client, runtime_of(env.client).backups.sweep)  # type: ignore[union-attr]
+        assert env.op(op_id)["state"] != "waiting"  # never requeued once it ran
 
 
 def test_running_entry_in_resync_and_pending_cancel(env: Env, node: EnrolledNode) -> None:
@@ -532,12 +597,26 @@ def test_stale_lock_removed_and_retried_once(env: Env, node: EnrolledNode) -> No
         "snapshot": "",
         "touched": False,
     }
+    runtime = runtime_of(env.client)
+    held: list[tuple[str, str, str]] = []
+
+    async def unlock() -> None:
+        # The repository lock is held exclusively while restic removes its locks.
+        env.storage.restic_.calls.append(("unlock", None))
+        async with runtime.session_factory() as db:
+            held.extend(
+                (lock.resource_type, lock.mode, str(lock.operation_id))
+                for lock in await db.scalars(select(ResourceLock))
+            )
+
+    env.storage.restic_.unlock_remove_all = unlock  # type: ignore[method-assign]
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
         op_id = env.start()["operation_id"]
         accept(ws, serve_until_backup(ws))
         send(ws, pb.Frame(operation_result=backup_result(op_id, **locked)))
         retry = serve_until_backup(ws)
+        assert held == [("repository", "exclusive", op_id)]
         assert retry.operation_id != op_id
         assert [c for c in env.storage.restic_.calls if c[0] == "unlock"] == [("unlock", None)]
         body = env.op(retry.operation_id)
@@ -580,9 +659,7 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
     # The orphan scan leaves an operation whose outcome is unknown alone.
     runtime = runtime_of(env.client)
     assert runtime.backups is not None
-    env.storage.restic_.snapshots_result = [
-        {"id": SNAP_1, "tags": [f"fw-op={op_id}", "fw-kind=data"]}
-    ]
+    env.storage.restic_.snapshots_result = [data_snap(env, op_id)]
     assert call(env.client, runtime.backups.scan_orphans) == 0
     assert env.op(op_id)["copy"] is None
     url = f"/api/v1/operations/{op_id}/close"
@@ -598,8 +675,10 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
     assert env.rows(select(DataGrant))[0].end_reason == "revoked"
     # Once closed, the scan records the copy; the late result then reuses it.
     assert call(env.client, runtime.backups.scan_orphans) == 1
-    # A late result changes nothing but is recorded, and its copy is kept.
-    result = backup_result(op_id)
+    scanned = env.rows(select(BackupCopy))[0]
+    assert scanned.complete is True and scanned.definition_version_id is not None
+    # A late result changes nothing but is recorded; it corrects the scanned copy.
+    result = backup_result(op_id, complete=False, unreadable=2)
     entry = pb.JournalEntry(
         operation_id=op_id, state="finished", type="backup", outcome=result.outcome
     )
@@ -609,8 +688,27 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
         wait_until(lambda: env.op(op_id)["copy"] is not None)
         assert env.op(op_id)["state"] == "failed"
     assert "backup.late_result" in {e.action for e in env.rows(select(AuditEntry))}
-    assert len(env.rows(select(BackupCopy))) == 1
+    copies = env.rows(select(BackupCopy))
+    assert len(copies) == 1
+    assert copies[0].complete is False and copies[0].unreadable_count == 2
+    assert copies[0].downtime_ms == 25_000
     assert "operation.close" in {e.action for e in env.rows(select(AuditEntry))}
+
+
+def test_cancel_of_a_silent_operation_is_sent_at_once(env: Env, node: EnrolledNode) -> None:
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        env.wait_state(op_id, "running")
+        env.c.advance(seconds=91)
+        call(env.client, runtime.backups.sweep)
+        assert env.op(op_id)["state"] == "unknown"  # silent, connection still open
+        r = env.client.post(f"/api/v1/operations/{op_id}/cancel")
+        assert r.status_code == 200 and r.json()["state"] == "unknown"
+        assert expect_body(ws, "cancel").cancel.operation_id == op_id
 
 
 def test_unknown_alert_after_one_hour(env: Env, node: EnrolledNode) -> None:
@@ -687,7 +785,7 @@ def test_orphan_scan(env: Env, node: EnrolledNode) -> None:
         send(ws, pb.Frame(operation_result=backup_result(op_id)))
         env.wait_state(op_id, "succeeded")
     env.storage.restic_.snapshots_result = [
-        {"id": SNAP_1, "tags": [f"fw-op={op_id}", "fw-kind=data"]},
+        data_snap(env, op_id),
         {"id": "9" * 64, "tags": ["fw-op=not-ours", "fw-kind=data"]},
     ]
     assert call(env.client, runtime.backups.scan_orphans) == 0
@@ -715,13 +813,21 @@ def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
         send(ws, pb.Frame(operation_result=result))
         env.wait_state(op_id, "succeeded")
         assert env.op(op_id)["copy"] is None
+        # A snapshot that names the operation but comes from another host, or carries another
+        # stack's tag, is not this operation's copy.
+        foreign_host = data_snap(env, op_id, SNAP_2, hostname=str(UUID(int=7)))
+        foreign_stack = data_snap(env, op_id, "3" * 64)
+        foreign_stack["tags"][0] = f"fw-stack={env.stacks['container:tool-example']['id']}"
+        env.storage.restic_.snapshots_result = [foreign_host, foreign_stack]
+        assert call(env.client, runtime.backups.scan_orphans) == 0
+        assert env.alerts.kinds().count("unknown_copy") == 2
         env.storage.restic_.snapshots_result = [
-            {
-                "id": SNAP_1,
-                "time": "2026-12-10T10:00:02Z",
-                "tags": [f"fw-op={op_id}", "fw-kind=data"],
-                "summary": {"total_bytes_processed": 207, "data_added": 180},
-            }
+            data_snap(
+                env,
+                op_id,
+                time="2026-12-10T10:00:02Z",
+                summary={"total_bytes_processed": 207, "data_added": 180},
+            )
         ]
         assert call(env.client, runtime.backups.scan_orphans) == 1
         assert call(env.client, runtime.backups.scan_orphans) == 0
@@ -770,6 +876,7 @@ def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:
             assert obs.get(f"/api/v1/operations/{op_id}").status_code == 200
             assert obs.get(f"/api/v1/operations/{op_id}/logs").status_code == 200
             assert obs.get(f"/api/v1/stacks/{stack_id}/copies").status_code == 200
+            assert obs.get(f"/api/v1/stacks/{stack_id}/estimate").status_code == 403
             assert obs.post(f"/api/v1/stacks/{stack_id}/backup").status_code == 403
             assert obs.post(f"/api/v1/operations/{op_id}/cancel").status_code == 403
             r = obs.post(
@@ -839,3 +946,224 @@ def test_purge_keeps_copies(env: Env, node: EnrolledNode) -> None:
     assert env.rows(select(Operation).where(Operation.id == UUID(op_id))) == []
     copies = env.rows(select(BackupCopy))
     assert len(copies) == 1 and copies[0].operation_id is None
+
+
+def test_orphan_scan_after_purge(env: Env, node: EnrolledNode) -> None:
+    """A copy whose operation expired is known by its snapshot id: no "unknown copy" alert
+    when a recent backup makes the scan read the repository again."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        old_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(old_id)))
+        env.wait_state(old_id, "succeeded")
+    # Purged as 181 days from now (the clock stays: the node certificate would expire).
+    later = env.c.now + timedelta(days=181)
+    assert call(env.client, runtime.backups.purge, later) == 1
+    with agent_session(env.agent, node) as (ws, _):
+        new_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(new_id, snapshot=SNAP_2)))
+        env.wait_state(new_id, "succeeded")
+    env.storage.restic_.snapshots_result = [
+        data_snap(env, old_id, SNAP_1),
+        data_snap(env, new_id, SNAP_2),
+    ]
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    assert "unknown_copy" not in env.alerts.kinds()
+
+
+def test_malformed_snapshot_id_is_not_recorded(env: Env, node: EnrolledNode) -> None:
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(op_id, snapshot="../not-a-snapshot")))
+        body = env.wait_state(op_id, "succeeded")
+        assert body["copy"] is None
+        assert "invalid_snapshot_id" in body["result"]["warnings"]
+        # The next backup has no parent.
+        second = env.start()["operation_id"]
+        op = serve_until_backup(ws)
+        assert op.operation_id == second and op.backup.parent_snapshot_id == ""
+    assert env.rows(select(BackupCopy)) == []
+
+
+def test_concurrent_requests_queue_one_backup(env: Env, node: EnrolledNode) -> None:
+    import asyncio
+
+    from ferryway_central.backup.service import BackupRefusedError
+
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    service = runtime.backups
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        stack_id = UUID(env.stacks["compose:example"]["id"])
+
+        async def both() -> list[Any]:
+            return list(
+                await asyncio.gather(
+                    service.request(stack_id, "admin"),
+                    service.request(stack_id, "admin"),
+                    return_exceptions=True,
+                )
+            )
+
+        results = call(env.client, both)
+        refused = [r for r in results if isinstance(r, BackupRefusedError)]
+        assert len(refused) == 1 and refused[0].code == "backup_already_queued"
+        open_ops = env.rows(select(Operation).where(Operation.type == "backup"))
+        assert len(open_ops) == 1
+        serve_until_backup(ws)
+
+
+def test_cancel_during_dispatch_leaves_no_lock(env: Env, node: EnrolledNode) -> None:
+    """A cancel that lands while the dispatch reads the operation wins; no lock stays on the
+    cancelled operation and the node takes the next backup."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    service = runtime.backups
+    real = env.storage.repository_for
+    cancelled: list[str] = []
+
+    async def racing(stack_id: UUID) -> Any:
+        async with runtime.session_factory() as db:
+            op_id = await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == stack_id, Operation.status == "pending"
+                )
+            )
+        if op_id is not None and not cancelled:
+            cancelled.append(str(op_id))
+            assert await service.cancel(op_id) == "cancelled"
+        return await real(stack_id)
+
+    env.storage.repository_for = racing  # type: ignore[method-assign]
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        wait_until(lambda: cancelled == [op_id])
+        env.wait_state(op_id, "cancelled")
+        call(env.client, service.idle)
+        assert env.rows(select(ResourceLock)) == []
+        second = env.start()["operation_id"]
+        assert serve_until_backup(ws).operation_id == second
+
+
+def test_locks_of_final_operations_are_freed(env: Env, node: EnrolledNode) -> None:
+    """A lock left on a final operation (a crash between the result and the release, for
+    example after the metadata snapshot) is freed by the sweep and at start."""
+    from ferryway_central.db.models_operations import LockMode, LockResource
+
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(op_id)))
+        env.wait_state(op_id, "succeeded")
+        wait_until(lambda: env.op(op_id)["copy"]["status"] == "ok")
+        wait_until(lambda: env.rows(select(ResourceLock)) == [])
+
+        async def add_lock() -> None:
+            async with runtime.session_factory() as db:
+                db.add(
+                    ResourceLock(
+                        resource_type=LockResource.REPOSITORY.value,
+                        resource_id=REPO_ID,
+                        operation_id=UUID(op_id),
+                        mode=LockMode.SHARED.value,
+                    )
+                )
+                await db.commit()
+
+        def leave_lock() -> None:
+            call(env.client, add_lock)
+
+        leave_lock()
+        assert len(env.rows(select(ResourceLock))) == 1
+        call(env.client, runtime.backups.recover)
+        assert env.rows(select(ResourceLock)) == []
+        leave_lock()
+        call(env.client, runtime.backups.sweep)
+        assert env.rows(select(ResourceLock)) == []
+        second = env.start()["operation_id"]
+        assert serve_until_backup(ws).operation_id == second
+
+
+def test_bind_with_docker_data_fails_in_preparation(env: Env, node: EnrolledNode) -> None:
+    inv = fx.default_inventory()
+    app = inv.stacks[0].containers[0]
+    app.mounts.append(fx.bind("/var/lib", "/host-lib"))
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        with pytest.raises(TimeoutError):  # reads answered, no backup sent
+            serve_until_backup(ws, inventory=inv, timeout=0.5)
+        body = env.wait_state(op_id, "failed")
+        assert body["failure_reason"] == "unsafe_path"
+        assert "/var/lib" in body["detail"] and "Docker" in body["detail"]
+        assert body["result"]["stack_touched"] is False
+
+
+def test_unsafe_components_rule() -> None:
+    from ferryway_central.backup.service import _unsafe_component
+    from ferryway_central.db.models import Component
+
+    def comp(kind: str, key: str, **summary: Any) -> Component:
+        return Component(kind=kind, key=key, summary=summary)
+
+    ok = [comp("bind", "/srv/example/data"), comp("volume", "example_pgdata")]
+    assert _unsafe_component(ok, "/var/lib/docker") is None
+    for path in ("/var", "/var/lib", "/", "/srv/docker-root"):
+        msg = _unsafe_component([comp("bind", path)], "/srv/docker-root/data")
+        assert msg is not None and path in msg, path
+    assert _unsafe_component([comp("bind", "/var/lib")], None) is not None  # default root
+    assert _unsafe_component([comp("bind", "/var/lib/containerd")], None) is not None
+    backed = comp("volume", "example_host", bind_device="/proc")
+    assert "system path" in (_unsafe_component([backed], None) or "")
+    excluded = comp("bind", "/var")
+    excluded.included_override = False
+    assert _unsafe_component([excluded], None) is None
+
+
+def test_close_is_refused_without_spending_the_code(env: Env, node: EnrolledNode) -> None:
+    """The step-up code and the audit entry are written with the close itself: a close that
+    is refused (a result arrived meanwhile) spends nothing and records nothing."""
+    from ferryway_central.backup.service import BackupRefusedError
+
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    service = runtime.backups
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        env.wait_state(op_id, "running")
+    confirmed: list[str] = []
+
+    async def confirm(db: Any, op: Operation) -> None:
+        confirmed.append(str(op.id))
+
+    async def close() -> None:
+        with pytest.raises(BackupRefusedError):
+            await service.close_as_failed(UUID(op_id), "admin", confirm=confirm)
+
+    env.wait_state(op_id, "unknown")
+    send_result = backup_result(op_id)
+    entry = pb.JournalEntry(
+        operation_id=op_id,
+        state="finished",
+        type="backup",
+        outcome=send_result.outcome,
+        backup=send_result.backup,
+    )
+    with agent_session(env.agent, node, entry):
+        env.wait_state(op_id, "succeeded")
+    call(env.client, close)
+    assert confirmed == []

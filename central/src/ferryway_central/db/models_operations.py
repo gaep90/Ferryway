@@ -22,11 +22,12 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Base, Entity, _in
+from ferryway_central.db.models import Base, Entity, Operation, _in
 
 
 class StepState(enum.StrEnum):
@@ -153,3 +154,16 @@ class BackupCopy(Entity):
     meta_error: Mapped[str | None] = mapped_column(String(512))
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
+_OPEN_BACKUP = "type = 'backup' AND status IN ('pending', 'sent', 'running', 'unknown')"
+
+Index(
+    "uq_operations_open_backup",
+    Operation.stack_id,
+    unique=True,
+    sqlite_where=text(_OPEN_BACKUP),
+    postgresql_where=text(_OPEN_BACKUP),
+)
+"""At most one open backup per stack (revision ``s6c3``): two concurrent requests cannot
+both queue one (the second gets ``backup_already_queued``)."""

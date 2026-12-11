@@ -49,6 +49,10 @@ const MAX_LINES = 5000;
 const lines = ref<ActivityLogLine[]>([]);
 const lastSeq = ref(0);
 const logDone = ref(false);
+// Lines stored just after the result (the agent flushes its log last) still arrive: the log
+// counts as complete only after a few empty reads of a finished operation (about 6 s).
+const END_READS = 3;
+let emptyAfterEnd = 0;
 const level = ref<LogLevel>("info");
 const follow = ref(true);
 const logBox = ref<HTMLElement | null>(null);
@@ -62,6 +66,7 @@ async function loadLogs(background: boolean) {
     const answer = await activityApi.logs(id.value, lastSeq.value, requested, { background });
     if (requested !== level.value) return; // the level changed meanwhile
     if (answer.lines.length) {
+      emptyAfterEnd = 0;
       lines.value = [...lines.value, ...answer.lines].slice(-MAX_LINES);
       lastSeq.value = answer.last_seq;
       if (follow.value) {
@@ -70,7 +75,7 @@ async function loadLogs(background: boolean) {
       }
     }
     if (answer.lines.length < LOG_PAGE) {
-      if (answer.finished && answer.lines.length === 0) logDone.value = true;
+      if (answer.finished && answer.lines.length === 0 && ++emptyAfterEnd >= END_READS) logDone.value = true;
       return;
     }
   }
@@ -101,6 +106,7 @@ watch(level, () => {
   lines.value = [];
   lastSeq.value = 0;
   logDone.value = false;
+  emptyAfterEnd = 0;
   void refresh();
 });
 watch(id, () => {
@@ -109,6 +115,7 @@ watch(id, () => {
   lines.value = [];
   lastSeq.value = 0;
   logDone.value = false;
+  emptyAfterEnd = 0;
   notice.value = null;
   void refresh();
 });

@@ -179,11 +179,12 @@ class EstimateOut(BaseModel):
 
 
 @router.get("/stacks/{stack_id}/estimate")
-async def first_copy_estimate(stack_id: UUID, _user: CurrentUser, db: Db) -> EstimateOut:
+async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> EstimateOut:
     """Before the first copy the stack stays stopped for the whole upload (specification,
     downtime): the duration is estimated from the node's observed throughput. The sizes of
     volumes and binds need a size read on the node that the agent does not offer yet, so
-    ``included_bytes`` is null and the page shows what the limit covers instead."""
+    ``included_bytes`` is null and the page shows what the limit covers instead. Admin only
+    (it goes with "back up now")."""
     stack = await _stack(db, stack_id)
     count = int(
         await db.scalar(

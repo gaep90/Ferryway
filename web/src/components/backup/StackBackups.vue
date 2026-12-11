@@ -33,7 +33,8 @@ async function load(run: PollRun = { background: false }) {
     copies.value = c;
     downtime.value = d;
     loadError.value = "";
-    if (!run.background || estimate.value === null) {
+    // The estimate goes with "back up now" (admin only).
+    if (props.admin && (!run.background || estimate.value === null)) {
       estimate.value = await backupApi.estimate(props.stack.id).catch(() => null);
     }
   } catch (err) {

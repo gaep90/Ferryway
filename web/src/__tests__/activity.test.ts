@@ -231,6 +231,9 @@ describe("Operation page", () => {
       [`GET /operations/${OP}/logs`]: [
         { body: { lines: [line(1, "health check failed", "error")], last_seq: 1, finished: true } },
         { body: { lines: [], last_seq: 1, finished: true } },
+        // Stored just after the result: still shown.
+        { body: { lines: [line(2, "late line after the result")], last_seq: 2, finished: true } },
+        { body: { lines: [], last_seq: 2, finished: true } },
       ],
     });
     const { wrapper: w } = await mountAs(OperationView, ADMIN, `/activity/${OP}`);
@@ -244,10 +247,11 @@ describe("Operation page", () => {
     expect(w.find('[data-testid="operation-progress"]').exists()).toBe(false);
     expect(w.find('[data-testid="operation-cancel"]').exists()).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(10_000);
-    // One more log read finds the end; afterwards the page stops asking.
-    expect(api.find("GET", `/operations/${OP}/logs`)).toHaveLength(2);
-    expect(api.find("GET", `/operations/${OP}`)).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    // Three empty reads after the last line find the end; afterwards the page stops asking.
+    expect(w.text()).toContain("late line after the result");
+    expect(api.find("GET", `/operations/${OP}/logs`)).toHaveLength(6);
+    expect(api.find("GET", `/operations/${OP}`)).toHaveLength(6);
     w.unmount();
   });
 

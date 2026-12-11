@@ -110,7 +110,7 @@ describe("stack page: backups", () => {
   });
 
   it("lists copies (incomplete, metadata pending) and the downtime history; observers cannot start", async () => {
-    api(
+    const mock = api(
       {
         [`GET ${BASE}/copies`]: { body: [COPY] },
         [`GET ${BASE}/downtime`]: {
@@ -123,6 +123,8 @@ describe("stack page: backups", () => {
     );
     const { wrapper: w } = await openBackups(OBSERVER);
     expect(w.find('[data-testid="backup-now"]').exists()).toBe(false);
+    // The estimate is for administrators (it goes with "back up now").
+    expect(mock.find("GET", `${BASE}/estimate`)).toHaveLength(0);
     const row = w.get(`[data-testid="copy-${COPY.id}"]`);
     expect(row.text()).toContain("Manual");
     expect(row.text()).toContain("3 MB");
