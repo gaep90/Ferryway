@@ -660,7 +660,7 @@ def _check_for(user: User, result: dict[str, Any] | None) -> dict[str, Any] | No
     lines are for administrators)."""
     if result is None or _is_admin(user):
         return result
-    return {"ok": result["ok"]} if isinstance(result.get("ok"), bool) else {"ok": False}
+    return {"ok": result["ok"]} if isinstance(result.get("ok"), bool) else None
 
 
 async def _repo_out(db: Db, rows: list[Repository], user: User) -> list[RepositoryOut]:

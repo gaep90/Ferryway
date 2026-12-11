@@ -54,7 +54,8 @@ Technical points settled while building stage 5; the sections below are updated 
 7. **A stack with a repository does not change destination** (409 `stack_has_repository`): its
    copies live there. Moving copies between destinations is phase 3 (`restic copy`).
 8. **Delete** is refused while repositories (409 `destination_has_repositories`) or stacks
-   (409 `destination_has_stacks`) use the destination. **The root folder** cannot change while
+   (409 `destination_has_stacks`) use the destination. **The root folder** (and every
+   parameter that is part of the repositories' path, point 21) cannot change while
    repositories live under it. The kind never changes (delete and add again).
 9. **Permission check without a cache.** Every request reads certificate, node, destination and
    grant from the database (one indexed query each; D2 counted 25 requests for 200 MB). It also
@@ -64,7 +65,8 @@ Technical points settled while building stage 5; the sections below are updated 
    `data_grant.end_revoked` per grant) and by the one-minute housekeeping (`expired`).
 10. **Grants against maintenance.** One in-memory lock per repository (single instance):
     `grants.granting(repository_id)` must wrap grant creation and its commit; `repositories.
-    maintenance(...)` refuses while a grant is in force and blocks new grants while it runs.
+    maintenance(...)` refuses while an operation that was granted the repository is still in
+    progress or "outcome unknown" (point 23) and blocks new grants while it runs.
 11. **SFTP host key.** The test pins the key with `lsf DEST:` (the login folder) and returns the
     key and its SHA-256 fingerprint; saving needs `params.host_keys` (422 `host_key_required`
     otherwise), which the form fills only after the administrator ticks "I checked the
@@ -72,7 +74,8 @@ Technical points settled while building stage 5; the sections below are updated 
     new form.
 12. **Edit form.** Stored secrets are never sent back to the browser, so the edit form has no
     form-level test; saving runs the test on the server with the stored secrets merged
-    (422 `test_failed`). The list's "Test" button tests the saved settings.
+    (422 `test_failed`), except when host, port, endpoint or TLS change: then the secrets must
+    be typed again (point 22). The list's "Test" button tests the saved settings.
 13. **Test messages** (the last rclone error line, secrets replaced by `***`) are shown to
     administrators only: for observers the API sends `last_error` as null, the stored test
     result without step messages and a repository's `last_check_result` as `{ok}` only.

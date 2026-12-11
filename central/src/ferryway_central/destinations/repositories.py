@@ -193,8 +193,9 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
     - A wrong password is never re-initialised (``password_mismatch``).
     - A second ``init`` on an existing repository is refused by restic and leaves it untouched
       (D3), so a race between two first calls cannot overwrite data.
-    - ``check_failed`` ("to verify") is kept when the repository opens: only a passing check
-      (:func:`record_check`) clears it."""
+    - ``check_failed`` ("to verify") is kept when the repository opens, also after an ensure
+      that failed in between (it is read from the stored check result): only a passing check
+      (:func:`record_check`) clears it. The open error goes under ``ensure`` next to it."""
     _stack, destination = await _stack_destination(runtime, stack_id)
     row = await _row(runtime, stack_id, destination.id)
     initialised = row.restic_id is not None
@@ -223,9 +224,11 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
                 # TODO(stage 7): alert "repository missing".
                 log.error("repository %s: %s", row.id, message)
             else:
+                last_check = row.last_check_result or {}
                 status = (
                     RepositoryStatus.CHECK_FAILED
                     if row.status == RepositoryStatus.CHECK_FAILED.value
+                    or last_check.get("ok") is False
                     else RepositoryStatus.READY
                 )
                 values = {
@@ -262,7 +265,12 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
         fresh.status = status.value
         for key, value in values.items():
             setattr(fresh, key, value)
-        fresh.last_check_result = {"ensure": message} if message else fresh.last_check_result
+        result_now = dict(fresh.last_check_result or {})  # a new dict: the change is saved
+        if message:
+            result_now["ensure"] = message
+        else:
+            result_now.pop("ensure", None)
+        fresh.last_check_result = result_now or None
         await db.commit()
         await db.refresh(fresh)
     return Ensured(fresh, created, message)

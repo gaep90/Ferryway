@@ -524,6 +524,14 @@ def test_check_failed_is_kept_when_the_repository_opens(env: Env) -> None:
     repo_id = uuid.UUID(_ensure(env, stack_id)["repository"]["id"])
     env.call(repositories.record_check, env.runtime, repo_id, False, "pack damaged")
     assert _ensure(env, stack_id)["repository"]["status"] == "check_failed"
+    # A failed open in between does not erase the mark.
+    folder = env.work / "nas" / "ferryway" / "repos" / str(repo_id)
+    folder.rename(folder.with_name("moved-away"))
+    body = _ensure(env, stack_id)["repository"]
+    assert body["status"] == "missing" and body["last_check_result"]["ok"] is False
+    folder.with_name("moved-away").rename(folder)
+    body = _ensure(env, stack_id)["repository"]
+    assert body["status"] == "check_failed" and "ensure" not in body["last_check_result"]
     env.call(repositories.record_check, env.runtime, repo_id, True, "no errors were found")
     assert _ensure(env, stack_id)["repository"]["status"] == "ready"
 
@@ -711,3 +719,21 @@ def test_space_read_error_keeps_the_last_values(env: Env, monkeypatch: pytest.Mo
     monkeypatch.setattr(probe, "free_space", unsupported)
     env.call(env.runtime.destinations.refresh_space, uuid.UUID(out["id"]))
     assert env.client.get(f"/api/v1/destinations/{out['id']}").json()["space_free"] is None
+
+
+def test_pump_survives_an_over_long_log_line(env: Env) -> None:
+    """A log line over the reader's limit is dropped and the stream keeps draining."""
+    import asyncio
+
+    async def go() -> list[str]:
+        proc = supervisor.RcloneProcess(
+            env.runtime.destinations.tools, uuid.uuid4(), "pump-example", None, None
+        )
+        reader = asyncio.StreamReader(limit=64)
+        reader.feed_data(b"x" * 500 + b"\n")
+        reader.feed_data(json.dumps({"level": "error", "msg": "after the long line"}).encode())
+        reader.feed_data(b"\n")
+        reader.feed_eof()
+        return await proc._pump(reader, [])
+
+    assert env.call(go) == ["after the long line"]
