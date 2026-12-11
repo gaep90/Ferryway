@@ -42,6 +42,11 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
   - Checks passed on the integrated `main`: py-lint, py-test (+restic), py-test-pg, py-test-data,
     go-lint, go-test, go-it, go-integration-backup, go-it-restore, web-test, web-build, images,
     e2e, e2e-ui.
+  - `./dev e2e` now runs real backups after stage 4 (`tests/e2e/backup.py`, about 8 of its
+    15 minutes): acceptance tests P4 (manual part), P5, P6 (agent kill and node power loss),
+    P7, P8, P9 and the data part of P3, on a local-folder and an SFTP destination, files checked
+    by restoring with plain restic. No product bug surfaced; the node engines now keep `/run` on
+    a tmpfs (a killed engine did not start again otherwise).
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
