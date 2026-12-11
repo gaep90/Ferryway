@@ -1,0 +1,23 @@
+PASS: three node snapshots through the append-only route
+=== forget by explicit IDs, prune, check (central, full access)
+PASS: forget <id> removes exactly that snapshot
+PASS: prune: collecting packs for deletion and repacking to repack: 37 blobs / 28.004 MiB 
+PASS: check --read-data-subset=1/8
+PASS: check --read-data-subset=5%
+=== node backup after the central pruned through another rclone process (serve cache on)
+PASS: node backup after prune succeeds with the long-lived serve process
+PASS: check after that backup: ok
+=== locks: central maintenance while a node backup runs
+  locks held while the node backs up (upload limited to 4 MiB/s): 1
+  central 'prune' during the node backup: exit 11 after 1s repository is already locked by PID 1 on 6a0414de1675 by root (UID 0, GID 0)
+  central 'forget ab497f76f16456270b96ff92163367a3c108b990498efc06d9eb706989895b8c' during the node backup: exit 11 after 2s repository is already locked by PID 1 on 6a0414de1675 by root (UID 0, GID 0)
+  central 'check' during the node backup: exit 11 after 2s repository is already locked by PID 1 on 6a0414de1675 by root (UID 0, GID 0)
+  central 'snapshots' during the node backup: exit 0 after 2s 
+  central 'prune --retry-lock 5m': exit 0 after 77s; node backup exit 0
+PASS: prune with --retry-lock waits for the node's lock and then runs
+=== locks: a stale exclusive lock of the central, and the node
+  locks left by the killed central command: 1
+PASS: node backup against the central's stale exclusive lock: exit 11 (already locked exclusively by PID 1 on fde28177c445 by root (UID 0)
+PASS: without an operation the node cannot remove the central's lock (permission endpoint)
+  with a backup grant the node CAN remove any lock (append-only allows lock deletes): the central must never give a node a grant while it maintains the repository
+PASS: central unlock --remove-all, then check: ok

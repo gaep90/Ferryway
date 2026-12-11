@@ -1,0 +1,41 @@
+PASS: spike built with ./dev's Go toolchain (gofmt, vet clean)
+== 1. docker kill of the agent during the copy; service container still running
+  during copy: a=exited b=exited c=exited, service running
+  journal before kill: state=copying containers=[('a', True, True, 'no'), ('b', True, True, 'always'), ('c', False, False, 'no')]
+  after kill: agent exited, service running, a=exited b=exited c=exited
+  agent restarted, recovery took 17184 ms (busybox sleep ignores SIGINT: SIGKILL after 15 s)
+  after recovery: a=running b=running c=exited, service container: removed
+  outcome=failed detail=interrupted: agent or node restarted during copying
+    19:51:27.815 journal written before any stop
+    19:51:27.819 stopping <pfx>-b5-a
+    19:51:28.376 stopping <pfx>-b5-b
+    19:51:29.087 starting service container <pfx>-b5-svc-op-1
+    19:51:33.014 agent restarted with the operation unfinished (state copying)
+    19:51:33.023 SIGINT to <pfx>-b5-svc-op-1
+    19:51:48.571 SIGKILL to <pfx>-b5-svc-op-1 after 15 s
+    19:51:48.923 service container removed
+    19:51:48.927 restarting the stack
+    19:51:49.267 started <pfx>-b5-b: HTTP 204
+    19:51:49.480 started <pfx>-b5-a: HTTP 204
+    19:51:49.484 operation finished: failed
+PASS: recovery restarted a and b, left c (stopped before) alone
+PASS: orphan service container stopped (SIGINT, 15 s, SIGKILL) and removed before the restart
+PASS: same operation id on restart refused as duplicate (at most once)
+== 2. simulated host reboot during the copy
+  after 'boot', before the agent: a=exited b=running c=exited (b started by Docker: restart=always)
+    starting service container <pfx>-b5-svc-op-2
+    agent restarted with the operation unfinished (state copying)
+    service container removed
+    restarting the stack
+    <pfx>-b5-b already running (restarted by Docker or by hand)
+    started <pfx>-b5-a: HTTP 204
+PASS: after the reboot the agent restarted a; b was already running
+PASS: exited service container removed
+== 3. normal run, then the same id again
+  op-3 outcome=succeeded, a=running b=running c=exited
+PASS: normal backup: succeeded, stack running
+PASS: op-3 resent after an agent restart: refused
+== 4. torn-write test: docker kill during continuous journal rewrites (20 rounds)
+  last: ok seq=147 bytes=49417 stale_temps_removed=1; stale temp files removed over 20 rounds: 12
+PASS: 20 kills during rewrites: the journal always parsed (old or new content, never partial)
+  docker kill keeps the page cache: this proves rename atomicity and recovery, not durability on power loss (fsync: documented, not tested)

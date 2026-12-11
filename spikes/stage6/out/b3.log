@@ -1,0 +1,79 @@
+PASS: repository created by the central (full access)
+== 1. mounts: read-only at /data/volumes/<name> and /data/binds<host path> (Engine API Mounts)
+  volume /data/volumes/fwprep5-s6-b3-app-data rw=false
+  volume /data/volumes/fwprep5-s6-b3-db-data rw=false
+  bind /data/binds<work>/b3/one.conf rw=false
+  bind /data/binds<work>/b3/srv app,1:x rw=false
+  bind /data/binds<work>/b3/srv app,1:x/nested rw=false
+  
+PASS: every mount read-only
+  write: touch: /data/volumes/fwprep5-s6-b3-app-data/new: Read-only file system
+PASS: nested bind and a host path with space, comma and colon accepted through the API
+== 2. capabilities: all dropped (restic as root without DAC_READ_SEARCH)
+  exit code 3
+  stderr: {"message_type":"error","error":{"message":"openfile for readdirnames failed: open /data/volumes/fwprep5-s6-b3-db-data/restricted: permission denied"},"during":"scan","item":"/data/volumes/fwprep5-s6-b3-db-data/restricted"}
+  stderr: {"message_type":"error","error":{"message":"open /data/volumes/fwprep5-s6-b3-app-data/locked: permission denied"},"during":"archival","item":"/data/volumes/fwprep5-s6-b3-app-data/locked"}
+  stderr: {"message_type":"error","error":{"message":"openfile for readdirnames failed: open /data/volumes/fwprep5-s6-b3-db-data/restricted: permission denied"},"during":"archival","item":"/data/volumes/fwprep5-s6-b3-db-data/restricted"}
+  stderr: {"message_type":"exit_error","code":3,"message":"Warning: at least one source file could not be read"}
+PASS: unreadable files -> exit 3
+PASS: exit 3 still writes a snapshot (summary.snapshot_id 9a338208)
+== 3. capabilities: CapDrop ALL + CapAdd DAC_READ_SEARCH
+PASS: DAC_READ_SEARCH is enough to read every file read-only (exit 0, 1864 ms)
+  summary fields: ['backup_end', 'backup_start', 'data_added', 'data_added_packed', 'data_blobs', 'dirs_changed', 'dirs_new', 'dirs_unmodified', 'files_changed', 'files_new', 'files_unmodified', 'message_type', 'snapshot_id', 'total_bytes_processed', 'total_duration', 'total_files_processed', 'tree_blobs']
+  run 1: files_new=2 total_files_processed=10 total_bytes_processed=1200038 data_added=7422 data_added_packed=5289 total_duration=1.06
+  status lines without RESTIC_PROGRESS_FPS (stdout not a terminal): 4
+== 4. parent selection: same --host + same path /data
+  run 2: files_new=0 files_changed=1 files_unmodified=9 data_added=5924
+  snapshot 9a338208 host=node-example paths=['/data'] parent=- tags=fw-node=node-example,fw-stack=0190aaaa-0000-7000-8000-00000000b3b3,fw-op=op-1,fw-kind=data
+  snapshot 7ca49ba4 host=node-example paths=['/data'] parent=9a338208 tags=fw-node=node-example,fw-stack=0190aaaa-0000-7000-8000-00000000b3b3,fw-op=op-2,fw-kind=data
+  snapshot 9e3d24c4 host=node-example paths=['/data'] parent=7ca49ba4 tags=fw-node=node-example,fw-stack=0190aaaa-0000-7000-8000-00000000b3b3,fw-op=op-3,fw-kind=data
+PASS: run 2 used run 1 as parent (container hostname is random, --host fixes it)
+== 5. --host changed (stack restored on another node): without and with --parent
+  h1: files_new=10 files_unmodified=0 data_added=4622
+  h2: files_new=0 files_unmodified=10 data_added=4592
+PASS: new --host without --parent: no parent, every file re-read (data still deduplicated)
+PASS: explicit --parent from another host: files seen as unmodified
+== 6. tags with '=' and filtering
+PASS: --tag fw-op=op-3 selects exactly one snapshot
+PASS: comma inside one --tag = AND
+PASS: repeated --tag = OR
+== 7. RESTIC_PROGRESS_FPS and status lines (throttled 3 MB backup)
+  RESTIC_PROGRESS_FPS=1: 5 status lines over 5.9 s; last status keys: ['bytes_done', 'files_done', 'message_type', 'percent_done', 'seconds_elapsed', 'total_bytes', 'total_files']
+  sample: {"percent_done": 1, "bytes_done": 3000000, "total_bytes": 3000000, "files_done": 1, "total_files": 1, "seconds_elapsed": 3, "seconds_remaining": null}
+PASS: status lines come with RESTIC_PROGRESS_FPS set; --limit-upload slows the run
+== 8. exit codes
+  repository does not exist: 10
+PASS: exit 10
+  wrong password: 12
+PASS: exit 12
+  only source path missing: 1 ("message":"Fatal: all source directories/files do not exist")
+PASS: exit 1, no snapshot
+  --parent with an id that does not exist: 1 ("message":"no matching ID found for prefix \")
+PASS: unknown --parent: exit 1, no snapshot (the agent would see it only after the stop: check it in preparation)
+  backup while the central runs check: 11 ("message":"unable to create lock in backend: repository is already locked exclusively by P...)
+PASS: exit 11: restic check holds an exclusive lock, a backup cannot start
+  central check interrupted with SIGINT: exit 130; backup with --retry-lock 30s then: exit 0
+PASS: --retry-lock waits for the exclusive lock to go away
+== 9. cancel during upload: SIGINT (agent cancel) and SIGTERM (docker stop)
+  SIGINT: exit 130 after 667 ms; locks during run 1, after 0; snapshots 7 -> 7; stderr: signal interrupt received, cleaning up  {"message_type":"exit_error","code":130,"message":"Fatal: unable to save snapshot: error flushing repository: context canceled"} 
+PASS: SIGINT: exit 130, no snapshot, lock removed
+  SIGTERM: exit 130 after 328 ms; locks during run 1, after 0; snapshots 7 -> 7; stderr: signal terminated received, cleaning up  {"message_type":"exit_error","code":130,"message":"Fatal: unable to save snapshot: error flushing repository: context canceled"} 
+PASS: SIGTERM: exit 130, no snapshot, lock removed
+== 10. SIGKILL (15 s wait exceeded): lock left behind
+  after SIGKILL: exit 137, locks left 1
+PASS: SIGKILL leaves a stale lock
+  after plain unlock: 1 lock(s)
+  unlock --remove-all: successfully removed 1 locks
+PASS: unlock --remove-all (central) clears it
+== 11. data_added for the downtime estimate (nocap = first backup of the repository)
+  nocap: total_bytes_processed=1200029 data_added=1210050 data_added_packed=1207145 duration=0.64s
+  run1: total_bytes_processed=1200038 data_added=7422 data_added_packed=5289 duration=1.06s
+  run2: total_bytes_processed=1200043 data_added=5924 data_added_packed=4422 duration=0.77s
+  status lines in a non-TTY run without RESTIC_PROGRESS_FPS (SIGINT run): 72, seconds_elapsed up to 7
+== 12. repository unreachable during the copy (rclone stopped): does restic give up?
+  90 s after the repository went away: restic running; 12 plain-text 'retrying' lines on stderr, last: Save(<data/11b0c25271>) returned error, retrying after 46.221182502s
+PASS: restic keeps retrying (not a quick failure): the agent's own deadline must bound the copy
+  SIGINT while the repository is unreachable: after 24642 ms restic is running (1 'cleaning up' line)
+PASS: SIGINT does not end restic within 15 s when the repository is gone: SIGKILL is needed
+  exit code 137
+  repository back: locks left 1 (stale lock from the killed run)

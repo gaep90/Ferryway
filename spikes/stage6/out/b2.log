@@ -1,0 +1,43 @@
+== 1. a manual stop keeps restart=always and unless-stopped containers stopped
+  always, 15 s after stop: exited running=false restarting=false restarts=0 started=2026-12-10T19:43:49.610295412Z health=-
+PASS: restart=always: stays stopped after POST /stop
+  unless-stopped, 15 s after stop: exited running=false restarting=false restarts=0 started=2026-12-10T19:43:50.973658802Z health=-
+PASS: restart=unless-stopped: stays stopped after POST /stop
+  on-failure, 15 s after stop: exited running=false restarting=false restarts=0 started=2026-12-10T19:43:52.065596552Z health=-
+PASS: restart=on-failure: stays stopped after POST /stop
+  daemon restart (docs, not tested): 'always' starts again, 'unless-stopped' stays stopped
+== 2. crash loop under restart=always, no healthcheck (exit 1 after 2 s), sampled every 0.5 s
+        4 running running=true restarting=false restarts=0
+        1 restarting running=true restarting=true restarts=1
+        3 running running=true restarting=false restarts=1
+        1 restarting running=true restarting=true restarts=2
+        4 running running=true restarting=false restarts=2
+        1 restarting running=true restarting=true restarts=3
+        4 running running=true restarting=false restarts=3
+        1 restarting running=true restarting=true restarts=4
+        4 running running=true restarting=false restarts=4
+        3 restarting running=true restarting=true restarts=5
+        4 running running=true restarting=false restarts=5
+        5 restarting running=true restarting=true restarts=6
+        4 running running=true restarting=false restarts=6
+        1 restarting running=true restarting=true restarts=7
+  samples: 40 with running=true, 13 with restarting=true, of 40; last restarts=7
+PASS: a crash-looping container reads running=true between crashes: one reading is not enough
+== 3. stop a container while Docker is restarting it
+  before stop: restarting running=true restarting=true restarts=7 started=2026-12-10T19:44:46.918658179Z health=-
+  POST /stop: HTTP 204
+  10 s later: exited running=false restarting=false restarts=7 started=2026-12-10T19:44:46.918658179Z health=-
+PASS: stop during Restarting ends the loop; it stays exited
+== 4. health timeline: healthy after 4 s; unhealthy then healthy again
+        1 slow=starting sick=starting plain=true/no-health
+        1 slow=starting sick=unhealthy plain=true/no-health
+       13 slow=healthy sick=unhealthy plain=true/no-health
+        9 slow=healthy sick=healthy plain=true/no-health
+PASS: starting -> healthy inside start_period
+PASS: unhealthy is not final: it turned healthy after the check passed
+PASS: no healthcheck: only State.Running is available
+  FailingStreak/Log of sick: 0 entries=5
+== 5. health_status events from GET /events
+  event: fwprep5-s6-b2-ev status=None action='health_status: healthy'
+  event: fwprep5-s6-b2-ev status=None action='health_status: unhealthy'
+PASS: events stream health transitions (Action "health_status: <status>")

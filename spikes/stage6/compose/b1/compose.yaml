@@ -1,0 +1,37 @@
+# B1/B2 test stack. Invented services; busybox only. "quick" = exits on SIGTERM.
+x-quick: &quick
+  image: busybox:1.37
+  command: ["sh", "-c", "trap 'exit 0' TERM INT; while :; do sleep 1; done"]
+services:
+  db:
+    <<: *quick
+    command: ["sh", "-c", "trap 'exit 0' TERM; sleep 3; touch /tmp/ok; while :; do sleep 1; done"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ok"]
+      interval: 1s
+      timeout: 1s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+  init:
+    image: busybox:1.37
+    command: ["true"]
+  app:
+    <<: *quick
+    stop_signal: SIGINT
+    depends_on:
+      db: {condition: service_healthy}
+      init: {condition: service_completed_successfully}
+  sidecar:
+    <<: *quick
+    network_mode: "service:app"
+  worker:
+    image: busybox:1.37
+    command: ["sh", "-c", "trap '' TERM; while :; do sleep 1; done"]   # ignores SIGTERM
+    stop_grace_period: 3s
+    depends_on:
+      app: {condition: service_started, restart: true}
+  solo:
+    <<: *quick
+volumes:
+  data: {}

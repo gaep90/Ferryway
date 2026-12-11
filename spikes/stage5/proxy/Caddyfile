@@ -1,0 +1,61 @@
+# Stage 5 check D2: the agent port with the /repo/ data route (Caddy 2.11.9).
+# Same TLS and identity handling as deploy/central/Caddyfile (stage 3), plus:
+#   /repo/<destination-uuid>/<repository-uuid>/<restic REST path>
+#     -> forward_auth to the permission endpoint (stub here), on every request
+#     -> strip "/repo/<destination-uuid>"
+#     -> reverse_proxy to that destination's "rclone serve restic --append-only" on the unix
+#        socket /run/ferryway/rclone/<destination-uuid>.sock (shared volume, no TCP port)
+# The upstream is a placeholder, so a new destination needs no Caddy reload.
+{
+	admin off
+	persist_config off
+	auto_https off
+	servers {
+		protocols h1 h2
+	}
+}
+
+:8443 {
+	tls /etc/ferryway/agent-endpoint/server.pem /etc/ferryway/agent-endpoint/server.key {
+		client_auth {
+			mode verify_if_given
+			trust_pool file /etc/ferryway/agent-endpoint/ca.pem
+		}
+	}
+
+	request_header -X-Ferryway-*
+
+	@certified expression `{http.request.tls.client.certificate_der_base64} != ""`
+
+	handle @certified {
+		# Braces in a Caddyfile argument are placeholders, so no {n} quantifiers here; the segment
+		# can only hold hex digits and dashes, and the permission endpoint checks the exact shape.
+		@repo path_regexp repo ^/repo/([0-9a-f-]+)/[0-9a-f-]+/
+		# "handle" sorts before "route": the data route must be a handle of its own, with an
+		# explicit "route" inside to keep forward_auth -> strip_prefix -> reverse_proxy order.
+		handle @repo {
+			route {
+				forward_auth {$FW_AUTHZ_UPSTREAM} {
+					uri /authz
+					header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+					header_up X-Ferryway-Client-Verified 1
+					header_up X-Ferryway-Client-Fingerprint {http.request.tls.client.fingerprint}
+					header_up X-Ferryway-Original-Method {method}
+					header_up X-Ferryway-Original-Uri {http.request.orig_uri}
+				}
+				uri strip_prefix /repo/{re.repo.1}
+				reverse_proxy unix//run/ferryway/rclone/{re.repo.1}.sock {
+					# restic packs are streamed, never buffered
+					flush_interval -1
+				}
+			}
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	handle {
+		respond 403
+	}
+}

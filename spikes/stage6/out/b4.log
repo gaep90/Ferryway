@@ -1,0 +1,101 @@
+== 1. node writes the data snapshot (append-only), central writes the metadata snapshot
+  data snapshot caf80e55
+  meta snapshot 05c6059a
+PASS: both snapshots written in the same repository
+  caf80e55 host=node-example paths=['/data'] tags=fw-stack=0190aaaa-0000-7000-8000-00000000b4b4,fw-op=op-1,fw-kind=data,fw-node=node-example parent=-
+  05c6059a host=node-example paths=['/ferryway'] tags=fw-stack=0190aaaa-0000-7000-8000-00000000b4b4,fw-op=op-1,fw-kind=meta parent=-
+== 2. find both by the shared operation tag
+  --tag fw-op=op-1 -> ['fw-kind=data', 'fw-kind=meta']
+PASS: fw-op tag returns data + meta
+  find: Found matching entries in snapshot 05c6059a from 2026-12-10 19:50:33
+  find: /ferryway/manifest.json
+  ls meta: snapshot 05c6059a of [/ferryway] at 2026-12-10 19:50:33.498872352 +0000 UTC by root@node-example filtered by []:
+  ls meta: /ferryway
+  ls meta: /ferryway/definition
+  ls meta: /ferryway/definition/.env
+  ls meta: /ferryway/definition/compose.yaml
+  ls meta: /ferryway/docker-description.json
+  ls meta: /ferryway/manifest.json
+PASS: dump --tag ... latest /ferryway/manifest.json returns the manifest
+  restore latest --tag fw-kind=data,fw-op=op-1: Summary: Restored 31 files/dirs (1.307 MiB) in 0:00
+  restore latest --tag fw-kind=meta,fw-op=op-1: Summary: Restored 6 files/dirs (1.548 KiB) in 0:00
+PASS: restore latest --tag ... works for both snapshots
+  manifest (op-1):
+    {
+     "format": 1,
+     "ferryway_version": "0.0.0-example",
+     "restic_version": "0.20.0",
+     "stack_id": "0190aaaa-0000-7000-8000-00000000b4b4",
+     "node_id": "node-example",
+     "operation_id": "op-1",
+     "created_at": "2026-12-10T19:50:30.567056811Z",
+     "data_snapshot_id": "caf80e552e739eb9ec360f4f6eb711725cf436ef321f8eb3df84dd74139c5dda",
+     "items": [
+      {
+       "kind": "volume",
+       "name": "fwprep5-s6-b4-app",
+       "path_in_snapshot": "/data/volumes/fwprep5-s6-b4-app",
+       "regular_files": 5,
+       "regular_file_bytes": 370012,
+       "dirs": 3,
+       "symlinks": 1,
+       "other_nodes": 1
+      },
+      {
+       "kind": "volume",
+       "name": "fwprep5-s6-b4-db",
+       "path_in_snapshot": "/data/volumes/fwprep5-s6-b4-db",
+       "regular_files": 2,
+       "regular_file_bytes": 1000002,
+       "dirs": 1,
+       "symlinks": 0,
+       "other_nodes": 0
+      },
+      {
+       "kind": "bind",
+       "name": "<work>/b4/srv/app-config",
+       "path_in_snapshot": "/data/binds<work>/b4/srv/app-config",
+       "regular_files": 1,
+       "regular_file_bytes": 13,
+       "dirs": 0,
+       "symlinks": 0,
+       "other_nodes": 0
+      }
+     ],
+     "restic_summary": {
+      "total_files_processed": 8,
+      "total_bytes_processed": 1370027,
+      "data_added": 1380748,
+      "data_added_packed": 1377482
+     },
+     "complete": true,
+     "unreadable": [],
+     "definition": {
+      "source": "compose",
+      "sha256": "<hash>"
+     }
+    }
+== 3. numbers: restic summary vs restic stats vs manifest (ls) vs restored tree
+  summary:          total_files_processed=8 total_bytes_processed=1370027
+  stats restore-size:      {"total_size":1370021,"total_file_count":31,"snapshots_count":1}
+  stats files-by-contents: {"total_size":1370021,"total_file_count":7,"snapshots_count":1}
+  manifest (ls): regular files 8, bytes 1370027, dirs 4, symlinks 1, other 1
+  restore: verifying files in /target
+  restore: finished verifying 7 files in /target (took 4ms)
+  volume fwprep5-s6-b4-app                manifest files=5 bytes=370012 | restored files=5 bytes=370012 dirs(manifest/restored)=3/3 same
+  volume fwprep5-s6-b4-db                 manifest files=2 bytes=1000002 | restored files=2 bytes=1000002 dirs(manifest/restored)=1/1 same
+  bind   app-config                       manifest files=1 bytes=13 | restored files=1 bytes=13 dirs(manifest/restored)=0/0 same
+RESULT True
+PASS: restore test: regular file count and bytes per item match the manifest
+== 4. parent selection keeps data and meta apart (same --host, different paths)
+  data op-2 parent = caf80e55 (data op-1 caf80e55)
+  meta op-2 parent = 05c6059a (meta op-1 05c6059a)
+OK
+PASS: data parent is the previous data snapshot, meta parent the previous meta
+== 5. the definition is encrypted by restic: marker not readable in the raw repository files
+PASS: no raw repository file contains the .env marker
+== 6. data snapshot without metadata snapshot (central down between the two writes)
+  kinds per operation: {'op-1': ['data', 'meta'], 'op-2': ['data', 'meta'], 'op-3': ['data']}
+ORPHANS ['op-3']
+PASS: a data snapshot with no meta sibling is found from tags alone
+PASS: the central can write the metadata snapshot later (after a restart)
