@@ -1,4 +1,4 @@
-"""End-to-end tests of stages 3 and 4 (``./dev e2e`` and ``./dev e2e-ui``).
+"""End-to-end tests of stages 3, 4 and 6 (``./dev e2e`` and ``./dev e2e-ui``).
 
 Runs inside the runner container (``tests/e2e/Dockerfile``) with the Docker socket and the
 repository mounted at its host path. Modes:
@@ -6,8 +6,10 @@ repository mounted at its host path. Modes:
 - ``api``: setup through the API, enrolment of real agent containers with the command the
   central shows, token reuse, revocation, certificate renewal, proxy restart; then stage 4
   (``stage4.py``): inventory, definitions and drift, Portainer instance, environment matching,
-  agent installation through Portainer, Portainer stack definition, leak checks.
-  ``FW_E2E_PART=stage4`` skips the stage 3 checks (development only).
+  agent installation through Portainer, Portainer stack definition, leak checks; then the
+  backup (``backup.py``): acceptance tests P3 (data part), P4 (manual part), P5 to P9.
+  ``FW_E2E_PART=stage4`` skips the stage 3 checks, ``FW_E2E_PART=backup`` stages 3 and 4
+  (development only).
 - ``ui``: the same stack with the stage 4 fixtures and a Portainer server, then the Playwright
   test in ``web/e2e`` drives the browser.
 
@@ -30,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import backup
 import stage4
 from fwe2e import (
     ADMIN_USER,
@@ -51,9 +54,11 @@ APP_URL = "http://central.example.test:8080"
 STEP_UP = "X-Ferryway-Totp"
 
 
-def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str]:
-    """The setup wizard through the API; returns the admin's TOTP and the CA fingerprint.
-    One-time secrets shown on the way are added to ``secrets`` (checked against the logs)."""
+def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str, str]:
+    """The setup wizard through the API; returns the admin's TOTP, the CA fingerprint and the
+    master key (the backup test derives repository passwords from it, like the offline
+    recovery). One-time secrets shown on the way are added to ``secrets`` (checked against the
+    logs)."""
     h = {"X-Setup-Code": code}
     status = api.call("GET", "/setup/status")
     assert status["mode"] == "setup", status
@@ -81,7 +86,7 @@ def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tu
     done = api.call("POST", "/setup/finish", None, h)
     assert done["mode"] == "ready"
     log("setup completed through the API")
-    return totp, done["ca_fingerprint"]
+    return totp, done["ca_fingerprint"], key["master_key"]
 
 
 def login(api: Api, password: str, totp: Totp) -> None:
@@ -223,15 +228,22 @@ def test_api(stack: Stack) -> None:
     api = Api(APP_URL)
     password = new_password()
     secrets = [password]
-    totp, ca_fingerprint = complete_setup(api, stack.setup_code(), password, secrets)
+    totp, ca_fingerprint, master_key = complete_setup(api, stack.setup_code(), password, secrets)
     login(api, password, totp)
-    if os.environ.get("FW_E2E_PART") == "stage4":
+    part = os.environ.get("FW_E2E_PART", "")
+    if part == "stage4":
         enrolment, _agent = enrol(stack, api, totp, "node-example-b", "agent-b")
         secrets.append(enrolment["token"])
         node_b = wait_for("the heartbeat", heartbeat_seen(api, "node-example-b"), 60)
-    else:
+    elif part != "backup":
         node_b = test_stage3(stack, api, totp, ca_fingerprint, secrets)
-    stage4.test_stage4(stack, api, totp, node_b, secrets)
+    if part != "backup":
+        t0 = time.monotonic()
+        stage4.test_stage4(stack, api, totp, node_b, secrets)
+        log(f"stage 4 checks took {time.monotonic() - t0:.0f}s")
+    t0 = time.monotonic()
+    backup.test_backup(stack, api, totp, master_key, lambda: login(api, password, totp), secrets)
+    log(f"backup checks took {time.monotonic() - t0:.0f}s")
 
 
 def test_stage3(

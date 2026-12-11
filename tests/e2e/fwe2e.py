@@ -119,6 +119,42 @@ class Totp:
             time.sleep((step - 1) * 30 - now + 1)
 
 
+# --- keys (HKDF-SHA256, RFC 5869, as in central/src/ferryway_central/security/keys.py) ---------
+
+
+def hkdf_sha256(key: bytes, info: bytes, length: int = 32) -> bytes:
+    prk = hmac.new(b"\0" * 32, key, hashlib.sha256).digest()  # no salt: HashLen zeros
+    out, block = b"", b""
+    for counter in range(1, -(-length // 32) + 1):
+        block = hmac.new(prk, block + info + bytes([counter]), hashlib.sha256).digest()
+        out += block
+    return out[:length]
+
+
+def repo_password(master_key: str, repository_id: str) -> str:
+    """restic password of a stack repository: HKDF of the master key with the label
+    ``ferryway/v1/repo-password/<id>``, base64url without padding (what the offline
+    ``ferryway-recover repo-password`` prints). Checked against the shared test vectors."""
+    _check_vectors()
+    return _repo_password(master_key, repository_id)
+
+
+def _repo_password(master_key: str, repository_id: str) -> str:
+    compact = master_key.replace("-", "").upper()
+    key = base64.b32decode(compact + "=" * (-len(compact) % 8))
+    label = f"ferryway/v1/repo-password/{repository_id}".encode()
+    return base64.urlsafe_b64encode(hkdf_sha256(key, label)).decode().rstrip("=")
+
+
+def _check_vectors() -> None:
+    vectors = json.loads((ROOT / "testdata/key-derivation-vectors.json").read_text())["vectors"]
+    for v in vectors:
+        if "repository_id" not in v or "expected_password" not in v:
+            continue
+        if _repo_password(v["master_key"], v["repository_id"]) != v["expected_password"]:
+            raise E2EError("repository password derivation does not match the test vectors")
+
+
 # --- HTTP API -------------------------------------------------------------------------------
 
 
@@ -127,6 +163,10 @@ class ApiError(E2EError):
         super().__init__(f"{method} {path} -> {status}: {body[:300]}")
         self.status = status
         self.body = body
+
+
+class CentralDownError(E2EError):
+    """No HTTP answer at all (the central is stopped or starting)."""
 
 
 class Api:
@@ -165,6 +205,8 @@ class Api:
                 status, text = resp.status, resp.read().decode()
         except urllib.error.HTTPError as err:
             status, text = err.code, err.read().decode()
+        except (urllib.error.URLError, OSError) as err:
+            raise CentralDownError(f"{method} {path}: no answer from the central ({err})") from None
         if not clear:
             self.answers.append((f"{method} {path}", text))
         wanted = (expect,) if isinstance(expect, int) else expect
@@ -238,7 +280,10 @@ class Engine:
             "docker", "run", "-d", "--privileged", "--name", self.name,
             "--label", f"fw-e2e={self.project}", "--network", network,
             "--network-alias", self.alias,
-            "-e", "DOCKER_TLS_CERTDIR=", *extra_args, NODE_IMAGE,
+            # /run on a tmpfs, as on a real host: after a kill (the power loss of the backup
+            # test, P6) containerd's pid file would survive and could name a live process,
+            # and the engine would not start again (observed with Engine 28.0.4).
+            "-e", "DOCKER_TLS_CERTDIR=", "--tmpfs", "/run", *extra_args, NODE_IMAGE,
             "--host=tcp://0.0.0.0:2375", "--host=unix:///var/run/docker.sock", "--tls=false",
             f"--dns={dns}",
         )  # fmt: skip
@@ -335,13 +380,13 @@ class Stack:
         return sh("docker", "compose", "-p", self.project, *files, *args, check=check)
 
     def up(self) -> None:
+        ensure_images(NODE_IMAGE, BUSYBOX_IMAGE)  # busybox: the owner of the backup folder
         log(f"starting central + caddy (project {self.project})")
         self.compose("up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "120")
         if not self.runner:
             raise E2EError("FW_RUNNER is not set (run through ./dev e2e)")
         sh("docker", "network", "connect", self.network, self.runner)
         self.relay = DnsRelay(container_ip(self.runner, self.network))
-        ensure_images(NODE_IMAGE, BUSYBOX_IMAGE)
         self.start_engine(self.node)
         self.node.load(env("FW_AGENT_IMAGE"), BUSYBOX_IMAGE)
 
@@ -397,6 +442,8 @@ class Stack:
             print(f"----- logs of {name} -----", file=sys.stderr)
             print(self.logs(name)[-8000:], file=sys.stderr)
         for engine in self.engines:
+            print(f"----- log of the node engine {engine.name} -----", file=sys.stderr)
+            print(self.logs(engine.name)[-3000:], file=sys.stderr)
             names = engine.docker("ps", "-a", "--format", "{{.Names}}", check=False).stdout
             for name in names.split():
                 result = engine.docker("logs", name, check=False)
@@ -405,7 +452,9 @@ class Stack:
 
     # --- agents (in the node engine) --------------------------------------------------------
 
-    def adapt_command(self, command: str, label: str) -> tuple[list[str], str]:
+    def adapt_command(
+        self, command: str, label: str, engine: Engine | None = None
+    ) -> tuple[list[str], str]:
         """The ``docker run`` line shown by the central, adapted to the test: run against the
         node engine (``docker -H``), container and state volume names prefixed with the
         project, the engine's user-defined network and a label added, and the default agent
@@ -416,7 +465,7 @@ class Stack:
         if args[:3] != ["docker", "run", "-d"]:
             raise E2EError(f"unexpected enrolment command start: {args[:3]}")
         name = f"{self.project}-{label}"
-        out: list[str] = ["docker", "-H", self.node.host]
+        out: list[str] = ["docker", "-H", (engine or self.node).host]
         i = 1
         while i < len(args):
             a = args[i]
@@ -440,21 +489,23 @@ class Stack:
         out[image_at:image_at] = extra
         return out, name
 
-    def agent_logs(self, name: str) -> str:
-        result = self.node.docker("logs", name, check=False)
+    def agent_logs(self, name: str, engine: Engine | None = None) -> str:
+        result = (engine or self.node).docker("logs", name, check=False)
         return result.stdout + result.stderr
 
-    def remove_agent(self, name: str) -> None:
-        self.node.docker("rm", "-f", "-v", name, check=False)
-        self.node.docker("volume", "rm", "-f", f"{name}-state", check=False)
+    def remove_agent(self, name: str, engine: Engine | None = None) -> None:
+        (engine or self.node).docker("rm", "-f", "-v", name, check=False)
+        (engine or self.node).docker("volume", "rm", "-f", f"{name}-state", check=False)
         self.agents.remove(name)
 
-    def run_agent(self, command: str, label: str) -> str:
-        args, name = self.adapt_command(command, label)
+    def run_agent(self, command: str, label: str, engine: Engine | None = None) -> str:
+        """Run an enrolment command as an agent container in ``engine`` (default: ``node``)."""
+        target = engine or self.node
+        args, name = self.adapt_command(command, label, target)
         self.agents.append(name)
-        self.node.docker("volume", "create", "--label", f"fw-e2e={self.project}", f"{name}-state")
+        target.docker("volume", "create", "--label", f"fw-e2e={self.project}", f"{name}-state")
         sh(*args)
-        log(f"agent container {name} started in {self.node.label}")
+        log(f"agent container {name} started in {target.label}")
         return name
 
 

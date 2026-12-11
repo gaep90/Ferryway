@@ -5,9 +5,10 @@ containers started with the command the central shows or installed through Porta
 Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api   (about 8-9 minutes)
+./dev e2e      # API test: tests/e2e/run.py api   (about 15 minutes: stages 3-4 ~9, backup ~6)
 ./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 3 minutes)
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
+FW_E2E_PART=backup ./dev e2e   # development only: setup, then the backup checks (~7 minutes)
 ```
 
 ## How it runs
@@ -57,7 +58,15 @@ FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
    its volumes and networks, and the runner, central and agent images, also on failure;
    `./dev` repeats it as a safety net on exit or interrupt. Pinned public images
    (`docker:28.0.4-dind`, `busybox:1.37.0`, `registry:3.0.0`, `portainer/portainer-ce:2.45.5`,
-   `portainer/agent:2.45.5`) are pulled once and kept, like the toolchain images.
+   `portainer/agent:2.45.5`, and for the backup test `restic/restic:0.20.0` and
+   `linuxserver/openssh-server:10.3_p1-r2-ls246`) are pulled once and kept, like the toolchain
+   images.
+10. The node engines keep `/run` on a tmpfs, as a real host does: the backup test kills a whole
+    engine (power loss) and starts it again, and a `containerd.pid` left in `/run` could name a
+    live process and stop the engine from starting (observed with Engine 28.0.4).
+11. The local destination of the backup test is the named volume `<project>_backup`, bound in
+    the app at `/srv/fw-e2e-backup` (`compose.e2e.yaml`; a one-shot `backup-owner` container
+    gives it to uid 10001 first, since the app runs as that user on a read-only file system).
 
 TOTP codes are computed in the tests (RFC 6238). The central accepts one step before and after
 the current one and never a step already used, so the helpers wait for a fresh step when needed.
@@ -113,3 +122,48 @@ agent not listed), include/exclude switches of a bind folder and of the standalo
 volume persist across reloads, the masked definition view, the clear view only after the
 step-up dialog (cleared when leaving the tab), the Portainer instance form with the fetched
 certificate fingerprint, and the local environment linked to the node.
+
+Backup, API test (`backup.py`), stage 6 over the stage 5 data path, in two node engines of its
+own (`bnode` with node-example-c, `bnode2` with node-example-d, 90-day certificates). Fixtures:
+a Compose project `fw-e2e-bapp` (`db` with a healthcheck and a named volume, `web` depending on
+it with a relative bind folder, known files in both) and a standalone container with a volume on
+`bnode`, a standalone container with a volume on `bnode2`; no restart policy (after a node
+restart only the agent may start them again) and a 1 s stop grace period. Destinations: a local
+folder (the app's `/srv/fw-e2e-backup`) and SFTP (a `linuxserver/openssh-server` container on
+the test network, host key pinned after the form test). The stacks' downtime limit is 1 minute,
+the smallest the API takes: it is what ends a copy that cannot reach its repository (the agent's
+repository-unreachable grace is 5 minutes and the central does not send another value).
+
+"During the copy" is real: a `hashlimit` rule in the node engine's FORWARD chain drops what a
+container sends to the agent port above 512 KiB/s, and 24 MiB of fresh random data are written
+into the volume before every slowed copy (restic skips data it already has). Every wait is on
+a condition (operation state or step, container state), never a fixed sleep.
+
+- P4 (manual part): "back up now" -> `succeeded`, every agent step done, each container stopped
+  once (Docker events) and running again, downtime recorded on the operation and the copy; the
+  data snapshot (`/data`) and the metadata snapshot (`/ferryway`) share the `fw-op` tag and the
+  node id as host; the manifest (`restic dump`) names the data snapshot and counts the files;
+  the data snapshot restored with plain restic 0.20.0 (password derived from the master key as
+  `ferryway-recover repo-password` does, checked against `testdata/key-derivation-vectors.json`)
+  gives the same SHA-256 for every file of the volume and of the bind folder.
+- P8, with node C's certificate through the agent port while its backup runs (positive control:
+  `GET config` -> 200): DELETE of a snapshot, of a pack (both path forms), of `config` and of the
+  repository, POST over an existing snapshot, pack or `config` -> 403/405; files unchanged.
+- P9, both nodes copying: each node's `GET config` and `GET snapshots/` on the other's
+  repository -> 403.
+- P3 (data part): node D revoked during its copy -> its reads and writes (`data/`, `locks/`)
+  -> 403, nothing written, channel closed; its agent still restarts its stack.
+- P5: node C's agent and service container disconnected from the engine network during the
+  copy -> the stack restarts by itself, the operation turns `unknown`, the agent reconnects and
+  the outcome (`failed`, stack touched) arrives; one stop and one start per container (Docker
+  events), one journal entry, one operation.
+- P6: agent killed during the copy and started; then the node engine killed (power loss) and
+  started -> the stack restarts when the agent starts, outcome `interrupted`, no service
+  container left.
+- P7: app and Caddy stopped during the copy -> the stack restarts; the central started again,
+  the outcome arrives and the operation log is complete (seq 1..n without gaps).
+- After the faults: a normal copy succeeds, plain `restic check` passes; the standalone
+  container's copy on the SFTP destination restores with plain restic, same hashes.
+- No operation ends with a step still running; repository passwords, node keys and the SFTP
+  password never appear in an API answer or a log, the master key and the one-time secrets never
+  in a log.
