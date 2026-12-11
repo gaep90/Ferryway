@@ -395,7 +395,7 @@ engine, service-container helper), wired in `internal/ops` (type `backup` goes t
 runner), `internal/channel` (Resync content, `LogAck`, `BackupResultAck`, heartbeat
 `current_operation_id`) and `cmd/ferryway-agent` (journal recovery before the channel opens,
 `backup-helper` subcommand). Tests: unit tests with a fake engine; `./dev go-integration-backup`
-(real Docker, restic 0.20.0, append-only `rclone serve restic`, objects named `wa6-it-*`).
+(real Docker, restic 0.20.0, append-only `rclone serve restic`, objects named `fw-bit-*`).
 
 ### Resolved
 
@@ -758,7 +758,7 @@ Integrator notes are marked **(integrator)**.
   - Journal: atomic write, recovery state machine for each state, duplicate ids, temp cleanup.
   - Cancel and deadline timers; repository-unreachable timer.
   - Parameter validation against an inventory fixture; log sequencing, persistence and resend.
-- **Go integration** (real Docker and restic, `wa6-it-*` names, run by `./dev go-integration-backup`): two copies (the second with a parent), a wrong-password preflight and a journal recovery on a busybox fixture stack. Killing the agent process during a copy is left to the E2E tests (P6).
+- **Go integration** (real Docker and restic, `fw-bit-*` names, run by `./dev go-integration-backup`): two copies (the second with a parent), a wrong-password preflight and a journal recovery on a busybox fixture stack. Killing the agent process during a copy is left to the E2E tests (P6).
 - **Python:**
   - State machine: every row of the lifecycle table, late results, central restart.
   - Locks and the stale-lock retry once; dispatcher re-checks.

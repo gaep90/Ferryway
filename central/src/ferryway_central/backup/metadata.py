@@ -6,7 +6,8 @@ the data snapshot's host and the tags ``fw-stack``, ``fw-op``, ``fw-kind=meta``:
 
 - ``manifest.json`` (:mod:`.manifest`, counts from ``restic ls`` of the data snapshot);
 - ``definition/…`` the definition version used, as the definition download lays it out
-  (``compose/<host path>``, Portainer parts);
+  (``compose/<host path>``, Portainer parts), and ``definition/bundle.json``, the whole
+  bundle in canonical JSON that the restore reads (stage 10);
 - ``docker-description.json``.
 
 restic encrypts the tree; it is removed from the tmpfs right after. One tree at a time (a
@@ -74,6 +75,9 @@ def _write_tree(root: Path, manifest_doc: dict[str, Any], bundle: dict[str, Any]
                 continue  # never outside the tree (paths come from the node's files)
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             target.write_bytes(zf.read(info))
+    # The whole bundle in canonical JSON: the restore reads it back from here (stage 10,
+    # agent restore.BundlePath = /ferryway/definition/bundle.json).
+    (definition / "bundle.json").write_bytes(bundles.canonical(bundle))
 
 
 def _clear(root: Path) -> None:

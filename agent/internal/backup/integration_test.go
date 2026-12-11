@@ -3,13 +3,13 @@
 // Integration test against a real Docker Engine, restic 0.20.0 and an
 // append-only "rclone serve restic" repository (the node side of stage 5).
 // Run by "./dev go-integration-backup", which builds a static agent binary and
-// this test binary, starts the repository (wa6-it-rclone on network wa6-it-net)
+// this test binary, starts the repository (fw-bit-rclone on network fw-bit-net)
 // and runs the test binary in a container with the Docker socket and the
 // worktree mounted at the same absolute path.
 //
 // No image is built: the service container is restic/restic:0.20.0 with the
 // agent binary mounted read-only as the helper (in production both are in the
-// agent image). Every Docker object it creates is named wa6-it-* and removed.
+// agent image). Every Docker object it creates is named fw-bit-* and removed.
 package backup
 
 import (
@@ -34,10 +34,10 @@ import (
 )
 
 const (
-	itProject  = "wa6-it"
+	itProject  = "fw-bit"
 	itResticIm = "restic/restic:0.20.0"
 	itBusybox  = "busybox:1.37"
-	itVolume   = "wa6-it-data"
+	itVolume   = "fw-bit-data"
 	itPassword = "wa6-test-only-password"
 )
 
@@ -169,7 +169,7 @@ func TestIntegrationBackup(t *testing.T) {
 	defer cancel()
 	it.dc, it.ctx = dc, ctx
 
-	names := []string{"wa6-it-db", "wa6-it-app"}
+	names := []string{"fw-bit-db", "fw-bit-app"}
 	t.Cleanup(func() {
 		for _, n := range names {
 			_, _ = dc.ContainerRemove(context.Background(), n, client.ContainerRemoveOptions{Force: true})
@@ -186,7 +186,7 @@ func TestIntegrationBackup(t *testing.T) {
 	vm := []mount.Mount{{Type: mount.TypeVolume, Source: itVolume, Target: "/v"}}
 	saveNet := it.net
 	it.net = ""
-	if code, out := it.runOnce("wa6-it-fill", itBusybox, []string{"sh", "-c",
+	if code, out := it.runOnce("fw-bit-fill", itBusybox, []string{"sh", "-c",
 		"mkdir -p /v/d && head -c 300000 /dev/urandom > /v/d/blob && echo locked > /v/locked && chmod 000 /v/locked && chown 1234:1234 /v/locked"},
 		nil, vm); code != 0 {
 		t.Fatalf("fill: %d %s", code, out)
@@ -203,13 +203,13 @@ func TestIntegrationBackup(t *testing.T) {
 
 	// Repository: created through the append-only node route (new files only).
 	repoURL := it.base + "/repo/" + testDestID + "/" + testRepoID + "/"
-	if code, out := it.runOnce("wa6-it-init", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "init"},
+	if code, out := it.runOnce("fw-bit-init", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "init"},
 		[]string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil); code != 0 {
 		t.Fatalf("restic init: %d %s", code, out)
 	}
 
-	it.stackContainer("wa6-it-db", "db", "", true, vm)
-	it.stackContainer("wa6-it-app", "app", "db:service_healthy:false", false,
+	it.stackContainer("fw-bit-db", "db", "", true, vm)
+	it.stackContainer("fw-bit-app", "app", "db:service_healthy:false", false,
 		[]mount.Mount{{Type: mount.TypeBind, Source: bind, Target: "/conf"}})
 
 	j, err := OpenJournal(filepath.Join(t.TempDir(), "journal"), nil)
@@ -222,7 +222,7 @@ func TestIntegrationBackup(t *testing.T) {
 		Journal:        j,
 		NodeID:         func() string { return testNodeID },
 		RepositoryBase: mustURL(it.base),
-		Service: ServiceConfig{Image: itResticIm, Networks: []string{it.net}, NamePrefix: "wa6-it-svc-",
+		Service: ServiceConfig{Image: itResticIm, Networks: []string{it.net}, NamePrefix: "fw-bit-svc-",
 			HelperCmd: []string{"/fw/ferryway-agent", HelperCommand}, ResticPath: "/usr/bin/restic",
 			ExtraMounts: []Mount{{Source: it.agent, Target: "/fw/ferryway-agent"}}},
 		Timing: Timing{Stability: 2 * time.Second},
@@ -253,7 +253,7 @@ func TestIntegrationBackup(t *testing.T) {
 		}
 	}
 	// No service container left behind.
-	if refs, _ := ex.Engine.ListServices(ctx, "wa6-it-svc-"); len(refs) != 0 {
+	if refs, _ := ex.Engine.ListServices(ctx, "fw-bit-svc-"); len(refs) != 0 {
 		t.Fatalf("service containers left: %v", refs)
 	}
 	if strings.Contains(it.logText(r.GetOperationId()), itPassword) {
@@ -269,13 +269,13 @@ func TestIntegrationBackup(t *testing.T) {
 	}
 
 	// The snapshot carries the host, the tags and the /data paths.
-	code, out := it.runOnce("wa6-it-check", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "snapshots", "--json",
+	code, out := it.runOnce("fw-bit-check", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "snapshots", "--json",
 		"--tag", "fw-stack=" + testStackID + ",fw-kind=data"}, []string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil)
 	if code != 0 || !strings.Contains(out, `"hostname":"`+testNodeID+`"`) || !strings.Contains(out, "fw-op=0193a1b2-0000-7000-8000-00000000it02") ||
 		!strings.Contains(out, `"paths":["/data"]`) {
 		t.Fatalf("snapshots: %d %s", code, out)
 	}
-	code, out = it.runOnce("wa6-it-ls", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "ls", b.GetSnapshotId()},
+	code, out = it.runOnce("fw-bit-ls", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "ls", b.GetSnapshotId()},
 		[]string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil)
 	for _, want := range []string{"/data/volumes/" + itVolume + "/locked", "/data/binds" + bind + "/conf.txt"} {
 		if code != 0 || !strings.Contains(out, want) {
@@ -294,7 +294,7 @@ func TestIntegrationBackup(t *testing.T) {
 	// Recovery: the stack was left stopped by an interrupted backup.
 	stopEx()
 	ex.Wait()
-	for _, n := range []string{"wa6-it-app", "wa6-it-db"} {
+	for _, n := range []string{"fw-bit-app", "fw-bit-db"} {
 		if _, err := dc.ContainerStop(ctx, n, client.ContainerStopOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +306,7 @@ func TestIntegrationBackup(t *testing.T) {
 	}
 	// The orphan service container of the interrupted copy, still running. busybox
 	// sleep as PID 1 ignores SIGINT, so recovery needs the SIGKILL fallback (B3, B5).
-	orphan := "wa6-it-svc-0193a1b2-0000-7000-8000-00000000it04"
+	orphan := "fw-bit-svc-0193a1b2-0000-7000-8000-00000000it04"
 	_, _ = dc.ContainerRemove(ctx, orphan, client.ContainerRemoveOptions{Force: true})
 	oc, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: orphan,
 		Config:     &container.Config{Image: itBusybox, Cmd: []string{"sleep", "3600"}, Labels: map[string]string{LabelComponent: "service"}},
@@ -323,9 +323,9 @@ func TestIntegrationBackup(t *testing.T) {
 	en := &Entry{OperationID: "0193a1b2-0000-7000-8000-00000000it04", Kind: TypeBackup, StackKey: "compose:" + itProject,
 		State: StateCopying, HealthTimeoutS: 60, StoppedAt: time.Now(), ServiceContainer: orphan,
 		Containers: []JContainer{
-			{ID: ids["wa6-it-db"], Name: "wa6-it-db", WasRunning: true, StoppedByAgent: true, Order: 0},
-			{ID: ids["wa6-it-app"], Name: "wa6-it-app", WasRunning: true, StoppedByAgent: true, Order: 1,
-				Waits: []Wait{{ID: ids["wa6-it-db"], Want: WantHealthy}}},
+			{ID: ids["fw-bit-db"], Name: "fw-bit-db", WasRunning: true, StoppedByAgent: true, Order: 0},
+			{ID: ids["fw-bit-app"], Name: "fw-bit-app", WasRunning: true, StoppedByAgent: true, Order: 1,
+				Waits: []Wait{{ID: ids["fw-bit-db"], Want: WantHealthy}}},
 		}}
 	if err := j.Create(en); err != nil {
 		t.Fatal(err)

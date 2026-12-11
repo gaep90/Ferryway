@@ -2,6 +2,7 @@
 preparation, delivery, results, copies and the metadata snapshot, locks, unknown outcomes and
 Resync, rejections, cancel and close, error table of the specification, roles."""
 
+import json
 import logging
 from collections.abc import Iterator
 from datetime import timedelta
@@ -278,6 +279,9 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         tree = env.storage.restic_.trees[0]
         assert "docker-description.json" in tree
         assert any(k.startswith("definition/compose/") for k in tree)
+        # The whole bundle, where the stage 10 restore reads it.
+        bundle = json.loads(tree["definition/bundle.json"])
+        assert bundle["compose"]["files"] and "docker" in bundle
         manifest = manifest_of(tree)
         assert manifest["data_snapshot_id"] == SNAP_1
         assert manifest["operation_id"] == op_id
