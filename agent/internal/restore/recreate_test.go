@@ -59,6 +59,7 @@ func TestImagesCheck(t *testing.T) {
 		descContainer("wa10-app-job-1", "wa10-built:local", projectLabels("wa10-app", "job", ""), nil, nil),
 		descContainer("wa10-app-priv-1", "registry.example.test/private:1", projectLabels("wa10-app", "priv", ""), nil, nil)))
 	h.f.present["busybox:1.37"] = true
+	h.f.imageIDs["busybox:1.37"] = "sha256:" + strings.Repeat("34", 32) // the copy recorded 12..12
 	h.f.pullErr["docker.io/library/wa10-built:local"] = notFoundErr("pull access denied, repository does not exist")
 	h.f.pullErr["registry.example.test/private:1"] = fmt.Errorf("unauthorized: %w", cerrdefs.ErrUnauthenticated)
 	res, _ := h.do(imagesOp("i1", true))
@@ -79,6 +80,11 @@ func TestImagesCheck(t *testing.T) {
 	for k, v := range want {
 		if states[k] != v {
 			t.Errorf("%s: %s, want %s", k, states[k], v)
+		}
+	}
+	for _, im := range r.GetImages() {
+		if im.GetDiffersFromCopy() != (im.GetReference() == "busybox:1.37") {
+			t.Errorf("%s: differs_from_copy %v", im.GetReference(), im.GetDiffersFromCopy())
 		}
 	}
 	dump := h.reqs[0]
@@ -398,7 +404,11 @@ func TestRecreateRemovesWhatItCreatedOnFailure(t *testing.T) {
 func TestRecover(t *testing.T) {
 	h := newHarness(t)
 	leftover := dockerfake.Container{ID: dockerfake.ID("wa10-svc"), Name: "ferryway-svc-rx-000000", Image: "sha256:" + strings.Repeat("cd", 32),
-		Labels: map[string]string{inventory.LabelFerryway: "service", LabelOperation: "op-1"}}
+		Labels: map[string]string{inventory.LabelFerryway: "service", LabelOperation: "op-1", LabelRestore: "true"}}
+	// A backup service container (stage 6): same operation label, its own sweep.
+	backup := dockerfake.Container{ID: dockerfake.ID("wa10-bak"), Name: "ferryway-svc-bak", Image: "sha256:" + strings.Repeat("cd", 32),
+		Labels: map[string]string{inventory.LabelFerryway: "service", LabelOperation: "op-2"}}
+	h.f.AddContainer(backup.JSON())
 	helperOfStage4 := dockerfake.Container{ID: dockerfake.ID("wa10-def"), Name: "ferryway-svc-def", Image: "sha256:" + strings.Repeat("cd", 32),
 		Labels: map[string]string{inventory.LabelFerryway: "service"}}
 	h.f.AddContainer(leftover.JSON())

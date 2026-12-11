@@ -1151,16 +1151,18 @@ class RestoreDataResult(_message.Message):
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., items: _Optional[_Iterable[_Union[RestoreItemResult, _Mapping]]] = ...) -> None: ...
 
 class RestoreImageStatus(_message.Message):
-    __slots__ = ("reference", "state", "reason", "containers")
+    __slots__ = ("reference", "state", "reason", "containers", "differs_from_copy")
     REFERENCE_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    DIFFERS_FROM_COPY_FIELD_NUMBER: _ClassVar[int]
     reference: str
     state: RestoreImageState
     reason: str
     containers: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, reference: _Optional[str] = ..., state: _Optional[_Union[RestoreImageState, str]] = ..., reason: _Optional[str] = ..., containers: _Optional[_Iterable[str]] = ...) -> None: ...
+    differs_from_copy: bool
+    def __init__(self, reference: _Optional[str] = ..., state: _Optional[_Union[RestoreImageState, str]] = ..., reason: _Optional[str] = ..., containers: _Optional[_Iterable[str]] = ..., differs_from_copy: _Optional[bool] = ...) -> None: ...
 
 class RestoreImagesCheckParams(_message.Message):
     __slots__ = ("repository", "meta_snapshot_id", "pull", "timeout_s")

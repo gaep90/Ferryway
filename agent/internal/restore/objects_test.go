@@ -91,7 +91,21 @@ func TestNetworkCreate(t *testing.T) {
 		t.Fatalf("ipam: %+v (no gateway may be invented)", got.IPAM)
 	}
 	res, _ = h.do(networkOp("n2", p))
-	if !res.GetRestoreNetworkCreate().GetExisted() {
+	if !res.GetRestoreNetworkCreate().GetExisted() || res.GetRestoreNetworkCreate().GetLabelsDiffer() {
+		t.Fatalf("got %v", res)
+	}
+	// Same settings, made by hand without Compose's labels: existed, labels reported.
+	h.f.AddNetwork(dockerfake.Network("net-plain", "wa10-plain", "bridge", nil, nil, []map[string]string{{"Subnet": "198.51.100.0/24"}}))
+	plain := &agentv1.RestoreNetworkCreateParams{Name: "wa10-plain", Labels: p.GetLabels(), Ipam: p.GetIpam()}
+	res, _ = h.do(networkOp("n2b", plain))
+	if !res.GetRestoreNetworkCreate().GetExisted() || !res.GetRestoreNetworkCreate().GetLabelsDiffer() {
+		t.Fatalf("got %v", res)
+	}
+	// Attachable and the IPAM driver are settings: a difference is a conflict.
+	plain.Attachable, plain.IpamDriver = true, "wa10-ipam"
+	res, _ = h.do(networkOp("n2c", plain))
+	if d := res.GetRestoreNetworkCreate(); d.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_CONFLICT ||
+		!slices.Equal(d.GetDifferences(), []string{"attachable", "ipam_driver"}) {
 		t.Fatalf("got %v", res)
 	}
 	// Same name, other subnet and driver: conflict with the setting names.

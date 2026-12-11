@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"maps"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -120,13 +121,24 @@ func runNetworkCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Oper
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_CONFLICT, "network: "+p.GetName())
 	}
 	res.Existed = true
+	res.LabelsDiffer = !maps.Equal(nonNilMap(cur.Network.Labels), nonNilMap(p.GetLabels()))
 	return out, nil
+}
+
+// ipamDriver names the default IPAM driver as the engine reports it.
+func ipamDriver(s string) string {
+	if s == "" {
+		return "default"
+	}
+	return s
 }
 
 // networkDifferences names the settings of an existing network that differ from the
 // wanted ones (migration check "same name, other settings" of the specification).
 // Options and gateways are compared only where the central gives them: the engine
-// reports a gateway it chose itself (spikes/stage4 K8).
+// reports a gateway it chose itself (spikes/stage4 K8). Labels are not a conflict: an
+// existing network with other labels (one made by hand, without Compose's) is reported
+// with labels_differ, as for volumes, and the central decides.
 func networkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams) []string {
 	var d []string
 	if n.Driver != netDriver(p.GetDriver()) {
@@ -137,6 +149,12 @@ func networkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams
 	}
 	if n.EnableIPv6 != p.GetEnableIpv6() {
 		d = append(d, "enable_ipv6")
+	}
+	if n.Attachable != p.GetAttachable() {
+		d = append(d, "attachable")
+	}
+	if ipamDriver(n.IPAM.Driver) != ipamDriver(p.GetIpamDriver()) {
+		d = append(d, "ipam_driver")
 	}
 	for k, v := range p.GetOptions() {
 		if n.Options[k] != v {

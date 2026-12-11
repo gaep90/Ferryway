@@ -5795,13 +5795,16 @@ func (x *RestoreDataResult) GetItems() []*RestoreItemResult {
 }
 
 type RestoreImageStatus struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Reference     string                 `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"` // Config.Image of the description
-	State         RestoreImageState      `protobuf:"varint,2,opt,name=state,proto3,enum=ferryway.agent.v1.RestoreImageState" json:"state,omitempty"`
-	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"` // not_found | unauthorized | unreachable | error
-	Containers    []string               `protobuf:"bytes,4,rep,name=containers,proto3" json:"containers,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Reference  string                 `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"` // Config.Image of the description
+	State      RestoreImageState      `protobuf:"varint,2,opt,name=state,proto3,enum=ferryway.agent.v1.RestoreImageState" json:"state,omitempty"`
+	Reason     string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"` // not_found | unauthorized | unreachable | error
+	Containers []string               `protobuf:"bytes,4,rep,name=containers,proto3" json:"containers,omitempty"`
+	// PRESENT, but the local image ID is not the one the copy recorded (informational: an
+	// updated tag, another architecture, or another image store reports another ID).
+	DiffersFromCopy bool `protobuf:"varint,5,opt,name=differs_from_copy,json=differsFromCopy,proto3" json:"differs_from_copy,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RestoreImageStatus) Reset() {
@@ -5860,6 +5863,13 @@ func (x *RestoreImageStatus) GetContainers() []string {
 		return x.Containers
 	}
 	return nil
+}
+
+func (x *RestoreImageStatus) GetDiffersFromCopy() bool {
+	if x != nil {
+		return x.DiffersFromCopy
+	}
+	return false
 }
 
 // restore.images.check: the images of the definition stored in the copy.
@@ -6923,14 +6933,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\afailure\x18\r \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\"\x8c\x01\n" +
 	"\x11RestoreDataResult\x12;\n" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12:\n" +
-	"\x05items\x18\x02 \x03(\v2$.ferryway.agent.v1.RestoreItemResultR\x05items\"\xa6\x01\n" +
+	"\x05items\x18\x02 \x03(\v2$.ferryway.agent.v1.RestoreItemResultR\x05items\"\xd2\x01\n" +
 	"\x12RestoreImageStatus\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\tR\treference\x12:\n" +
 	"\x05state\x18\x02 \x01(\x0e2$.ferryway.agent.v1.RestoreImageStateR\x05state\x12\x16\n" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\x12\x1e\n" +
 	"\n" +
 	"containers\x18\x04 \x03(\tR\n" +
-	"containers\"\xbb\x01\n" +
+	"containers\x12*\n" +
+	"\x11differs_from_copy\x18\x05 \x01(\bR\x0fdiffersFromCopy\"\xbb\x01\n" +
 	"\x18RestoreImagesCheckParams\x12D\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2$.ferryway.agent.v1.RestoreRepositoryR\n" +

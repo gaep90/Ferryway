@@ -233,7 +233,9 @@ func (e *Executor) release() {
 
 // Recover removes the restore service containers left by a previous run of the agent
 // (stopped or crashed during an operation): restic must never keep writing into a volume
-// the agent no longer follows. Call it at start, before the channel opens.
+// the agent no longer follows. Only containers with the restore label: the backup's
+// service containers carry the same operation label and have their own sweep. Call it at
+// start, before the channel opens.
 func (e *Executor) Recover(ctx context.Context) (int, error) {
 	list, err := e.API.ContainerList(ctx, client.ContainerListOptions{All: true})
 	if err != nil {
@@ -246,7 +248,7 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 			continue
 		}
 		l := c.Container.Config.Labels
-		if l[inventory.LabelFerryway] != "service" || l[LabelOperation] == "" {
+		if l[inventory.LabelFerryway] != "service" || l[LabelRestore] != "true" || l[LabelOperation] == "" {
 			continue
 		}
 		if _, err := e.API.ContainerRemove(ctx, it.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
@@ -368,9 +370,16 @@ type run struct {
 	e    *Executor
 }
 
-// progress sends a Progress frame; failures are ignored (the channel may be down).
+// progress sends a Progress frame on the latest connection (a reconnect during a long
+// restore moves the frames to the new one); failures are ignored (the channel may be down).
 func (r *run) progress(step string, percent int32) {
-	_ = r.send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
+	send := r.send
+	r.e.mu.Lock()
+	if r.e.latest != nil {
+		send = r.e.latest
+	}
+	r.e.mu.Unlock()
+	_ = send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
 		OperationId: r.id, Step: step, Percent: percent,
 	}}})
 }

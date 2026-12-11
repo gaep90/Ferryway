@@ -2,15 +2,18 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
 	"ferryway/agent/internal/inventory"
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
 func ownFrom(t *testing.T, h *harness) *inventory.Container {
@@ -46,7 +49,7 @@ func TestCreateOptions(t *testing.T) {
 	if len(hc.Mounts) != 1 || hc.Mounts[0].Source != "wa10-v" || !slices.Equal(hc.Binds, s.binds) {
 		t.Fatalf("mounts: %+v %v", hc.Mounts, hc.Binds)
 	}
-	if o.Config.Labels["io.ferryway.component"] != "service" || o.Config.Labels[LabelOperation] != s.opID ||
+	if o.Config.Labels["io.ferryway.component"] != "service" || o.Config.Labels[LabelOperation] != s.opID || o.Config.Labels[LabelRestore] != "true" ||
 		!strings.HasPrefix(o.Name, "ferryway-svc-r0193b8a0-") {
 		t.Fatalf("labels/name: %v %s", o.Config.Labels, o.Name)
 	}
@@ -123,4 +126,21 @@ type createFails struct{ *fakeEngine }
 
 func (createFails) ContainerCreate(context.Context, client.ContainerCreateOptions) (client.ContainerCreateResult, error) {
 	return client.ContainerCreateResult{}, context.DeadlineExceeded
+}
+
+// A step's own time limit is a typed helper timeout; the operation's end stays as is.
+func TestRunHelperStepTimeout(t *testing.T) {
+	h := newHarness(t)
+	own := ownFrom(t, h)
+	e := &Executor{API: createFails{h.f}, Scanner: h.e.Scanner}
+	_, err := e.runHelper(context.Background(), own, &svcSpec{opID: "x", timeout: time.Nanosecond, req: &HelperRequest{Action: ActionProbe}})
+	var fe *failErr
+	if !errors.As(err, &fe) || fe.code != agentv1.RestoreFailure_RESTORE_FAILURE_HELPER || fe.Error() != "helper: timeout" {
+		t.Fatalf("got %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := e.runHelper(ctx, own, &svcSpec{opID: "x", timeout: time.Minute, req: &HelperRequest{Action: ActionProbe}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
 }

@@ -446,7 +446,7 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			e.log().Warn("container create failed", "operation_id", r.id, "container", name, "error", bound(err.Error()))
+			e.log().Warn("container create failed", "operation_id", r.id, "container", name, "error_class", errClass(err))
 			return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_START, "create "+name)
 		}
 		created = append(created, cr.ID)
@@ -469,13 +469,35 @@ func (e *Executor) recreateFromDescription(ctx context.Context, r *run, d *Descr
 			if ctx.Err() != nil {
 				return started, ctx.Err()
 			}
-			e.log().Warn("container start failed", "operation_id", r.id, "container", name, "error", bound(err.Error()))
+			e.log().Warn("container start failed", "operation_id", r.id, "container", name, "error_class", errClass(err))
 			return started, fail(agentv1.RestoreFailure_RESTORE_FAILURE_START, name)
 		}
 		started = append(started, name)
 	}
 	ok = true
 	return started, nil
+}
+
+// errClass names the kind of an Engine error for the local log: the Engine's message can
+// echo the container's configuration (environment values included).
+func errClass(err error) string {
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return "not_found"
+	case cerrdefs.IsConflict(err) || cerrdefs.IsAlreadyExists(err):
+		return "conflict"
+	case cerrdefs.IsInvalidArgument(err):
+		return "invalid_argument"
+	case cerrdefs.IsPermissionDenied(err) || cerrdefs.IsUnauthorized(err):
+		return "permission_denied"
+	case cerrdefs.IsUnavailable(err):
+		return "unavailable"
+	case cerrdefs.IsDeadlineExceeded(err):
+		return "deadline_exceeded"
+	case cerrdefs.IsInternal(err):
+		return "internal"
+	}
+	return "other"
 }
 
 // createConfig turns a described container into create options. The image is taken by

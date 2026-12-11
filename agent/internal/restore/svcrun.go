@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -22,9 +23,12 @@ import (
 	"ferryway/agent/internal/svc"
 )
 
-// Service container labels.
+// Service container labels. The operation label is shared with the backup's service
+// containers (stage 6); the restore label tells restore ones apart, so each start sweep
+// removes only its own leftovers.
 const (
 	LabelOperation = "io.ferryway.operation"
+	LabelRestore   = "io.ferryway.restore"
 	maxHelperLine  = 16 << 20
 	dockerSocket   = "/var/run/docker.sock"
 )
@@ -76,6 +80,7 @@ func (e *Executor) createOptions(own *inventory.Container, s *svcSpec) (client.C
 	}
 	opts := svc.ContainerConfig(svc.Spec{Name: e.containerName(s.opID), Image: image, Cmd: cmd, CapAdd: s.caps})
 	opts.Config.Labels[LabelOperation] = s.opID
+	opts.Config.Labels[LabelRestore] = "true"
 	opts.HostConfig.Mounts = append(append([]mount.Mount{}, e.HelperMounts...), s.mounts...)
 	opts.HostConfig.Binds = s.binds
 	opts.HostConfig.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=64m", "/state": "rw,nosuid,nodev,noexec,size=1m"}
@@ -159,7 +164,7 @@ func (e *Executor) runHelper(ctx context.Context, own *inventory.Container, s *s
 	created, err := e.API.ContainerCreate(runCtx, opts)
 	if err != nil {
 		if runCtx.Err() != nil {
-			return nil, runCtx.Err()
+			return nil, stepEnd(ctx, runCtx)
 		}
 		return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_HELPER, "create")
 	}
@@ -222,10 +227,20 @@ func (e *Executor) runHelper(ctx context.Context, own *inventory.Container, s *s
 	case <-wait.Error:
 	case <-time.After(grace):
 	}
+	return nil, stepEnd(ctx, runCtx)
+}
+
+// stepEnd is the error of a service container stopped early: the operation's own end
+// (cancelled, timed out, agent stopping) as is; a step's own time limit (probe, files,
+// dump) as a typed helper timeout, not as a Docker error.
+func stepEnd(ctx, runCtx context.Context) error {
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return ctx.Err()
 	}
-	return nil, runCtx.Err()
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return fail(agentv1.RestoreFailure_RESTORE_FAILURE_HELPER, "timeout")
+	}
+	return runCtx.Err()
 }
 
 func parseHelperResult(last []byte, status int64) (*HelperResult, error) {

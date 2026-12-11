@@ -192,3 +192,17 @@ func TestBounded(t *testing.T) {
 		t.Fatal("bounded")
 	}
 }
+
+// After a reconnect (Resync with the new sender), Progress frames go to the new connection.
+func TestProgressFollowsReconnect(t *testing.T) {
+	e := &Executor{}
+	var old, cur int
+	r := &run{id: "x", e: e, send: func(*agentv1.Frame) error { old++; return errors.New("connection closed") }}
+	e.latest = r.send
+	r.progress("one", -1)
+	e.ResyncEntries(func(*agentv1.Frame) error { cur++; return nil })
+	r.progress("two", -1)
+	if old != 1 || cur != 1 {
+		t.Fatalf("old %d new %d", old, cur)
+	}
+}

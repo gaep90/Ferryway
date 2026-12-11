@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -71,8 +72,12 @@ func (e *Executor) checkImages(ctx context.Context, d *Description, pull bool) [
 	for _, ref := range refs {
 		st := &agentv1.RestoreImageStatus{Reference: ref, Containers: users[ref]}
 		out = append(out, st)
-		if _, err := e.API.ImageInspect(ctx, ref); err == nil {
+		if im, err := e.API.ImageInspect(ctx, ref); err == nil {
 			st.State = agentv1.RestoreImageState_RESTORE_IMAGE_STATE_PRESENT
+			st.DiffersFromCopy = im.ID != "" && slices.ContainsFunc(d.Containers, func(c DescContainer) bool {
+				return (c.Config.Image == ref || c.Config.Image == "" && c.Image == ref) &&
+					strings.HasPrefix(c.Image, "sha256:") && c.Image != im.ID
+			})
 			continue
 		} else if !cerrdefs.IsNotFound(err) {
 			st.State, st.Reason = agentv1.RestoreImageState_RESTORE_IMAGE_STATE_UNAVAILABLE, "error"

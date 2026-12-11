@@ -38,6 +38,7 @@ type fakeEngine struct {
 	status   map[string]string // container name -> status override
 	health   map[string]string // container name -> health override
 	present  map[string]bool   // image references on the node
+	imageIDs map[string]string // image reference -> local image ID ("" when not set)
 	pullErr  map[string]error
 	distErr  map[string]error
 	pulled   []string
@@ -50,7 +51,7 @@ type fakeEngine struct {
 func newFake() *fakeEngine {
 	return &fakeEngine{Engine: dockerfake.New(), networks: map[string]client.NetworkCreateOptions{},
 		updates: map[string]container.RestartPolicy{}, status: map[string]string{}, health: map[string]string{},
-		present: map[string]bool{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{},
+		present: map[string]bool{}, imageIDs: map[string]string{}, pullErr: map[string]error{}, distErr: map[string]error{}, startedHealth: map[string]string{},
 		startErr: map[string]error{}}
 }
 
@@ -168,10 +169,12 @@ func (f *fakeEngine) ContainerRemove(_ context.Context, id string, _ client.Cont
 
 func (f *fakeEngine) ImageInspect(ctx context.Context, id string, o ...client.ImageInspectOption) (client.ImageInspectResult, error) {
 	f.mu.Lock()
-	ok := f.present[id]
+	ok, imageID := f.present[id], f.imageIDs[id]
 	f.mu.Unlock()
 	if ok {
-		return client.ImageInspectResult{}, nil
+		var r client.ImageInspectResult
+		r.ID = imageID
+		return r, nil
 	}
 	return f.Engine.ImageInspect(ctx, id, o...)
 }
