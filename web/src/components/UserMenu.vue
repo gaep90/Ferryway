@@ -55,7 +55,7 @@ async function signOut() {
 }
 
 const itemClass =
-  "relative flex cursor-default items-center gap-2 rounded-md py-1.5 pr-2 pl-8 text-sm outline-none select-none data-[highlighted]:bg-accent data-[highlighted]:text-foreground";
+  "relative flex cursor-default items-center gap-2 rounded-md py-1.5 pr-2 pl-8 text-sm select-none data-[highlighted]:bg-accent data-[highlighted]:text-foreground";
 const labelClass = "flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase";
 </script>
 

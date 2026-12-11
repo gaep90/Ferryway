@@ -47,7 +47,7 @@ const TEXT: [string, string[]][] = [
   ["code-warning", ["code"]],
 ];
 const NON_TEXT: [string, string[]][] = [
-  ["input", surfaces],
+  ["input", [...surfaces, "accent"]],
   ["ring", surfaces],
   ["primary", ["primary-soft", "card"]],
 ];

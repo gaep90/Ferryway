@@ -163,7 +163,13 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("login-title")).toHaveText("Two-factor code");
     await page.getByTestId("totp-input").fill(await totp.next());
     await page.getByTestId("code-submit").click();
-    await expect(page.getByText(`Signed in as ${ADMIN}`)).toBeVisible();
+    // The user menu at the bottom of the sidebar names the signed-in user.
+    const userMenu = page.getByTestId("user-menu");
+    await expect(userMenu).toContainText(ADMIN);
+    await userMenu.click();
+    await expect(page.getByTestId("user-menu-content")).toContainText(`Signed in as ${ADMIN}`);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("user-menu-content")).toBeHidden();
   });
 
   await test.step("users and audit pages", async () => {

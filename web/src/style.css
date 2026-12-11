@@ -20,7 +20,7 @@
   --fw-muted-foreground: #4a586c;
   --fw-border: #d5dde8;
   /* Control boundaries (inputs, switch track): at least 3:1 on every surface. */
-  --fw-input: #7b8aa0;
+  --fw-input: #718097;
   --fw-overlay: rgb(6 17 31 / 0.6);
   /* Always white: QR codes need a light quiet zone in both themes. */
   --fw-paper: #ffffff;
