@@ -67,15 +67,18 @@ Technical points settled here (none changes an owner decision).
     and maximum 24 h; images 30 min, max 6 h; recreate 60 min, max 6 h; volume, network and policy
     2 min). `deadline_unix_ms` is the delivery deadline only (as in stage 6). Cancel sends SIGINT to
     the service container (the helper interrupts restic), then SIGKILL after 15 s; a read-only
-    restore holds no lock, so nothing is left in the repository.
+    restore holds no lock, so nothing is left in the repository. A step's own limit inside an
+    operation (probe and file writing 2 min, definition dump 10 min) ends as `helper: timeout`,
+    not as a Docker error. Checked on a real Engine with the repository server paused: cancel and
+    timeout end through SIGINT within seconds, no service container left (integration test).
 11. **Results after a lost connection.** Every result is kept in memory (24 h, at most 50) and
     reported in every `Resync` as a `JournalEntry` with the whole `OperationResult` in
     `restore_result` (field 300): there is no result acknowledgement, so a frame sent just before
     the connection dropped may be lost; the central ignores a late duplicate (stage 6 rule "a
     late result is recorded, the state does not change"). A running restore is reported as
     `running`, and in the heartbeat's `current_operation_id`. A result produced after a
-    reconnection is sent on the new connection. Kept in memory only until the stage 6 journal is
-    merged (integrator note 2).
+    reconnection is sent on the new connection, and so are its `Progress` frames. Kept in memory
+    only until the stage 6 journal is merged (integrator note 2).
 12. **Compose recreate.** Files are written back to their original paths by a service container
     with legacy binds of the working directory and of each file's directory outside it (a legacy
     bind creates a missing directory, K4). Identical files are left alone; a different one stops
@@ -103,12 +106,21 @@ Technical points settled here (none changes an owner decision).
     stay, for diagnosis. The Compose route cannot tell what a failed `up` created: those
     containers stay and the central offers to remove the project.
 14. **Health after recreate.** Up = running, not restarting, healthy when it has a healthcheck;
-    polled every second until the health timeout (default 300 s, specification). This is a subset of
+    or exited with code 0 as a run-once container (a service another waits for with
+    `service_completed_successfully`, or one whose restart policy, "no" or on-failure, does not
+    start it again); the exit code is reported. Polled every second until the health timeout
+    (default 300 s, specification), which also bounds each dependency wait of the description
+    route: `service_started` (running or exited 0), `service_healthy`, and
+    `service_completed_successfully` (exit 0; another code fails `not_healthy` at once). A
+    dependency that does not get there leaves the containers already started, states reported. This is a subset of
     the stage 6 rule (no 10 s stability window); the integrator may swap in the stage 6 function.
 15. **Existing names.** Volume: same driver and options → `existed` (labels reported, not
     changed); other settings → `conflict`. Network: driver, internal, IPv6, the options given and
     the IPAM pools given compared (a gateway the engine chose is not a difference, K8) →
-    `existed` or `conflict` with the setting names. Recreate: any container of the project or with
+    `existed` or `conflict` with the setting names (attachable and the IPAM driver included);
+    labels are reported (`labels_differ`), not a conflict, as for volumes: a network made by hand
+    without Compose's labels is `existed` + `labels_differ`, and the central decides (whether
+    Compose then adopts it is not tested here). Recreate: any container of the project or with
     a described name → `stack_exists` (migration check "Nomi").
 16. **Checks on creation parameters.** Volume: Docker name rule, no 64-hex (anonymous) names,
     local options limited to `type`, `o`, `device`, types `none` (bind-backed, `o=bind`, device
@@ -120,9 +132,18 @@ Technical points settled here (none changes an owner decision).
     registry (`DistributionInspect`, `pullable`); else `unavailable` with `not_found`,
     `unauthorized`, `unreachable` or `error`. The Engine API carries no registry credentials, so an
     image of a private registry, like a locally built one, must already be on the node (or be
-    imported by the migration's image operations).
+    imported by the migration's image operations). A present image whose local ID is not the one
+    the copy recorded is flagged `differs_from_copy` (informational: an updated tag, another
+    architecture, or another image store reports another ID). Engine errors of a container create
+    or start are logged as a class only (`not_found`, `conflict`, ...): their text can echo the
+    configuration.
 18. **Restart policy.** `SET_NO` sets "no" on every container of the stack and returns the previous
-    policies; `RESTORE` puts back the given ones (stateless: the central keeps them). A stack with
+    policies; `RESTORE` puts back the given ones (the central keeps them). Before changing any,
+    `SET_NO` journals the previous policies by container ID in the agent's state directory
+    (`restore-policies/`, mode 0600, atomic write; records older than 30 days ignored): a repeated
+    `SET_NO` (result lost, agent restarted) returns the journaled policy of a container it already
+    set to "no"; a `RESTORE` drops the record; a journal that cannot be written fails `state`
+    before anything changes. A stack with
     no container (Portainer's stop removes them, C5) is not an error; missing containers are listed.
     The result lists the containers running at the end.
 19. **Protected host paths.** A restore runs `--delete`, so any host path it writes (bind folder,
@@ -146,10 +167,11 @@ Technical points settled here (none changes an owner decision).
     container's network mode and networks; the probe, file writer and Compose containers have no
     network (Compose talks to the Engine through the socket; the Engine pulls).
 21. **Leftover service containers.** At start, before the channel opens, the agent removes every
-    container labelled `io.ferryway.component=service` with an `io.ferryway.operation` label (only
-    restore service containers carry it today): after an agent crash restic must not keep writing
-    into a volume nobody follows. The operation itself stays `unknown` on the central until an
-    administrator closes it (no journal yet, integrator note 2).
+    container labelled `io.ferryway.component=service`, `io.ferryway.restore=true` and
+    `io.ferryway.operation=<id>`: after an agent crash restic must not keep writing into a volume
+    nobody follows. The backup's service containers carry the same operation label but not the
+    restore one, and stage 6 sweeps them itself. The operation stays `unknown` on the central until
+    an administrator closes it (no journal yet, integrator note 2).
 22. **Pulled images are inspected again** before being reported `pulled` (a pull stream can end
     without the image).
 23. **Targets belong to the stack.** With `stack_key` set, a volume target must be the copy's own
@@ -200,6 +222,12 @@ Technical points settled here (none changes an owner decision).
     `restic ls <snapshot> <source>` (not recursive: the directory and its entries) for every item:
     `source_missing` or `unsupported_path` (not a directory) before anything is written, since the
     restore container's legacy bind creates a missing bind folder.
+28. **Agent stopping.** On SIGTERM the agent cancels the running restore before closing the
+    channel: no new operation is admitted, the service container gets SIGINT, 3 s of grace
+    (Docker's default stop timeout is 10 s), then is removed; the agent waits up to 7 s for the
+    result (`cancelled`, detail `cancelled: agent_stopping`) to be sent and kept, then closes the
+    channel. A restore never goes on writing after the agent is gone; the log line is the local
+    record until the journal (integrator note 2).
 
 ## Operations (agent)
 
@@ -215,7 +243,7 @@ file content or Compose output).
 | `restore.data` | repository, data snapshot id, stack_key or "", items (volume source→target, bind path), overwrite_nonempty, timeout | check all, probe all, then per item: `restic ls` root, `restore --delete`, root fix | volume_missing, volume_not_local, in_use, used_outside_stack, target_not_empty, source_missing, repository, restic |
 | `restore.images.check` | repository, meta snapshot id, pull | dump the bundle, check images | definition_missing, image_unavailable |
 | `restore.stack.recreate` | repository, meta snapshot id, source (compose files / description), confirm_overwrite_files, pull, health timeout | dump the bundle, check names and images, write files + Compose up, or create + start from the description, wait healthy | stack_exists, image_unavailable, files_differ, compose, network_missing, volume_missing, start, not_healthy |
-| `restore.restart_policy` | stack_key, SET_NO or RESTORE (+ policies) | update restart policies | docker |
+| `restore.restart_policy` | stack_key, SET_NO or RESTORE (+ policies) | journal the previous policies (SET_NO), update restart policies | docker, state |
 
 Repository access: `rest:https://<agent endpoint>/repo/<destination uuid>/<repository uuid>/`
 (stage 5 route; no user-info, query or fragment) and the repository password. The password, the
@@ -339,8 +367,9 @@ certificates from `testpki`, creates a repository, a data snapshot laid out like
 `restic/restic:0.20.0` plus the read-only mounted test binary as the helper image. Every object is
 named `${FW_IT_PREFIX:-fw-it-restore}-*` and removed at the end.
 
-Checked on Engine 29.10 (10 Dec, `FW_IT_PREFIX=wa10-it`, all passed; 11 subtests): volume create, existed and
-conflict; network create, existed (engine-chosen gateway ignored) and conflict; restore into a new
+Checked on Engine 29.10 (11 Dec, `FW_IT_PREFIX=wa10-fx`, all passed; 12 subtests): volume create, existed and
+conflict; network create, existed (engine-chosen gateway ignored) and conflict, a network made by
+hand without labels `existed` + `labels_differ`; restore into a new
 volume through mutual TLS with `--no-lock` and the restricted profile, manifest identical to the
 source including the root (owner 999, mode 0700); `target_not_empty`, `in_use`,
 `used_outside_stack`; in-place restore after changes (extra files deleted, identical again);
@@ -352,8 +381,9 @@ directory, `.env` applied, working-dir label right), then `files_differ` after a
 pull test against a refused local registry (`unavailable`/`unreachable`, with and without pull);
 recreate from a real description built with `definition.DescribeContainer` (user network with
 alias and fixed address, healthcheck, restart policy, a sidecar in the first container's network
-namespace): the description read again after the recreate is byte-identical; no service
-container left.
+namespace): the description read again after the recreate is byte-identical; with the
+repository server paused, a cancel and a 5 s timeout end through SIGINT inside the stop grace,
+service containers removed; no service container left.
 
 ## Evidence (stage 10 checks, `spikes/stage10/`)
 
@@ -397,7 +427,9 @@ missing build-only image exits 1 and builds nothing.
    (one long operation per node): replace `Executor.admit`'s own slot with it.
 2. **Journal:** restore results live in memory. Move them to the stage 6 journal (kind
    `restore.*`, no secrets) so an agent restart still reports them; the protocol field
-   `JournalEntry.restore_result` stays.
+   `JournalEntry.restore_result` stays. Set stage 6's `JournalEntry.type` (field 201) on the
+   restore entries when merging (not in this branch). The restart-policy record (resolved point
+   18) may move into that journal too.
 3. **restic in the agent image** is added by stage 6 (`ResticBinary = /usr/local/bin/restic`; align
    the path). The helper subcommand is `restore-helper`; stage 6's backup helper can share
    `resticEnv`.
@@ -406,9 +438,10 @@ missing build-only image exits 1 and builds nothing.
 5. **Log lines:** restore operations send `Progress` only; route their step messages through the
    stage 6 `LogLines` sequence when it exists.
 6. **Health rule:** swap `waitUp` for the stage 6 rule (10 s stability window) when merged.
-7. **Service container labels:** restore uses `io.ferryway.component=service` (as `svc`) plus
-   `io.ferryway.operation=<id>`; the stage 6 design names `ferryway.service=1` and
-   `ferryway.operation=<id>`. Pick one set; the start sweep (resolved point 21) keys on it.
+7. **Service container labels:** restore and the stage 6 backup both use
+   `io.ferryway.component=service` and `io.ferryway.operation=<id>`; restore adds
+   `io.ferryway.restore=true` and its start sweep (resolved point 21) keys on it, so it never
+   removes a backup container. Merging the two sweeps into one is optional.
 8. **Heartbeat:** `current_operation_id` now reports the running restore (optional interface in
    `channel.go`); stage 6 must report the backup the same way.
 9. **Spike report:** the stage 10 tool checks have scripts only (`spikes/stage10/`); their
