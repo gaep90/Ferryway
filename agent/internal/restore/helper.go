@@ -106,23 +106,23 @@ type HelperCompose struct {
 
 // HelperRequest is the one JSON document the agent writes on the helper's stdin.
 type HelperRequest struct {
-	Action        string         `json:"action"`
-	Repo          *HelperRepo    `json:"repo,omitempty"`
-	Snapshot      string         `json:"snapshot,omitempty"`
-	Source        string         `json:"source,omitempty"` // path inside the snapshot
-	Target        string         `json:"target,omitempty"` // mount point inside the container
-	AllowNonEmpty bool           `json:"allow_non_empty,omitempty"`
-	Probe         []string       `json:"probe,omitempty"`
-	Paths         []string       `json:"paths,omitempty"`   // probe: host paths to resolve under HostRoot
-	Sources       []string       `json:"sources,omitempty"` // sources: paths inside the snapshot
+	Action        string      `json:"action"`
+	Repo          *HelperRepo `json:"repo,omitempty"`
+	Snapshot      string      `json:"snapshot,omitempty"`
+	Source        string      `json:"source,omitempty"` // path inside the snapshot
+	Target        string      `json:"target,omitempty"` // mount point inside the container
+	AllowNonEmpty bool        `json:"allow_non_empty,omitempty"`
+	Probe         []string    `json:"probe,omitempty"`
+	Paths         []string    `json:"paths,omitempty"`   // probe: host paths to resolve under HostRoot
+	Sources       []string    `json:"sources,omitempty"` // sources: paths inside the snapshot
 	// HostSources are the sources restored into a host directory (bind folder, device of a
 	// bind-backed volume): listed recursively, device nodes and setuid/setgid files refused.
-	HostSources []string `json:"host_sources,omitempty"`
-	DumpPath      string         `json:"dump_path,omitempty"`
-	Roots         []string       `json:"roots,omitempty"` // write-files: mounted directories
-	Files         []HelperFile   `json:"files,omitempty"`
-	Confirm       bool           `json:"confirm,omitempty"`
-	Compose       *HelperCompose `json:"compose,omitempty"`
+	HostSources []string       `json:"host_sources,omitempty"`
+	DumpPath    string         `json:"dump_path,omitempty"`
+	Roots       []string       `json:"roots,omitempty"` // write-files: mounted directories
+	Files       []HelperFile   `json:"files,omitempty"`
+	Confirm     bool           `json:"confirm,omitempty"`
+	Compose     *HelperCompose `json:"compose,omitempty"`
 }
 
 // RestoreSummary is restic's restore summary (keys omitted when zero, so all optional).
