@@ -74,6 +74,7 @@ type Executor struct {
 	Identity func() (*state.Identity, error) // the node's client certificate for restic
 	Log      *slog.Logger
 	Now      func() time.Time
+	StateDir string // the agent's state directory: journal of the policies SET_NO replaced
 
 	// Service containers. Production leaves these empty: the agent's own image and binary.
 	HelperImage  string        // image of the service containers; "" = the agent's own image
@@ -85,6 +86,9 @@ type Executor struct {
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
+
+	policyOnce sync.Once
+	policies   *policyStore
 
 	mu      sync.Mutex
 	running string
@@ -141,6 +145,11 @@ func (e *Executor) now() time.Time {
 		return e.Now()
 	}
 	return time.Now()
+}
+
+func (e *Executor) policyStore() *policyStore {
+	e.policyOnce.Do(func() { e.policies = &policyStore{dir: e.StateDir} })
+	return e.policies
 }
 
 func (e *Executor) log() *slog.Logger {

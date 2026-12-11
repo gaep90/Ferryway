@@ -1,6 +1,8 @@
 package restore
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -226,5 +228,56 @@ func TestProtectedPath(t *testing.T) {
 	}
 	if !protectedPath("/data", "/data/docker") || !protectedPath("/data/docker/x", "/data/docker") {
 		t.Error("a custom Docker root and its parents are protected")
+	}
+}
+
+// SET_NO journals the previous policies before changing them: a repeated SET_NO, also
+// from a restarted agent (a new executor on the same state directory), returns them
+// again instead of "no"; a RESTORE drops the record.
+func TestRestartPolicyJournal(t *testing.T) {
+	h := newHarness(t)
+	dir := t.TempDir()
+	h.e.StateDir = dir
+	web := composeContainer("wa10-app", "web", "running") // unless-stopped
+	h.f.AddContainer(web.JSON())
+	prevOf := func(res *agentv1.OperationResult) string {
+		t.Helper()
+		ps := res.GetRestoreRestartPolicy().GetPrevious()
+		if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(ps) != 1 {
+			t.Fatalf("got %v", res)
+		}
+		return ps[0].GetName()
+	}
+	res, _ := h.do(policyOp("j1"))
+	if got := prevOf(res); got != "unless-stopped" {
+		t.Fatalf("previous %s", got)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, policyDir, "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("journal files %v", files)
+	}
+	if fi, err := os.Stat(files[0]); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("journal file mode: %v %v", fi, err)
+	}
+	// The agent restarts: a new executor, same state directory, the result was lost.
+	h.e = &Executor{API: h.f, Scanner: h.e.Scanner, Identity: h.e.Identity, StateDir: dir, helper: h.e.helper}
+	res, _ = h.do(policyOp("j2"))
+	if got := prevOf(res); got != "unless-stopped" {
+		t.Fatalf("retry after restart: previous %s, want the journaled one", got)
+	}
+	res, _ = h.do(&agentv1.Operation{OperationId: "j3", Type: TypeRestartPolicy, TypedParams: &agentv1.Operation_RestoreRestartPolicy{
+		RestoreRestartPolicy: &agentv1.RestoreRestartPolicyParams{StackKey: "compose:wa10-app",
+			Action: agentv1.RestorePolicyAction_RESTORE_POLICY_ACTION_RESTORE, Policies: res.GetRestoreRestartPolicy().GetPrevious()}}})
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("got %v", res)
+	}
+	if files, _ := filepath.Glob(filepath.Join(dir, policyDir, "*.json")); len(files) != 0 {
+		t.Fatalf("record kept after RESTORE: %v", files)
+	}
+	// Set to "no" by hand afterwards: a new SET_NO reports "no".
+	h.f.updates[web.ID] = container.RestartPolicy{Name: container.RestartPolicyDisabled}
+	res, _ = h.do(policyOp("j4"))
+	if got := prevOf(res); got != "no" {
+		t.Fatalf("previous %s", got)
 	}
 }

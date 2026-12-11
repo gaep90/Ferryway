@@ -608,6 +608,7 @@ enum RestoreFailure {
   RESTORE_FAILURE_OWN_CONTAINER = 27;      // the agent could not find its own container
   RESTORE_FAILURE_UNSAFE_SETTING = 28;     // the definition asks for host-level access (privileged, ...)
   RESTORE_FAILURE_TARGET_OUTSIDE_STACK = 29; // the target does not belong to the stack being restored
+  RESTORE_FAILURE_STATE = 30;              // the agent could not write its state directory
 }
 
 // restore.volume.create: create a volume with the settings the central read from the
@@ -788,7 +789,10 @@ message RestoreRestartPolicyParams {
 
 message RestoreRestartPolicyResult {
   RestoreFailure failure = 1;
-  repeated RestoreContainerPolicy previous = 2; // before the change, for a later RESTORE
+  // Before the change, for a later RESTORE. SET_NO journals them in the agent's state
+  // directory first: a repeated SET_NO (lost result, agent restart) returns the journaled
+  // policy of a container it already set to "no", until a RESTORE of the stack.
+  repeated RestoreContainerPolicy previous = 2;
   repeated RestoreContainerPolicy applied = 3;
   repeated string missing = 4;             // RESTORE: containers not found (tolerated)
   repeated string running = 5;             // containers running at the end

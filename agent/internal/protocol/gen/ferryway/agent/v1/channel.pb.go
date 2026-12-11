@@ -707,6 +707,7 @@ const (
 	RestoreFailure_RESTORE_FAILURE_OWN_CONTAINER        RestoreFailure = 27 // the agent could not find its own container
 	RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING       RestoreFailure = 28 // the definition asks for host-level access (privileged, ...)
 	RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK RestoreFailure = 29 // the target does not belong to the stack being restored
+	RestoreFailure_RESTORE_FAILURE_STATE                RestoreFailure = 30 // the agent could not write its state directory
 )
 
 // Enum value maps for RestoreFailure.
@@ -742,6 +743,7 @@ var (
 		27: "RESTORE_FAILURE_OWN_CONTAINER",
 		28: "RESTORE_FAILURE_UNSAFE_SETTING",
 		29: "RESTORE_FAILURE_TARGET_OUTSIDE_STACK",
+		30: "RESTORE_FAILURE_STATE",
 	}
 	RestoreFailure_value = map[string]int32{
 		"RESTORE_FAILURE_UNSPECIFIED":          0,
@@ -774,6 +776,7 @@ var (
 		"RESTORE_FAILURE_OWN_CONTAINER":        27,
 		"RESTORE_FAILURE_UNSAFE_SETTING":       28,
 		"RESTORE_FAILURE_TARGET_OUTSIDE_STACK": 29,
+		"RESTORE_FAILURE_STATE":                30,
 	}
 )
 
@@ -6413,9 +6416,12 @@ func (x *RestoreRestartPolicyParams) GetPolicies() []*RestoreContainerPolicy {
 }
 
 type RestoreRestartPolicyResult struct {
-	state         protoimpl.MessageState    `protogen:"open.v1"`
-	Failure       RestoreFailure            `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.RestoreFailure" json:"failure,omitempty"`
-	Previous      []*RestoreContainerPolicy `protobuf:"bytes,2,rep,name=previous,proto3" json:"previous,omitempty"` // before the change, for a later RESTORE
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Failure RestoreFailure         `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.RestoreFailure" json:"failure,omitempty"`
+	// Before the change, for a later RESTORE. SET_NO journals them in the agent's state
+	// directory first: a repeated SET_NO (lost result, agent restart) returns the journaled
+	// policy of a container it already set to "no", until a RESTORE of the stack.
+	Previous      []*RestoreContainerPolicy `protobuf:"bytes,2,rep,name=previous,proto3" json:"previous,omitempty"`
 	Applied       []*RestoreContainerPolicy `protobuf:"bytes,3,rep,name=applied,proto3" json:"applied,omitempty"`
 	Missing       []string                  `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"` // RESTORE: containers not found (tolerated)
 	Running       []string                  `protobuf:"bytes,5,rep,name=running,proto3" json:"running,omitempty"` // containers running at the end
@@ -7079,7 +7085,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	" BACKUP_FAILURE_RESTART_UNHEALTHY\x10\x0e\x12\x1e\n" +
 	"\x1aBACKUP_FAILURE_INTERRUPTED\x10\x0f\x12$\n" +
 	" BACKUP_FAILURE_SERVICE_CONTAINER\x10\x10\x12#\n" +
-	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11*\x87\b\n" +
+	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11*\xa2\b\n" +
 	"\x0eRestoreFailure\x12\x1f\n" +
 	"\x1bRESTORE_FAILURE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_FAILURE_NONE\x10\x01\x12\x1a\n" +
@@ -7111,7 +7117,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1dRESTORE_FAILURE_STACK_UNKNOWN\x10\x1a\x12!\n" +
 	"\x1dRESTORE_FAILURE_OWN_CONTAINER\x10\x1b\x12\"\n" +
 	"\x1eRESTORE_FAILURE_UNSAFE_SETTING\x10\x1c\x12(\n" +
-	"$RESTORE_FAILURE_TARGET_OUTSIDE_STACK\x10\x1d*n\n" +
+	"$RESTORE_FAILURE_TARGET_OUTSIDE_STACK\x10\x1d\x12\x19\n" +
+	"\x15RESTORE_FAILURE_STATE\x10\x1e*n\n" +
 	"\x0fRestoreItemKind\x12!\n" +
 	"\x1dRESTORE_ITEM_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18RESTORE_ITEM_KIND_VOLUME\x10\x01\x12\x1a\n" +

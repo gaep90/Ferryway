@@ -140,6 +140,7 @@ class RestoreFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESTORE_FAILURE_OWN_CONTAINER: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_UNSAFE_SETTING: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_TARGET_OUTSIDE_STACK: _ClassVar[RestoreFailure]
+    RESTORE_FAILURE_STATE: _ClassVar[RestoreFailure]
 
 class RestoreItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -264,6 +265,7 @@ RESTORE_FAILURE_STACK_UNKNOWN: RestoreFailure
 RESTORE_FAILURE_OWN_CONTAINER: RestoreFailure
 RESTORE_FAILURE_UNSAFE_SETTING: RestoreFailure
 RESTORE_FAILURE_TARGET_OUTSIDE_STACK: RestoreFailure
+RESTORE_FAILURE_STATE: RestoreFailure
 RESTORE_ITEM_KIND_UNSPECIFIED: RestoreItemKind
 RESTORE_ITEM_KIND_VOLUME: RestoreItemKind
 RESTORE_ITEM_KIND_BIND: RestoreItemKind
