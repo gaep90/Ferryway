@@ -772,6 +772,30 @@ Integrator notes are marked **(integrator)**.
   - **P7:** stop the central's `app` and `caddy` during the copy. The stack restarts after the grace, then the central starts again; the operation goes from `unknown` to its real outcome, and logs are complete (no gaps in `seq`).
   - Also: cancel during the copy; downtime limit with a short limit and throttled upload; stale lock removed once; incomplete copy (unreadable file).
   - Acceptance tests closed: P4 (manual part), P5, P6, P7.
+- **E2E as built (`tests/e2e/backup.py`, 11 Dec).** Differences from the plan above, all
+  technical choices recorded here:
+  - The fixture is a `db` with a healthcheck and a named volume plus a `web` depending on it with
+    a bind folder (no `network_mode` sidecar: the order rules are covered by the Go tests), and a
+    standalone container with a volume; no restart policy, so after a node restart only the agent
+    starts them again; `stop_grace_period: 1s` (busybox `sleep` ignores SIGTERM).
+  - Slow copies come from a `hashlimit` rule in the node engine's FORWARD chain (bytes sent to the
+    agent port above 512 KiB/s are dropped) plus fresh random data before each slowed copy; no
+    test setting exists in the product.
+  - The central never sends `repository_unreachable_grace_s` (agent default 5 min), so P5 and P7
+    use the stack's downtime limit of 1 minute (the API minimum) as the bound; the outcome is
+    `failed` (`downtime_limit`). The tests assert "failed, stack touched, restarted", not the
+    reason.
+  - P5 disconnects the agent and the service container from the engine's network (the engine
+    itself stays reachable for the test); "one execution" is one stop and one start event per
+    container, one journal entry and one operation.
+  - P6 runs twice: `docker kill` + `docker start` of the agent, then of the whole node engine
+    (power loss; the engines keep `/run` on a tmpfs like a real host, see the e2e README).
+  - P7 stops `app` and `caddy` with Compose and starts them again; the session survives.
+  - Also covered: P8, P9 and the data part of P3 with the node certificates through the agent port
+    during real backups (stage 5 closed them with `./dev py-test-data`); a copy and `restic check`
+    after all faults; a copy to an SFTP destination restored with plain restic.
+  - Not covered yet: cancel during the copy, the downtime limit on a healthy repository, the
+    stale-lock retry and an incomplete copy (unreadable file).
 
 ## Timeouts
 

@@ -54,6 +54,7 @@ from fwe2e import (
     AGENT_HOST,
     AGENT_NETWORK,
     BUSYBOX_IMAGE,
+    DEFAULT_AGENT_IMAGE,
     Api,
     CentralDownError,
     E2EError,
@@ -843,6 +844,10 @@ def test_backup(
 ) -> None:
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
+    # Stage 4 points the agent image at its Portainer registry; the shown commands of this part
+    # must name the default image again (``Stack.adapt_command`` replaces it with this build).
+    image = {"agent_image": DEFAULT_AGENT_IMAGE}
+    api.call("PATCH", "/settings/nodes", image, {STEP_UP: totp.next_code()})
     c_engine, d_engine = start_engines(stack)
     deploy(stack, c_engine, d_engine)
     with tempfile.TemporaryDirectory() as work:

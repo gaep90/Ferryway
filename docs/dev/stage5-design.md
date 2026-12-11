@@ -48,7 +48,8 @@ Technical points settled while building stage 5; the sections below are updated 
    backup stage will. P8, P9 and the data part of P3 are closed by `./dev py-test-data`: the
    node's restic goes through Caddy (the deploy Caddyfile, only paths and port rewritten),
    `forward_auth` to the real permission endpoint, and append-only rclone; no Docker image is
-   built (binaries copied out of the pinned images). The containerised e2e run comes later.
+   built (binaries copied out of the pinned images). Since 11 Dec `./dev e2e`
+   (`tests/e2e/backup.py`) repeats them with real backups, in the built images.
 6. **The stack's destination is a table of its own** (`stack_destinations`, stack id as primary
    key): adding a foreign key to `stacks` would rebuild that table on SQLite (see 0003).
 7. **A stack with a repository does not change destination** (409 `stack_has_repository`): its
@@ -476,7 +477,7 @@ destination. Repositories tab: stack, path, status. Observers see everything exc
   wrong password and wrong key refused, free space with `shell_type=none`, repository creation,
   key authentication with `key_pem`.
 - Not covered yet: SMB, FTP and S3 against real servers through Ferryway (D1 covered them for
-  rclone itself); the containerised e2e run.
+  rclone itself). The containerised e2e run covers local and SFTP destinations (11 Dec).
 
 ## Open questions
 
