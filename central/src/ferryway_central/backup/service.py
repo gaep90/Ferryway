@@ -131,6 +131,8 @@ class BackupService:
         self._last_meta_retry: datetime | None = None
         self._last_purge: datetime | None = None
         self._backup_ids: set[UUID] = set()
+        self._meta_busy: set[UUID] = set()
+        """Copies whose metadata snapshot is being written (one writer per copy)."""
 
     # --- tasks ------------------------------------------------------------------------------
 
@@ -1068,6 +1070,9 @@ class BackupService:
         )
 
     async def _metadata(self, copy_id: UUID, op_id: UUID | None) -> bool:
+        if copy_id in self._meta_busy:
+            return False
+        self._meta_busy.add(copy_id)
         ok = True
         message: str | None = None
         try:
@@ -1076,6 +1081,8 @@ class BackupService:
             ok = False
             message = str(err)
             log.warning("metadata snapshot of copy %s not written: %s", copy_id, err)
+        finally:
+            self._meta_busy.discard(copy_id)
         if op_id is None:
             return ok
         async with self.runtime.session_factory() as db:
@@ -1392,10 +1399,15 @@ class BackupService:
             self.kick(node_id)
         if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
             self._last_meta_retry = now
-            self.spawn(self.retry_metadata())
+            self.spawn(self._meta_round())
         if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
             self._last_purge = now
             await self.purge(now)
+
+    async def _meta_round(self) -> None:
+        """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan."""
+        await self.retry_metadata()
+        await self.scan_orphans()
 
     async def retry_metadata(self) -> int:
         """Write the metadata snapshot of every copy still ``meta_pending``; returns how many
@@ -1417,18 +1429,36 @@ class BackupService:
     async def scan_orphans(self, now: datetime | None = None) -> int:
         """Data snapshots without a catalogue copy, in repositories written in the last 7
         days (B4): a known operation gets its copy row (metadata follows); an unknown one
-        raises the "unknown copy" alert. Returns the number of copies added."""
+        raises the "unknown copy" alert. Returns the number of copies added.
+
+        The repositories are those of recent copies and of recent backup operations: a first
+        copy whose result had no snapshot id (agent warning ``copy_outcome_unknown``) has no
+        copy row yet."""
         now = now or utcnow()
+        since = now - m.ORPHAN_SCAN_WINDOW
         async with self.runtime.session_factory() as db:
-            repos = list(
+            repos = set(
                 await db.scalars(
                     select(BackupCopy.repository_id)
-                    .where(BackupCopy.created_at >= now - m.ORPHAN_SCAN_WINDOW)
+                    .where(BackupCopy.created_at >= since)
                     .distinct()
                 )
             )
+            repos.update(
+                r
+                for r in await db.scalars(
+                    select(Operation.repository_id)
+                    .where(
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.repository_id.is_not(None),
+                        Operation.created_at >= since,
+                    )
+                    .distinct()
+                )
+                if r is not None
+            )
         added = 0
-        for repository_id in repos:
+        for repository_id in sorted(repos):
             try:
                 snaps = await self.runtime.backup_storage.restic(repository_id).snapshots(
                     ["fw-kind=data"]
@@ -1476,7 +1506,7 @@ class BackupService:
                     db.add(copy)
                     await db.commit()
                     added += 1
-                    self.spawn(self._metadata(copy.id, None))
+                    self.spawn(self._metadata(copy.id, op.id))
         return added
 
     async def purge(self, now: datetime | None = None) -> int:

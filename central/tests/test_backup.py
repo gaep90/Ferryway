@@ -683,6 +683,42 @@ def test_orphan_scan(env: Env, node: EnrolledNode) -> None:
     assert ("unknown_copy", "9" * 64) in env.alerts.events
 
 
+def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
+    env: Env, node: EnrolledNode
+) -> None:
+    """Agent-restart recovery: restic ended while the agent was down, so the result has no
+    snapshot id (warning ``copy_outcome_unknown``) and the stack has no copy yet; the scan
+    still looks in the operation's repository and completes the copy from the tagged
+    snapshot."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        result = backup_result(op_id, snapshot="")
+        result.backup.warnings.append("copy_outcome_unknown")
+        send(ws, pb.Frame(operation_result=result))
+        env.wait_state(op_id, "succeeded")
+        assert env.op(op_id)["copy"] is None
+        env.storage.restic_.snapshots_result = [
+            {
+                "id": SNAP_1,
+                "time": "2026-12-10T10:00:02Z",
+                "tags": [f"fw-op={op_id}", "fw-kind=data"],
+                "summary": {"total_bytes_processed": 207, "data_added": 180},
+            }
+        ]
+        assert call(env.client, runtime.backups.scan_orphans) == 1
+        assert call(env.client, runtime.backups.scan_orphans) == 0
+
+        def copied() -> bool:
+            copy = env.op(op_id)["copy"]
+            return bool(copy and copy["data_snapshot_id"] == SNAP_1)
+
+        wait_until(copied)
+
+
 def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:
     client, c, admin = env.client, env.c, env.admin
     with agent_session(env.agent, node) as (ws, _):
