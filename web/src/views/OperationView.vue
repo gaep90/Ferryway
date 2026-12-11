@@ -58,6 +58,9 @@ const follow = ref(true);
 const logBox = ref<HTMLElement | null>(null);
 
 const active = computed(() => !!op.value && isActive(op.value.state));
+// The agent's result makes a backup final; the central's own steps (metadata snapshot, close)
+// may still run for a while after it, and their outcome and the copy are shown only then.
+const settled = computed(() => !!op.value && !active.value && !op.value.steps.some((s) => s.state === "running"));
 
 async function loadLogs(background: boolean) {
   if (logDone.value) return;
@@ -82,8 +85,8 @@ async function loadLogs(background: boolean) {
 }
 
 async function load(run: PollRun = { background: false }) {
-  // A finished operation does not change any more: one last read, then the timer idles.
-  if (op.value && !active.value && logDone.value && run.background) return;
+  // A finished operation whose steps have all ended does not change any more: the timer idles.
+  if (settled.value && logDone.value && run.background) return;
   try {
     op.value = await activityApi.get(id.value, { background: run.background });
     loadError.value = "";

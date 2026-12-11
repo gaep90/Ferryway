@@ -5,10 +5,10 @@ containers started with the command the central shows or installed through Porta
 Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api   (about 15 minutes: stages 3-4 ~9, backup ~6)
+./dev e2e      # API test: tests/e2e/run.py api   (about 15-16 minutes: stages 3-4 ~7, backup ~8)
 ./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 3 minutes)
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
-FW_E2E_PART=backup ./dev e2e   # development only: setup, then the backup checks (~7 minutes)
+FW_E2E_PART=backup ./dev e2e   # development only: setup, then the backup checks (~8 minutes)
 ```
 
 ## How it runs
@@ -165,5 +165,5 @@ a condition (operation state or step, container state), never a fixed sleep.
 - After the faults: a normal copy succeeds, plain `restic check` passes; the standalone
   container's copy on the SFTP destination restores with plain restic, same hashes.
 - No operation ends with a step still running; repository passwords, node keys and the SFTP
-  password never appear in an API answer or a log, the master key and the one-time secrets never
-  in a log.
+  password never appear in an API answer (operation logs and audit log included) or a log, the
+  master key and the one-time secrets never in a log.

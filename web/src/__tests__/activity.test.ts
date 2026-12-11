@@ -1,7 +1,7 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component } from "vue";
-import type { ActivityDetail, ActivityOperation } from "@/api/types";
+import type { ActivityDetail, ActivityOperation, ActivityStep, ActivityStepState } from "@/api/types";
 import { BACKGROUND_HEADER } from "@/api/client";
 import { useAuthStore } from "@/stores/auth";
 import ActivityView from "@/views/ActivityView.vue";
@@ -201,6 +201,7 @@ describe("Operation page", () => {
 
   it("stops polling a finished operation once its log is complete and shows the result", async () => {
     const done = detail({
+      steps: STEPS.map((s): ActivityStep => ({ ...s, state: s.name === "health" ? "failed" : "done" })),
       status: "failed",
       state: "failed",
       failure_reason: "restart_unhealthy",
@@ -252,6 +253,32 @@ describe("Operation page", () => {
     expect(w.text()).toContain("late line after the result");
     expect(api.find("GET", `/operations/${OP}/logs`)).toHaveLength(6);
     expect(api.find("GET", `/operations/${OP}`)).toHaveLength(6);
+    w.unmount();
+  });
+
+  it("keeps polling a finished backup while the central's metadata step still runs", async () => {
+    // The agent's result makes the operation final; the metadata snapshot follows (seen in the
+    // end-to-end test): the page must not idle with that step shown as running.
+    const steps = (metadata: "running" | "done"): ActivityStep[] =>
+      STEPS.map((s) => {
+        const state: ActivityStepState = s.name === "metadata" ? metadata : s.name === "close" && metadata === "running" ? "pending" : "done";
+        return { ...s, state };
+      });
+    const final = { status: "succeeded", state: "succeeded", progress: null, can_cancel: false, finished_at: "2026-12-10T10:05:00Z" } as const;
+    const running = detail({ ...final, steps: steps("running") });
+    const finished = detail({ ...final, steps: steps("done") });
+    const api = mockApi({
+      [`GET /operations/${OP}`]: [...Array(6).fill({ body: running }), { body: finished }],
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, ADMIN, `/activity/${OP}`);
+    await vi.advanceTimersByTimeAsync(20_000);
+    // The log was complete after three empty reads, yet the operation is read until the
+    // metadata step ends (7 reads), then the page stops asking.
+    expect(api.find("GET", `/operations/${OP}`)).toHaveLength(7);
+    expect(w.get('[data-testid="step-metadata"]').text()).toContain("Done");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(api.find("GET", `/operations/${OP}`)).toHaveLength(7);
     w.unmount();
   });
 

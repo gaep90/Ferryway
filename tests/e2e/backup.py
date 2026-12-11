@@ -501,7 +501,8 @@ def restic(ctx: Ctx, repo_id: str, script: str, sftp: bool = False) -> str:
 def in_backup_folder(ctx: Ctx, script: str) -> str:
     """A shell script in a busybox container with the destination folder at /b (read-only)."""
     return sh(
-        "docker", "run", "--rm", "--label", f"fw-e2e={ctx.stack.project}", "--network", "none",
+        "docker", "run", "--rm", "--name", f"{ctx.stack.project}-ls",
+        "--label", f"fw-e2e={ctx.stack.project}", "--network", "none",
         "-v", f"{ctx.stack.project}_backup:/b:ro", BUSYBOX_IMAGE, "sh", "-c", script,
     ).stdout  # fmt: skip
 
@@ -821,6 +822,10 @@ def check_leaks(ctx: Ctx) -> None:
     """Repository passwords, node keys and the SFTP password never in an API answer or a log;
     the master key and the one-time secrets of setup and enrolment never in a log."""
     values = [*ctx.hidden, *(repo_password(ctx.master_key, r) for r in ctx.repos.values())]
+    ctx.api.call("GET", "/audit?limit=500")
+    for stack_id in ctx.stacks.values():
+        for op in ctx.api.call("GET", f"/operations?stack_id={stack_id}")["items"]:
+            ctx.api.call("GET", f"/operations/{op['id']}/logs?limit=1000")
     for where, text in ctx.api.answers:
         check_no_leak(f"the answer of {where}", text, values)
     values += [*ctx.secrets, ctx.master_key]
