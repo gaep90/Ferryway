@@ -129,6 +129,13 @@ function outcomeLabel(state: string): string {
       <UiAlert v-if="startError" variant="error" data-testid="backup-start-error">{{ startError }}</UiAlert>
     </section>
 
+    <RouterLink
+      :to="{ name: 'activity', query: { stack_id: stack.id, stack: stack.name } }"
+      class="inline-block text-sm text-teal-800 hover:underline dark:text-teal-300"
+      data-testid="backup-activity-link"
+      >{{ t("backup.activityLink") }}</RouterLink
+    >
+
     <UiAlert v-if="loadError" variant="error">
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>

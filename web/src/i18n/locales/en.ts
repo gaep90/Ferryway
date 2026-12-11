@@ -1268,6 +1268,7 @@ const en = {
   },
   backup: {
     tab: "Backups",
+    activityLink: "All operations of this stack",
     now: {
       title: "Back up now",
       intro: "Stops the stack, copies its volumes and folders, starts it again and waits until it is healthy.",

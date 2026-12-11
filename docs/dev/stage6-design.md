@@ -595,6 +595,77 @@ scheduling, copy rows, metadata snapshot) must follow it.
   - `GET /stacks/{id}/copies`.
   - Every action goes to the audit log.
 
+## Resolved (central)
+
+Technical points settled while implementing the central side (none changes an owner decision).
+Integrator notes are marked **(integrator)**.
+
+1. **Operation model:** the stage 4 `operations` table is extended in place (revision `s6c1`,
+   all new columns nullable), not replaced: `failure_reason`, `warnings`, `retry_of`,
+   `schedule_id`, `repository_id`, `copy_kind`, `sent_at`, `unknown_since`,
+   `unknown_alerted_at`, `cancel_requested_at`, `closed_by`, `result` (safe summary only).
+   Steps, log lines, locks and copies live in `db/models_operations.py`. The stored state for
+   "waiting" stays `pending` (stage 4 value); the API returns it as `state: "waiting"` and keeps
+   `status` for stage 4 clients. **(integrator)** revisions `s6c1`/`s6c2` have non-numeric ids
+   and follow `0003`; renumber them after the merge.
+2. **Routes:** `GET /operations/{id}` moved from `api/stacks.py` to `api/operations.py` (same
+   fields plus the stage 6 ones); backups are in `api/backups.py`. One registration line each.
+3. **Locks:** a node lock (exclusive) and a repository lock (backup and restore shared, prune
+   and check exclusive) are taken when an operation is dispatched and released only on a final
+   state, so `unknown` keeps them. A new backup of a stack is refused (`outcome_unknown`) while
+   its previous one is `unknown`; the admin may close it as failed (typed stack name, step-up).
+4. **Queue:** a backup on a busy or offline node waits (`pending`) up to 12 h, then ends
+   `skipped`/`queue_expired`. A second request for a stack that already has a backup waiting or
+   running is refused (`backup_already_queued`), not queued twice.
+5. **Preparation (stack still running):** fresh inventory (3 min wait), re-check (stack
+   present, node not revoked), definition read (the latest saved version is used if the read
+   fails, noted in the step), included volumes and binds (locked components such as network
+   volumes are never sent), destination reachable and at least 1 GiB free. Any failure ends the
+   operation `failed` before the frame is sent, so the stack is never stopped.
+6. **Data grant:** created just before the frame is sent, `expires_at` = delivery deadline +
+   preflight (2 min) + downtime limit + 10 min margin, ended on the result (or cancel, close,
+   rejection). **(integrator)** the grant table and `backup/grants.py` are a stand-in for
+   stage 5 (`db/models_grants.py`, revision `s6c2`, same table and columns as the stage 5
+   design): delete the stand-in and point `backup/grants.py` at stage 5.
+7. **Destinations:** the backup calls only `backup/storage.py` (`ensure_repository`, `space`,
+   `restic`). **(integrator)** plug an adapter over stage 5 into `Runtime.backup_storage`;
+   until then every backup fails in preparation with `no_destination`, stack untouched.
+8. **Repository password:** derived at send time (HKDF label `ferryway/v1/repo-password/<id>`),
+   sent only in the frame, never stored, logged or audited; a log line from the agent that
+   contains it is stored as "line withheld" instead.
+9. **Results:** a result with a snapshot id always records the Copy (also on
+   `restart_unhealthy`, `interrupted` after the copy, late cancel), then the metadata snapshot.
+   A metadata failure leaves the copy `meta_pending` (retried every 10 minutes and at start);
+   the operation's outcome does not change. Running steps still open at the result close as
+   `failed`.
+10. **Orphan scan:** every 10 minutes, after the metadata retry, data snapshots tagged
+    `fw-kind=data` in repositories used in the last 7 days (by a copy or a backup operation)
+    without a Copy row: a known operation gets its Copy (this completes the agent's
+    `copy_outcome_unknown` recovery); an unknown one raises the "unknown copy" alert.
+11. **Stale lock:** on `preflight_locked` the central runs `restic unlock --remove-all` only
+    when no other operation holds the repository lock, then queues one retry (`retry_of`); a
+    retry never unlocks again. A result with `stale_lock_possible` gets the same conditional
+    unlock, without a retry.
+12. **Unknown outcome:** `sent`/`running` become `unknown` when the channel closes, after 90 s
+    without frames from the node, or when a `sent` operation passes its delivery deadline.
+    `Resync` and resent results close them with the real outcome; a late result after an admin
+    close is still recorded (copy included). After 1 h `unknown`, one alert.
+13. **Alerts:** `backup/alerting.py` is the interface (`operation_unknown`, `backup_failed`,
+    `copy_incomplete`, `stack_not_restarted` (the most severe), `unknown_copy`); the default
+    only logs.
+    **(integrator)** set `Runtime.backup_alerts` to the stage 7 implementation.
+14. **Retention:** final backup operations, their steps and log lines are deleted after 180
+    days (hourly); copies stay with `operation_id` set to null.
+15. **First-copy estimate:** the agent has no size read of volumes and binds yet, so
+    `GET /stacks/{id}/estimate` returns `included_bytes`/`estimate_s` null; the stack page warns
+    before the first copy and shows what the downtime limit covers at the node's observed
+    throughput (default 20 MB/s when no copy was measured), with a "raise the limit" action. It
+    never shows an invented duration.
+16. **Web:** Activity list (`/activity`, filters in the address, 5 s background polling),
+    operation page (`/activity/:id`, 2 s polling of the detail and of the log by `after_seq`,
+    stopping once the operation is final and the log is complete), stack "Backups" tab and
+    backup settings. i18n keys under `activity` and `backup`.
+
 ## Web UI (en + it)
 
 - **Activity page:**

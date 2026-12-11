@@ -1267,6 +1267,7 @@ const it: MessageSchema = {
   },
   backup: {
     tab: "Backup",
+    activityLink: "Tutte le operazioni di questo stack",
     now: {
       title: "Backup adesso",
       intro: "Ferma lo stack, copia i suoi volumi e le sue cartelle, lo riavvia e aspetta che sia in salute.",
