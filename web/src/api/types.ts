@@ -402,3 +402,183 @@ export interface PortainerEnrollment {
   node_pending?: { name: string; instance_id: string; endpoint_id: number; container_id?: string } | null;
   expires_at: string;
 }
+
+// --- Stage 6: activity (long operations) and backups ------------------------------------------
+
+/** Display state of an operation (`waiting` is the stored `pending`). */
+export type ActivityState =
+  | "waiting"
+  | "sent"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  | "unknown";
+
+export interface ActivityOperation {
+  id: string;
+  type: string;
+  status: OperationStatus;
+  state: ActivityState;
+  /** Safe text written by the central. */
+  detail: string | null;
+  /** Short code: `downtime_limit`, `repository_unreachable`, `queue_expired`... */
+  failure_reason: string | null;
+  warnings: number | null;
+  node_id: string;
+  node_name: string | null;
+  stack_id: string | null;
+  stack_name: string | null;
+  requested_by: string;
+  requested_by_name: string | null;
+  copy_kind: string | null;
+  retry_of: string | null;
+  created_at: string;
+  sent_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  unknown_since: string | null;
+  cancel_requested: boolean;
+  duration_s: number | null;
+  downtime_ms: number | null;
+}
+
+export interface ActivityPage {
+  items: ActivityOperation[];
+  next_cursor: string | null;
+}
+
+export interface ActivityFilters {
+  state?: string;
+  type?: string;
+  stack_id?: string;
+  node_id?: string;
+}
+
+export type ActivityStepState = "pending" | "running" | "done" | "failed" | "skipped";
+
+export interface ActivityStep {
+  name: string;
+  state: ActivityStepState;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_s: number | null;
+  message: string | null;
+}
+
+/** Latest progress of the copy (bytes and files read, not uploaded). */
+export interface ActivityProgress {
+  step: string;
+  /** -1 while unknown. */
+  percent: number;
+  bytes_done: number;
+  total_bytes: number;
+  files_done: number;
+  total_files: number;
+  seconds_remaining: number;
+  at: string;
+}
+
+export interface ActivityResult {
+  outcome?: string;
+  detail?: string;
+  failure?: string;
+  snapshot_id?: string;
+  stack_touched?: boolean;
+  downtime_ms?: number | null;
+  complete?: boolean;
+  unreadable?: string[];
+  unreadable_count?: number;
+  warnings?: string[];
+  summary?: { total_bytes_processed?: number; data_added?: number; total_files_processed?: number } | null;
+}
+
+export interface ActivityCopyRef {
+  id: string;
+  data_snapshot_id: string;
+  meta_snapshot_id: string | null;
+  status: string;
+  complete: boolean;
+  size_bytes: number | null;
+  data_added_bytes: number | null;
+}
+
+export interface ActivityDetail extends ActivityOperation {
+  steps: ActivityStep[];
+  progress: ActivityProgress | null;
+  result: ActivityResult | null;
+  copy: ActivityCopyRef | null;
+  log_lines: number;
+  can_cancel: boolean;
+  can_close: boolean;
+}
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface ActivityLogLine {
+  seq: number;
+  at: string;
+  level: LogLevel;
+  text: string;
+}
+
+export interface ActivityLogPage {
+  lines: ActivityLogLine[];
+  /** Next `after_seq`. */
+  last_seq: number;
+  /** The operation has ended: an empty page means no more lines. */
+  finished: boolean;
+}
+
+export interface BackupStarted {
+  operation_id: string;
+  /** The node is busy or offline: the backup waits its turn. */
+  queued: boolean;
+}
+
+export interface BackupCopy {
+  id: string;
+  operation_id: string | null;
+  repository_id: string;
+  /** `scheduled`, `manual`, `pre_restore`... */
+  kind: string;
+  data_snapshot_id: string;
+  meta_snapshot_id: string | null;
+  snapshot_time: string | null;
+  size_bytes: number | null;
+  data_added_bytes: number | null;
+  file_count: number | null;
+  duration_s: number | null;
+  complete: boolean;
+  unreadable_count: number;
+  downtime_ms: number | null;
+  /** `ok` or `meta_pending`. */
+  status: string;
+  created_at: string;
+}
+
+export interface BackupDowntime {
+  operation_id: string;
+  state: string;
+  failure_reason: string | null;
+  at: string;
+  downtime_ms: number | null;
+  limit_reached: boolean;
+}
+
+export interface BackupEstimate {
+  first_copy: boolean;
+  included_bytes: number | null;
+  throughput_bytes_per_s: number;
+  throughput_source: "observed" | "default";
+  limit_s: number;
+  covered_bytes: number;
+  estimate_s: number | null;
+  over_limit: boolean | null;
+}
+
+export interface BackupSettings {
+  max_downtime_minutes: number;
+  health_timeout_minutes: number;
+}

@@ -1,9 +1,19 @@
 import { request, send } from "./client";
 import type {
+  ActivityDetail,
+  ActivityFilters,
+  ActivityLogPage,
+  ActivityPage,
   AuditEntry,
   AuditFilters,
   AuditPage,
+  BackupCopy,
+  BackupDowntime,
+  BackupEstimate,
+  BackupSettings,
+  BackupStarted,
   Language,
+  LogLevel,
   LoginResponse,
   MasterKeyResponse,
   MfaResponse,
@@ -227,4 +237,39 @@ export const portainerApi = {
     items(
       await request<PortainerEnvironment[] | { items: PortainerEnvironment[] }>("GET", `${instancePath(id)}/environments`),
     ),
+};
+
+// --- Stage 6: activity and backups ------------------------------------------------------------
+
+const opPath = (id: string) => `/operations/${encodeURIComponent(id)}`;
+
+export const activityApi = {
+  list: (filters: ActivityFilters, cursor: string | null = null, opts: { background?: boolean } = {}) =>
+    request<ActivityPage>("GET", "/operations", {
+      query: { ...filters, cursor, limit: 50 },
+      background: opts.background,
+    }),
+  get: (id: string, opts: { background?: boolean } = {}) =>
+    request<ActivityDetail>("GET", opPath(id), { background: opts.background }),
+  /** Lines after `afterSeq`, oldest first; `level` keeps that level and the more severe ones. */
+  logs: (id: string, afterSeq: number, level: LogLevel | null = null, opts: { background?: boolean } = {}) =>
+    request<ActivityLogPage>("GET", `${opPath(id)}/logs`, {
+      query: { after_seq: afterSeq, level, limit: 500 },
+      background: opts.background,
+    }),
+  cancel: (id: string) => request<{ id: string; state: string }>("POST", `${opPath(id)}/cancel`),
+  /** Closes an operation whose outcome is unknown as failed: stack name typed again, step-up. */
+  close: (id: string, stackName: string, totp: string) =>
+    request<{ id: string; state: string }>("POST", `${opPath(id)}/close`, { body: { name: stackName }, totp }),
+};
+
+export const backupApi = {
+  start: (stackId: string) => request<BackupStarted>("POST", `${stackPath(stackId)}/backup`),
+  copies: (stackId: string, opts: { background?: boolean } = {}) =>
+    request<BackupCopy[]>("GET", `${stackPath(stackId)}/copies`, { background: opts.background }),
+  downtime: (stackId: string, opts: { background?: boolean } = {}) =>
+    request<BackupDowntime[]>("GET", `${stackPath(stackId)}/downtime`, { background: opts.background }),
+  estimate: (stackId: string) => request<BackupEstimate>("GET", `${stackPath(stackId)}/estimate`),
+  saveSettings: (stackId: string, settings: BackupSettings) =>
+    request<BackupSettings>("PUT", `${stackPath(stackId)}/backup-settings`, { body: settings }),
 };

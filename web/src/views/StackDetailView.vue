@@ -6,6 +6,8 @@ import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api/client";
 import { nodesApi, stacksApi } from "@/api/endpoints";
 import type { StackComponent, StackDetail } from "@/api/types";
+import BackupSettingsForm from "@/components/backup/BackupSettingsForm.vue";
+import StackBackups from "@/components/backup/StackBackups.vue";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
@@ -64,11 +66,12 @@ watch(id, () => {
   void refresh();
 });
 
-type Tab = "components" | "definition" | "settings";
+type Tab = "components" | "backups" | "definition" | "settings";
 const tab = ref<Tab>("components");
 // Observers never see the definition tab (design: observers see drift flags, not versions).
 const tabs = computed<{ id: Tab; label: string }[]>(() => [
   { id: "components", label: t("stack.tabs.components") },
+  { id: "backups", label: t("backup.tab") },
   ...(auth.isAdmin ? [{ id: "definition" as const, label: t("stack.tabs.definition") }] : []),
   { id: "settings", label: t("stack.tabs.settings") },
 ]);
@@ -99,6 +102,13 @@ function onComponentUpdated(component: StackComponent) {
 function onStackUpdated(patch: Partial<StackDetail>) {
   if (!stack.value) return;
   stack.value = { ...stack.value, ...patch, components: patch.components ?? stack.value.components };
+}
+
+// "Raise the limit" from the first-copy warning: open the backup settings.
+async function raiseLimit() {
+  tab.value = "settings";
+  await nextTick();
+  document.querySelector<HTMLInputElement>('[data-testid="backup-downtime"]')?.focus();
 }
 
 const kind = computed(() => (stack.value ? stackKind(stack.value) : "compose"));
@@ -195,8 +205,12 @@ async function onRemove(typed: string) {
         <div :id="`panel-${tab}`" role="tabpanel" :aria-labelledby="`tab-${tab}`" class="pt-5">
           <StackComponents v-if="tab === 'components'" :stack="stack" :admin="auth.isAdmin" @updated="onComponentUpdated" />
           <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
-          <DatabaseSetting v-else-if="tab === 'settings'" :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
-          <StackDestination v-if="tab === 'settings'" class="mt-6" :stack-id="stack.id" :admin="auth.isAdmin" />
+          <StackBackups v-else-if="tab === 'backups'" :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
+          <div v-else-if="tab === 'settings'" class="space-y-5">
+            <DatabaseSetting :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
+            <BackupSettingsForm :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
+            <StackDestination :stack-id="stack.id" :admin="auth.isAdmin" />
+          </div>
         </div>
       </div>
 

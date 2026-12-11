@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { HardDrive, Layers, LayoutDashboard, LogOut, ScrollText, Server, Settings, Users } from "@lucide/vue";
+import { Activity, HardDrive, Layers, LayoutDashboard, LogOut, ScrollText, Server, Settings, Users } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
@@ -18,6 +18,7 @@ const links = computed(() =>
     { to: "/nodes", label: t("nav.nodes"), icon: Server, show: true, exact: true },
     { to: "/stacks", label: t("nav.stacks"), icon: Layers, show: true, exact: false },
     { to: "/destinations", label: t("destinations.nav"), icon: HardDrive, show: true, exact: true },
+    { to: "/activity", label: t("activity.nav"), icon: Activity, show: true, exact: false },
     { to: "/users", label: t("nav.users"), icon: Users, show: true, exact: true },
     { to: "/audit", label: t("nav.audit"), icon: ScrollText, show: auth.isAdmin, exact: true },
     { to: "/settings", label: t("nav.settings"), icon: Settings, show: true, exact: true },

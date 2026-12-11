@@ -1,0 +1,224 @@
+<script setup lang="ts">
+import { Archive, History, Play, TriangleAlert } from "@lucide/vue";
+import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { backupApi } from "@/api/endpoints";
+import type { BackupCopy, BackupDowntime, BackupEstimate, StackDetail } from "@/api/types";
+import UiAlert from "@/components/ui/UiAlert.vue";
+import UiBadge from "@/components/ui/UiBadge.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+import { useLocale } from "@/i18n";
+import { BACKUP_POLL_MS, backupErrorKey, shortDuration, stateLook } from "@/lib/activity";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { type PollRun, usePolling } from "@/lib/polling";
+import { formatBytes } from "@/lib/stacks";
+
+/** Backups tab of a stack: "back up now" with the first-copy warning, copies, downtime history. */
+const props = defineProps<{ stack: StackDetail; admin: boolean }>();
+const emit = defineEmits<{ raiseLimit: [] }>();
+const { t } = useI18n();
+const { locale } = useLocale();
+
+const copies = ref<BackupCopy[] | null>(null);
+const downtime = ref<BackupDowntime[] | null>(null);
+const estimate = ref<BackupEstimate | null>(null);
+const loadError = ref("");
+
+async function load(run: PollRun = { background: false }) {
+  try {
+    const [c, d] = await Promise.all([
+      backupApi.copies(props.stack.id, { background: run.background }),
+      backupApi.downtime(props.stack.id, { background: run.background }),
+    ]);
+    copies.value = c;
+    downtime.value = d;
+    loadError.value = "";
+    if (!run.background || estimate.value === null) {
+      estimate.value = await backupApi.estimate(props.stack.id).catch(() => null);
+    }
+  } catch (err) {
+    loadError.value = t(backupErrorKey(err));
+  }
+}
+const { refresh } = usePolling(load, BACKUP_POLL_MS);
+watch(
+  () => [props.stack.id, props.stack.max_downtime_minutes],
+  () => {
+    estimate.value = null;
+    void refresh();
+  },
+);
+
+const starting = ref(false);
+const started = ref<{ id: string; queued: boolean } | null>(null);
+const startError = ref("");
+
+async function backUpNow() {
+  starting.value = true;
+  started.value = null;
+  startError.value = "";
+  try {
+    const answer = await backupApi.start(props.stack.id);
+    started.value = { id: answer.operation_id, queued: answer.queued };
+  } catch (err) {
+    startError.value = t(backupErrorKey(err));
+  } finally {
+    starting.value = false;
+  }
+}
+
+const showFirstCopy = computed(() => !!estimate.value?.first_copy);
+const coverText = computed(() => {
+  const e = estimate.value;
+  if (!e) return "";
+  return t("backup.estimate.covers", {
+    speed: formatBytes(e.throughput_bytes_per_s, locale.value),
+    source: t(e.throughput_source === "observed" ? "backup.estimate.observed" : "backup.estimate.default"),
+    limit: shortDuration(e.limit_s),
+    bytes: formatBytes(e.covered_bytes, locale.value),
+  });
+});
+
+const KINDS = ["scheduled", "manual", "pre_restore", "migration", "image"];
+function kindLabel(kind: string): string {
+  return KINDS.includes(kind) ? t(`backup.copies.kinds.${kind}`) : kind;
+}
+function downtimeText(ms: number | null): string {
+  return ms === null ? "–" : shortDuration(ms / 1000);
+}
+function outcomeLabel(state: string): string {
+  const display = state === "pending" ? "waiting" : state;
+  return t(`activity.states.${display}`);
+}
+</script>
+
+<template>
+  <div class="space-y-6" data-testid="stack-backups">
+    <section
+      v-if="admin"
+      class="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      aria-labelledby="backup-now-title"
+    >
+      <div>
+        <h3 id="backup-now-title" class="flex items-center gap-2 text-lg font-semibold">
+          <Play class="size-5 text-zinc-500" aria-hidden="true" />
+          {{ t("backup.now.title") }}
+        </h3>
+        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("backup.now.intro") }}</p>
+      </div>
+      <UiAlert v-if="showFirstCopy" variant="warning" :title="t('backup.estimate.firstTitle')" data-testid="backup-first-copy">
+        <p>{{ t("backup.estimate.firstText") }}</p>
+        <p class="mt-1">{{ coverText }}</p>
+        <UiButton class="mt-3" variant="secondary" size="sm" data-testid="backup-raise-limit" @click="emit('raiseLimit')">
+          {{ t("backup.estimate.raise") }}
+        </UiButton>
+      </UiAlert>
+      <UiButton :loading="starting" :disabled="stack.status === 'missing'" data-testid="backup-now" @click="backUpNow">
+        <Play class="size-4" aria-hidden="true" />
+        {{ t("backup.now.button") }}
+      </UiButton>
+      <UiAlert v-if="started" :variant="started.queued ? 'info' : 'success'" data-testid="backup-started">
+        <p>{{ started.queued ? t("backup.now.queued") : t("backup.now.started") }}</p>
+        <RouterLink
+          :to="{ name: 'operation', params: { id: started.id } }"
+          class="mt-1 inline-block text-teal-800 underline dark:text-teal-300"
+          data-testid="backup-started-link"
+          >{{ t("backup.now.open") }}</RouterLink
+        >
+      </UiAlert>
+      <UiAlert v-if="startError" variant="error" data-testid="backup-start-error">{{ startError }}</UiAlert>
+    </section>
+
+    <UiAlert v-if="loadError" variant="error">
+      <p>{{ loadError }}</p>
+      <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
+    </UiAlert>
+
+    <section aria-labelledby="copies-title" class="space-y-2">
+      <h3 id="copies-title" class="flex items-center gap-2 text-lg font-semibold">
+        <Archive class="size-5 text-zinc-500" aria-hidden="true" />
+        {{ t("backup.copies.title") }}
+      </h3>
+      <p v-if="copies === null && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+      <p v-else-if="copies && copies.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="copies-empty">
+        {{ t("backup.copies.empty") }}
+      </p>
+      <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <table class="w-full min-w-[44rem] text-left text-sm" data-testid="copies-table">
+          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+            <tr>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.date") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.kind") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.size") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.added") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.downtime") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.state") }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tr v-for="c in copies" :key="c.id" :data-testid="`copy-${c.id}`">
+              <td class="px-4 py-2.5 whitespace-nowrap">
+                <RouterLink
+                  v-if="c.operation_id"
+                  :to="{ name: 'operation', params: { id: c.operation_id } }"
+                  class="text-teal-800 hover:underline dark:text-teal-300"
+                  >{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</RouterLink
+                >
+                <span v-else>{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
+              </td>
+              <td class="px-4 py-2.5">{{ kindLabel(c.kind) }}</td>
+              <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.size_bytes, locale) || "–" }}</td>
+              <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.data_added_bytes, locale) || "–" }}</td>
+              <td class="px-4 py-2.5 whitespace-nowrap">{{ downtimeText(c.downtime_ms) }}</td>
+              <td class="space-x-1 px-4 py-2.5">
+                <UiBadge v-if="c.complete" tone="success">{{ t("backup.copies.complete") }}</UiBadge>
+                <UiBadge v-else tone="warning" :icon="TriangleAlert" data-testid="copy-incomplete">
+                  {{ t("backup.copies.incomplete", { n: formatNumber(c.unreadable_count, locale) }) }}
+                </UiBadge>
+                <UiBadge v-if="c.status === 'meta_pending'" tone="info" :title="t('backup.copies.metaPendingHint')" data-testid="copy-meta-pending">
+                  {{ t("backup.copies.metaPending") }}
+                </UiBadge>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="downtime-title" class="space-y-2">
+      <h3 id="downtime-title" class="flex items-center gap-2 text-lg font-semibold">
+        <History class="size-5 text-zinc-500" aria-hidden="true" />
+        {{ t("backup.downtime.title") }}
+      </h3>
+      <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("backup.downtime.intro") }}</p>
+      <p v-if="downtime && downtime.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="downtime-empty">
+        {{ t("backup.downtime.empty") }}
+      </p>
+      <div v-else-if="downtime" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <table class="w-full min-w-[32rem] text-left text-sm" data-testid="downtime-table">
+          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+            <tr>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.at") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.downtime") }}</th>
+              <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.downtime.columns.outcome") }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tr v-for="d in downtime" :key="d.operation_id">
+              <td class="px-4 py-2.5 whitespace-nowrap">
+                <RouterLink :to="{ name: 'operation', params: { id: d.operation_id } }" class="text-teal-800 hover:underline dark:text-teal-300">
+                  {{ formatDateTime(d.at, locale) }}
+                </RouterLink>
+              </td>
+              <td class="px-4 py-2.5 whitespace-nowrap">{{ downtimeText(d.downtime_ms) }}</td>
+              <td class="space-x-1 px-4 py-2.5">
+                <UiBadge :tone="stateLook(d.state).tone" :icon="stateLook(d.state).icon">{{ outcomeLabel(d.state) }}</UiBadge>
+                <UiBadge v-if="d.limit_reached" tone="warning" data-testid="downtime-limit-reached">{{ t("backup.downtime.limitReached") }}</UiBadge>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</template>

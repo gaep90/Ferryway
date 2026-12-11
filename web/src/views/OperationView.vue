@@ -1,0 +1,439 @@
+<script setup lang="ts">
+import { ArrowLeft, Ban, CircleX } from "@lucide/vue";
+import { computed, nextTick, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute } from "vue-router";
+import { ApiError } from "@/api/client";
+import { activityApi } from "@/api/endpoints";
+import type { ActivityDetail, ActivityLogLine, LogLevel } from "@/api/types";
+import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
+import StepUpDialog from "@/components/StepUpDialog.vue";
+import UiAlert from "@/components/ui/UiAlert.vue";
+import UiBadge from "@/components/ui/UiBadge.vue";
+import UiButton from "@/components/ui/UiButton.vue";
+import UiDialog from "@/components/ui/UiDialog.vue";
+import UiSelect from "@/components/ui/UiSelect.vue";
+import { useLocale } from "@/i18n";
+import {
+  backupErrorKey,
+  isActive,
+  isKnownReason,
+  KNOWN_TYPES,
+  OPERATION_POLL_MS,
+  shortDuration,
+  stateLook,
+  STEP_NAMES,
+} from "@/lib/activity";
+import { errorKey } from "@/lib/errors";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { type PollRun, usePolling } from "@/lib/polling";
+import { formatBytes } from "@/lib/stacks";
+import { useAuthStore } from "@/stores/auth";
+
+/** One operation: steps, progress, live log, result; admins cancel or close it. */
+const { t } = useI18n();
+const { locale } = useLocale();
+const auth = useAuthStore();
+const route = useRoute();
+
+const id = computed(() => String(route.params.id ?? ""));
+const op = ref<ActivityDetail | null>(null);
+const notFound = ref(false);
+const loadError = ref("");
+const stale = ref(false);
+const notice = ref<{ ok: boolean; text: string } | null>(null);
+
+// Live log: lines after `lastSeq`, kept in order; changing the level starts again.
+const LOG_PAGE = 500;
+const MAX_LINES = 5000;
+const lines = ref<ActivityLogLine[]>([]);
+const lastSeq = ref(0);
+const logDone = ref(false);
+const level = ref<LogLevel>("info");
+const follow = ref(true);
+const logBox = ref<HTMLElement | null>(null);
+
+const active = computed(() => !!op.value && isActive(op.value.state));
+
+async function loadLogs(background: boolean) {
+  if (logDone.value) return;
+  for (let page = 0; page < 10; page++) {
+    const requested = level.value;
+    const answer = await activityApi.logs(id.value, lastSeq.value, requested, { background });
+    if (requested !== level.value) return; // the level changed meanwhile
+    if (answer.lines.length) {
+      lines.value = [...lines.value, ...answer.lines].slice(-MAX_LINES);
+      lastSeq.value = answer.last_seq;
+      if (follow.value) {
+        await nextTick();
+        if (logBox.value) logBox.value.scrollTop = logBox.value.scrollHeight;
+      }
+    }
+    if (answer.lines.length < LOG_PAGE) {
+      if (answer.finished && answer.lines.length === 0) logDone.value = true;
+      return;
+    }
+  }
+}
+
+async function load(run: PollRun = { background: false }) {
+  // A finished operation does not change any more: one last read, then the timer idles.
+  if (op.value && !active.value && logDone.value && run.background) return;
+  try {
+    op.value = await activityApi.get(id.value, { background: run.background });
+    loadError.value = "";
+    stale.value = false;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) notFound.value = true;
+    else if (op.value) stale.value = true;
+    else loadError.value = t(errorKey(err));
+    return;
+  }
+  try {
+    await loadLogs(run.background);
+  } catch {
+    stale.value = true;
+  }
+}
+const { refresh } = usePolling(load, OPERATION_POLL_MS);
+
+watch(level, () => {
+  lines.value = [];
+  lastSeq.value = 0;
+  logDone.value = false;
+  void refresh();
+});
+watch(id, () => {
+  op.value = null;
+  notFound.value = false;
+  lines.value = [];
+  lastSeq.value = 0;
+  logDone.value = false;
+  notice.value = null;
+  void refresh();
+});
+
+const typeLabel = computed(() => {
+  const type = op.value?.type ?? "";
+  return (KNOWN_TYPES as readonly string[]).includes(type) ? t(`activity.types.${type}`) : type;
+});
+const title = computed(() => {
+  if (!op.value) return "";
+  return op.value.stack_name
+    ? t("activity.detail.title", { type: typeLabel.value, stack: op.value.stack_name })
+    : t("activity.detail.titleNoStack", { type: typeLabel.value, node: op.value.node_name ?? "" });
+});
+const requester = computed(() => {
+  if (!op.value) return "";
+  if (op.value.requested_by === "system") return t("activity.system");
+  return op.value.requested_by_name ?? t("common.unknown");
+});
+const steps = computed(() => {
+  const known = op.value?.steps ?? [];
+  // Backups list every step; other operations have none.
+  return [...known].sort(
+    (a, b) =>
+      (STEP_NAMES as readonly string[]).indexOf(a.name) - (STEP_NAMES as readonly string[]).indexOf(b.name),
+  );
+});
+function stepLabel(name: string): string {
+  return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
+}
+const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
+const percent = computed(() => {
+  const p = progress.value;
+  if (!p) return null;
+  if (p.percent >= 0) return Math.min(100, p.percent);
+  return p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes_done / p.total_bytes) * 100)) : null;
+});
+const reason = computed(() => {
+  const code = op.value?.failure_reason;
+  if (!code) return "";
+  return isKnownReason(code) ? t(`activity.reasons.${code}`) : code;
+});
+const result = computed(() => op.value?.result ?? null);
+const unreadable = computed(() => result.value?.unreadable ?? []);
+const unreadableCount = computed(() => result.value?.unreadable_count ?? unreadable.value.length);
+const levelOptions = computed(() =>
+  (["debug", "info", "warn", "error"] as const).map((l) => ({ value: l, label: t(`activity.log.levels.${l}`) })),
+);
+const levelModel = computed({
+  get: () => level.value as string,
+  set: (v: string) => (level.value = v as LogLevel),
+});
+
+// Cancel (admin).
+const cancelOpen = ref(false);
+const cancelling = ref(false);
+async function onCancel() {
+  cancelling.value = true;
+  notice.value = null;
+  try {
+    await activityApi.cancel(id.value);
+    cancelOpen.value = false;
+    notice.value = { ok: true, text: t("activity.cancel.done") };
+  } catch (err) {
+    cancelOpen.value = false;
+    notice.value = { ok: false, text: t(backupErrorKey(err)) };
+  } finally {
+    cancelling.value = false;
+  }
+  await refresh();
+}
+
+// Close as failed (admin, typed stack name, then step-up).
+const closeOpen = ref(false);
+const stepUpOpen = ref(false);
+const typedName = ref("");
+function onTyped(name: string) {
+  typedName.value = name;
+  stepUpOpen.value = true;
+}
+async function closeAction(code: string) {
+  await activityApi.close(id.value, typedName.value, code);
+}
+async function onClosed() {
+  notice.value = { ok: true, text: t("activity.close.done") };
+  await refresh();
+}
+</script>
+
+<template>
+  <section class="space-y-5">
+    <RouterLink to="/activity" class="inline-flex items-center gap-1.5 text-sm text-teal-800 hover:underline dark:text-teal-300">
+      <ArrowLeft class="size-4" aria-hidden="true" />
+      {{ t("activity.detail.back") }}
+    </RouterLink>
+
+    <UiAlert v-if="notFound" variant="warning" data-testid="operation-not-found">{{ t("activity.detail.notFound") }}</UiAlert>
+    <UiAlert v-else-if="loadError" variant="error">
+      <p>{{ loadError }}</p>
+      <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
+    </UiAlert>
+    <p v-else-if="!op" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+
+    <template v-else>
+      <header class="flex flex-wrap items-start justify-between gap-3">
+        <div class="space-y-2">
+          <h1 class="text-2xl font-semibold break-all" data-testid="operation-title">{{ title }}</h1>
+          <UiBadge :tone="stateLook(op.state).tone" :icon="stateLook(op.state).icon" data-testid="operation-state">
+            {{ t(`activity.states.${op.state}`) }}
+          </UiBadge>
+        </div>
+        <div v-if="auth.isAdmin" class="flex flex-wrap gap-2">
+          <UiButton v-if="op.can_cancel" variant="secondary" data-testid="operation-cancel" @click="cancelOpen = true">
+            <Ban class="size-4" aria-hidden="true" />
+            {{ t("activity.cancel.button") }}
+          </UiButton>
+          <UiButton v-if="op.can_close && op.stack_name" variant="danger" data-testid="operation-close" @click="closeOpen = true">
+            <CircleX class="size-4" aria-hidden="true" />
+            {{ t("activity.close.button") }}
+          </UiButton>
+        </div>
+      </header>
+
+      <UiAlert v-if="notice" :variant="notice.ok ? 'success' : 'error'" data-testid="operation-notice">{{ notice.text }}</UiAlert>
+      <UiAlert v-if="stale" variant="warning">{{ t("activity.stale") }}</UiAlert>
+      <UiAlert v-if="op.state === 'unknown'" variant="warning" data-testid="operation-unknown">
+        {{ t("activity.detail.unknown", { time: formatDateTime(op.unknown_since, locale) }) }}
+      </UiAlert>
+      <UiAlert v-else-if="op.state === 'waiting'" variant="info" data-testid="operation-waiting">{{ t("activity.detail.waiting") }}</UiAlert>
+      <UiAlert v-if="op.cancel_requested && active" variant="info">{{ t("activity.detail.cancelRequested") }}</UiAlert>
+      <UiAlert v-if="reason" :variant="op.state === 'failed' ? 'error' : 'info'" :title="t('activity.detail.reason')" data-testid="operation-reason">
+        {{ reason }}
+      </UiAlert>
+
+      <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-zinc-200 bg-white p-4 text-sm sm:grid-cols-2 lg:grid-cols-4 dark:border-zinc-800 dark:bg-zinc-900">
+        <div v-if="op.stack_id">
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.stack") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'stack', params: { id: op.stack_id } }" class="break-all text-teal-800 hover:underline dark:text-teal-300">
+              {{ op.stack_name ?? op.stack_id }}
+            </RouterLink>
+          </dd>
+        </div>
+        <div>
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.node") }}</dt>
+          <dd class="break-all">{{ op.node_name ?? "–" }}</dd>
+        </div>
+        <div>
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.requestedBy") }}</dt>
+          <dd>{{ requester }}</dd>
+        </div>
+        <div>
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.created") }}</dt>
+          <dd>{{ formatDateTime(op.created_at, locale) }}</dd>
+        </div>
+        <div v-if="op.started_at || op.sent_at">
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.started") }}</dt>
+          <dd>{{ formatDateTime(op.started_at ?? op.sent_at, locale) }}</dd>
+        </div>
+        <div v-if="op.finished_at">
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.finished") }}</dt>
+          <dd>{{ formatDateTime(op.finished_at, locale) }}</dd>
+        </div>
+        <div v-if="op.duration_s !== null">
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.duration") }}</dt>
+          <dd>{{ shortDuration(op.duration_s) }}</dd>
+        </div>
+        <div v-if="op.downtime_ms !== null">
+          <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.detail.downtime") }}</dt>
+          <dd data-testid="operation-downtime">{{ shortDuration(op.downtime_ms / 1000) }}</dd>
+        </div>
+      </dl>
+
+      <section v-if="steps.length" aria-labelledby="steps-title" class="space-y-2">
+        <h2 id="steps-title" class="text-lg font-semibold">{{ t("activity.steps.title") }}</h2>
+        <ol class="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900" data-testid="operation-steps">
+          <li v-for="s in steps" :key="s.name" class="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm" :data-testid="`step-${s.name}`">
+            <span class="w-40 font-medium">{{ stepLabel(s.name) }}</span>
+            <UiBadge :tone="stateLook(s.state).tone" :icon="stateLook(s.state).icon">{{ t(`activity.steps.states.${s.state}`) }}</UiBadge>
+            <span v-if="s.duration_s !== null" class="text-zinc-600 dark:text-zinc-400">{{ shortDuration(s.duration_s) }}</span>
+            <span v-if="s.message" class="w-full text-zinc-700 sm:w-auto dark:text-zinc-300">{{ s.message }}</span>
+          </li>
+        </ol>
+      </section>
+
+      <section v-if="progress" aria-labelledby="progress-title" class="space-y-2" data-testid="operation-progress">
+        <h2 id="progress-title" class="text-lg font-semibold">{{ t("activity.progress.title") }}</h2>
+        <div class="space-y-2 rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <div
+            role="progressbar"
+            :aria-valuenow="percent ?? undefined"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            :aria-label="t('activity.progress.title')"
+            class="h-2 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800"
+          >
+            <div class="h-full bg-teal-700 dark:bg-teal-400" :style="{ width: `${percent ?? 0}%` }" />
+          </div>
+          <p>
+            {{
+              progress.total_bytes > 0
+                ? t("activity.progress.read", {
+                    done: formatBytes(progress.bytes_done, locale),
+                    total: formatBytes(progress.total_bytes, locale),
+                  })
+                : t("activity.progress.readNoTotal", { done: formatBytes(progress.bytes_done, locale) })
+            }}
+            <template v-if="progress.total_files > 0">
+              ·
+              {{
+                t("activity.progress.files", {
+                  done: formatNumber(progress.files_done, locale),
+                  total: formatNumber(progress.total_files, locale),
+                })
+              }}
+            </template>
+            <template v-if="progress.seconds_remaining > 0">
+              · {{ t("activity.progress.remaining", { time: shortDuration(progress.seconds_remaining) }) }}
+            </template>
+          </p>
+          <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("activity.progress.note") }}</p>
+        </div>
+      </section>
+
+      <section v-if="result && op.type === 'backup' && !active" aria-labelledby="result-title" class="space-y-2" data-testid="operation-result">
+        <h2 id="result-title" class="text-lg font-semibold">{{ t("activity.result.title") }}</h2>
+        <div class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 text-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <dl v-if="op.copy" class="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.snapshot") }}</dt>
+              <dd class="font-mono text-xs" data-testid="result-snapshot">{{ op.copy.data_snapshot_id.slice(0, 12) }}</dd>
+            </div>
+            <div v-if="op.copy.size_bytes !== null">
+              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.size") }}</dt>
+              <dd>{{ formatBytes(op.copy.size_bytes, locale) }}</dd>
+            </div>
+            <div v-if="op.copy.data_added_bytes !== null">
+              <dt class="text-zinc-600 dark:text-zinc-400">{{ t("activity.result.added") }}</dt>
+              <dd>{{ formatBytes(op.copy.data_added_bytes, locale) }}</dd>
+            </div>
+            <div>
+              <dt class="sr-only">{{ t("activity.result.complete") }}</dt>
+              <dd>
+                <UiBadge :tone="op.copy.complete ? 'success' : 'warning'" data-testid="result-complete">
+                  {{ op.copy.complete ? t("activity.result.complete") : t("activity.result.incomplete") }}
+                </UiBadge>
+              </dd>
+            </div>
+          </dl>
+          <p v-else data-testid="result-no-copy">{{ t("activity.result.noCopy") }}</p>
+          <div v-if="unreadableCount > 0" data-testid="result-unreadable">
+            <p class="font-medium">{{ t("activity.result.unreadable", { n: formatNumber(unreadableCount, locale) }) }}</p>
+            <ul class="mt-1 list-inside list-disc font-mono text-xs break-all">
+              <li v-for="path in unreadable" :key="path">{{ path }}</li>
+            </ul>
+            <p v-if="unreadableCount > unreadable.length" class="mt-1 text-xs text-zinc-600 dark:text-zinc-400">
+              {{ t("activity.result.moreUnreadable", { n: formatNumber(unreadableCount - unreadable.length, locale) }) }}
+            </p>
+          </div>
+          <div v-if="result.warnings?.length">
+            <p class="font-medium">{{ t("activity.result.warnings") }}</p>
+            <p class="font-mono text-xs">{{ result.warnings.join(", ") }}</p>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="op.type === 'backup'" aria-labelledby="log-title" class="space-y-2">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+          <h2 id="log-title" class="text-lg font-semibold">{{ t("activity.log.title") }}</h2>
+          <div class="flex flex-wrap items-end gap-4">
+            <UiSelect v-model="levelModel" class="min-w-48" :label="t('activity.log.level')" :options="levelOptions" data-testid="log-level" />
+            <label class="flex items-center gap-2 pb-2 text-sm">
+              <input v-model="follow" type="checkbox" class="size-4 accent-teal-700" data-testid="log-follow" />
+              {{ t("activity.log.follow") }}
+            </label>
+          </div>
+        </div>
+        <div
+          ref="logBox"
+          class="max-h-96 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-950 p-3 font-mono text-xs text-zinc-100 dark:border-zinc-800"
+          role="log"
+          aria-live="off"
+          :aria-label="t('activity.log.title')"
+          data-testid="operation-log"
+        >
+          <p v-if="lines.length === 0" class="text-zinc-400">{{ t("activity.log.empty") }}</p>
+          <p v-for="line in lines" :key="line.seq" class="break-all whitespace-pre-wrap" :data-level="line.level">
+            <span class="text-zinc-500">{{ formatDateTime(line.at, locale) }}</span>
+            <span :class="line.level === 'error' ? 'text-red-300' : line.level === 'warn' ? 'text-amber-300' : 'text-zinc-400'">
+              {{ line.level.toUpperCase() }}</span
+            >
+            {{ line.text }}
+          </p>
+        </div>
+      </section>
+
+      <UiDialog v-model:open="cancelOpen" :title="t('activity.cancel.title')" :description="t('activity.cancel.text')">
+        <div class="flex flex-wrap justify-end gap-2">
+          <UiButton variant="secondary" @click="cancelOpen = false">{{ t("activity.cancel.keep") }}</UiButton>
+          <UiButton variant="danger" :loading="cancelling" data-testid="cancel-confirm" @click="onCancel">
+            {{ t("activity.cancel.confirm") }}
+          </UiButton>
+        </div>
+      </UiDialog>
+
+      <TypedNameDialog
+        v-if="op.stack_name"
+        v-model:open="closeOpen"
+        :name="op.stack_name"
+        :title="t('activity.close.title')"
+        :description="t('activity.close.text')"
+        :typed-label="t('activity.close.label', { name: op.stack_name })"
+        :mismatch-text="t('activity.close.mismatch', { name: op.stack_name })"
+        :confirm-label="t('activity.close.button')"
+        @confirm="onTyped"
+      />
+      <StepUpDialog
+        v-model:open="stepUpOpen"
+        :summary="t('activity.close.summary')"
+        :action="closeAction"
+        :confirm-label="t('activity.close.button')"
+        danger
+        error-context="deleteStack"
+        @done="onClosed"
+      />
+    </template>
+  </section>
+</template>

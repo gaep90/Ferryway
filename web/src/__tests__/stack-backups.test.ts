@@ -1,0 +1,168 @@
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BackupCopy, BackupEstimate, StackDetail } from "@/api/types";
+import { useAuthStore } from "@/stores/auth";
+import StackDetailView from "@/views/StackDetailView.vue";
+import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
+import { COMPOSE_DETAIL } from "./stack-fixtures";
+
+const T0 = Date.parse("2026-12-10T10:00:00Z");
+const ID = COMPOSE_DETAIL.id;
+const BASE = `/stacks/${ID}`;
+const OP = "0190a0b2-0000-7000-8000-0000000000e1";
+
+const STACK: StackDetail = { ...COMPOSE_DETAIL, max_downtime_minutes: 30, health_timeout_minutes: 5 };
+
+const FIRST: BackupEstimate = {
+  first_copy: true,
+  included_bytes: null,
+  throughput_bytes_per_s: 20 * 1024 * 1024,
+  throughput_source: "default",
+  limit_s: 1800,
+  covered_bytes: 20 * 1024 * 1024 * 1800,
+  estimate_s: null,
+  over_limit: null,
+};
+
+const COPY: BackupCopy = {
+  id: "0190a0b2-0000-7000-8000-0000000000f1",
+  operation_id: OP,
+  repository_id: "0190a0b2-0000-7000-8000-0000000000b1",
+  kind: "manual",
+  data_snapshot_id: "a".repeat(64),
+  meta_snapshot_id: null,
+  snapshot_time: "2026-12-10T09:00:00Z",
+  size_bytes: 3 * 1024 * 1024,
+  data_added_bytes: 1024 * 1024,
+  file_count: 30,
+  duration_s: 12,
+  complete: false,
+  unreadable_count: 2,
+  downtime_ms: 65_000,
+  status: "meta_pending",
+  created_at: "2026-12-10T09:00:05Z",
+};
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"], now: T0 });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function api(extra: Record<string, unknown> = {}, estimate: BackupEstimate = FIRST) {
+  return mockApi({
+    [`GET ${BASE}`]: { body: STACK },
+    [`GET ${BASE}/copies`]: { body: [] },
+    [`GET ${BASE}/downtime`]: { body: [] },
+    [`GET ${BASE}/estimate`]: { body: estimate },
+    ...(extra as object),
+  });
+}
+
+async function openBackups(user: typeof ADMIN | typeof OBSERVER, locale: "en" | "it" = "en") {
+  const ctx = await mountApp(StackDetailView, { path: `/stacks/${ID}`, locale });
+  useAuthStore().setUser(user);
+  await flushPromises();
+  await ctx.wrapper.get('[data-testid="tab-backups"]').trigger("click");
+  await flushPromises();
+  return ctx;
+}
+
+describe("stack page: backups", () => {
+  it("warns before the first copy with what the downtime limit covers, then starts a backup", async () => {
+    const mock = api({ [`POST ${BASE}/backup`]: { status: 202, body: { operation_id: OP, queued: false } } });
+    const { wrapper: w, router } = await openBackups(ADMIN);
+
+    const warning = w.get('[data-testid="backup-first-copy"]');
+    expect(warning.text()).toContain("the stack stays stopped for the whole upload");
+    expect(warning.text()).toContain("20 MB per second (estimated, no copy measured yet)");
+    expect(warning.text()).toContain("30 min 00 s");
+    expect(w.find('[data-testid="copies-empty"]').exists()).toBe(true);
+
+    await w.get('[data-testid="backup-now"]').trigger("click");
+    await flushPromises();
+    expect(mock.find("POST", `${BASE}/backup`)).toHaveLength(1);
+    expect(w.get('[data-testid="backup-started"]').text()).toContain("Backup started.");
+    await w.get('[data-testid="backup-started-link"]').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe(`/activity/${OP}`);
+    w.unmount();
+  });
+
+  it("says when the backup is queued and explains a refusal", async () => {
+    api({
+      [`POST ${BASE}/backup`]: [
+        { status: 202, body: { operation_id: OP, queued: true } },
+        { status: 409, body: { detail: "already queued", code: "backup_already_queued" } },
+      ],
+    });
+    const { wrapper: w } = await openBackups(ADMIN);
+    await w.get('[data-testid="backup-now"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="backup-started"]').text()).toContain("this backup is queued");
+    await w.get('[data-testid="backup-now"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="backup-start-error"]').text()).toContain("already waiting or running");
+    w.unmount();
+  });
+
+  it("lists copies (incomplete, metadata pending) and the downtime history; observers cannot start", async () => {
+    api(
+      {
+        [`GET ${BASE}/copies`]: { body: [COPY] },
+        [`GET ${BASE}/downtime`]: {
+          body: [
+            { operation_id: OP, state: "failed", failure_reason: "downtime_limit", at: "2026-12-10T09:01:00Z", downtime_ms: 1_815_000, limit_reached: true },
+          ],
+        },
+      },
+      { ...FIRST, first_copy: false },
+    );
+    const { wrapper: w } = await openBackups(OBSERVER);
+    expect(w.find('[data-testid="backup-now"]').exists()).toBe(false);
+    const row = w.get(`[data-testid="copy-${COPY.id}"]`);
+    expect(row.text()).toContain("Manual");
+    expect(row.text()).toContain("3 MB");
+    expect(row.text()).toContain("1 min 05 s");
+    expect(row.get('[data-testid="copy-incomplete"]').text()).toBe("Incomplete: 2 files not read");
+    expect(row.get('[data-testid="copy-meta-pending"]').text()).toBe("Metadata pending");
+    const history = w.get('[data-testid="downtime-table"]');
+    expect(history.text()).toContain("30 min 15 s");
+    expect(history.get('[data-testid="downtime-limit-reached"]').text()).toBe("Limit reached");
+    w.unmount();
+  });
+
+  it("raises the downtime limit from the warning (settings tab)", async () => {
+    const mock = api({
+      [`PUT ${BASE}/backup-settings`]: { body: { max_downtime_minutes: 90, health_timeout_minutes: 5 } },
+    });
+    const { wrapper: w } = await openBackups(ADMIN);
+    await w.get('[data-testid="backup-raise-limit"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="tab-settings"]').attributes("aria-selected")).toBe("true");
+    await w.get('[data-testid="backup-downtime"]').setValue("abc");
+    w.get('[data-testid="backup-settings-save"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    expect(w.get('[data-testid="backup-settings-message"]').text()).toContain("Enter whole minutes");
+    expect(mock.find("PUT", `${BASE}/backup-settings`)).toHaveLength(0);
+
+    await w.get('[data-testid="backup-downtime"]').setValue("90");
+    w.get('[data-testid="backup-settings-save"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    expect(mock.find("PUT", `${BASE}/backup-settings`)[0]!.body).toEqual({ max_downtime_minutes: 90, health_timeout_minutes: 5 });
+    expect(w.get('[data-testid="backup-settings-message"]').text()).toBe("Backup settings saved.");
+    w.unmount();
+  });
+
+  it("shows the settings read-only to observers, in Italian", async () => {
+    api();
+    const { wrapper: w } = await openBackups(OBSERVER, "it");
+    await w.get('[data-testid="tab-settings"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="backup-settings-readonly"]').text()).toBe("Limite di fermo: 30 min. Attesa della salute: 5 min.");
+    w.unmount();
+  });
+});
