@@ -49,6 +49,7 @@ from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
 from ferryway_central.db.migrate import upgrade_to_head
 from ferryway_central.db.models import Node
+from ferryway_central.destinations import recovery_link
 from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
@@ -171,6 +172,8 @@ def create_app(
         await rclone_sup.start()
         # Stage 6 backups reach the destinations and repositories through stage 5.
         runtime.backup_storage = DestinationStorage(runtime)
+        # Stage 11: catalog copies and the recovery use the stage 5 destinations.
+        recovery_link.install(settings)
         monitor = Monitor(runtime)
         ops = runtime.ops = Dispatcher(runtime)
         portainer = runtime.portainer = PortainerSync(runtime)

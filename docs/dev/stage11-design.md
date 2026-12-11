@@ -238,3 +238,20 @@ Integrator notes:
   audit row written with a Core `insert()` does not trigger a copy.
 - Several tracks add migrations with `down_revision = "0003"`: until they are merged into one
   line, `upgrade head` (also in the restore) fails with multiple heads.
+
+Integration on the main line (stages 5, 6 and 11 together):
+
+- `destinations/recovery_link.py` (installed by the application at startup) registers the stage 5
+  kinds reached through rclone (`smb`, `sftp`, `ftp`, `s3`; restic on
+  `rclone:DEST:<root>/<folder>` with the destination settings in the child environment only)
+  and the destinations provider (enabled primary destinations: the catalog repository is
+  `<root>/catalog` on each). `local` keeps this stage's own kind (the same folder).
+- Expected repositories of the comparison: the initialised stage 5 repositories, with the data
+  and metadata snapshot ids of the stage 6 copies.
+- The catalog format gains the column type `float` (stage 6 `backup_copies.duration_s`);
+  `data_grants` is excluded from the catalog (grants of the old central never apply to the
+  restored one).
+- The restore wizard offers only the kinds its form has fields for (`local`): a destination of
+  another kind is restored from a folder where its root is reachable (for example the share
+  mounted into the central container). Forms for the stage 5 kinds in the wizard are open.
+- Still open: `notify_round_finished()` from the scheduler (stage 8), the stage 7 alert hook.

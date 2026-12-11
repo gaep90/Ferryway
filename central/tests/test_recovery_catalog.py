@@ -314,7 +314,7 @@ def test_decode_accepts_a_valid_document() -> None:
         ({"created_at": "2026-12-10T10:00:00"}, "catalog_invalid"),
         ({"tables": [{"name": "Bad Name", "columns": [], "rows": []}]}, "catalog_invalid"),
         (
-            {"tables": [{"name": "t", "columns": [{"name": "a", "type": "float"}], "rows": []}]},
+            {"tables": [{"name": "t", "columns": [{"name": "a", "type": "decimal"}], "rows": []}]},
             "catalog_invalid",
         ),
         (

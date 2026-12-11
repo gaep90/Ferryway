@@ -8,7 +8,7 @@ Independent of SQLite or PostgreSQL. Envelope (``format_version`` 1)::
                  "rows": [["0190...", ...], ...]}, ...]}
 
 Tables are listed parents first. Column types: ``uuid`` (text), ``datetime`` (ISO 8601, UTC),
-``binary`` (base64), ``json``, ``bool``, ``int``, ``str``. The importer decodes by these
+``binary`` (base64), ``json``, ``bool``, ``int``, ``float``, ``str``. The importer decodes by these
 declared types, so it does not depend on the models of the running version.
 
 Every table of the models is exported (tables added by later stages too), except
@@ -39,6 +39,7 @@ from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Float,
     Integer,
     LargeBinary,
     MetaData,
@@ -64,10 +65,18 @@ FILENAME = "ferryway-catalog.json"
 """Name of the document inside the catalog snapshot (path ``/ferryway-catalog.json``)."""
 
 EXCLUDED_TABLES = frozenset(
-    {"sessions", "mfa_challenges", "instance_lease", "login_states", "enrollment_tokens"}
+    {
+        "sessions",
+        "mfa_challenges",
+        "instance_lease",
+        "login_states",
+        "enrollment_tokens",
+        "data_grants",
+    }
 )
 """Short-lived rows. ``instance_lease`` in particular must never be restored: the running
-central would lose its own lease and stop."""
+central would lose its own lease and stop; ``data_grants`` (stage 5) belong to operations of
+the old central and must never let a node reach a repository of the restored one."""
 
 EXCLUDED_SETTING_PREFIXES = ("setup.", "catalog.", "recovery.")
 """Wizard state and the state of this installation's catalog copies and recovery report."""
@@ -83,6 +92,7 @@ TYPES: Mapping[str, TypeEngine[Any]] = {
     "json": JSON(),
     "bool": Boolean(),
     "int": BigInteger(),
+    "float": Float(),
     "str": Text(),
 }
 
@@ -160,6 +170,8 @@ def type_name(column_type: TypeEngine[Any]) -> str:
         return "bool"
     if isinstance(column_type, Integer):
         return "int"
+    if isinstance(column_type, Float):
+        return "float"
     if isinstance(column_type, String):
         return "str"
     raise CatalogError(f"column type {type(column_type).__name__} has no catalog mapping")
@@ -200,6 +212,10 @@ def decode_value(kind: str, value: Any) -> Any:
             if isinstance(value, bool) or not isinstance(value, int):
                 raise TypeError("not an integer")
             return value
+        case "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise TypeError("not a number")
+            return float(value)
         case "str":
             if not isinstance(value, str):
                 raise TypeError("not a string")

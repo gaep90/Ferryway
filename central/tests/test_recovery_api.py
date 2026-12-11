@@ -159,10 +159,17 @@ def test_restore_an_existing_installation(
         assert (r.status_code, r.json()["code"]) == (404, "catalog_not_found")
         r = client.post(
             "/api/v1/setup/restore/inspect",
-            json={"master_key": key, "destination": {"kind": "smb", "params": {}}},
+            json={"master_key": key, "destination": {"kind": "webdav", "params": {}}},
             headers=sc(code),
         )
         assert (r.status_code, r.json()["code"]) == (422, "kind_unsupported")
+        # A stage 5 kind with missing settings is refused before restic runs.
+        r = client.post(
+            "/api/v1/setup/restore/inspect",
+            json={"master_key": key, "destination": {"kind": "smb", "params": {}}},
+            headers=sc(code),
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "destination_invalid")
 
         r = inspect(client, code, key, dest)
         assert r.status_code == 200, r.text
@@ -183,7 +190,8 @@ def test_restore_an_existing_installation(
         out = r.json()
         assert out["mode"] == "ready"
         assert out["report"]["catalog_snapshot"] == info["snapshot_id"]
-        assert out["report"]["catalog_checked"] is False  # no provider in this version
+        # Stage 5 provides the expected repositories (none in this catalog).
+        assert out["report"]["catalog_checked"] is True
 
         assert client.get("/api/v1/setup/status").json()["mode"] == "ready"
         r = client.post("/api/v1/setup/restore/inspect", json={}, headers=sc(code))

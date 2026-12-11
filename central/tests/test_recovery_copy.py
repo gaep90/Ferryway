@@ -115,7 +115,7 @@ def test_local_kind_checks_paths(tmp_path: Path) -> None:
             locations.DestinationAccess(kind="local", params={"path": "relative/dir"})
         )
     with pytest.raises(locations.LocationError) as err:
-        locations.catalog_location(locations.DestinationAccess(kind="smb"))
+        locations.catalog_location(locations.DestinationAccess(kind="webdav"))
     assert err.value.code == "kind_unsupported"
 
 

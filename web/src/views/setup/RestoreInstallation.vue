@@ -34,6 +34,7 @@ const CODES: Record<string, string> = {
 // The master key stays in this component only and is wiped when it is left or the restore ends.
 const masterKey = ref("");
 const showKey = ref(false);
+const FORM_KINDS = ["local"];
 const kinds = ref<string[]>(["local"]);
 const kind = ref("local");
 const path = ref("");
@@ -52,7 +53,10 @@ const kindOptions = computed(() =>
 onMounted(async () => {
   try {
     const answer = await recoveryApi.kinds();
-    if (answer.kinds.length) kinds.value = answer.kinds;
+    // Only the kinds this form has fields for (a folder path): the stage 5 kinds reached
+    // through rclone (SMB, SFTP, FTP, S3) need their own fields here first.
+    const usable = answer.kinds.filter((k) => FORM_KINDS.includes(k));
+    if (usable.length) kinds.value = usable;
   } catch {
     // Keep the built-in kind; the next call reports any connection problem.
   }
