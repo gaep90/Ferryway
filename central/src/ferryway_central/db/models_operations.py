@@ -1,9 +1,8 @@
 """ORM models of stage 6: operation steps and logs, resource locks, backup copies.
 
 The stage 4 :class:`~ferryway_central.db.models.Operation` is extended in place (nullable
-columns only, see revision ``s6c1``). ``repository_id`` columns carry no foreign key: the
-repository table belongs to stage 5 and the integrator may add the key once both are merged.
-The stand-in data grant of stage 5 lives in :mod:`ferryway_central.db.models_grants`.
+columns only, see revision ``0005``). ``repository_id`` columns refer to stage 5's
+``repositories``; data grants are stage 5's (:mod:`ferryway_central.db.models_destinations`).
 """
 
 import enum
@@ -131,7 +130,9 @@ class BackupCopy(Entity):
     )
 
     stack_id: Mapped[UUID] = mapped_column(ForeignKey("stacks.id", ondelete="CASCADE"), index=True)
-    repository_id: Mapped[UUID] = mapped_column(index=True)
+    repository_id: Mapped[UUID] = mapped_column(
+        ForeignKey("repositories.id", ondelete="RESTRICT"), index=True
+    )
     operation_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("operations.id", ondelete="SET NULL")
     )

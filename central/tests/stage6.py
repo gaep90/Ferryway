@@ -16,6 +16,13 @@ from starlette.testclient import WebSocketTestSession
 
 from ferryway_central.backup.alerting import OperationRef
 from ferryway_central.backup.storage import RepositoryRef, Space, StorageError
+from ferryway_central.db.models_destinations import (
+    Destination,
+    DestinationKind,
+    Repository,
+    RepositoryStatus,
+)
+from ferryway_central.ids import uuid7
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restic import ResticError
 from ferryway_central.runtime import Runtime
@@ -83,15 +90,25 @@ class FakeRestic:
 
 @dataclass
 class FakeStorage:
+    """Stage 5 stand-in for the backup: real destination and repository rows (the grant and
+    the foreign keys need them), no rclone or restic. The first stack gets ``REPO_ID``."""
+
     restic_: FakeRestic = field(default_factory=FakeRestic)
     fail: StorageError | None = None
     free_bytes: int | None = 50 * 1024**3
     ensured: list[UUID] = field(default_factory=list)
+    runtime: Runtime | None = None
+    repos: dict[UUID, UUID] = field(default_factory=dict)
 
     async def repository_for(self, stack_id: UUID) -> RepositoryRef:
         if self.fail is not None and self.fail.code == "no_destination":
             raise self.fail
-        return RepositoryRef(REPO_ID, DEST_ID)
+        if stack_id not in self.repos:
+            repo_id = REPO_ID if not self.repos else uuid7()
+            if self.runtime is not None:
+                await add_repository(self.runtime, stack_id, repo_id)
+            self.repos[stack_id] = repo_id
+        return RepositoryRef(self.repos[stack_id], DEST_ID)
 
     async def ensure_repository(self, repository_id: UUID) -> None:
         if self.fail is not None:
@@ -103,6 +120,32 @@ class FakeStorage:
 
     def restic(self, repository_id: UUID) -> FakeRestic:
         return self.restic_
+
+
+async def add_repository(runtime: Runtime, stack_id: UUID, repo_id: UUID = REPO_ID) -> None:
+    """The destination ``DEST_ID`` (once) and a ready repository of ``stack_id`` on it."""
+    async with runtime.session_factory() as db:
+        if await db.get(Destination, DEST_ID) is None:
+            db.add(
+                Destination(
+                    id=DEST_ID,
+                    name="nas-example",
+                    kind=DestinationKind.LOCAL.value,
+                    params={"path": "/srv/backups-example"},
+                )
+            )
+            await db.flush()
+        if await db.get(Repository, repo_id) is None:
+            db.add(
+                Repository(
+                    id=repo_id,
+                    stack_id=stack_id,
+                    destination_id=DEST_ID,
+                    path=f"repos/{repo_id}",
+                    status=RepositoryStatus.READY.value,
+                )
+            )
+        await db.commit()
 
 
 @dataclass

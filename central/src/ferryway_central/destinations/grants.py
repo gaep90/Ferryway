@@ -79,8 +79,11 @@ async def create(
     repository: Repository,
     mode: GrantMode,
     now: datetime,
+    expires_at: datetime | None = None,
 ) -> DataGrant:
     """A grant for the operation's node on ``repository`` (flushes; the caller commits).
+    ``expires_at`` defaults to the operation's deadline plus :attr:`DataGrant.AFTER_DEADLINE`;
+    the backup passes its own (delivery deadline, preflight, downtime limit and a margin).
 
     Refused (``grant_mismatch``) unless the operation is on the repository's stack and its type
     fits the mode: ``write`` only for a backup by the node of that stack; ``read`` for the
@@ -113,7 +116,7 @@ async def create(
         repository_id=repository.id,
         mode=GrantMode(mode).value,
         created_at=now,
-        expires_at=operation.deadline_at + DataGrant.AFTER_DEADLINE,
+        expires_at=expires_at or operation.deadline_at + DataGrant.AFTER_DEADLINE,
     )
     db.add(grant)
     await db.flush()

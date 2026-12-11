@@ -1104,6 +1104,8 @@ const en = {
       pathReserved: "This folder overlaps the central's own data. Choose another path.",
       repositoriesNotFound: "The repositories of this destination are not found with the new settings, so nothing was saved. Check the server, port and user.",
       disabled: "The destination of this stack is disabled. Enable it first.",
+    },
+  },
   // Stage 6: the Activity page (long operations) and backups.
   activity: {
     nav: "Activity",
@@ -1220,6 +1222,13 @@ const en = {
       no_destination: "No destination is set up for this stack. Add a destination, then start the backup again.",
       destination_unreachable: "The destination could not be reached before the stop, so the stack was not stopped. Check the destination and try again.",
       destination_full: "The destination is almost full. Free some space or choose another destination.",
+      destination_disabled: "The stack's destination is disabled, so the stack was not stopped. Enable the destination on the Destinations page, then try again.",
+      destination_changed: "The stack's destination changed while the backup was being prepared. Nothing was stopped; start the backup again.",
+      repository_missing: "The stack's repository was not found at its destination and is not created again, so the stack was not stopped. Check the destination's mount, folder and server.",
+      repository_password: "The stack's repository does not open with the password derived from the master key, so the stack was not stopped. Check that the destination holds this installation's repository.",
+      repository_busy: "Ferryway was maintaining the repository, so the stack was not stopped. Try again after the maintenance.",
+      repository_not_ready: "The stack's repository is not ready, so the stack was not stopped. Open the destination's repositories to see why.",
+      grant_mismatch: "The repository could not be opened for this node, so the stack was not stopped. Refresh the inventory and try again.",
       inventory_failed: "The node did not send a fresh inventory. Check that its agent is running.",
       definition_missing: "The stack definition could not be read. Open the stack page and read it again.",
       nothing_to_copy: "Every volume and folder of the stack is excluded, so there is nothing to copy.",

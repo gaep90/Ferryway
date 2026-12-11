@@ -64,7 +64,7 @@ from ferryway_central.db.models import (
     Stack,
     StackStatus,
 )
-from ferryway_central.db.models_grants import GrantEndReason, GrantMode
+from ferryway_central.db.models_destinations import GrantEndReason
 from ferryway_central.db.models_operations import (
     BackupCopy,
     CopyKind,
@@ -830,25 +830,36 @@ class BackupService:
                 await db.commit()
                 return
             delivery = now + m.DELIVERY_DEADLINE
-            await grants.create(
-                db,
-                operation_id=op.id,
-                node_id=op.node_id,
-                repository_id=repo.id,
-                mode=GrantMode.WRITE,
-                expires_at=grants.backup_expiry(
-                    delivery, timedelta(seconds=int(plan["downtime_limit_s"]))
-                ),
-            )
-            notes = plan.pop("notes", [])
-            op.params = {**(op.params or {}), **plan, "retry_at": None}
-            op.status = OperationStatus.SENT.value
-            op.sent_at = now
-            op.deadline_at = delivery
-            if notes:
-                await self._set_step(db, op.id, "prepare", StepState.RUNNING, "; ".join(notes))
-            node_id, stack_id = op.node_id, op.stack_id
-            await db.commit()
+            refused: StorageError | None = None
+            try:
+                # Stage 5: the grant and its commit exclude the central's maintenance.
+                async with grants.granting(repo.id):
+                    await grants.create(
+                        db,
+                        operation=op,
+                        repository_id=repo.id,
+                        expires_at=grants.backup_expiry(
+                            delivery, timedelta(seconds=int(plan["downtime_limit_s"]))
+                        ),
+                        now=now,
+                    )
+                    notes = plan.pop("notes", [])
+                    op.params = {**(op.params or {}), **plan, "retry_at": None}
+                    op.status = OperationStatus.SENT.value
+                    op.sent_at = now
+                    op.deadline_at = delivery
+                    if notes:
+                        await self._set_step(
+                            db, op.id, "prepare", StepState.RUNNING, "; ".join(notes)
+                        )
+                    node_id, stack_id = op.node_id, op.stack_id
+                    await db.commit()
+            except StorageError as err:
+                await db.rollback()
+                refused = err
+        if refused is not None:
+            await self._fail_unsent(op_id, refused.code, str(refused))
+            return
         frame = pb.Operation(
             operation_id=str(op_id),
             type=m.TYPE_BACKUP,

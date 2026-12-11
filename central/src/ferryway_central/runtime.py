@@ -22,8 +22,8 @@ from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
 if TYPE_CHECKING:
-    from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.backup.service import BackupService
+    from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
 

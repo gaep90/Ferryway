@@ -607,7 +607,11 @@ Integrator notes are marked **(integrator)**.
    Steps, log lines, locks and copies live in `db/models_operations.py`. The stored state for
    "waiting" stays `pending` (stage 4 value); the API returns it as `state: "waiting"` and keeps
    `status` for stage 4 clients. **(integrator)** revisions `s6c1`/`s6c2`/`s6c3` have non-numeric ids
-   and follow `0003`; renumber them after the merge.
+   and follow `0003`; renumber them after the merge. *Integrated:* `s6c1` is `0005` (after
+   stage 5's `0004`), `s6c2` is gone (see 6), `s6c3` is `0006`. `operations.repository_id` and
+   `backup_copies.repository_id` now refer to `repositories.id` (the first without `ON DELETE`:
+   repositories are never deleted, and SQLite does not reflect the option of a key added inline
+   by `ADD COLUMN`, which keeps `operations` from being rebuilt; the second `RESTRICT`).
 2. **Routes:** `GET /operations/{id}` moved from `api/stacks.py` to `api/operations.py` (same
    fields plus the stage 6 ones); backups are in `api/backups.py`. One registration line each.
 3. **Locks:** a node lock (exclusive) and a repository lock (backup and restore shared, prune
@@ -626,10 +630,21 @@ Integrator notes are marked **(integrator)**.
    preflight (2 min) + downtime limit + 10 min margin, ended on the result (or cancel, close,
    rejection). **(integrator)** the grant table and `backup/grants.py` are a stand-in for
    stage 5 (`db/models_grants.py`, revision `s6c2`, same table and columns as the stage 5
-   design): delete the stand-in and point `backup/grants.py` at stage 5.
+   design): delete the stand-in and point `backup/grants.py` at stage 5. *Integrated:*
+   `backup/grants.py` calls `destinations.grants` (`granting` around the grant and its commit,
+   `create` with the backup's own `expires_at`, `end_for_operation`); a grant stage 5 refuses
+   (`repository_busy`, `repository_not_ready`, `grant_mismatch`) fails the backup before the
+   frame is sent, stack untouched.
 7. **Destinations:** the backup calls only `backup/storage.py` (`ensure_repository`, `space`,
    `restic`). **(integrator)** plug an adapter over stage 5 into `Runtime.backup_storage`;
    until then every backup fails in preparation with `no_destination`, stack untouched.
+   *Integrated:* `destinations/backup_storage.py` (`DestinationStorage`, set by the
+   application at startup): the stack's destination and repository row, `ensure_repository`
+   (a `missing`, `password_mismatch` or `unreachable` repository fails the preparation with
+   `repository_missing`, `repository_password` or `destination_unreachable`; a disabled
+   destination with `destination_disabled`), free space from `rclone about` (read again when
+   older than 10 minutes) and restic through `rclone:DEST:<root>/repos/<id>`, one process per
+   call. Messages are generic (no destination path, host or credential).
 8. **Repository password:** derived at send time (HKDF label `ferryway/v1/repo-password/<id>`),
    sent only in the frame, never stored, logged or audited; a log line from the agent that
    contains it is stored as "line withheld" instead.
@@ -714,7 +729,9 @@ Integrator notes are marked **(integrator)**.
     (stage 5 adds `COPY --from=restic/restic:0.20.0`; this track does not, to avoid a duplicate)
     and a writable `metadata_dir` (`/ferryway`) under `read_only`: `compose.yaml` now mounts a
     tmpfs there (uid 10001, mode 0700; not tested here, images were not built). Without both,
-    every copy stays `meta_pending` and the metadata retry logs the reason.
+    every copy stays `meta_pending` and the metadata retry logs the reason. *Integrated:* the
+    central image has restic 0.20.0 and rclone 1.76.1 (stage 5) and `compose.yaml` mounts the
+    tmpfs (built by `./dev images`, started by `./dev e2e`).
 29. **(integrator) Merge:** this file changed on both stage 6 tracks; keep the agent track's
     items and open questions and append this section. `GET /operations/{id}` moved from
     `api/stacks.py` to `api/operations.py`: drop it from `api/stacks.py` if stage 5 touched

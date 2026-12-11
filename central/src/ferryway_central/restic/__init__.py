@@ -108,6 +108,8 @@ class ResticProcess:
     program: str = "restic"
     extra_args: Sequence[str] = ()
     timeout: float = DEFAULT_TIMEOUT
+    hidden: Sequence[str] = field(default=(), repr=False)
+    """Further values never shown in an error (destination credentials)."""
 
     def _environment(self) -> dict[str, str]:
         base = {"PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME": "/tmp"}  # noqa: S108
@@ -117,6 +119,7 @@ class ResticProcess:
     async def run(self, *args: str, cwd: Path | None = None) -> bytes:
         argv = [self.program, "-r", self.repository, *self.extra_args, *args]
         secrets = [v for k, v in self.env.items() if "PASS" in k or "SECRET" in k]
+        secrets += [v for v in self.hidden if v]
         try:
             proc = await asyncio.create_subprocess_exec(
                 *argv,

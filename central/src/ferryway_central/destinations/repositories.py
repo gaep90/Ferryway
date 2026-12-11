@@ -126,7 +126,7 @@ def _config(out: bytes) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-async def _stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, Destination]:
+async def stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, Destination]:
     async with runtime.session_factory() as db:
         stack = await db.get(Stack, stack_id)
         if stack is None or stack.deleted_at is not None:
@@ -145,7 +145,7 @@ async def _stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, D
         return stack, destination
 
 
-async def _row(runtime: Runtime, stack_id: UUID, destination_id: UUID) -> Repository:
+async def repository_row(runtime: Runtime, stack_id: UUID, destination_id: UUID) -> Repository:
     """The repository row of (stack, destination), created when missing."""
     async with runtime.session_factory() as db:
         row = await db.scalar(
@@ -196,8 +196,8 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
     - ``check_failed`` ("to verify") is kept when the repository opens, also after an ensure
       that failed in between (it is read from the stored check result): only a passing check
       (:func:`record_check`) clears it. The open error goes under ``ensure`` next to it."""
-    _stack, destination = await _stack_destination(runtime, stack_id)
-    row = await _row(runtime, stack_id, destination.id)
+    _stack, destination = await stack_destination(runtime, stack_id)
+    row = await repository_row(runtime, stack_id, destination.id)
     initialised = row.restic_id is not None
     created = False
     message: str | None = None

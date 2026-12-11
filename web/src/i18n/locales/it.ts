@@ -1103,6 +1103,8 @@ const it: MessageSchema = {
       pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
       repositoriesNotFound: "Con le nuove impostazioni i repository di questa destinazione non si trovano, quindi non è stato salvato nulla. Controlla server, porta e utente.",
       disabled: "La destinazione di questo stack è disattivata. Prima attivala.",
+    },
+  },
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.
   activity: {
     nav: "Attività",
@@ -1219,6 +1221,13 @@ const it: MessageSchema = {
       no_destination: "Per questo stack non c'è una destinazione. Aggiungi una destinazione, poi avvia di nuovo il backup.",
       destination_unreachable: "La destinazione non era raggiungibile prima dell'arresto, quindi lo stack non è stato fermato. Controlla la destinazione e riprova.",
       destination_full: "La destinazione è quasi piena. Libera spazio o scegli un'altra destinazione.",
+      destination_disabled: "La destinazione dello stack è disattivata, quindi lo stack non è stato fermato. Attiva la destinazione nella pagina Destinazioni, poi riprova.",
+      destination_changed: "La destinazione dello stack è cambiata durante la preparazione del backup. Non è stato fermato niente; avvia di nuovo il backup.",
+      repository_missing: "Il repository dello stack non è stato trovato sulla destinazione e non viene creato di nuovo, quindi lo stack non è stato fermato. Controlla il montaggio, la cartella e il server della destinazione.",
+      repository_password: "Il repository dello stack non si apre con la password derivata dalla chiave madre, quindi lo stack non è stato fermato. Controlla che la destinazione contenga il repository di questa installazione.",
+      repository_busy: "Ferryway stava eseguendo la manutenzione del repository, quindi lo stack non è stato fermato. Riprova al termine della manutenzione.",
+      repository_not_ready: "Il repository dello stack non è pronto, quindi lo stack non è stato fermato. Apri i repository della destinazione per vedere il motivo.",
+      grant_mismatch: "Non è stato possibile aprire il repository per questo nodo, quindi lo stack non è stato fermato. Aggiorna l'inventario e riprova.",
       inventory_failed: "Il nodo non ha inviato un inventario aggiornato. Controlla che il suo agente sia in esecuzione.",
       definition_missing: "Non è stato possibile leggere la definizione dello stack. Apri la pagina dello stack e leggila di nuovo.",
       nothing_to_copy: "Tutti i volumi e le cartelle dello stack sono esclusi, quindi non c'è niente da copiare.",

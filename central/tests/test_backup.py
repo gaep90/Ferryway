@@ -17,7 +17,7 @@ from starlette.testclient import WebSocketTestSession
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Operation, TotpCredential
-from ferryway_central.db.models_grants import DataGrant
+from ferryway_central.db.models_destinations import DataGrant
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.security.keys import parse_master_key, repository_password
@@ -121,7 +121,7 @@ def env(
         admin = complete_setup(client, code, c)
         login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)
         runtime = runtime_of(client)
-        storage, alerts = FakeStorage(), RecordingAlerts()
+        storage, alerts = FakeStorage(runtime=runtime), RecordingAlerts()
         runtime.backup_storage = storage
         runtime.backup_alerts = alerts
         with agent_client(client) as agent:

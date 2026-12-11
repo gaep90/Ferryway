@@ -49,6 +49,7 @@ from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
 from ferryway_central.db.migrate import upgrade_to_head
 from ferryway_central.db.models import Node
+from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
@@ -167,6 +168,8 @@ def create_app(
         # Specification, startup step 3: the rclone processes of the destinations.
         rclone_sup = runtime.destinations = RcloneSupervisor(runtime)
         await rclone_sup.start()
+        # Stage 6 backups reach the destinations and repositories through stage 5.
+        runtime.backup_storage = DestinationStorage(runtime)
         monitor = Monitor(runtime)
         ops = runtime.ops = Dispatcher(runtime)
         portainer = runtime.portainer = PortainerSync(runtime)
