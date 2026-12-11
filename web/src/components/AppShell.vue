@@ -47,19 +47,21 @@ watch(
 </script>
 
 <template>
-  <div class="min-h-screen lg:flex">
-    <a
-      href="#main"
-      class="sr-only rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
-    >
-      {{ t("nav.skip") }}
-    </a>
+  <!-- One provider for the collapsed-sidebar hints, so moving between icons shows names at once. -->
+  <TooltipProvider :delay-duration="200">
+    <div class="min-h-screen lg:flex">
+      <a
+        href="#main"
+        class="sr-only rounded-md bg-primary px-3 py-2 text-primary-foreground focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50"
+      >
+        {{ t("nav.skip") }}
+      </a>
 
-    <TooltipProvider v-if="wide" :delay-duration="200">
       <aside
+        v-if="wide"
         id="fw-sidebar"
         :class="[
-          'sticky top-0 flex h-screen shrink-0 flex-col border-r border-border bg-card transition-[width] duration-150 motion-reduce:transition-none',
+          'sticky top-0 z-30 flex h-screen shrink-0 flex-col border-r border-border bg-card transition-[width] duration-150 motion-reduce:transition-none',
           collapsed ? 'w-16' : 'w-60',
         ]"
         data-testid="sidebar"
@@ -98,62 +100,62 @@ watch(
           <UserMenu :collapsed="collapsed" />
         </div>
       </aside>
-    </TooltipProvider>
 
-    <DialogRoot v-else v-model:open="drawerOpen">
-      <!-- The trigger is the menu button, so focus goes back to it when the drawer closes. -->
-      <header class="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card px-4 py-2">
-        <DialogTrigger as-child>
-          <button
-            type="button"
-            class="inline-flex size-10 items-center justify-center rounded-lg text-foreground-soft hover:bg-accent"
-            :aria-label="t('nav.openMenu')"
-            data-testid="menu-open"
-          >
-            <Menu class="size-5" aria-hidden="true" />
-          </button>
-        </DialogTrigger>
-        <RouterLink to="/" class="flex items-center gap-2 font-semibold">
-          <BrandMark />
-          <span class="text-lg">{{ t("app.name") }}</span>
-        </RouterLink>
-      </header>
-      <DialogPortal>
-        <DialogOverlay class="fixed inset-0 z-40 bg-overlay" />
-        <DialogContent
-          class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card text-foreground shadow-2xl data-[state=open]:animate-[fw-drawer-in_160ms_ease-out] motion-reduce:animate-none"
-          :aria-describedby="undefined"
-          data-testid="drawer"
-        >
-          <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
-            <DialogTitle class="flex items-center gap-2.5 text-lg font-semibold" data-testid="drawer-title">
-              <BrandMark />
-              <!-- One text node for the accessible name ("Ferryway menu"): no reliance on whitespace between spans. -->
-              <span aria-hidden="true">{{ t("app.name") }}</span>
-              <span class="sr-only">{{ t("nav.menuTitle", { app: t("app.name") }) }}</span>
-            </DialogTitle>
-            <DialogClose
-              class="inline-flex size-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent"
-              :aria-label="t('nav.closeMenu')"
-              data-testid="menu-close"
+      <DialogRoot v-else v-model:open="drawerOpen">
+        <!-- The trigger is the menu button, so focus goes back to it when the drawer closes. -->
+        <header class="sticky top-0 z-30 flex items-center gap-3 border-b border-border bg-card px-4 py-2">
+          <DialogTrigger as-child>
+            <button
+              type="button"
+              class="inline-flex size-10 items-center justify-center rounded-lg text-foreground-soft hover:bg-accent"
+              :aria-label="t('nav.openMenu')"
+              data-testid="menu-open"
             >
-              <X class="size-5" aria-hidden="true" />
-            </DialogClose>
-          </div>
-          <div class="min-h-0 flex-1 overflow-y-auto">
-            <SidebarNav />
-          </div>
-          <div class="border-t border-border p-2">
-            <UserMenu />
-          </div>
-        </DialogContent>
-      </DialogPortal>
-    </DialogRoot>
+              <Menu class="size-5" aria-hidden="true" />
+            </button>
+          </DialogTrigger>
+          <RouterLink to="/" class="flex items-center gap-2 font-semibold">
+            <BrandMark />
+            <span class="text-lg">{{ t("app.name") }}</span>
+          </RouterLink>
+        </header>
+        <DialogPortal>
+          <DialogOverlay class="fixed inset-0 z-40 bg-overlay" />
+          <DialogContent
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-border bg-card text-foreground shadow-2xl data-[state=open]:animate-[fw-drawer-in_160ms_ease-out] motion-reduce:animate-none"
+            :aria-describedby="undefined"
+            data-testid="drawer"
+          >
+            <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
+              <DialogTitle class="flex items-center gap-2.5 text-lg font-semibold" data-testid="drawer-title">
+                <BrandMark />
+                <!-- One text node for the accessible name ("Ferryway menu"): no reliance on whitespace between spans. -->
+                <span aria-hidden="true">{{ t("app.name") }}</span>
+                <span class="sr-only">{{ t("nav.menuTitle", { app: t("app.name") }) }}</span>
+              </DialogTitle>
+              <DialogClose
+                class="inline-flex size-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent"
+                :aria-label="t('nav.closeMenu')"
+                data-testid="menu-close"
+              >
+                <X class="size-5" aria-hidden="true" />
+              </DialogClose>
+            </div>
+            <div class="min-h-0 flex-1 overflow-y-auto">
+              <SidebarNav />
+            </div>
+            <div class="border-t border-border p-2">
+              <UserMenu />
+            </div>
+          </DialogContent>
+        </DialogPortal>
+      </DialogRoot>
 
-    <main id="main" class="min-w-0 flex-1">
-      <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-        <slot />
-      </div>
-    </main>
-  </div>
+      <main id="main" class="min-w-0 flex-1">
+        <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+          <slot />
+        </div>
+      </main>
+    </div>
+  </TooltipProvider>
 </template>

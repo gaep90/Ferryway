@@ -2,16 +2,18 @@
 import { TooltipContent, TooltipPortal, TooltipRoot, TooltipTrigger } from "reka-ui";
 
 // In the collapsed sidebar the controls show only an icon: this shows their name beside them on
-// hover and on keyboard focus (a title attribute appears only on hover). Needs a TooltipProvider.
+// hover and on keyboard focus (a title attribute appears only on hover). The tree is the same
+// whether enabled or not, so toggling never re-creates the control and focus stays on it.
+// Needs a TooltipProvider above.
 defineProps<{ label: string; enabled: boolean }>();
 </script>
 
 <template>
-  <TooltipRoot v-if="enabled">
+  <TooltipRoot :disabled="!enabled">
     <TooltipTrigger as-child>
       <slot />
     </TooltipTrigger>
-    <TooltipPortal>
+    <TooltipPortal v-if="enabled">
       <TooltipContent
         side="right"
         :side-offset="8"
@@ -22,5 +24,4 @@ defineProps<{ label: string; enabled: boolean }>();
       </TooltipContent>
     </TooltipPortal>
   </TooltipRoot>
-  <slot v-else />
 </template>

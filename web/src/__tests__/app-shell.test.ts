@@ -129,6 +129,23 @@ describe("application shell", () => {
     second.wrapper.unmount();
   });
 
+  it("keeps keyboard focus on the toggle and shows hints only while collapsed", async () => {
+    const { wrapper: w } = await mountShell(ADMIN);
+    const toggle = () => w.get('[data-testid="sidebar-toggle"]').element as HTMLElement;
+    const hint = () => document.querySelector('[data-testid="collapsed-hint"]');
+    await w.get('[data-testid="nav-nodes"]').trigger("focus");
+    await flushPromises();
+    expect(hint()).toBeNull();
+    for (const state of ["true", "false"]) {
+      toggle().focus();
+      toggle().click();
+      await flushPromises();
+      expect(w.get('[data-testid="sidebar"]').attributes("data-collapsed")).toBe(state);
+      expect(document.activeElement).toBe(toggle());
+    }
+    w.unmount();
+  });
+
   it("skips an entry whose route needs parameters instead of failing", async () => {
     const mounted = await mountApp(AppShell, { path: "/" });
     mounted.router.addRoute({ path: "/restore/:id", name: "restore", component: Stub });
