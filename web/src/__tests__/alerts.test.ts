@@ -119,7 +119,7 @@ function baseApi(extra: Record<string, unknown> = {}) {
     }),
     "GET /alerts/summary": { body: { unread: 1, open: 1, open_by_severity: { high: 1 } } },
     "GET /alerts/events": { body: EVENTS },
-    "GET /alerts/settings": { body: { web_url: null, retention_days: 180 } },
+    "GET /alerts/settings": { body: { web_url: null, retention_days: 90 } },
     "GET /alerts/channels": { body: [TELEGRAM, WEBHOOK] },
     ...(extra as object),
   } as Parameters<typeof mockApi>[0]);

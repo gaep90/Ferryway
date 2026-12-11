@@ -24,7 +24,7 @@ from uuid import UUID
 from sqlalchemy import CursorResult, delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ferryway_central import audit, settings_store
+from ferryway_central import audit, loops, settings_store
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack
 from ferryway_central.db.models_alerts import (
@@ -71,6 +71,8 @@ class Notifier:
     last_run_at: datetime | None = None
     _last_check: datetime | None = None
     _last_purge: datetime | None = None
+    stop: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set by :func:`ferryway_central.loops.stop_task`: the loop ends after the current send."""
 
     # --- deliveries ---------------------------------------------------------------------
 
@@ -93,6 +95,8 @@ class Notifier:
                 )
             )
         for delivery_id in due:
+            if self.stop.is_set():
+                break
             try:
                 await self._deliver(delivery_id, key_set, now)
             except Exception:
@@ -271,9 +275,8 @@ class Notifier:
         await self.deliver_due(now)
 
     async def run(self, every: timedelta = DELIVERY_EVERY) -> None:
-        """Tick forever (as a task); errors are logged and the loop goes on."""
-        while True:
-            await asyncio.sleep(every.total_seconds())
+        """Tick until :attr:`stop` is set (as a task); errors are logged and the loop goes on."""
+        while not await loops.pause(self.stop, every):
             try:
                 await self.tick()
             except Exception:

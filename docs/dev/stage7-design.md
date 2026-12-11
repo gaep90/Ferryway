@@ -116,7 +116,7 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
   `unknown`: disconnect, central restart) is older than 1 hour raises `operation_unknown`. Fast
   reads (`inventory`, `definition.read`) are excluded: they have no journal and go `unknown` on
   every disconnect.
-- Purge: closed alerts older than `alerts.retention_days` (default 180) with their deliveries
+- Purge: closed alerts older than `alerts.retention_days` (default 90) with their deliveries
   and reads; audited as `alerts.purge` when rows are deleted.
 
 ## Channels
@@ -237,7 +237,9 @@ placeholders. A new language needs no Python change.
 9. Webhook targets may be private addresses (a WhatsApp gateway is often on the LAN); only
    administrators configure them.
 10. Webhook TLS: system CAs only in this stage.
-11. Alert retention: closed alerts 180 days (setting).
+11. Alert retention: closed alerts 90 days (setting). The specification says "read alerts 90
+    days"; read marks are per user, so an alert counts as done once it is closed. Open alerts
+    are never purged.
 12. Health endpoint: unauthenticated, status only.
 13. Ping sender: GET only; retries 10 s, 30 s, 90 s.
 14. Delivery is at least once (a crash between send and commit repeats one message). Each
@@ -252,6 +254,10 @@ placeholders. A new language needs no Python change.
     transaction only when an alert must be opened or closed.
 19. Alert worker loop: sleeps first, then works (like the other background loops), so a short
     run of the central does no alert work.
+20. Shutdown: the alert worker and the node monitor are not cancelled mid-run (a task cancelled
+    inside a database session leaves its connection to the garbage collector). They wait with
+    `loops.pause` and are ended with `loops.stop_task`: the current run (at most one send)
+    finishes, a loop still busy after 15 s is cancelled. The worker stops between deliveries.
 
 ## Open points for the integrator
 

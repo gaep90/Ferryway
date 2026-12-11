@@ -10,7 +10,8 @@ open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), 
 operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes) and the
 alert worker (deliveries and alert checks; stage 7). While setup is not completed a new setup
 code is generated and logged once at WARNING. Shutdown closes the agent channels, stops the
-operation and Portainer tasks, cancels the background tasks and releases the lease.
+operation and Portainer tasks, lets the node monitor and the alert worker finish their
+current run, cancels the background tasks and releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
 application (:mod:`ferryway_central.agent_api`, port 8081) available as
@@ -38,7 +39,7 @@ from sqlalchemy import update
 from sqlalchemy.engine import make_url
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-from ferryway_central import __version__, agent_endpoint, settings_store
+from ferryway_central import __version__, agent_endpoint, loops, settings_store
 from ferryway_central.agent_api import create_agent_app
 from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
@@ -191,17 +192,19 @@ def create_app(
         app.state.monitor = monitor
         app.state.notifier = notifier
         agent_app.state.runtime = runtime
+        monitor_task = asyncio.create_task(monitor.run())
+        notifier_task = asyncio.create_task(notifier.run())
         tasks = [
             asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
             asyncio.create_task(purge_loop(runtime.session_factory)),
             asyncio.create_task(agent_endpoint.maintain(runtime)),
-            asyncio.create_task(monitor.run()),
+            monitor_task,
             asyncio.create_task(ops.run()),
             asyncio.create_task(backups.run()),
             asyncio.create_task(portainer.run()),
             asyncio.create_task(rclone_sup.housekeeping()),
             asyncio.create_task(catalog.run()),
-            asyncio.create_task(notifier.run()),
+            notifier_task,
         ]
         app.state.background_tasks = tasks
         portainer.trigger()
@@ -216,6 +219,11 @@ def create_app(
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
+            # Loops holding database sessions end between runs instead of being cancelled.
+            await asyncio.gather(
+                loops.stop_task(monitor.stop, monitor_task),
+                loops.stop_task(notifier.stop, notifier_task),
+            )
             for task in tasks:
                 task.cancel()
             for task in tasks:

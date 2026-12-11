@@ -3,6 +3,7 @@ channel filters, the delivery worker against a local fake receiver (webhook and 
 retries, the unknown-operation check, purge, and the heartbeat ping. SQLite and PostgreSQL."""
 
 import asyncio
+import gc
 import hashlib
 import hmac
 import json
@@ -16,7 +17,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ferryway_central import alerts, audit, clock, settings_store
+from ferryway_central import alerts, audit, clock, loops, settings_store
 from ferryway_central.db.models import AuditEntry, Node, Operation, OperationStatus, Stack
 from ferryway_central.db.models_alerts import (
     Alert,
@@ -551,8 +552,8 @@ async def test_purge_closed_alerts(session_factory: Factory, notifier: Notifier)
     await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:old")
     await close_(session_factory, EventId.NODE_UNREACHABLE, "node:old", T0)
     await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:open")
-    assert await notifier.purge(T0 + timedelta(days=179)) == 0
-    assert await notifier.purge(T0 + timedelta(days=181)) == 1
+    assert await notifier.purge(T0 + timedelta(days=89)) == 0
+    assert await notifier.purge(T0 + timedelta(days=91)) == 1
     async with session_factory() as db:
         assert [a.key for a in await db.scalars(select(Alert))] == ["node:open"]
         entry = await db.scalar(select(AuditEntry).where(AuditEntry.action == "alerts.purge"))
@@ -592,3 +593,16 @@ async def test_round_ping() -> None:
         assert (await ping.ping(ok, waits=())).error == "redirect"
     with pytest.raises(ping.PingUrlError):
         ping.validate_ping_url("ftp://monitor.example.test/x")
+
+
+@pytest.mark.parametrize("delay", [0.0, 0.001, 0.004])
+async def test_worker_stops_between_runs(session_factory: Factory, delay: float) -> None:
+    # Cancelling the loop inside a database session would leave the connection to the garbage
+    # collector (an "unclosed database" warning on SQLite): stop_task lets the run finish.
+    for _ in range(20):
+        worker = Notifier(session_factory, lambda: KEYS)
+        task = asyncio.create_task(worker.run(every=timedelta(0)))
+        await asyncio.sleep(delay)
+        await loops.stop_task(worker.stop, task)
+        assert task.done() and not task.cancelled()
+    gc.collect()

@@ -24,7 +24,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from ferryway_central import alerts
+from ferryway_central import alerts, loops
 from ferryway_central.channel import protocol
 from ferryway_central.channel.identity import EXPIRED
 from ferryway_central.channel.registry import ChannelHub
@@ -58,6 +58,8 @@ class Monitor:
         self._unreachable_since: dict[UUID, datetime] = {}
         self._alerted: set[UUID] = set()
         self._cert_alerted: set[UUID] = set()
+        self.stop = asyncio.Event()
+        """Set by :func:`ferryway_central.loops.stop_task`: the loop ends after the current tick."""
 
     @property
     def hub(self) -> ChannelHub:
@@ -157,9 +159,8 @@ class Monitor:
         return False
 
     async def run(self, every: timedelta = protocol.MONITOR_INTERVAL) -> None:
-        """Tick forever (as a task); errors are logged and the loop goes on."""
-        while True:
-            await asyncio.sleep(every.total_seconds())
+        """Tick until :attr:`stop` is set (as a task); errors are logged and the loop goes on."""
+        while not await loops.pause(self.stop, every):
             try:
                 await self.tick()
             except Exception:

@@ -356,7 +356,7 @@ def test_delivery_failure_is_shown(
 
 def test_settings(env: tuple[TestClient, Admin]) -> None:
     client, _admin = env
-    assert client.get("/api/v1/alerts/settings").json() == {"web_url": None, "retention_days": 180}
+    assert client.get("/api/v1/alerts/settings").json() == {"web_url": None, "retention_days": 90}
     r = client.patch(
         "/api/v1/alerts/settings",
         json={"web_url": "https://ferryway.example.test/", "retention_days": 30},

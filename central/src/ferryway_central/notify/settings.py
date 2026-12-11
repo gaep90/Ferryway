@@ -11,5 +11,6 @@ WebUrl = Annotated[str, Field(max_length=512, pattern=r"^https?://[^\s/?#@]+(/[^
 WEB_URL = SettingDef[str | None]("alerts.web_url", WebUrl | None, None)
 """Public address of the web interface, used for links in messages (none: no links)."""
 
-RETENTION_DAYS = SettingDef[int]("alerts.retention_days", Annotated[int, Field(ge=7, le=3650)], 180)
-"""Closed alerts older than this are purged with their deliveries and read marks."""
+RETENTION_DAYS = SettingDef[int]("alerts.retention_days", Annotated[int, Field(ge=7, le=3650)], 90)
+"""Closed alerts older than this are purged with their deliveries and read marks
+(specification: read alerts 90 days, configurable)."""
