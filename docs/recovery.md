@@ -19,8 +19,12 @@ All names and addresses below are examples (`example.test`, `/mnt/nas`).
 - **Access to at least one destination**: the NAS folder, SMB share, SFTP account or S3 bucket
   where Ferryway writes, with its credentials.
 
-Try the procedure below once after installing Ferryway, on a spare machine, so you know it works
-before you need it.
+Try the restore once after installing Ferryway, so you know it works before you need it, but
+**never point a test central at the real destinations**: a restored central is a full copy of
+the production one and, once destinations are configured, it writes its own catalog copies (and
+removes old versions) there. For the test, copy the `catalog/` folder of one destination (see
+below) to a scratch folder on a spare machine, restore from that copy, check the result, then
+stop and delete the test central.
 
 ## What Ferryway saves for you
 
@@ -42,9 +46,17 @@ contain sign-in sessions or one-time enrolment tokens.
   last change, at most 30 minutes after the first one) and **(planned)** after every backup
   round. An identical catalog is not written again.
 - The last 30 versions are kept; older ones are removed.
-- Administrators can write one at once: `POST /api/v1/recovery/catalog/copy`, and see the state
-  of the last copies with `GET /api/v1/recovery/catalog`. A failed copy is recorded in the audit
-  log (`catalog.copy`) and retried after 15 minutes.
+- Every copy is a full version of the catalog, audit log included, so a new version is written
+  whenever anything changed, even a sign-in; versions that are exactly the same are skipped.
+- **Settings → Catalog copy** (administrators) shows the last copy on each destination and why a
+  copy failed, writes one at once ("Copy now") and shows the comparison with the destinations.
+  The same through the API: `GET /api/v1/recovery/catalog`, `POST /api/v1/recovery/catalog/copy`.
+  A failed copy is retried after 15 minutes and recorded in the audit log (`catalog.copy`) when
+  it starts failing, not at every retry.
+- If the catalog copy on a destination that already had one disappears (for example a folder
+  that is no longer mounted), Ferryway does not silently start a new one: the copy fails with
+  "the catalog copy is missing". Fix the mount; if the destination was emptied on purpose, use
+  "Create a new catalog copy here".
 
 ## What to do, case by case
 

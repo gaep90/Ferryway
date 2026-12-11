@@ -50,8 +50,15 @@ Technical points settled here (no owner decision needed).
    after a restore with the same master key. A test unseals the CA key and a TOTP secret after a
    restore made with the typed master key only.
 4. **Consistent snapshot.** All rows are read in one transaction: on PostgreSQL with
-   `REPEATABLE READ` (one snapshot for every statement), on SQLite inside the engine's
-   `BEGIN IMMEDIATE` transaction. restic runs after the transaction has ended.
+   `REPEATABLE READ` (one snapshot for every statement), on SQLite with a deferred `BEGIN`
+   (execution option `SQLITE_READ_ONLY` read by the engine's `begin` listener, a few lines in
+   `db/engine.py`). In WAL mode a read transaction sees one snapshot and does not hold the write
+   lock (https://www.sqlite.org/isolation.html, https://www.sqlite.org/wal.html#concurrency), so
+   a large export never makes writers wait past the 5 s busy timeout; a two-connection test
+   checks both. restic runs after the transaction has ended. On load, a missing value of a
+   nullable JSON column becomes SQL NULL (`JSON(none_as_null=True)`, chosen per column from the
+   schema) and JSON `null` in a NOT NULL column, so `IS NULL` filters behave as before; the
+   export cannot tell SQL NULL from JSON `null`, and the ORM reads both as None.
 5. **Encryption and password.** restic encrypts the repository. Its password is the catalog key
    (HKDF label `ferryway/v1/catalog`, stage 2) encoded as base64url without padding, the same
    encoding as repository passwords. Shared vectors gain `expected_password` for the catalog
@@ -78,19 +85,32 @@ Technical points settled here (no owner decision needed).
 9. **Skip identical copies.** An HMAC-SHA256 (keyed with the catalog key, so the stored value
    says nothing about the content) of the canonical JSON without `created_at` is kept per
    target; an identical catalog is not written again. Successful copies write no audit entry (it
-   would change the next catalog); failures do (`catalog.copy`, outcome `failure`, reason code),
-   also when the export itself fails (`catalog_unknown_table`, an unmapped column type), which
-   is the likeliest failure after a merge.
+   would change the next catalog). Accepted limit: the audit log travels in the catalog, so any
+   audited action (a sign-in, a copy request) makes the next catalog different; the skip mainly
+   saves writes when nothing at all happened. A digest without the audit log would leave the
+   newest audit entries off the destinations, which is worse.
+   Failures are audited (`catalog.copy`, outcome `failure`, reason code) when a target starts
+   failing or its reason changes, not at every 15-minute retry. Every failure is a result, never
+   an exception: invalid destination parameters (`destination_invalid`, `kind_unsupported`) fail
+   that target only; an export failure fails every target (`catalog_unknown_table`, the likeliest
+   after a merge, or `catalog_export_failed` with a generic message, never SQL text); anything
+   else (a broken destinations provider) gives one result without a key
+   (`catalog_copy_failed`, audit target `catalog`, `last_error` in the state). A state that
+   cannot be saved is logged. Per target the state keeps the last attempt (`at`, `ok`, `code`)
+   and the last success (`last_success_at`, `snapshot_id`), and the location label.
 10. **Triggers.** `CatalogCopier.notify_round_finished()` (copy now; called by the scheduler of
     stage 8), `notify_config_change()` (copy 5 minutes after the last change, at most 30 minutes
     after the first pending one), `copy_now()` (admin button and tests). Configuration changes
     are detected without touching other modules: every successful audit entry whose action does
     not start with `auth.`, `audit.`, `setup.`, `definition.`, `inventory.`, `maintenance.`,
     `catalog.` or `recovery.`, and is not a `*.test`, counts. A failed copy is retried after 15
-    minutes. State (last attempt, last success, per-target result and hash) is the setting
+    minutes. Two deadlines: the debounced change deadline (moves later with each change, up to
+    the cap) and the round/retry deadline (only ever earlier); the copy runs at the earlier, so a
+    configuration change never delays a round copy. State (last attempt, last success, per-target result and hash) is the setting
     `catalog.state` (not exported): no new table and no migration.
 11. **Schema version on restore.** Alembic revision ids are not ordered across stages, so
-    "newer" means "unknown to this installation's migration scripts": such a catalog is refused
+    "newer" means "unknown to this installation's migration scripts" (exact match against
+    `walk_revisions()`: no prefix, no symbol such as `head`): such a catalog is refused
     (`catalog_too_new`). A `format_version` above 1 is refused too. A known older revision is
     restored by building the empty schema at that revision, loading the rows, then upgrading to
     head.
@@ -105,7 +125,9 @@ Technical points settled here (no owner decision needed).
     restored CA (this is what lets agents reconnect), mark operations left open as `unknown`,
     run the comparison. A failure after the rebuild does not fail the answer: the
     installation is restored (the setup code no longer works), so the answer is `ready` and
-    the report says what could not be checked.
+    the report says what could not be checked. Each later step (setup key removal, CA read,
+    audit, agent-port certificate, open operations, comparison) is wrapped and logged on its
+    own; a test makes the CA read and the audit write fail.
 13. **Where the restore is allowed.** Only while setup is not completed, with the setup code,
     at any wizard step: a pending admin of the interrupted wizard is replaced by the catalog's
     users, who sign in with their own passwords and 2FA.
@@ -145,7 +167,22 @@ Technical points settled here (no owner decision needed).
 18. **Web.** The "Restore an existing installation" button of the setup-code step is enabled:
     it takes the typed setup code and opens the restore form (master key, kind, folder, Ferryway
     folder), then the catalog found, then the comparison report and "go to sign-in". Texts live
-    under the `recovery` namespace; the old `setup.code.restoreHint` key is no longer used.
+    under the `recovery` namespace; the old `setup.code.restoreHint` key is no longer used. The
+    master key field is masked (`type=password`) with a show/hide toggle.
+19. **No silent new catalog repository.** `restic init` runs only for a target never written
+    at its current location (state `location` + `last_success_at`). A target that had a copy
+    and now answers "repository not found" (exit 10) fails with `catalog_not_found`: an
+    unmounted folder must not get a fresh repository on the central's own disk. An admin can
+    ask for a new one (`POST /recovery/catalog/copy` with `{"recreate": true}`, recorded in the
+    `catalog.copy_request` detail; the Settings panel offers it on that error only, with a
+    warning). A destination whose location changed (stage 5 edit) starts a new repository.
+20. **Admin panel.** Settings → Catalog copy (admins only; observers get 403 on all four
+    `/recovery` routes, tested): last copy and failure reason per destination, copy now,
+    recreate, the stored comparison report and "compare again". The stage 7 alert remains a
+    hook.
+21. **CI.** `.github/workflows/ci.yml` runs `./dev py-test-restic` after `./dev test`, so the
+    restic tests are not skipped there; role tests live in `test_recovery_admin.py` (no
+    restic).
 
 ## Verified (restic 0.20.0, `restic/restic:0.20.0`, local repository, 10 Dec)
 
@@ -171,7 +208,8 @@ Technical points settled here (no owner decision needed).
 
 Single-line edits outside the new modules: `api/__init__.py` (router), `app.py` (copier task),
 `runtime.py` (copier field), `security/keys.py` (catalog password), `./dev` (two new
-functions).
+functions). Small edits: `db/engine.py` (deferred read option), `SettingsView.vue` (panel),
+`.github/workflows/ci.yml` (restic step).
 
 ## Open questions
 
@@ -180,5 +218,21 @@ Owner (defaults adopted, work continues):
 1. Should the audit log travel in the catalog? Default: yes (history kept after a loss).
 2. The 5-minute / 30-minute delays for configuration changes. Default as stated.
 
+3. A restored central is a full copy of the production one: once stage 5 gives it destinations
+   it writes catalog copies (and prunes old ones) there, and stage 8 runs rounds. Should it
+   pause catalog copies and scheduled work after a restore until an admin confirms "this
+   central replaces the old one"? Default now: no gate (it has no effect in this branch);
+   `docs/recovery.md` tells to test the restore from a copy of the `catalog/` folder, never
+   against the real destinations.
+
 Technical: none blocking. Stage 5 must register its destination kinds and catalog targets;
 stage 6 the expected copies; stage 8 must call `notify_round_finished()`.
+
+Integrator notes:
+
+- The restore form (`RestoreInstallation.vue`) lists every registered kind but sends only
+  `params.path`; stage 5 kinds need their own fields there.
+- Configuration changes are noticed through the ORM `after_insert` event of `AuditEntry`; an
+  audit row written with a Core `insert()` does not trigger a copy.
+- Several tracks add migrations with `down_revision = "0003"`: until they are merged into one
+  line, `upgrade head` (also in the restore) fails with multiple heads.
