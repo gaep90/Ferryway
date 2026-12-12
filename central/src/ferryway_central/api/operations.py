@@ -64,7 +64,8 @@ class OperationOut(BaseModel):
     detail: str | None
     failure_reason: str | None
     warnings: int | None
-    node_id: UUID
+    node_id: UUID | None
+    """Null for the central's own operations (stage 9 maintenance); shown as "central"."""
     node_name: str | None
     stack_id: UUID | None
     stack_name: str | None
@@ -190,7 +191,7 @@ async def list_operations(
     query = (
         select(Operation, Stack.name, Node.name)
         .outerjoin(Stack, Stack.id == Operation.stack_id)
-        .join(Node, Node.id == Operation.node_id)
+        .outerjoin(Node, Node.id == Operation.node_id)
         .order_by(Operation.id.desc())
         .limit(limit + 1)
     )
@@ -225,7 +226,7 @@ async def get_operation(
 ) -> OperationDetailOut:
     op = await _operation(db, operation_id)
     stack = await db.get(Stack, op.stack_id) if op.stack_id else None
-    node = await db.get(Node, op.node_id)
+    node = await db.get(Node, op.node_id) if op.node_id is not None else None
     names = await _user_names(db, [op])
     steps = [
         StepOut(

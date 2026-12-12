@@ -58,6 +58,17 @@ class CopyKind(enum.StrEnum):
 class CopyStatus(enum.StrEnum):
     OK = "ok"
     META_PENDING = "meta_pending"
+    # Stage 9 (retention): only ``ok`` and ``meta_pending`` copies are live.
+    FORGET_PENDING = "forget_pending"
+    """Chosen for removal; the restic ``forget`` may or may not have run."""
+    FORGOTTEN = "forgotten"
+    """Both snapshots are gone; the row stays 180 days for the stack's history."""
+    MISSING = "missing"
+    """The catalog knows it, the repository does not."""
+
+
+LIVE_COPY_STATES = (CopyStatus.OK.value, CopyStatus.META_PENDING.value)
+"""Copy states that count as existing copies (parent choice, copy pickers, comparisons)."""
 
 
 class OperationStep(Base):
@@ -155,6 +166,21 @@ class BackupCopy(Entity):
     meta_error: Mapped[str | None] = mapped_column(String(512))
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # --- stage 9 (retention), revision s9_0001 ---
+    retention_time: Mapped[datetime | None]
+    """The instant retention uses: the data snapshot's time, or the operation's start when the
+    node's time lies outside the operation's window (warning ``copy_time_mismatch``)."""
+    pinned_at: Mapped[datetime | None]
+    pinned_by: Mapped[str | None] = mapped_column(String(64))
+    pin_note: Mapped[str | None] = mapped_column(String(200))
+    retention_reasons: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    """``[{rule, period}]`` from the last plan that kept the copy."""
+    retention_at: Mapped[datetime | None]
+    forget_requested_at: Mapped[datetime | None]
+    forgotten_at: Mapped[datetime | None]
+    forget_operation_id: Mapped[UUID | None]
+    warnings: Mapped[list[str] | None] = mapped_column(JSON)
+    """Stage 9 warning codes: ``copy_time_mismatch``, ``meta_missing``."""
 
 
 Index(
@@ -166,6 +192,17 @@ Index(
 """One copy per data snapshot in a repository (revision ``0008``). The result handler checks
 it first under the repository lock (warning ``snapshot_reused``); retention forgets by
 snapshot id, so two copies of one id would lose each other's data."""
+
+_LIVE_COPY = "status IN ('ok', 'meta_pending')"
+
+Index(
+    "ix_backup_copies_live",
+    BackupCopy.repository_id,
+    BackupCopy.retention_time,
+    sqlite_where=text(_LIVE_COPY),
+    postgresql_where=text(_LIVE_COPY),
+)
+"""Live copies of a repository by retention time (stage 9 forget step)."""
 
 _OPEN_BACKUP = "type = 'backup' AND status IN ('pending', 'sent', 'running', 'unknown')"
 

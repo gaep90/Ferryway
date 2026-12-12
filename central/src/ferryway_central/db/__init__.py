@@ -8,5 +8,6 @@ from ferryway_central.db import (  # noqa: F401
     models,
     models_alerts,
     models_destinations,
+    models_maintenance,
     models_schedules,
 )

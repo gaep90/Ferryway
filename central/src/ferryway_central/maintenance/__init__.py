@@ -105,3 +105,11 @@ async def purge_loop(
             await purge_expired(session_factory)
         except Exception:
             log.exception("purge of expired rows failed")
+
+
+async def overview_counts(session: AsyncSession, now: datetime | None = None) -> dict[str, int]:
+    """Stage 9 maintenance counts for the stage 12 Overview
+    (:func:`ferryway_central.maintenance.overview.overview_counts`)."""
+    from ferryway_central.maintenance.overview import overview_counts as counts
+
+    return await counts(session, now)

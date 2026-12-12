@@ -57,6 +57,7 @@ from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.maintenance.service import MaintenanceService
 from ferryway_central.notify import ping
 from ferryway_central.notify.backup_hooks import AlertBackupHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
@@ -201,6 +202,8 @@ def create_app(
         backups = runtime.backups = BackupService(runtime)
         await backups.recover()
         catalog = runtime.catalog = CatalogCopier(runtime)
+        maintenance = runtime.maintenance = MaintenanceService(runtime)  # stage 9
+        await maintenance.recover()
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -234,6 +237,7 @@ def create_app(
             asyncio.create_task(schedules.run()),
         ]
         app.state.background_tasks = tasks
+        await maintenance.start()
         portainer.trigger()
         try:
             yield
@@ -248,6 +252,7 @@ def create_app(
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
+            await maintenance.close()
             # Loops holding database sessions end between runs instead of being cancelled.
             await asyncio.gather(
                 loops.stop_task(monitor.stop, monitor_task),

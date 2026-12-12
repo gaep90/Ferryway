@@ -1,0 +1,1015 @@
+"""The central-side maintenance runner (stage 9 design, "Maintenance window and passes",
+"After a round", "Locks").
+
+Maintenance operations are ordinary ``operations`` rows of types ``maintenance`` (a window job,
+the parent), ``forget``, ``prune`` and ``check``, with a null ``node_id``: they never go to an
+agent (stage 4 and stage 6 dispatchers and startup rules filter by type). Two lanes:
+
+- quick: forget after a round, "apply now", a delete by hand, an unknown snapshot deleted; one
+  worker, so a forget after a round never waits behind a long check;
+- heavy: the window jobs and the manual prune and check; ``maintenance.parallel`` workers.
+
+A window job holds the repository lock (:mod:`.locks`) across forget, prune and check, so no
+backup slips in between and the check verifies what prune left; its three children carry
+``parent_id`` and take no lock. A refused lock defers the job (every 10 minutes; quick lane up to
+6 h, window jobs until the pass deadline), never forces it.
+
+The window (default Sunday 05:00, installation time zone) opens a pass, which waits for the
+rounds in progress (stage 8, :class:`~ferryway_central.maintenance.hooks.RoundsGate`), then
+queues one job per repository (never-checked first, then checked longest ago) and one check per
+catalog repository. Between jobs, no new job starts while a round runs. A window missed while
+the central was off runs once, 10 minutes after startup, when it is less than 6 days old.
+
+At startup, maintenance operations left running become ``failed`` (``interrupted``): the
+central knows its child process ended. Their locks are freed and the next command on their
+repository first removes restic's stale lock.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ferryway_central import audit, settings_store
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Operation, OperationStatus
+from ferryway_central.db.models_destinations import Destination, Repository
+from ferryway_central.db.models_maintenance import (
+    MaintenancePass,
+    PassState,
+    PassTrigger,
+    RepositoryCheckState,
+)
+from ferryway_central.db.models_operations import (
+    BackupCopy,
+    CopyStatus,
+    OperationLog,
+    OperationStep,
+    ResourceLock,
+    StepState,
+)
+from ferryway_central.maintenance import check as checks
+from ferryway_central.maintenance import forget as forgets
+from ferryway_central.maintenance import prune as prunes
+from ferryway_central.maintenance import restic as mr
+from ferryway_central.maintenance import settings as ms
+from ferryway_central.maintenance import state as st
+from ferryway_central.maintenance.hooks import TargetRef
+from ferryway_central.maintenance.locks import BusyError, hold
+from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import ScheduleTimes, check_runs, next_run_after
+
+log = logging.getLogger(__name__)
+
+TYPE_MAINTENANCE = "maintenance"
+TYPE_FORGET = "forget"
+TYPE_PRUNE = "prune"
+TYPE_CHECK = "check"
+CENTRAL_TYPES = (TYPE_MAINTENANCE, TYPE_FORGET, TYPE_PRUNE, TYPE_CHECK)
+CHILD_STEPS = ((TYPE_FORGET, 1), (TYPE_PRUNE, 2), (TYPE_CHECK, 3))
+
+TICK = timedelta(seconds=30)
+BUSY_RETRY = timedelta(minutes=10)
+QUICK_GIVE_UP = timedelta(hours=6)
+HEAVY_GIVE_UP = timedelta(hours=6)
+AFTER_ROUND_WAIT = timedelta(minutes=10)
+LATE_DELAY = timedelta(minutes=10)
+LATE_MAX_AGE = timedelta(days=6)
+HISTORY = timedelta(days=180)
+PURGE_EVERY = timedelta(hours=1)
+OPEN_PASS = (PassState.WAITING_FOR_ROUNDS.value, PassState.RUNNING.value)
+OPEN_OPS = (OperationStatus.PENDING.value, OperationStatus.RUNNING.value)
+FINAL_OPS = (
+    OperationStatus.SUCCEEDED.value,
+    OperationStatus.FAILED.value,
+    OperationStatus.CANCELLED.value,
+    OperationStatus.SKIPPED.value,
+)
+
+
+class MaintenanceError(Exception):
+    """A request the runner refuses; ``code`` is stable, the message safe."""
+
+    def __init__(self, message: str, *, code: str, status: int = 409) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+def op_status(result: st.StepResult) -> OperationStatus:
+    if result.outcome in ("done", "passed"):
+        return OperationStatus.SUCCEEDED
+    if result.outcome in ("not_run", "skipped"):
+        return OperationStatus.SKIPPED
+    return OperationStatus.FAILED
+
+
+@dataclass
+class Job:
+    kind: str
+    """``forget``, ``prune``, ``check``, ``window`` (repository job) or ``catalog`` (check of
+    a catalog repository)."""
+    lane: str
+    operation_id: UUID
+    give_up_at: datetime
+    repository_id: UUID | None = None
+    destination_id: UUID | None = None
+    pass_id: UUID | None = None
+    only: set[UUID] | None = None
+    unknown_ids: set[str] | None = None
+    read_all: bool = False
+    force: bool = False
+    children: dict[str, UUID] = field(default_factory=dict)
+    not_before: datetime | None = None
+    deferred: bool = False
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
+    finished: bool = False
+
+
+class MaintenanceService:
+    def __init__(self, runtime: Runtime, *, running_since: datetime | None = None) -> None:
+        self.runtime = runtime
+        self.running_since = running_since or utcnow()
+        self._jobs: dict[str, list[Job]] = {"quick": [], "heavy": []}
+        self._wake: dict[str, asyncio.Event] = {"quick": asyncio.Event(), "heavy": asyncio.Event()}
+        self._tasks: list[asyncio.Task[Any]] = []
+        self._catalog_locks: dict[str, asyncio.Lock] = {}
+        self._late_at: datetime | None = None
+        self._late_window: datetime | None = None
+        self._last_purge: datetime | None = None
+        self._first_tick = True
+        self._pass_lock = asyncio.Lock()
+
+    # --- access ------------------------------------------------------------------------------
+
+    @property
+    def access(self) -> mr.ResticAccess:
+        return self.runtime.maintenance_access or mr.DestinationAccess(self.runtime)
+
+    def _catalog_lock(self, destination_id: UUID) -> asyncio.Lock:
+        copier = self.runtime.catalog
+        if copier is not None:
+            return copier.target_lock(str(destination_id))
+        return self._catalog_locks.setdefault(str(destination_id), asyncio.Lock())
+
+    # --- lifecycle ---------------------------------------------------------------------------
+
+    async def start(self) -> None:
+        async with self.runtime.session_factory() as db:
+            parallel = await settings_store.get(db, ms.PARALLEL)
+        self._tasks.append(asyncio.create_task(self._lane("quick")))
+        for _ in range(parallel):
+            self._tasks.append(asyncio.create_task(self._lane("heavy")))
+        self._tasks.append(asyncio.create_task(self._ticker()))
+
+    async def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        for task in self._tasks:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+        self._tasks.clear()
+
+    async def _ticker(self) -> None:
+        while True:
+            try:
+                await self.tick()
+            except Exception:
+                log.exception("maintenance tick failed")
+            await asyncio.sleep(TICK.total_seconds())
+
+    async def _lane(self, lane: str) -> None:
+        while True:
+            try:
+                job = await self._take(lane)
+            except Exception:
+                log.exception("maintenance lane %s failed", lane)
+                job = None
+            if job is None:
+                self._wake[lane].clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._wake[lane].wait(), 15)
+                continue
+            try:
+                await self._run(job)
+            except Exception:
+                log.exception("maintenance job %s failed", job.operation_id)
+                await self._finish_unexpected(job)
+
+    async def _take(self, lane: str) -> Job | None:
+        now = utcnow()
+        for job in list(self._jobs[lane]):
+            if job.not_before is not None and job.not_before > now:
+                continue
+            if job.kind in ("window", "catalog") and await self.runtime.rounds_gate.busy():
+                # Between jobs, no new window job starts while a round runs.
+                return None
+            self._jobs[lane].remove(job)
+            return job
+        return None
+
+    async def drain(self, lane: str | None = None) -> int:
+        """Run every job that may run now, one after the other (tests and "run now")."""
+        ran = 0
+        for name in (lane,) if lane else ("quick", "heavy"):
+            while True:
+                job = await self._take(name)
+                if job is None:
+                    break
+                await self._run(job)
+                ran += 1
+        if lane in (None, "heavy"):
+            await self._advance_passes(utcnow())
+        return ran
+
+    def _queue(self, job: Job) -> None:
+        self._jobs[job.lane].append(job)
+        self._wake[job.lane].set()
+
+    # --- operations --------------------------------------------------------------------------
+
+    async def _new_op(
+        self,
+        db: AsyncSession,
+        type_: str,
+        *,
+        requested_by: str,
+        deadline: datetime,
+        repository_id: UUID | None = None,
+        stack_id: UUID | None = None,
+        pass_id: UUID | None = None,
+        parent_id: UUID | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> Operation:
+        op = Operation(
+            type=type_,
+            node_id=None,
+            stack_id=stack_id,
+            status=OperationStatus.PENDING.value,
+            requested_by=requested_by,
+            params=params or {},
+            deadline_at=deadline,
+            repository_id=repository_id,
+            maintenance_pass_id=pass_id,
+            parent_id=parent_id,
+            created_at=utcnow(),
+        )
+        db.add(op)
+        await db.flush()
+        return op
+
+    @staticmethod
+    async def _start_op(db: AsyncSession, op_id: UUID, detail: str | None = None) -> None:
+        await db.execute(
+            update(Operation)
+            .where(Operation.id == op_id)
+            .values(status=OperationStatus.RUNNING.value, started_at=utcnow(), detail=detail)
+        )
+
+    @staticmethod
+    async def _finish_op(
+        db: AsyncSession,
+        op_id: UUID,
+        status: OperationStatus,
+        *,
+        reason: str | None = None,
+        result: dict[str, Any] | None = None,
+        detail: str | None = None,
+    ) -> None:
+        now = utcnow()
+        op = await db.get(Operation, op_id)
+        if op is None or op.status in FINAL_OPS:
+            return
+        op.status = status.value
+        op.finished_at = now
+        op.started_at = op.started_at or now
+        op.failure_reason = reason if status != OperationStatus.SUCCEEDED else None
+        if detail is not None:
+            op.detail = detail[:512]
+        if result is not None:
+            op.result = result
+
+    async def _repository_info(self, repository_id: UUID) -> tuple[UUID, UUID] | None:
+        async with self.runtime.session_factory() as db:
+            repo = await db.get(Repository, repository_id)
+        return (repo.stack_id, repo.destination_id) if repo else None
+
+    # --- requests ----------------------------------------------------------------------------
+
+    async def request_forget(
+        self,
+        repository_id: UUID,
+        requested_by: str,
+        *,
+        only: set[UUID] | None = None,
+        unknown_ids: set[str] | None = None,
+        reason: str = "apply",
+    ) -> Job:
+        info = await self._repository_info(repository_id)
+        if info is None:
+            raise MaintenanceError("repository not found", code="not_found", status=404)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await self._new_op(
+                db,
+                TYPE_FORGET,
+                requested_by=requested_by,
+                deadline=now + QUICK_GIVE_UP,
+                repository_id=repository_id,
+                stack_id=info[0],
+                params={
+                    "trigger": reason,
+                    "copies": sorted(str(c) for c in only) if only else None,
+                    "snapshots": sorted(unknown_ids) if unknown_ids else None,
+                },
+            )
+            await db.commit()
+        job = Job(
+            "forget",
+            "quick",
+            op.id,
+            now + QUICK_GIVE_UP,
+            repository_id=repository_id,
+            only=only,
+            unknown_ids=unknown_ids,
+        )
+        self._queue(job)
+        return job
+
+    async def request_prune(self, repository_id: UUID, requested_by: str, *, force: bool) -> Job:
+        info = await self._repository_info(repository_id)
+        if info is None:
+            raise MaintenanceError("repository not found", code="not_found", status=404)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await self._new_op(
+                db,
+                TYPE_PRUNE,
+                requested_by=requested_by,
+                deadline=now + HEAVY_GIVE_UP,
+                repository_id=repository_id,
+                stack_id=info[0],
+                params={"trigger": "manual", "force": force},
+            )
+            await db.commit()
+        job = Job("prune", "heavy", op.id, now + HEAVY_GIVE_UP, repository_id=repository_id)
+        job.force = force
+        self._queue(job)
+        return job
+
+    async def request_check(self, repository_id: UUID, requested_by: str, *, read_all: bool) -> Job:
+        info = await self._repository_info(repository_id)
+        if info is None:
+            raise MaintenanceError("repository not found", code="not_found", status=404)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await self._new_op(
+                db,
+                TYPE_CHECK,
+                requested_by=requested_by,
+                deadline=now + HEAVY_GIVE_UP,
+                repository_id=repository_id,
+                stack_id=info[0],
+                params={"trigger": "manual", "read_all": read_all},
+            )
+            await db.commit()
+        job = Job("check", "heavy", op.id, now + HEAVY_GIVE_UP, repository_id=repository_id)
+        job.read_all = read_all
+        self._queue(job)
+        return job
+
+    async def after_round(self, stack_ids: Iterable[UUID]) -> None:
+        """Stage 8 after-run hook (before the catalog copy): one forget for each repository of
+        these stacks, in the quick lane. Returns when they have finished or been deferred, at
+        most 10 minutes later."""
+        async with self.runtime.session_factory() as db:
+            repos = list(
+                await db.scalars(
+                    select(Repository.id).where(Repository.stack_id.in_(list(stack_ids)))
+                )
+            )
+        jobs = []
+        for repository_id in repos:
+            try:
+                jobs.append(await self.request_forget(repository_id, audit.SYSTEM, reason="round"))
+            except MaintenanceError:
+                continue
+        if not jobs:
+            return
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*(j.settled.wait() for j in jobs)),
+                AFTER_ROUND_WAIT.total_seconds(),
+            )
+
+    # --- running a job -----------------------------------------------------------------------
+
+    async def _run(self, job: Job) -> None:
+        now = utcnow()
+        try:
+            if job.kind == "catalog":
+                await self._run_catalog(job, now)
+            else:
+                await self._run_repository(job, now)
+        except BusyError as err:
+            await self._defer(job, err.reason)
+            return
+        except mr.AccessError as err:
+            async with self.runtime.session_factory() as db:
+                await self._finish_job(db, job, OperationStatus.SKIPPED, err.code)
+                await db.commit()
+        job.finished = True
+        job.settled.set()
+        if job.pass_id is not None:
+            await self._advance_passes(utcnow())
+
+    async def _defer(self, job: Job, reason: str) -> None:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            give_up = job.give_up_at
+            if job.pass_id is not None:
+                pass_row = await db.get(MaintenancePass, job.pass_id)
+                if pass_row is not None and pass_row.deadline_at is not None:
+                    give_up = pass_row.deadline_at
+            if now >= give_up:
+                await self._finish_job(db, job, OperationStatus.SKIPPED, reason)
+                await db.commit()
+                job.finished = True
+                job.settled.set()
+                if job.pass_id is not None:
+                    await self._advance_passes(now)
+                return
+            retry = BUSY_RETRY
+            if job.lane == "quick":
+                minutes = await settings_store.get(db, ms.FORGET_RETRY_MINUTES)
+                retry = timedelta(minutes=minutes)
+            await st.log_line(
+                db, job.operation_id, "info", f"repository in use ({reason}); retry later"
+            )
+            op = await db.get(Operation, job.operation_id)
+            if op is not None:
+                op.detail = f"waiting: {reason}"
+            await db.commit()
+        job.not_before = now + retry
+        job.deferred = True
+        job.settled.set()
+        self._queue(job)
+
+    async def _finish_job(
+        self, db: AsyncSession, job: Job, status: OperationStatus, reason: str | None
+    ) -> None:
+        for child in job.children.values():
+            await self._finish_op(db, child, OperationStatus.SKIPPED, reason=reason)
+        await self._finish_op(db, job.operation_id, status, reason=reason)
+
+    async def _finish_unexpected(self, job: Job) -> None:
+        async with self.runtime.session_factory() as db:
+            await self._finish_job(db, job, OperationStatus.FAILED, "internal_error")
+            await db.commit()
+        job.finished = True
+        job.settled.set()
+
+    @asynccontextmanager
+    async def _held(self, job: Job) -> AsyncIterator[None]:
+        assert job.repository_id is not None
+        op_id = job.operation_id
+
+        async def taken(db: AsyncSession) -> None:
+            await self._start_op(db, op_id)
+
+        async with hold(self.runtime, job.repository_id, op_id, on_taken=taken):
+            yield
+
+    async def _timeouts(self) -> tuple[float, float]:
+        async with self.runtime.session_factory() as db:
+            check_h = await settings_store.get(db, ms.CHECK_TIMEOUT_HOURS)
+            prune_h = await settings_store.get(db, ms.PRUNE_TIMEOUT_HOURS)
+        return check_h * 3600.0, prune_h * 3600.0
+
+    async def _run_repository(self, job: Job, now: datetime) -> None:
+        assert job.repository_id is not None
+        ref = await forgets.target_ref(self.runtime, job.repository_id)
+        if ref is None:
+            async with self.runtime.session_factory() as db:
+                await self._finish_job(db, job, OperationStatus.SKIPPED, "not_found")
+                await db.commit()
+            return
+        check_timeout, prune_timeout = await self._timeouts()
+        async with self.access.repository(job.repository_id) as cmd, self._held(job):
+            if job.kind == "forget":
+                result = await forgets.forget_repository(
+                    self.runtime,
+                    job.repository_id,
+                    cmd,
+                    now=utcnow(),
+                    only=job.only,
+                    unknown_ids=job.unknown_ids,
+                    operation_id=job.operation_id,
+                )
+                await self._record(job.operation_id, result)
+            elif job.kind == "prune":
+                result = await prunes.prune_repository(
+                    self.runtime,
+                    ref,
+                    cmd,
+                    now=utcnow(),
+                    timeout=prune_timeout,
+                    force=job.force,
+                    operation_id=job.operation_id,
+                )
+                await self._record(job.operation_id, result)
+            elif job.kind == "check":
+                result = await checks.check_target(
+                    self.runtime,
+                    ref,
+                    cmd,
+                    now=utcnow(),
+                    read_all=job.read_all,
+                    timeout=check_timeout,
+                    operation_id=job.operation_id,
+                )
+                await self._record(job.operation_id, result)
+            else:
+                await self._window_job(job, ref, cmd, check_timeout, prune_timeout)
+
+    async def _window_job(
+        self,
+        job: Job,
+        ref: TargetRef,
+        cmd: mr.Command,
+        check_timeout: float,
+        prune_timeout: float,
+    ) -> None:
+        assert job.repository_id is not None
+        results: dict[str, st.StepResult] = {}
+        for name, position in CHILD_STEPS:
+            child = job.children[name]
+            async with self.runtime.session_factory() as db:
+                await self._start_op(db, child)
+                await st.set_step(db, job.operation_id, name, position, StepState.RUNNING)
+                await db.commit()
+            if name == TYPE_FORGET:
+                result = await forgets.forget_repository(
+                    self.runtime, job.repository_id, cmd, now=utcnow(), operation_id=child
+                )
+            elif name == TYPE_PRUNE:
+                result = await prunes.prune_repository(
+                    self.runtime, ref, cmd, now=utcnow(), timeout=prune_timeout, operation_id=child
+                )
+            else:
+                result = await checks.check_target(
+                    self.runtime, ref, cmd, now=utcnow(), timeout=check_timeout, operation_id=child
+                )
+            results[name] = result
+            await self._record(child, result)
+            async with self.runtime.session_factory() as db:
+                await st.set_step(
+                    db,
+                    job.operation_id,
+                    name,
+                    position,
+                    StepState.FAILED
+                    if op_status(result) == OperationStatus.FAILED
+                    else StepState.DONE,
+                    result.reason,
+                )
+                await db.commit()
+        failed = [n for n, r in results.items() if op_status(r) == OperationStatus.FAILED]
+        status = OperationStatus.FAILED if failed else OperationStatus.SUCCEEDED
+        async with self.runtime.session_factory() as db:
+            await self._finish_op(
+                db,
+                job.operation_id,
+                status,
+                reason=",".join(failed)[:64] if failed else None,
+                result={n: {"outcome": r.outcome, "reason": r.reason} for n, r in results.items()},
+            )
+            await db.commit()
+
+    async def _record(self, op_id: UUID, result: st.StepResult) -> None:
+        async with self.runtime.session_factory() as db:
+            await self._finish_op(
+                db,
+                op_id,
+                op_status(result),
+                reason=result.reason,
+                result={"outcome": result.outcome, "reason": result.reason, **result.detail},
+            )
+            await db.commit()
+
+    async def _run_catalog(self, job: Job, now: datetime) -> None:
+        assert job.destination_id is not None
+        lock = self._catalog_lock(job.destination_id)
+        if lock.locked():
+            raise BusyError("busy")
+        async with lock:
+            async with self.runtime.session_factory() as db:
+                destination = await db.get(Destination, job.destination_id)
+                await self._start_op(db, job.operation_id)
+                await db.commit()
+            ref = TargetRef(
+                target=st.catalog_target(job.destination_id),
+                destination_id=job.destination_id,
+                destination_name=destination.name if destination else "",
+            )
+            check_timeout, _prune = await self._timeouts()
+            async with self.access.catalog(job.destination_id) as cmd:
+                result = await checks.check_target(
+                    self.runtime,
+                    ref,
+                    cmd,
+                    now=utcnow(),
+                    timeout=check_timeout,
+                    operation_id=job.operation_id,
+                )
+            await self._record(job.operation_id, result)
+
+    # --- window and passes -------------------------------------------------------------------
+
+    async def window_times(self, db: AsyncSession) -> ScheduleTimes:
+        window = await settings_store.get(db, ms.WINDOW)
+        zone = await settings_store.get(db, settings_store.TIMEZONE)
+        return ScheduleTimes.parse(window.at, [window.weekday], installation_time_zone=zone)
+
+    async def next_window_at(self, now: datetime | None = None) -> datetime:
+        async with self.runtime.session_factory() as db:
+            times = await self.window_times(db)
+        return next_run_after(times, now or utcnow())
+
+    async def tick(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        async with self.runtime.session_factory() as db:
+            times = await self.window_times(db)
+            checked = await settings_store.get(db, ms.CHECKED_UNTIL)
+            found = check_runs(times, checked, now, self.running_since)
+            await settings_store.set_value(db, ms.CHECKED_UNTIL, now)
+            await db.commit()
+        if self._first_tick and found.missed:
+            newest = found.missed[-1]
+            if now - newest < LATE_MAX_AGE:
+                self._late_window = newest
+                self._late_at = self.running_since + LATE_DELAY
+        self._first_tick = False
+        for window_at in found.due:
+            await self.open_pass(PassTrigger.WINDOW, window_at)
+        if self._late_at is not None and now >= self._late_at:
+            self._late_at = None
+            await self.open_pass(PassTrigger.LATE, self._late_window)
+        await self._advance_passes(now)
+        if self._last_purge is None or now - self._last_purge >= PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
+
+    async def open_pass(
+        self, trigger: PassTrigger, window_at: datetime | None, *, requested_by: str = audit.SYSTEM
+    ) -> tuple[UUID, bool]:
+        """A new pass, or the open one (a window that comes while a pass runs is merged into
+        it). Returns its id and whether it is new."""
+        async with self._pass_lock, self.runtime.session_factory() as db:
+            current = await db.scalar(
+                select(MaintenancePass).where(MaintenancePass.state.in_(OPEN_PASS)).limit(1)
+            )
+            if current is not None:
+                if trigger != PassTrigger.MANUAL:
+                    current.merged_windows += 1
+                    await db.commit()
+                return current.id, False
+            row = MaintenancePass(
+                trigger=trigger.value,
+                window_at=window_at,
+                state=PassState.WAITING_FOR_ROUNDS.value,
+                total=0,
+                done=0,
+                deferred=0,
+                failed=0,
+                skipped=0,
+                merged_windows=0,
+                created_at=utcnow(),
+            )
+            db.add(row)
+            await db.commit()
+            log.info("maintenance pass %s opened (%s)", row.id, trigger.value)
+            return row.id, True
+
+    async def run_now(self, requested_by: str) -> UUID:
+        pass_id, new = await self.open_pass(PassTrigger.MANUAL, None, requested_by=requested_by)
+        if not new:
+            raise MaintenanceError("a maintenance pass is already running", code="pass_running")
+        await self._advance_passes(utcnow())
+        return pass_id
+
+    async def _targets(self, db: AsyncSession) -> list[tuple[str, UUID, UUID | None]]:
+        """(kind, id, stack) of every repository on an enabled destination and every catalog
+        repository written before; never checked first, then checked longest ago."""
+        from ferryway_central.recovery.copier import CATALOG_STATE
+
+        rows = list(
+            await db.execute(
+                select(Repository.id, Repository.stack_id, Repository.restic_id)
+                .join(Destination, Destination.id == Repository.destination_id)
+                .where(Destination.enabled.is_(True))
+            )
+        )
+        states = {s.target: s for s in await db.scalars(select(RepositoryCheckState))}
+        out: list[tuple[datetime | None, str, str, UUID, UUID | None]] = []
+        for repository_id, stack_id, restic_id in rows:
+            if restic_id is None:
+                continue  # never initialised: nothing to maintain yet
+            state = states.get(st.repository_target(repository_id))
+            last = state.last_check_at if state else None
+            out.append((last, str(repository_id), "repository", repository_id, stack_id))
+        catalog = await settings_store.get(db, CATALOG_STATE)
+        targets = catalog.get("targets") if isinstance(catalog, dict) else None
+        enabled = {
+            str(d) for d in await db.scalars(select(Destination.id).where(Destination.enabled))
+        }
+        for key, value in (targets or {}).items():
+            written = isinstance(value, dict) and value.get("last_success_at")
+            if key not in enabled or not written:
+                continue
+            destination_id = UUID(key)
+            state = states.get(st.catalog_target(destination_id))
+            last = state.last_check_at if state else None
+            out.append((last, key, "catalog", destination_id, None))
+        out.sort(key=lambda t: (t[0] is not None, t[0] or datetime.min, t[1]))
+        return [(kind, target_id, stack) for _l, _k, kind, target_id, stack in out]
+
+    async def _advance_passes(self, now: datetime) -> None:
+        async with self._pass_lock, self.runtime.session_factory() as db:
+            row = await db.scalar(
+                select(MaintenancePass).where(MaintenancePass.state.in_(OPEN_PASS)).limit(1)
+            )
+            if row is None:
+                return
+            if row.state == PassState.WAITING_FOR_ROUNDS.value:
+                if await self.runtime.rounds_gate.busy():
+                    return
+                await self._start_pass(db, row, now)
+                await db.commit()
+                return
+            await self._maybe_end_pass(db, row, now)
+
+    async def _start_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> None:
+        hours = await settings_store.get(db, ms.PASS_DEADLINE_HOURS)
+        row.state = PassState.RUNNING.value
+        row.started_at = now
+        row.deadline_at = now + timedelta(hours=hours)
+        targets = await self._targets(db)
+        row.total = len(targets)
+        requested_by = audit.SYSTEM
+        for kind, target_id, stack_id in targets:
+            if kind == "repository":
+                parent = await self._new_op(
+                    db,
+                    TYPE_MAINTENANCE,
+                    requested_by=requested_by,
+                    deadline=row.deadline_at,
+                    repository_id=target_id,
+                    stack_id=stack_id,
+                    pass_id=row.id,
+                    params={"trigger": row.trigger},
+                )
+                job = Job(
+                    "window",
+                    "heavy",
+                    parent.id,
+                    row.deadline_at,
+                    repository_id=target_id,
+                    pass_id=row.id,
+                )
+                for name, position in CHILD_STEPS:
+                    child = await self._new_op(
+                        db,
+                        name,
+                        requested_by=requested_by,
+                        deadline=row.deadline_at,
+                        repository_id=target_id,
+                        stack_id=stack_id,
+                        pass_id=row.id,
+                        parent_id=parent.id,
+                    )
+                    job.children[name] = child.id
+                    await st.set_step(db, parent.id, name, position, StepState.PENDING)
+            else:
+                op = await self._new_op(
+                    db,
+                    TYPE_CHECK,
+                    requested_by=requested_by,
+                    deadline=row.deadline_at,
+                    pass_id=row.id,
+                    params={"target": st.catalog_target(target_id)},
+                )
+                job = Job(
+                    "catalog",
+                    "heavy",
+                    op.id,
+                    row.deadline_at,
+                    destination_id=target_id,
+                    pass_id=row.id,
+                )
+            self._queue(job)
+        log.info("maintenance pass %s started with %d jobs", row.id, row.total)
+
+    async def _maybe_end_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> None:
+        pending = [j for lane in self._jobs.values() for j in lane if j.pass_id == row.id]
+        top = list(
+            await db.execute(
+                select(Operation.id, Operation.status).where(
+                    Operation.maintenance_pass_id == row.id, Operation.parent_id.is_(None)
+                )
+            )
+        )
+        open_ops = [i for i, s in top if s in OPEN_OPS]
+        running = [i for i, s in top if s == OperationStatus.RUNNING.value]
+        deadline = row.deadline_at is not None and now >= row.deadline_at
+        if open_ops and not (deadline and not running):
+            if deadline:
+                # No new job starts after the deadline; the running one finishes.
+                for job in pending:
+                    self._jobs[job.lane].remove(job)
+                    await self._finish_job(db, job, OperationStatus.SKIPPED, "deadline")
+                    job.finished = True
+                    job.settled.set()
+                await db.commit()
+            return
+        for job in pending:
+            self._jobs[job.lane].remove(job)
+            await self._finish_job(db, job, OperationStatus.SKIPPED, "deadline")
+            job.finished = True
+            job.settled.set()
+        await db.flush()
+        statuses = list(
+            await db.scalars(
+                select(Operation.status).where(
+                    Operation.maintenance_pass_id == row.id, Operation.parent_id.is_(None)
+                )
+            )
+        )
+        row.done = sum(1 for s in statuses if s == OperationStatus.SUCCEEDED.value)
+        row.failed = sum(1 for s in statuses if s == OperationStatus.FAILED.value)
+        row.skipped = sum(1 for s in statuses if s == OperationStatus.SKIPPED.value)
+        row.deferred = int(
+            await db.scalar(
+                select(func.count())
+                .select_from(OperationLog)
+                .join(Operation, Operation.id == OperationLog.operation_id)
+                .where(
+                    Operation.maintenance_pass_id == row.id,
+                    Operation.parent_id.is_(None),
+                    OperationLog.text.like("repository in use%"),
+                )
+            )
+            or 0
+        )
+        row.state = PassState.INCOMPLETE.value if deadline and row.skipped else PassState.DONE.value
+        row.finished_at = now
+        await audit.record(
+            db,
+            action="maintenance.pass",
+            target=f"maintenance_pass:{row.id}",
+            detail={
+                "trigger": row.trigger,
+                "state": row.state,
+                "total": row.total,
+                "done": row.done,
+                "failed": row.failed,
+                "skipped": row.skipped,
+                "deferred": row.deferred,
+            },
+        )
+        destinations = list(
+            await db.scalars(
+                select(Repository.destination_id)
+                .join(Operation, Operation.repository_id == Repository.id)
+                .where(Operation.maintenance_pass_id == row.id)
+                .distinct()
+            )
+        )
+        await db.commit()
+        log.info("maintenance pass %s ended: %s", row.id, row.state)
+        if self.runtime.catalog is not None:
+            self.runtime.catalog.notify_round_finished()
+        supervisor = self.runtime.destinations
+        if supervisor is not None:
+            for destination_id in destinations:
+                try:
+                    await supervisor.refresh_space(destination_id)
+                except Exception:  # an old value stays usable
+                    log.warning("free space of destination %s not read again", destination_id)
+
+    # --- startup and expiry ------------------------------------------------------------------
+
+    async def recover(self) -> int:
+        """Startup: maintenance operations left running become ``failed`` (``interrupted``),
+        queued ones ``skipped``; their locks are freed and the next command on their
+        repository first removes restic's lock; open passes become ``incomplete``."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            ops = list(
+                await db.scalars(
+                    select(Operation).where(
+                        Operation.type.in_(CENTRAL_TYPES),
+                        Operation.node_id.is_(None),
+                        Operation.status.in_(OPEN_OPS),
+                    )
+                )
+            )
+            for op in ops:
+                interrupted = op.status == OperationStatus.RUNNING.value
+                op.status = (
+                    OperationStatus.FAILED if interrupted else OperationStatus.SKIPPED
+                ).value
+                op.failure_reason = "interrupted" if interrupted else "central_restarted"
+                op.finished_at = now
+                op.started_at = op.started_at or now
+                if interrupted and op.repository_id is not None:
+                    info = await db.get(Repository, op.repository_id)
+                    if info is not None:
+                        state = await st.check_state(
+                            db,
+                            st.repository_target(op.repository_id),
+                            destination_id=info.destination_id,
+                            repository_id=op.repository_id,
+                        )
+                        state.unlock_needed = True
+                elif (
+                    interrupted
+                    and op.params
+                    and str(op.params.get("target", "")).startswith(st.CATALOG_PREFIX)
+                ):
+                    target = str(op.params["target"])
+                    row = await db.get(RepositoryCheckState, target)
+                    if row is not None:
+                        row.unlock_needed = True
+            if ops:
+                await db.execute(
+                    delete(ResourceLock).where(ResourceLock.operation_id.in_([o.id for o in ops]))
+                )
+            await db.execute(
+                update(OperationStep)
+                .where(
+                    OperationStep.operation_id.in_([o.id for o in ops] or [UUID(int=0)]),
+                    OperationStep.state.in_((StepState.PENDING.value, StepState.RUNNING.value)),
+                )
+                .values(state=StepState.SKIPPED.value, finished_at=now)
+            )
+            await db.execute(
+                update(MaintenancePass)
+                .where(MaintenancePass.state.in_(OPEN_PASS))
+                .values(state=PassState.INCOMPLETE.value, finished_at=now)
+            )
+            await db.commit()
+        return len(ops)
+
+    async def purge(self, now: datetime | None = None) -> dict[str, int]:
+        """Forgotten copies, passes and maintenance operations older than 180 days."""
+        now = now or utcnow()
+        cutoff = now - HISTORY
+        async with self.runtime.session_factory() as db:
+            copies = await db.execute(
+                delete(BackupCopy).where(
+                    BackupCopy.status == CopyStatus.FORGOTTEN.value,
+                    BackupCopy.forgotten_at < cutoff,
+                )
+            )
+            ops = list(
+                await db.scalars(
+                    select(Operation.id).where(
+                        Operation.type.in_(CENTRAL_TYPES),
+                        Operation.node_id.is_(None),
+                        Operation.status.in_(FINAL_OPS),
+                        Operation.finished_at < cutoff,
+                    )
+                )
+            )
+            if ops:
+                await db.execute(delete(OperationLog).where(OperationLog.operation_id.in_(ops)))
+                await db.execute(delete(OperationStep).where(OperationStep.operation_id.in_(ops)))
+                await db.execute(delete(Operation).where(Operation.id.in_(ops)))
+            passes = await db.execute(
+                delete(MaintenancePass).where(
+                    MaintenancePass.state.not_in(OPEN_PASS), MaintenancePass.created_at < cutoff
+                )
+            )
+            counts = {
+                "copies": int(getattr(copies, "rowcount", 0) or 0),
+                "operations": len(ops),
+                "passes": int(getattr(passes, "rowcount", 0) or 0),
+            }
+            if any(counts.values()):
+                await audit.record(db, action="maintenance.purge_history", detail=counts)
+            await db.commit()
+        return counts
+
+    # --- helpers for the API -----------------------------------------------------------------
+
+    def queued(self) -> list[Job]:
+        return [j for lane in self._jobs.values() for j in lane]

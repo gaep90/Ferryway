@@ -26,7 +26,7 @@ from ferryway_central.db.models_destinations import (
     DestinationRole,
     Repository,
 )
-from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
 from ferryway_central.destinations import kinds, rclone, store
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.recovery import compare, locations
@@ -134,7 +134,9 @@ async def expected_repositories(session: AsyncSession) -> list[compare.ExpectedR
     """Initialised repositories (stage 5) with the snapshots of their copies (stage 6)."""
     snaps: dict[str, set[str]] = {}
     for repo_id, data_id, meta_id in await session.execute(
-        select(BackupCopy.repository_id, BackupCopy.data_snapshot_id, BackupCopy.meta_snapshot_id)
+        select(
+            BackupCopy.repository_id, BackupCopy.data_snapshot_id, BackupCopy.meta_snapshot_id
+        ).where(BackupCopy.status.in_(LIVE_COPY_STATES))  # stage 9: live copies only
     ):
         ids = snaps.setdefault(str(repo_id), set())
         ids.add(data_id)

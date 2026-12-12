@@ -42,7 +42,7 @@ from ferryway_central.db.models import (
     Operation,
     Stack,
 )
-from ferryway_central.db.models_operations import BackupCopy, CopyStatus
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.definitions import views
 from ferryway_central.restic import ResticError
@@ -197,6 +197,7 @@ async def write(runtime: Runtime, copy_id: UUID) -> str:
                 BackupCopy.stack_id == copy.stack_id,
                 BackupCopy.repository_id == copy.repository_id,
                 BackupCopy.meta_snapshot_id.is_not(None),
+                BackupCopy.status.in_(LIVE_COPY_STATES),  # stage 9: never a forgotten one
             )
             .order_by(BackupCopy.created_at.desc())
             .limit(1)

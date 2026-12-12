@@ -14,12 +14,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ferryway_central import audit
-from ferryway_central.api.operations import Backups
+from ferryway_central.api.operations import Backups, RuntimeDep
 from ferryway_central.api.schemas import Input
 from ferryway_central.auth.deps import AdminUser, CurrentUser, Db, client_ip, require_ready
 from ferryway_central.backup import model as m
+from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, Stack
-from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
+from ferryway_central.maintenance import plan as plans
 from ferryway_central.stacks.errors import StackError
 
 router = APIRouter(tags=["backups"], dependencies=[Depends(require_ready)])
@@ -75,8 +77,21 @@ class CopyOut(BaseModel):
     unreadable_count: int
     downtime_ms: int | None
     status: str
-    """``ok`` or ``meta_pending`` (the metadata snapshot is retried every 10 minutes)."""
+    """``ok`` or ``meta_pending`` (the metadata snapshot is retried every 10 minutes); stage 9
+    adds ``forget_pending``, ``forgotten`` and ``missing``."""
     created_at: datetime
+    # --- stage 9 (retention) ---
+    pinned: bool = False
+    pin_note: str | None = None
+    retention_time: datetime | None = None
+    retention_reasons: list[dict[str, Any]] = []
+    """``[{rule, period}]`` of the current plan (rules of ``retention.Rule`` and ``in_use``)."""
+    retention_state: str | None = None
+    """``kept``, ``to_forget``, ``deferred`` or ``in_use`` for a live copy; null otherwise."""
+    keep_until: datetime | None = None
+    """End of the 14 days of a copy made before a restore."""
+    warnings: list[str] = []
+    forgotten_at: datetime | None = None
 
 
 @router.get("/stacks/{stack_id}/copies")
@@ -84,36 +99,58 @@ async def list_copies(
     stack_id: UUID,
     _user: CurrentUser,
     db: Db,
+    runtime: RuntimeDep,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    include_forgotten: bool = False,
 ) -> list[CopyOut]:
     await _stack(db, stack_id)
-    rows = await db.scalars(
+    query = (
         select(BackupCopy)
         .where(BackupCopy.stack_id == stack_id)
         .order_by(BackupCopy.created_at.desc())
         .limit(limit)
     )
-    return [
-        CopyOut(
-            id=c.id,
-            operation_id=c.operation_id,
-            repository_id=c.repository_id,
-            kind=c.kind,
-            data_snapshot_id=c.data_snapshot_id,
-            meta_snapshot_id=c.meta_snapshot_id,
-            snapshot_time=c.snapshot_time,
-            size_bytes=c.size_bytes,
-            data_added_bytes=c.data_added_bytes,
-            file_count=c.file_count,
-            duration_s=c.duration_s,
-            complete=c.complete,
-            unreadable_count=c.unreadable_count,
-            downtime_ms=c.downtime_ms,
-            status=c.status,
-            created_at=c.created_at,
+    if not include_forgotten:
+        query = query.where(BackupCopy.status.in_(LIVE_COPY_STATES))
+    rows = list(await db.scalars(query))
+    # Stage 9: why each live copy is kept, from the current plan (catalog only, not stored).
+    views = await plans.stack_views(db, stack_id, now=utcnow(), in_use_of=runtime.copies_in_use)
+    retention = {c: (v, v.reasons.get(c, [])) for v in views for c in v.copies}
+    times = {c: v.copies[c].retention_time for v in views for c in v.copies}
+    await db.rollback()
+    out: list[CopyOut] = []
+    for c in rows:
+        view, reasons = retention.get(c.id, (None, []))
+        until = next((r.get("until") for r in reasons if r.get("rule") == "pre_restore"), None)
+        out.append(
+            CopyOut(
+                id=c.id,
+                operation_id=c.operation_id,
+                repository_id=c.repository_id,
+                kind=c.kind,
+                data_snapshot_id=c.data_snapshot_id,
+                meta_snapshot_id=c.meta_snapshot_id,
+                snapshot_time=c.snapshot_time,
+                size_bytes=c.size_bytes,
+                data_added_bytes=c.data_added_bytes,
+                file_count=c.file_count,
+                duration_s=c.duration_s,
+                complete=c.complete,
+                unreadable_count=c.unreadable_count,
+                downtime_ms=c.downtime_ms,
+                status=c.status,
+                created_at=c.created_at,
+                pinned=c.pinned,
+                pin_note=c.pin_note,
+                retention_time=times.get(c.id, c.retention_time),
+                retention_reasons=reasons,
+                retention_state=view.state_of(c.id) if view is not None else None,
+                keep_until=datetime.fromisoformat(until) if isinstance(until, str) else None,
+                warnings=list(c.warnings or []),
+                forgotten_at=c.forgotten_at,
+            )
         )
-        for c in rows
-    ]
+    return out
 
 
 class DowntimeOut(BaseModel):
@@ -188,7 +225,9 @@ async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> Esti
     stack = await _stack(db, stack_id)
     count = int(
         await db.scalar(
-            select(func.count()).select_from(BackupCopy).where(BackupCopy.stack_id == stack_id)
+            select(func.count())
+            .select_from(BackupCopy)
+            .where(BackupCopy.stack_id == stack_id, BackupCopy.status.in_(LIVE_COPY_STATES))
         )
         or 0
     )

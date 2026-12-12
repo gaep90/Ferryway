@@ -18,6 +18,14 @@ from ferryway_central.backup.storage import BackupStorage, UnavailableStorage
 from ferryway_central.channel.registry import ChannelHub
 from ferryway_central.config import Settings
 from ferryway_central.instance import Lease
+from ferryway_central.maintenance.hooks import (
+    CopiesInUse,
+    LogMaintenanceAlerts,
+    MaintenanceAlerts,
+    NoCopiesInUse,
+    NoRounds,
+    RoundsGate,
+)
 from ferryway_central.schedule.alerting import (
     LogScheduleAlerts,
     RoundPinger,
@@ -31,6 +39,8 @@ from ferryway_central.setup.code import SetupCodeGate
 if TYPE_CHECKING:
     from ferryway_central.backup.service import BackupService
     from ferryway_central.destinations.supervisor import RcloneSupervisor
+    from ferryway_central.maintenance.restic import ResticAccess
+    from ferryway_central.maintenance.service import MaintenanceService
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
@@ -103,6 +113,16 @@ class Runtime:
     (:func:`ferryway_central.notify.ping.round_ping`)."""
     rounds_hold: RoundsHold = field(default_factory=NotHeld, repr=False)
     """Recovery hold of the rounds (stage 11 adapter goes here; default: never held)."""
+    maintenance: "MaintenanceService | None" = field(default=None, repr=False)
+    """Retention, prune, integrity check, maintenance window (stage 9); set by the lifespan."""
+    maintenance_access: "ResticAccess | None" = field(default=None, repr=False)
+    """How maintenance reaches repositories; None is the stage 5 / stage 11 default."""
+    maintenance_alerts: MaintenanceAlerts = field(default_factory=LogMaintenanceAlerts, repr=False)
+    """Alert hooks of the maintenance (stage 7 adapter goes here)."""
+    rounds_gate: RoundsGate = field(default_factory=NoRounds, repr=False)
+    """Rounds in progress (stage 8 ``ScheduleService`` adapter goes here)."""
+    copies_in_use: CopiesInUse = field(default_factory=NoCopiesInUse, repr=False)
+    """Copies held by started restores (stage 10 ``restores.open_copies`` adapter goes here)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

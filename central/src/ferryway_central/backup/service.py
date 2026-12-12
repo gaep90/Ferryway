@@ -66,6 +66,7 @@ from ferryway_central.db.models import (
 )
 from ferryway_central.db.models_destinations import GrantEndReason, Repository
 from ferryway_central.db.models_operations import (
+    LIVE_COPY_STATES,
     BackupCopy,
     CopyKind,
     CopyStatus,
@@ -77,7 +78,9 @@ from ferryway_central.db.models_operations import (
     StepState,
 )
 from ferryway_central.definitions import bundle as bundles
+from ferryway_central.destinations.locks import LOCKS, RepositoryBusyError
 from ferryway_central.inventory import system_paths
+from ferryway_central.maintenance import unknown as unknown_snapshots
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restic import ResticError
 from ferryway_central.runtime import Runtime
@@ -86,6 +89,9 @@ from ferryway_central.stacks.errors import StackError
 log = logging.getLogger(__name__)
 
 SYSTEM = audit.SYSTEM
+ORPHAN_ADOPTED = "adopted"
+ORPHAN_PENDING = "pending"
+ORPHAN_UNKNOWN = "unknown"
 _LEVELS = {
     pb.LOG_LEVEL_DEBUG: "debug",
     pb.LOG_LEVEL_INFO: "info",
@@ -196,9 +202,6 @@ class BackupService:
         ends."""
         self._unlock_holds: set[UUID] = set()
         """Final operations holding the repository lock exclusively for ``unlock``."""
-        self._unknown_copies: set[tuple[UUID, str]] = set()
-        """Foreign snapshots already alerted by this process (one alert per snapshot until a
-        restart)."""
 
     # --- tasks ------------------------------------------------------------------------------
 
@@ -768,7 +771,11 @@ class BackupService:
                 raise PrepareFailedError(unsafe[0], code="unsafe_path", subject=unsafe[1])
             parent = await db.scalar(
                 select(BackupCopy.data_snapshot_id)
-                .where(BackupCopy.stack_id == stack_id, BackupCopy.repository_id == repo.id)
+                .where(
+                    BackupCopy.stack_id == stack_id,
+                    BackupCopy.repository_id == repo.id,
+                    BackupCopy.status.in_(LIVE_COPY_STATES),  # stage 9: never a forgotten one
+                )
                 .order_by(BackupCopy.created_at.desc())
                 .limit(1)
             )
@@ -1372,7 +1379,18 @@ class BackupService:
         ok = True
         message: str | None = None
         try:
-            await metadata.write(self.runtime, copy_id)
+            # Stage 9: never while the central maintains the repository (a restic lock it
+            # finds then is stale only if no central writer is on the repository).
+            repository_id = await self._copy_repository(copy_id)
+            async with (
+                LOCKS.central_writer(repository_id)
+                if repository_id is not None
+                else contextlib.nullcontext()
+            ):
+                await metadata.write(self.runtime, copy_id)
+        except RepositoryBusyError:
+            ok = False
+            message = "repository_busy"
         except metadata.DataSnapshotMismatchError:
             ok = False
             message = "data_snapshot_mismatch"
@@ -1423,6 +1441,10 @@ class BackupService:
                 self._meta_holds.discard(op_id)
         return ok
 
+    async def _copy_repository(self, copy_id: UUID) -> UUID | None:
+        async with self.runtime.session_factory() as db:
+            return await db.scalar(select(BackupCopy.repository_id).where(BackupCopy.id == copy_id))
+
     async def _drop_unverified_copy(self, copy_id: UUID) -> None:
         """The node reported a data snapshot that is not its own for the operation (another
         copy's id, or one with other tags or another host): the copy row is removed, never
@@ -1451,15 +1473,18 @@ class BackupService:
             )
             await db.commit()
         log.warning("backup %s: the reported data snapshot is not its own: copy removed", tag)
-        await self._alert_unknown_copy(repository_id, snapshot_id, tag)
+        await self._alert_unknown_copy(repository_id, {"id": snapshot_id}, tag)
 
-    async def _alert_unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
-        """The "unknown copy" alert, once per snapshot and central process (a cheap guard: the
-        alert store keeps one open alert per snapshot across restarts, and a snapshot whose
-        alert an administrator closed is acknowledged and not raised again)."""
-        if (repository_id, snapshot_id) not in self._unknown_copies:
-            self._unknown_copies.add((repository_id, snapshot_id))
-            await self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+    async def _alert_unknown_copy(
+        self, repository_id: UUID, snap: dict[str, Any], tag: str
+    ) -> None:
+        """The "unknown copy" alert, once per snapshot: stored in ``unknown_snapshots``
+        (stage 9), so a restart does not raise it again and an acknowledged one stays quiet."""
+        async with self.runtime.session_factory() as db:
+            _row, new = await unknown_snapshots.record(db, repository_id, snap, utcnow())
+            await db.commit()
+        if new:
+            await self.runtime.backup_alerts.unknown_copy(repository_id, str(snap.get("id", "")), tag)
 
     # --- stale locks ------------------------------------------------------------------------
 
@@ -1926,140 +1951,141 @@ class BackupService:
                     known.add(data_id)
                     if meta_id:
                         known.add(meta_id)
-            unknowns: list[tuple[str, str]] = []
             for snap in snaps:
-                tags = [t for t in snap.get("tags") or [] if isinstance(t, str)]
-
-                def tag_value(key: str, tags: list[str] = tags) -> str:
-                    return next((t.split("=", 1)[1] for t in tags if t.startswith(key)), "")
-
-                tag = tag_value("fw-op=")
                 snapshot_id = str(snap.get("id", ""))
                 if snapshot_id in known:
                     continue  # a copy's data or metadata snapshot (its operation may be purged)
-                op_id = _uuid(tag)
-                kind = tag_value("fw-kind=")
-
-                def unknown(
-                    snapshot_id: str = snapshot_id,
-                    tag: str = tag,
-                    unknowns: list[tuple[str, str]] = unknowns,
-                ) -> None:
-                    # Raised after the scan of this repository, outside its session.
-                    unknowns.append((snapshot_id, tag))
-
-                if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
-                    unknown()
-                    continue
-                async with self.runtime.session_factory() as db:
-                    copy_of_op = (
-                        await db.scalar(
-                            select(BackupCopy)
-                            .where(or_(BackupCopy.operation_id == op_id, BackupCopy.id == op_id))
-                            .limit(1)
-                        )
-                        if op_id is not None
-                        else None
-                    )
-                    if copy_of_op is not None and snapshot_id in (
-                        copy_of_op.data_snapshot_id,
-                        copy_of_op.meta_snapshot_id,
-                    ):
-                        continue  # recorded since the list of known ids was read
-                    if kind == "meta":
-                        # The central's own write of a copy still meta_pending (in flight,
-                        # or adopted at the next attempt once its content is checked).
-                        if (
-                            copy_of_op is None
-                            or copy_of_op.status != CopyStatus.META_PENDING.value
-                            or copy_of_op.repository_id != repository_id
-                        ):
-                            unknown()
-                        continue
-                    if copy_of_op is not None:
-                        # The operation's copy holds another data snapshot: a second one.
-                        unknown()
-                        continue
-                    op = await db.get(Operation, op_id) if op_id is not None else None
-                    ours = (
-                        op is not None
-                        and op.type == m.TYPE_BACKUP
-                        and op.stack_id is not None
-                        and op.repository_id == repository_id
-                        and str(snap.get("hostname", "")) == str(op.node_id)
-                        and tag_value("fw-stack=") == str(op.stack_id)
-                    )
-                    if op is None or not ours:
-                        # Unknown, or its host or stack differ from the operation it names.
-                        unknown()
-                        continue
-                    assert op.stack_id is not None
-                    if op.status not in m.FINAL:
-                        # Still running or unknown: its result (or Resync) records the copy.
-                        continue
-                    # Locked like the result handler does (a late result of a final
-                    # operation records its copy too), then checked again: the copy may have
-                    # been recorded meanwhile.
-                    op = await db.get(
-                        Operation, op.id, with_for_update=True, populate_existing=True
-                    )
-                    if op is None or op.status not in m.FINAL:
-                        continue
-                    recorded = await db.scalar(
-                        select(BackupCopy.id)
-                        .where(
-                            or_(
-                                BackupCopy.operation_id == op.id,
-                                and_(
-                                    BackupCopy.repository_id == repository_id,
-                                    BackupCopy.data_snapshot_id == snapshot_id,
-                                ),
-                            )
-                        )
-                        .limit(1)
-                    )
-                    if recorded is not None:
-                        continue
-                    assert op.stack_id is not None
-                    summary = snap.get("summary") or {}
-                    result = op.result or {}
-                    params = op.params or {}
-                    downtime = result.get("downtime_ms")
-                    unreadable = result.get("unreadable_count")
-                    copy = BackupCopy(
-                        stack_id=op.stack_id,
-                        repository_id=repository_id,
-                        operation_id=op.id,
-                        node_id=op.node_id,
-                        kind=op.copy_kind or CopyKind.MANUAL.value,
-                        data_snapshot_id=snapshot_id,
-                        snapshot_time=m.parse_time(str(snap.get("time", ""))) or now,
-                        size_bytes=int(summary.get("total_bytes_processed") or 0),
-                        data_added_bytes=int(summary.get("data_added") or 0),
-                        file_count=int(summary.get("total_files_processed") or 0),
-                        # restic exit 3: some files could not be read. A result that arrives
-                        # later corrects these values.
-                        complete=result.get("restic_exit_code") != 3,
-                        unreadable_count=unreadable if isinstance(unreadable, int) else 0,
-                        definition_version_id=_uuid(str(params.get("definition_version_id") or "")),
-                        downtime_ms=downtime if isinstance(downtime, int) else None,
-                        status=CopyStatus.META_PENDING.value,
-                        created_at=now,
-                    )
-                    try:
-                        async with db.begin_nested():
-                            db.add(copy)
-                            await db.flush()
-                    except IntegrityError:
-                        # Recorded meanwhile (unique repository and snapshot): nothing to add,
-                        # and the rest of the scan goes on.
-                        continue
-                    await db.commit()
+                verdict = await self.adopt_orphan(repository_id, snap, now)
+                if verdict == ORPHAN_UNKNOWN:
+                    tags = [t for t in snap.get("tags") or [] if isinstance(t, str)]
+                    tag = next((t[6:] for t in tags if t.startswith("fw-op=")), "")
+                    await self._alert_unknown_copy(repository_id, snap, tag)
+                elif verdict == ORPHAN_ADOPTED:
                     added += 1
-                    self.spawn(self._metadata(copy.id, op.id))
-            for snapshot_id, tag in unknowns:
-                await self._alert_unknown_copy(repository_id, snapshot_id, tag)
         return added
+
+    async def adopt_orphan(
+        self, repository_id: UUID, snap: dict[str, Any], now: datetime | None = None
+    ) -> str:
+        """Classify one snapshot of ``repository_id`` that is not a known copy id (B4; stage 9
+        calls it from its reconcile step): :data:`ORPHAN_ADOPTED` when it is the data
+        snapshot of a finished backup of this repository with no copy (the copy row is
+        recorded and its metadata snapshot follows), :data:`ORPHAN_PENDING` when it is the
+        central's own metadata write in flight, a copy recorded meanwhile, or the data
+        snapshot of a backup still running, and :data:`ORPHAN_UNKNOWN` otherwise (other tags,
+        none, a second data snapshot of an operation, a host or stack that differ from the
+        operation it names). Raises no alert."""
+        now = now or utcnow()
+        tags = [t for t in snap.get("tags") or [] if isinstance(t, str)]
+
+        def tag_value(key: str) -> str:
+            return next((t.split("=", 1)[1] for t in tags if t.startswith(key)), "")
+
+        snapshot_id = str(snap.get("id", ""))
+        op_id = _uuid(tag_value("fw-op="))
+        kind = tag_value("fw-kind=")
+        if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
+            return ORPHAN_UNKNOWN
+        async with self.runtime.session_factory() as db:
+            copy_of_op = (
+                await db.scalar(
+                    select(BackupCopy)
+                    .where(or_(BackupCopy.operation_id == op_id, BackupCopy.id == op_id))
+                    .limit(1)
+                )
+                if op_id is not None
+                else None
+            )
+            if copy_of_op is not None and snapshot_id in (
+                copy_of_op.data_snapshot_id,
+                copy_of_op.meta_snapshot_id,
+            ):
+                return ORPHAN_PENDING  # recorded since the list of known ids was read
+            if kind == "meta":
+                # The central's own write of a copy still meta_pending (in flight, or adopted
+                # at the next attempt once its content is checked).
+                if (
+                    copy_of_op is None
+                    or copy_of_op.status != CopyStatus.META_PENDING.value
+                    or copy_of_op.repository_id != repository_id
+                ):
+                    return ORPHAN_UNKNOWN
+                return ORPHAN_PENDING
+            if copy_of_op is not None:
+                # The operation's copy holds another data snapshot: a second one.
+                return ORPHAN_UNKNOWN
+            op = await db.get(Operation, op_id) if op_id is not None else None
+            ours = (
+                op is not None
+                and op.type == m.TYPE_BACKUP
+                and op.stack_id is not None
+                and op.repository_id == repository_id
+                and str(snap.get("hostname", "")) == str(op.node_id)
+                and tag_value("fw-stack=") == str(op.stack_id)
+            )
+            if op is None or not ours:
+                # Unknown, or its host or stack differ from the operation it names.
+                return ORPHAN_UNKNOWN
+            assert op.stack_id is not None
+            if op.status not in m.FINAL:
+                # Still running or unknown: its result (or Resync) records the copy.
+                return ORPHAN_PENDING
+            # Locked like the result handler does (a late result of a final operation records
+            # its copy too), then checked again: the copy may have been recorded meanwhile.
+            op = await db.get(Operation, op.id, with_for_update=True, populate_existing=True)
+            if op is None or op.status not in m.FINAL:
+                return ORPHAN_PENDING
+            recorded = await db.scalar(
+                select(BackupCopy.id)
+                .where(
+                    or_(
+                        BackupCopy.operation_id == op.id,
+                        and_(
+                            BackupCopy.repository_id == repository_id,
+                            BackupCopy.data_snapshot_id == snapshot_id,
+                        ),
+                    )
+                )
+                .limit(1)
+            )
+            if recorded is not None:
+                return ORPHAN_PENDING
+            assert op.stack_id is not None
+            summary = snap.get("summary") or {}
+            result = op.result or {}
+            params = op.params or {}
+            downtime = result.get("downtime_ms")
+            unreadable = result.get("unreadable_count")
+            copy = BackupCopy(
+                stack_id=op.stack_id,
+                repository_id=repository_id,
+                operation_id=op.id,
+                node_id=op.node_id,
+                kind=op.copy_kind or CopyKind.MANUAL.value,
+                data_snapshot_id=snapshot_id,
+                snapshot_time=m.parse_time(str(snap.get("time", ""))) or now,
+                size_bytes=int(summary.get("total_bytes_processed") or 0),
+                data_added_bytes=int(summary.get("data_added") or 0),
+                file_count=int(summary.get("total_files_processed") or 0),
+                # restic exit 3: some files could not be read. A result that arrives later
+                # corrects these values.
+                complete=result.get("restic_exit_code") != 3,
+                unreadable_count=unreadable if isinstance(unreadable, int) else 0,
+                definition_version_id=_uuid(str(params.get("definition_version_id") or "")),
+                downtime_ms=downtime if isinstance(downtime, int) else None,
+                status=CopyStatus.META_PENDING.value,
+                created_at=now,
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(copy)
+                    await db.flush()
+            except IntegrityError:
+                # Recorded meanwhile (unique repository and snapshot): nothing to add.
+                return ORPHAN_PENDING
+            await db.commit()
+            self.spawn(self._metadata(copy.id, op.id))
+        return ORPHAN_ADOPTED
 
     async def purge(self, now: datetime | None = None) -> int:
         """Final backup operations older than the retention, with their steps and logs

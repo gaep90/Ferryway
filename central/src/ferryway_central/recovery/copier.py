@@ -216,6 +216,7 @@ class CatalogCopier:
         self._change_max_delay = change_max_delay.total_seconds()
         self._retry_delay = retry_delay.total_seconds()
         self._lock = asyncio.Lock()
+        self._target_locks: dict[str, asyncio.Lock] = {}
         self._wake = asyncio.Event()
         # Two deadlines: the debounced configuration change (moves later with every change,
         # up to the cap) and the next round or retry (only ever earlier). The copy runs at
@@ -260,6 +261,11 @@ class CatalogCopier:
     @property
     def pending(self) -> bool:
         return self._due is not None
+
+    def target_lock(self, key: str) -> asyncio.Lock:
+        """The lock of one catalog target, shared with the stage 9 integrity check of that
+        catalog repository (a check never overlaps a copy, nor the prune that follows it)."""
+        return self._target_locks.setdefault(key, asyncio.Lock())
 
     # --- loop ----------------------------------------------------------------------------
 
@@ -391,9 +397,10 @@ class CatalogCopier:
         assert target.location is not None
         restic = Restic(target.location, keys.catalog_password(), binary=self._binary)
         try:
-            snapshot_id = await write_catalog(
-                restic, data, revision, keep=self._keep, create=create
-            )
+            async with self.target_lock(target.key):
+                snapshot_id = await write_catalog(
+                    restic, data, revision, keep=self._keep, create=create
+                )
         except RepositoryNotFoundError as err:
             log.warning(
                 "catalog copy to %s failed: its catalog repository is missing although a copy "
