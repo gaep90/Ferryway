@@ -952,15 +952,11 @@ async def test_copied_stacks_include_failed_outcomes_with_a_copy(env: Env) -> No
 
 
 async def test_deleted_round_never_pings(env: Env) -> None:
-    from ferryway_central.api.schedules import PING_COLUMNS
-
     rid, run_id, _ = await _set_urls(env, success=True, failure=True)
-    # Deleted while running (the API clears the sealed URLs and their hints).
+    # Deleted while running; the URLs are left in place here, so the close itself must not
+    # set a ping for a deleted round (the API also clears them, tested there).
     async with env.sessions() as db:
-        values: dict[str, object] = {"deleted_at": env.now}
-        for column in PING_COLUMNS:
-            values[column] = None
-        await db.execute(update(Schedule).where(Schedule.id == rid).values(**values))
+        await db.execute(update(Schedule).where(Schedule.id == rid).values(deleted_at=env.now))
         await db.commit()
     await env.tick()
     run = await env.run(run_id)
@@ -1020,3 +1016,15 @@ async def test_run_now_before_the_first_startup_is_not_interrupted(env: Env) -> 
     run = await env.run(run_id)
     assert (run.status, run.interrupted_at) == ("running", None)
     assert [s for _, s, _ in await states(env, run_id)] == ["queued"]
+
+
+async def test_no_ping_for_a_run_closed_while_held(env: Env) -> None:
+    """A run interrupted at the first start after a catalog restore closes while the rounds
+    are held: no heartbeat (the old central may still be pinging the same monitor)."""
+    _, run_id, _ = await _set_urls(env, success=True, failure=True)
+    env.rt.rounds_hold.on = True
+    await finish(env, run_id, "a1", "failed", reason="x")
+    await finish(env, run_id, "a2")
+    run = await env.run(run_id)
+    assert (run.status, run.ping_status) == ("partial", "none")
+    assert env.pinger.calls == []

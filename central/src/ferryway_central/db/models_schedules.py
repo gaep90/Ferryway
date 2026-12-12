@@ -137,8 +137,8 @@ class ScheduleItem(Entity):
 class ScheduleRun(Entity):
     """One run of a round. ``trigger_kind`` is ``scheduled`` or ``manual``; ``planned_at`` is
     the round time (UTC) or, for a manual run, the request time. ``reason`` is set on runs
-    recorded as skipped (``central_off``, ``central_stalled``). The counts are written when
-    the run closes. ``ping_error`` is a fixed code, never a URL."""
+    recorded as skipped (``central_off``, ``central_stalled``, ``recovery_hold``). The counts
+    are written when the run closes. ``ping_error`` is a fixed code, never a URL."""
 
     __tablename__ = "schedule_runs"
     __table_args__ = (

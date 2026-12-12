@@ -258,7 +258,8 @@ Settled in the review fixes:
     `round_skipped` alert (specification: a round that does not run is recorded and alerted),
     never started late when the hold ends (no grace, as Resolved 3), and with no heartbeat
     ping (the old central may still be pinging the same monitor); `rounds_on_time` is not
-    called. "Run now" answers 409 `recovery_hold`. Pending pings and after-run hooks at startup
+    called. A run that closes while held (for example one interrupted at the first start
+    after the catalog restore) sets no ping either. "Run now" answers 409 `recovery_hold`. Pending pings and after-run hooks at startup
     (`finisher.recover`) are not held: they belong to runs of before the outage. Stage 9's
     window must ask the same state for the maintenance.
 34. **Stacks with a copy** (`FinishedRun.copied_stack_ids`): the stacks of the run's items
@@ -282,7 +283,8 @@ Settled in the review fixes:
 
 Every id is a UUID v7. Growing tables expire after 180 days (specification), hourly purge.
 
-- `schedules`: id, name (1–100 characters, unique among non-deleted), enabled (bool),
+- `schedules`: id, name (1–100 characters, unique among non-deleted without regard to case),
+  `name_key` (casefolded name, the unique index, Resolved 28), enabled (bool),
   `at_time` (`HH:MM`, 24 h), `weekdays` (JSON list of 0–6, Monday is 0, sorted, non-empty),
   `time_zone` (IANA name, resolved), `ping_success_url` (sealed, nullable),
   `ping_failure_url` (sealed, nullable), `ping_success_hint`, `ping_failure_hint`
@@ -517,7 +519,7 @@ audited; `detail` never contains a URL.
 | `PUT /schedules/{id}/items` | admin | `{stack_ids[]}` in order; audit `schedule.items_update` |
 | `DELETE /schedules/{id}` | admin | `{name}` (the typed round name, same field as the other typed-name routes); soft delete; a running run goes on only with what is already sent (Resolved 15); audit `schedule.delete` |
 | `GET /schedules/preview?time=&weekdays=&time_zone=` | admin | next 5 runs: `at` (UTC), `local` (ISO with offset), `shifted` (DST gap), `repeated` (the time occurs twice that day; runs at the first) |
-| `POST /schedules/{id}/run` | admin | run now → 202 `{run_id}`; 409 `run_in_progress`; audit `schedule_run.request` |
+| `POST /schedules/{id}/run` | admin | run now → 202 `{run_id}`; 409 `run_in_progress`, 409 `recovery_hold` (Resolved 33); audit `schedule_run.request` |
 | `GET /schedules/{id}/runs?before=&limit=` | all | runs newest first |
 | `GET /schedule-runs?before=&limit=` | all | runs of every round (Overview "last round") |
 | `GET /schedule-runs/{id}` | all | run, lanes, items with operation links |

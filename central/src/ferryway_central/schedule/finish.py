@@ -11,7 +11,8 @@ Ping rule (owner decision of 10 Dec): the success URL only when every stack succ
 complete copy (owner decision of 11 Dec: an incomplete copy makes the round not succeeded,
 Resolved 11); a ``partial`` or ``failed`` run calls the failure URL when set; a cancelled run,
 or a run whose round was deleted, calls nothing. A missed run calls the failure URL once per
-round and check (Resolved 17).
+round and check (Resolved 17). Nothing is called while the rounds are held after a recovery
+(Resolved 33).
 """
 
 import logging
@@ -151,6 +152,10 @@ class Finisher:
         elif status in (RunStatus.PARTIAL, RunStatus.FAILED):
             kind = PingKind.FAILURE
         set_url = None
+        # No ping while the rounds are held after a recovery (the old central may still be
+        # pinging the same monitor), nor for a deleted round.
+        if kind is not None and await self.runtime.rounds_hold.held(db):
+            kind = None
         if schedule is not None and schedule.deleted_at is None and kind is not None:
             set_url = (
                 schedule.ping_success_url if kind == PingKind.SUCCESS else schedule.ping_failure_url

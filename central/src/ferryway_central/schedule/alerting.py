@@ -47,7 +47,8 @@ class RoundStack:
 
 class ScheduleAlerts(Protocol):
     async def round_skipped(self, db: AsyncSession, round_name: str, planned_at: datetime) -> None:
-        """A run whose time came while the central was off or stalled (high)."""
+        """A run whose time came while the central was off or stalled, or while the rounds
+        were held after a recovery (high)."""
         ...
 
     async def rounds_on_time(self, db: AsyncSession) -> None:

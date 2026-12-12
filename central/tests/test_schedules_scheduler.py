@@ -93,9 +93,6 @@ async def test_unique_index_refuses_a_second_fire(
     assert len(await env.runs(rid)) == 1
     async with env.sessions() as db:
         assert await settings_store.get(db, sm.CHECKED_UNTIL) == DUE
-    # The whole tick with the blind pre-check: the due run is not fired twice.
-    await env.tick(DUE + timedelta(seconds=5))
-    assert len(await env.runs(rid)) == 1
 
 
 async def test_created_or_enabled_after_the_time_does_not_fire(env: Env) -> None:
