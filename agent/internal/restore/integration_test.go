@@ -386,6 +386,24 @@ touch -d "2020-01-02 03:04:05" /v/sub/s`
 		}
 	})
 
+	t.Run("data check writes nothing", func(t *testing.T) {
+		vol := []string{env.name("dst") + ":/v"}
+		env.run(itAlpine, nil, []string{"sh", "-c", "echo checked > /v/check.txt"},
+			&container.HostConfig{Binds: vol, NetworkMode: "none"}, false)
+		before := env.manifest(env.name("dst"))
+		op := dataOp("", false, volItem)
+		p := op.GetRestoreData()
+		op.Type, op.TypedParams = TypeDataCheck, &agentv1.Operation_RestoreDataCheck{RestoreDataCheck: p}
+		r := env.op(op)
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || r.GetRestoreDataCheck().GetItems()[0].GetWasEmpty() {
+			t.Fatalf("got %v", r)
+		}
+		if got := env.manifest(env.name("dst")); got != before {
+			t.Fatalf("the check changed the target:\nbefore\n%s\nafter\n%s", before, got)
+		}
+		env.run(itAlpine, nil, []string{"rm", "/v/check.txt"}, &container.HostConfig{Binds: vol, NetworkMode: "none"}, false)
+	})
+
 	t.Run("refusals", func(t *testing.T) {
 		// Not empty any more: needs the confirmation.
 		if r := env.op(dataOp("", false, volItem)); r.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY {
