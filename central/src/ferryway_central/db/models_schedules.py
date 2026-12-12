@@ -207,7 +207,11 @@ class ScheduleRunItem(Entity):
     marks a result that arrived after the run closed."""
 
     __tablename__ = "schedule_run_items"
-    __table_args__ = (CheckConstraint(_in("state", ItemState), name="state"),)
+    __table_args__ = (
+        CheckConstraint(_in("state", ItemState), name="state"),
+        # Every tick looks for open items of closed runs (late results): by state first.
+        Index("ix_schedule_run_items_state_run", "state", "run_id"),
+    )
 
     run_id: Mapped[UUID] = mapped_column(
         ForeignKey("schedule_runs.id", ondelete="CASCADE"), index=True

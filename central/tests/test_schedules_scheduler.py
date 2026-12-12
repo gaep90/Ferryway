@@ -13,7 +13,7 @@ from ferryway_central import clock, settings_store
 from ferryway_central.db.models import AuditEntry
 from ferryway_central.db.models_schedules import RunStatus, RunTrigger, ScheduleRun
 from ferryway_central.schedule import model as sm
-from tests.schedules_fixtures import FAILURE_URL, SUCCESS_URL, Env, utc
+from tests.schedules_fixtures import FAILURE_URL, SUCCESS_URL, Env, idle, utc
 
 # 02:30 in Europe/Rome in winter (CET, UTC+1) is 01:30 UTC.
 DAY = utc(2027, 1, 12, 0, 0)
@@ -116,7 +116,7 @@ async def _restart(env: Env, at) -> None:  # type: ignore[no-untyped-def]
     env.now = at
     env.new_service()
     await env.svc.startup()
-    await env.svc.idle()
+    await idle(env.svc)
 
 
 async def test_restart_after_the_time_skips_alerts_and_pings_failure_once(env: Env) -> None:
@@ -167,6 +167,38 @@ async def test_stall_skips_with_central_stalled(env: Env) -> None:
     await env.tick(DUE + timedelta(seconds=70))  # 130 s without a tick
     assert [(r.status, r.reason) for r in await env.runs(rid)] == [("skipped", "central_stalled")]
     assert env.backups.requests == []
+
+
+async def test_long_tick_is_not_a_stall_and_bounds_lateness(env: Env) -> None:
+    """The gap that makes a stall counts from the end of the previous tick: a tick slowed by
+    many hand-overs does not skip the runs due meanwhile; a run more than 120 s late is
+    missed, never started late."""
+    rid = await env.round(await _stacks(env))
+    engine = env.svc.engine
+    real = engine.advance_all
+    slow = {"seconds": 115.0}
+
+    async def slow_advance(now):  # type: ignore[no-untyped-def]
+        await real(now)
+        env.advance(seconds=slow["seconds"])
+
+    engine.advance_all = slow_advance  # type: ignore[method-assign]
+    await env.tick(DUE - timedelta(seconds=60))  # ends at DUE + 55 s
+    engine.advance_all = real  # type: ignore[method-assign]
+    await env.tick(DUE + timedelta(seconds=65))
+    assert [(r.status, r.reason) for r in await env.runs(rid)] == [("running", None)]
+    # The next day a 200 s tick: the run found 150 s after its time is missed.
+    next_due = DUE + timedelta(days=1)
+    slow["seconds"] = 200.0
+    engine.advance_all = slow_advance  # type: ignore[method-assign]
+    await env.tick(next_due - timedelta(seconds=60))
+    engine.advance_all = real  # type: ignore[method-assign]
+    await env.tick(next_due + timedelta(seconds=150))
+    runs = await env.runs(rid)
+    assert [(r.planned_at, r.status, r.reason) for r in runs][1:] == [
+        (next_due, "skipped", "central_stalled")
+    ]
+    assert len(env.backups.requests) == 1
 
 
 async def test_clock_back_one_hour_fires_nothing_twice(env: Env) -> None:

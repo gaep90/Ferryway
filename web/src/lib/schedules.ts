@@ -33,6 +33,7 @@ export const SCHEDULE_REASONS = [
   "request_failed",
   "operation_missing",
   "recovery_hold",
+  "start_failed",
 ] as const;
 
 /** Error codes of the rounds API with their own text (`schedules.errors.*`). */

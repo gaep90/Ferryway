@@ -1866,6 +1866,7 @@ const it: MessageSchema = {
       skippedOff: "Alle {time} il centrale era spento; questa esecuzione non è partita e non verrà recuperata.",
       skippedStalled: "Alle {time} il centrale non era operativo; questa esecuzione non è partita e non verrà recuperata.",
       skippedHold: "Alle {time} i giri erano sospesi dopo il recupero del centrale, in attesa che un amministratore confermi che il vecchio centrale è spento. Questa esecuzione non è partita e non verrà recuperata.",
+      skippedStart: "L'esecuzione delle {time} non è potuta partire per un errore del centrale (i dettagli sono nel log). Non verrà recuperata: se serve, avvia il giro adesso.",
     },
     ping: {
       none: "Non configurato",
@@ -1950,6 +1951,7 @@ const it: MessageSchema = {
       request_failed: "Non è stato possibile mettere in coda il backup. I dettagli sono nel log del centrale.",
       operation_missing: "Il registro di questo backup è scaduto.",
       recovery_hold: "Dopo il recupero del centrale i giri restano sospesi finché un amministratore non conferma che il vecchio centrale è spento.",
+      start_failed: "L'esecuzione non è potuta partire per un errore del centrale (i dettagli sono nel log). Se serve, eseguila adesso.",
     },
     errors: {
       name_taken: "Un altro giro ha già questo nome.",

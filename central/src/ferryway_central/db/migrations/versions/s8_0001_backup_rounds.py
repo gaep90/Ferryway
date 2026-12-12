@@ -191,6 +191,7 @@ def upgrade() -> None:
     )
     for column in ("run_id", "lane_id", "stack_id", "operation_id"):
         _index("schedule_run_items", column)
+    op.create_index("ix_schedule_run_items_state_run", "schedule_run_items", ["state", "run_id"])
 
 
 def downgrade() -> None:

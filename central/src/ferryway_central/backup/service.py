@@ -826,6 +826,13 @@ class BackupService:
                 await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
                 await db.commit()
                 return
+            if code == "round_inactive":
+                # Stage 8: the round was disabled, deleted or changed during the preparation.
+                # Skipped with no alert, as the same re-check in _start and _send.
+                await self._finalize(db, op, OperationStatus.SKIPPED, code, detail=message, now=now)
+                await self._audit_end(db, op)
+                await db.commit()
+                return
             # Step messages are codes the web translates; the English text stays in the detail.
             step = f"{code}:{subject}" if subject else code
             await self._set_step(db, op.id, "prepare", StepState.FAILED, step)
@@ -1545,10 +1552,11 @@ class BackupService:
             kind = CopyKind(op.copy_kind or CopyKind.MANUAL.value)
             schedule_id = op.schedule_id
             queued_until = (op.params or {}).get("queue_deadline")
-            # The retry waits in the queue as long as the original could (a round's own wait).
-            wait = datetime.fromisoformat(queued_until) - op.created_at if queued_until else None
         unlocked = None if is_retry else await self._unlock(op_id)
-        if unlocked is None or stack_id is None:
+        # The retry keeps the original's queue deadline (a round's 60 minutes are counted from
+        # the first request, not again from the retry): only the time left is passed.
+        wait = datetime.fromisoformat(queued_until) - utcnow() if queued_until else None
+        if unlocked is None or stack_id is None or (wait is not None and wait <= timedelta(0)):
             await self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
             return
         try:

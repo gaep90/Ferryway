@@ -12,11 +12,12 @@ from typing import Protocol
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import clock, settings_store
 from ferryway_central.db.models import AuditEntry, Node, Operation, Stack
+from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.db.models_schedules import (
     Schedule,
     ScheduleItem,
@@ -28,7 +29,7 @@ from ferryway_central.schedule import service as schedule_service
 from ferryway_central.schedule.alerting import PingOutcome
 from ferryway_central.schedule.finish import FinishedRun
 from ferryway_central.schedule.runs import dispatch_allowed
-from tests.schedules_fixtures import FAILURE_URL, SUCCESS_URL, Env, utc
+from tests.schedules_fixtures import FAILURE_URL, SUCCESS_URL, Env, idle, utc
 
 NOW = utc(2027, 1, 12, 9, 0)
 CAP_SEEDS = 20
@@ -413,6 +414,37 @@ async def test_unknown_then_late_result(env: Env) -> None:
     assert env.pinger.calls == [(FAILURE_URL, False)]
 
 
+async def test_unknown_last_item_keeps_the_slot_while_its_node_may_work(env: Env) -> None:
+    """The cap of nodes working together (owner decision of 10 Dec) counts a lane whose last
+    operation is ``unknown`` while its node is reachable or reconnecting; past the reconnect
+    allowance the slot goes to the next lane."""
+    nodes = [await env.node(f"node-{n}") for n in ("a", "b", "c")]
+    stacks = [await env.stack(node, f"{name}1") for node, name in zip(nodes, "abc", strict=True)]
+    rid = await env.round(stacks)
+    run_id = await start(env, rid)
+    assert [lane.state for lane in await env.lanes(run_id)] == ["active", "active", "waiting"]
+    # Node A's channel drops: its operation is unknown, the node may still be copying.
+    await env.backups.set(await op_of(env, run_id, "a1"), "unknown")
+    env.rt.channels.up.discard(nodes[0])
+    env.rt.channels.frames[nodes[0]] = env.now
+    await env.tick(env.advance(seconds=10))
+    assert [lane.state for lane in await env.lanes(run_id)] == ["active", "active", "waiting"]
+    # It reconnects and its Resync says the copy still runs: the lane still holds the slot.
+    env.rt.channels.up.add(nodes[0])
+    await env.backups.set(await op_of(env, run_id, "a1"), "running")
+    await env.tick(env.advance(seconds=10))
+    assert [lane.state for lane in await env.lanes(run_id)] == ["active", "active", "waiting"]
+    # Unknown again and the node stays away past 90 s: the slot is given up.
+    await env.backups.set(await op_of(env, run_id, "a1"), "unknown")
+    env.rt.channels.up.discard(nodes[0])
+    env.rt.channels.frames[nodes[0]] = env.now
+    await env.tick(env.advance(seconds=10))
+    assert [lane.state for lane in await env.lanes(run_id)][2] == "waiting"
+    await env.tick(env.advance(seconds=95))
+    assert [lane.state for lane in await env.lanes(run_id)] == ["done", "active", "active"]
+    assert len({o.node_id for o in await env.open_ops()}) == 2
+
+
 async def test_unknown_requeued_by_stage_6_then_expired(env: Env) -> None:
     a = await env.node("node-a")
     rid = await env.round([await env.stack(a, "a1")])
@@ -756,7 +788,7 @@ async def test_hooks_once_in_order_and_after_restart(env: Env) -> None:
     env.new_service()
     env.svc.after_run(second)
     await env.svc.startup()
-    await env.svc.idle()
+    await idle(env.svc)
     assert [c for c, _ in calls] == ["retention", "catalog", "catalog"]
 
 
@@ -772,7 +804,7 @@ async def test_pending_ping_at_startup_sent_or_expired(env: Env) -> None:
     env.advance(minutes=10)
     env.new_service()
     await env.svc.startup()
-    await env.svc.idle()
+    await idle(env.svc)
     assert env.pinger.calls == [(SUCCESS_URL, True)]
     async with env.sessions() as db:
         await db.execute(update(ScheduleRun).values(ping_status="pending"))
@@ -781,7 +813,7 @@ async def test_pending_ping_at_startup_sent_or_expired(env: Env) -> None:
     env.advance(minutes=31)
     env.new_service()
     await env.svc.startup()
-    await env.svc.idle()
+    await idle(env.svc)
     assert len(env.pinger.calls) == 1
     assert (await env.run(run_id)).ping_status == "expired"
 
@@ -846,6 +878,59 @@ async def test_purge_after_180_days(env: Env) -> None:
     # The operation row stays (stage 6 purges it on its own schedule).
     async with env.sessions() as db:
         assert await db.scalar(select(Node.id)) is not None
+
+
+async def test_stage_6_purge_keeps_the_items(env: Env) -> None:
+    """Stage 6 purges its old operations on its own schedule: the run items keep their state
+    and reason, with ``operation_id`` set to null (foreign key ``SET NULL``)."""
+    a = await env.node("node-a")
+    rid = await env.round([await env.stack(a, "a1"), await env.stack(a, "a2")])
+    run_id = await start(env, rid)
+    await finish(env, run_id, "a1")
+    await finish(env, run_id, "a2", "failed", reason="restart_unhealthy")
+    async with env.sessions() as db:
+        await db.execute(delete(BackupCopy))
+        await db.execute(delete(Operation))
+        await db.commit()
+    items = await env.items(run_id)
+    assert [(i.state, i.reason, i.operation_id) for i in items] == [
+        ("succeeded", None, None),
+        ("failed", "restart_unhealthy", None),
+    ]
+    await env.tick(env.advance(seconds=10))  # nothing to follow, nothing changes
+    assert [i.state for i in await env.items(run_id)] == ["succeeded", "failed"]
+    assert (await env.run(run_id)).status == "partial"
+
+
+async def test_run_that_cannot_start_is_skipped_after_ten_minutes(env: Env) -> None:
+    """A run whose start keeps failing does not stay ``running`` for ever (it would hold the
+    stage 9 window and "run now"): after 10 minutes it is a skipped run, alerted, with the
+    failure ping, never started late."""
+    a = await env.node("node-a")
+    rid = await env.round([await env.stack(a, "a1")], failure_url=FAILURE_URL)
+    engine = env.svc.engine
+
+    async def broken(*args: object) -> None:
+        raise RuntimeError("snapshot failed")
+
+    real = engine._start
+    engine._start = broken  # type: ignore[method-assign]
+    run_id = await env.svc.run_now(rid, "system")
+    await env.tick()
+    assert (await env.run(run_id)).status == "running"
+    assert await env.svc.busy()
+    await env.tick(env.advance(minutes=9))
+    assert (await env.run(run_id)).status == "running"
+    await env.tick(env.advance(minutes=1))
+    run = await env.run(run_id)
+    assert (run.status, run.reason, run.ping_kind) == ("skipped", "start_failed", "failure")
+    assert run.hooks_done_at is not None
+    assert len(env.alerts.of("round_skipped")) == 1
+    assert env.pinger.calls == [(FAILURE_URL, False)]
+    assert env.backups.requests == []
+    assert not await env.svc.busy()
+    engine._start = real  # type: ignore[method-assign]
+    assert await env.svc.run_now(rid, "system") != run_id
 
 
 async def test_ping_urls_never_logged(env: Env, caplog: pytest.LogCaptureFixture) -> None:
@@ -1005,6 +1090,35 @@ async def test_close_lets_the_tick_end_and_stops_the_loop(env: Env) -> None:
     assert await env.runs(rid) == []
 
 
+async def test_close_lets_a_hook_end_and_cancels_pings(env: Env) -> None:
+    """A hook running at the stop (stage 9 ``forget``) may end within the close time; a ping
+    is cancelled at once (the next start sends it again)."""
+    gate = asyncio.Event()
+    ended: list[str] = []
+
+    async def hook() -> None:
+        await gate.wait()
+        ended.append("hook")
+
+    async def ping() -> None:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            ended.append("ping cancelled")
+            raise
+
+    env.svc.spawn(hook(), hook=True)
+    env.svc.spawn(ping())
+    await asyncio.sleep(0)
+    closing = asyncio.ensure_future(env.svc.close())
+    await asyncio.sleep(0.05)
+    assert ended == ["ping cancelled"]
+    assert not closing.done()
+    gate.set()
+    await asyncio.wait_for(closing, 5)
+    assert ended == ["ping cancelled", "hook"]
+
+
 async def test_run_now_before_the_first_startup_is_not_interrupted(env: Env) -> None:
     """Right after the setup the loop runs the startup at its next tick; a "run now" that
     came first is this process's own run, not one left by a restart."""
@@ -1012,7 +1126,7 @@ async def test_run_now_before_the_first_startup_is_not_interrupted(env: Env) -> 
     rid = await env.round([await env.stack(a, "a1")])
     run_id = await env.svc.run_now(rid, "system")
     await env.svc.startup()
-    await env.svc.idle()
+    await idle(env.svc)
     run = await env.run(run_id)
     assert (run.status, run.interrupted_at) == ("running", None)
     assert [s for _, s, _ in await states(env, run_id)] == ["queued"]

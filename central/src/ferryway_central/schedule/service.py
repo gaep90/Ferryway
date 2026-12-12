@@ -3,9 +3,10 @@
 Scheduler (design, "Scheduler"): a tick every 10 s, plus :meth:`ScheduleService.wake` on round
 changes and stage 6 operation transitions. One tick:
 
-1. ``now``; more than 120 s since the previous tick is a stall: runs from then on count as
-   missed with reason ``central_stalled`` until ``now`` (the first tick after a start uses
-   ``central_off``).
+1. ``now``; more than 120 s since the end of the previous tick is a stall: runs from then on
+   count as missed with reason ``central_stalled`` until ``now`` (the first tick after a start
+   uses ``central_off``). A run found due more than 120 s after its time (after a long tick) is
+   missed too: a run starts at most 120 s late.
 2. For every enabled round, :func:`~ferryway_central.schedule.times.check_runs` on
    ``(max(checked_until, active_since), now]`` with ``running_since`` = the instant the loop
    started (or resumed after a stall). Missed runs are recorded ``skipped`` with one
@@ -58,7 +59,8 @@ log = logging.getLogger(__name__)
 _WAKE_MIN_GAP = 1.0
 """Seconds between two ticks caused by wake-ups (a burst of stage 6 transitions)."""
 _CLOSE_WAIT = 30.0
-"""Seconds :meth:`ScheduleService.close` waits for the tick in progress."""
+"""Seconds :meth:`ScheduleService.close` waits for the tick in progress and the after-run
+hooks, together."""
 
 
 class ScheduleError(StackError):
@@ -125,6 +127,7 @@ class ScheduleService:
         """Runs created by "run now" in this process (never interrupted by :meth:`startup`)."""
         self._wake = asyncio.Event()
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._hook_tasks: set[asyncio.Task[Any]] = set()
         self._running_since: datetime | None = None
         self._missed_reason = sm.CENTRAL_OFF
         self._last_tick: datetime | None = None
@@ -139,7 +142,10 @@ class ScheduleService:
         registers stage 9 retention ``forget`` first, then the stage 11 catalog copy)."""
         self.hooks.append(hook)
 
-    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    def spawn(self, coro: Coroutine[Any, Any, Any], *, hook: bool = False) -> asyncio.Task[Any]:
+        """Run ``coro`` in the background; ``hook``: an after-run hook task, which
+        :meth:`close` lets end within its time limit instead of cancelling it at once."""
+
         async def guard() -> None:
             try:
                 await coro
@@ -151,24 +157,29 @@ class ScheduleService:
         task = asyncio.ensure_future(guard())
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        if hook:
+            self._hook_tasks.add(task)
+            task.add_done_callback(self._hook_tasks.discard)
         return task
-
-    async def idle(self, timeout: float = 5.0) -> None:
-        """Wait for the background tasks (pings, hooks) to end (tests)."""
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
-        while self._tasks and loop.time() < deadline:
-            await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
         """Stop following the rounds: no new tick starts, the tick in progress ends first (it
-        is never cancelled inside a session; at most :data:`_CLOSE_WAIT` seconds), then the
-        background pings and hooks are cancelled (the next start sends or runs them again)."""
+        is never cancelled inside a session), the background pings are cancelled, and the
+        after-run hooks (stage 9 ``forget``, the catalog copy) may end; all within
+        :data:`_CLOSE_WAIT` seconds, then what is left is cancelled. The next start sends the
+        pings and runs the hooks again."""
         self._closed = True
         self._wake.set()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + _CLOSE_WAIT
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._lock.acquire(), _CLOSE_WAIT)
             self._lock.release()
+        for task in list(self._tasks - self._hook_tasks):
+            task.cancel()
+        hooks = set(self._hook_tasks)
+        if hooks:
+            await asyncio.wait(hooks, timeout=max(0.0, deadline - loop.time()))
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):
@@ -260,6 +271,12 @@ class ScheduleService:
             if self._last_purge is None or now - self._last_purge >= sm.PURGE_EVERY:
                 self._last_purge = now
                 await self.purge(now)
+            # A long tick (many hand-overs, a slow database) is not a stall: the gap counts
+            # from its end. A run that came due meanwhile starts at the next tick if it is at
+            # most STALL late; an older one is missed (_fire), never started late.
+            end = utcnow()
+            if end > self._last_tick:
+                self._last_tick = end
 
     # --- fire -------------------------------------------------------------------------------
 
@@ -318,6 +335,9 @@ class ScheduleService:
                 found = check_runs(times, last, now, self._running_since)
                 missed = [(at, self._missed_reason) for at in found.missed]
                 due = list(found.due)
+                # Due more than STALL ago (only after a long tick): missed, not started late.
+                missed += [(at, sm.CENTRAL_STALLED) for at in due if now - at > sm.STALL]
+                due = [at for at in due if now - at <= sm.STALL]
                 if len(due) > 1:  # only after a clock jump: the latest starts
                     missed += [(at, sm.CENTRAL_STALLED) for at in due[:-1]]
                     due = due[-1:]

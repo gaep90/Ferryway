@@ -1867,6 +1867,7 @@ const en = {
       skippedOff: "The central was off at {time}; this run was not started and will not be recovered.",
       skippedStalled: "The central was not working at {time}; this run was not started and will not be recovered.",
       skippedHold: "At {time} the rounds were suspended after the recovery of the central, until an administrator confirms that the old central is off. This run was not started and will not be recovered.",
+      skippedStart: "The run of {time} could not start because of an error in the central (its log has the details). It will not be recovered; run the round now if needed.",
     },
     ping: {
       none: "Not configured",
@@ -1951,6 +1952,7 @@ const en = {
       request_failed: "The backup could not be queued. The central's log has the details.",
       operation_missing: "The backup's record has expired.",
       recovery_hold: "Rounds are suspended after the recovery of the central until an administrator confirms that the old central is off.",
+      start_failed: "The run could not start because of an error in the central (its log has the details). Run it now if needed.",
     },
     errors: {
       name_taken: "Another round has this name.",

@@ -117,6 +117,7 @@ def test_create_validation_codes(env: Env) -> None:
         ({"ping_success_url": "ftp://monitor.example.test/x"}, 422, "invalid_ping_url"),
         ({"ping_failure_url": "https:///nohost"}, 422, "invalid_ping_url"),
         ({"ping_failure_url": "https://" + "a" * 2050 + ".test"}, 422, "invalid_ping_url"),
+        ({"ping_success_url": "https://monitor.example.test/p#frag"}, 422, "invalid_ping_url"),
         ({"stack_ids": [str(UUID(int=1))]}, 422, "unknown_stack"),
         ({"stack_ids": [stacks[0], stacks[0]]}, 422, "duplicate_stack"),
         ({"stack_ids": []}, 422, "empty_schedule"),

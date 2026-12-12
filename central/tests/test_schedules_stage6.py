@@ -97,3 +97,109 @@ async def test_stage_6_transitions_wake_the_scheduler(env: Env) -> None:
         assert waker.calls == 2
     finally:
         await service.close()
+
+
+class FailedAlerts:
+    """Stage 6 ``backup_failed`` hook stand-in (the other hooks are not reached here)."""
+
+    def __init__(self) -> None:
+        self.failed: list[str] = []
+
+    def backup_failed(self, op: object, reason: str, stack_touched: bool) -> None:
+        self.failed.append(reason)
+
+
+async def test_round_inactive_during_preparation_is_skipped_without_alert(env: Env) -> None:
+    """The re-check after the inventory read (``_prepare``) finds the round inactive: the
+    operation ends ``skipped`` with no "Backup fallito" alert, as the same re-check in
+    ``_start`` and ``_send``, and the run item takes the round's reason."""
+    from sqlalchemy import delete
+
+    from ferryway_central.db.models_schedules import ScheduleItem
+
+    node = await env.node()
+    stack = await env.stack(node, "app-example")
+    rid = await env.round([stack])
+    run_id = await env.svc.run_now(rid, "admin-example")
+    await env.tick()
+    (op,) = await env.ops()
+    async with env.sessions() as db:
+        await db.execute(delete(ScheduleItem).where(ScheduleItem.schedule_id == rid))
+        await db.commit()
+    alerts = FailedAlerts()
+    env.rt.backup_alerts = alerts  # type: ignore[attr-defined]
+    service = BackupService(env.rt)  # type: ignore[arg-type]
+    try:
+        await service._fail_unsent(op.id, "round_inactive", "the round is no longer active")
+    finally:
+        await service.close()
+    async with env.sessions() as db:
+        stored = await db.get(Operation, op.id)
+        assert stored is not None
+        assert (stored.status, stored.failure_reason) == ("skipped", "round_inactive")
+    assert alerts.failed == []
+    await env.tick(env.advance(seconds=10))
+    (item,) = await env.items(run_id)
+    assert (item.state, item.reason) == ("skipped", "removed_from_schedule")
+    assert env.alerts.of("backup_skipped") == []
+    assert (await env.run(run_id)).status == "failed"
+    # Any other preparation failure still ends failed with the alert.
+    op2, _ = await env.backups.request(stack, "system")
+    service = BackupService(env.rt)  # type: ignore[arg-type]
+    try:
+        await service._fail_unsent(op2, "inventory_failed", "no inventory")
+    finally:
+        await service.close()
+    assert alerts.failed == ["inventory_failed"]
+
+
+async def test_stale_lock_retry_keeps_the_original_queue_deadline(env: Env) -> None:
+    """The retry after a stale lock waits only for the time the original had left (a round's
+    60 minutes count from the first request); none is queued once that time is over."""
+    from sqlalchemy import select
+
+    node = await env.node()
+    stack = await env.stack(node, "app-example")
+    alerts = FailedAlerts()
+    env.rt.backup_alerts = alerts  # type: ignore[attr-defined]
+    service = BackupService(env.rt)  # type: ignore[arg-type]
+
+    async def unlocked(op_id: object) -> Operation | None:
+        async with env.sessions() as db:
+            return await db.get(Operation, op_id)
+
+    service._unlock = unlocked  # type: ignore[method-assign]
+    try:
+        first, _ = await service.request(
+            stack, "system", kind=CopyKind.SCHEDULED, queue_deadline=timedelta(minutes=60)
+        )
+        async with env.sessions() as db:
+            op = await db.get(Operation, first)
+            assert op is not None
+            op.status, op.finished_at, op.failure_reason = "failed", NOW, "preflight_locked"
+            await db.commit()
+        env.advance(minutes=40)
+        await service._stale_lock_retry(first)
+        async with env.sessions() as db:
+            retry = await db.scalar(select(Operation).where(Operation.retry_of == first))
+            assert retry is not None
+            assert retry.deadline_at == NOW + timedelta(minutes=60)
+            retry.status, retry.finished_at = "cancelled", env.now
+            await db.commit()
+        assert alerts.failed == []
+        # The original's time is over: no retry, the failure is alerted.
+        second, _ = await service.request(
+            stack, "system", kind=CopyKind.SCHEDULED, queue_deadline=timedelta(minutes=5)
+        )
+        async with env.sessions() as db:
+            op = await db.get(Operation, second)
+            assert op is not None
+            op.status, op.finished_at, op.failure_reason = "failed", env.now, "preflight_locked"
+            await db.commit()
+        env.advance(minutes=6)
+        await service._stale_lock_retry(second)
+        async with env.sessions() as db:
+            assert await db.scalar(select(Operation).where(Operation.retry_of == second)) is None
+        assert alerts.failed == ["preflight_locked"]
+    finally:
+        await service.close()

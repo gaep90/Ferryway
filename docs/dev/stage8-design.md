@@ -236,9 +236,11 @@ Settled while building (implementation of this contract; none changes an owner d
     sit on the Rounds page (`ScheduleSettingsCard`) instead of the Settings page, and the stack
     page "Rounds" section is the standalone component `components/schedules/StackSchedules.vue`
     (prop `stack-id`) that the integrator mounts in `StackDetailView`.
-30. **Stage 6 retry keeps the round's wait.** `_stale_lock_retry` passes the original queue
-    wait to `request` (a fourth small hunk in `backup/service.py`), so a round's retry is
-    bounded by the round's 60 minutes, not 12 hours.
+30. **Stage 6 retry keeps the round's wait.** `_stale_lock_retry` passes the time left until
+    the original operation's queue deadline to `request` (a fourth small hunk in
+    `backup/service.py`), so a round's retry is bounded by the round's 60 minutes counted from
+    the first request, not 12 hours and not 60 minutes again; when no time is left, no retry is
+    queued and the `preflight_locked` failure is alerted as when the unlock is refused.
 31. **Editor and API details.** Stacks are ordered with up/down buttons (keyboard accessible);
     drag ordering is not built. `schedule_deleted` (409) is returned by "run now" on a deleted
     round only through the service; the routes answer 404 for a deleted round first.
@@ -271,13 +273,45 @@ Settled in the review fixes:
     not stay in the database or in the catalog copies. A run that closes after the delete sets
     no ping, and a ping still pending when the round is deleted is recorded `none`, not called.
 36. **Stop.** `ScheduleService.close()` sets a closed flag (no new tick, the loop ends), waits
-    for the tick in progress (at most 30 s; it is never cancelled inside a session), then
-    cancels the background pings and hooks (the next start sends or runs them again). The
+    for the tick in progress (it is never cancelled inside a session), cancels the background
+    pings at once, and lets the after-run hooks in progress (stage 9 `forget`, the catalog
+    copy) end; the tick and the hooks share one limit of 30 s, then what is left is cancelled
+    (the next start sends the pings and runs the hooks again, `hooks_done_at` being empty). The
     lifespan closes the rounds first, before the services a tick calls.
 37. **"Run now" right after the setup.** The loop runs `startup()` at its first tick once the
     setup completed; a "run now" may come before it. `startup()` does not interrupt the runs
     this service created (kept in memory), so such a run is not skipped as
     `central_restarted`.
+
+Settled in the second review fixes:
+
+38. **An `unknown` last item keeps the lane's slot** (owner decision of 10 Dec: at most 2 nodes
+    work together). A lane whose remaining items are all final or `unknown` stays `active` while
+    one of them has been `unknown` for less than 60 minutes and its node is reachable or within
+    the 90 s reconnect allowance: the node may still be copying, and its `Resync` tells soon.
+    A node away past the allowance gives the slot up (nothing more can be known). The next
+    item of the lane is still handed over at once (Resolved 9); only the slot release waits.
+39. **A long tick is not a stall; lateness is bounded.** The stall gap counts from the end of
+    the previous tick, so a tick slowed by many hand-overs or a busy database does not turn
+    the next one into a stall that skips runs due meanwhile. A run found due more than 120 s
+    after its time (after such a tick, or a freeze inside one) is recorded `skipped`
+    `central_stalled`, never started late: the same bound a stall gives (Resolved 3).
+40. **A run that cannot start** (its snapshot of stacks fails on every tick, an error of the
+    central) does not stay `running` for ever, which would hold the stage 9 window and make
+    "run now" answer 409 for good. 10 minutes after it was created it is recorded `skipped`
+    with reason `start_failed`, audited `schedule_run.skip`, with one `round_skipped` alert and
+    the failure URL called (as a missed run, Resolved 17), never started late. A run that
+    started follows the close rule.
+41. **The round re-check during the preparation.** Stage 6 re-checks after the fresh
+    inventory read (`_prepare`); a `round_inactive` found there ends the operation `skipped`
+    with no `backup_failed` alert, as the same re-check in `_start` and `_send` (a fifth small
+    hunk in `backup/service.py`, in `_fail_unsent`). The other preparation failures stay
+    `failed` with their alert. The item takes the round's precise reason (not alerted when it
+    is the user's own change).
+42. **Ping URL rule equals stage 7's.** `validate_ping_url` also refuses a fragment, as
+    stage 7's `check_url`, so a stored URL is always one the ping sender accepts.
+43. **Test helpers.** Waiting for the background tasks is a test fixture (`idle`), not a
+    service method.
 
 ## Data model (`db/models_schedules.py`, one migration made with `./dev py-migration`)
 
@@ -310,7 +344,8 @@ Every id is a UUID v7. Growing tables expire after 180 days (specification), hou
   below),
   operation_id (`ON DELETE SET NULL`: stage 6 purges operations after 180 days),
   first_operation_id, handed_over_at, started_at, finished_at, duration_s, downtime_s, complete
-  (nullable bool), late (bool).
+  (nullable bool), late (bool). Index `(state, run_id)`: every tick looks for the open items of
+  closed runs (late results).
 - No column is added to the stage 6 `operations` table: the run item points to its operation.
   Operation states are named as stage 6 stores them (`pending` is the API's and the
   specification's "waiting").
@@ -331,7 +366,9 @@ succeeded; `failed` when none did; `partial` otherwise.
 - One tick: the fire step (1–5) is one transaction, committed before anything else; step 6
   uses short transactions of its own (see "Hand-over"), because `BackupService.request` opens
   and commits its own session and an open write transaction would block it on SQLite.
-  1. `now = clock.utcnow()`. If `now − previous_tick > 120 s`: stall, `running_since = now`.
+  1. `now = clock.utcnow()`. If `now − end of the previous tick > 120 s`: stall,
+     `running_since = now`. A run found due more than 120 s after its time is missed
+     (`central_stalled`) as well (Resolved 39).
   2. For each enabled, non-deleted round: `last_check = max(checked_until, active_since)`;
      `check_runs(times, last_check, now, running_since)`.
   3. Missed runs: insert `skipped` runs (reason `central_off` at startup, `central_stalled`
@@ -428,7 +465,8 @@ failures are stage 6's; the run does not raise them again. The stale-lock retry 
 (Resolved 10).
 
 When the item is final or `unknown`, the lane hands over its next item at once. A lane is `done`
-when all its items are final or `unknown`; its slot goes to the next `waiting` lane.
+when all its items are final or `unknown`; its slot goes to the next `waiting` lane, except
+while its last items are `unknown` and its node is reachable or reconnecting (Resolved 38).
 
 ### Cancel
 
@@ -530,7 +568,7 @@ audited; `detail` never contains a URL.
 Validation and error codes (422 unless stated): `name_taken` (409), `invalid_time` (not `HH:MM`,
 ASCII digits), `invalid_weekdays` (empty, duplicates, outside 0–6), `unknown_time_zone` (not in
 the module's zone list; also when the installation zone is broken), `invalid_ping_url`
-(`validate_ping_url`, http or https with a host, at most 2048 characters), `unknown_stack`,
+(`validate_ping_url`, http or https with a host, no fragment, at most 2048 characters), `unknown_stack`,
 `duplicate_stack`, `too_many_stacks` (> 500), `empty_schedule` (enabled with no stack),
 `schedule_deleted` (409).
 
@@ -627,6 +665,9 @@ work 2 at a time").
 | Reconnect allowance at hand-over | until 90 s after the node's last frame | central |
 | Stale-lock retry follow-up | 2 min | central |
 | `unknown` items before the run closes | 60 min | central |
+| A run that cannot start is recorded skipped | 10 min after it was created | central |
+| Lateness of a due run before it counts as missed | 120 s | central |
+| Stop: tick in progress and after-run hooks | 30 s together | central |
 | Missed runs recorded per round per check | 100 most recent | central |
 | Ping retries | 10 s, 30 s, 90 s | stage 7 |
 | Pending ping at startup | sent if the run ended < 30 min ago | central |

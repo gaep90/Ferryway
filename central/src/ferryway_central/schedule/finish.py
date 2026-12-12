@@ -125,7 +125,58 @@ class Finisher:
             await db.commit()
         if ping:
             self.service.spawn(self.send_ping(run_id))
-        self.service.spawn(self.run_hooks(run_id))
+        self.service.spawn(self.run_hooks(run_id), hook=True)
+        return True
+
+    async def give_up(self, run_id: UUID, now: datetime) -> bool:
+        """A run that could not start (its snapshot of stacks failed on every tick for
+        :data:`~ferryway_central.schedule.model.START_GIVE_UP`) is recorded ``skipped``
+        (``start_failed``) like a missed run: audited, one ``round_skipped`` alert, the failure
+        URL called, never started late. A run that started is left to the close rule."""
+        async with self.runtime.session_factory() as db:
+            run = await db.get(ScheduleRun, run_id)
+            if (
+                run is None
+                or run.status != RunStatus.RUNNING.value
+                or run.started_at is not None
+                or now - run.created_at < sm.START_GIVE_UP
+            ):
+                await db.commit()
+                return False
+            schedule = await db.get(Schedule, run.schedule_id)
+            run.status = RunStatus.SKIPPED.value
+            run.reason = sm.START_FAILED
+            run.finished_at = now
+            run.hooks_done_at = now
+            run.ping_status = PingStatus.NONE.value
+            await audit.record(
+                db,
+                action="schedule_run.skip",
+                outcome="failure",
+                actor=audit.SYSTEM,
+                target=f"schedule:{run.schedule_id}",
+                detail={
+                    "run": str(run.id),
+                    "planned_at": run.planned_at.isoformat(),
+                    "reason": sm.START_FAILED,
+                },
+                at=now,
+            )
+            name = schedule.name if schedule is not None else ""
+            await self.runtime.schedule_alerts.round_skipped(db, name, run.planned_at)
+            ping = (
+                schedule is not None
+                and schedule.deleted_at is None
+                and schedule.ping_failure_url is not None
+                and not await self.runtime.rounds_hold.held(db)
+            )
+            if ping:
+                run.ping_kind = PingKind.FAILURE.value
+                run.ping_status = PingStatus.PENDING.value
+            await db.commit()
+        log.error("round run %s could not start: recorded as skipped", run_id)
+        if ping:
+            self.service.spawn(self.send_ping(run_id))
         return True
 
     async def _close(
@@ -327,4 +378,4 @@ class Finisher:
         for run_id in send:
             self.service.spawn(self.send_ping(run_id))
         for run_id in hooks:
-            self.service.spawn(self.run_hooks(run_id))
+            self.service.spawn(self.run_hooks(run_id), hook=True)

@@ -65,7 +65,8 @@ FINAL_ITEM = frozenset(
     }
 )
 LANE_FREE = FINAL_ITEM | {ItemState.UNKNOWN.value}
-"""Item states after which the lane hands over its next item (Resolved 9)."""
+"""Item states after which the lane hands over its next item (Resolved 9). A lane left with
+only such items keeps its slot while an ``unknown`` node may still work (Resolved 38)."""
 FOLLOWED = (
     ItemState.HANDING_OVER.value,
     ItemState.QUEUED.value,
@@ -422,6 +423,10 @@ class RunEngine:
                 await self.advance(run_id, now)
             except Exception:
                 log.exception("round run %s could not advance", run_id)
+                try:
+                    await self.service.finisher.give_up(run_id, now)
+                except Exception:
+                    log.exception("round run %s could not be closed", run_id)
         await self.follow_late(now)
 
     async def advance(self, run_id: UUID, now: datetime) -> None:
@@ -541,6 +546,10 @@ class RunEngine:
             for lane in lanes:
                 rest = [i for i in by_lane[lane.id] if i.state not in LANE_FREE]
                 if lane.state in (LaneState.ACTIVE.value, LaneState.WAITING.value) and not rest:
+                    if lane.state == LaneState.ACTIVE.value and await self._may_still_work(
+                        db, lane, by_lane[lane.id], now
+                    ):
+                        continue
                     lane.state = LaneState.DONE.value
                     lane.finished_at = now
             active = [lane for lane in lanes if lane.state == LaneState.ACTIVE.value]
@@ -567,6 +576,29 @@ class RunEngine:
                     break
             await db.commit()
             return chosen
+
+    async def _may_still_work(
+        self,
+        db: AsyncSession,
+        lane: ScheduleRunLane,
+        items: Sequence[ScheduleRunItem],
+        now: datetime,
+    ) -> bool:
+        """An active lane whose last items are ``unknown`` keeps its slot while its node is
+        reachable or reconnecting (the node may still be copying; its ``Resync`` tells soon),
+        at most for the 60-minute bound of Resolved 9: the cap of nodes working together
+        (owner decision of 10 Dec) counts it. A node unreachable past the reconnect allowance
+        gives the slot up."""
+        unknown = [
+            i
+            for i in items
+            if i.state == ItemState.UNKNOWN.value
+            and now - (i.unknown_since or now) < sm.UNKNOWN_CLOSE_AFTER
+        ]
+        if not unknown:
+            return False
+        node = await db.get(Node, lane.node_id)
+        return self.node_state(node, now) in (NodeState.REACHABLE, NodeState.WAITING)
 
     async def _handover_check(
         self,

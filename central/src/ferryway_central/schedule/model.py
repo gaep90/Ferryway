@@ -22,6 +22,9 @@ RETRY_FOLLOW = timedelta(minutes=2)
 """How long an item waits for the stage 6 stale-lock retry of its operation."""
 UNKNOWN_CLOSE_AFTER = timedelta(minutes=60)
 """A run whose only open items have been ``unknown`` this long closes."""
+START_GIVE_UP = timedelta(minutes=10)
+"""A run that still could not start (snapshot of its stacks) this long after it was created is
+recorded ``skipped`` (``start_failed``): it is never started late (no grace)."""
 HANDOVER_STALE = timedelta(minutes=1)
 """An item still ``handing_over`` after this is resolved by the adoption lookup."""
 MISSED_PER_CHECK = 100
@@ -75,6 +78,8 @@ REQUEST_FAILED = "request_failed"
 OPERATION_MISSING = "operation_missing"
 RECOVERY_HOLD = "recovery_hold"
 """Run due while the rounds are held after a recovery (:mod:`ferryway_central.schedule.hold`)."""
+START_FAILED = "start_failed"
+"""Run that kept failing to start for :data:`START_GIVE_UP` (an error of the central)."""
 
 ALERTED_SKIPS = frozenset(
     {
@@ -115,8 +120,10 @@ class PingUrlError(ValueError):
 
 
 def validate_ping_url(url: str) -> str:
-    """Stage 7 rule (``notify.ping.validate_ping_url``), kept here until the merge: ``http`` or
-    ``https``, a host, at most 2048 characters, no spaces or control characters."""
+    """Stage 7 rule (``notify.ping.validate_ping_url``, ``notify.channels.check_url``), kept
+    here until the merge: ``http`` or ``https``, a host, no fragment, at most 2048 characters,
+    no spaces or control characters. It accepts nothing stage 7 refuses, so a stored URL is
+    always one the ping sender calls."""
     if not url or len(url) > PING_URL_MAX or any(c.isspace() or ord(c) < 32 for c in url):
         raise PingUrlError("the ping URL must be http or https with a host")
     try:
@@ -124,7 +131,7 @@ def validate_ping_url(url: str) -> str:
         port = parts.port
     except ValueError:
         raise PingUrlError("the ping URL must be http or https with a host") from None
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.fragment:
         raise PingUrlError("the ping URL must be http or https with a host")
     del port
     return url

@@ -2,6 +2,7 @@
 stage 6 backup service whose operations the test drives, recording alert and ping hooks. Every
 value is invented (``node-example``, ``example.test``)."""
 
+import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -341,7 +342,7 @@ class Env:
         if at is not None:
             self.now = at
         await self.svc.tick(self.now)
-        await self.svc.idle()
+        await idle(self.svc)
 
     async def runs(self, schedule_id: UUID | None = None) -> list[ScheduleRun]:
         async with self.sessions() as db:
@@ -388,8 +389,16 @@ class Env:
         return self.now
 
 
+async def idle(svc: ScheduleService, timeout: float = 5.0) -> None:
+    """Wait for the service's background tasks (pings, hooks) to end."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while svc._tasks and loop.time() < deadline:
+        await asyncio.wait(set(svc._tasks), timeout=0.05)
+
+
 def utc(*args: int) -> datetime:
     return datetime(*args, tzinfo=UTC)  # type: ignore[misc]
 
 
-__all__ = ["Env", "FakeBackups", "FakeRuntime", "utc", "uuid7"]
+__all__ = ["Env", "FakeBackups", "FakeRuntime", "idle", "utc", "uuid7"]
