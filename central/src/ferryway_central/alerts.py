@@ -12,10 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.db.models import Certificate, Node, Stack, User
-from ferryway_central.db.models_alerts import Alert
+from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.notify import service
 from ferryway_central.notify.events import EventId
 from ferryway_central.notify.service import close_alert, raise_alert
@@ -216,11 +217,29 @@ async def unknown_copy(
     snapshot: str,
 ) -> Alert:
     """A snapshot that is not in the catalog. Closed by an administrator. One alert (and one
-    message) per snapshot: each unknown copy may be a forged one (specification, threats)."""
+    message) per snapshot: each unknown copy may be a forged one (specification, threats).
+
+    Closing it by hand acknowledges that snapshot: while a closed alert of the same snapshot
+    closed by an administrator is kept (alert retention, 90 days by default), a later scan
+    (also after a restart) raises nothing and returns that alert."""
+    key = f"repository:{repository_id}:snapshot:{snapshot}"
+    acknowledged = await db.scalar(
+        select(Alert)
+        .where(
+            Alert.event == EventId.UNKNOWN_COPY.value,
+            Alert.key == key[:255],
+            Alert.status == AlertStatus.CLOSED.value,
+            Alert.closed_by.not_in((service.SYSTEM, service.GONE)),
+        )
+        .order_by(Alert.closed_at.desc())
+        .limit(1)
+    )
+    if acknowledged is not None and await service.find_open(db, EventId.UNKNOWN_COPY, key) is None:
+        return acknowledged
     return await raise_alert(
         db,
         EventId.UNKNOWN_COPY,
-        f"repository:{repository_id}:snapshot:{snapshot}",
+        key,
         {"stack": stack.name, "destination": destination_name, "snapshot": snapshot},
         node_id=stack.node_id,
         stack_id=stack.id,
@@ -274,11 +293,8 @@ async def round_skipped(db: AsyncSession, round_name: str, planned_at: datetime)
     """A round whose time came while the central was off. One alert lists every skipped round
     while the problem lasts (stage 6 design, resolved item 4)."""
     entry = f"{round_name} ({_iso(planned_at)})"
-    existing = await service.find_open(db, EventId.ROUND_SKIPPED, ROUNDS_KEY)
-    rounds = [*(existing.params.get("rounds", []) if existing else []), entry]
-    return await raise_alert(
-        db, EventId.ROUND_SKIPPED, ROUNDS_KEY, {"rounds": rounds[-service.MAX_LIST :]}
-    )
+    # Appended under the alert's row lock: parallel calls lose no round.
+    return await raise_alert(db, EventId.ROUND_SKIPPED, ROUNDS_KEY, append={"rounds": [entry]})
 
 
 async def rounds_on_time(db: AsyncSession) -> bool:
@@ -301,14 +317,28 @@ async def node_back_for_rounds(db: AsyncSession, node_id: UUID) -> bool:
     return await close_alert(db, EventId.STACK_SKIPPED_NODE_UNREACHABLE, node_key(node_id))
 
 
+ROUND_OUTCOMES = {
+    "succeeded": "succeeded",
+    "incomplete": "failed",
+    "failed": "failed",
+    "unknown": "failed",
+    "skipped": "skipped",
+    "cancelled": "skipped",
+}
+"""Outcome of a stack in a round -> the group it is listed in (as the counts: an incomplete
+copy makes the round not successful, owner decision of 11 Dec; ``unknown`` counts as failed,
+``cancelled`` as skipped, stage 8 design)."""
+
+
 @dataclass(frozen=True)
 class RoundStack:
-    """One stack of a finished round: its name, how long its backup took and how long the
-    stack was stopped (seconds)."""
+    """One stack of a finished round: its name, how long its backup took, how long the
+    stack was stopped (seconds) and its outcome (a key of :data:`ROUND_OUTCOMES`)."""
 
     name: str
     duration_s: int
     downtime_s: int
+    outcome: str
 
 
 async def round_summary(
@@ -321,8 +351,13 @@ async def round_summary(
     duration_s: int,
     stacks: Sequence[RoundStack] = (),
 ) -> Alert:
-    """End of round summary (one-shot, informative): counts, round duration and, per stack,
-    duration and downtime (specification, "riepilogo")."""
+    """End of round summary (one-shot, informative): counts, round duration and the stacks
+    that succeeded, failed and were skipped, each with duration and downtime (specification,
+    "riepilogo"). An unknown outcome is listed as failed."""
+    groups: dict[str, list[str]] = {"succeeded": [], "failed": [], "skipped": []}
+    for s in stacks:
+        entry = f"{s.name} ({s.duration_s} s / {s.downtime_s} s)"
+        groups[ROUND_OUTCOMES.get(s.outcome, "failed")].append(entry)
     return await raise_alert(
         db,
         EventId.ROUND_SUMMARY,
@@ -333,7 +368,9 @@ async def round_summary(
             "failed": failed,
             "skipped": skipped,
             "duration_s": duration_s,
-            "stacks": [f"{s.name} ({s.duration_s} s / {s.downtime_s} s)" for s in stacks],
+            "stacks_succeeded": groups["succeeded"],
+            "stacks_failed": groups["failed"],
+            "stacks_skipped": groups["skipped"],
         },
     )
 

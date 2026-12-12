@@ -12,7 +12,9 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from starlette.testclient import WebSocketTestSession
 
 from ferryway_central.backup.storage import StorageError
@@ -869,6 +871,42 @@ def test_orphan_scan_completes_a_first_copy_without_snapshot_id(
         wait_until(copied)
         copy = env.rows(select(BackupCopy))[0]
         assert copy.complete is False and copy.unreadable_count == 2
+
+
+def test_orphan_scan_goes_on_when_a_copy_is_recorded_meanwhile(
+    env: Env, node: EnrolledNode
+) -> None:
+    """The scan's copy insert loses a race on the unique (repository, snapshot) index (another
+    copy recorded the same snapshot meanwhile): the scan adds nothing for that snapshot, goes
+    on with the next ones and still raises the unknown-copy alerts it collected."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        result = backup_result(op_id, snapshot="")
+        result.backup.warnings.append("copy_outcome_unknown")
+        send(ws, pb.Frame(operation_result=result))
+        env.wait_state(op_id, "succeeded")
+    env.storage.restic_.snapshots_result = [
+        data_snap(env, op_id),
+        {"id": "9" * 64, "tags": ["fw-op=not-ours", "fw-kind=data"]},
+    ]
+
+    def lose_the_race(session: Session, *_: Any) -> None:
+        if any(isinstance(o, BackupCopy) and o.data_snapshot_id == SNAP_1 for o in session.new):
+            raise IntegrityError("INSERT INTO backup_copies", {}, Exception("unique"))
+
+    event.listen(Session, "before_flush", lose_the_race)
+    try:
+        assert call(env.client, runtime.backups.scan_orphans) == 0
+    finally:
+        event.remove(Session, "before_flush", lose_the_race)
+    assert ("unknown_copy", "9" * 64) in env.alerts.events
+    assert env.rows(select(BackupCopy)) == []
+    # The next scan records the copy.
+    assert call(env.client, runtime.backups.scan_orphans) == 1
 
 
 def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:

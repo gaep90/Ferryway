@@ -277,12 +277,38 @@ def test_stored_secrets_stay_with_their_destination(
         assert client.post(f"/api/v1/alerts/channels/{wh['id']}/test").json()["ok"]
         (req,) = other.requests
         assert req.method == "PUT" and req.headers["X-Api-Key"] == "test-only-new-value"
-        # Same destination, other path: the stored values still go with it.
+        # The same URL (a trailing slash aside) keeps the stored values.
         r = client.patch(
-            f"/api/v1/alerts/channels/{wh['id']}", json={"webhook": {"url": f"{other.url}/b"}}
+            f"/api/v1/alerts/channels/{wh['id']}", json={"webhook": {"url": f"{moved}/"}}
+        )
+        assert r.status_code == 200, r.text
+        # Same host, other path or query: another address (owner decision of 11 Dec), the
+        # stored header value must be entered again.
+        for url in (f"{other.url}/b", f"{moved}?tenant=b"):
+            r = client.patch(f"/api/v1/alerts/channels/{wh['id']}", json={"webhook": {"url": url}})
+            assert (r.status_code, r.json()["code"]) == (422, "secrets_required"), url
+        r = client.patch(
+            f"/api/v1/alerts/channels/{wh['id']}",
+            json={
+                "webhook": {
+                    "url": f"{other.url}/b",
+                    "headers": [{"name": "X-Api-Key", "value": "test-only-new-value"}],
+                }
+            },
         )
         assert r.status_code == 200, r.text
         assert r.json()["summary"]["headers"] == ["X-Api-Key"]
+        # Telegram: another path on the same server is another address too.
+        r = client.patch(
+            f"/api/v1/alerts/channels/{tg['id']}",
+            json={"telegram": {"chat_id": "-200", "api_url": f"{rx.url}/other"}},
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "secrets_required")
+        r = client.patch(
+            f"/api/v1/alerts/channels/{tg['id']}",
+            json={"telegram": {"chat_id": "-200", "api_url": f"{rx.url}/"}},
+        )
+        assert r.status_code == 200, r.text
         # The public Bot API server is chosen with an explicit null.
         r = client.patch(
             f"/api/v1/alerts/channels/{tg['id']}",
@@ -378,16 +404,17 @@ def test_list_read_close_and_deliveries(
     assert client.get("/api/v1/alerts/summary").json()["unread"] == 2
     assert client.post("/api/v1/alerts/read-all").json()["unread"] == 0
 
-    # Closing by hand: lasting only, once, audited; "resolved" to the channel that got it.
+    # Closing by hand: lasting only, once, audited; the channel that got the opening message
+    # hears that an administrator closed it (not "resolved": the problem may still be there).
     r = client.post(f"/api/v1/alerts/{a3.id}/close")
     assert (r.status_code, r.json()["code"]) == (409, "not_lasting")
     r = client.post(f"/api/v1/alerts/{a1.id}/close")
     assert r.status_code == 200 and r.json()["closed_by"] == "user"
     assert client.post(f"/api/v1/alerts/{a1.id}/close").json()["code"] == "already_closed"
     deliver(client, c)
-    assert (
-        rx.requests[-1].json()["text"].startswith("Resolved · Node node-example is reachable again")
-    )
+    text = rx.requests[-1].json()["text"]
+    assert text.startswith("Closed by an administrator · Node node-example unreachable since")
+    assert "Resolved" not in text and "reachable again" not in text
     assert client.get(f"/api/v1/alerts/{UUID(int=1)}").status_code == 404
     events = client.get("/api/v1/alerts/events").json()
     assert len(events) == 17 and events[0] == {

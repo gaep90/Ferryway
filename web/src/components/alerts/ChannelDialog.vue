@@ -216,7 +216,7 @@ const title = computed(() =>
           type="password"
           :label="t('alerts.channels.form.telegramToken')"
           :hint="editing?.summary.token_set ? `${t('alerts.channels.form.secretSet')}. ${t('alerts.channels.form.keepSecret')}` : t('alerts.channels.form.telegramTokenHint')"
-          autocomplete="off"
+          autocomplete="new-password"
           mono
           data-testid="telegram-token"
         />
@@ -244,7 +244,7 @@ const title = computed(() =>
           type="password"
           :label="t('alerts.channels.form.url')"
           :hint="editing?.summary.url_hint ? `${t('alerts.channels.form.urlSaved', { url: editing.summary.url_hint })}. ${t('alerts.channels.form.keepSecret')}` : t('alerts.channels.form.urlHint')"
-          autocomplete="off"
+          autocomplete="new-password"
           mono
           data-testid="webhook-url"
         />
@@ -262,7 +262,7 @@ const title = computed(() =>
               type="password"
               :label="t('alerts.channels.form.headerValue')"
               :hint="h.stored ? t('alerts.channels.form.headerValueKept') : ''"
-              autocomplete="off"
+              autocomplete="new-password"
               mono
             />
             <UiButton
@@ -300,7 +300,7 @@ const title = computed(() =>
           type="password"
           :label="t('alerts.channels.form.hmac')"
           :hint="editing?.summary.hmac_set ? `${t('alerts.channels.form.secretSet')}. ${t('alerts.channels.form.keepSecret')}` : t('alerts.channels.form.hmacHint')"
-          autocomplete="off"
+          autocomplete="new-password"
           mono
           data-testid="webhook-hmac"
         />

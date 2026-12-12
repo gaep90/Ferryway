@@ -111,15 +111,28 @@ class Monitor:
         ]
         late = set(late_certs)
         # Open alerts whose condition is gone (also those left by a previous run).
-        gone_unreachable = {
+        # A node revoked or deleted closes its alerts as "no longer monitored", not "resolved".
+        removed_unreachable = {
             key
             for key in open_unreachable
-            if (node_id := _node_of(key)) is None
-            or node_id not in by_id
-            or self.hub.reachable(node_id, now)
+            if (node_id := _node_of(key)) is None or node_id not in by_id
         }
-        gone_certs = {key for key in open_certs if _node_of(key) not in late}
-        if not (to_alert or new_certs or gone_unreachable or gone_certs):
+        back_unreachable = {
+            key
+            for key in open_unreachable - removed_unreachable
+            if (node_id := _node_of(key)) is not None and self.hub.reachable(node_id, now)
+        }
+        removed_certs = {key for key in open_certs if _node_of(key) not in by_id}
+        renewed_certs = {key for key in open_certs - removed_certs if _node_of(key) not in late}
+        changes = (
+            to_alert,
+            new_certs,
+            removed_unreachable,
+            back_unreachable,
+            removed_certs,
+            renewed_certs,
+        )
+        if not any(changes):
             return
         async with self.runtime.session_factory() as db:
             for node in to_alert:
@@ -133,10 +146,16 @@ class Monitor:
                 await alerts.node_unreachable(db, node, since)
             for cert in new_certs:
                 await alerts.certificate_not_renewed(db, by_id[cert.node_id], cert)
-            for key in gone_unreachable:
+            for key in back_unreachable:
                 await service.close_alert(db, EventId.NODE_UNREACHABLE, key, now=now)
-            for key in gone_certs:
+            for key in removed_unreachable:
+                await service.close_alert(db, EventId.NODE_UNREACHABLE, key, now=now, gone=True)
+            for key in renewed_certs:
                 await service.close_alert(db, EventId.CERTIFICATE_NOT_RENEWED, key, now=now)
+            for key in removed_certs:
+                await service.close_alert(
+                    db, EventId.CERTIFICATE_NOT_RENEWED, key, now=now, gone=True
+                )
             await db.commit()
 
     async def _close_expired(self, now: datetime) -> None:

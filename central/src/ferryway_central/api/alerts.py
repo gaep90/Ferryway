@@ -4,7 +4,8 @@
   read (each user's own state). Closing an alert by hand needs the admin role.
 - ``/alerts/channels`` (admin only, also for reading): Telegram and webhook channels. Secret
   parameters are write-only: an empty value on update keeps the stored one, but only while the
-  destination (scheme, host, port) stays the same; otherwise ``secrets_required``.
+  address (the whole webhook URL, the Telegram server URL) stays the same; otherwise
+  ``secrets_required`` (owner decision of 11 Dec).
 - ``/alerts/settings``: public web address for links and alert retention (every role reads,
   admins write).
 - ``/health`` (no session): status only, for external monitors.
@@ -18,6 +19,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, settings_store
@@ -43,6 +45,7 @@ from ferryway_central.db.models_alerts import (
     DeliveryStatus,
 )
 from ferryway_central.deps import get_keys
+from ferryway_central.ids import uuid7
 from ferryway_central.notify import catalog, channels, service
 from ferryway_central.notify import settings as alert_settings
 from ferryway_central.notify.channels import (
@@ -96,16 +99,21 @@ class AlertOut(BaseModel):
     created_at: datetime
     last_seen_at: datetime
     closed_at: datetime | None
-    closed_by: Literal["system", "user"] | None
+    closed_by: Literal["system", "gone", "user"] | None
+    """``system``: the problem ended; ``gone``: what it is about is gone or no longer
+    monitored; ``user``: an administrator closed it."""
     unread: bool
     delivery_failed: bool
 
     @classmethod
     def of(cls, row: Alert, *, unread: bool, failed: bool) -> "AlertOut":
         event = EVENTS[EventId(row.event)]
-        closed_by: Literal["system", "user"] | None = None
+        closed_by: Literal["system", "gone", "user"] | None = None
         if row.closed_by is not None:
-            closed_by = "system" if row.closed_by == service.SYSTEM else "user"
+            closing = service.closing(row)
+            closed_by = (
+                "system" if closing == "resolved" else "gone" if closing == "gone" else "user"
+            )
         return cls(
             id=row.id,
             event=event.id,
@@ -216,13 +224,32 @@ async def list_events(_user: CurrentUser) -> list[EventOut]:
     return [EventOut(id=e.id, severity=e.severity, kind=e.kind) for e in EVENTS.values()]
 
 
+async def _mark_read(db: AsyncSession, user: User, alert_ids: list[UUID]) -> None:
+    """Insert the read marks that are missing; a mark written in parallel (two tabs, a double
+    click) is kept as it is instead of failing on the unique index."""
+    if not alert_ids:
+        return
+    dialect = db.get_bind().dialect.name
+    insert = postgresql.insert if dialect == "postgresql" else sqlite.insert
+    now = utcnow()
+    for start in range(0, len(alert_ids), 500):
+        rows = [
+            {"id": uuid7(), "alert_id": a, "user_id": user.id, "created_at": now}
+            for a in alert_ids[start : start + 500]
+        ]
+        await db.execute(
+            insert(AlertRead)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=[AlertRead.alert_id, AlertRead.user_id])
+        )
+
+
 @router.post("/alerts/read-all", dependencies=ready)
 async def read_all(user: CurrentUser, db: Db) -> AlertSummary:
     unread = await db.scalars(
         select(Alert.id).outerjoin(AlertRead, _read_join(user)).where(AlertRead.id.is_(None))
     )
-    for alert_id in list(unread):
-        db.add(AlertRead(alert_id=alert_id, user_id=user.id))
+    await _mark_read(db, user, list(unread))
     await db.commit()
     return await alert_summary(user, db)
 
@@ -277,7 +304,7 @@ async def mark_read(alert_id: UUID, user: CurrentUser, db: Db) -> AlertDetail:
         select(AlertRead.id).where(AlertRead.alert_id == row.id, AlertRead.user_id == user.id)
     )
     if exists is None:
-        db.add(AlertRead(alert_id=row.id, user_id=user.id))
+        await _mark_read(db, user, [row.id])
         await db.commit()
     return await _detail(db, user, row)
 
@@ -475,8 +502,8 @@ def _telegram(body: TelegramIn, stored: TelegramConfig | None) -> TelegramConfig
         api_url = stored.api_url if stored else channels.TELEGRAM_API
     token = body.token
     if token is None and stored is not None:
-        # The stored token only goes to the server it was entered for.
-        if channels.origin(api_url) != channels.origin(stored.api_url):
+        # The stored token only goes to the server address it was entered for.
+        if channels.address(api_url) != channels.address(stored.api_url):
             raise _moved()
         token = stored.token
     if not token:
@@ -514,8 +541,9 @@ def _webhook(body: WebhookIn, stored: WebhookConfig | None) -> WebhookConfig:
     else:
         secret = stored.hmac_secret if stored else None
         reused = reused or secret is not None
-    # Stored secrets only go to the scheme, host and port they were entered for.
-    if stored is not None and reused and channels.origin(url) != channels.origin(stored.url):
+    # Stored secrets only go to the address they were entered for (owner decision of 11 Dec:
+    # a changed address needs the secrets again; path and query are part of it).
+    if stored is not None and reused and channels.address(url) != channels.address(stored.url):
         raise _moved()
     template = body.body_template
     if template is None:

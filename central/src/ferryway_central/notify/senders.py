@@ -8,18 +8,24 @@
   message values; optional HMAC-SHA256 signature over ``<timestamp>.<body bytes>`` in
   ``X-Ferryway-Signature: sha256=<hex>`` with ``X-Ferryway-Timestamp``. Success is any 2xx.
 
-Both: 10 s timeout, no redirects (a 3xx fails), no proxy or ``.netrc`` from the environment,
-at most 64 KiB of the response read. Failures are fixed codes: exception texts, URLs and
-response bodies are never stored or logged, and ``httpx2``'s request log line (which carries
-the URL, and so the Telegram token) is dropped while a channel request runs.
+Both: 10 s timeout per connect, read or write, and an overall deadline of 12 s for the whole
+request with its response (a receiver that answers one byte at a time cannot hold the worker),
+no redirects (a 3xx fails), no proxy or ``.netrc`` from the environment, at most 64 KiB of the
+response read. A ``retry_after`` (Telegram body or ``Retry-After`` header, in seconds) counts
+only when it is a finite number above 0, and is capped at one hour. Failures are fixed codes:
+exception texts, URLs and response bodies are never stored or logged, and ``httpx2``'s request
+log line (which carries the URL, and so the Telegram token) is dropped while a channel request
+runs.
 """
 
+import asyncio
 import contextlib
 import contextvars
 import hashlib
 import hmac
 import json
 import logging
+import math
 import ssl
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -39,6 +45,12 @@ from ferryway_central.notify.channels import (
 )
 
 TIMEOUT = 10.0
+DEADLINE = TIMEOUT + 2.0
+"""Overall limit of one request with its response (``TIMEOUT`` applies to each phase only).
+Below ``loops.STOP_TIMEOUT`` (15 s): a send in progress at shutdown ends before the loop is
+cancelled."""
+MAX_RETRY_AFTER = 3600.0
+"""The longest ``retry_after`` honoured, in seconds."""
 MAX_RESPONSE = 64 * 1024
 TELEGRAM_MAX_TEXT = 4096
 USER_AGENT = "Ferryway"
@@ -108,6 +120,7 @@ class Sender:
 
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = TIMEOUT
+    deadline: float = DEADLINE
 
     def _client(self) -> httpx.AsyncClient:
         kwargs: dict[str, Any] = {}
@@ -124,7 +137,7 @@ class Sender:
     async def send(self, cfg: Config, message: Message) -> Result:
         with quiet():
             try:
-                async with self._client() as client:
+                async with asyncio.timeout(self.deadline), self._client() as client:
                     if isinstance(cfg, TelegramConfig):
                         return await _telegram(client, cfg, message)
                     return await _webhook(client, cfg, message)
@@ -138,7 +151,7 @@ def error_code(err: BaseException) -> str:
         if isinstance(cause, ssl.SSLError):
             return "tls"
         cause = cause.__cause__ or cause.__context__
-    if isinstance(err, httpx.TimeoutException):
+    if isinstance(err, httpx.TimeoutException | TimeoutError):  # TimeoutError: the deadline
         return "timeout"
     if isinstance(err, httpx.TransportError):
         return "unreachable"
@@ -176,13 +189,31 @@ def _status_error(status: int) -> str:
     return f"http_{status}"
 
 
+def _seconds(value: object) -> float | None:
+    """A wait in seconds: finite and above 0 (``nan``, ``inf``, ``1e999`` are ignored), capped
+    at :data:`MAX_RETRY_AFTER`."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        seconds = float(value)
+    except (ValueError, OverflowError):
+        return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return min(seconds, MAX_RETRY_AFTER)
+
+
 def _retry_after(data: bytes, headers: httpx.Headers) -> float | None:
-    with contextlib.suppress(ValueError, TypeError, AttributeError):
-        value = json.loads(data)["parameters"]["retry_after"]
-        return float(value)
-    with contextlib.suppress(ValueError, TypeError):
-        return float(headers.get("retry-after", ""))
-    return None
+    """Telegram's ``parameters.retry_after``, else the ``Retry-After`` header (seconds)."""
+    try:
+        body = json.loads(data)
+    except Exception:  # not JSON (or nested too deep): the header may still say
+        body = None
+    if isinstance(body, dict) and isinstance(body.get("parameters"), dict):
+        seconds = _seconds(body["parameters"].get("retry_after"))
+        if seconds is not None:
+            return seconds
+    return _seconds(headers.get("retry-after", "").strip())
 
 
 async def _telegram(client: httpx.AsyncClient, cfg: TelegramConfig, message: Message) -> Result:

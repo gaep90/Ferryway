@@ -34,6 +34,9 @@ export const TITLE_PARAMS = [
   "succeeded",
   "failed",
   "skipped",
+  "stacks_succeeded",
+  "stacks_failed",
+  "stacks_skipped",
   "container",
   "container_state",
   "duration_s",
@@ -44,6 +47,16 @@ export function titleParams(
   formatTime: (iso: string) => string,
 ): Record<string, string> {
   return { ...Object.fromEntries(TITLE_PARAMS.map((p) => [p, "–"])), ...displayParams(item, formatTime) };
+}
+
+/** Events whose `reason` parameter (a fixed failure code) is explained, and where: backup
+ * failures with the operation reasons, catalog copies with their own texts. */
+export function reasonKey(event: string, code: unknown, known: (key: string) => boolean): { key: string; code: string } | null {
+  if (typeof code !== "string" || !code) return null;
+  const group = event === "backup_failed" ? "activity.reasons" : event === "catalog_copy_failed" ? "alerts.catalogReasons" : null;
+  if (!group) return null;
+  const key = `${group}.${code}`;
+  return { key: known(key) ? key : "alerts.message.reasonCode", code };
 }
 
 export const SEVERITY_TONE: Record<Severity, "danger" | "warning" | "info" | "neutral"> = {

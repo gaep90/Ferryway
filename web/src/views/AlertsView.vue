@@ -40,6 +40,11 @@ const focused = ref<AlertDetail | null>(null);
 const focusError = ref("");
 
 const POLL_MS = 30_000;
+/** First page size, and the most rows a background refresh asks for (API limit). */
+const PAGE = 50;
+const MAX_LIMIT = 200;
+/** Bumped when the tab changes: a response for the previous tab is dropped. */
+let generation = 0;
 
 function message(err: unknown): string {
   const code = err instanceof ApiError ? err.code : null;
@@ -48,10 +53,19 @@ function message(err: unknown): string {
 
 async function load(run: PollRun = { background: false }) {
   if (tab.value === "channels") return;
+  const gen = generation;
   try {
-    const page = await alertsApi.list(tab.value, { background: run.background });
-    items.value = page.items;
-    hasMore.value = page.has_more;
+    // Refresh the rows already shown (older pages loaded with "show older" included), so a
+    // background refresh never shrinks the list while the user scrolls it.
+    const limit = Math.min(Math.max(PAGE, items.value.length), MAX_LIMIT);
+    const page = await alertsApi.list(tab.value, { background: run.background, limit });
+    if (gen !== generation) return;
+    const ids = new Set(page.items.map((a) => a.id));
+    const last = page.items[page.items.length - 1];
+    // Rows beyond what the refresh could ask for are kept as they were.
+    const tail = page.has_more && last ? items.value.filter((a) => !ids.has(a.id) && a.id < last.id) : [];
+    items.value = [...page.items, ...tail];
+    if (!tail.length) hasMore.value = page.has_more;
     error.value = "";
   } catch (err) {
     if (!loaded.value) error.value = message(err);
@@ -65,9 +79,13 @@ const { refresh } = usePolling(load, POLL_MS);
 async function loadMore() {
   const last = items.value[items.value.length - 1];
   if (!last || tab.value === "channels") return;
+  const gen = generation;
   try {
-    const page = await alertsApi.list(tab.value, { before: last.id });
-    items.value = [...items.value, ...page.items];
+    const page = await alertsApi.list(tab.value, { before: last.id, limit: PAGE });
+    if (gen !== generation) return; // the tab changed meanwhile
+    // A refresh may have run meanwhile: append only rows not shown yet.
+    const ids = new Set(items.value.map((a) => a.id));
+    items.value = [...items.value, ...page.items.filter((a) => !ids.has(a.id))];
     hasMore.value = page.has_more;
   } catch (err) {
     error.value = message(err);
@@ -75,6 +93,7 @@ async function loadMore() {
 }
 
 watch(tab, () => {
+  generation += 1;
   items.value = [];
   loaded.value = false;
   void refresh();
@@ -184,7 +203,7 @@ const anyUnread = computed(() => badge.unread > 0);
           type="button"
           role="tab"
           :aria-selected="tab === tb.id"
-          :aria-controls="`alerts-panel-${tb.id}`"
+          :aria-controls="tab === tb.id ? `alerts-panel-${tb.id}` : undefined"
           :tabindex="tab === tb.id ? 0 : -1"
           :data-testid="`tab-${tb.id}`"
           :class="[

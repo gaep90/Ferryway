@@ -90,6 +90,17 @@ describe("application shell", () => {
     w.unmount();
   });
 
+  it("on a narrow screen shows the unread alerts on the menu button", async () => {
+    narrow();
+    mockApi({ "GET /alerts/summary": { body: { unread: 3, open: 4, open_by_severity: {} } } });
+    const { wrapper: w } = await mountShell(ADMIN);
+    const open = () => w.get('[data-testid="menu-open"]');
+    await vi.waitFor(() => expect(w.find('[data-testid="menu-alerts-dot"]').exists()).toBe(true));
+    expect(w.get('[data-testid="menu-alerts-dot"]').attributes("aria-hidden")).toBe("true");
+    expect(open().attributes("aria-label")).toBe("Open menu, 3 unread alerts");
+    w.unmount();
+  });
+
   it("shows no badge when every alert is read", async () => {
     const { calls } = mockApi({ "GET /alerts/summary": { body: { unread: 0, open: 2, open_by_severity: {} } } });
     const { wrapper: w } = await mountShell(ADMIN);

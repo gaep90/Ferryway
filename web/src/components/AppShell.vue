@@ -114,11 +114,18 @@ watch(
           <DialogTrigger as-child>
             <button
               type="button"
-              class="inline-flex size-10 items-center justify-center rounded-lg text-foreground-soft hover:bg-accent"
-              :aria-label="t('nav.openMenu')"
+              class="relative inline-flex size-10 items-center justify-center rounded-lg text-foreground-soft hover:bg-accent"
+              :aria-label="alertsBadge.unread > 0 ? t('nav.openMenuUnread', { count: alertsBadge.unread }) : t('nav.openMenu')"
               data-testid="menu-open"
             >
               <Menu class="size-5" aria-hidden="true" />
+              <!-- Unread alerts wait behind the menu: a dot here, the count in the button's name. -->
+              <span
+                v-if="alertsBadge.unread > 0"
+                class="absolute top-1.5 right-1.5 size-2.5 rounded-full bg-danger ring-2 ring-card"
+                aria-hidden="true"
+                data-testid="menu-alerts-dot"
+              />
             </button>
           </DialogTrigger>
           <RouterLink to="/" class="flex items-center gap-2 font-semibold">

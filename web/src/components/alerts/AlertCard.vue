@@ -2,10 +2,11 @@
 import { CheckCheck, CircleX, Dot, X } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
+import { RouterLink } from "vue-router";
 import type { AlertDetail, AlertItem } from "@/api/alerts";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
-import { deliveryErrorKey, titleParams } from "@/lib/alerts";
+import { deliveryErrorKey, reasonKey, titleParams } from "@/lib/alerts";
 import { formatDateTime } from "@/lib/format";
 import SeverityBadge from "./SeverityBadge.vue";
 
@@ -16,7 +17,7 @@ const props = defineProps<{
   busy?: boolean;
 }>();
 const emit = defineEmits<{ read: [id: string]; close: [id: string] }>();
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { locale } = useLocale();
 
 const when = (iso: string | null) => formatDateTime(iso, locale.value);
@@ -25,6 +26,23 @@ const title = computed(() => {
   const params = titleParams(props.alert, (iso) => when(iso));
   return t(`alerts.events.${props.alert.event}.${resolved.value ? "resolved" : "title"}`, params);
 });
+/** What happened (failure code of a backup or a catalog copy), in the user's language. */
+const reason = computed(() => {
+  const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key));
+  return found ? t(found.key, { code: found.code }) : "";
+});
+const closedText = computed(() =>
+  props.alert.closed_by === "user"
+    ? t("alerts.list.closedByUser")
+    : props.alert.closed_by === "gone"
+      ? t("alerts.list.closedGone")
+      : t("alerts.list.closedBySystem"),
+);
+function deliveryKind(kind: string): string {
+  // A closing message says "resolved" only when the problem ended.
+  if (kind === "resolved" && props.alert.closed_by !== "system") return t("alerts.list.deliveryKind.closed");
+  return t(`alerts.list.deliveryKind.${kind}`);
+}
 const deliveries = computed(() => ("deliveries" in props.alert ? props.alert.deliveries : []));
 function deliveryError(code: string | null): string {
   const { key, status } = deliveryErrorKey(code);
@@ -59,11 +77,19 @@ function deliveryError(code: string | null): string {
           </template>
           <template v-if="alert.closed_at && alert.kind === 'lasting'">
             · {{ t("alerts.list.closedAt", { time: when(alert.closed_at) }) }}
-            ({{ alert.closed_by === "user" ? t("alerts.list.closedByUser") : t("alerts.list.closedBySystem") }})
+            ({{ closedText }})
           </template>
         </p>
-        <p v-if="alert.operation_id" class="font-mono text-xs text-muted-foreground">
-          {{ t("alerts.list.operation", { id: alert.operation_id }) }}
+        <p v-if="reason" class="text-sm break-words" data-testid="alert-reason">{{ reason }}</p>
+        <p v-if="alert.operation_id" class="text-xs text-muted-foreground">
+          <RouterLink
+            :to="{ name: 'operation', params: { id: alert.operation_id } }"
+            class="font-medium text-primary-ink underline underline-offset-2 hover:no-underline"
+            data-testid="alert-operation"
+          >
+            {{ t("alerts.list.openOperation") }}
+          </RouterLink>
+          <span class="ml-1 font-mono">{{ alert.operation_id }}</span>
         </p>
         <p v-if="alert.delivery_failed && !deliveries.length" class="flex items-center gap-1 text-sm text-danger" data-testid="delivery-failed">
           <CircleX class="size-4" aria-hidden="true" />
@@ -93,7 +119,7 @@ function deliveryError(code: string | null): string {
       <h4 class="text-sm font-medium">{{ t("alerts.list.deliveries") }}</h4>
       <ul class="mt-1 space-y-1 text-sm">
         <li v-for="d in deliveries" :key="`${d.channel_id}-${d.kind}-${d.created_at}`" :data-testid="`delivery-${d.status}`">
-          {{ d.channel_name }} · {{ t(`alerts.list.deliveryKind.${d.kind}`) }} ·
+          {{ d.channel_name }} · {{ deliveryKind(d.kind) }} ·
           <strong :class="d.status === 'failed' ? 'text-danger' : ''">{{ t(`alerts.list.delivery.${d.status}`) }}</strong>
           <span v-if="d.status !== 'sent' && d.last_error"> · {{ deliveryError(d.last_error) }}</span>
         </li>

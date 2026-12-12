@@ -653,6 +653,29 @@ async def test_catalog_copy_failure_raises_one_alert_and_a_success_closes_it(
         async with session_factory() as s:
             states = {a.key: a.status for a in await s.scalars(select(Alert))}
         assert states == {"catalog:dest-bad": "closed", "catalog": "closed"}
+
+        # A destination that fails, then is removed: the next round that lists its targets
+        # closes its alert as "no longer monitored" (it is never tried again).
+        await cp.copy_now("test")
+        provide_destinations()
+        await cp.copy_now("test")  # no destination left at all
+        async with session_factory() as s:
+            last = await s.scalar(select(Alert).order_by(Alert.created_at.desc(), Alert.id.desc()))
+        assert last is not None
+        assert (last.key, last.status, last.closed_by) == ("catalog:dest-bad", "closed", "gone")
+        other = locations.DestinationAccess(
+            kind="local", params={"path": "relative/other"}, destination_id="dest-other", label="o"
+        )
+        provide_destinations(bad)
+        await cp.copy_now("test")
+        provide_destinations(other)
+        await cp.copy_now("test")  # dest-bad is no longer a target, dest-other is
+        async with session_factory() as s:
+            open_keys = {
+                a.key: a.closed_by
+                for a in await s.scalars(select(Alert).where(Alert.status == "open"))
+            }
+        assert open_keys == {"catalog:dest-other": None}
     finally:
         await cp.close()
 

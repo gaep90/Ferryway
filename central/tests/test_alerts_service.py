@@ -3,12 +3,17 @@ channel filters, the delivery worker against a local fake receiver (webhook and 
 retries, the unknown-operation check, purge, and the heartbeat ping. SQLite and PostgreSQL."""
 
 import asyncio
+import contextlib
 import gc
 import hashlib
 import hmac
 import json
 import logging
 import os
+import socket
+import threading
+import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs
@@ -36,7 +41,7 @@ from ferryway_central.db.models_alerts import (
     AlertStatus,
     DeliveryStatus,
 )
-from ferryway_central.notify import catalog, channels, ping, service
+from ferryway_central.notify import catalog, channels, ping, senders, service
 from ferryway_central.notify import settings as alert_settings
 from ferryway_central.notify.channels import Header, TelegramConfig, WebhookConfig
 from ferryway_central.notify.events import EVENTS, EventId, Kind, Severity
@@ -255,7 +260,12 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
                 failed=1,
                 skipped=0,
                 duration_s=60,
-                stacks=[alerts.RoundStack("app-example", 42, 7)],
+                stacks=[
+                    alerts.RoundStack("app-example", 42, 7, "succeeded"),
+                    alerts.RoundStack("db-example", 30, 30, "incomplete"),
+                    alerts.RoundStack("web-example", 0, 0, "cancelled"),
+                    alerts.RoundStack("old-example", 5, 0, "unknown"),
+                ],
             )
             b = await alerts.round_summary(
                 db, "nightly-example", succeeded=4, failed=0, skipped=0, duration_s=50
@@ -263,9 +273,11 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
         assert a.id != b.id and a.status == b.status == AlertStatus.CLOSED.value
         await notifier.deliver_due(T0 + timedelta(days=1))
         titles = [r.json()["title"] for r in rx.requests]
+        # Which stacks succeeded, failed and were skipped (specification, "riepilogo").
         assert (
-            "Round nightly-example finished in 60 s: 3 succeeded, 1 failed, 0 skipped. "
-            "Per stack (duration / downtime): app-example (42 s / 7 s)"
+            "Round nightly-example finished in 60 s. Succeeded (3): app-example (42 s / 7 s). "
+            "Failed (1): db-example (30 s / 30 s), old-example (5 s / 0 s). "
+            "Skipped (0): web-example (0 s / 0 s). Each stack: duration / downtime."
         ) in titles
         assert len(titles) == 2
 
@@ -724,6 +736,254 @@ async def test_hooks_with_details(session_factory: Factory) -> None:
     assert title.endswith("(container app-example-db-1: exited (1))")
     # One alert per unknown snapshot; the same snapshot again only counts.
     assert first.id != second.id and again.id == second.id and second.occurrences == 2
+
+
+async def test_parallel_skipped_rounds_are_all_listed(session_factory: Factory) -> None:
+    """Two rounds found skipped at the same time, with no alert open yet: both are listed
+    (the list is appended under the alert's row lock; PostgreSQL runs them in parallel)."""
+
+    async def one(name: str) -> None:
+        async with session_factory() as db:
+            await alerts.round_skipped(db, name, T0)
+            await asyncio.sleep(0.05)
+            await db.commit()
+
+    await asyncio.gather(*(one(f"round-{i}-example") for i in range(4)))
+    async with session_factory() as db:
+        (alert,) = list(await db.scalars(select(Alert)))
+    assert sorted(alert.params["rounds"]) == [
+        f"round-{i}-example (2026-12-10T08:00:00+00:00)" for i in range(4)
+    ]
+    assert alert.occurrences == 4
+
+
+async def test_parallel_read_marks_do_not_fail(session_factory: Factory) -> None:
+    from ferryway_central.api.alerts import _mark_read
+
+    alert = await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x")
+    async with session_factory.begin() as db:
+        user = User(username="reader-example", role=Role.OBSERVER.value)
+        db.add(user)
+
+    async def one() -> None:
+        async with session_factory() as db:
+            await _mark_read(db, user, [alert.id])
+            await asyncio.sleep(0.05)
+            await db.commit()
+
+    await asyncio.gather(one(), one(), one())
+    async with session_factory() as db:
+        assert await db.scalar(select(func.count()).select_from(AlertRead)) == 1
+
+
+async def test_an_acknowledged_unknown_copy_is_not_raised_again(session_factory: Factory) -> None:
+    async with session_factory.begin() as db:
+        node = Node(name="node-example")
+        db.add(node)
+        await db.flush()
+        stack = Stack(
+            node_id=node.id,
+            key="compose:app",
+            kind="compose",
+            name="app-example",
+            has_database_detected=False,
+            max_downtime_minutes=30,
+            health_timeout_minutes=5,
+        )
+        db.add(stack)
+        await db.flush()
+        first = await alerts.unknown_copy(db, node.id, stack, "dest-example", "a" * 64)
+        await service.close(db, first, by=str(uuid.uuid4()))  # an administrator closed it
+        # The next scan (also after a restart) finds the same snapshot: nothing new.
+        again = await alerts.unknown_copy(db, node.id, stack, "dest-example", "a" * 64)
+        other = await alerts.unknown_copy(db, node.id, stack, "dest-example", "b" * 64)
+    assert again.id == first.id and again.status == AlertStatus.CLOSED.value
+    assert other.id != first.id and other.status == AlertStatus.OPEN.value
+    async with session_factory() as db:
+        assert await db.scalar(select(func.count()).select_from(Alert)) == 2
+
+
+async def test_closing_messages_say_why(session_factory: Factory, notifier: Notifier) -> None:
+    """ "Resolved" only when the condition ended; a removed subject and a manual close say so."""
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        for key in ("node:a", "node:b", "node:c"):
+            await raise_(session_factory, EventId.NODE_UNREACHABLE, key, node=key[5:])
+        await notifier.deliver_due(T0)
+        async with session_factory.begin() as db:
+            await service.close_alert(db, EventId.NODE_UNREACHABLE, "node:a", now=T0)
+            await service.close_alert(db, EventId.NODE_UNREACHABLE, "node:b", now=T0, gone=True)
+            alert = await service.find_open(db, EventId.NODE_UNREACHABLE, "node:c", lock=True)
+            assert alert is not None
+            await service.close(db, alert, by=str(uuid.uuid4()), now=T0)
+        await notifier.deliver_due(T0 + timedelta(seconds=1))
+        closing = {r.json()["title"]: r.json()["state"] for r in rx.requests[3:]}
+        messages = [r.json()["message"] for r in rx.requests[3:]]
+    assert closing == {
+        "Node a is reachable again": "resolved",
+        "Node b unreachable since \u2013": "closed",
+        "Node c unreachable since \u2013": "closed",
+    }
+    assert sorted(m.split(" · ")[0] for m in messages) == [
+        "Closed by an administrator",
+        "No longer monitored",
+        "Resolved",
+    ]
+
+
+async def test_message_says_what_happened_and_links_the_operation(
+    session_factory: Factory,
+) -> None:
+    op_id = uuid.uuid4()
+    async with session_factory.begin() as db:
+        alert = await service.raise_alert(
+            db,
+            EventId.BACKUP_FAILED,
+            "stack:x",
+            {"stack": "app-example", "node": "node-example", "reason": "downtime_limit"},
+            now=T0,
+        )
+        odd = await service.raise_alert(
+            db, EventId.CATALOG_COPY_FAILED, "catalog:x", {"reason": "brand_new_code"}, now=T0
+        )
+    alert.operation_id = op_id  # set outside the session: no operation row needed for the text
+    zone = service.ZoneInfo("UTC")
+    url = "https://ferryway.example.test"
+    msg = service.build_message(alert, language="en", resolved=False, web_url=url, zone=zone)
+    assert msg.text.split("\n") == [
+        "High · Backup of app-example on node-example failed",
+        "The copy reached the downtime limit and was stopped. The stack was started again. "
+        "Raise the limit for this stack if the copy needs more time.",
+        f"Operation: {url}/activity/{op_id}",
+        f"Details: {url}/alerts/{alert.id}",
+    ]
+    it = service.build_message(odd, language="it", resolved=False, web_url=None, zone=zone)
+    assert it.text.split("\n")[1] == "Codice dell'errore: brand_new_code"
+    # The resolved message does not repeat the failure.
+    alert.status, alert.closed_by, alert.closed_at = "closed", service.SYSTEM, T0
+    done = service.build_message(alert, language="en", resolved=True, web_url=None, zone=zone)
+    assert done.text == "Resolved · Backup of app-example on node-example succeeded again"
+    assert done.state == "resolved"
+
+
+@pytest.mark.parametrize(
+    ("body", "headers", "expected"),
+    [
+        (b'{"parameters": {"retry_after": 1e999}}', {}, None),
+        (b'{"parameters": {"retry_after": "nan"}}', {}, None),
+        (b'{"parameters": {"retry_after": 1e20}}', {}, 3600.0),
+        (b'{"parameters": {"retry_after": -5}}', {}, None),
+        (b'{"parameters": {"retry_after": true}}', {}, None),
+        (b'{"ok": false}', {"Retry-After": "90"}, 90.0),  # no parameters: the header counts
+        (b"[" * 5000, {"Retry-After": "12"}, 12.0),  # not usable JSON
+        (b"", {"Retry-After": "nan"}, None),
+        (b"", {"Retry-After": "inf"}, None),
+        (b"", {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, None),
+    ],
+)
+def test_retry_after_only_finite_positive_values(
+    body: bytes, headers: dict[str, str], expected: float | None
+) -> None:
+    assert senders._retry_after(body, httpx.Headers(headers)) == expected
+
+
+@pytest.mark.parametrize("value", ["nan", "1e20", "inf"])
+async def test_a_bad_retry_after_still_ends_failed(
+    session_factory: Factory, notifier: Notifier, value: str
+) -> None:
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        rx.reply(*(Reply(429, headers={"Retry-After": value}) for _ in range(MAX_ATTEMPTS)))
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x")
+        now = T0
+        for _ in range(MAX_ATTEMPTS):
+            await notifier.deliver_due(now)
+            now += timedelta(hours=2)
+        (d,) = await deliveries(session_factory)
+        assert (d.status, d.attempts, d.last_error) == ("failed", MAX_ATTEMPTS, "http_429")
+
+
+async def test_retry_after_from_a_webhook_is_capped(
+    session_factory: Factory, notifier: Notifier
+) -> None:
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url))
+        rx.reply(Reply(429, headers={"Retry-After": "1e20"}))
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x")
+        await notifier.deliver_due(T0)
+        (d,) = await deliveries(session_factory)
+        assert d.next_attempt_at == T0 + timedelta(hours=1)
+
+
+@contextlib.contextmanager
+def dribbling_server(headers_first: bool) -> Iterator[str]:
+    """A receiver that answers one byte at a time (or not at all before the headers)."""
+    stop = threading.Event()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(4)
+    sock.settimeout(0.1)
+
+    def serve() -> None:
+        conns = []
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except TimeoutError:
+                continue
+            conns.append(conn)
+            conn.recv(65536)
+            if headers_first:
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n")
+                for _ in range(100):
+                    if stop.wait(0.1):
+                        break
+                    with contextlib.suppress(OSError):
+                        conn.sendall(b"x")
+        for conn in conns:
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+    finally:
+        stop.set()
+        thread.join()
+        sock.close()
+
+
+async def test_a_slow_receiver_is_cut_at_the_deadline() -> None:
+    sender = Sender(timeout=1.0, deadline=0.6)
+    msg = Message(event="test", severity="info", state="test", title="t", text="t")
+    with dribbling_server(headers_first=True) as url:
+        start = asyncio.get_running_loop().time()
+        result = await sender.send(WebhookConfig(url=url + "/hook"), msg)
+        took = asyncio.get_running_loop().time() - start
+    assert (result.ok, result.error) == (False, "timeout")
+    assert took < 3
+    with dribbling_server(headers_first=False) as url:
+        start = asyncio.get_running_loop().time()
+        assert await ping._once(url + "/ping", None, deadline=0.3) == "timeout"
+        assert asyncio.get_running_loop().time() - start < 3
+
+
+async def test_a_burst_for_a_dead_channel_does_not_hold_up_the_others(
+    session_factory: Factory, notifier: Notifier
+) -> None:
+    with fake_receiver() as gone:
+        dead_url = gone.url
+    await add_channel(session_factory, webhook(dead_url), name="dead")
+    for i in range(25):
+        await raise_(
+            session_factory, EventId.NODE_UNREACHABLE, f"node:{i}", T0 + timedelta(seconds=i)
+        )
+    with fake_receiver() as rx:
+        await add_channel(session_factory, webhook(rx.url), name="alive")
+        await raise_(session_factory, EventId.NODE_UNREACHABLE, "node:x", T0 + timedelta(minutes=1))
+        # The dead channel's 25 older messages come first; the live one is sent in this run.
+        assert await notifier.deliver_due(T0 + timedelta(minutes=2)) == 2
+        assert len(rx.requests) == 1
 
 
 # --- heartbeat ping ------------------------------------------------------------------------

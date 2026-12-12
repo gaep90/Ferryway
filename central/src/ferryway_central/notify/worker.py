@@ -1,7 +1,8 @@
 """The delivery worker and the periodic alert checks (one task, started by the lifespan).
 
 - Every :data:`DELIVERY_EVERY`: due pending deliveries, oldest first, at most
-  :data:`BATCH` per run. A failure is retried after :data:`RETRY_WAITS` (1 attempt plus 3
+  :data:`BATCH` per run; a channel that times out or cannot be reached is left out of the rest
+  of the run. A failure is retried after :data:`RETRY_WAITS` (1 attempt plus 3
   retries, growing waits; specification: 3 retries with growing waits); Telegram's
   ``retry_after`` is honoured when longer, up to :data:`MAX_RETRY_AFTER`. After the last
   attempt the delivery is ``failed`` and stays marked in the web app. A message for a channel
@@ -16,6 +17,7 @@
 
 import asyncio
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -92,40 +94,53 @@ class Notifier:
     # --- deliveries ---------------------------------------------------------------------
 
     async def deliver_due(self, now: datetime | None = None) -> int:
-        """Send the due deliveries; returns how many were attempted. A channel that times out
-        or cannot be reached is not tried again in the same run: its other messages wait for
-        the next run, so one dead channel does not hold up the others for long."""
+        """Send the due deliveries, at most :data:`BATCH`; returns how many were attempted. A
+        channel that times out or cannot be reached is not tried again in the same run: its
+        other messages wait for the next run, and the due list is read again without that
+        channel, so a burst of messages for a dead channel does not hold up the others."""
         now = now or utcnow()
         key_set = self.keys()
         if key_set is None:
             return 0
-        async with self.session_factory() as db:
-            due = list(
-                await db.execute(
-                    select(AlertDelivery.id, AlertDelivery.channel_id)
-                    .where(
-                        AlertDelivery.status == DeliveryStatus.PENDING.value,
-                        AlertDelivery.next_attempt_at <= now,
-                    )
-                    .order_by(AlertDelivery.created_at, AlertDelivery.id)
-                    .limit(BATCH)
-                )
-            )
         attempted = 0
         slow: set[UUID] = set()
-        for delivery_id, channel_id in due:
-            if self.stop.is_set():
+        seen: set[UUID] = set()
+        while attempted < BATCH and not self.stop.is_set():
+            stmt = (
+                select(AlertDelivery.id, AlertDelivery.channel_id)
+                .where(
+                    AlertDelivery.status == DeliveryStatus.PENDING.value,
+                    AlertDelivery.next_attempt_at <= now,
+                )
+                .order_by(AlertDelivery.created_at, AlertDelivery.id)
+                .limit(BATCH - attempted)
+            )
+            if slow:
+                stmt = stmt.where(AlertDelivery.channel_id.not_in(slow))
+            if seen:
+                stmt = stmt.where(AlertDelivery.id.not_in(seen))
+            async with self.session_factory() as db:
+                due = list(await db.execute(stmt))
+            if not due:
                 break
-            if channel_id in slow:
-                continue
-            attempted += 1
-            try:
-                result = await self._deliver(delivery_id, channel_id, key_set, now)
-            except Exception:
-                log.exception("alert delivery %s failed unexpectedly", delivery_id)
-                continue
-            if result is not None and result.error in SLOW_ERRORS:
-                slow.add(channel_id)
+            newly_slow = False
+            for delivery_id, channel_id in due:
+                if self.stop.is_set():
+                    break
+                seen.add(delivery_id)
+                if channel_id in slow:
+                    continue
+                attempted += 1
+                try:
+                    result = await self._deliver(delivery_id, channel_id, key_set, now)
+                except Exception:
+                    log.exception("alert delivery %s failed unexpectedly", delivery_id)
+                    continue
+                if result is not None and result.error in SLOW_ERRORS:
+                    slow.add(channel_id)
+                    newly_slow = True
+            if not newly_slow:
+                break  # nothing was skipped: the due list held everything it could
         return attempted
 
     async def _deliver(
@@ -256,8 +271,10 @@ class Notifier:
                 )
             else:
                 wait = RETRY_WAITS[delivery.attempts - 1]
-                if result.retry_after:
-                    wait = max(wait, min(timedelta(seconds=result.retry_after), MAX_RETRY_AFTER))
+                after = result.retry_after
+                if after is not None and math.isfinite(after) and after > 0:
+                    capped = min(after, MAX_RETRY_AFTER.total_seconds())
+                    wait = max(wait, timedelta(seconds=capped))
                 delivery.next_attempt_at = now + wait
         await db.commit()
 

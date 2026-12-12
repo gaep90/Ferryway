@@ -1,8 +1,9 @@
 """Message texts for external channels, in every language of the web interface.
 
 ``catalog.json`` is generated from the web catalogs (``alerts.events``, ``alerts.severities``,
-``alerts.message`` of ``web/src/i18n/locales/*.ts``) by ``./dev alerts-catalog``: the texts are
-written once, for the web app and the channels. Placeholders use the web syntax ``{name}``.
+``alerts.message`` of ``web/src/i18n/locales/*.ts``; ``reasons.backup`` from ``activity.reasons``
+and ``reasons.catalog`` from ``alerts.catalogReasons``) by ``./dev alerts-catalog``: the texts
+are written once, for the web app and the channels. Placeholders use the web syntax ``{name}``.
 """
 
 import json
@@ -62,3 +63,12 @@ def severity_label(language: str, severity: Severity) -> str:
 def text(language: str, key: str, values: dict[str, str] | None = None) -> str:
     """A text of ``alerts.message``."""
     return fill(_lookup(language, "message", key), values or {})
+
+
+def reason(language: str, group: str, code: str) -> str:
+    """The explanation of a failure code (``group``: ``backup`` or ``catalog``); an unknown
+    code is shown as itself."""
+    try:
+        return _lookup(language, "reasons", group, code)
+    except KeyError:
+        return text(language, "reasonCode", {"code": code})

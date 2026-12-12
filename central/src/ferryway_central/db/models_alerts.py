@@ -88,7 +88,7 @@ class Alert(Entity):
     occurrences: Mapped[int] = mapped_column(Integer, default=1)
     last_seen_at: Mapped[datetime] = mapped_column(default=utcnow)
     closed_at: Mapped[datetime | None] = mapped_column(index=True)
-    closed_by: Mapped[str | None] = mapped_column(String(64))  # "system" or a user id
+    closed_by: Mapped[str | None] = mapped_column(String(64))  # "system", "gone" or a user id
 
 
 class AlertRead(Entity):

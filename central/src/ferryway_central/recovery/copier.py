@@ -42,6 +42,8 @@ from sqlalchemy.orm import Mapper
 
 from ferryway_central import alerts, audit, clock, settings_store
 from ferryway_central.db.models import AuditEntry, Outcome
+from ferryway_central.notify import service as notify_service
+from ferryway_central.notify.events import EventId
 from ferryway_central.recovery import catalog_format, locations
 from ferryway_central.recovery.restic import (
     RepositoryNotFoundError,
@@ -321,6 +323,7 @@ class CatalogCopier:
             targets = await locations.catalog_targets(session, keys)
         if not targets:
             log.info("catalog copy (%s): no destination to write to", reason)
+            await self._close_removed_targets()
             return []
         async with runtime.session_factory() as session:
             state = await settings_store.get(session, CATALOG_STATE)
@@ -480,11 +483,24 @@ class CatalogCopier:
                 log.error("could not record the catalog copy alerts (%s)", type(err).__name__)
             await session.commit()
 
+    async def _close_removed_targets(self) -> None:
+        """No destination is left to write to: the alerts of the removed ones are closed."""
+        try:
+            async with self._runtime.session_factory() as session:
+                await _close_removed(session, set())
+                await session.commit()
+        except Exception as err:
+            log.error("could not close the catalog copy alerts (%s)", type(err).__name__)
+
     @staticmethod
     async def _alerts(session: AsyncSession, results: list[TargetResult]) -> None:
         """Stage 7: a failed target opens (or counts again) its "catalog copy failed" alert, a
         written one closes it. A round in which the export itself failed has one general
-        result; a round that reached the targets closes that general alert."""
+        result; a round that reached the targets closes that general alert. A round that
+        listed its targets closes, as "no longer monitored", the alerts of destinations that
+        are no longer targets (deleted, or no longer of a kind that holds the catalog)."""
+        if any(r.key for r in results):
+            await _close_removed(session, {r.key for r in results if r.key})
         tried = [r for r in results if not r.skipped]
         for result in tried:
             if result.ok:
@@ -498,3 +514,12 @@ class CatalogCopier:
                 )
         if tried and all(r.key for r in tried):
             await alerts.catalog_copy_written(session, "")
+
+
+async def _close_removed(session: AsyncSession, current: set[str]) -> None:
+    """Close the "catalog copy failed" alerts of targets not in ``current`` (target keys).
+    The general ``catalog`` alert (export failed) is left to the next round."""
+    keep = {alerts.catalog_key(key) for key in current}
+    for key in await notify_service.open_keys(session, EventId.CATALOG_COPY_FAILED):
+        if key.startswith("catalog:") and key not in keep:
+            await notify_service.close_alert(session, EventId.CATALOG_COPY_FAILED, key, gone=True)

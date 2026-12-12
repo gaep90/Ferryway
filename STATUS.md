@@ -68,6 +68,11 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
   - Wired: stage 6 backup hooks (raise and resolve), unknown outcome (alert worker), unknown
     copies, catalog copy failures (stage 11), node and certificate events, failed sign-ins.
     Revision `0008`: unique index on backup copies (repository, data snapshot).
+  - Review fixes (12 Dec): closing messages say why ("resolved", "closed by an administrator",
+    "no longer monitored"), failure reason and operation link in messages and on the alert
+    page, whole-address rule for stored channel secrets, 12 s overall request deadline,
+    `retry_after` validated, dead channels no longer block a run, round summary grouped by
+    outcome (`RoundStack.outcome`, for stage 8), acknowledged unknown copies, race fixes.
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -81,7 +86,8 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Stages 8 (schedules: call `alerts.round_skipped`, `round_summary`, the ping sender and the
+1. Stages 8 (schedules: call `alerts.round_skipped`, `round_summary` with `RoundStack(name,
+   duration_s, downtime_s, outcome)`, the ping sender and the
    catalog copy's `notify_round_finished()`) and 9 (retention, integrity: one repository lock;
    `integrity_check_failed`, `destination_almost_full`).
 2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;

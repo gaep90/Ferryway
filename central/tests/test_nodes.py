@@ -23,6 +23,7 @@ from ferryway_central.api import nodes as nodes_api
 from ferryway_central.channel import handler, identity, protocol, registry, renewal
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Certificate, EnrollmentToken, Node
+from ferryway_central.db.models_alerts import Alert
 from ferryway_central.nodes import enrollment, management
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.security import pki
@@ -497,6 +498,35 @@ def test_reachability_timing_and_alert(
         wait_until(lambda: node_json(client, node.node_id)["reachable"])
         portal.call(monitor.tick)
         assert monitor.unreachable_since(uuid.UUID(node.node_id)) is None
+    # Reachable again: the condition ended, so the alert closes as resolved.
+    (alert,) = rows(client, select(Alert).where(Alert.event == "node_unreachable"))
+    assert (alert.status, alert.closed_by) == ("closed", "system")
+
+
+def test_alerts_of_a_removed_node_close_as_no_longer_monitored(
+    env: tuple[TestClient, TestClient, Admin], c: Clock
+) -> None:
+    client, _agent, _admin = env
+    monitor = client.app.state.monitor  # type: ignore[attr-defined]
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    removed = f"node:{uuid.uuid4()}"  # a node that was deleted (or revoked: not active)
+
+    async def raise_both() -> None:
+        async with runtime.session_factory.begin() as db:
+            await alerts.raise_alert(db, "node_unreachable", removed, {"node": "gone-example"})
+            await alerts.raise_alert(
+                db, "certificate_not_renewed", removed, {"node": "gone-example"}
+            )
+
+    assert client.portal is not None
+    client.portal.call(raise_both)
+    client.portal.call(monitor.tick)
+    found = {(a.event, a.status, a.closed_by) for a in rows(client, select(Alert))}
+    # Not "resolved": the node did not come back, it is no longer monitored.
+    assert found == {
+        ("node_unreachable", "closed", "gone"),
+        ("certificate_not_renewed", "closed", "gone"),
+    }
 
 
 def test_certificate_expiry_alert(

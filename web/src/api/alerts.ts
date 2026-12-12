@@ -53,7 +53,9 @@ export interface AlertItem {
   created_at: string;
   last_seen_at: string;
   closed_at: string | null;
-  closed_by: "system" | "user" | null;
+  /** `system`: the problem ended; `gone`: its subject is gone or no longer monitored; `user`:
+   * an administrator closed it. */
+  closed_by: "system" | "gone" | "user" | null;
   unread: boolean;
   delivery_failed: boolean;
 }

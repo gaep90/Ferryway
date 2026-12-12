@@ -41,7 +41,7 @@ from functools import partial
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1227,9 +1227,22 @@ class BackupService:
                         status=CopyStatus.META_PENDING.value,
                         created_at=now,
                     )
-                    db.add(copy)
-                    await db.flush()
-                    copy_id = copy.id
+                    try:
+                        async with db.begin_nested():
+                            db.add(copy)
+                            await db.flush()
+                    except IntegrityError:
+                        # Another copy recorded this snapshot meanwhile (unique repository and
+                        # snapshot): handled like a reused id above.
+                        log.warning("backup %s: the snapshot id was recorded meanwhile", op.id)
+                        summary["snapshot_id"] = ""
+                        summary["warnings"] = [
+                            *(summary.get("warnings") or []),
+                            "snapshot_reused",
+                        ]
+                        copy_id = None
+                    else:
+                        copy_id = copy.id
                 else:
                     copy_id = existing
             op.result = summary
@@ -1426,8 +1439,9 @@ class BackupService:
         await self._alert_unknown_copy(repository_id, snapshot_id, tag)
 
     async def _alert_unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
-        """The "unknown copy" alert, once per snapshot and central process (the alert store
-        keeps one open alert per snapshot across restarts)."""
+        """The "unknown copy" alert, once per snapshot and central process (a cheap guard: the
+        alert store keeps one open alert per snapshot across restarts, and a snapshot whose
+        alert an administrator closed is acknowledged and not raised again)."""
         if (repository_id, snapshot_id) not in self._unknown_copies:
             self._unknown_copies.add((repository_id, snapshot_id))
             await self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
@@ -1959,6 +1973,30 @@ class BackupService:
                     if op.status not in m.FINAL:
                         # Still running or unknown: its result (or Resync) records the copy.
                         continue
+                    # Locked like the result handler does (a late result of a final
+                    # operation records its copy too), then checked again: the copy may have
+                    # been recorded meanwhile.
+                    op = await db.get(
+                        Operation, op.id, with_for_update=True, populate_existing=True
+                    )
+                    if op is None or op.status not in m.FINAL:
+                        continue
+                    recorded = await db.scalar(
+                        select(BackupCopy.id)
+                        .where(
+                            or_(
+                                BackupCopy.operation_id == op.id,
+                                and_(
+                                    BackupCopy.repository_id == repository_id,
+                                    BackupCopy.data_snapshot_id == snapshot_id,
+                                ),
+                            )
+                        )
+                        .limit(1)
+                    )
+                    if recorded is not None:
+                        continue
+                    assert op.stack_id is not None
                     summary = snap.get("summary") or {}
                     result = op.result or {}
                     params = op.params or {}
@@ -1984,7 +2022,14 @@ class BackupService:
                         status=CopyStatus.META_PENDING.value,
                         created_at=now,
                     )
-                    db.add(copy)
+                    try:
+                        async with db.begin_nested():
+                            db.add(copy)
+                            await db.flush()
+                    except IntegrityError:
+                        # Recorded meanwhile (unique repository and snapshot): nothing to add,
+                        # and the rest of the scan goes on.
+                        continue
                     await db.commit()
                     added += 1
                     self.spawn(self._metadata(copy.id, op.id))

@@ -9,8 +9,9 @@ within an interval.
 
 The URLs carry the monitor's token: they are secrets. They are never logged, returned by the
 API or put in an error; the scheduling stage stores them sealed. Each call is a ``GET`` with a
-10 s timeout, no redirects and no proxy from the environment; success is any 2xx. A failed call
-is retried after 10 s, 30 s and 90 s.
+10 s timeout, no redirects and no proxy from the environment; success is any 2xx. Each attempt
+also has an overall deadline of 12 s (slow headers cannot hold it longer). A failed call is
+retried after 10 s, 30 s and 90 s.
 """
 
 import asyncio
@@ -22,7 +23,7 @@ from datetime import timedelta
 import httpx2 as httpx
 
 from ferryway_central.notify.channels import ChannelError, check_url
-from ferryway_central.notify.senders import TIMEOUT, USER_AGENT, error_code, quiet
+from ferryway_central.notify.senders import DEADLINE, TIMEOUT, USER_AGENT, error_code, quiet
 
 log = logging.getLogger(__name__)
 
@@ -49,17 +50,22 @@ class PingResult:
     error: str | None = None
 
 
-async def _once(url: str, transport: httpx.AsyncBaseTransport | None) -> str | None:
+async def _once(
+    url: str, transport: httpx.AsyncBaseTransport | None, deadline: float = DEADLINE
+) -> str | None:
     kwargs = {"transport": transport} if transport is not None else {}
     try:
         with quiet():
-            async with httpx.AsyncClient(
-                timeout=TIMEOUT,
-                follow_redirects=False,
-                trust_env=False,
-                headers={"User-Agent": USER_AGENT},
-                **kwargs,  # type: ignore[arg-type]
-            ) as client:
+            async with (
+                asyncio.timeout(deadline),
+                httpx.AsyncClient(
+                    timeout=TIMEOUT,
+                    follow_redirects=False,
+                    trust_env=False,
+                    headers={"User-Agent": USER_AGENT},
+                    **kwargs,  # type: ignore[arg-type]
+                ) as client,
+            ):
                 response = await client.send(client.build_request("GET", url), stream=True)
                 await response.aclose()  # the body is not needed
     except Exception as err:  # every failure becomes a fixed code (the URL is a secret)

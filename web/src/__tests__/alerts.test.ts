@@ -38,7 +38,16 @@ const SUMMARY_NOTICE: AlertItem = {
   severity: "info",
   kind: "one_shot",
   status: "closed",
-  params: { round: "nightly-example", succeeded: 4, failed: 0, skipped: 1, duration_s: 95, stacks: ["app-example (60 s / 12 s)"] },
+  params: {
+    round: "nightly-example",
+    succeeded: 1,
+    failed: 1,
+    skipped: 1,
+    duration_s: 95,
+    stacks_succeeded: ["app-example (60 s / 12 s)"],
+    stacks_failed: ["db-example (20 s / 20 s)"],
+    stacks_skipped: ["web-example (0 s / 0 s)"],
+  },
   occurrences: 1,
   closed_at: "2026-12-10T09:10:00Z",
   closed_by: "system",
@@ -144,8 +153,8 @@ describe("alert catalog for the central", () => {
     const exported = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
     const expected = Object.fromEntries(
       SUPPORTED_LOCALES.map((l) => {
-        const { events, severities, message } = messages[l]!.alerts;
-        return [l, { events, severities, message }];
+        const { events, severities, message, catalogReasons } = messages[l]!.alerts;
+        return [l, { events, severities, message, reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons } }];
       }),
     );
     expect(exported).toEqual(JSON.parse(JSON.stringify(expected)));
@@ -199,7 +208,7 @@ describe("AlertsView", () => {
     expect(api.find("POST", `/alerts/${OPEN.id}/close`)).toHaveLength(1);
     await openTab(wrapper, "closed");
     expect(wrapper.get('[data-testid="alert-title"]').text()).toBe(
-      "Round nightly-example finished in 95 s: 4 succeeded, 0 failed, 1 skipped. Per stack (duration / downtime): app-example (60 s / 12 s)",
+      "Round nightly-example finished in 95 s. Succeeded (1): app-example (60 s / 12 s). Failed (1): db-example (20 s / 20 s). Skipped (1): web-example (0 s / 0 s). Each stack: duration / downtime.",
     );
     expect(wrapper.find('[data-testid="close-alert"]').exists()).toBe(false);
   });
@@ -223,6 +232,87 @@ describe("AlertsView", () => {
     expect(focused.text()).toContain("Failed");
     expect(focused.text()).toContain("the receiver answered with HTTP status 502");
     expect(api.find("POST", `/alerts/${OPEN.id}/read`)).toHaveLength(1);
+  });
+
+  it("says what happened, links the operation and tells how a closed alert ended", async () => {
+    const OP = "0190a0b2-0000-7000-8000-0000000000a1";
+    const failed: AlertItem = {
+      ...OPEN,
+      id: "0190a0b2-0000-7000-8000-0000000000f3",
+      event: "backup_failed",
+      params: { stack: "app-example", node: "node-example", reason: "downtime_limit", operation_id: OP },
+      operation_id: OP,
+    };
+    const catalogFailed: AlertItem = {
+      ...OPEN,
+      id: "0190a0b2-0000-7000-8000-0000000000f4",
+      event: "catalog_copy_failed",
+      params: { destination: "nas-example", reason: "something_new" },
+    };
+    const gone: AlertDetail = {
+      ...OPEN,
+      id: "0190a0b2-0000-7000-8000-0000000000f5",
+      status: "closed",
+      closed_by: "gone",
+      closed_at: "2026-12-10T09:55:00Z",
+      unread: false,
+      deliveries: [{ ...DETAIL.deliveries[0]!, kind: "resolved", status: "sent", last_error: null }],
+    };
+    baseApi({
+      "GET /alerts": (call: { query: URLSearchParams }) => ({
+        body: { items: call.query.get("state") === "closed" ? [gone] : [failed, catalogFailed], has_more: false },
+      }),
+      [`GET /alerts/${gone.id}`]: { body: gone },
+    });
+    const { wrapper, router } = await mountAs(ADMIN);
+    const reasons = wrapper.findAll('[data-testid="alert-reason"]').map((r) => r.text());
+    expect(reasons).toContain(
+      "The copy reached the downtime limit and was stopped. The stack was started again. Raise the limit for this stack if the copy needs more time.",
+    );
+    expect(reasons).toContain("Failure code: something_new");
+    expect(wrapper.get('[data-testid="alert-operation"]').attributes("href")).toBe(`/activity/${OP}`);
+    await router.push(`/alerts/${gone.id}`);
+    await flushPromises();
+    const focused = wrapper.get('[data-testid="focused-alert"]');
+    // Not "resolved": the node was removed, so the original title and how it ended are shown.
+    expect(focused.get('[data-testid="alert-title"]').text()).toContain("unreachable since");
+    expect(focused.text()).toContain("Closed: no longer monitored (removed or revoked)");
+    expect(focused.text()).toContain("telegram-example · Closing · Sent");
+  });
+
+  it("keeps older pages when the list refreshes in the background", async () => {
+    const page = (start: number, count: number): AlertItem[] =>
+      Array.from({ length: count }, (_, i) => ({
+        ...OPEN,
+        id: `0190a0b2-0000-7000-8000-${String(900 - start - i).padStart(12, "0")}`,
+      }));
+    const api = baseApi({
+      "GET /alerts": (call: { query: URLSearchParams }) => {
+        if (call.query.get("before")) return { body: { items: page(50, 30), has_more: false } };
+        const limit = Number(call.query.get("limit") ?? 50);
+        return { body: { items: page(0, Math.min(limit, 80)), has_more: limit < 80 } };
+      },
+    });
+    const { wrapper } = await mountAs(ADMIN);
+    expect(wrapper.findAll('[data-testid="alert-title"]')).toHaveLength(50);
+    await wrapper.get('[data-testid="load-more"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll('[data-testid="alert-title"]')).toHaveLength(80);
+    vi.advanceTimersByTime(30_000);
+    await flushPromises();
+    const polls = api.find("GET", "/alerts").filter((c) => c.headers["x-ferryway-background"] === "1");
+    expect(polls.at(-1)?.query.get("limit")).toBe("80");
+    expect(wrapper.findAll('[data-testid="alert-title"]')).toHaveLength(80);
+    expect(wrapper.find('[data-testid="load-more"]').exists()).toBe(false);
+  });
+
+  it("points only the selected tab to its panel", async () => {
+    baseApi();
+    const { wrapper } = await mountAs(ADMIN);
+    const panel = wrapper.get('[role="tabpanel"]');
+    expect(wrapper.get('[data-testid="tab-open"]').attributes("aria-controls")).toBe(panel.attributes("id"));
+    expect(wrapper.get('[data-testid="tab-closed"]').attributes("aria-controls")).toBeUndefined();
+    expect(wrapper.get('[data-testid="tab-channels"]').attributes("aria-controls")).toBeUndefined();
   });
 
   it("says when a linked alert no longer exists", async () => {
@@ -331,6 +421,23 @@ describe("channels", () => {
 });
 
 describe("alerts badge store", () => {
+  it("drops a summary that was asked for before a newer one was applied", async () => {
+    baseApi();
+    await mountAs(ADMIN);
+    const store = useAlertsStore();
+    store.set({ unread: 1, open: 1 });
+    let resolveSlow: (r: Response) => void = () => undefined;
+    const slow = new Promise<Response>((r) => (resolveSlow = r));
+    const fetchMock = vi.fn(() => slow);
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = store.refresh(true);
+    // The user marks everything read while the poll is on its way.
+    store.set({ unread: 0, open: 1 });
+    resolveSlow(new Response(JSON.stringify({ unread: 5, open: 1, open_by_severity: {} }), { headers: { "Content-Type": "application/json" } }));
+    await pending;
+    expect(store.unread).toBe(0);
+  });
+
   it("refreshes in the background", async () => {
     const api = baseApi();
     await mountAs(ADMIN);

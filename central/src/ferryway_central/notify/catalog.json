@@ -83,8 +83,8 @@
       },
       "round_summary": {
         "name": "End of round summary",
-        "title": "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}",
-        "resolved": "Round {round} finished in {duration_s} s: {succeeded} succeeded, {failed} failed, {skipped} skipped. Per stack (duration / downtime): {stacks}"
+        "title": "Round {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime.",
+        "resolved": "Round {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime."
       }
     },
     "severities": {
@@ -96,8 +96,76 @@
     },
     "message": {
       "resolved": "Resolved",
+      "closedByUser": "Closed by an administrator",
+      "closedGone": "No longer monitored",
+      "operation": "Operation: {link}",
+      "reasonCode": "Failure code: {code}",
       "details": "Details: {link}",
       "testTitle": "Test message from Ferryway: channel {channel} works"
+    },
+    "reasons": {
+      "backup": {
+        "no_destination": "No destination is set up for this stack. Add a destination, then start the backup again.",
+        "destination_unreachable": "The destination could not be reached before the stop, so the stack was not stopped. Check the destination and try again.",
+        "destination_full": "The destination is almost full. Free some space or choose another destination.",
+        "destination_disabled": "The stack's destination is disabled, so the stack was not stopped. Enable the destination on the Destinations page, then try again.",
+        "destination_changed": "The stack's destination changed while the backup was being prepared. Nothing was stopped; start the backup again.",
+        "repository_missing": "The stack's repository was not found at its destination and is not created again, so the stack was not stopped. Check the destination's mount, folder and server.",
+        "repository_password": "The stack's repository does not open with the password derived from the master key, so the stack was not stopped. Check that the destination holds this installation's repository.",
+        "repository_busy": "Ferryway was maintaining the repository, so the stack was not stopped. Try again after the maintenance.",
+        "repository_not_ready": "The stack's repository is not ready, so the stack was not stopped. Open the destination's repositories to see why.",
+        "grant_mismatch": "The repository could not be opened for this node, so the stack was not stopped. Refresh the inventory and try again.",
+        "inventory_failed": "The node did not send a fresh inventory. Check that its agent is running.",
+        "definition_missing": "The stack definition could not be read. Open the stack page and read it again.",
+        "nothing_to_copy": "The stack has no volume or bind folder to copy (it has none, or all are excluded). Its definition stays saved in the catalogue.",
+        "unsafe_path": "A bind folder or volume of the stack is a system folder or holds the data of Docker. Exclude it from the backup in the stack settings; the details name it.",
+        "stack_missing": "The stack is no longer on the node.",
+        "node_revoked": "The node was revoked.",
+        "queue_expired": "The node was not available to start it in time.",
+        "closed_by_admin": "Closed as failed by an administrator: the node never reported the outcome.",
+        "cancelled": "Cancelled.",
+        "agent_outdated": "The agent on the node is too old for backups. Update the agent.",
+        "expired": "The node received the request too late and did not run it.",
+        "invalid": "The node refused the request: the stack differs from what Ferryway knows. Refresh the inventory and try again.",
+        "preflight_repo_missing": "The repository was not found at the destination. Nothing was stopped.",
+        "preflight_locked": "The repository was locked by another process. Nothing was stopped.",
+        "preflight_password": "The repository did not accept its password. Nothing was stopped.",
+        "preflight_unreachable": "The node could not reach the destination. Nothing was stopped.",
+        "preflight_parent": "The previous copy was not found in the repository. Nothing was stopped.",
+        "preflight_failed": "The check before the stop failed. Nothing was stopped.",
+        "stack_changed": "The stack changed on the node since the last inventory. Nothing was stopped; try again.",
+        "journal": "The node could not write its operation journal. Nothing was stopped.",
+        "stop": "A container could not be stopped. The stack was started again.",
+        "copy": "The copy failed. The stack was started again.",
+        "repository_unreachable": "The destination stopped answering during the copy. The stack was started again.",
+        "downtime_limit": "The copy reached the downtime limit and was stopped. The stack was started again. Raise the limit for this stack if the copy needs more time.",
+        "restart_unhealthy": "The stack did not become healthy after the restart. The copy is valid; check the stack now.",
+        "interrupted": "The agent or the node restarted during the operation. The stack was started again.",
+        "service_container": "The copy container could not be started on the node.",
+        "stack_deleted": "The stack was removed before the backup started. Nothing was stopped.",
+        "stack_moved": "The stack is now on another node. Nothing was stopped; start the backup there.",
+        "round_inactive": "The round of this backup is no longer active. Nothing was stopped.",
+        "node_not_connected": "The node disconnected while the backup was being prepared. Nothing was stopped; check that its agent runs.",
+        "timed_out": "The operation did not end in time on the node.",
+        "failed": "The operation failed on the node.",
+        "rejected": "The node refused the request.",
+        "unavailable": "Ferryway was not ready to run backups. Nothing was stopped; try again in a moment.",
+        "not_ready": "The stack's destination is not ready (its process is starting or stopped). Nothing was stopped; check the destination.",
+        "restic_failed": "The repository could not be prepared at the destination. Nothing was stopped; check the destination.",
+        "repository_locked": "The repository was locked at the destination. Nothing was stopped; try again later."
+      },
+      "catalog": {
+        "destination_unreachable": "The destination could not be reached or did not accept the write. Check the destination.",
+        "destination_invalid": "The destination's settings cannot be used for the catalog copy. Check them on the Destinations page.",
+        "kind_unsupported": "This kind of destination cannot hold the catalog copy.",
+        "catalog_not_found": "The catalog repository is missing at this destination although a copy was written there before; no new one is created. Check that the destination is mounted.",
+        "repository_locked": "The catalog repository was locked at the destination. The next copy tries again.",
+        "master_key_wrong": "The catalog repository at this destination does not open with this installation's master key.",
+        "catalog_export_failed": "The database could not be exported. The central's log has the details.",
+        "catalog_unknown_table": "The database could not be exported: it holds a table the catalog does not know.",
+        "catalog_no_schema": "The database could not be exported: it has no schema revision.",
+        "catalog_copy_failed": "The catalog copy failed. The central's log has the details."
+      }
     }
   },
   "it": {
@@ -184,8 +252,8 @@
       },
       "round_summary": {
         "name": "Riepilogo di fine giro",
-        "title": "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}",
-        "resolved": "Giro {round} finito in {duration_s} s: {succeeded} riusciti, {failed} falliti, {skipped} saltati. Per stack (durata / fermo): {stacks}"
+        "title": "Giro {round} finito in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo.",
+        "resolved": "Giro {round} finito in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo."
       }
     },
     "severities": {
@@ -197,8 +265,76 @@
     },
     "message": {
       "resolved": "Risolto",
+      "closedByUser": "Chiuso da un amministratore",
+      "closedGone": "Non più controllato",
+      "operation": "Operazione: {link}",
+      "reasonCode": "Codice dell'errore: {code}",
       "details": "Dettagli: {link}",
       "testTitle": "Messaggio di prova da Ferryway: il canale {channel} funziona"
+    },
+    "reasons": {
+      "backup": {
+        "no_destination": "Per questo stack non c'è una destinazione. Aggiungi una destinazione, poi avvia di nuovo il backup.",
+        "destination_unreachable": "La destinazione non era raggiungibile prima dell'arresto, quindi lo stack non è stato fermato. Controlla la destinazione e riprova.",
+        "destination_full": "La destinazione è quasi piena. Libera spazio o scegli un'altra destinazione.",
+        "destination_disabled": "La destinazione dello stack è disattivata, quindi lo stack non è stato fermato. Attiva la destinazione nella pagina Destinazioni, poi riprova.",
+        "destination_changed": "La destinazione dello stack è cambiata durante la preparazione del backup. Non è stato fermato niente; avvia di nuovo il backup.",
+        "repository_missing": "Il repository dello stack non è stato trovato sulla destinazione e non viene creato di nuovo, quindi lo stack non è stato fermato. Controlla il montaggio, la cartella e il server della destinazione.",
+        "repository_password": "Il repository dello stack non si apre con la password derivata dalla chiave madre, quindi lo stack non è stato fermato. Controlla che la destinazione contenga il repository di questa installazione.",
+        "repository_busy": "Ferryway stava eseguendo la manutenzione del repository, quindi lo stack non è stato fermato. Riprova al termine della manutenzione.",
+        "repository_not_ready": "Il repository dello stack non è pronto, quindi lo stack non è stato fermato. Apri i repository della destinazione per vedere il motivo.",
+        "grant_mismatch": "Non è stato possibile aprire il repository per questo nodo, quindi lo stack non è stato fermato. Aggiorna l'inventario e riprova.",
+        "inventory_failed": "Il nodo non ha inviato un inventario aggiornato. Controlla che il suo agente sia in esecuzione.",
+        "definition_missing": "Non è stato possibile leggere la definizione dello stack. Apri la pagina dello stack e leggila di nuovo.",
+        "nothing_to_copy": "Lo stack non ha volumi né cartelle in bind da copiare (non ne ha, o sono tutti esclusi). La sua definizione resta salvata nel catalogo.",
+        "unsafe_path": "Una cartella bind o un volume dello stack è una cartella di sistema o contiene i dati di Docker. Escludilo dal backup nelle impostazioni dello stack; i dettagli indicano quale.",
+        "stack_missing": "Lo stack non è più sul nodo.",
+        "node_revoked": "Il nodo è stato revocato.",
+        "queue_expired": "Il nodo non era disponibile per avviarla in tempo.",
+        "closed_by_admin": "Chiusa come fallita da un amministratore: il nodo non ha mai comunicato l'esito.",
+        "cancelled": "Annullata.",
+        "agent_outdated": "L'agente sul nodo è troppo vecchio per i backup. Aggiorna l'agente.",
+        "expired": "Il nodo ha ricevuto la richiesta troppo tardi e non l'ha eseguita.",
+        "invalid": "Il nodo ha rifiutato la richiesta: lo stack è diverso da come lo conosce Ferryway. Aggiorna l'inventario e riprova.",
+        "preflight_repo_missing": "Il repository non è stato trovato nella destinazione. Niente è stato fermato.",
+        "preflight_locked": "Il repository era bloccato da un altro processo. Niente è stato fermato.",
+        "preflight_password": "Il repository non ha accettato la sua password. Niente è stato fermato.",
+        "preflight_unreachable": "Il nodo non ha raggiunto la destinazione. Niente è stato fermato.",
+        "preflight_parent": "La copia precedente non è stata trovata nel repository. Niente è stato fermato.",
+        "preflight_failed": "Il controllo prima dell'arresto è fallito. Niente è stato fermato.",
+        "stack_changed": "Lo stack sul nodo è cambiato dall'ultimo inventario. Niente è stato fermato; riprova.",
+        "journal": "Il nodo non ha potuto scrivere il suo diario delle operazioni. Niente è stato fermato.",
+        "stop": "Non è stato possibile fermare un container. Lo stack è stato riavviato.",
+        "copy": "La copia è fallita. Lo stack è stato riavviato.",
+        "repository_unreachable": "La destinazione ha smesso di rispondere durante la copia. Lo stack è stato riavviato.",
+        "downtime_limit": "La copia ha raggiunto il limite di fermo ed è stata interrotta. Lo stack è stato riavviato. Alza il limite di questo stack se la copia richiede più tempo.",
+        "restart_unhealthy": "Dopo il riavvio lo stack non è tornato in salute. La copia è valida; controlla subito lo stack.",
+        "interrupted": "L'agente o il nodo si è riavviato durante l'operazione. Lo stack è stato riavviato.",
+        "service_container": "Non è stato possibile avviare sul nodo il container della copia.",
+        "stack_deleted": "Lo stack è stato rimosso prima che il backup partisse. Non è stato fermato nulla.",
+        "stack_moved": "Lo stack ora è su un altro nodo. Non è stato fermato nulla; avvia il backup da lì.",
+        "round_inactive": "Il giro di questo backup non è più attivo. Non è stato fermato nulla.",
+        "node_not_connected": "Il nodo si è scollegato durante la preparazione del backup. Non è stato fermato nulla; controlla che il suo agente sia avviato.",
+        "timed_out": "L'operazione non si è conclusa in tempo sul nodo.",
+        "failed": "L'operazione non è riuscita sul nodo.",
+        "rejected": "Il nodo ha rifiutato la richiesta.",
+        "unavailable": "Ferryway non era pronto per i backup. Non è stato fermato nulla; riprova tra poco.",
+        "not_ready": "La destinazione dello stack non è pronta (il suo processo si sta avviando o è fermo). Non è stato fermato nulla; controlla la destinazione.",
+        "restic_failed": "Non è stato possibile preparare il repository sulla destinazione. Non è stato fermato nulla; controlla la destinazione.",
+        "repository_locked": "Il repository era bloccato sulla destinazione. Non è stato fermato nulla; riprova più tardi."
+      },
+      "catalog": {
+        "destination_unreachable": "La destinazione non era raggiungibile o non ha accettato la scrittura. Controlla la destinazione.",
+        "destination_invalid": "Le impostazioni della destinazione non si possono usare per la copia del catalogo. Controllale nella pagina Destinazioni.",
+        "kind_unsupported": "Questo tipo di destinazione non può contenere la copia del catalogo.",
+        "catalog_not_found": "Il repository del catalogo manca su questa destinazione, anche se una copia vi era già stata scritta; non ne viene creato uno nuovo. Controlla che la destinazione sia montata.",
+        "repository_locked": "Il repository del catalogo era bloccato sulla destinazione. La prossima copia riprova.",
+        "master_key_wrong": "Il repository del catalogo su questa destinazione non si apre con la chiave madre di questa installazione.",
+        "catalog_export_failed": "Non è stato possibile esportare il database. I dettagli sono nel log del centrale.",
+        "catalog_unknown_table": "Non è stato possibile esportare il database: contiene una tabella che il catalogo non conosce.",
+        "catalog_no_schema": "Non è stato possibile esportare il database: non ha una revisione dello schema.",
+        "catalog_copy_failed": "La copia del catalogo non è riuscita. I dettagli sono nel log del centrale."
+      }
     }
   }
 }

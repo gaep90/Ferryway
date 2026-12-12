@@ -140,6 +140,16 @@ def origin(url: str) -> tuple[str, str, int | None]:
     return scheme, (parts.hostname or "").lower(), port
 
 
+def address(url: str) -> tuple[str, str, int | None, str, str]:
+    """Where the stored secrets of a channel are sent: scheme, host and port (as
+    :func:`origin`), path (a trailing ``/`` ignored, an empty path is ``/``) and query. Any
+    change of these is a change of address (owner decision of 11 Dec: the secrets must be
+    entered again)."""
+    parts = urlsplit(url)
+    path = parts.path.rstrip("/") or "/"
+    return (*origin(url), path, parts.query)
+
+
 def template_placeholders(template: str) -> set[str]:
     return set(_PLACEHOLDER.findall(template))
 

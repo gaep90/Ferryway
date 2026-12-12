@@ -100,6 +100,18 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
   "resolved" one (both sides lock the delivery row, so exactly one of them queues it). The
   worker locks the channel row first (`FOR NO KEY UPDATE`), in the same order as a channel
   update or deletion.
+- The closing message says why the alert closed (`closed_by`): `system` the condition ended
+  ("Resolved" and the event's resolved title); `gone` what the alert is about was removed or
+  is no longer watched (a revoked or deleted node for `node_unreachable` and
+  `certificate_not_renewed`, a destination that is no longer a catalog copy target): "No
+  longer monitored" and the open title; a user id an administrator closed it by hand: "Closed
+  by an administrator" and the open title (the problem may still be there; the node monitor
+  opens a new alert on its next tick if it is). The delivery kind stays `resolved` in the
+  data model; the web app shows it as "Closing" unless `closed_by` is `system`. The API
+  returns `closed_by` as `system`, `gone` or `user`.
+- List parameters that grow while an alert is open (`rounds` of `round_skipped`) are appended
+  by `raise_alert(..., append=...)` under the alert's row lock, so parallel calls lose no
+  entry (last 50 kept).
 - Parameter values: strings (at most 200 characters), numbers, booleans, null, lists of strings.
   Keys that look like secrets are refused, as in the audit log. Hooks pass names, ids, times and
   counts only: never definitions, variables, passwords or log lines.
@@ -118,8 +130,16 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
 - A delivery whose message cannot be prepared (an unexpected error before the send) counts as a
   failed attempt with code `other`, so it ends `failed` instead of coming back forever.
 - Sends run one at a time. A channel that times out or cannot be reached is not tried again in
-  the same run: its other messages wait for the next run, so a dead channel costs at most one
-  timeout per run. The HMAC timestamp is taken at the moment of each request.
+  the same run: its other messages wait for the next run, and the due list is read again
+  without that channel (up to 20 attempts per run), so a burst of messages for a dead channel
+  does not hold up the others; a dead channel costs at most one timeout per run. Each request
+  has an overall deadline of 12 s (`TIMEOUT` 10 s applies to each connect, read or write phase
+  only; a receiver that answers one byte at a time is cut, code `timeout`). 12 s stays below
+  the 15 s a loop gets to finish at shutdown. The HMAC timestamp is taken at the moment of each
+  request.
+- `retry_after` (Telegram body or `Retry-After` header, in seconds) counts only when it is a
+  finite number above 0 and is capped at 1 hour (`nan`, `inf` or `1e20` are ignored, so the
+  delivery still ends `failed` after its last attempt).
 - At least once: a central that stops between the send and the database update sends that
   message again after the restart.
 - Unknown operations: an operation in `unknown` whose `finished_at` (set by every path to
@@ -131,10 +151,14 @@ The models live in their own module, imported by `ferryway_central/db/__init__.p
 
 ## Channels
 
-Message (both channels): severity label, the event title in the channel's language with its
-parameters, then the link to the alert when a public web address is set (setting
-`alerts.web_url`, for example `https://ferryway.example.test`). The alert page links to the
-operation. A "resolved" message uses the event's resolved title.
+Message (both channels): severity label (or how the alert closed, see "Raising and closing"),
+the event title in the channel's language with its parameters, what happened (the failure
+code of `backup_failed` and `catalog_copy_failed` explained from `activity.reasons` and
+`alerts.catalogReasons`; an unknown code reads "Failure code: <code>"; not repeated in a
+"resolved" message), then, when a public web address is set (setting `alerts.web_url`, for
+example `https://ferryway.example.test`), the link to the operation (`/activity/<id>`, when
+the alert has one) and the link to the alert. The alert page shows the same reason and links
+to the operation page. A "resolved" message uses the event's resolved title.
 
 ### Telegram
 
@@ -152,7 +176,8 @@ operation. A "resolved" message uses the event's resolved title.
 
 - URL (`http` or `https`), method `POST`, `PUT`, `PATCH` or `GET` (no body), up to 20 headers,
   body format `json`, `form` or `text`, body template, optional HMAC secret.
-- Placeholders `{{name}}`, fixed list: `event`, `severity`, `state` (`open`, `resolved`, `test`),
+- Placeholders `{{name}}`, fixed list: `event`, `severity`, `state` (`open`, `resolved`,
+  `closed` for a closing message that is not a resolution, `test`),
   `title`, `message`, `node`, `stack`, `link`, `alert_id`, `time` (ISO 8601, UTC). Replaced by a
   regular expression, never by string formatting; an unknown placeholder is refused at save.
   In a `json` body each value is JSON-string escaped (the template puts the quotes); in `form`
@@ -163,7 +188,7 @@ operation. A "resolved" message uses the event's resolved title.
 - HMAC: `X-Ferryway-Timestamp: <unix seconds>` and `X-Ferryway-Signature: sha256=<hex>` where the
   MAC is HMAC-SHA256(secret, `<timestamp>.<exact body bytes>`).
 - Redirects are not followed (a 3xx is a failure), the response body is read up to 64 KiB and
-  discarded, timeout 10 s. Success: any 2xx.
+  discarded, timeout 10 s per phase and 12 s overall. Success: any 2xx.
 - WhatsApp: through the user's own gateway, configured as a webhook. No gateway is named in the code.
 
 ### Secrets in channel parameters
@@ -173,9 +198,11 @@ operation. A "resolved" message uses the event's resolved title.
   hint). The body template and header names are shown: secrets belong in headers or the HMAC
   secret. A field left empty on update keeps the stored value, and an omitted field (webhook
   method, body format, headers, template; Telegram server) keeps the stored one. Stored secrets
-  only go to the destination they were entered for: when the scheme, host or port of the
-  Telegram server or of the webhook URL changes, the token, every header value and the signing
-  secret must be entered again (or the secret removed), otherwise `secrets_required`.
+  only go to the address they were entered for (owner decision of 11 Dec: a changed address
+  needs the secrets again): when the webhook URL (scheme, host, port, path or query) or the
+  Telegram server URL changes, the token, every header value and the signing secret must be
+  entered again (or the secret removed), otherwise `secrets_required`. Compared after
+  normalising: scheme and host lower case, default port, a trailing `/` of the path ignored.
 - Error codes stored and shown are fixed (`timeout`, `unreachable`, `tls`, `http_<status>`,
   `telegram_refused`, `redirect`, `decrypt_failed`, `other`); exception text from the HTTP client is
   never stored or logged. The HTTP client's own request logger is silenced for these calls.
@@ -207,7 +234,7 @@ otherwise 503 `{"status": "unavailable"}`. No names, counts or versions (it is u
   calls the failure URL when set, otherwise nothing (the missing ping makes the external monitor
   raise its own alarm, specification). The scheduling stage calls it only after a round where
   every stack succeeded (owner decision of 10 Dec) or, for the failure URL, otherwise.
-- `GET`, 10 s timeout, no redirects, success on 2xx. 1 attempt plus 3 retries after 10 s, 30 s,
+- `GET`, 10 s timeout per phase and 12 s overall, no redirects, success on 2xx. 1 attempt plus 3 retries after 10 s, 30 s,
   90 s. Returns a result with a fixed code.
 - The URLs are treated as secrets (push monitors carry a token in them, for example Uptime Kuma's
   Push monitor `/api/push/<token>`): never logged or returned. `validate_ping_url` checks the
@@ -276,20 +303,39 @@ placeholders. A new language needs no Python change.
     finishes, a loop still busy after 15 s is cancelled. The worker stops between deliveries.
     The central's Compose file sets `stop_grace_period: 30s` (the Compose default is 10 s,
     Compose file reference, `stop_grace_period`), so the loops finish before SIGKILL.
-21. Stored secrets are tied to the destination's scheme, host and port (`secrets_required`);
-    a path or query change on the same host keeps them. Telegram `api_url`: omitted keeps the
+21. Stored secrets are tied to the whole address (`secrets_required`): scheme, host, port,
+    path and query of the webhook URL, the Telegram server URL (owner decision of 11 Dec). A
+    path or query change on the same host is a new address: on a shared receiver
+    (`https://hooks.example.test/tenant-a` to `/tenant-b`) the stored header values and the
+    signing secret would otherwise reach another party. Telegram `api_url`: omitted keeps the
     stored server, `null` selects the public one (the web form always sends it).
 22. The node monitor decides from the open alerts in the database, not from memory: a failed
     write is retried on the next tick, and after a manual close of an alert whose condition
     lasts, the next tick (15 s) opens a new alert with a new message.
 23. Unknown copy: one alert per snapshot (key `repository:<id>:snapshot:<id>`): every unknown
     copy may be a forged one (specification, threat table), so each gets its own message.
+    Closing it by hand acknowledges that snapshot: while a closed alert of the same key closed
+    by an administrator is kept (alert retention, 90 days by default), later scans raise
+    nothing for it, also after a restart (the in-process set of the backup service is only a
+    cheap guard). After the purge, a snapshot still in the repository is reported again.
+    Owner question.
 24. `stack_not_restarted` carries the container name and the last state the calling stage reports;
-    `round_summary` carries the round duration and, per stack, "name (duration s / downtime s)"
+    `round_summary` carries the counts, the round duration and the stacks grouped by outcome
+    (`stacks_succeeded`, `stacks_failed`, `stacks_skipped`, each entry "name (duration s /
+    downtime s)"; an empty group reads as a dash). `RoundStack` has an `outcome`: `succeeded`;
+    `failed`, `incomplete` and `unknown` are listed as failed (an incomplete copy makes the
+    round not successful, owner decision of 11 Dec); `skipped` and `cancelled` as skipped
     (specification: backup steps and end of round summary).
 25. The manual close locks the alert row like the system close (`FOR UPDATE` on PostgreSQL).
-26. Messages link to the alert; the alert page shows the operation id. A link to the operation
-    follows when an operations page exists.
+26. Messages link to the alert and, when the alert has one, to its operation
+    (`/activity/<id>`); the alert page links to the operation page.
+27. Read marks are inserted with `ON CONFLICT DO NOTHING` on `(alert_id, user_id)`, so two tabs
+    or a double click never fail on the unique index.
+28. The badge store applies summaries in the order they were asked for: an older poll that
+    answers late cannot bring back a stale count. The alerts list refreshes in the background
+    the rows already shown (up to 200, older pages included), so "show older" pages are not
+    dropped by the 30 s poll. Only the selected tab has `aria-controls`. On narrow screens the
+    menu button shows a dot and "N unread alerts" in its name.
 
 ## Integration (11 Dec)
 
@@ -318,16 +364,23 @@ Stage 7 was built on an older base and replayed onto `main` after stages 5, 6, 1
    `coalesce(unknown_since, finished_at)`. The stage 6 hook `operation_unknown` is a no-op in
    the adapter (the worker raises and closes the alert every minute).
 5. **Unknown copy:** the orphan scan collects unknown snapshots and raises their alerts after
-   the scan of each repository, outside its database session.
+   the scan of each repository, outside its database session. The scan locks the operation
+   (as the result handler does) and checks again for its copy before inserting one; an insert
+   that still loses on the unique `(repository, snapshot)` index is skipped in a savepoint and
+   the scan goes on. The result handler treats the same conflict as a reused snapshot id
+   (warning `snapshot_reused`).
 6. **Catalog copy (stage 11):** new lasting event `catalog_copy_failed`, severity high (owner
    question: the specification's table has no row for it). Raised and closed in the
-   transaction that records the copy state. Closing an alert by hand (`alert.close`) and the
+   transaction that records the copy state. A round that lists its targets closes, as "no
+   longer monitored", the alerts of destinations that are no longer targets (deleted, disabled,
+   or of a kind that cannot hold the catalog); a round with no target at all closes them all. Closing an alert by hand (`alert.close`) and the
    purge (`alerts.purge`) no longer count as configuration changes for the catalog copy;
    channel changes still do.
 7. **Destination and repository failures** (stage 5: rclone down for 10 minutes, repository
    missing, password mismatch) have no event of their own in the specification: they surface
    as `backup_failed` (reason `destination_unreachable`, `repository_missing`,
-   `repository_password`) and `catalog_copy_failed`. Owner question.
+   `repository_password`) and `catalog_copy_failed`; the message and the alert page explain
+   the reason code. Owner question.
 8. **Restore (stage 10):** the central side is not built; no hook to wire. The stage 10
    central design calls `stack_not_restarted` and `stack_restarted` (its points on restore
    outcomes).
