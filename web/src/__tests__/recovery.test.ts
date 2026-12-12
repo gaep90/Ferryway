@@ -252,6 +252,19 @@ describe("settings: catalog copy", () => {
     w.unmount();
   });
 
+  it("says no copy was written yet while the first one is scheduled", async () => {
+    mockApi({
+      "GET /portainer-instances": { body: [] },
+      "GET /recovery/catalog": { body: { state: {}, pending: true, keep: 30 } },
+      "GET /recovery/report": { body: { report: null } },
+    });
+    const { wrapper: w } = await mountSettings(ADMIN, "it");
+    const text = w.get('[data-testid="catalog-no-targets"]').text();
+    expect(text).toContain("Non è ancora stata scritta nessuna copia del catalogo.");
+    expect(text).not.toContain("nessuna destinazione");
+    w.unmount();
+  });
+
   it("is not shown to observers", async () => {
     const api = mockApi({ "GET /portainer-instances": { body: [] } });
     const { wrapper: w } = await mountSettings(OBSERVER);

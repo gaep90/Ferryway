@@ -126,7 +126,8 @@ function lastCopy(target: CatalogTargetState): string {
     <template v-else>
       <UiAlert v-if="generalError" variant="error" data-testid="catalog-general-error">{{ codeText(generalError.code) }}</UiAlert>
       <p v-if="!targets.length" class="text-sm text-foreground-soft" data-testid="catalog-no-targets">
-        {{ t("recovery.panel.noTargets") }}
+        <!-- A copy is scheduled (a destination was just added, say): "no destination" would be wrong. -->
+        {{ t(copyState.pending ? "recovery.panel.noCopyYet" : "recovery.panel.noTargets") }}
       </p>
       <ul v-else class="space-y-2" data-testid="catalog-targets">
         <li

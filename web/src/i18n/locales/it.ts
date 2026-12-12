@@ -1454,6 +1454,7 @@ const it: MessageSchema = {
       intro:
         "Una copia cifrata del catalogo di questo centrale viene scritta su ogni destinazione dopo ogni giro e pochi minuti dopo ogni modifica alla configurazione. Con questa e con la chiave madre si ricostruisce un Ferryway nuovo dopo una perdita.",
       noTargets: "Non c'è ancora nessuna destinazione: la copia del catalogo parte quando aggiungi la prima.",
+      noCopyYet: "Non è ancora stata scritta nessuna copia del catalogo.",
       ok: "Aggiornata",
       failed: "Non riesce",
       lastCopy: "Ultima copia: {date}.",

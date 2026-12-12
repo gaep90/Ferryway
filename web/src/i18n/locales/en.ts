@@ -1455,6 +1455,7 @@ const en = {
       intro:
         "An encrypted copy of this central's catalog is written to every destination after every round and a few minutes after every configuration change. With it and the master key a new Ferryway is rebuilt after a loss.",
       noTargets: "No destination yet: the catalog copy starts when the first destination is added.",
+      noCopyYet: "No catalog copy has been written yet.",
       ok: "Up to date",
       failed: "Failing",
       lastCopy: "Last copy: {date}.",
