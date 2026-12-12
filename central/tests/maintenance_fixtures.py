@@ -289,3 +289,21 @@ def snap(
         "tags": tags or [],
         "paths": paths or ["/data"],
     }
+
+
+async def drain(svc: Any, lane: str | None = None) -> int:
+    """Run every maintenance job that may run now, one after the other, in the caller's task
+    (the lanes do the same in the background). Test helper only."""
+    from ferryway_central.clock import utcnow
+
+    ran = 0
+    for name in (lane,) if lane else ("quick", "heavy"):
+        while True:
+            job = await svc._take(name)
+            if job is None:
+                break
+            await svc._run(job)
+            ran += 1
+    if lane in (None, "heavy"):
+        await svc._advance_passes(utcnow())
+    return ran

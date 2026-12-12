@@ -114,6 +114,22 @@ async def _set_status(world: World, copy_id: str, status: str) -> None:
         await db.commit()
 
 
+async def _add_gone_unknown(world: World, snapshot_id: str, at: Any) -> None:
+    from ferryway_central.db.models_maintenance import UnknownSnapshot
+
+    async with world.sessions() as db:
+        db.add(
+            UnknownSnapshot(
+                repository_id=world.repository_id,
+                snapshot_id=snapshot_id,
+                first_seen_at=at,
+                last_seen_at=at,
+                gone_at=at,
+            )
+        )
+        await db.commit()
+
+
 async def _add(world: World, at: Any, data: str, meta: str) -> Any:
     return await add_copy(world, at, data_id=data, meta_id=meta)
 
@@ -174,6 +190,9 @@ def test_pin_and_delete_by_hand(env: Env) -> None:
     r = client.post(f"/api/v1/copies/{older}/pin", json={"note": "keep for the audit"})
     assert r.status_code == 200 and r.json()["pinned"] is True
     assert next(x for x in copies(env) if x["id"] == older)["pin_note"] == "keep for the audit"
+    long_note = "n" * 120 + "\x07" + "o" * 79  # 200 characters with one control character
+    r = client.post(f"/api/v1/copies/{older}/pin", json={"note": long_note})
+    assert r.json()["pin_note"] == "n" * 120 + "o" * 79
     url = f"/api/v1/copies/{older}"
     r = client.request("DELETE", url, json={"name": "example"})
     assert r.status_code == 403  # step-up first
@@ -217,6 +236,13 @@ def test_repositories_unknown_snapshots_and_passes(env: Env) -> None:
     env.wait_final(r.json()["operation_id"])
     unknown = client.get("/api/v1/unknown-snapshots", params={"state": "open"}).json()
     assert [u["snapshot_id"] for u in unknown] == [hexid(77, "a")]
+    # The state filter is applied before the limit: a newer row in another state comes first.
+    assert client.portal is not None
+    client.portal.call(_add_gone_unknown, env.world, hexid(78, "a"), c.now + timedelta(days=1))
+    one = client.get("/api/v1/unknown-snapshots", params={"state": "open", "limit": 1}).json()
+    assert [u["snapshot_id"] for u in one] == [hexid(77, "a")]
+    gone = client.get("/api/v1/unknown-snapshots", params={"state": "gone"}).json()
+    assert [u["snapshot_id"] for u in gone] == [hexid(78, "a")]
     assert unknown[0]["hostname"] == "nodeother" and unknown[0]["stack_name"] == "example"
     repo = client.get(f"/api/v1/repositories/{env.repo}/maintenance").json()
     assert repo["unknown_open"] == 1 and repo["last_forget_at"] is not None
@@ -318,19 +344,17 @@ def test_roles(env: Env) -> None:
             ("POST", f"/api/v1/stacks/{env.stack}/retention/apply", None),
             ("PUT", "/api/v1/retention/default", policy),
             ("POST", f"/api/v1/copies/{copy_id}/pin", {}),
+            ("POST", f"/api/v1/copies/{copy_id}/unpin", None),
+            ("POST", f"/api/v1/unknown-snapshots/{copy_id}/acknowledge", None),
             ("POST", f"/api/v1/repositories/{env.repo}/check", {}),
             ("POST", f"/api/v1/repositories/{env.repo}/prune", {}),
             ("PUT", "/api/v1/maintenance/window", {"weekday": 1, "at": "01:00"}),
             ("POST", "/api/v1/maintenance/run", None),
         ):
             assert obs.request(method, url, json=body).status_code == 403, url
-        r = obs.request(
-            "DELETE",
-            f"/api/v1/copies/{copy_id}",
-            json={"name": "example"},
-            headers=step_up(c, secret),
-        )
-        assert r.status_code == 403
+        for url in (f"/api/v1/copies/{copy_id}", f"/api/v1/unknown-snapshots/{copy_id}"):
+            r = obs.request("DELETE", url, json={"name": "example"}, headers=step_up(c, secret))
+            assert r.status_code == 403, url
 
 
 def test_no_secret_in_answers(env: Env) -> None:

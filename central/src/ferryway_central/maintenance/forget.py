@@ -13,11 +13,12 @@ Reconcile, for each listed snapshot, in this order:
    is recorded; the central's metadata write of a ``meta_pending`` copy is its own);
 5. anything else: unknown (stored once, alert once; never counted, never deleted by itself).
 
-Then: an unknown row no longer listed gets ``gone_at`` (its alert closes); a live copy whose
-data snapshot is gone becomes ``missing`` (the repository is "to verify", alert
-``copy_missing``); a copy whose metadata snapshot alone is gone gets ``meta_missing`` and goes
-back to ``meta_pending`` so stage 6 writes it again; a ``forget_pending`` copy whose ids are all
-gone becomes ``forgotten``.
+Then: an unknown row no longer listed gets ``gone_at`` (its alert closes); a ``missing`` copy
+whose data snapshot is listed again is live again (``ok``, or ``meta_pending`` without its
+metadata snapshot); a live copy whose data snapshot is gone becomes ``missing`` (the
+repository is "to verify", alert ``copy_missing``); a copy whose metadata snapshot alone is
+gone gets ``meta_missing`` and goes back to ``meta_pending`` so stage 6 writes it again; a
+``forget_pending`` copy whose ids are all gone becomes ``forgotten``.
 
 Forgetting is restartable: the chosen copies become ``forget_pending`` and are committed before
 restic runs; ``forget`` gets only ids of the listing taken under the same lock (restic 0.20.0
@@ -146,6 +147,10 @@ async def forget_repository(
         await plans.fill_retention_times(db, live)
         behind = plans.clock_behind(live, now)
         live_ids = {i for c in live for i in _ids(c)}
+        # A missing copy listed again is ours: it comes back below, never through adoption.
+        missing_ids = {
+            i for c in all_copies if c.status == CopyStatus.MISSING.value for i in _ids(c)
+        }
         leftover_ids = {i for c in all_copies if c.status in LEFTOVER_STATES for i in _ids(c)}
         await db.rollback()
     if behind:
@@ -155,7 +160,7 @@ async def forget_repository(
     unknown_snaps: dict[str, dict[str, Any]] = {}
     leftovers: set[str] = set()
     for snapshot_id, snap in listed.items():
-        if snapshot_id in live_ids:
+        if snapshot_id in live_ids or snapshot_id in missing_ids:
             continue
         if snapshot_id in leftover_ids:
             leftovers.add(snapshot_id)
@@ -169,12 +174,30 @@ async def forget_repository(
     alerts_hook = runtime.maintenance_alerts
     detail: dict[str, Any] = {}
     async with runtime.session_factory() as db:
+        # Row locks (PostgreSQL): a pin or delete by hand committed meanwhile is seen, and one
+        # that comes later waits for this plan and then finds the copy no longer live.
         copies = list(
-            await db.scalars(select(BackupCopy).where(BackupCopy.repository_id == repository_id))
+            await db.scalars(
+                select(BackupCopy)
+                .where(BackupCopy.repository_id == repository_id)
+                .with_for_update()
+            )
         )
         missing: list[BackupCopy] = []
+        found_again = 0
         for copy in copies:
-            if copy.status in LIVE_COPY_STATES:
+            if copy.status == CopyStatus.MISSING.value and copy.data_snapshot_id in listed:
+                # An earlier listing was wrong or empty: the copy is live again. The repository
+                # stays "to verify" until a check passes.
+                found_again += 1
+                if copy.meta_snapshot_id and copy.meta_snapshot_id in listed:
+                    copy.status = CopyStatus.OK.value
+                else:
+                    if copy.meta_snapshot_id:
+                        copy.warnings = sorted({*(copy.warnings or []), plans.META_MISSING})
+                    copy.meta_snapshot_id = None
+                    copy.status = CopyStatus.META_PENDING.value
+            elif copy.status in LIVE_COPY_STATES:
                 if copy.data_snapshot_id not in listed:
                     copy.status = CopyStatus.MISSING.value
                     missing.append(copy)
@@ -207,6 +230,10 @@ async def forget_repository(
             await st.log_line(
                 db, operation_id, "error", f"{len(missing)} copies are missing from the repository"
             )
+        if found_again:
+            await st.log_line(
+                db, operation_id, "info", f"{found_again} missing copies are listed again"
+            )
 
         # 4. Plan.
         live = [c for c in copies if c.status in LIVE_COPY_STATES]
@@ -222,8 +249,10 @@ async def forget_repository(
             copy.retention_reasons = reasons
             copy.retention_at = now
         refused: dict[str, str] = {}
-        if only is not None:
-            chosen: list[BackupCopy] = []
+        chosen: list[BackupCopy] = []
+        if unknown_ids is not None and only is None:
+            pass  # a delete of unknown snapshots forgets only them (and our own leftovers)
+        elif only is not None:
             for copy_id in sorted(only):
                 wanted = view.copies.get(copy_id)
                 if wanted is None:
@@ -266,6 +295,7 @@ async def forget_repository(
             "kept": len(view.plan.keep),
             "deferred": len(view.deferred),
             "missing": len(missing),
+            "found_again": found_again,
             "unknown": len(unknown_snaps),
         }
         if refused:

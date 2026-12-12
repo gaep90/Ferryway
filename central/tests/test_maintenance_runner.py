@@ -8,15 +8,17 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import settings_store
+from ferryway_central.db import engine as db_engine
 from ferryway_central.db.models import Operation
 from ferryway_central.db.models_destinations import DataGrant
 from ferryway_central.db.models_maintenance import MaintenancePass, RepositoryCheckState
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.destinations.locks import LOCKS
+from ferryway_central.ids import uuid7
 from ferryway_central.maintenance import locks
 from ferryway_central.maintenance import settings as ms
 from ferryway_central.maintenance import state as st
@@ -28,6 +30,7 @@ from tests.maintenance_fixtures import (
     World,
     add_copy,
     add_stack,
+    drain,
     hexid,
     make_world,
 )
@@ -122,7 +125,7 @@ async def test_window_opens_a_pass_that_waits_for_rounds(world: World, clk: Cloc
     parents = await ops(world, "maintenance")
     children = [o for o in await ops(world) if o.parent_id == parents[0].id]
     assert sorted(o.type for o in children) == ["check", "forget", "prune"]
-    await svc.drain()
+    await drain(svc)
     (row,) = await passes(world)
     assert (row.state, row.done, row.failed, row.skipped) == ("done", 1, 0, 0)
     assert {o.status for o in await ops(world)} == {"succeeded"}
@@ -159,7 +162,7 @@ async def test_missed_window_runs_late_once(world: World, clk: Clock) -> None:
     await svc.tick()
     (row,) = await passes(world)
     assert (row.trigger, row.window_at) == ("late", datetime(2026, 11, 29, 4, 0, tzinfo=UTC))
-    await svc.drain()
+    await drain(svc)
     clk.advance(minutes=10)
     await svc.tick()
     assert len(await passes(world)) == 1
@@ -202,13 +205,15 @@ async def test_busy_repository_is_deferred_until_the_deadline(world: World, clk:
         await db.commit()
     svc = service(world)
     pass_id = await svc.run_now("system")
-    await svc.drain()
+    await drain(svc)
     (row,) = await passes(world)
     assert row.state == "running"
     parent = (await ops(world, "maintenance"))[0]
     assert parent.status == "pending" and parent.detail == "waiting: busy"
+    clk.advance(minutes=11)
+    await drain(svc)  # deferred a second time: still one deferred job
     clk.advance(hours=25)
-    await svc.drain()
+    await drain(svc)
     (row,) = await passes(world)
     assert row.id == pass_id and (row.state, row.skipped, row.deferred) == ("incomplete", 1, 1)
     parent = (await ops(world, "maintenance"))[0]
@@ -262,7 +267,9 @@ async def _op(world: World, status: str, type_: str = "backup") -> UUID:
 
 async def test_lock_refused_while_a_backup_holds_its_shared_lock(world: World) -> None:
     assert await _try(world) is None
-    op_id = await _op(world, "running")
+    # Pending (being prepared): only the shared row refuses, no operation is in flight.
+    op_id = await _op(world, "pending")
+    assert await _try(world) is None
     async with world.sessions() as db:
         db.add(
             ResourceLock(
@@ -275,6 +282,33 @@ async def test_lock_refused_while_a_backup_holds_its_shared_lock(world: World) -
         await db.commit()
     assert await _try(world) == "busy"
     assert not LOCKS.in_maintenance(world.repository_id)
+
+
+async def test_sqlite_writer_waiting_for_the_guard_defers_maintenance(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite: a backup start holds its write transaction and waits for the stage 5 guard that
+    maintenance holds; maintenance's own transaction then times out. That is "busy" (the job is
+    deferred), never a failure."""
+    original = world.runtime.session_factory
+    bind = original.kw["bind"]
+    if bind.dialect.name != "sqlite":
+        pytest.skip("SQLite only: PostgreSQL waits on the row lock instead")
+    monkeypatch.setattr(db_engine, "SQLITE_BUSY_TIMEOUT_MS", 200)
+    fast = db_engine.create_engine(bind.url.render_as_string(hide_password=False))
+    try:
+        world.runtime.session_factory = async_sessionmaker(fast, expire_on_commit=False)
+        async with original() as other:
+            await other.execute(text("SELECT 1"))  # BEGIN IMMEDIATE: the write lock is held
+            with pytest.raises(locks.BusyError) as err:
+                async with locks.hold(world.runtime, world.repository_id, uuid7()):  # type: ignore[arg-type]
+                    pass
+            await other.rollback()
+        assert err.value.reason == "busy"
+        assert not LOCKS.in_maintenance(world.repository_id)
+    finally:
+        world.runtime.session_factory = original
+        await fast.dispose()
 
 
 async def test_lock_refused_while_a_restore_parent_holds_its_shared_lock(world: World) -> None:
@@ -355,6 +389,45 @@ async def test_startup_recovery(world: World, clk: Clock) -> None:
         state = await db.get(RepositoryCheckState, st.repository_target(world.repository_id))
     assert state is not None and state.unlock_needed
     assert (await passes(world))[0].state == "incomplete"
+
+
+async def test_manual_pass_is_recorded_as_its_requester(world: World, clk: Clock) -> None:
+    svc = service(world)
+    pass_id = await svc.run_now("admin-example")
+    async with world.sessions() as db:
+        row = await db.get(MaintenancePass, pass_id)
+        assert row is not None and row.requested_by == "admin-example"
+    assert {o.requested_by for o in await ops(world)} == {"admin-example"}
+
+
+async def test_a_window_job_waiting_for_a_round_does_not_block_manual_jobs(
+    world: World, clk: Clock
+) -> None:
+    await add_copy(world, clk.now - timedelta(days=1), data_id=hexid(1, "d"))
+    svc = service(world)
+    await svc.run_now("system")
+    rounds: Rounds = world.runtime.rounds_gate
+    rounds.running = True  # a round started after the pass did
+    await svc.request_check(world.repository_id, "system", read_all=False)
+    assert await drain(svc, "heavy") == 1
+    (check_op,) = [o for o in await ops(world, "check") if o.parent_id is None]
+    assert check_op.status == "succeeded"
+    assert (await ops(world, "maintenance"))[0].status == "pending"
+    rounds.running = False
+    assert await drain(svc, "heavy") == 1
+    assert (await ops(world, "maintenance"))[0].status == "succeeded"
+
+
+async def test_after_round_reuses_a_queued_forget(world: World, clk: Clock) -> None:
+    svc = service(world)
+    first = await svc.request_forget(world.repository_id, "system", reason="round")
+    first.settled.set()  # as if deferred: after_round must not wait for it
+    await svc.after_round([world.stack_id])
+    assert len(await ops(world, "forget")) == 1
+    # A delete by hand is other work: the round queues its own forget.
+    svc2 = service(world)
+    await svc2.request_forget(world.repository_id, "system", only={uuid7()})
+    assert svc2._queued_forget(world.repository_id) is None
 
 
 async def test_after_round_forgets_and_returns(world: World, clk: Clock) -> None:

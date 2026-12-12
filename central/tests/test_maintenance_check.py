@@ -145,6 +145,18 @@ async def test_stale_lock_is_removed_once(world: World) -> None:
     assert (res.outcome, res.reason) == ("not_run", "locked")
 
 
+async def test_a_stale_lock_does_not_make_the_probe_fail(world: World) -> None:
+    # A prune killed mid-run leaves an exclusive lock: "cat config" without --no-lock exits 11
+    # (restic 0.20.0, checked in restic/restic:0.20.0). The probe reads without a lock, and the
+    # check itself clears the stale lock and runs again.
+    fake: FakeAccess = world.runtime.maintenance_access
+    fake.write(world.repository_id, {"snapshots": [], "locked": True})
+    assert (await run_check(world)).outcome == "passed"
+    calls = fake.state(world.repository_id)["calls"]
+    assert calls[0][:2] == ["cat", "config"] and "--no-lock" in calls[0]
+    assert [c[0] for c in calls] == ["cat", "check", "unlock", "check"]
+
+
 async def test_changing_the_number_of_subsets_restarts_the_cycle(world: World) -> None:
     for _ in range(3):
         await run_check(world)

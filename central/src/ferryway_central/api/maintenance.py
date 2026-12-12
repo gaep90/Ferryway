@@ -14,7 +14,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, settings_store
@@ -396,8 +396,11 @@ async def put_default(
 # --- copies ---------------------------------------------------------------------------------
 
 
+PIN_NOTE_MAX = 200
+
+
 class PinIn(Input):
-    note: Annotated[str | None, Field(max_length=200)] = None
+    note: Annotated[str | None, Field(max_length=PIN_NOTE_MAX)] = None
 
 
 class CopyPinOut(BaseModel):
@@ -407,7 +410,9 @@ class CopyPinOut(BaseModel):
 
 
 async def _copy(db: AsyncSession, copy_id: UUID) -> BackupCopy:
-    copy = await db.get(BackupCopy, copy_id)
+    # Row lock (PostgreSQL): a forget step planning this repository holds its copies until
+    # it commits; then the copy may no longer be live (404), never pinned while forgotten.
+    copy = await db.get(BackupCopy, copy_id, with_for_update=True)
     if copy is None or copy.status not in LIVE_COPY_STATES:
         raise StackError("copy not found", status=404, code="not_found")
     return copy
@@ -421,7 +426,7 @@ async def pin_copy(
     copy.pinned = True
     copy.pinned_at = utcnow()
     copy.pinned_by = str(admin.id)
-    copy.pin_note = unknowns.clean(body.note)[:200] if body.note else None
+    copy.pin_note = unknowns.clean(body.note, limit=PIN_NOTE_MAX) if body.note else None
     await _audit(db, request, admin, "copy.pin", f"copy:{copy_id}", {"stack": str(copy.stack_id)})
     await db.commit()
     return CopyPinOut(id=copy.id, pinned=True, pin_note=copy.pin_note)
@@ -732,6 +737,23 @@ class UnknownOut(BaseModel):
     gone_at: datetime | None
 
 
+# The SQL form of :func:`_unknown_state` (same precedence: removed, gone, acknowledged).
+_UNKNOWN_STATE: dict[str, ColumnElement[bool]] = {
+    "removed": UnknownSnapshot.removed_at.is_not(None),
+    "gone": and_(UnknownSnapshot.removed_at.is_(None), UnknownSnapshot.gone_at.is_not(None)),
+    "acknowledged": and_(
+        UnknownSnapshot.removed_at.is_(None),
+        UnknownSnapshot.gone_at.is_(None),
+        UnknownSnapshot.acknowledged_at.is_not(None),
+    ),
+    "open": and_(
+        UnknownSnapshot.removed_at.is_(None),
+        UnknownSnapshot.gone_at.is_(None),
+        UnknownSnapshot.acknowledged_at.is_(None),
+    ),
+}
+
+
 def _unknown_state(row: UnknownSnapshot) -> Literal["open", "acknowledged", "removed", "gone"]:
     if row.removed_at is not None:
         return "removed"
@@ -779,8 +801,9 @@ async def list_unknown(
     )
     if repository_id is not None:
         query = query.where(UnknownSnapshot.repository_id == repository_id)
-    rows = [_unknown_out(r, s) for r, s in await db.execute(query)]
-    return [r for r in rows if state is None or r.state == state]
+    if state is not None:
+        query = query.where(_UNKNOWN_STATE[state])
+    return [_unknown_out(r, s) for r, s in await db.execute(query)]
 
 
 async def _unknown(db: AsyncSession, unknown_id: UUID) -> tuple[UnknownSnapshot, Stack]:

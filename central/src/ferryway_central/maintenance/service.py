@@ -214,26 +214,12 @@ class MaintenanceService:
             if job.not_before is not None and job.not_before > now:
                 continue
             if job.kind in ("window", "catalog") and await self.runtime.rounds_gate.busy():
-                # Between jobs, no new window job starts while a round runs.
-                return None
+                # Between jobs, no new window job starts while a round runs; a manual check or
+                # prune queued behind it still may.
+                continue
             self._jobs[lane].remove(job)
             return job
         return None
-
-    async def drain(self, lane: str | None = None) -> int:
-        """Run every job that may run now, one after the other, in the caller's task (tests;
-        the lanes do the same in the background)."""
-        ran = 0
-        for name in (lane,) if lane else ("quick", "heavy"):
-            while True:
-                job = await self._take(name)
-                if job is None:
-                    break
-                await self._run(job)
-                ran += 1
-        if lane in (None, "heavy"):
-            await self._advance_passes(utcnow())
-        return ran
 
     def _queue(self, job: Job) -> None:
         self._jobs[job.lane].append(job)
@@ -403,6 +389,11 @@ class MaintenanceService:
             )
         jobs = []
         for repository_id in repos:
+            queued = self._queued_forget(repository_id)
+            if queued is not None:
+                # One still waits (deferred while the repository is busy): it is the same work.
+                jobs.append(queued)
+                continue
             try:
                 jobs.append(await self.request_forget(repository_id, audit.SYSTEM, reason="round"))
             except MaintenanceError:
@@ -414,6 +405,19 @@ class MaintenanceService:
                 asyncio.gather(*(j.settled.wait() for j in jobs)),
                 AFTER_ROUND_WAIT.total_seconds(),
             )
+
+    def _queued_forget(self, repository_id: UUID) -> Job | None:
+        """A queued plain forget (not a delete by hand) of this repository, not yet running."""
+        for job in self._jobs["quick"]:
+            if (
+                job.kind == "forget"
+                and job.repository_id == repository_id
+                and job.only is None
+                and job.unknown_ids is None
+                and not job.finished
+            ):
+                return job
+        return None
 
     # --- running a job -----------------------------------------------------------------------
 
@@ -701,6 +705,7 @@ class MaintenanceService:
                 failed=0,
                 skipped=0,
                 merged_windows=0,
+                requested_by=requested_by,
                 created_at=utcnow(),
             )
             db.add(row)
@@ -777,7 +782,7 @@ class MaintenanceService:
         row.deadline_at = now + timedelta(hours=hours)
         targets = await self._targets(db)
         row.total = len(targets)
-        requested_by = audit.SYSTEM
+        requested_by = row.requested_by or audit.SYSTEM
         jobs: list[Job] = []
         for kind, target_id, stack_id in targets:
             if kind == "repository":
@@ -873,7 +878,7 @@ class MaintenanceService:
         row.skipped = sum(1 for s in statuses if s == OperationStatus.SKIPPED.value)
         row.deferred = int(
             await db.scalar(
-                select(func.count())
+                select(func.count(func.distinct(OperationLog.operation_id)))
                 .select_from(OperationLog)
                 .join(Operation, Operation.id == OperationLog.operation_id)
                 .where(

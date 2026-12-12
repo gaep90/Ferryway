@@ -44,7 +44,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
-markers = ["slow: long simulations (stage 9 P14, about 20 minutes with restic); -m 'not slow' skips them"]
+# Slow simulations are left out by default; "-m slow" (given after these options) runs them.
+addopts = "-m 'not slow'"
+markers = ["slow: long simulations (stage 9 P14, about 20 minutes with restic); run with -m slow"]
 
 [tool.ruff]
 line-length = 100

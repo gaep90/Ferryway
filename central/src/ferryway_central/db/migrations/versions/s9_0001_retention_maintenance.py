@@ -92,6 +92,10 @@ def _has_column(table: str, column: str) -> bool:
     return any(c["name"] == column for c in sa.inspect(op.get_bind()).get_columns(table))
 
 
+def _has_index(table: str, name: str) -> bool:
+    return any(i["name"] == name for i in sa.inspect(op.get_bind()).get_indexes(table))
+
+
 def upgrade() -> None:
     op.create_table(
         "retention_policies",
@@ -217,6 +221,7 @@ def upgrade() -> None:
         sa.Column("failed", sa.Integer(), nullable=False),
         sa.Column("skipped", sa.Integer(), nullable=False),
         sa.Column("merged_windows", sa.Integer(), nullable=False),
+        sa.Column("requested_by", sa.String(64), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column("created_at", UTCDateTime(), nullable=False),
         sa.CheckConstraint(
@@ -238,8 +243,11 @@ def upgrade() -> None:
         sqlite_where=sa.text(LIVE),
         postgresql_where=sa.text(LIVE),
     )
+    # Shared with stage 10 (s10_0001), which defines it the same way: column and index.
     if not _has_column("operations", "parent_id"):
         op.add_column("operations", sa.Column("parent_id", sa.Uuid(), nullable=True))
+    if not _has_index("operations", op.f("ix_operations_parent_id")):
+        op.create_index(op.f("ix_operations_parent_id"), "operations", ["parent_id"])
     op.add_column("operations", sa.Column("maintenance_pass_id", sa.Uuid(), nullable=True))
 
     if _sqlite():
@@ -273,8 +281,13 @@ def downgrade() -> None:
         op.alter_column("operations", "node_id", existing_type=sa.Uuid(), nullable=False)
     # Plain ALTER TABLE ... DROP COLUMN (SQLite 3.35 or later, PostgreSQL), never a rebuild.
     op.execute("ALTER TABLE operations DROP COLUMN maintenance_pass_id")
+    # parent_id stays while stage 10 uses it (restore_id present); either revision may have
+    # dropped it already when it was downgraded first.
     if not _has_column("operations", "restore_id"):
-        op.execute("ALTER TABLE operations DROP COLUMN parent_id")
+        if _has_index("operations", op.f("ix_operations_parent_id")):
+            op.drop_index(op.f("ix_operations_parent_id"), table_name="operations")
+        if _has_column("operations", "parent_id"):
+            op.execute("ALTER TABLE operations DROP COLUMN parent_id")
     op.drop_index("ix_backup_copies_live", table_name="backup_copies")
     for name, _type in reversed(COPY_COLUMNS):
         op.execute(f"ALTER TABLE backup_copies DROP COLUMN {name}")

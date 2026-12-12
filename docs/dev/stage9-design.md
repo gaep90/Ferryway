@@ -300,7 +300,10 @@ Recorded by the implementation; none changes an owner decision.
     stage 10 tables that reference copies). A migration test on a populated database checks that
     no row is lost. PostgreSQL uses plain `ALTER TABLE`. The ORM keeps `node_id` typed as a UUID
     (`nullable=True` in the column), so agent-side code, which selects its operations by type,
-    is unchanged. `parent_id` is added only when absent (stage 10 adds it too).
+    is unchanged. `parent_id` and its index `ix_operations_parent_id` are added only when
+    absent, defined as stage 10 defines them (stage 10's revision must add them conditionally
+    too, whichever runs first). The downgrade drops them only when they are present and stage
+    10's `restore_id` is not.
 25. **One lock, one critical section.** Inside the stage 5 guard: the in-memory checks (grants in
     progress, maintenance, central writers), then the repository row lock and the exclusive
     `resource_locks` row, committed with the operation moving to `running`, then the in-memory
@@ -340,7 +343,7 @@ Recorded by the implementation; none changes an owner decision.
     Overview counts. The copies list computes reasons and states from the current plan.
 33. **Retention time** is stored the first time a plan sees the copy: the forget step, or a
     preview or copies list whose transaction commits. It is the same value either way.
-34. **Passes.** `deferred` counts the jobs deferred at least once. Maintenance operations still
+34. **Passes.** `deferred` counts the jobs deferred at least once (distinct operations). Maintenance operations still
     queued at a restart become `skipped` (`central_restarted`); the window catches them. Purge of
     forgotten copies, passes and maintenance operations after 180 days runs on the runner's
     hourly tick. A changed window sets `maintenance.checked_until` to now.
@@ -348,7 +351,8 @@ Recorded by the implementation; none changes an owner decision.
     the daily after-round forget is not repeated per day (one restic process per day and stack),
     and the unit test `test_daily_application_equals_one_plan` (50 seeded histories) shows that
     daily and weekly application end with the same copies. It takes about 19 minutes and is
-    marked `slow` (`-m "not slow"` leaves it out).
+    marked `slow`; `addopts` leaves slow tests out by default and
+    `./dev py-test-restic -m slow tests/test_retention_p14.py` runs it.
 36. **Requests that delete.** The step-up code is spent and committed before the forget is
     queued, so a replayed code queues nothing. A delete by hand of a copy that is not `ok`
     (its metadata still pending) is refused (`copy_meta_pending`, Resolved 8). An unknown
@@ -364,7 +368,33 @@ Recorded by the implementation; none changes an owner decision.
 39. **Web.** No new route: a "Retention" tab on the stack page (rules, preview, apply now, copies
     with reasons and actions), a "Maintenance" section in Settings, and a maintenance section on
     the Destinations page, each a component of its own under `components/maintenance/` mounted with
-    one line. Activity names the four types and shows "central" as their node.
+    one line. Activity names the four types and shows "central" as their node. The mount
+    lines in the shared views (stack page, Settings, Destinations, Activity, Operation) are the
+    only edits outside `components/maintenance/`, `lib/maintenance.ts` and `api/maintenance.ts`.
+40. **Review fixes (12 Dec).**
+    - The check's probe reads `cat config` with `--no-lock`: a stale exclusive lock (exit 11,
+      verified after a killed prune in `restic/restic:0.20.0`) no longer reads as
+      "unreachable"; the check itself clears it (unlock, then one retry).
+    - A delete of unknown snapshots forgets only those ids (and our own leftovers), never the
+      copies the current plan would forget.
+    - A `missing` copy whose data snapshot is listed again is live again (`ok`, or
+      `meta_pending` without its metadata snapshot) and never goes through orphan adoption, so
+      one wrong or empty listing loses nothing for good. The repository stays "to verify" until
+      a check passes (that check resolves the alert and sets it back to ready).
+    - The forget step reads the repository's copies with row locks (`SELECT ... FOR UPDATE`,
+      PostgreSQL), and pin, unpin and delete by hand read the copy the same way, so a pin
+      committed before the plan is seen and one that comes after finds the copy not live (404).
+    - SQLite: a backup start holds its write transaction while it waits for the stage 5 guard
+      held by maintenance; maintenance's own transaction then times out ("database is
+      locked"), which is `busy` (the job is deferred), not a failure. Other database errors
+      are not mapped.
+    - Pin notes keep 200 characters (cleaned of control characters).
+    - A window job waiting for a round no longer blocks a manual check or prune queued after it.
+    - The after-round hook reuses a queued plain forget of the same repository.
+    - `GET /unknown-snapshots` filters the state in SQL, before the limit.
+    - `maintenance_passes.requested_by`: "run now" records the administrator, and the pass's
+      operations carry the same value.
+    - The tests' `drain` helper lives in the tests, not in the service.
 
 ## Verified (restic 0.20.0, `restic/restic:0.20.0`, local repository, 11 Dec)
 
@@ -398,7 +428,8 @@ Drafting checks run by hand. The implementer turns them into scripts under `spik
   - The node-facing rclone works after a central prune.
 
 Tested while building (12 Dec; `spikes/stage9/run.sh` runs `checks.sh` in
-`restic/restic:0.20.0` with a read-only root and one volume named `wb9-s9-*`; the Python
+`restic/restic:0.20.0` with a read-only root and one throwaway volume named after
+`FW_TEST_NAME_PREFIX`; the Python
 integration tests repeat the behaviour the code relies on):
 - M1 and M2 again: one missing id, alone or with a known id, exits 1 and removes nothing. 32
   packs fell into groups of 4, 3, 3, 3, 3, 6, 2 and 8, 32 in total. `broken_packs` is `null`, not
@@ -444,7 +475,8 @@ New tables, so stage 5 and 6 tables are not rebuilt on SQLite:
 - `maintenance_passes`: `id`, `trigger` (`window` | `late` | `manual`), `window_at` (planned
   instant, UTC), `created_at`, `started_at`, `finished_at`, `state` (`waiting_for_rounds` |
   `running` | `done` | `incomplete`), `deadline_at`, and the counters `total`, `done`,
-  `deferred`, `failed`, `skipped`. Expires after 180 days, like operations.
+  `deferred`, `failed`, `skipped`, `merged_windows`, `requested_by` (`system` or the
+  administrator of "run now"). Expires after 180 days, like operations.
 
 Columns added to existing tables (plain additions):
 

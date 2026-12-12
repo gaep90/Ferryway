@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.backup import model as backup_model
@@ -45,6 +46,13 @@ class BusyError(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def _sqlite_busy(err: OperationalError) -> bool:
+    """SQLite's "database is locked": another transaction writes (a backup start that waits for
+    the stage 5 guard while holding its transaction). Only this one; any other database error
+    (PostgreSQL down, for one) is a real failure."""
+    return "database is locked" in str(err.orig)
 
 
 async def _layer2_free(db: AsyncSession, repository_id: UUID, operation_id: UUID) -> str | None:
@@ -97,34 +105,14 @@ async def hold(
     async with LOCKS.guard(repository_id):
         if LOCKS.in_maintenance(repository_id) or LOCKS.has_writers(repository_id):
             raise BusyError("busy")
-        async with runtime.session_factory() as db:
-            held = await grants.held_on_repository(db, repository_id)
-            if held:
-                statuses = set(
-                    await db.scalars(select(Operation.status).where(Operation.id.in_(held)))
-                )
-                raise BusyError(
-                    "outcome_unknown" if OperationStatus.UNKNOWN.value in statuses else "busy"
-                )
-            await db.execute(
-                select(Repository.id).where(Repository.id == repository_id).with_for_update()
-            )
-            problem = await _layer2_free(db, repository_id, operation_id)
-            if problem is not None:
-                await db.rollback()
-                raise BusyError(problem)
-            db.add(
-                ResourceLock(
-                    resource_type=LockResource.REPOSITORY.value,
-                    resource_id=repository_id,
-                    operation_id=operation_id,
-                    mode=LockMode.EXCLUSIVE.value,
-                    acquired_at=utcnow(),
-                )
-            )
-            if on_taken is not None:
-                await on_taken(db)
-            await db.commit()
+        try:
+            await _take(runtime, repository_id, operation_id, on_taken)
+        except OperationalError as err:
+            # SQLite: a backup start holds the write transaction and waits for the guard held
+            # here; after the busy timeout this side gives way and the job is deferred.
+            if _sqlite_busy(err):
+                raise BusyError("busy") from None
+            raise
         LOCKS.mark(repository_id)
     try:
         yield
@@ -141,6 +129,41 @@ async def hold(
         finally:
             LOCKS.release(repository_id)
             await wake_backups(runtime, repository_id)
+
+
+async def _take(
+    runtime: Runtime,
+    repository_id: UUID,
+    operation_id: UUID,
+    on_taken: Callable[[AsyncSession], Awaitable[None]] | None,
+) -> None:
+    """The database layer of :func:`hold` (called inside the stage 5 guard)."""
+    async with runtime.session_factory() as db:
+        held = await grants.held_on_repository(db, repository_id)
+        if held:
+            statuses = set(await db.scalars(select(Operation.status).where(Operation.id.in_(held))))
+            raise BusyError(
+                "outcome_unknown" if OperationStatus.UNKNOWN.value in statuses else "busy"
+            )
+        await db.execute(
+            select(Repository.id).where(Repository.id == repository_id).with_for_update()
+        )
+        problem = await _layer2_free(db, repository_id, operation_id)
+        if problem is not None:
+            await db.rollback()
+            raise BusyError(problem)
+        db.add(
+            ResourceLock(
+                resource_type=LockResource.REPOSITORY.value,
+                resource_id=repository_id,
+                operation_id=operation_id,
+                mode=LockMode.EXCLUSIVE.value,
+                acquired_at=utcnow(),
+            )
+        )
+        if on_taken is not None:
+            await on_taken(db)
+        await db.commit()
 
 
 async def wake_backups(runtime: Runtime, _repository_id: UUID) -> None:

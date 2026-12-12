@@ -33,7 +33,14 @@ from ferryway_central.ids import uuid7
 from ferryway_central.maintenance import check, forget
 from ferryway_central.maintenance.service import MaintenanceService
 from tests.helpers import install_clock
-from tests.maintenance_fixtures import PASSWORD, RESTIC, LocalAccess, add_stack, make_world
+from tests.maintenance_fixtures import (
+    PASSWORD,
+    RESTIC,
+    LocalAccess,
+    add_stack,
+    drain,
+    make_world,
+)
 
 pytestmark = [
     pytest.mark.skipif(not RESTIC, reason="restic not available (./dev py-test-restic)"),
@@ -197,7 +204,7 @@ async def test_p14_eight_months(
     async def maintenance_pass(at: datetime) -> None:
         clk.now = at.astimezone(UTC)
         await svc.run_now("system")
-        await svc.drain()
+        await drain(svc)
 
     events: list[tuple[datetime, str, dict[str, Any]]] = []
     day = FIRST

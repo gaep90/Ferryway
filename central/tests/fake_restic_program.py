@@ -4,7 +4,9 @@
 - ``snapshots``: list of snapshot objects as ``restic snapshots --json`` prints them;
 - ``exit``: ``{command: [code, ...]}`` exit codes to use, consumed one per call;
 - ``check``: ``{"num_errors": n, "broken_packs": [...]}`` for the summary of ``check``;
-- ``calls``: every call is appended (arguments only).
+- ``calls``: every call is appended (arguments only);
+- ``locked``: a stale exclusive lock: every command without ``--no-lock`` exits 11 until
+  ``unlock`` runs (restic 0.20.0, the stage 9 stale-lock check).
 
 ``forget`` behaves like restic 0.20.0 (check M1): one missing id and nothing is removed, exit 1.
 Only test values; never a real repository.
@@ -25,6 +27,10 @@ def main(argv: list[str]) -> int:
     command = args[0] if args else ""
     scripted = state.get("exit", {}).get(command) or []
     code = scripted.pop(0) if scripted else None
+    if command == "unlock":
+        state["locked"] = False
+    elif code is None and state.get("locked") and "--no-lock" not in args:
+        code = 11
     out = ""
     err = ""
     if code is None or code == 0:

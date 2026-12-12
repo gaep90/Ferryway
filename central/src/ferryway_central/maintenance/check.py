@@ -150,7 +150,9 @@ async def check_target(
             row.unlock_needed = False
             await db.commit()
 
-    probe = await mr.run(cmd, "cat", "config", "--json", timeout=mr.PROBE_TIMEOUT)
+    # ``--no-lock``: a stale exclusive lock (exit 11) must not read as "unreachable"; the check
+    # below clears it (stage 5 probes the same way).
+    probe = await mr.run(cmd, "cat", "config", "--json", "--no-lock", timeout=mr.PROBE_TIMEOUT)
     started = utcnow()
     if probe.code in (mr.EXIT_MISSING, mr.EXIT_WRONG_PASSWORD):
         verdict = classify(probe, cmd.hidden)

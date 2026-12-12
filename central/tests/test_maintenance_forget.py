@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central.backup.service import BackupService
@@ -397,6 +397,36 @@ async def test_missing_copy_marks_the_repository_to_verify(world: World) -> None
     )
 
 
+async def test_missing_copy_listed_again_is_live_again(world: World) -> None:
+    """One wrong or empty listing must not lose copies for good: a missing copy whose data
+    snapshot is listed again comes back (never through the orphan adoption)."""
+    ids = await daily_copies(world, 3)
+    fake = access(world)
+    full = fake.state(world.repository_id)
+    gone = {hexid(1, "d"), hexid(1, "e"), hexid(2, "d")}
+    fake.write(
+        world.repository_id,
+        {**full, "snapshots": [s for s in full["snapshots"] if s["id"] not in gone]},
+    )
+    result = await run_forget(world, T0 + timedelta(days=4))
+    assert result.detail["missing"] == 2
+    rows = await copies(world)
+    assert rows[ids[0]].status == "missing" and rows[ids[1]].status == "missing"
+    # The listing is complete again, except the metadata snapshot of the second copy.
+    state = fake.state(world.repository_id)
+    state["snapshots"] = [s for s in full["snapshots"] if s["id"] != hexid(2, "e")]
+    fake.write(world.repository_id, state)
+    result = await run_forget(world, T0 + timedelta(days=4))
+    assert result.detail["found_again"] == 2 and result.detail["missing"] == 0
+    assert result.detail["unknown"] == 0
+    rows = await copies(world)
+    assert rows[ids[0]].status == "ok" and rows[ids[0]].meta_snapshot_id == hexid(1, "e")
+    assert rows[ids[1]].status == "meta_pending" and rows[ids[1]].meta_snapshot_id is None
+    assert rows[ids[1]].warnings == ["meta_missing"]
+    async with world.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(UnknownSnapshot)) == 0
+
+
 async def test_delete_by_hand_refuses_protected_copies(world: World) -> None:
     ids = await daily_copies(world, 3)
     in_use = InUse()
@@ -422,6 +452,40 @@ async def test_unknown_snapshot_deleted_by_hand(world: World) -> None:
     assert result.outcome == "done"
     remaining = {s["id"] for s in fake.state(world.repository_id)["snapshots"]}
     assert hexid(9, "a") not in remaining
+
+
+async def test_unknown_delete_forgets_only_that_snapshot(world: World) -> None:
+    """A delete of an unknown snapshot forgets that id alone, even when the current plan
+    would forget copies (they wait for the next forget step)."""
+    ids = await daily_copies(world, 5)
+    async with world.sessions() as db:
+        from ferryway_central.db.models_maintenance import RetentionPolicyRow
+
+        db.add(
+            RetentionPolicyRow(
+                stack_id=world.stack_id,
+                keep_last=1,
+                daily=0,
+                weekly=0,
+                monthly=0,
+                yearly=0,
+                updated_by="system",
+            )
+        )
+        await db.commit()
+    fake = access(world)
+    state = fake.state(world.repository_id)
+    state["snapshots"].append(snap(hexid(9, "a"), T0, host="node-other"))
+    fake.write(world.repository_id, state)
+    before = {s["id"] for s in state["snapshots"]}
+    result = await run_forget(world, T0 + timedelta(days=6), unknown_ids={hexid(9, "a")})
+    assert result.outcome == "done"
+    remaining = {s["id"] for s in fake.state(world.repository_id)["snapshots"]}
+    assert remaining == before - {hexid(9, "a")}
+    rows = await copies(world)
+    assert all(rows[i].status == "ok" for i in ids)
+    forgets = [c for c in fake.state(world.repository_id)["calls"] if c[0] == "forget"]
+    assert forgets == [["forget", hexid(9, "a")]]
 
 
 async def test_secrets_never_stored(world: World) -> None:

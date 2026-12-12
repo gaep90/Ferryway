@@ -508,7 +508,7 @@ class Operation(Entity):
     closed_by: Mapped[str | None] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # --- stage 9 (maintenance), revision s9_0001 ---
-    parent_id: Mapped[UUID | None]
+    parent_id: Mapped[UUID | None] = mapped_column(index=True)
     """The parent operation whose locks a child runs under (stage 9 window job, stage 10
     restore)."""
     maintenance_pass_id: Mapped[UUID | None]

@@ -149,3 +149,6 @@ class MaintenancePass(Entity):
     skipped: Mapped[int] = mapped_column(Integer, default=0)
     merged_windows: Mapped[int] = mapped_column(Integer, default=0)
     """Windows that came while this pass ran and were merged into it."""
+    requested_by: Mapped[str] = mapped_column(String(64), default="system")
+    """``system`` for a window or late pass, the administrator's id for "run now"; its
+    operations carry the same value."""

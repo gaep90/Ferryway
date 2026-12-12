@@ -26,9 +26,9 @@ _CONTROL = re.compile(
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 
 
-def clean(value: object) -> str:
-    """Plain text of at most :data:`MAX_VALUE` characters, no control or direction marks."""
-    return _CONTROL.sub("", str(value))[:MAX_VALUE]
+def clean(value: object, limit: int = MAX_VALUE) -> str:
+    """Plain text of at most ``limit`` characters, no control or direction marks."""
+    return _CONTROL.sub("", str(value))[:limit]
 
 
 def clean_list(values: object) -> list[str]:
