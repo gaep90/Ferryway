@@ -23,7 +23,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Entity, _in
@@ -76,7 +76,8 @@ class PingStatus(enum.StrEnum):
 
 
 class Schedule(Entity):
-    """A backup round. ``name`` is unique among rounds that are not deleted. ``weekdays`` is a
+    """A backup round. ``name`` is unique among rounds that are not deleted, without regard to
+    case (``name_key``, the casefolded name, set by the validator). ``weekdays`` is a
     sorted list of day numbers (Monday is 0). ``time_zone`` is the resolved IANA name.
     ``active_since``: the round never fires for a time before it (set at creation, at enable
     and when time, days or zone change). ``next_run_at`` is a cache for listings."""
@@ -85,7 +86,7 @@ class Schedule(Entity):
     __table_args__ = (
         Index(
             "uq_schedules_name_live",
-            "name",
+            "name_key",
             unique=True,
             sqlite_where=text("deleted_at IS NULL"),
             postgresql_where=text("deleted_at IS NULL"),
@@ -93,6 +94,8 @@ class Schedule(Entity):
     )
 
     name: Mapped[str] = mapped_column(String(100))
+    name_key: Mapped[str] = mapped_column(String(300))
+    """Casefolded ``name`` (at most 3 characters per character), for the unique index."""
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     at_time: Mapped[str] = mapped_column(String(5))
     weekdays: Mapped[list[int]] = mapped_column(JSON)
@@ -106,6 +109,16 @@ class Schedule(Entity):
     created_by: Mapped[str] = mapped_column(String(64))
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
     deleted_at: Mapped[datetime | None]
+
+    @staticmethod
+    def key_for(name: str) -> str:
+        """Lookup key of a round name (``Schedule.name_key == Schedule.key_for(x)``)."""
+        return name.casefold()
+
+    @validates("name")
+    def _set_key(self, _key: str, value: str) -> str:
+        self.name_key = self.key_for(value)
+        return value
 
 
 class ScheduleItem(Entity):

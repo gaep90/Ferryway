@@ -7,10 +7,11 @@ background tasks run, never inside the scheduler tick: one sends the ping, the o
 after-run hooks one after the other (stage 9 retention ``forget``, then the stage 11 catalog
 copy).
 
-Ping rule (owner decision of 10 Dec): the success URL only when every stack succeeded (an
-incomplete copy counts as succeeded, Resolved 11); a ``partial`` or ``failed`` run calls the
-failure URL when set; a cancelled run calls nothing. A missed run calls the failure URL once
-per round and check (Resolved 17).
+Ping rule (owner decision of 10 Dec): the success URL only when every stack succeeded with a
+complete copy (owner decision of 11 Dec: an incomplete copy makes the round not succeeded,
+Resolved 11); a ``partial`` or ``failed`` run calls the failure URL when set; a cancelled run,
+or a run whose round was deleted, calls nothing. A missed run calls the failure URL once per
+round and check (Resolved 17).
 """
 
 import logging
@@ -20,12 +21,13 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Outcome
+from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.db.models_schedules import (
     ItemState,
     LaneState,
@@ -50,8 +52,9 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class FinishedRun:
-    """What an after-run hook receives. ``copied_stack_ids``: stacks of the run that got a copy
-    (the stage 9 retention ``forget`` works on them)."""
+    """What an after-run hook receives. ``copied_stack_ids``: stacks of the run whose operation
+    (or its stale-lock retry) recorded a stage 6 copy, whatever the outcome (a failed restart
+    still leaves a copy); the stage 9 retention ``forget`` works on them."""
 
     run_id: UUID
     schedule_id: UUID
@@ -62,15 +65,21 @@ class FinishedRun:
 AfterRunHook = Callable[[FinishedRun], Awaitable[None]]
 
 
+def good(item: ScheduleRunItem) -> bool:
+    """Succeeded with a complete copy. Owner decision of 11 Dec: an incomplete copy
+    (unreadable files) makes the round not succeeded, so it counts as failed."""
+    return item.state == ItemState.SUCCEEDED.value and item.complete is not False
+
+
 def run_status(items: list[ScheduleRunItem], cancelled: bool) -> RunStatus:
-    """``cancelled`` when a cancel was requested; ``succeeded`` when every item succeeded;
-    ``failed`` when none did; ``partial`` otherwise."""
+    """``cancelled`` when a cancel was requested; ``succeeded`` when every item succeeded with
+    a complete copy; ``failed`` when none did; ``partial`` otherwise."""
     if cancelled:
         return RunStatus.CANCELLED
-    good = sum(1 for i in items if i.state == ItemState.SUCCEEDED.value)
-    if items and good == len(items):
+    good_count = sum(1 for i in items if good(i))
+    if items and good_count == len(items):
         return RunStatus.SUCCEEDED
-    if good == 0:
+    if good_count == 0:
         return RunStatus.FAILED
     return RunStatus.PARTIAL
 
@@ -130,8 +139,9 @@ class Finisher:
         run.status = status.value
         run.finished_at = now
         states = [i.state for i in items]
-        run.count_succeeded = states.count(ItemState.SUCCEEDED.value)
-        run.count_failed = states.count(ItemState.FAILED.value)
+        incomplete = sum(1 for i in items if i.state == ItemState.SUCCEEDED.value and not good(i))
+        run.count_succeeded = states.count(ItemState.SUCCEEDED.value) - incomplete
+        run.count_failed = states.count(ItemState.FAILED.value) + incomplete
         run.count_skipped = states.count(ItemState.SKIPPED.value)
         run.count_cancelled = states.count(ItemState.CANCELLED.value)
         run.count_unknown = states.count(ItemState.UNKNOWN.value)
@@ -141,7 +151,7 @@ class Finisher:
         elif status in (RunStatus.PARTIAL, RunStatus.FAILED):
             kind = PingKind.FAILURE
         set_url = None
-        if schedule is not None and kind is not None:
+        if schedule is not None and schedule.deleted_at is None and kind is not None:
             set_url = (
                 schedule.ping_success_url if kind == PingKind.SUCCESS else schedule.ping_failure_url
             )
@@ -198,12 +208,20 @@ class Finisher:
             succeeded = run.ping_kind == PingKind.SUCCESS.value
             column = "ping_success_url" if succeeded else "ping_failure_url"
             url: str | None = None
-            if schedule is not None and getattr(schedule, column) is not None:
+            # A round deleted after the close (its URLs are cleared) or a URL removed since:
+            # nothing to call.
+            gone = (
+                schedule is None or schedule.deleted_at is not None or not getattr(schedule, column)
+            )
+            if schedule is not None and not gone:
                 try:
                     url = crypto.unseal(keys.db_secrets, schedule, column).decode()
                 except crypto.DecryptionError:
                     log.error("the ping URL of round %s cannot be decrypted", schedule.id)
             await db.commit()
+        if gone:
+            await self._record_ping(run_id, PingStatus.NONE, None, 0)
+            return
         if url is None:
             await self._record_ping(run_id, PingStatus.FAILED, "not_readable", 0)
             return
@@ -246,16 +264,19 @@ class Finisher:
                 return
             if run.status in (RunStatus.RUNNING.value, RunStatus.SKIPPED.value):
                 return
+            ops = select(ScheduleRunItem.operation_id).where(ScheduleRunItem.run_id == run_id)
+            firsts = select(ScheduleRunItem.first_operation_id).where(
+                ScheduleRunItem.run_id == run_id
+            )
             copied = tuple(
-                stack_id
-                for stack_id in await db.scalars(
-                    select(ScheduleRunItem.stack_id).where(
-                        ScheduleRunItem.run_id == run_id,
-                        ScheduleRunItem.state == ItemState.SUCCEEDED.value,
-                        ScheduleRunItem.stack_id.is_not(None),
+                await db.scalars(
+                    select(BackupCopy.stack_id)
+                    .where(
+                        or_(BackupCopy.operation_id.in_(ops), BackupCopy.operation_id.in_(firsts))
                     )
+                    .distinct()
+                    .order_by(BackupCopy.stack_id)
                 )
-                if stack_id is not None
             )
             done = FinishedRun(run.id, run.schedule_id, run.status, copied)
             await db.commit()

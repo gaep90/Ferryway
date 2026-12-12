@@ -193,6 +193,11 @@ class RunEngine:
     def __init__(self, service: "ScheduleService") -> None:
         self.service = service
         self.runtime = service.runtime
+        self._request_errors: set[UUID] = set()
+        """Items left ``handing_over`` because ``request`` raised an unexpected error: the
+        operation may exist (a lost answer). When the adoption finds none, the item ends
+        ``skipped`` ``request_failed`` instead of being handed over again (no endless retry).
+        In memory only: after a restart :meth:`interrupt` decides."""
 
     @property
     def backups(self) -> "BackupService":
@@ -489,9 +494,13 @@ class RunEngine:
         if item.handed_over_at is not None and now - item.handed_over_at < sm.HANDOVER_STALE:
             return
         op = await self.adopt(db, run, item)
+        failed = item.id in self._request_errors
+        self._request_errors.discard(item.id)
         if op is not None:
             item.operation_id = op.id
             item.state = ItemState.QUEUED.value
+        elif failed:
+            await self._final(db, item, ItemState.SKIPPED, sm.REQUEST_FAILED, now)
         else:
             item.state = ItemState.PENDING.value
             item.handed_over_at = None
@@ -648,6 +657,7 @@ class RunEngine:
         # 2. the stage 6 request (its own session and commit)
         op_id: UUID | None = None
         refusal: str | None = None
+        lost = False
         from ferryway_central.backup.service import BackupRefusedError
 
         try:
@@ -661,15 +671,19 @@ class RunEngine:
         except BackupRefusedError as err:
             refusal = sm.REFUSAL_REASONS.get(err.code, sm.REQUEST_FAILED)
         except Exception:
+            # The operation may have been committed before the error (a lost answer): the item
+            # stays handing_over and the adoption lookup decides after HANDOVER_STALE.
             log.exception("the backup of a round's stack could not be requested")
-            refusal = sm.REQUEST_FAILED
+            lost = True
         # 3. the operation id, or the refusal
         async with self.runtime.session_factory() as db:
             item = await db.get(ScheduleRunItem, item_id)
             if item is None or item.state != ItemState.HANDING_OVER.value:
                 await db.commit()
                 return
-            if op_id is not None:
+            if lost:
+                self._request_errors.add(item.id)
+            elif op_id is not None:
                 item.operation_id = op_id
                 item.state = ItemState.QUEUED.value
             else:
@@ -722,17 +736,23 @@ class RunEngine:
             await db.commit()
         return queued
 
-    async def interrupt(self, now: datetime) -> list[tuple[UUID, UUID]]:
-        """Startup (Resolved 4): runs still ``running`` are interrupted. Pending items are
-        skipped; items being handed over are adopted or skipped. Returns (item id, operation id)
-        of the items whose operation may still wait in the stage 6 queue."""
+    async def interrupt(
+        self, now: datetime, keep: frozenset[UUID] = frozenset()
+    ) -> list[tuple[UUID, UUID]]:
+        """Startup (Resolved 4): runs still ``running`` are interrupted, except ``keep`` (runs
+        this process created before its startup ran: "run now" right after the setup).
+        Pending items are skipped; items being handed over are adopted or skipped. Returns
+        (item id, operation id) of the items whose operation may still wait in the stage 6
+        queue."""
         waiting: list[tuple[UUID, UUID]] = []
         async with self.runtime.session_factory() as db:
-            runs = list(
-                await db.scalars(
+            runs = [
+                run
+                for run in await db.scalars(
                     select(ScheduleRun).where(ScheduleRun.status == RunStatus.RUNNING.value)
                 )
-            )
+                if run.id not in keep
+            ]
             for run in runs:
                 run.interrupted_at = run.interrupted_at or now
                 items = list(

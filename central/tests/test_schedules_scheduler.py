@@ -60,21 +60,41 @@ async def test_due_run_fires_once(env: Env) -> None:
     assert env.alerts.of("round_skipped") == []
 
 
-async def test_unique_index_refuses_a_second_fire(env: Env) -> None:
+async def test_unique_index_refuses_a_second_fire(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The race the pre-check cannot see (another process fired between the check and the
+    insert): the unique index refuses the row inside a savepoint, and the rest of the fire
+    transaction still commits (on PostgreSQL an error would otherwise abort all of it)."""
     rid = await env.round(await _stacks(env))
     await env.tick(DAY)
+
+    def run() -> ScheduleRun:
+        return ScheduleRun(
+            schedule_id=rid,
+            trigger_kind=RunTrigger.SCHEDULED.value,
+            planned_at=DUE,
+            status=RunStatus.RUNNING.value,
+            requested_by="system",
+            max_parallel_nodes=2,
+        )
+
+    async def blind(_db: AsyncSession, _run: ScheduleRun) -> bool:
+        return False
+
     async with env.sessions() as db:
-        for expected in (True, False):
-            run = ScheduleRun(
-                schedule_id=rid,
-                trigger_kind=RunTrigger.SCHEDULED.value,
-                planned_at=DUE,
-                status=RunStatus.RUNNING.value,
-                requested_by="system",
-                max_parallel_nodes=2,
-            )
-            assert await env.svc._insert_run(db, run) is expected
+        assert await env.svc._insert_run(db, run()) is True
         await db.commit()
+    monkeypatch.setattr(env.svc, "_scheduled_exists", blind)
+    async with env.sessions() as db:
+        assert await env.svc._insert_run(db, run()) is False  # the unique index
+        await settings_store.set_value(db, sm.CHECKED_UNTIL, DUE)  # still writable
+        await db.commit()
+    assert len(await env.runs(rid)) == 1
+    async with env.sessions() as db:
+        assert await settings_store.get(db, sm.CHECKED_UNTIL) == DUE
+    # The whole tick with the blind pre-check: the due run is not fired twice.
+    await env.tick(DUE + timedelta(seconds=5))
     assert len(await env.runs(rid)) == 1
 
 
@@ -263,36 +283,34 @@ async def test_success_url_never_called_for_missed_runs(env: Env) -> None:
     assert env.pinger.calls == []
 
 
-async def test_duplicate_in_a_savepoint_keeps_the_transaction(env: Env) -> None:
-    """The race the pre-check cannot see: on PostgreSQL an IntegrityError would abort the
-    whole fire transaction without the savepoint."""
-    from sqlalchemy.exc import IntegrityError
+async def test_recovery_hold_records_due_runs_and_refuses_run_now(env: Env) -> None:
+    """Owner decision of 11 Dec: a central rebuilt from the catalog keeps the rounds suspended
+    until an administrator confirms the old central is off. Runs due meanwhile are recorded
+    skipped (never started late), alerted, and ping nothing."""
+    from ferryway_central.schedule.service import ScheduleError
 
-    rid = await env.round(await _stacks(env))
-    await env.tick(DAY)
-
-    def run() -> ScheduleRun:
-        return ScheduleRun(
-            schedule_id=rid,
-            trigger_kind=RunTrigger.SCHEDULED.value,
-            planned_at=DUE,
-            status=RunStatus.RUNNING.value,
-            requested_by="system",
-            max_parallel_nodes=2,
-        )
-
-    async with env.sessions() as db:
-        db.add(run())
-        await db.flush()
-        with pytest.raises(IntegrityError):
-            async with db.begin_nested():
-                db.add(run())
-                await db.flush()
-        await settings_store.set_value(db, sm.CHECKED_UNTIL, DUE)  # still writable
-        await db.commit()
+    rid = await env.round(await _stacks(env), success_url=SUCCESS_URL, failure_url=FAILURE_URL)
+    env.rt.rounds_hold.on = True
+    await env.tick(DUE - timedelta(seconds=5))
+    await env.tick(DUE + timedelta(seconds=5))
+    runs = await env.runs(rid)
+    assert [(r.status, r.reason, r.planned_at) for r in runs] == [
+        (RunStatus.SKIPPED.value, sm.RECOVERY_HOLD, DUE)
+    ]
+    assert env.alerts.of("round_skipped") == [("nightly-example", DUE)]
+    assert env.alerts.of("rounds_on_time") == []
+    assert env.backups.requests == []
+    assert env.pinger.calls == []
+    with pytest.raises(ScheduleError) as err:
+        await env.svc.run_now(rid, "system")
+    assert (err.value.code, err.value.status) == (sm.RECOVERY_HOLD, 409)
+    # Confirmed: the held run is not recovered late; "run now" works again.
+    env.rt.rounds_hold.on = False
+    await env.tick(DUE + timedelta(seconds=15))
     assert len(await env.runs(rid)) == 1
-    async with env.sessions() as db:
-        assert await settings_store.get(db, sm.CHECKED_UNTIL) == DUE
+    await env.svc.run_now(rid, "system")
+    await env.tick(DUE + timedelta(seconds=25))
+    assert len(env.backups.requests) == 1
 
 
 def test_run_audit_is_not_a_configuration_change() -> None:

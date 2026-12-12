@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, settings_store
@@ -128,11 +129,26 @@ async def _stacks(db: AsyncSession, ids: list[UUID]) -> list[UUID]:
 async def _name_free(db: AsyncSession, name: str, own: UUID | None = None) -> None:
     taken = await db.scalar(
         select(Schedule.id).where(
-            func.lower(Schedule.name) == name.lower(), Schedule.deleted_at.is_(None)
+            Schedule.name_key == Schedule.key_for(name), Schedule.deleted_at.is_(None)
         )
     )
     if taken is not None and taken != own:
         raise ScheduleError("another round has this name", code="name_taken")
+
+
+async def _write_named(db: AsyncSession, name: str, own: UUID | None, flush: bool) -> None:
+    """Flush or commit a round whose name was checked by :func:`_name_free`. Two concurrent
+    writes of the same name both pass the check; the unique index refuses the second one,
+    which answers 409 ``name_taken`` like the check."""
+    try:
+        if flush:
+            await db.flush()
+        else:
+            await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        await _name_free(db, name, own)
+        raise
 
 
 def _set_ping(keys: KeySet, schedule: Schedule, column: str, url: str | None) -> None:
@@ -553,7 +569,7 @@ async def create_schedule(
         _set_ping(keys, schedule, column, url)
     schedule.next_run_at = next_run(schedule, now)
     db.add(schedule)
-    await db.flush()
+    await _write_named(db, name, None, flush=True)
     await _replace_items(db, schedule, stack_ids)
     await _audit(
         db,
@@ -596,6 +612,7 @@ async def update_schedule(
         if name != schedule.name:
             await _name_free(db, name, schedule.id)
             schedule.name = name
+            await _write_named(db, name, schedule.id, flush=True)
             changed.append("name")
     if "time" in given and body.time is not None:
         at = _time(body.time)
@@ -686,6 +703,11 @@ async def delete_schedule(
     schedule.deleted_at = now
     schedule.updated_at = now
     schedule.next_run_at = None
+    # A deleted round never pings again (a run still closing calls nothing) and its sealed
+    # URLs do not stay in the database or the catalog copies.
+    for column in PING_COLUMNS:
+        setattr(schedule, column, None)
+        setattr(schedule, column.replace("_url", "_hint"), None)
     await _audit(
         db, request, admin, "schedule.delete", f"schedule:{schedule.id}", name=schedule.name
     )

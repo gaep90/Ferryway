@@ -1866,6 +1866,7 @@ const en = {
       counts: "{ok} succeeded, {failed} failed, {skipped} skipped",
       skippedOff: "The central was off at {time}; this run was not started and will not be recovered.",
       skippedStalled: "The central was not working at {time}; this run was not started and will not be recovered.",
+      skippedHold: "At {time} the rounds were suspended after the recovery of the central, until an administrator confirms that the old central is off. This run was not started and will not be recovered.",
     },
     ping: {
       none: "Not configured",
@@ -1949,6 +1950,7 @@ const en = {
       not_found: "The stack or its node no longer exists.",
       request_failed: "The backup could not be queued. The central's log has the details.",
       operation_missing: "The backup's record has expired.",
+      recovery_hold: "Rounds are suspended after the recovery of the central until an administrator confirms that the old central is off.",
     },
     errors: {
       name_taken: "Another round has this name.",
@@ -1963,6 +1965,7 @@ const en = {
       empty_schedule: "Add at least one stack, or disable the round.",
       schedule_deleted: "This round was deleted.",
       run_in_progress: "A run of this round is already in progress.",
+      recovery_hold: "Rounds are suspended after the recovery of the central. Confirm first that the old central is off.",
       name_mismatch: "The name does not match.",
       finished: "The run has already ended.",
     },

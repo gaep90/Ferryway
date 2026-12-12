@@ -57,6 +57,7 @@ def upgrade() -> None:
     op.create_table(
         "schedules",
         sa.Column("name", sa.String(100), nullable=False),
+        sa.Column("name_key", sa.String(300), nullable=False),
         sa.Column("enabled", sa.Boolean(), nullable=False),
         sa.Column("at_time", sa.String(5), nullable=False),
         sa.Column("weekdays", sa.JSON(), nullable=False),
@@ -75,7 +76,7 @@ def upgrade() -> None:
     op.create_index(
         "uq_schedules_name_live",
         "schedules",
-        ["name"],
+        ["name_key"],
         unique=True,
         sqlite_where=_LIVE,
         postgresql_where=_LIVE,

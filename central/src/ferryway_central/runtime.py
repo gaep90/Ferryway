@@ -24,6 +24,7 @@ from ferryway_central.schedule.alerting import (
     ScheduleAlerts,
     unwired_ping,
 )
+from ferryway_central.schedule.hold import NotHeld, RoundsHold
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
@@ -98,6 +99,8 @@ class Runtime:
     """Alert hooks of the rounds (stage 7 adapter goes here)."""
     round_ping: RoundPinger = field(default=unwired_ping, repr=False)
     """Heartbeat ping sender of the rounds (stage 7 ``notify.ping.round_ping`` goes here)."""
+    rounds_hold: RoundsHold = field(default_factory=NotHeld, repr=False)
+    """Recovery hold of the rounds (stage 11 adapter goes here; default: never held)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

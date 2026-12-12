@@ -83,6 +83,7 @@ function pingText(r: ScheduleRun): string {
 }
 function skippedText(r: ScheduleRun): string {
   const time = formatInZone(r.planned_at, r.time_zone, locale.value, false);
+  if (r.reason === "recovery_hold") return t("schedules.detail.skippedHold", { time });
   return r.reason === "central_stalled" ? t("schedules.detail.skippedStalled", { time }) : t("schedules.detail.skippedOff", { time });
 }
 

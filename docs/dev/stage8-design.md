@@ -116,11 +116,12 @@ owner decision).
     retry operation of its operation; if one appears, the item follows it (`operation_id`
     becomes the retry, `first_operation_id` keeps the original) and only the retry's outcome
     counts. A round where the retry succeeds is a fully successful round.
-11. **Incomplete copy counts as succeeded** for the run and the ping (default adopted: the
-    owner decision of 10 Dec sends the ping only when the whole round succeeded, and does not
-    say whether a copy with unreadable files is a success). Stage 6 ends it `succeeded`
-    (`complete=false`) and already raises the "copia incompleta" alert. The run item shows
-    "incomplete"; the summary lists it.
+11. **Incomplete copy makes the round not succeeded** (owner decision of 11 Dec: a copy with
+    unreadable files makes the round not succeeded and the heartbeat is not sent). Stage 6 ends
+    it `succeeded` (`complete=false`) and already raises the "copia incompleta" alert; the run
+    item keeps that state with the "incomplete" badge, but the run counts it as failed (status
+    `partial` or `failed`, `count_failed`, summary "failed" count, per-stack outcome
+    `incomplete`) and calls the failure URL, never the success URL.
 12. **"Run now" for a round** starts a `manual` run of the whole list with the same engine and
     rules, also for a disabled round (the disabled flag only stops the clock). Refused with 409
     `run_in_progress` while a run of that round is `running`. A manual run that succeeds sends the
@@ -177,7 +178,7 @@ Settled while building (implementation of this contract; none changes an owner d
 
     | Hook | Stage 7 event (specification row) | Severity |
     | --- | --- | --- |
-    | `round_skipped(db, name, planned_at)` | `round_skipped` (Giro saltato) | high |
+    | `round_skipped(db, name, planned_at)` | `round_skipped` (Giro saltato); also for a run due during the recovery hold (Resolved 33) | high |
     | `rounds_on_time(db)` | closes `round_skipped` | – |
     | `stacks_skipped_node_unreachable(db, node, names)` | `stack_skipped_node_unreachable` | high |
     | `node_back_for_rounds(db, node_id)` | closes it | – |
@@ -198,7 +199,13 @@ Settled while building (implementation of this contract; none changes an owner d
     (module registry, as the contract says; stage 9 registers `retention.after_round` there and
     removes it at shutdown with `hooks.remove`) runs first, then the hooks of
     `ScheduleService.after_run(callback)`, where the lifespan registers the stage 11 catalog
-    copy. A hook receives `FinishedRun(run_id, schedule_id, status, copied_stack_ids)`.
+    copy. A hook receives `FinishedRun(run_id, schedule_id, status, copied_stack_ids)`. Stage 9's
+    `MaintenanceService.after_round(stack_ids)` takes the stacks, so it is registered through
+    the adapter `hooks.for_stacks(...)` (keep the returned hook to remove it); the adapter does
+    not call it when no stack got a copy. `wait_idle(timeout=None) -> None` raises
+    `TimeoutError` when a timeout passes: with `busy()` the service matches stage 9's
+    `RoundsGate` protocol (`busy() -> bool`, `wait_idle() -> None`) as it is, so the integrator
+    sets `runtime.rounds_gate = runtime.schedules` with no adapter.
 25. **Startup in setup mode.** The tick does nothing while the master key is missing; the loop
     runs `startup()` (interrupted runs, pings, hooks, first check) once setup is completed, so
     nothing is missed or fired before then.
@@ -208,11 +215,20 @@ Settled while building (implementation of this contract; none changes an owner d
     take a slot: a later lane may start before it.
 27. **Interrupted runs.** Only operations still `pending` in the stage 6 queue are cancelled
     at startup; a `queued` item whose operation was already sent (now `unknown`) is followed,
-    so a cancel never reaches a backup that may still run on the node. Unexpected errors of
-    `BackupService.request` skip the item with `request_failed`; an item whose operation row
-    is gone ends `failed` `operation_missing`.
+    so a cancel never reaches a backup that may still run on the node. An unexpected error of
+    `BackupService.request` may come after its operation was committed (a lost answer): the
+    item stays `handing_over` (the operation has an owner, so `dispatch_allowed` lets it run)
+    and the adoption lookup decides after 1 minute: found → followed; none → `skipped`
+    `request_failed` with its alert (not back to `pending`, so a request that keeps failing is
+    not retried every minute; the service remembers these items in memory, and after a restart
+    the startup decides as for any interrupted run). An item whose operation row is gone ends
+    `failed` `operation_missing`.
 28. **Small additions.** Audit `schedule_run.start` when a run actually starts; `invalid_name`
-    (422) for an empty or control-character name; `name_taken` compares names without case.
+    (422) for an empty or control-character name; `name_taken` compares names without case:
+    the column `name_key` holds the casefolded name (set by a model validator, as
+    `users.username_key`) and the partial unique index of live rounds is on it, so two
+    concurrent creates or renames to "A" and "a" cannot both pass; the `IntegrityError` of the
+    loser is answered 409 `name_taken` like the check.
     Missed runs get `finished_at` and `hooks_done_at` at once (nothing to run after them).
     Runs older than 180 days are purged by the scheduler tick (hourly), not by
     `maintenance.py`.
@@ -230,6 +246,37 @@ Settled while building (implementation of this contract; none changes an owner d
     the suite minutes longer). `tests/test_schedules_backup.py` drives "run now" through the
     real application, stage 6 and a fake agent (hand-over racing the dispatch, result, ping).
     E2E (P4 scheduled part, P10, P11) is left to the integrator.
+
+Settled in the review fixes:
+
+33. **Recovery hold** (owner decision of 11 Dec: a central rebuilt from the catalog keeps the
+    rounds and the maintenance suspended until an administrator confirms the old central is
+    off). Stage 11 owns the state and the confirmation; the rounds ask the runtime hook
+    `Runtime.rounds_hold` (`schedule/hold.py`, `RoundsHold.held(db) -> bool`, read inside the
+    fire transaction; default `NotHeld`: never held). While held, each run that comes due is
+    recorded `skipped` with reason `recovery_hold`, audited `schedule_run.skip`, with one
+    `round_skipped` alert (specification: a round that does not run is recorded and alerted),
+    never started late when the hold ends (no grace, as Resolved 3), and with no heartbeat
+    ping (the old central may still be pinging the same monitor); `rounds_on_time` is not
+    called. "Run now" answers 409 `recovery_hold`. Pending pings and after-run hooks at startup
+    (`finisher.recover`) are not held: they belong to runs of before the outage. Stage 9's
+    window must ask the same state for the maintenance.
+34. **Stacks with a copy** (`FinishedRun.copied_stack_ids`): the stacks of the run's items
+    whose operation (`operation_id` or, after a followed stale-lock retry,
+    `first_operation_id`) has a stage 6 `BackupCopy` row, whatever the item's outcome: stage 6
+    records a copy whenever a snapshot exists, also for a failed outcome such as
+    `restart_unhealthy`, and stage 9's `forget` must see it.
+35. **Deleting a round clears its ping URLs and hints**, so a deleted round's sealed URLs do
+    not stay in the database or in the catalog copies. A run that closes after the delete sets
+    no ping, and a ping still pending when the round is deleted is recorded `none`, not called.
+36. **Stop.** `ScheduleService.close()` sets a closed flag (no new tick, the loop ends), waits
+    for the tick in progress (at most 30 s; it is never cancelled inside a session), then
+    cancels the background pings and hooks (the next start sends or runs them again). The
+    lifespan closes the rounds first, before the services a tick calls.
+37. **"Run now" right after the setup.** The loop runs `startup()` at its first tick once the
+    setup completed; a "run now" may come before it. `startup()` does not interrupt the runs
+    this service created (kept in memory), so such a run is not skipped as
+    `central_restarted`.
 
 ## Data model (`db/models_schedules.py`, one migration made with `./dev py-migration`)
 
@@ -359,7 +406,8 @@ Three short transactions, so that a crash at any point leaves no operation witho
 An item still `handing_over` after 1 minute (a crash between 1 and 3, or a lost answer) is
 resolved on the next tick by looking for an operation of that stack with the round's
 `schedule_id` created at or after `handed_over_at`: found → adopted (stored, followed as
-usual); none → back to `pending`. At startup the same lookup runs for interrupted runs, and an
+usual); none → back to `pending`, or `skipped` `request_failed` when `request` raised
+(Resolved 27). At startup the same lookup runs for interrupted runs, and an
 operation found is cancelled through stage 6 before the agent port opens (Resolved 4).
 `BackupService.cancel` must accept an operation that is `pending` and finalize it without a
 node round trip (it does for queued backups; the integrator confirms it holds at startup, before
@@ -426,16 +474,19 @@ after-run hooks one after the other in their order (the stage 9 hook may take up
   (fixed code rendered through its catalog: succeeded, incomplete, failed, skipped, cancelled,
   unknown), so the summary shows which stacks failed or were skipped, as the specification asks.
 - **Ping** (`notify.ping.round_ping(success_url, failure_url, succeeded=...)`, stage 7):
-  `succeeded` run → success URL; `partial` or `failed` → failure URL when set; `cancelled` →
-  nothing. Runs in a background task after the commit (stage 7 retries 3 times: 10 s, 30 s,
+  `succeeded` run (every stack succeeded with a complete copy, Resolved 11) → success URL;
+  `partial` or `failed` → failure URL when set; `cancelled`, or a round deleted meanwhile
+  (Resolved 35) → nothing. Runs in a background task after the commit (stage 7 retries 3 times: 10 s, 30 s,
   90 s); the result goes to `ping_status`, `ping_error`, `ping_attempts`, `ping_at`.
 - **After-run hooks**, for every closed run, once (`hooks_done_at`), in this order: stage 9
-  retention `forget` for the stacks of the run that got a copy, then stage 11
+  retention `forget` for the stacks of the run that got a copy (Resolved 34; registered with
+  `hooks.after_run(hooks.for_stacks(runtime.maintenance.after_round))`), then stage 11
   `CatalogCopier.notify_round_finished()`, so the catalog copy already reflects the forgotten
   copies. A hook that fails is logged and does not stop the next one. Registry:
   `schedule.hooks.after_run(callback)`; the lifespan registers the two.
 - `ScheduleService.runs_in_progress()` and `wait_idle()` let the stage 9 maintenance window wait
-  for the runs in progress (owner decision of 10 Dec).
+  for the runs in progress (owner decision of 10 Dec); the service is stage 9's `RoundsGate`
+  as it is (Resolved 24).
 
 ## Startup
 
@@ -545,15 +596,19 @@ work 2 at a time").
   open alert is at least 1 minute old (its delivery worker runs every 5 s); a run that starts on
   time earlier leaves it open until the next on-time run.
 - **Stage 9, needed:** a function for `forget` after a round (`retention.after_round(stack_ids)`),
-  registered with `schedule.hooks.after_run`; its maintenance window waits on
-  `ScheduleService.wait_idle()`. The window itself may reuse `schedule/times.py` (Sunday 05:00 in
+  registered with `schedule.hooks.after_run(schedule.hooks.for_stacks(...))` (a hook receives
+  a `FinishedRun`, stage 9's function takes the stack ids); its maintenance window waits on
+  `ScheduleService.wait_idle()` (`runtime.rounds_gate = runtime.schedules`). Its window and
+  jobs must also honour the recovery hold (Resolved 33). The window itself may reuse `schedule/times.py` (Sunday 05:00 in
   the installation zone) but is not a user round.
 - **Stage 10:** a stack restored in full on another node keeps its rounds (items point to the
   stack id); a run in progress skips it as `stack_moved` if it moved mid-run. An open restore
   makes the round skip the stack with `restore_in_progress` (the code stage 10 uses for its 409
   and for a waiting backup it ends); the item counts as not succeeded, so no success ping.
 - **Stage 11:** `notify_round_finished()` after every closed run; add `schedule_run.` to
-  `NOT_CONFIG_PREFIXES`. The schedule tables and `schedule.checked_until` are exported (sealed
+  `NOT_CONFIG_PREFIXES`. **Needed:** the recovery hold state (set by a catalog restore, cleared
+  when an administrator confirms the old central is off) behind `Runtime.rounds_hold`
+  (`RoundsHold.held(db)`, Resolved 33); the default is "not held". The schedule tables and `schedule.checked_until` are exported (sealed
   URLs stay sealed). After a catalog restore, the first start records the gap since the catalog
   copy as missed runs with one alert: those rounds did not run while the central was lost.
 - **Migrations:** one revision made with `./dev py-migration` (numeric id, `int(head) + 1`) on
@@ -603,8 +658,9 @@ work 2 at a time").
     summary or ping); 60-minute close with `unknown`; cancel (pending cancelled, queued cancelled
     through stage 6, running untouched); round disabled or deleted mid-run (queued operations
     refused by `dispatch_allowed`); item removed mid-run; overlapping runs (`stack_busy`);
-    incomplete copy counts as succeeded; crash after each of the three hand-over transactions
-    (operation adopted, item back to `pending`, or at startup cancelled); an operation with a
+    incomplete copy makes the run `partial`/`failed` with the failure ping; crash after each of
+    the three hand-over transactions (operation adopted, item back to `pending`, or at startup
+    cancelled); a lost answer adopted, a request error without operation skipped once; an operation with a
     `schedule_id` and no owner refused; an `unknown` operation requeued by stage 6 (`unknown` →
     `queued`, then `queue_expired` past its deadline); `rounds_on_time` not called for an alert
     younger than 1 minute.

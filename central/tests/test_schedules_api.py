@@ -139,6 +139,32 @@ def test_create_validation_codes(env: Env) -> None:
     assert r.status_code == 422
 
 
+def test_name_unique_without_case_also_in_a_race(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ferryway_central.api import schedules as api
+
+    stacks = env.add_stacks("app-example")
+    assert env.create(stacks, name="Ñightly-example").status_code == 201
+    r = env.create(stacks, name="ñIGHTLY-EXAMPLE")  # casefolded, not only ASCII
+    assert (r.status_code, r.json()["code"]) == (409, "name_taken")
+    # Two creates race: both pass the check, the unique index refuses the second (409).
+    real = api._name_free
+    calls: list[str] = []
+
+    async def first_blind(db: Any, name: str, own: Any = None) -> None:
+        calls.append(name)
+        if len(calls) > 1:
+            await real(db, name, own)
+
+    monkeypatch.setattr(api, "_name_free", first_blind)
+    r = env.create(stacks, name="ÑIGHTLY-example")
+    assert (r.status_code, r.json()["code"]) == (409, "name_taken")
+    other = env.create(stacks, name="other-example").json()["id"]
+    calls.clear()
+    r = env.call("PATCH", f"/schedules/{other}", json={"name": "ñightly-EXAMPLE"})
+    assert (r.status_code, r.json()["code"]) == (409, "name_taken")
+    assert len(env.rows(select(Schedule))) == 2
+
+
 def test_zone_defaults_to_installation(env: Env) -> None:
     stacks = env.add_stacks("app-example")
     r = env.create(stacks)
@@ -216,8 +242,12 @@ def test_patch_timing_items_delete(env: Env) -> None:
     assert r.json()["code"] == "empty_schedule"
     r = env.call("DELETE", f"/schedules/{sid}", json={"name": "wrong"})
     assert r.json()["code"] == "name_mismatch"
+    env.call("PATCH", f"/schedules/{sid}", json={"ping_failure_url": FAILURE})
     r = env.call("DELETE", f"/schedules/{sid}", json={"name": "renamed-example"})
     assert r.status_code == 200
+    # A deleted round keeps no sealed URL (nor its hint) in the database or the catalog.
+    (gone,) = env.rows(select(Schedule))
+    assert (gone.ping_failure_url, gone.ping_failure_hint) == (None, None)
     assert env.call("GET", f"/schedules/{sid}").status_code == 404
     assert env.call("GET", "/schedules").json() == []
     # The name is free again.

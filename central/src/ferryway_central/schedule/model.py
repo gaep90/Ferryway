@@ -73,6 +73,8 @@ CANCELLED = "cancelled"
 NOT_FOUND = "not_found"
 REQUEST_FAILED = "request_failed"
 OPERATION_MISSING = "operation_missing"
+RECOVERY_HOLD = "recovery_hold"
+"""Run due while the rounds are held after a recovery (:mod:`ferryway_central.schedule.hold`)."""
 
 ALERTED_SKIPS = frozenset(
     {

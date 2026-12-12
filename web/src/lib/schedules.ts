@@ -32,6 +32,7 @@ export const SCHEDULE_REASONS = [
   "not_found",
   "request_failed",
   "operation_missing",
+  "recovery_hold",
 ] as const;
 
 /** Error codes of the rounds API with their own text (`schedules.errors.*`). */
@@ -48,6 +49,7 @@ export const SCHEDULE_ERRORS = [
   "empty_schedule",
   "schedule_deleted",
   "run_in_progress",
+  "recovery_hold",
   "name_mismatch",
   "finished",
 ] as const;

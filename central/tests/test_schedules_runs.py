@@ -4,9 +4,11 @@ stage 6 refusals, the queue deadline, the stale-lock retry, unknown outcomes and
 cancel, crashes during the hand-over, the startup after a restart, the end of a run (status,
 summary, ping, hooks) and the purge."""
 
+import asyncio
 import random
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import timedelta
+from typing import Protocol
 from uuid import UUID
 
 import pytest
@@ -115,6 +117,7 @@ async def test_cap_holds_for_random_completion_orders(env: Env) -> None:
     for seed in range(CAP_SEEDS):
         rng = random.Random(seed)  # noqa: S311 - test order, not a secret
         run_id = await start(env, rid)
+        assert len({o.node_id for o in await env.open_ops()}) == 2, seed  # the cap is used
         for _ in range(100):
             open_ops = await env.open_ops()
             nodes_busy = {o.node_id for o in open_ops}
@@ -426,24 +429,35 @@ async def test_unknown_requeued_by_stage_6_then_expired(env: Env) -> None:
     assert await states(env, run_id) == [("a1", "skipped", "queue_expired")]
 
 
-async def test_incomplete_copy_counts_as_succeeded(env: Env) -> None:
+async def test_incomplete_copy_makes_the_round_not_succeeded(env: Env) -> None:
+    """Owner decision of 11 Dec: a copy with unreadable files makes the round not succeeded,
+    so the success heartbeat is not sent."""
     a = await env.node("node-a")
-    rid = await env.round([await env.stack(a, "a1")], success_url=SUCCESS_URL)
+    stacks = [await env.stack(a, "a1"), await env.stack(a, "a2")]
+    rid = await env.round(stacks, success_url=SUCCESS_URL, failure_url=FAILURE_URL)
     run_id = await start(env, rid)
     await finish(env, run_id, "a1", complete=False, downtime_ms=42_000)
-    (item,) = await env.items(run_id)
+    await finish(env, run_id, "a2")
+    item = (await env.items(run_id))[0]
     assert (item.state, item.complete, item.downtime_s, item.duration_s) == (
         "succeeded",
         False,
         42,
         30,
     )
-    assert (await env.run(run_id)).status == "succeeded"
-    assert env.pinger.calls == [(SUCCESS_URL, True)]
+    run = await env.run(run_id)
+    assert (run.status, run.count_succeeded, run.count_failed) == ("partial", 1, 1)
+    assert env.pinger.calls == [(FAILURE_URL, False)]
     (summary,) = env.alerts.of("summary")
-    assert summary[1:4] == (1, 0, 0)
+    assert summary[1:4] == (1, 1, 0)
     assert summary[5][0].outcome == "incomplete"
     assert summary[5][0].downtime_s == 42
+    # Only incomplete copies: the run failed.
+    env.pinger.calls.clear()
+    rid2 = await env.round([await env.stack(a, "a3")], name="second-example")
+    run2 = await start(env, rid2)
+    await finish(env, run2, "a3", complete=False)
+    assert (await env.run(run2)).status == "failed"
 
 
 # --- cancel ---------------------------------------------------------------------------------
@@ -518,12 +532,28 @@ async def test_lost_hand_over_answer_is_adopted(env: Env) -> None:
     rid = await env.round([await env.stack(a, "a1")])
     env.backups.fail_after_create = True
     run_id = await start(env, rid)
-    # The request "failed" after creating the operation: the item was skipped with
-    # request_failed; a crash between transactions 1 and 3 instead leaves handing_over.
+    # The request raised after committing the operation: the item stays handing_over and
+    # the operation may be dispatched meanwhile (it has an owner).
     (item,) = await env.items(run_id)
-    assert (item.state, item.reason) == ("skipped", "request_failed")
-
+    assert (item.state, item.operation_id) == ("handing_over", None)
+    op_id = env.backups.requests[0]["op"]
+    async with env.sessions() as db:
+        op = await db.get(Operation, op_id)
+        assert op is not None
+        assert await dispatch_allowed(db, op) is True
     env.backups.fail_after_create = False
+    await env.tick()
+    assert (await env.items(run_id))[0].state == "handing_over"  # younger than a minute
+    env.advance(seconds=61)
+    await env.tick()
+    (item,) = await env.items(run_id)
+    assert (item.state, item.operation_id) == ("queued", op_id)
+    assert len(env.backups.requests) == 1  # adopted, never requested twice
+    assert env.alerts.of("backup_skipped") == []
+    await finish(env, run_id, "a1")
+    assert (await env.run(run_id)).status == "succeeded"
+
+    # A crash between transactions 1 and 3 also leaves handing_over: adopted the same way.
     rid2 = await env.round([await env.stack(a, "a2")], name="second-example")
     run2 = await env.svc.run_now(rid2, "system")
     async with env.sessions() as db:
@@ -545,6 +575,22 @@ async def test_lost_hand_over_answer_is_adopted(env: Env) -> None:
     await env.tick()
     (item,) = await env.items(run2)
     assert (item.state, item.operation_id) == ("queued", op_id)
+
+
+async def test_request_error_without_operation_skips_once(env: Env) -> None:
+    """``request`` raised before creating anything: after the adoption finds nothing, the item
+    ends ``request_failed`` (alerted) instead of being handed over again every minute."""
+    a = await env.node("node-a")
+    rid = await env.round([await env.stack(a, "a1")])
+    env.backups.fail_before_create = True
+    run_id = await start(env, rid)
+    assert [s for _, s, _ in await states(env, run_id)] == ["handing_over"]
+    env.advance(seconds=61)
+    await env.tick()
+    assert await states(env, run_id) == [("a1", "skipped", "request_failed")]
+    assert env.alerts.of("backup_skipped") == [("a1", "skipped_request_failed")]
+    assert env.backups.requests == []
+    assert (await env.run(run_id)).status == "failed"
 
 
 async def test_hand_over_without_operation_goes_back_to_pending(env: Env) -> None:
@@ -698,7 +744,7 @@ async def test_hooks_once_in_order_and_after_restart(env: Env) -> None:
     await finish(env, run_id, "a1")
     await finish(env, run_id, "a2", "failed", reason="x")
     assert [c for c, _ in calls] == ["retention", "catalog"]
-    assert len(calls[0][1].copied_stack_ids) == 1
+    assert len(calls[0][1].copied_stack_ids) == 1  # a2 failed without a copy
     assert (await env.run(run_id)).hooks_done_at is not None
     await env.tick()
     assert len(calls) == 2
@@ -758,13 +804,14 @@ async def test_run_now_rules(env: Env) -> None:
 async def test_runs_in_progress_and_wait_idle(env: Env) -> None:
     a = await env.node("node-a")
     rid = await env.round([await env.stack(a, "a1")])
-    assert await env.svc.wait_idle(timeout=0.1) is True
+    await env.svc.wait_idle(timeout=0.1)
     run_id = await start(env, rid)
     assert await env.svc.runs_in_progress() == 1
-    assert await env.svc.wait_idle(timeout=0.1) is False
+    with pytest.raises(TimeoutError):
+        await env.svc.wait_idle(timeout=0.1)
     await finish(env, run_id, "a1")
     assert await env.svc.runs_in_progress() == 0
-    assert await env.svc.wait_idle(timeout=0.1) is True
+    await env.svc.wait_idle()
 
 
 # --- stack deletion and purge ---------------------------------------------------------------
@@ -854,3 +901,122 @@ async def test_module_hooks_run_before_service_hooks(env: Env) -> None:
         hooks.remove(retention)
     assert calls == ["retention", "catalog"]
     assert await env.svc.busy() is False
+
+
+# --- stage 9 and stage 11 contracts ---------------------------------------------------------
+
+
+class _RoundsGate(Protocol):
+    """Copy of the stage 9 ``maintenance.hooks.RoundsGate`` protocol."""
+
+    async def busy(self) -> bool: ...
+
+    async def wait_idle(self) -> None: ...
+
+
+async def test_service_is_the_stage_9_rounds_gate(env: Env) -> None:
+    gate: _RoundsGate = env.svc  # checked by mypy: the service needs no adapter
+    assert await gate.busy() is False
+    await gate.wait_idle()
+
+
+async def test_copied_stacks_include_failed_outcomes_with_a_copy(env: Env) -> None:
+    """Stage 6 records a copy whenever a snapshot exists, also for a failed outcome such as a
+    restart that did not come back healthy: stage 9 forgets on those stacks too."""
+    from ferryway_central.schedule import hooks
+
+    received: list[list[UUID]] = []
+
+    async def after_round(stack_ids: Iterable[UUID]) -> None:  # stage 9 signature
+        received.append(list(stack_ids))
+
+    forget = hooks.for_stacks(after_round)
+    hooks.after_run(forget)
+    try:
+        a, b = await env.node("node-a"), await env.node("node-b")
+        stacks = [await env.stack(a, "a1"), await env.stack(b, "b1"), await env.stack(a, "a2")]
+        rid = await env.round(stacks)
+        run_id = await start(env, rid)
+        await finish(env, run_id, "a1", "failed", reason="restart_unhealthy", copy=True)
+        await finish(env, run_id, "b1", "failed", reason="x")
+        await finish(env, run_id, "a2")
+        assert (await env.run(run_id)).status == "partial"
+        assert received == [sorted([stacks[0], stacks[2]])]
+        # A run without any copy does not call stage 9.
+        rid2 = await env.round([await env.stack(b, "b2")], name="second-example")
+        run2 = await start(env, rid2)
+        await finish(env, run2, "b2", "failed", reason="x")
+        assert len(received) == 1
+    finally:
+        hooks.remove(forget)
+
+
+async def test_deleted_round_never_pings(env: Env) -> None:
+    from ferryway_central.api.schedules import PING_COLUMNS
+
+    rid, run_id, _ = await _set_urls(env, success=True, failure=True)
+    # Deleted while running (the API clears the sealed URLs and their hints).
+    async with env.sessions() as db:
+        values: dict[str, object] = {"deleted_at": env.now}
+        for column in PING_COLUMNS:
+            values[column] = None
+        await db.execute(update(Schedule).where(Schedule.id == rid).values(**values))
+        await db.commit()
+    await env.tick()
+    run = await env.run(run_id)
+    # a1 was sent and keeps going; a2 is skipped as schedule_deleted.
+    assert run.status == "running"
+    await finish(env, run_id, "a1")
+    run = await env.run(run_id)
+    assert (run.status, run.ping_status) == ("partial", "none")
+    assert env.pinger.calls == []
+
+    # Closed with a pending ping, deleted before it was sent: nothing is called.
+    rid2, run2, _ = await _set_urls_named(env, "late-example")
+    await finish(env, run2, "c1")
+    await finish(env, run2, "c2")
+    async with env.sessions() as db:
+        await db.execute(
+            update(ScheduleRun).where(ScheduleRun.id == run2).values(ping_status="pending")
+        )
+        await db.execute(update(Schedule).where(Schedule.id == rid2).values(deleted_at=env.now))
+        await db.commit()
+    env.pinger.calls.clear()
+    await env.svc.finisher.send_ping(run2)
+    assert (await env.run(run2)).ping_status == "none"
+    assert env.pinger.calls == []
+
+
+async def _set_urls_named(env: Env, name: str) -> tuple[UUID, UUID, list[UUID]]:
+    c = await env.node("node-c")
+    stacks = [await env.stack(c, "c1"), await env.stack(c, "c2")]
+    rid = await env.round(stacks, name=name, success_url=SUCCESS_URL, failure_url=FAILURE_URL)
+    return rid, await start(env, rid), stacks
+
+
+async def test_close_lets_the_tick_end_and_stops_the_loop(env: Env) -> None:
+    a = await env.node("node-a")
+    rid = await env.round([await env.stack(a, "a1")])
+    loop = asyncio.ensure_future(env.svc.run())
+    await env.svc._lock.acquire()  # a tick in progress
+    closing = asyncio.ensure_future(env.svc.close())
+    await asyncio.sleep(0.05)
+    assert not closing.done()  # waits for the tick, never cancels it
+    env.svc._lock.release()
+    await asyncio.wait_for(closing, 5)
+    await asyncio.wait_for(loop, 5)  # the loop ended by itself
+    await env.svc.tick()  # nothing happens after close
+    assert await env.runs(rid) == []
+
+
+async def test_run_now_before_the_first_startup_is_not_interrupted(env: Env) -> None:
+    """Right after the setup the loop runs the startup at its next tick; a "run now" that
+    came first is this process's own run, not one left by a restart."""
+    a = await env.node("node-a")
+    rid = await env.round([await env.stack(a, "a1")])
+    run_id = await env.svc.run_now(rid, "system")
+    await env.svc.startup()
+    await env.svc.idle()
+    run = await env.run(run_id)
+    assert (run.status, run.interrupted_at) == ("running", None)
+    assert [s for _, s, _ in await states(env, run_id)] == ["queued"]

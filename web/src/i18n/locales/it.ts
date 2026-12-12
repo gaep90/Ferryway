@@ -1865,6 +1865,7 @@ const it: MessageSchema = {
       counts: "{ok} riusciti, {failed} falliti, {skipped} saltati",
       skippedOff: "Alle {time} il centrale era spento; questa esecuzione non è partita e non verrà recuperata.",
       skippedStalled: "Alle {time} il centrale non era operativo; questa esecuzione non è partita e non verrà recuperata.",
+      skippedHold: "Alle {time} i giri erano sospesi dopo il recupero del centrale, in attesa che un amministratore confermi che il vecchio centrale è spento. Questa esecuzione non è partita e non verrà recuperata.",
     },
     ping: {
       none: "Non configurato",
@@ -1948,6 +1949,7 @@ const it: MessageSchema = {
       not_found: "Lo stack o il suo nodo non esistono più.",
       request_failed: "Non è stato possibile mettere in coda il backup. I dettagli sono nel log del centrale.",
       operation_missing: "Il registro di questo backup è scaduto.",
+      recovery_hold: "Dopo il recupero del centrale i giri restano sospesi finché un amministratore non conferma che il vecchio centrale è spento.",
     },
     errors: {
       name_taken: "Un altro giro ha già questo nome.",
@@ -1962,6 +1964,7 @@ const it: MessageSchema = {
       empty_schedule: "Aggiungi almeno uno stack, oppure disattiva il giro.",
       schedule_deleted: "Questo giro è stato eliminato.",
       run_in_progress: "È già in corso un'esecuzione di questo giro.",
+      recovery_hold: "Dopo il recupero del centrale i giri sono sospesi: prima va confermato che il vecchio centrale è spento.",
       name_mismatch: "Il nome non corrisponde.",
       finished: "L'esecuzione è già terminata.",
     },

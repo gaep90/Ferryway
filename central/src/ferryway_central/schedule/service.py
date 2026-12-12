@@ -16,7 +16,9 @@ changes and stage 6 operation transitions. One tick:
    its own.
 
 Only the process holding the instance lease runs this (specification: one process follows the
-times). Nothing runs in setup mode: the tick waits for the master key.
+times). Nothing runs in setup mode: the tick waits for the master key. While the rounds are held
+after a recovery (``Runtime.rounds_hold``, :mod:`ferryway_central.schedule.hold`), runs that
+come due are recorded ``skipped`` (``recovery_hold``) and "run now" is refused.
 """
 
 import asyncio
@@ -55,6 +57,8 @@ log = logging.getLogger(__name__)
 
 _WAKE_MIN_GAP = 1.0
 """Seconds between two ticks caused by wake-ups (a burst of stage 6 transitions)."""
+_CLOSE_WAIT = 30.0
+"""Seconds :meth:`ScheduleService.close` waits for the tick in progress."""
 
 
 class ScheduleError(StackError):
@@ -117,6 +121,8 @@ class ScheduleService:
         self.started_at = utcnow()
         """When this process started following the rounds (reconnect allowance of nodes)."""
         self._lock = asyncio.Lock()
+        self._own_runs: set[UUID] = set()
+        """Runs created by "run now" in this process (never interrupted by :meth:`startup`)."""
         self._wake = asyncio.Event()
         self._tasks: set[asyncio.Task[Any]] = set()
         self._running_since: datetime | None = None
@@ -124,6 +130,7 @@ class ScheduleService:
         self._last_tick: datetime | None = None
         self._last_purge: datetime | None = None
         self._started = False
+        self._closed = False
 
     # --- hooks and tasks --------------------------------------------------------------------
 
@@ -154,6 +161,14 @@ class ScheduleService:
             await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
+        """Stop following the rounds: no new tick starts, the tick in progress ends first (it
+        is never cancelled inside a session; at most :data:`_CLOSE_WAIT` seconds), then the
+        background pings and hooks are cancelled (the next start sends or runs them again)."""
+        self._closed = True
+        self._wake.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._lock.acquire(), _CLOSE_WAIT)
+            self._lock.release()
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):
@@ -176,13 +191,16 @@ class ScheduleService:
     async def startup(self) -> None:
         """Specification, central start steps 4 and 5, after stage 6 marked its sent and
         running operations ``unknown`` and before the agent port accepts connections:
-        interrupted runs, pending pings and hooks, then the first tick (missed runs)."""
+        interrupted runs, pending pings and hooks, then the first tick (missed runs).
+
+        After a setup the loop runs it once the setup completed; a "run now" may come first:
+        the runs this service created are not interrupted (``_own_runs``)."""
         if not self._ready():
             return
         now = utcnow()
         self.started_at = now
         async with self._lock:
-            waiting = await self.engine.interrupt(now)
+            waiting = await self.engine.interrupt(now, keep=frozenset(self._own_runs))
             from ferryway_central.backup.service import BackupRefusedError
 
             for item_id, op_id in waiting:
@@ -198,12 +216,14 @@ class ScheduleService:
         """Background loop: sleeps first, then ticks (every 10 s or on a wake-up)."""
         loop = asyncio.get_running_loop()
         last = loop.time()
-        while True:
+        while not self._closed:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), sm.TICK.total_seconds())
             gap = _WAKE_MIN_GAP - (loop.time() - last)
-            if gap > 0:
+            if gap > 0 and not self._closed:
                 await asyncio.sleep(gap)
+            if self._closed:
+                return
             self._wake.clear()
             last = loop.time()
             try:
@@ -215,9 +235,11 @@ class ScheduleService:
                 log.exception("round scheduler tick failed")
 
     async def tick(self, now: datetime | None = None) -> None:
-        if not self._ready():
+        if not self._ready() or self._closed:
             return
         async with self._lock:
+            if self._closed:
+                return
             now = now or utcnow()
             if self._running_since is None:
                 self._running_since = now
@@ -241,8 +263,7 @@ class ScheduleService:
 
     # --- fire -------------------------------------------------------------------------------
 
-    async def _insert_run(self, db: AsyncSession, run: ScheduleRun) -> bool:
-        """Insert a scheduled run unless one exists for that round and time (unique index)."""
+    async def _scheduled_exists(self, db: AsyncSession, run: ScheduleRun) -> bool:
         exists = await db.scalar(
             select(ScheduleRun.id).where(
                 ScheduleRun.schedule_id == run.schedule_id,
@@ -250,7 +271,13 @@ class ScheduleService:
                 ScheduleRun.planned_at == run.planned_at,
             )
         )
-        if exists is not None:
+        return exists is not None
+
+    async def _insert_run(self, db: AsyncSession, run: ScheduleRun) -> bool:
+        """Insert a scheduled run unless one exists for that round and time. The pre-check
+        avoids a savepoint in the usual case; the unique index decides a race the pre-check
+        cannot see (in a savepoint, so the rest of the fire transaction goes on)."""
+        if await self._scheduled_exists(db, run):
             return False
         try:
             async with db.begin_nested():
@@ -277,6 +304,7 @@ class ScheduleService:
                 return pings
             checked = await settings_store.get(db, sm.CHECKED_UNTIL)
             cap = await settings_store.get(db, sm.MAX_PARALLEL_NODES)
+            held = await self.runtime.rounds_hold.held(db)
             started = False
             for schedule in rounds:
                 try:
@@ -293,8 +321,11 @@ class ScheduleService:
                 if len(due) > 1:  # only after a clock jump: the latest starts
                     missed += [(at, sm.CENTRAL_STALLED) for at in due[:-1]]
                     due = due[-1:]
+                if held:  # recovery hold: recorded, never started late (no grace)
+                    missed += [(at, sm.RECOVERY_HOLD) for at in due]
+                    due = []
                 missed = missed[-sm.MISSED_PER_CHECK :]
-                pings += await self._record_missed(db, schedule, missed, now)
+                pings += await self._record_missed(db, schedule, missed, now, ping=not held)
                 for at in due:
                     run = ScheduleRun(
                         schedule_id=schedule.id,
@@ -335,9 +366,12 @@ class ScheduleService:
         schedule: Schedule,
         missed: list[tuple[datetime, str]],
         now: datetime,
+        *,
+        ping: bool = True,
     ) -> list[UUID]:
         """Missed runs: ``skipped``, audited, alerted; the newest calls the failure URL once
-        (Resolved 17); the success URL is never called for them."""
+        (Resolved 17); the success URL is never called for them. ``ping=False`` during a
+        recovery hold: the old central may still be pinging the same monitor."""
         recorded: list[ScheduleRun] = []
         for at, reason in missed:
             run = ScheduleRun(
@@ -365,7 +399,7 @@ class ScheduleService:
                 at=now,
             )
             await self.runtime.schedule_alerts.round_skipped(db, schedule.name, at)
-        if recorded and schedule.ping_failure_url is not None:
+        if ping and recorded and schedule.ping_failure_url is not None:
             last = recorded[-1]
             last.ping_kind = PingKind.FAILURE.value
             last.ping_status = PingStatus.PENDING.value
@@ -389,19 +423,20 @@ class ScheduleService:
         """True while a run is in progress (stage 9 ``RoundsGate.busy``)."""
         return await self.runs_in_progress() > 0
 
-    async def wait_idle(self, timeout: float | None = None) -> bool:
-        """Wait until no run is in progress; False when ``timeout`` (seconds) passed first.
-        Owner decision of 10 Dec: the maintenance window waits for the rounds in progress."""
+    async def wait_idle(self, timeout: float | None = None) -> None:
+        """Return when no run is in progress; :class:`TimeoutError` when ``timeout`` (seconds)
+        passed first. Owner decision of 10 Dec: the maintenance window waits for the rounds in
+        progress. With :meth:`busy`, the service is the stage 9 ``RoundsGate`` as it is
+        (``runtime.rounds_gate = runtime.schedules``)."""
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
         while await self.runs_in_progress():
             if deadline is not None and loop.time() >= deadline:
-                return False
+                raise TimeoutError("rounds still in progress")
             pause = sm.IDLE_POLL.total_seconds()
             if deadline is not None:
                 pause = max(0.0, min(pause, deadline - loop.time()))
             await asyncio.sleep(pause)
-        return True
 
     async def run_now(self, schedule_id: UUID, requested_by: str) -> UUID:
         """ "Run now" (Resolved 12): a manual run of the whole list, also for a disabled
@@ -414,6 +449,12 @@ class ScheduleService:
                     raise ScheduleError("round not found", status=404, code="not_found")
                 if schedule.deleted_at is not None:
                     raise ScheduleError("the round was deleted", code="schedule_deleted")
+                if await self.runtime.rounds_hold.held(db):
+                    raise ScheduleError(
+                        "rounds are suspended until an administrator confirms that the old "
+                        "central is off",
+                        code=sm.RECOVERY_HOLD,
+                    )
                 busy = await db.scalar(
                     select(ScheduleRun.id).where(
                         ScheduleRun.schedule_id == schedule_id,
@@ -444,6 +485,7 @@ class ScheduleService:
                 )
                 db.add(run)
                 await db.commit()
+                self._own_runs.add(run.id)
         self.wake()
         return run.id
 

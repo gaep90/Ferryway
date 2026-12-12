@@ -120,6 +120,7 @@ class FakeBackups:
         self.requests: list[dict[str, Any]] = []
         self.cancelled: list[UUID] = []
         self.fail_after_create = False
+        self.fail_before_create = False
 
     async def request(
         self,
@@ -134,6 +135,8 @@ class FakeBackups:
         code = self.refuse.get(stack_id)
         if code is not None:
             raise BackupRefusedError("refused", code=code)
+        if self.fail_before_create:
+            raise RuntimeError("database unavailable")
         now = clock.utcnow()
         async with self.runtime.session_factory() as db:
             stack = await db.get(Stack, stack_id)
@@ -186,7 +189,10 @@ class FakeBackups:
         downtime_ms: int | None = None,
         complete: bool = True,
         at: datetime | None = None,
+        copy: bool | None = None,
     ) -> None:
+        """Move an operation; ``copy`` records a stage 6 copy (default: when it succeeded; a
+        failed restart, for example, also leaves one)."""
         now = at or clock.utcnow()
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
@@ -206,7 +212,7 @@ class FakeBackups:
                 op.failure_reason = reason
             stack_id = op.stack_id
             await db.commit()
-        if status == "succeeded":
+        if copy if copy is not None else status == "succeeded":
             assert stack_id is not None
             await add_repository(self.runtime, stack_id)  # type: ignore[arg-type]
             async with self.runtime.session_factory() as db:
@@ -226,6 +232,16 @@ class FakeBackups:
                 await db.commit()
 
 
+@dataclass
+class FakeHold:
+    """Recovery hold of the rounds (stage 11 stand-in)."""
+
+    on: bool = False
+
+    async def held(self, db: AsyncSession) -> bool:
+        return self.on
+
+
 class FakeRuntime:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.session_factory = sessions
@@ -235,6 +251,7 @@ class FakeRuntime:
         self.backups = FakeBackups(self)
         self.schedule_alerts = RecordingAlerts()
         self.round_ping = RecordingPinger()
+        self.rounds_hold = FakeHold()
         self.schedules: ScheduleService | None = None
 
 

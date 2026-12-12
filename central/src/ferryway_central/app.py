@@ -10,9 +10,9 @@ open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), 
 operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes), the
 alert worker (deliveries and alert checks; stage 7) and the backup rounds (stage 8; after the
 operations are recovered: interrupted runs, pending pings and hooks, missed runs). While setup
-is not completed a new setup code is generated and logged once at WARNING. Shutdown closes the
-agent channels, stops the operation and Portainer tasks, closes the backup rounds, lets the
-node monitor and the alert worker finish their current run, cancels the background tasks and
+is not completed a new setup code is generated and logged once at WARNING. Shutdown first
+closes the backup rounds (the tick in progress ends), then closes the agent channels, stops the
+operation and Portainer tasks, lets the node monitor and the alert worker finish their current run, cancels the background tasks and
 releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
@@ -235,13 +235,14 @@ def create_app(
         finally:
             agent_app.state.runtime = None
             agent_app.state.proxy_secret = None
+            # First: the tick in progress ends before the services it calls stop.
+            await schedules.close()
             await runtime.channels.close_all()
             await ops.close()
             await backups.close()
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
-            await schedules.close()
             # Loops holding database sessions end between runs instead of being cancelled.
             await asyncio.gather(
                 loops.stop_task(monitor.stop, monitor_task),
