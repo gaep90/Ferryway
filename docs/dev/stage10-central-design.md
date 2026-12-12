@@ -455,9 +455,9 @@ Points settled while building; none changes an owner decision.
     hold_operation_id}` (the stop that held the stack; the listed containers are the agent's
     fallback when the hold is gone), never `LISTED` alone, so a relocate hold is released. It
     applies after `rollback_blocked`, `hold_lost`, `not_healthy` (not after the switch),
-    `data_failed`, `data_refused`, an origin restart not healthy (`origin_not_healthy`) and a
-    stop whose unknown outcome an administrator closed (`stop_unknown`: the hold id is that
-    stop's id). In mode 3 the arrival node must be connected and send a new inventory within
+    `data_failed`, `data_refused`, a start or origin restart not healthy (`healthy = false`,
+    `origin_not_healthy`, also when the run ended `cancelled`) and a stop whose unknown outcome
+    an administrator closed (`stop_unknown`: the hold id is that stop's id). In mode 3 the arrival node must be connected and send a new inventory within
     45 s (`arrival_unreachable` otherwise), which must show no running container of the
     expected or recreated key (`arrival_running`). Default adopted: refused while the arrival
     node is unreachable (the design's rule; whether an owner may override it is an owner
@@ -481,7 +481,8 @@ Points settled while building; none changes an owner decision.
     rollback's arrival stop uses the key the recreate returned, even when it failed. The
     Portainer CHECK start on `STACK_UNKNOWN` counts as "created nothing". After the switch a
     definition read is requested on the arrival node. Networks are compared by driver, subnets,
-    gateways and parent interface. `close_child` checks that the operation belongs to the restore
+    gateways and parent interface (the copy records the subnets Docker assigned too, so an
+    external network created separately on each node is red until it matches). `close_child` checks that the operation belongs to the restore
     and audits in the closing transaction. Hold states are read under a row lock.
 63. **Portainer adoption (changes point 44).** A stack with the expected name on the arrival
     environment is adopted only when this run already sent a create (`portainer_create_sent`, an

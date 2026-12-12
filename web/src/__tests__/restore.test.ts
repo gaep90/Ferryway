@@ -141,6 +141,12 @@ describe("restore helpers", () => {
     expect(
       failureActions(restore({ state: "started", run_state: "failed", failure_reason: "origin_stop_failed", mode: "full_stack", result: { stop_unknown: COPY } })),
     ).toEqual(["retry", "startAnyway"]);
+    // A cancelled run whose restart was not healthy leaves the stack down too.
+    expect(failureActions(restore({ state: "started", run_state: "cancelled", failure_reason: "cancelled", result: { healthy: false } }))).toEqual([
+      "retry",
+      "startAnyway",
+    ]);
+    expect(failureActions(restore({ state: "started", run_state: "cancelled", failure_reason: "cancelled" }))).toEqual(["retry"]);
     // After the switch the stack lives on the arrival node: nothing to start on the origin.
     expect(
       failureActions(restore({ state: "started", run_state: "failed", failure_reason: "not_healthy", mode: "full_stack", switched_at: "2026-12-09T05:12:00Z" })),

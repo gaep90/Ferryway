@@ -710,6 +710,21 @@ def test_central_restart_takes_the_failure_path(env: Env) -> None:
         assert a.of_type("stack.start")
 
 
+def _assert_no_leak(env: Env, caplog: pytest.LogCaptureFixture, password: str) -> None:
+    rids = [str(r.id) for r in env.rows(select(Restore))]
+    texts = [
+        *(env.client.get(f"/api/v1/restores/{rid}").text for rid in rids),
+        env.client.get("/api/v1/restores").text,
+        caplog.text,
+        repr([(e.action, e.detail) for e in env.rows(select(AuditEntry))]),
+        repr([(r.result, r.preflight, r.items) for r in env.rows(select(Restore))]),
+        repr([(o.params, o.result) for o in env.rows(select(Operation))]),
+    ]
+    for text in texts:
+        for secret in (password, sx.INLINE_SECRET, sx.CIFS_SECRET, sx.DOTENV_SECRET):
+            assert secret not in text
+
+
 def test_leak_no_definition_or_secret_in_answers(
     env: Env, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -1492,7 +1507,7 @@ def _post_while_pumping(env: Env, agents: list[FakeAgent], url: str, body: dict[
     return out[0]
 
 
-def test_start_anyway_after_rollback_blocked(env: Env) -> None:
+def test_start_anyway_after_rollback_blocked(env: Env, caplog: pytest.LogCaptureFixture) -> None:
     na, nb = two_nodes(env)
     with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
         setup_node(env, wa)
@@ -1560,6 +1575,8 @@ def test_start_anyway_after_rollback_blocked(env: Env) -> None:
         pump([a, b], lambda: ("restarted", na.node_id) in env.alerts.events)
         actions = [e.action for e in env.rows(select(AuditEntry))]
         assert actions.count("restore.start_anyway") == 1
+        password = b.of_type("restore.data")[0].restore_data.repository.password
+    _assert_no_leak(env, caplog, password)  # mode 3, agent route
 
 
 def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
@@ -1627,6 +1644,18 @@ def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
         env.c.advance(seconds=3700)
         send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-3")))
         pump([a, b], lambda: len(a.of_type("stack.stop")) == stops + 2)
+        # "Forget" closes the remnant (typed name); the hour above ended the session.
+        login(env.client, env.c, ADMIN_NAME, ADMIN_PASSWORD, env.admin.secret)
+        claim = claims[0].id
+        url = f"/api/v1/stacks/{env.stack_id()}/claims/{claim}/forget"
+        r = env.client.post(url, json={"name": "wrong"})
+        assert r.status_code == 422, r.text
+        r = env.client.post(url, json={"name": "example"})
+        assert r.status_code == 200 and r.json()["state"] == "forgotten", r.text
+        closed = env.rows(select(StackKeyClaim).where(StackKeyClaim.id == claim))[0]
+        assert closed.closed_reason == "forgotten"
+        assert env.client.get(f"/api/v1/stacks/{env.stack_id()}/claims").json()["claims"] == []
+        assert "restore.claim_forget" in [e.action for e in env.rows(select(AuditEntry))]
 
 
 def test_restart_never_sends_a_pending_forward_child(env: Env) -> None:
@@ -1694,6 +1723,8 @@ def test_observers_cannot_act_on_restores(env: Env) -> None:
     ]
     with other_client(env.client, headers=dict(CSRF)) as browser:
         enrol_user(browser, env.c, "observer-example", OBSERVER_PASSWORD)
+        # Signed in: reading works, so each 403 below is the role's refusal.
+        assert browser.get("/api/v1/restores").status_code == 200
         for method, url, body in calls:
             r = getattr(browser, method)(url, **({"json": body} if body is not None else {}))
             assert r.status_code == 403, (url, r.status_code, r.text)
@@ -1730,7 +1761,7 @@ def test_network_comparison() -> None:
     )
 
 
-def test_two_restores_compete_for_one_node(env: Env) -> None:
+def test_two_restores_compete_for_one_node(env: Env, caplog: pytest.LogCaptureFixture) -> None:
     node = add_node(env.client, env.agent, env.c, env.admin)
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
@@ -1779,3 +1810,79 @@ def test_two_restores_compete_for_one_node(env: Env) -> None:
         assert run_to_end(env, [a], second)["run_state"] == "succeeded"
         assert len(a.of_type("restore.data")) == 2
         assert not env.rows(select(ResourceLock))
+        passwords = {o.restore_data.repository.password for o in a.of_type("restore.data")}
+    for password in passwords:
+        _assert_no_leak(env, caplog, password)  # modes 1 and 2
+
+
+def test_admin_closed_origin_stop_leaves_start_anyway(env: Env) -> None:
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client)
+        a = FakeAgent(wa, answers={"stack.stop": lambda op: None})  # the stop never answers
+        b = FakeAgent(wb, inventory=empty_inventory())
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: bool(a.of_type("stack.stop")))
+        stop = UUID(a.of_type("stack.stop")[0].operation_id)
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        call(env.client, runtime.restores.to_unknown, [stop], "node_silent")
+        # Another restore's id cannot close this child (F12).
+        other = env.client.post(
+            "/api/v1/restores",
+            json={
+                "stack_id": env.stack_id(),
+                "copy_id": str(copy_id),
+                "mode": "new_volumes",
+                "target_node_id": na.node_id,
+            },
+        )
+        assert other.status_code == 201, other.text
+        other_id = other.json()["restore_id"]
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{other_id}/children/{stop}/close",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 404, r.text
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/children/{stop}/close",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 200, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["failure_reason"] == "origin_stop_failed", body
+        assert body["result"]["stop_unknown"] == str(stop)
+        assert ("not_restarted", "stop_outcome_unknown") in env.alerts.events
+        closes = [
+            e.detail for e in env.rows(select(AuditEntry)) if e.action == "restore.close_child"
+        ]
+        assert closes == [{"restore": rid, "operation": str(stop)}]
+        # "Start anyway" releases the hold that stop may have taken.
+        env.c.advance(seconds=31)
+        r = _post_while_pumping(
+            env, [a, b], f"/api/v1/restores/{rid}/start-anyway", {"name": "example"}
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: bool(a.of_type("stack.start")))
+        start = a.of_type("stack.start")[0].stack_start
+        assert start.mode == pb.STACK_START_MODE_HELD and start.hold_operation_id == str(stop)

@@ -254,16 +254,19 @@ export function summaryLines(
 
 /** Actions the progress page offers after a failure (design "Progress page"). */
 export function failureActions(r: RestoreDetail): ("undo" | "retry" | "startAnyway")[] {
-  if (r.run_state !== "failed") return r.run_state === "cancelled" ? ["retry"] : [];
+  if (r.run_state !== "failed" && r.run_state !== "cancelled") return [];
   const out: ("undo" | "retry" | "startAnyway")[] = [];
-  const reason = r.failure_reason ?? "";
-  if (r.mode === "in_place" && r.safety_copy_id && r.data_written) out.push("undo");
+  const reason = r.run_state === "failed" ? (r.failure_reason ?? "") : "";
+  if (r.run_state === "failed" && r.mode === "in_place" && r.safety_copy_id && r.data_written) out.push("undo");
   out.push("retry");
   // The stack may be left stopped (same rule as the central's start-anyway): never after the
   // switch of mode 3, where the stack already lives on the arrival node.
   const result = r.result ?? {};
   const leftDown =
-    ["rollback_blocked", "hold_lost", "not_healthy"].includes(reason) || Boolean(result.origin_not_healthy) || Boolean(result.stop_unknown);
+    ["rollback_blocked", "hold_lost", "not_healthy"].includes(reason) ||
+    result.healthy === false ||
+    Boolean(result.origin_not_healthy) ||
+    Boolean(result.stop_unknown);
   if (leftDown && !r.switched_at) out.push("startAnyway");
   return out;
 }

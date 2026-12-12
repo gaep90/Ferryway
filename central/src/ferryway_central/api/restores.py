@@ -130,6 +130,7 @@ _RESULT_KEYS = (
     "healthy",
     "first_failure",
     "origin_not_healthy",
+    "stop_unknown",
     "hold_lost",
     "created_objects",
     "recreate_failure",

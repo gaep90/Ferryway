@@ -110,8 +110,9 @@ async def open_copies(db: AsyncSession, repository_id: UUID) -> list[UUID]:
 
 def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
     """An existing network differs from the copy's (preflight ``networks``, red): driver,
-    subnets, gateways or parent interface (macvlan/ipvlan). Settings the copy leaves empty
-    (Docker chose them) are not compared."""
+    subnets, gateways or parent interface (macvlan/ipvlan). The copy's description holds the
+    subnets as Docker inspects them, also those Docker chose itself; only settings the copy
+    leaves empty are not compared."""
     if have.get("driver") and have.get("driver") != want["driver"]:
         return True
     pools = [p for p in have.get("ipam") or [] if isinstance(p, dict)]
@@ -600,7 +601,11 @@ class RestoreService(ChildLifecycle):
                 row = {"kind": "bind_to_volume", "source": it["source"], "target": it["target"]}
             else:
                 continue
-            if not for_check and it.get("overwrite_confirmed"):
+            if (
+                r.mode == RestoreMode.FULL_STACK.value
+                and not for_check
+                and it.get("overwrite_confirmed")
+            ):
                 row["overwrite_nonempty"] = True  # mode 3: ticked at the start (point 20)
             out.append(row)
         return out
@@ -1899,6 +1904,7 @@ class RestoreService(ChildLifecycle):
             key = r.expected_key
         elif code == "central_restarted" and child.sent_at is None:
             created, healthy = False, False  # never sent: cancelled by the restart (point 32)
+            key = r.expected_key
         else:
             created = bool(containers) or (not ok and code not in m.RECREATE_NOTHING_CODES)
             healthy = ok
@@ -2873,12 +2879,18 @@ class RestoreService(ChildLifecycle):
             parent = await db.get(Operation, r.operation_id)
             state = dict(r.result or {})
             hold_id = r.stop_operation_id or _uuid(state.get("stop_unknown") or "")
+            # A cancelled run ends like a failed one when its restart was not healthy.
             if (
                 parent is None
-                or parent.status != OperationStatus.FAILED.value
+                or parent.status
+                not in (OperationStatus.FAILED.value, OperationStatus.CANCELLED.value)
                 or r.switched_at is not None
                 or not (
-                    parent.failure_reason in self._START_ANYWAY
+                    (
+                        parent.status == OperationStatus.FAILED.value
+                        and parent.failure_reason in self._START_ANYWAY
+                    )
+                    or state.get("healthy") is False
                     or state.get("origin_not_healthy")
                     or state.get("stop_unknown")
                 )
