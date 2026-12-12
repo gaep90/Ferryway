@@ -27,6 +27,7 @@ import { useLocale } from "@/i18n";
 import { almostFull, destinationErrorKey, formatBytes } from "@/lib/destinations";
 import { formatDateTime } from "@/lib/format";
 import { useAuthStore } from "@/stores/auth";
+import RepositoryMaintenance from "@/components/maintenance/RepositoryMaintenance.vue";
 
 /** Destinations page: list, connection test, space, repositories; admins add, edit, disable and
  * delete (step-up for each change, typed name for delete). Observers see everything but forms. */
@@ -344,5 +345,7 @@ async function onStepUpDone() {
       :danger="stepUp.danger"
       @done="onStepUpDone"
     />
+
+    <RepositoryMaintenance :admin="auth.isAdmin" />
   </section>
 </template>

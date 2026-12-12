@@ -23,10 +23,14 @@ export const ACTIVITY_STATES: ActivityState[] = [
 ];
 
 /** Operation types the Activity page names (stored values); any other type is shown as its code. */
-export const KNOWN_TYPES = ["backup", "inventory", "definition.read"] as const;
+export const KNOWN_TYPES = ["backup", "inventory", "definition.read", "maintenance", "forget", "prune", "check"] as const;
+
+/** Operations the central runs itself (stage 9): no node, shown as "central". */
+const MAINTENANCE_TYPES = ["maintenance", "forget", "prune", "check"];
 
 /** Catalogue key of an operation type, or null for a type without a name. */
 export function typeKey(type: string): string | null {
+  if (MAINTENANCE_TYPES.includes(type)) return `maintenance.activity.types.${type}`;
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
 }
 

@@ -3,6 +3,7 @@ import { Monitor, Moon, Sun } from "@lucide/vue";
 import { reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { authApi } from "@/api/endpoints";
+import MaintenanceSettings from "@/components/maintenance/MaintenanceSettings.vue";
 import CatalogCopySettings from "@/components/settings/CatalogCopySettings.vue";
 import PortainerSettings from "@/components/settings/PortainerSettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
@@ -158,6 +159,8 @@ function onPasswordChanged() {
     <PortainerSettings />
 
     <CatalogCopySettings v-if="auth.isAdmin" />
+
+    <MaintenanceSettings :admin="auth.isAdmin" />
 
     <StepUpDialog
       v-model:open="stepUpOpen"

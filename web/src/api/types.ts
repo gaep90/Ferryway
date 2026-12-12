@@ -426,7 +426,8 @@ export interface ActivityOperation {
   /** Short code: `downtime_limit`, `repository_unreachable`, `queue_expired`... */
   failure_reason: string | null;
   warnings: number | null;
-  node_id: string;
+  /** Null for the central's own operations (stage 9 maintenance). */
+  node_id: string | null;
   node_name: string | null;
   stack_id: string | null;
   stack_name: string | null;

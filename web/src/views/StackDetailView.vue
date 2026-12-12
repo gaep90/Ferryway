@@ -9,6 +9,7 @@ import type { StackComponent, StackDetail } from "@/api/types";
 import BackupSettingsForm from "@/components/backup/BackupSettingsForm.vue";
 import StackBackups from "@/components/backup/StackBackups.vue";
 import StackDestination from "@/components/destinations/StackDestination.vue";
+import StackRetention from "@/components/maintenance/StackRetention.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StackSchedules from "@/components/schedules/StackSchedules.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
@@ -67,12 +68,13 @@ watch(id, () => {
   void refresh();
 });
 
-type Tab = "components" | "backups" | "definition" | "settings";
+type Tab = "components" | "backups" | "retention" | "definition" | "settings";
 const tab = ref<Tab>("components");
 // Observers never see the definition tab (design: observers see drift flags, not versions).
 const tabs = computed<{ id: Tab; label: string }[]>(() => [
   { id: "components", label: t("stack.tabs.components") },
   { id: "backups", label: t("backup.tab") },
+  { id: "retention", label: t("maintenance.tab") },
   ...(auth.isAdmin ? [{ id: "definition" as const, label: t("stack.tabs.definition") }] : []),
   { id: "settings", label: t("stack.tabs.settings") },
 ]);
@@ -210,6 +212,7 @@ async function onRemove(typed: string) {
             <StackBackups :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
             <StackSchedules :stack-id="stack.id" />
           </div>
+          <StackRetention v-else-if="tab === 'retention'" :stack-id="stack.id" :stack-name="stack.name" :admin="auth.isAdmin" />
           <div v-else-if="tab === 'settings'" class="space-y-5">
             <DatabaseSetting :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
             <BackupSettingsForm :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />

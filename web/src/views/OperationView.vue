@@ -279,7 +279,7 @@ async function onClosed() {
         </div>
         <div>
           <dt class="text-muted-foreground">{{ t("activity.detail.node") }}</dt>
-          <dd class="break-all">{{ op.node_name ?? "–" }}</dd>
+          <dd class="break-all">{{ op.node_name ?? (op.node_id ? "–" : t("maintenance.activity.central")) }}</dd>
         </div>
         <div>
           <dt class="text-muted-foreground">{{ t("activity.detail.requestedBy") }}</dt>

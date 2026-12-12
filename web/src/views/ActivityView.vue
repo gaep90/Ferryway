@@ -183,7 +183,7 @@ function requester(op: ActivityOperation): string {
               >
               <span v-else>–</span>
             </td>
-            <td class="px-4 py-2.5 break-all">{{ op.node_name ?? "–" }}</td>
+            <td class="px-4 py-2.5 break-all">{{ op.node_name ?? (op.node_id ? "–" : t("maintenance.activity.central")) }}</td>
             <td class="px-4 py-2.5">{{ requester(op) }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ formatDateTime(op.started_at ?? op.sent_at ?? op.created_at, locale) }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ shortDuration(op.duration_s) || "–" }}</td>
