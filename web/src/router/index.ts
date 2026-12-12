@@ -10,6 +10,9 @@ import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import OperationView from "@/views/OperationView.vue";
 import OverviewView from "@/views/OverviewView.vue";
+import ScheduleDetailView from "@/views/ScheduleDetailView.vue";
+import ScheduleRunView from "@/views/ScheduleRunView.vue";
+import SchedulesView from "@/views/SchedulesView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import SetupView from "@/views/SetupView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
@@ -42,6 +45,9 @@ export const routes: RouteRecordRaw[] = [
   { path: "/activity/:id", name: "operation", component: OperationView },
   { path: "/alerts", name: "alerts", component: AlertsView },
   { path: "/alerts/:id", name: "alert", component: AlertsView },
+  { path: "/schedules", name: "schedules", component: SchedulesView },
+  { path: "/schedules/:id", name: "schedule", component: ScheduleDetailView },
+  { path: "/schedule-runs/:id", name: "schedule-run", component: ScheduleRunView },
   { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },
 ];
 

@@ -4,4 +4,9 @@ Every model module is imported here, so ``Base.metadata`` (migrations, parity te
 holds all tables whatever is imported first.
 """
 
-from ferryway_central.db import models, models_alerts, models_destinations  # noqa: F401
+from ferryway_central.db import (  # noqa: F401
+    models,
+    models_alerts,
+    models_destinations,
+    models_schedules,
+)

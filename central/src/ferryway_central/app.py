@@ -7,11 +7,13 @@ mark every node disconnected -> load or create the internal proxy secret -> writ
 agent port certificate files (then hourly) -> start the rclone process of every enabled
 destination (stage 5) -> start the node monitor -> mark operations left
 open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), start the
-operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes) and the
-alert worker (deliveries and alert checks; stage 7). While setup is not completed a new setup
-code is generated and logged once at WARNING. Shutdown closes the agent channels, stops the
-operation and Portainer tasks, lets the node monitor and the alert worker finish their
-current run, cancels the background tasks and releases the lease.
+operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes), the
+alert worker (deliveries and alert checks; stage 7) and the backup rounds (stage 8; after the
+operations are recovered: interrupted runs, pending pings and hooks, missed runs). While setup
+is not completed a new setup code is generated and logged once at WARNING. Shutdown closes the
+agent channels, stops the operation and Portainer tasks, closes the backup rounds, lets the
+node monitor and the alert worker finish their current run, cancels the background tasks and
+releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
 application (:mod:`ferryway_central.agent_api`, port 8081) available as
@@ -29,7 +31,7 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -61,6 +63,8 @@ from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery.copier import CatalogCopier
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule.finish import FinishedRun
+from ferryway_central.schedule.service import ScheduleService
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
 from ferryway_central.web.headers import SecurityHeadersMiddleware
@@ -122,6 +126,13 @@ async def start_runtime(settings: Settings) -> Runtime:
         runtime.setup_gate, code = SetupCodeGate.generate()
         setup_log.warning("Setup code: %s", code)
     return runtime
+
+
+def _catalog_after_round(catalog: CatalogCopier) -> Callable[[FinishedRun], Awaitable[None]]:
+    async def hook(_done: FinishedRun) -> None:
+        catalog.notify_round_finished()
+
+    return hook
 
 
 def _load_keys(settings: Settings, *, completed: bool) -> KeySet | None:
@@ -191,6 +202,13 @@ def create_app(
                 "%d operations were open when the central stopped: state unknown", recovered
             )
         notifier = Notifier(runtime.session_factory, lambda: runtime.keys)
+        # Stage 8: interrupted runs, pending pings and hooks, missed runs; before the agent
+        # port accepts connections (specification, startup steps 4 and 5).
+        schedules = runtime.schedules = ScheduleService(runtime)
+        # After-run hooks in order: stage 9 retention ``forget`` (registered by stage 9),
+        # then the stage 11 catalog copy.
+        schedules.after_run(_catalog_after_round(catalog))
+        await schedules.startup()
         app.state.runtime = runtime
         app.state.monitor = monitor
         app.state.notifier = notifier
@@ -208,6 +226,7 @@ def create_app(
             asyncio.create_task(rclone_sup.housekeeping()),
             asyncio.create_task(catalog.run()),
             notifier_task,
+            asyncio.create_task(schedules.run()),
         ]
         app.state.background_tasks = tasks
         portainer.trigger()
@@ -222,6 +241,7 @@ def create_app(
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
+            await schedules.close()
             # Loops holding database sessions end between runs instead of being cancelled.
             await asyncio.gather(
                 loops.stop_task(monitor.stop, monitor_task),

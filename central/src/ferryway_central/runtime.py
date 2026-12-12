@@ -18,6 +18,12 @@ from ferryway_central.backup.storage import BackupStorage, UnavailableStorage
 from ferryway_central.channel.registry import ChannelHub
 from ferryway_central.config import Settings
 from ferryway_central.instance import Lease
+from ferryway_central.schedule.alerting import (
+    LogScheduleAlerts,
+    RoundPinger,
+    ScheduleAlerts,
+    unwired_ping,
+)
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
@@ -27,6 +33,7 @@ if TYPE_CHECKING:
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
+    from ferryway_central.schedule.service import ScheduleService
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)
@@ -85,6 +92,12 @@ class Runtime:
     (:class:`ferryway_central.notify.backup_hooks.AlertBackupHooks`)."""
     catalog: "CatalogCopier | None" = field(default=None, repr=False)
     """Catalog copies (stage 11); set by the application lifespan."""
+    schedules: "ScheduleService | None" = field(default=None, repr=False)
+    """Backup rounds (stage 8): scheduler, runs; set by the application lifespan."""
+    schedule_alerts: ScheduleAlerts = field(default_factory=LogScheduleAlerts, repr=False)
+    """Alert hooks of the rounds (stage 7 adapter goes here)."""
+    round_ping: RoundPinger = field(default=unwired_ping, repr=False)
+    """Heartbeat ping sender of the rounds (stage 7 ``notify.ping.round_ping`` goes here)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

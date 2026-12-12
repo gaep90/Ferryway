@@ -12,6 +12,7 @@ from ferryway_central.api import (
     nodes,
     operations,
     portainer,
+    schedules,
     setup,
     stacks,
     users,
@@ -32,3 +33,4 @@ router.include_router(operations.router)
 router.include_router(backups.router)
 router.include_router(recovery_api.router)
 router.include_router(alerts_api.router)
+router.include_router(schedules.router)

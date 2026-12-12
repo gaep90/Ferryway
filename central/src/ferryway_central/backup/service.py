@@ -360,9 +360,12 @@ class BackupService:
         kind: CopyKind = CopyKind.MANUAL,
         schedule_id: UUID | None = None,
         retry_of: UUID | None = None,
+        queue_deadline: timedelta | None = None,
     ) -> tuple[UUID, bool]:
-        """Queue a backup of the stack; returns (operation id, queued behind other work)."""
+        """Queue a backup of the stack; returns (operation id, queued behind other work).
+        ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own)."""
         now = utcnow()
+        queue_until = now + (queue_deadline or m.QUEUE_DEADLINE)
         async with self.runtime.session_factory() as db:
             stack = await db.get(Stack, stack_id)
             if stack is None or stack.deleted_at is not None:
@@ -406,8 +409,8 @@ class BackupService:
                 stack_id=stack.id,
                 status=OperationStatus.PENDING.value,
                 requested_by=requested_by,
-                params={"queue_deadline": (now + m.QUEUE_DEADLINE).isoformat()},
-                deadline_at=now + m.QUEUE_DEADLINE,
+                params={"queue_deadline": queue_until.isoformat()},
+                deadline_at=queue_until,
                 created_at=now,
                 copy_kind=kind.value,
                 schedule_id=schedule_id,
@@ -550,8 +553,11 @@ class BackupService:
     # --- dispatch ---------------------------------------------------------------------------
 
     def kick(self, node_id: UUID) -> None:
-        """Look for a backup to start on the node (cheap when there is none)."""
+        """Look for a backup to start on the node (cheap when there is none); the rounds
+        follow the transition that called this (stage 8)."""
         self.spawn(self._pump(node_id))
+        if self.runtime.schedules is not None:
+            self.runtime.schedules.wake()
 
     async def _pump(self, node_id: UUID) -> None:
         lock = self._pumps.setdefault(node_id, asyncio.Lock())
@@ -609,9 +615,11 @@ class BackupService:
         return None
 
     async def _round_active(self, db: AsyncSession, op: Operation) -> bool:
-        """TODO(scheduling stage): a backup of a round is sent only while the round is
-        active. Manual backups have no round."""
-        return True
+        """A backup of a round is sent only while its run and round are active (stage 8,
+        ``dispatch_allowed``). Manual backups have no round."""
+        from ferryway_central.schedule.runs import dispatch_allowed
+
+        return await dispatch_allowed(db, op)
 
     async def _start(self, op_id: UUID) -> bool:
         now = utcnow()

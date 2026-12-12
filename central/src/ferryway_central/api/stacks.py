@@ -43,6 +43,7 @@ from ferryway_central.definitions.masking import Masker
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.operations.dispatcher import Dispatcher, OperationRefusedError
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import service as schedule_service
 from ferryway_central.security.keys import KeySet
 from ferryway_central.stacks.errors import StackError
 
@@ -327,6 +328,7 @@ async def delete_stack(
     if body.name != stack.name:
         raise StackError("type the stack name exactly to confirm", status=422, code="name_mismatch")
     stack.deleted_at = clock.utcnow()
+    await schedule_service.stack_deleted(db, stack.id, stack.deleted_at)
     await _audit(db, request, admin, "stack.delete", f"stack:{stack.id}", name=stack.name)
     await db.commit()
     return {"id": str(stack.id), "name": stack.name}
