@@ -1484,7 +1484,6 @@ const it: MessageSchema = {
     },
   },
   alerts: {
-    nav: "Avvisi",
     unreadBadge: "{count} da leggere",
     title: "Avvisi",
     intro: "I problemi trovati da Ferryway. Un problema che dura dà un solo avviso, che si chiude quando è risolto.",
@@ -1546,6 +1545,11 @@ const it: MessageSchema = {
         name: "Copia sconosciuta in un repository",
         title: "Trovata una copia sconosciuta nel repository di {stack} sulla destinazione {destination}",
         resolved: "La copia sconosciuta nel repository di {stack} è stata gestita",
+      },
+      catalog_copy_failed: {
+        name: "Copia del catalogo non riuscita",
+        title: "La copia del catalogo sulla destinazione {destination} non è riuscita",
+        resolved: "La copia del catalogo sulla destinazione {destination} è di nuovo scritta",
       },
       copy_incomplete: {
         name: "Copia incompleta",

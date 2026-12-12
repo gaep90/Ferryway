@@ -1,8 +1,8 @@
-"""Alert hooks of the backup (stage 6). The alerts stage (7) is built in parallel and owns
-:mod:`ferryway_central.alerts`; the backup calls only this interface, and the integrator
-plugs the real alerts in as ``Runtime.backup_alerts``. The default only logs. Each hook is
-called once per condition (callers make sure of it). Arguments are ids, names and short codes:
-never secrets or definition text."""
+"""Alert hooks of the backup (stage 6). The backup calls only this interface; the
+application plugs the stage 7 alerts in as ``Runtime.backup_alerts``
+(:mod:`ferryway_central.notify.backup_hooks`). The default only logs. Each hook is called once
+per condition (callers make sure of it; the alert store deduplicates anyway). Arguments are
+ids, names and short codes: never secrets or definition text."""
 
 import logging
 from dataclasses import dataclass
@@ -22,31 +22,45 @@ class OperationRef:
     node_name: str | None
 
 
-class Severity:
-    WARNING = "warning"
-    ERROR = "error"
-    CRITICAL = "critical"
-
-
 class BackupAlerts(Protocol):
-    def operation_unknown(self, op: OperationRef, since: datetime) -> None:
-        """The node has not reported the outcome for an hour (warning)."""
+    """Called after the caller's transaction is committed (never inside it). Severities are
+    the specification's, in :mod:`ferryway_central.notify.events`."""
+
+    async def operation_unknown(self, op: OperationRef, since: datetime) -> None:
+        """The node has not reported the outcome for an hour."""
         ...
 
-    def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
-        """A backup failed (error)."""
+    async def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
+        """A backup failed; ``reason`` is a fixed failure code."""
         ...
 
-    def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
-        """The copy was written but some files could not be read (warning)."""
+    async def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
+        """The copy was written but some files could not be read."""
         ...
 
-    def stack_not_restarted(self, op: OperationRef, containers: list[str]) -> None:
-        """The stack did not come back healthy after the backup (critical, the most severe)."""
+    async def stack_not_restarted(
+        self, op: OperationRef, containers: list[tuple[str, str]]
+    ) -> None:
+        """The stack did not come back healthy after the backup (the most severe event).
+        ``containers``: name and last state (Docker status or health word) of each container
+        that is not up."""
         ...
 
-    def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
-        """A data snapshot whose operation the catalog does not know (warning)."""
+    async def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
+        """A snapshot the catalog does not know. ``snapshot_id`` and ``operation_tag`` come from
+        the repository, which a node can write: never trusted as text."""
+        ...
+
+    async def backup_succeeded(self, op: OperationRef) -> None:
+        """The backup of the stack succeeded: "backup failed" is resolved."""
+        ...
+
+    async def stack_restarted(self, op: OperationRef) -> None:
+        """The backup stopped the stack and it is up again: "not restarted" is resolved."""
+        ...
+
+    async def copy_complete(self, op: OperationRef) -> None:
+        """The backup wrote a complete copy: "copy incomplete" is resolved."""
         ...
 
 
@@ -55,9 +69,9 @@ def _name(op: OperationRef) -> str:
 
 
 class LogAlerts:
-    """Default hooks: a log line per alert (TODO(stage 7): real alerts)."""
+    """Hooks that only log (used when no alert store is plugged in, for example in tests)."""
 
-    def operation_unknown(self, op: OperationRef, since: datetime) -> None:
+    async def operation_unknown(self, op: OperationRef, since: datetime) -> None:
         log.warning(
             "backup %s of %s: outcome unknown since %s; the node has not reported",
             op.operation_id,
@@ -65,7 +79,7 @@ class LogAlerts:
             since.isoformat(timespec="seconds"),
         )
 
-    def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
+    async def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
         log.error(
             "backup %s of %s failed (%s; stack %s)",
             op.operation_id,
@@ -74,7 +88,7 @@ class LogAlerts:
             "was stopped" if stack_touched else "not touched",
         )
 
-    def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
+    async def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
         log.warning(
             "backup %s of %s: copy incomplete, %d files not readable",
             op.operation_id,
@@ -82,21 +96,31 @@ class LogAlerts:
             unreadable_count,
         )
 
-    def stack_not_restarted(self, op: OperationRef, containers: list[str]) -> None:
+    async def stack_not_restarted(
+        self, op: OperationRef, containers: list[tuple[str, str]]
+    ) -> None:
         log.critical(
             "backup %s of %s: the stack is not healthy after the restart (%s)",
             op.operation_id,
             _name(op),
-            ", ".join(containers[:20]) or "no container reported",
+            ", ".join(name for name, _ in containers[:20]) or "no container reported",
         )
 
-    def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
+    async def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
         log.warning(
-            "repository %s holds data snapshot %s of an unknown operation (%s)",
+            "repository %s holds snapshot %r of an unknown operation",
             repository_id,
             snapshot_id[:12],
-            operation_tag[:64],
         )
 
+    async def backup_succeeded(self, op: OperationRef) -> None:
+        return None
 
-__all__ = ["BackupAlerts", "LogAlerts", "OperationRef", "Severity"]
+    async def stack_restarted(self, op: OperationRef) -> None:
+        return None
+
+    async def copy_complete(self, op: OperationRef) -> None:
+        return None
+
+
+__all__ = ["BackupAlerts", "LogAlerts", "OperationRef"]

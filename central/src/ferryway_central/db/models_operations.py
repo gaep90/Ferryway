@@ -157,6 +157,16 @@ class BackupCopy(Entity):
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
+Index(
+    "uq_backup_copies_repository_snapshot",
+    BackupCopy.repository_id,
+    BackupCopy.data_snapshot_id,
+    unique=True,
+)
+"""One copy per data snapshot in a repository (revision ``0008``). The result handler checks
+it first under the repository lock (warning ``snapshot_reused``); retention forgets by
+snapshot id, so two copies of one id would lose each other's data."""
+
 _OPEN_BACKUP = "type = 'backup' AND status IN ('pending', 'sent', 'running', 'unknown')"
 
 Index(

@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter
 
+from ferryway_central.api import alerts as alerts_api
 from ferryway_central.api import (
     audit,
     auth,
@@ -15,7 +16,6 @@ from ferryway_central.api import (
     stacks,
     users,
 )
-from ferryway_central.api import alerts as alerts_api
 from ferryway_central.api import recovery as recovery_api
 
 router = APIRouter(prefix="/api/v1")

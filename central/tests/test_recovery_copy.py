@@ -613,3 +613,51 @@ async def test_a_failed_copy_keeps_the_location_of_the_last_success(
         assert target["snapshot_id"] == "a" * 64
     finally:
         await cp.close()
+
+
+async def test_catalog_copy_failure_raises_one_alert_and_a_success_closes_it(
+    session_factory: async_sessionmaker[AsyncSession],
+    migrated: AsyncEngine,
+    registry_reset: None,  # noqa: F811
+) -> None:
+    from sqlalchemy import select
+
+    from ferryway_central.db.models_alerts import Alert
+
+    bad = locations.DestinationAccess(
+        kind="local", params={"path": "relative/path"}, destination_id="dest-bad", label="bad"
+    )
+    provide_destinations(bad)
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    try:
+        await cp.copy_now("test")
+        await cp.copy_now("test")  # the same lasting failure: counted, no second alert
+        async with session_factory() as s:
+            rows = list(await s.scalars(select(Alert)))
+        assert [(a.event, a.key, a.status, a.occurrences) for a in rows] == [
+            ("catalog_copy_failed", "catalog:dest-bad", "open", 2)
+        ]
+        assert rows[0].severity == "high"
+        assert rows[0].params == {"destination": "bad", "reason": "destination_invalid"}
+
+        # The next written copy to that destination resolves it; a round that reached its
+        # targets also resolves a general failure.
+        async with session_factory.begin() as s:
+            await copier.CatalogCopier._alerts(
+                s, [copier.TargetResult("", "", ok=False, code="catalog_export_failed")]
+            )
+        async with session_factory.begin() as s:
+            await copier.CatalogCopier._alerts(
+                s, [copier.TargetResult("dest-bad", "bad", ok=True, snapshot_id="a" * 64)]
+            )
+        async with session_factory() as s:
+            states = {a.key: a.status for a in await s.scalars(select(Alert))}
+        assert states == {"catalog:dest-bad": "closed", "catalog": "closed"}
+    finally:
+        await cp.close()
+
+
+def test_alert_actions_do_not_trigger_a_catalog_copy() -> None:
+    assert not copier.is_config_change("alert.close", "success")
+    assert not copier.is_config_change("alerts.purge", "success")
+    assert copier.is_config_change("alert_channel.create", "success")

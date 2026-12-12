@@ -189,21 +189,33 @@ async def add_repository(runtime: Runtime, stack_id: UUID, repo_id: UUID = REPO_
 @dataclass
 class RecordingAlerts:
     events: list[tuple[str, Any]] = field(default_factory=list)
+    resolved: list[str] = field(default_factory=list)
 
-    def operation_unknown(self, op: OperationRef, since: datetime) -> None:
+    async def operation_unknown(self, op: OperationRef, since: datetime) -> None:
         self.events.append(("unknown", str(op.operation_id)))
 
-    def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
+    async def backup_failed(self, op: OperationRef, reason: str, stack_touched: bool) -> None:
         self.events.append(("failed", reason))
 
-    def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
+    async def copy_incomplete(self, op: OperationRef, unreadable_count: int) -> None:
         self.events.append(("incomplete", unreadable_count))
 
-    def stack_not_restarted(self, op: OperationRef, containers: list[str]) -> None:
-        self.events.append(("not_restarted", containers))
+    async def stack_not_restarted(
+        self, op: OperationRef, containers: list[tuple[str, str]]
+    ) -> None:
+        self.events.append(("not_restarted", [name for name, _ in containers]))
 
-    def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
+    async def unknown_copy(self, repository_id: UUID, snapshot_id: str, operation_tag: str) -> None:
         self.events.append(("unknown_copy", snapshot_id))
+
+    async def backup_succeeded(self, op: OperationRef) -> None:
+        self.resolved.append("succeeded")
+
+    async def stack_restarted(self, op: OperationRef) -> None:
+        self.resolved.append("restarted")
+
+    async def copy_complete(self, op: OperationRef) -> None:
+        self.resolved.append("complete")
 
     def kinds(self) -> list[str]:
         return [k for k, _ in self.events]

@@ -57,10 +57,47 @@ describe("application shell", () => {
   it("shows the groups in order and only entries whose page exists", async () => {
     const { wrapper: w } = await mountShell(ADMIN);
     expect(w.findAll('[data-testid="sidebar-nav"]')).toHaveLength(1);
-    expect(navNames(w)).toEqual(["overview", "stacks", "activity", "nodes", "destinations", "users", "audit", "settings"]);
+    expect(navNames(w)).toEqual(["overview", "stacks", "activity", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
     const headings = w.findAll('[role="group"]').map((g) => g.attributes("aria-labelledby"));
     expect(headings.map((id) => w.get(`[id="${id}"]`).text())).toEqual(["Work", "Infrastructure", "System"]);
     expect(w.get('[data-testid="nav-stacks"]').text()).toBe("Stacks");
+    w.unmount();
+  });
+
+  it("shows the unread alerts on the Alerts entry, as a number and in its name", async () => {
+    mockApi({ "GET /alerts/summary": { body: { unread: 3, open: 4, open_by_severity: {} } } });
+    const { wrapper: w } = await mountShell(ADMIN);
+    await vi.waitFor(() => expect(w.find('[data-testid="alerts-badge"]').exists()).toBe(true));
+    const link = () => w.get('[data-testid="nav-alerts"]');
+    expect(w.get('[data-testid="alerts-badge"]').text()).toBe("3");
+    expect(w.get('[data-testid="alerts-badge"]').attributes("aria-hidden")).toBe("true");
+    // The accessible name carries the count (not colour or a bare number).
+    expect(link().text()).toBe("Alerts3, 3 unread");
+    expect(w.get('[data-testid="alerts-unread"]').classes()).toContain("sr-only");
+    expect(w.find('[data-testid="nav-nodes"] [data-testid="alerts-badge"]').exists()).toBe(false);
+
+    // Collapsed: a dot on the icon, the count still in the name and in the hint.
+    await w.get('[data-testid="sidebar-toggle"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="alerts-badge"]').exists()).toBe(false);
+    expect(w.get('[data-testid="alerts-dot"]').attributes("aria-hidden")).toBe("true");
+    expect(w.get('[data-testid="alerts-unread"]').text()).toBe(", 3 unread");
+    await link().trigger("focus");
+    await flushPromises();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-testid="collapsed-hint"]')?.textContent).toContain("Alerts (3 unread)"),
+    );
+    w.unmount();
+  });
+
+  it("shows no badge when every alert is read", async () => {
+    const { calls } = mockApi({ "GET /alerts/summary": { body: { unread: 0, open: 2, open_by_severity: {} } } });
+    const { wrapper: w } = await mountShell(ADMIN);
+    await vi.waitFor(() => expect(calls.some((c) => c.path === "/alerts/summary")).toBe(true));
+    // Background request: polling never extends the session.
+    expect(calls.find((c) => c.path === "/alerts/summary")?.headers["x-ferryway-background"]).toBe("1");
+    expect(w.find('[data-testid="alerts-badge"]').exists()).toBe(false);
+    expect(w.find('[data-testid="alerts-unread"]').exists()).toBe(false);
     w.unmount();
   });
 

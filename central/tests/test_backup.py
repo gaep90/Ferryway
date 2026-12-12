@@ -1408,3 +1408,66 @@ def test_unexpected_metadata_error_is_a_failed_attempt(
     call(env.client, backups._meta_round)
     assert scanned == [True]
     assert env.rows(select(BackupCopy))[0].meta_attempts == 2
+
+
+def test_backup_alerts_open_and_resolve_through_stage7(env: Env, node: EnrolledNode) -> None:
+    """The real stage 7 adapter behind the backup: a failure opens its alerts, the next good
+    backup resolves them, and a later failure opens a new alert (not a silent repeat)."""
+    from ferryway_central.notify.backup_hooks import AlertBackupHooks
+
+    runtime = runtime_of(env.client)
+    runtime.backup_alerts = AlertBackupHooks(runtime.session_factory)
+
+    def alerts(state: str) -> dict[str, list[dict[str, Any]]]:
+        items = env.client.get("/api/v1/alerts", params={"state": state}).json()["items"]
+        out: dict[str, list[dict[str, Any]]] = {}
+        for item in items:
+            out.setdefault(item["event"], []).append(item)
+        return out
+
+    def run(snapshot: str, **kwargs: Any) -> str:
+        op_id = str(env.start()["operation_id"])
+        accept(ws, serve_until_backup(ws))
+        send(ws, pb.Frame(operation_result=backup_result(op_id, snapshot=snapshot, **kwargs)))
+        expect_body(ws, "backup_result_ack")
+        return op_id
+
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        failed = run(
+            SNAP_1,
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            failure=pb.BACKUP_FAILURE_RESTART_UNHEALTHY,
+            healthy=False,
+        )
+        env.wait_state(failed, "failed")
+        wait_until(lambda: "stack_not_restarted" in alerts("open"))
+        opened = alerts("open")
+        assert opened["backup_failed"][0]["severity"] == "high"
+        assert opened["backup_failed"][0]["params"]["reason"] == "restart_unhealthy"
+        assert opened["stack_not_restarted"][0]["severity"] == "critical"
+        assert opened["stack_not_restarted"][0]["params"]["container"] == "example-db-1"
+        assert opened["stack_not_restarted"][0]["params"]["container_state"] == "running"
+        first_failure = opened["backup_failed"][0]["id"]
+
+        ok = run(SNAP_2, complete=False, unreadable=1)
+        env.wait_state(ok, "succeeded")
+        wait_until(lambda: "copy_incomplete" in alerts("open"))
+        still = alerts("open")
+        assert "backup_failed" not in still and "stack_not_restarted" not in still
+        closed = alerts("closed")
+        assert {"backup_failed", "stack_not_restarted"} <= set(closed)
+
+        complete = run("3" * 64)
+        env.wait_state(complete, "succeeded")
+        wait_until(lambda: "copy_incomplete" in alerts("closed"))
+
+        again = run(
+            "4" * 64,
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            failure=pb.BACKUP_FAILURE_RESTART_UNHEALTHY,
+            healthy=False,
+        )
+        env.wait_state(again, "failed")
+        wait_until(lambda: "backup_failed" in alerts("open"))
+        assert alerts("open")["backup_failed"][0]["id"] != first_failure

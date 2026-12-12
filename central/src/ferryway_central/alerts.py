@@ -242,6 +242,31 @@ async def destination_space_ok(db: AsyncSession, destination_id: UUID) -> bool:
     return await close_alert(db, EventId.DESTINATION_ALMOST_FULL, f"destination:{destination_id}")
 
 
+# --- catalog copy (stage 11, wired) ---------------------------------------------------------
+
+
+def catalog_key(target_key: str) -> str:
+    """One alert per catalog target (the destination id); ``catalog`` for a failure before any
+    target was tried (the database could not be exported)."""
+    return f"catalog:{target_key}"[:255] if target_key else "catalog"
+
+
+async def catalog_copy_failed(
+    db: AsyncSession, target_key: str, destination_name: str | None, reason: str | None
+) -> Alert:
+    """The catalog copy to one destination failed (``reason`` is a fixed code)."""
+    return await raise_alert(
+        db,
+        EventId.CATALOG_COPY_FAILED,
+        catalog_key(target_key),
+        {"destination": destination_name or None, "reason": reason},
+    )
+
+
+async def catalog_copy_written(db: AsyncSession, target_key: str) -> bool:
+    return await close_alert(db, EventId.CATALOG_COPY_FAILED, catalog_key(target_key))
+
+
 # --- rounds (scheduling stage calls these) -------------------------------------------------------
 
 

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import CursorResult, delete, select, update
+from sqlalchemy import ColumnElement, CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import audit, loops, settings_store
@@ -59,6 +59,17 @@ SLOW_ERRORS = frozenset({"timeout", "unreachable"})
 """Failures after which a channel's other messages wait for the next run."""
 FAST_READS = ("inventory", "definition.read")
 """Operation types without a journal on the agent (stage 4): never alerted as unknown."""
+
+
+def unknown_since(op: type[Operation]) -> ColumnElement[datetime]:
+    """When an operation became ``unknown``: long operations (stage 6) keep ``unknown_since``
+    and no ``finished_at``; fast reads set ``finished_at`` when they go unknown."""
+    return func.coalesce(op.unknown_since, op.finished_at)
+
+
+def _since(op: Operation) -> str | None:
+    at = op.unknown_since or op.finished_at
+    return at.isoformat() if at else None
 
 
 def operation_key(op_id: UUID) -> str:
@@ -290,7 +301,7 @@ class Notifier:
                     .where(
                         Operation.status == OperationStatus.UNKNOWN.value,
                         Operation.type.not_in(FAST_READS),
-                        Operation.finished_at <= now - UNKNOWN_AFTER,
+                        unknown_since(Operation) <= now - UNKNOWN_AFTER,
                     )
                 )
             )
@@ -308,7 +319,7 @@ class Notifier:
                             "operation_id": str(op.id),
                             "node": node_name,
                             "stack": stack_name,
-                            "since": op.finished_at.isoformat() if op.finished_at else None,
+                            "since": _since(op),
                         },
                         node_id=op.node_id,
                         stack_id=op.stack_id,

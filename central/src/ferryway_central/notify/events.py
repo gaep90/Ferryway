@@ -1,4 +1,5 @@
-"""The events of the specification ("Notifiche e battito", eventi) with their severities.
+"""The events of the specification ("Notifiche e battito", eventi) with their severities, plus
+the events later stages add (each marked where it is listed).
 
 *Lasting* events have one open alert per ``(event, key)`` while the condition lasts, then a
 "resolved" message. *One-shot* events are created closed and never deduplicated.
@@ -45,6 +46,7 @@ class EventId(enum.StrEnum):
     NODE_UNREACHABLE = "node_unreachable"
     OPERATION_UNKNOWN = "operation_unknown"
     UNKNOWN_COPY = "unknown_copy"
+    CATALOG_COPY_FAILED = "catalog_copy_failed"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
     CERTIFICATE_NOT_RENEWED = "certificate_not_renewed"
@@ -75,6 +77,9 @@ _TABLE = (
     Event(EventId.NODE_UNREACHABLE, Severity.HIGH),
     Event(EventId.OPERATION_UNKNOWN, Severity.HIGH),
     Event(EventId.UNKNOWN_COPY, Severity.HIGH),
+    # Not in the specification's table (stage 11 catalog copy): severity chosen by the
+    # integration, high like a failed backup (the catalog is what a recovery starts from).
+    Event(EventId.CATALOG_COPY_FAILED, Severity.HIGH),
     Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),
@@ -85,7 +90,8 @@ _TABLE = (
 )
 
 EVENTS: dict[EventId, Event] = {e.id: e for e in _TABLE}
-"""Every event, in the order of the specification's table."""
+"""Every event, in the order of the specification's table; events added by later stages sit
+with their severity group."""
 
 
 def get(event: EventId | str) -> Event:

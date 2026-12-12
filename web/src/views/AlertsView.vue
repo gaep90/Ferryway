@@ -161,7 +161,7 @@ const anyUnread = computed(() => badge.unread > 0);
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold">{{ t("alerts.title") }}</h1>
-        <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("alerts.intro") }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("alerts.intro") }}</p>
       </div>
       <UiButton v-if="anyUnread" variant="secondary" :disabled="busy" data-testid="mark-all-read" @click="markAllRead">
         <CheckCheck class="size-4" aria-hidden="true" />
@@ -176,7 +176,7 @@ const anyUnread = computed(() => badge.unread > 0);
     </div>
 
     <div>
-      <div role="tablist" :aria-label="t('alerts.tabs.label')" class="flex gap-1 border-b border-zinc-200 dark:border-zinc-800">
+      <div role="tablist" :aria-label="t('alerts.tabs.label')" class="flex gap-1 border-b border-border">
         <button
           v-for="(tb, i) in tabs"
           :id="`alerts-tab-${tb.id}`"
@@ -190,8 +190,8 @@ const anyUnread = computed(() => badge.unread > 0);
           :class="[
             '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
             tab === tb.id
-              ? 'border-teal-700 text-teal-900 dark:border-teal-400 dark:text-teal-100'
-              : 'border-transparent text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
+              ? 'border-primary text-primary-ink'
+              : 'border-transparent text-muted-foreground hover:text-foreground',
           ]"
           @click="tab = tb.id"
           @keydown="onTabKey($event, i)"
@@ -203,8 +203,8 @@ const anyUnread = computed(() => badge.unread > 0);
         <ChannelsPanel v-if="tab === 'channels' && auth.isAdmin" />
         <template v-else>
           <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
-          <p v-if="!loaded" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-          <p v-else-if="!items.length && !error" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="alerts-empty">
+          <p v-if="!loaded" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+          <p v-else-if="!items.length && !error" class="text-sm text-muted-foreground" data-testid="alerts-empty">
             {{ tab === "open" ? t("alerts.list.emptyOpen") : t("alerts.list.empty") }}
           </p>
           <div class="space-y-3">

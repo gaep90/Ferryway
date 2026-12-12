@@ -46,6 +46,11 @@
         "title": "Unknown copy found in the repository of {stack} on destination {destination}",
         "resolved": "Unknown copy in the repository of {stack} handled"
       },
+      "catalog_copy_failed": {
+        "name": "Catalog copy failed",
+        "title": "The catalog copy to destination {destination} failed",
+        "resolved": "The catalog copy to destination {destination} is written again"
+      },
       "copy_incomplete": {
         "name": "Incomplete copy",
         "title": "Copy of {stack} on {node} is incomplete: some files could not be read",
@@ -141,6 +146,11 @@
         "name": "Copia sconosciuta in un repository",
         "title": "Trovata una copia sconosciuta nel repository di {stack} sulla destinazione {destination}",
         "resolved": "La copia sconosciuta nel repository di {stack} è stata gestita"
+      },
+      "catalog_copy_failed": {
+        "name": "Copia del catalogo non riuscita",
+        "title": "La copia del catalogo sulla destinazione {destination} non è riuscita",
+        "resolved": "La copia del catalogo sulla destinazione {destination} è di nuovo scritta"
       },
       "copy_incomplete": {
         "name": "Copia incompleta",

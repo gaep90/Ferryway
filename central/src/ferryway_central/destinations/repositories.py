@@ -221,7 +221,8 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
                     "another repository answers at this repository's path; it is not used "
                     "(check the destination's folder and server)"
                 )
-                # TODO(stage 7): alert "repository missing".
+                # No own alert event (specification): the next backup of the stack fails
+                # with repository_missing and raises "backup failed".
                 log.error("repository %s: %s", row.id, message)
             else:
                 last_check = row.last_check_result or {}
@@ -242,7 +243,7 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
         elif result.code == EXIT_WRONG_PASSWORD:
             status = RepositoryStatus.PASSWORD_MISMATCH
             message = "the repository does not open with the password derived from the master key"
-            # TODO(stage 7): alert "repository password mismatch".
+            # No own alert event: the next backup fails (repository_password) and alerts.
             log.error("repository %s: %s", row.id, message)
         elif result.code == EXIT_MISSING and initialised:
             status = RepositoryStatus.MISSING
@@ -250,7 +251,7 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
                 "the repository is no longer found on the destination and is not created again "
                 "(check the destination's mount, folder and server)"
             )
-            # TODO(stage 7): alert "repository missing".
+            # No own alert event: the next backup fails (repository_missing) and alerts.
             log.error("repository %s: %s", row.id, message)
         else:
             status = (

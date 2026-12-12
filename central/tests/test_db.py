@@ -59,6 +59,21 @@ async def test_models_match_migrations(engine: AsyncEngine) -> None:
         assert await conn.run_sync(_diff) == []
 
 
+async def test_one_copy_per_snapshot_and_repository(engine: AsyncEngine) -> None:
+    """Revision 0008: the database refuses a second copy of one data snapshot in a repository
+    (stage 6 checks it first under the repository lock)."""
+    await migrate.run_command(engine, "upgrade", "head")
+    async with engine.connect() as conn:
+        indexes = await conn.run_sync(lambda c: inspect(c).get_indexes("backup_copies"))
+    found = [i for i in indexes if i["name"] == "uq_backup_copies_repository_snapshot"]
+    assert len(found) == 1
+    assert found[0]["unique"] and found[0]["column_names"] == ["repository_id", "data_snapshot_id"]
+    await migrate.run_command(engine, "downgrade", "0007")
+    async with engine.connect() as conn:
+        indexes = await conn.run_sync(lambda c: inspect(c).get_indexes("backup_copies"))
+    assert "uq_backup_copies_repository_snapshot" not in {i["name"] for i in indexes}
+
+
 async def test_upgrade_to_head_fresh_db_no_backup(engine: AsyncEngine, tmp_path: Path) -> None:
     assert await migrate.upgrade_to_head(engine, tmp_path / "backups") is None
     assert await migrate.upgrade_to_head(engine, tmp_path / "backups") is None

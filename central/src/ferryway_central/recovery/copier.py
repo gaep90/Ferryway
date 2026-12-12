@@ -37,9 +37,10 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import event
 from sqlalchemy.engine import Connection
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapper
 
-from ferryway_central import audit, clock, settings_store
+from ferryway_central import alerts, audit, clock, settings_store
 from ferryway_central.db.models import AuditEntry, Outcome
 from ferryway_central.recovery import catalog_format, locations
 from ferryway_central.recovery.restic import (
@@ -72,6 +73,8 @@ NOT_CONFIG_PREFIXES = (
     "maintenance.",
     "catalog.",
     "recovery.",
+    "alert.",  # closing an alert by hand (stage 7); channel changes (alert_channel.*) count
+    "alerts.",  # alert purge
 )
 
 CATALOG_STATE = SettingDef[dict[str, Any]]("catalog.state", dict[str, Any], {})
@@ -470,5 +473,24 @@ class CatalogCopier:
                     target=f"destination:{result.key}" if result.key else "catalog",
                     detail={"reason": result.code or "catalog_copy_failed"},
                 )
+            await self._alerts(session, results)
             await session.commit()
-        # TODO(stage 7): alert hook "catalog copy failed" for failed targets.
+
+    @staticmethod
+    async def _alerts(session: AsyncSession, results: list[TargetResult]) -> None:
+        """Stage 7: a failed target opens (or counts again) its "catalog copy failed" alert, a
+        written one closes it. A round in which the export itself failed has one general
+        result; a round that reached the targets closes that general alert."""
+        tried = [r for r in results if not r.skipped]
+        for result in tried:
+            if result.ok:
+                await alerts.catalog_copy_written(session, result.key)
+            else:
+                await alerts.catalog_copy_failed(
+                    session,
+                    result.key,
+                    result.label or None,
+                    result.code or "catalog_copy_failed",
+                )
+        if tried and all(r.key for r in tried):
+            await alerts.catalog_copy_written(session, "")

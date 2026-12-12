@@ -182,25 +182,25 @@ const title = computed(() =>
         <UiSelect v-model="form.minSeverity" :label="t('alerts.channels.form.minSeverity')" :options="severityOptions" data-testid="channel-severity" />
       </div>
       <label class="flex items-center gap-2 text-sm">
-        <input v-model="form.enabled" type="checkbox" class="size-4 accent-teal-700" />
+        <input v-model="form.enabled" type="checkbox" class="size-4 accent-primary" />
         {{ t("alerts.channels.form.enabled") }}
       </label>
 
       <fieldset class="space-y-2">
         <legend class="text-sm font-medium">{{ t("alerts.channels.form.events") }}</legend>
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="form.allEvents" type="radio" name="events-mode" :value="true" class="size-4 accent-teal-700" />
+          <input v-model="form.allEvents" type="radio" name="events-mode" :value="true" class="size-4 accent-primary" />
           {{ t("alerts.channels.form.eventsAll") }}
         </label>
         <label class="flex items-center gap-2 text-sm">
-          <input v-model="form.allEvents" type="radio" name="events-mode" :value="false" class="size-4 accent-teal-700" data-testid="events-pick" />
+          <input v-model="form.allEvents" type="radio" name="events-mode" :value="false" class="size-4 accent-primary" data-testid="events-pick" />
           {{ t("alerts.channels.form.eventsPick") }}
         </label>
         <div v-if="!form.allEvents" class="grid gap-1 pl-6 sm:grid-cols-2">
           <label v-for="id in events" :key="id" class="flex items-start gap-2 text-sm">
             <input
               type="checkbox"
-              class="mt-0.5 size-4 accent-teal-700"
+              class="mt-0.5 size-4 accent-primary"
               :checked="form.events.includes(id)"
               :data-testid="`event-${id}`"
               @change="toggleEvent(id, ($event.target as HTMLInputElement).checked)"
@@ -287,14 +287,14 @@ const title = computed(() =>
             rows="5"
             spellcheck="false"
             aria-describedby="webhook-body-hint"
-            class="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 font-mono text-xs dark:border-zinc-700 dark:bg-zinc-900"
+            class="block w-full rounded-lg border border-input bg-card px-3 py-2 font-mono text-xs"
             data-testid="webhook-body"
           />
-          <p id="webhook-body-hint" class="text-xs text-zinc-600 dark:text-zinc-400">
+          <p id="webhook-body-hint" class="text-xs text-muted-foreground">
             {{ t("alerts.channels.form.bodyHint") }} <code class="font-mono">{{ placeholderList }}</code>
           </p>
         </div>
-        <p v-else class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("alerts.channels.form.bodyNone") }}</p>
+        <p v-else class="text-sm text-muted-foreground">{{ t("alerts.channels.form.bodyNone") }}</p>
         <UiInput
           v-model="form.hmacSecret"
           type="password"
@@ -305,7 +305,7 @@ const title = computed(() =>
           data-testid="webhook-hmac"
         />
         <label v-if="editing?.summary.hmac_set" class="flex items-center gap-2 text-sm">
-          <input v-model="form.hmacRemove" type="checkbox" class="size-4 accent-teal-700" />
+          <input v-model="form.hmacRemove" type="checkbox" class="size-4 accent-primary" />
           {{ t("alerts.channels.form.hmacRemove") }}
         </label>
       </template>

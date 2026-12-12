@@ -1485,7 +1485,6 @@ const en = {
     },
   },
   alerts: {
-    nav: "Alerts",
     unreadBadge: "{count} unread",
     title: "Alerts",
     intro: "Problems found by Ferryway. A problem that lasts gives one alert, closed when it is resolved.",
@@ -1547,6 +1546,11 @@ const en = {
         name: "Unknown copy in a repository",
         title: "Unknown copy found in the repository of {stack} on destination {destination}",
         resolved: "Unknown copy in the repository of {stack} handled",
+      },
+      catalog_copy_failed: {
+        name: "Catalog copy failed",
+        title: "The catalog copy to destination {destination} failed",
+        resolved: "The catalog copy to destination {destination} is written again",
       },
       copy_incomplete: {
         name: "Incomplete copy",

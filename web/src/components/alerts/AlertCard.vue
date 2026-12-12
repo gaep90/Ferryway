@@ -36,8 +36,8 @@ function deliveryError(code: string | null): string {
   <article
     :id="`alert-${alert.id}`"
     :class="[
-      'rounded-xl border bg-white p-4 dark:bg-zinc-900',
-      highlighted ? 'border-teal-500 ring-2 ring-teal-300 dark:ring-teal-700' : 'border-zinc-200 dark:border-zinc-800',
+      'rounded-xl border bg-card p-4',
+      highlighted ? 'border-primary ring-2 ring-ring' : 'border-border',
     ]"
     :data-testid="`alert-${alert.id}`"
   >
@@ -45,13 +45,13 @@ function deliveryError(code: string | null): string {
       <div class="min-w-0 space-y-1.5">
         <div class="flex flex-wrap items-center gap-2">
           <SeverityBadge :severity="alert.severity" />
-          <span v-if="alert.unread" class="inline-flex items-center text-xs font-semibold text-teal-800 dark:text-teal-300" data-testid="unread">
+          <span v-if="alert.unread" class="inline-flex items-center text-xs font-semibold text-primary" data-testid="unread">
             <Dot class="size-5" aria-hidden="true" />{{ t("alerts.list.unread") }}
           </span>
-          <span v-if="alert.kind === 'one_shot'" class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("alerts.list.oneShot") }}</span>
+          <span v-if="alert.kind === 'one_shot'" class="text-xs text-muted-foreground">{{ t("alerts.list.oneShot") }}</span>
         </div>
         <h3 class="font-medium break-words" data-testid="alert-title">{{ title }}</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400">
+        <p class="text-sm text-muted-foreground">
           {{ t("alerts.list.openedAt", { time: when(alert.created_at) }) }}
           <template v-if="alert.occurrences > 1">
             · {{ t("alerts.list.occurrences", { count: alert.occurrences }) }} ·
@@ -62,10 +62,10 @@ function deliveryError(code: string | null): string {
             ({{ alert.closed_by === "user" ? t("alerts.list.closedByUser") : t("alerts.list.closedBySystem") }})
           </template>
         </p>
-        <p v-if="alert.operation_id" class="font-mono text-xs text-zinc-600 dark:text-zinc-400">
+        <p v-if="alert.operation_id" class="font-mono text-xs text-muted-foreground">
           {{ t("alerts.list.operation", { id: alert.operation_id }) }}
         </p>
-        <p v-if="alert.delivery_failed && !deliveries.length" class="flex items-center gap-1 text-sm text-red-800 dark:text-red-300" data-testid="delivery-failed">
+        <p v-if="alert.delivery_failed && !deliveries.length" class="flex items-center gap-1 text-sm text-danger" data-testid="delivery-failed">
           <CircleX class="size-4" aria-hidden="true" />
           {{ t("alerts.list.delivery.failed") }}
         </p>
@@ -89,12 +89,12 @@ function deliveryError(code: string | null): string {
         </UiButton>
       </div>
     </div>
-    <div v-if="deliveries.length" class="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+    <div v-if="deliveries.length" class="mt-3 border-t border-border pt-3">
       <h4 class="text-sm font-medium">{{ t("alerts.list.deliveries") }}</h4>
       <ul class="mt-1 space-y-1 text-sm">
         <li v-for="d in deliveries" :key="`${d.channel_id}-${d.kind}-${d.created_at}`" :data-testid="`delivery-${d.status}`">
           {{ d.channel_name }} · {{ t(`alerts.list.deliveryKind.${d.kind}`) }} ·
-          <strong :class="d.status === 'failed' ? 'text-red-800 dark:text-red-300' : ''">{{ t(`alerts.list.delivery.${d.status}`) }}</strong>
+          <strong :class="d.status === 'failed' ? 'text-danger' : ''">{{ t(`alerts.list.delivery.${d.status}`) }}</strong>
           <span v-if="d.status !== 'sent' && d.last_error"> · {{ deliveryError(d.last_error) }}</span>
         </li>
       </ul>

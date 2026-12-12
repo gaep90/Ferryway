@@ -154,7 +154,7 @@ const sorted = computed(() => [...channels.value].sort((a, b) => a.name.localeCo
 
 <template>
   <div class="space-y-5">
-    <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("alerts.channels.intro") }}</p>
+    <p class="text-sm text-muted-foreground">{{ t("alerts.channels.intro") }}</p>
     <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
     <UiAlert v-if="notice" variant="success">{{ notice }}</UiAlert>
 
@@ -166,35 +166,35 @@ const sorted = computed(() => [...channels.value].sort((a, b) => a.name.localeCo
     </div>
 
     <ul class="space-y-3">
-      <li class="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
-        <Globe class="size-5 text-zinc-500" aria-hidden="true" />
+      <li class="flex items-center gap-3 rounded-xl border border-border bg-card p-4">
+        <Globe class="size-5 text-muted-foreground" aria-hidden="true" />
         <div>
           <p class="font-medium">{{ t("alerts.channels.webApp") }}</p>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("alerts.channels.webAppNote") }}</p>
+          <p class="text-sm text-muted-foreground">{{ t("alerts.channels.webAppNote") }}</p>
         </div>
       </li>
       <li
         v-for="ch in sorted"
         :key="ch.id"
-        class="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+        class="space-y-3 rounded-xl border border-border bg-card p-4"
         :data-testid="`channel-${ch.name}`"
       >
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex items-start gap-3">
-            <component :is="kindIcon[ch.kind]" class="mt-0.5 size-5 text-zinc-500" aria-hidden="true" />
+            <component :is="kindIcon[ch.kind]" class="mt-0.5 size-5 text-muted-foreground" aria-hidden="true" />
             <div class="space-y-1">
               <p class="font-medium">{{ ch.name }}</p>
-              <p class="text-sm text-zinc-600 dark:text-zinc-400">
+              <p class="text-sm text-muted-foreground">
                 {{ t(`alerts.channels.kinds.${ch.kind}`) }} · {{ languageName(ch.language) }} ·
                 {{ ch.events === null ? t("alerts.channels.allEvents") : t("alerts.channels.someEvents", { count: ch.events.length }) }} ·
                 {{ t("alerts.channels.minSeverityShort", { severity: t(`alerts.severities.${ch.min_severity}`) }) }}
               </p>
-              <p v-if="ch.kind === 'telegram'" class="font-mono text-xs text-zinc-600 dark:text-zinc-400">{{ ch.summary.chat_id }}</p>
-              <p v-else class="font-mono text-xs text-zinc-600 dark:text-zinc-400">{{ ch.summary.method }} {{ ch.summary.url_hint }}</p>
-              <p v-if="ch.last_sent_at" class="text-xs text-zinc-600 dark:text-zinc-400">
+              <p v-if="ch.kind === 'telegram'" class="font-mono text-xs text-muted-foreground">{{ ch.summary.chat_id }}</p>
+              <p v-else class="font-mono text-xs text-muted-foreground">{{ ch.summary.method }} {{ ch.summary.url_hint }}</p>
+              <p v-if="ch.last_sent_at" class="text-xs text-muted-foreground">
                 {{ t("alerts.channels.lastSent", { time: when(ch.last_sent_at) }) }}
               </p>
-              <p v-if="ch.last_error" class="text-xs text-red-800 dark:text-red-300" data-testid="channel-last-error">
+              <p v-if="ch.last_error" class="text-xs text-danger" data-testid="channel-last-error">
                 {{ t("alerts.channels.lastError", { time: when(ch.last_error_at), error: deliveryError(ch.last_error) }) }}
               </p>
               <UiBadge v-if="ch.failed_deliveries > 0" tone="danger">
@@ -230,11 +230,11 @@ const sorted = computed(() => [...channels.value].sort((a, b) => a.name.localeCo
         </UiAlert>
       </li>
     </ul>
-    <p v-if="loaded && !channels.length && !error" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("alerts.channels.empty") }}</p>
+    <p v-if="loaded && !channels.length && !error" class="text-sm text-muted-foreground">{{ t("alerts.channels.empty") }}</p>
 
     <form
       v-if="settings"
-      class="space-y-4 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-4 rounded-xl border border-border bg-card p-4"
       novalidate
       data-testid="alert-settings"
       @submit.prevent="saveSettings"

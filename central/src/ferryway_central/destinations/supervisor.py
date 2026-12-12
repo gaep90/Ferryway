@@ -12,8 +12,8 @@ destination (specification: the central runs the rclone processes; owner decisio
   answers 404; D2). No answer within :data:`READY_TIMEOUT`: the process is killed and counts
   as down (restart with backoff, ``failing`` after :data:`FAILING_AFTER`).
 - Restart on exit with backoff 1 s to 60 s (full jitter), reset after 60 s up. Down for
-  :data:`FAILING_AFTER`: the destination becomes ``failing`` (alert hook: stage 7); up again:
-  ``ok``.
+  :data:`FAILING_AFTER`: the destination becomes ``failing`` (no own alert event: the
+  backups and catalog copies that use it raise theirs); up again: ``ok``.
 - rclone's log lines go to the logger ``rclone.<destination name>``, secrets replaced by
   ``***``; they hold object paths and server errors, never the environment.
 - Stop: SIGTERM, 10 s, then SIGKILL.
@@ -255,7 +255,9 @@ class RcloneProcess:
                 down_since = started
             if not self._failing_reported and now - down_since >= FAILING_AFTER:
                 self._failing_reported = True
-                # TODO(stage 7): raise the "destination unreachable" alert here.
+                # No own alert event (specification): backups to it fail with
+                # destination_unreachable and raise "backup failed"; the catalog copy to it
+                # raises "catalog copy failed".
                 try:
                     await self.on_state(self.id, False, self.last_error)
                 except Exception:

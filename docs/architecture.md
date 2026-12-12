@@ -73,7 +73,8 @@ writes it out.
 | Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Built (stage 5) |
 | `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built (stage 5) |
 | Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
-| Scheduler, notifications | Backup rounds, retention, pruning, secondary copies, alerts | Planned |
+| Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built (stage 7) |
+| Scheduler | Backup rounds, retention, pruning, secondary copies | Planned |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is
@@ -152,7 +153,7 @@ from which Go and Python types are generated; one message per binary frame.
   protocol version both sides know, or refuses with a clear message. The central accepts the
   current and the previous protocol version, so it can be upgraded before the agents.
 - The agent sends a heartbeat every 30 seconds with Docker health. A node is unreachable after
-  90 seconds without a frame; an alert follows after 10 minutes (alerts planned).
+  90 seconds without a frame; an alert follows after 10 minutes.
 - A new connection from the same node replaces the old one.
 - Reconnection uses exponential backoff from 1 to 60 seconds with jitter.
 

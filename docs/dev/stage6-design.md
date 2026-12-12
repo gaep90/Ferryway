@@ -671,7 +671,9 @@ Integrator notes are marked **(integrator)**.
 13. **Alerts:** `backup/alerting.py` is the interface (`operation_unknown`, `backup_failed`,
     `copy_incomplete`, `stack_not_restarted` (the most severe), `unknown_copy`); the default
     only logs.
-    **(integrator)** set `Runtime.backup_alerts` to the stage 7 implementation.
+    *Integrated (11 Dec):* `Runtime.backup_alerts` is the stage 7 adapter
+    (`notify/backup_hooks.py`); the hooks are async, called after the commit, and resolving
+    hooks close the alerts (stage 7 design, "Integration").
 14. **Retention:** final backup operations, their steps and log lines are deleted after 180
     days (hourly); copies stay with `operation_id` set to null.
 15. **First-copy estimate:** the agent has no size read of volumes and binds yet, so
@@ -757,8 +759,9 @@ Integrator notes are marked **(integrator)**.
       snapshot of an operation that has a copy, any other kind or no tags raise the alert;
     - restic exit 3 is accepted for `backup` only; an incomplete metadata snapshot is
       forgotten at once and the attempt fails (retried).
-    No unique index on `(repository_id, data_snapshot_id)`: the check above runs under the
-    repository lock, and a migration now would collide with the stage 7 track's chain.
+    The check above runs under the repository lock; since the stage 7 integration the
+    database also refuses it (revision `0008`, unique index on `(repository_id,
+    data_snapshot_id)`).
 31. **(fixer, 11 Dec) Nothing to copy.** A stack with no volume and no bind folder, or with
     all of them excluded, fails the preparation with `nothing_to_copy` (stack untouched), and
     the agent refuses the same case. The message tells the two cases apart. Its definition is

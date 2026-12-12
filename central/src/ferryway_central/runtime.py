@@ -81,7 +81,8 @@ class Runtime:
     backup_storage: BackupStorage = field(default_factory=UnavailableStorage, repr=False)
     """Destinations and repositories as the backup sees them (stage 5 adapter goes here)."""
     backup_alerts: BackupAlerts = field(default_factory=LogAlerts, repr=False)
-    """Alert hooks of the backup (stage 7 adapter goes here)."""
+    """Alert hooks of the backup; the application sets the stage 7 adapter
+    (:class:`ferryway_central.notify.backup_hooks.AlertBackupHooks`)."""
     catalog: "CatalogCopier | None" = field(default=None, repr=False)
     """Catalog copies (stage 11); set by the application lifespan."""
 

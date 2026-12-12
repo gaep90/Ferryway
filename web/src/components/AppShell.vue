@@ -14,6 +14,8 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { readSidebarCollapsed, writeSidebarCollapsed } from "@/lib/navigation";
+import { usePolling } from "@/lib/polling";
+import { ALERTS_BADGE_POLL_MS, useAlertsStore } from "@/stores/alerts";
 import BrandMark from "./BrandMark.vue";
 import CollapsedHint from "./CollapsedHint.vue";
 import SidebarNav from "./SidebarNav.vue";
@@ -21,6 +23,11 @@ import UserMenu from "./UserMenu.vue";
 
 const { t } = useI18n();
 const route = useRoute();
+
+// Unread count of the Alerts entry. Polled here, not in the navigation, because the drawer's
+// navigation exists only while it is open. Background requests never extend the session.
+const alertsBadge = useAlertsStore();
+usePolling(() => alertsBadge.refresh(true), ALERTS_BADGE_POLL_MS);
 
 // Wide screens get the fixed sidebar, narrow ones a drawer behind a menu button. Only one of the
 // two is in the page, so the navigation appears once. Without matchMedia (tests) the sidebar shows.

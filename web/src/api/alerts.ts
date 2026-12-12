@@ -16,6 +16,7 @@ export type AlertEventId =
   | "node_unreachable"
   | "operation_unknown"
   | "unknown_copy"
+  | "catalog_copy_failed"
   | "copy_incomplete"
   | "destination_almost_full"
   | "certificate_not_renewed"

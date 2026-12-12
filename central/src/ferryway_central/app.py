@@ -55,6 +55,7 @@ from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.notify.backup_hooks import AlertBackupHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
@@ -172,8 +173,10 @@ def create_app(
         # Specification, startup step 3: the rclone processes of the destinations.
         rclone_sup = runtime.destinations = RcloneSupervisor(runtime)
         await rclone_sup.start()
-        # Stage 6 backups reach the destinations and repositories through stage 5.
+        # Stage 6 backups reach the destinations and repositories through stage 5, and raise
+        # their alerts through stage 7.
         runtime.backup_storage = DestinationStorage(runtime)
+        runtime.backup_alerts = AlertBackupHooks(runtime.session_factory)
         # Stage 11: catalog copies and the recovery use the stage 5 destinations.
         recovery_link.install(settings)
         monitor = Monitor(runtime)

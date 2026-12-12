@@ -826,7 +826,7 @@ class BackupService:
             ref = await self._ref(db, op)
             await self._audit_end(db, op)
             await db.commit()
-        self.runtime.backup_alerts.backup_failed(ref, code, False)
+        await self.runtime.backup_alerts.backup_failed(ref, code, False)
 
     async def _send(self, op_id: UUID, repo: RepositoryRef, plan: dict[str, Any]) -> None:
         keys = self.runtime.keys
@@ -1003,7 +1003,7 @@ class BackupService:
             ref = await self._ref(db, op)
             await self._audit_end(db, op)
             await db.commit()
-        self.runtime.backup_alerts.backup_failed(ref, code, False)
+        await self.runtime.backup_alerts.backup_failed(ref, code, False)
         self.kick(conn.node_id)
 
     async def on_progress(self, conn: Connection, msg: pb.Progress) -> None:
@@ -1269,19 +1269,32 @@ class BackupService:
         if not late:
             if state == OperationStatus.FAILED and failure != "preflight_locked":
                 alerts.append(("failed", failure))
+            elif state == OperationStatus.SUCCEEDED:
+                alerts.append(("succeeded", None))
             if br is not None and br.stack_touched and br.healthy_at_unix_ms == 0:
-                down = [c.name for c in br.containers if not c.up]
+                down = [(c.name, c.health or c.status) for c in br.containers if not c.up]
                 alerts.append(("not_restarted", down))
+            elif br is not None and br.stack_touched:
+                alerts.append(("restarted", None))
             if br is not None and snapshot and not br.complete:
                 alerts.append(("incomplete", br.unreadable_count))
+            elif br is not None and snapshot:
+                alerts.append(("complete", None))
+            hooks = self.runtime.backup_alerts
             for kind, value in alerts:
-                hooks = self.runtime.backup_alerts
                 if kind == "failed":
-                    hooks.backup_failed(ref, str(value), bool(br and br.stack_touched))
+                    await hooks.backup_failed(ref, str(value), bool(br and br.stack_touched))
                 elif kind == "not_restarted":
-                    hooks.stack_not_restarted(ref, list(value))
+                    await hooks.stack_not_restarted(ref, list(value))
+                elif kind == "incomplete":
+                    await hooks.copy_incomplete(ref, int(value))
+                # A condition that is over resolves its alert (stage 7 closes open ones only).
+                elif kind == "succeeded":
+                    await hooks.backup_succeeded(ref)
+                elif kind == "restarted":
+                    await hooks.stack_restarted(ref)
                 else:
-                    hooks.copy_incomplete(ref, int(value))
+                    await hooks.copy_complete(ref)
         after: Callable[[], Coroutine[Any, Any, Any]] | None = None
         if not late:
             if failure == "preflight_locked":
@@ -1410,13 +1423,14 @@ class BackupService:
             )
             await db.commit()
         log.warning("backup %s: the reported data snapshot is not its own: copy removed", tag)
-        self._alert_unknown_copy(repository_id, snapshot_id, tag)
+        await self._alert_unknown_copy(repository_id, snapshot_id, tag)
 
-    def _alert_unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
-        """The "unknown copy" alert, once per snapshot and central process."""
+    async def _alert_unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
+        """The "unknown copy" alert, once per snapshot and central process (the alert store
+        keeps one open alert per snapshot across restarts)."""
         if (repository_id, snapshot_id) not in self._unknown_copies:
             self._unknown_copies.add((repository_id, snapshot_id))
-            self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
+            await self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
 
     # --- stale locks ------------------------------------------------------------------------
 
@@ -1510,7 +1524,7 @@ class BackupService:
             schedule_id = op.schedule_id
         unlocked = None if is_retry else await self._unlock(op_id)
         if unlocked is None or stack_id is None:
-            self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
+            await self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
             return
         try:
             retry_id, _ = await self.request(
@@ -1518,7 +1532,7 @@ class BackupService:
             )
         except BackupRefusedError as err:
             log.warning("retry after the stale lock not queued: %s", err)
-            self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
+            await self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
             return
         async with self.runtime.session_factory() as db:
             await db.execute(
@@ -1780,7 +1794,7 @@ class BackupService:
             await self._release_final_locks(db)
             await db.commit()
         for ref, since in alerts:
-            self.runtime.backup_alerts.operation_unknown(ref, since)
+            await self.runtime.backup_alerts.operation_unknown(ref, since)
         for node_id in nodes:
             self.kick(node_id)
         if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
@@ -1874,6 +1888,7 @@ class BackupService:
                     known.add(data_id)
                     if meta_id:
                         known.add(meta_id)
+            unknowns: list[tuple[str, str]] = []
             for snap in snaps:
                 tags = [t for t in snap.get("tags") or [] if isinstance(t, str)]
 
@@ -1888,11 +1903,12 @@ class BackupService:
                 kind = tag_value("fw-kind=")
 
                 def unknown(
-                    repository_id: UUID = repository_id,
                     snapshot_id: str = snapshot_id,
                     tag: str = tag,
+                    unknowns: list[tuple[str, str]] = unknowns,
                 ) -> None:
-                    self._alert_unknown_copy(repository_id, snapshot_id, tag)
+                    # Raised after the scan of this repository, outside its session.
+                    unknowns.append((snapshot_id, tag))
 
                 if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
                     unknown()
@@ -1972,6 +1988,8 @@ class BackupService:
                     await db.commit()
                     added += 1
                     self.spawn(self._metadata(copy.id, op.id))
+            for snapshot_id, tag in unknowns:
+                await self._alert_unknown_copy(repository_id, snapshot_id, tag)
         return added
 
     async def purge(self, now: datetime | None = None) -> int:

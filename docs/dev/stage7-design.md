@@ -54,6 +54,7 @@ Out:
 | `node_unreachable` | Nodo non raggiungibile da 10 minuti | high | lasting | `node:<id>` | the node is reachable again, revoked or deleted (reconciled every monitor tick) |
 | `operation_unknown` | Operazione con esito sconosciuto da più di un'ora | high | lasting | `operation:<id>` | the operation has any other state (reconciled every minute) |
 | `unknown_copy` | Copia sconosciuta trovata in un repository | high | lasting | `repository:<id>:snapshot:<id>` | an administrator closes it |
+| `catalog_copy_failed` | – (not in the specification; added at integration) | high | lasting | `catalog:<destination id>`, or `catalog` when the export failed | the next catalog copy to that destination is written (`catalog`: the next round that reaches its targets) |
 | `copy_incomplete` | Copia incompleta | medium | lasting | `stack:<id>` | the next copy of the stack is complete |
 | `destination_almost_full` | Destinazione quasi piena | medium | lasting | `destination:<id>` | free space is above the threshold again |
 | `certificate_not_renewed` | Certificato di un agente non rinnovato | medium | lasting | `node:<id>` | the node has no late active certificate (reconciled every monitor tick) |
@@ -67,7 +68,7 @@ Severity order: critical > high > medium > low > info.
 An administrator can close any open lasting alert by hand (audited). If the condition is still
 there, the next check opens a new alert, with a new message.
 
-## Data model (`db/models_alerts.py`, migration `s7_0001`, down revision `0003`)
+## Data model (`db/models_alerts.py`, migration `0007`, down revision `0006`)
 
 - `alerts`: `event`, `severity`, `key`, `status` (`open`/`closed`), `params` (JSON, safe values
   only), `node_id`, `stack_id`, `operation_id` (nullable, `ON DELETE SET NULL`), `occurrences`,
@@ -216,7 +217,8 @@ otherwise 503 `{"status": "unavailable"}`. No names, counts or versions (it is u
 
 - `api/alerts.ts` (types and calls), `stores/alerts.ts` (unread count, polled every 30 s with
   `background: true`, so an open tab does not keep the session alive).
-- Menu entry "Alerts" with the unread count (text and number, not colour only).
+- Sidebar entry "Alerts" (group System) with the unread count (text and number, not colour
+  only); see "Integration (11 Dec)".
 - `/alerts`: tabs Open, Closed, Channels (admins). Each alert: severity icon and label, title in
   the user's language from `alerts.events.<id>.title` and the parameters, times, occurrences,
   delivery problems, mark read, close (admins). `/alerts/:id` opens one alert.
@@ -289,17 +291,54 @@ placeholders. A new language needs no Python change.
 26. Messages link to the alert; the alert page shows the operation id. A link to the operation
     follows when an operations page exists.
 
-## Open points for the integrator
+## Integration (11 Dec)
 
-- Stages that call hooks: use the async functions of `ferryway_central.alerts` inside the
-  transaction that records the condition (`await alerts.backup_failed(db, stack, node_name,
-  op_id, reason)` ... and the matching `backup_succeeded`). The stage 6 design names
-  `alerts.operation_unknown(op)`: not needed, the worker checks unknown operations itself.
-- Migration `s7_0001` has `down_revision = "0003"`; the merge chain must re-point it.
-  `./dev py-migration` numbers new revisions with `int(head) + 1` and fails while the head id is
-  not numeric.
-- `catalog.json` must be regenerated (`./dev alerts-catalog`) after a merge that touches the
-  `alerts` keys of the web catalogs; the web test fails otherwise.
+Stage 7 was built on an older base and replayed onto `main` after stages 5, 6, 10 (agent) and
+11. Decisions taken there:
+
+1. **Migration:** `s7_0001` became `0007` (down revision `0006`). `0008` adds the unique index
+   `uq_backup_copies_repository_snapshot` on `backup_copies (repository_id, data_snapshot_id)`
+   that stage 6 deferred (stage 6 item 30); the application check stays first. `0008` stops
+   with a clear message when an old database already holds such a duplicate (nothing is
+   changed); none can exist since the stage 6 check.
+2. **Backup hooks (stage 6):** `backup/alerting.py` is now async and called after the
+   backup's own commit; `notify/backup_hooks.py` (`AlertBackupHooks`, set as
+   `Runtime.backup_alerts` by the application) opens one short write transaction per hook and
+   logs only the error type if it fails (an alert never changes the backup). Resolving hooks
+   were added: a succeeded backup closes `backup_failed`, a backup that stopped the stack and
+   saw it healthy again closes `stack_not_restarted`, a complete copy closes
+   `copy_incomplete`. A failure after a resolved one opens a new alert.
+3. **Values a node can write** (container name and state, snapshot id, operation tag) are
+   filtered by the adapter: failure codes `[a-z0-9_]{1,64}` (else `other`), container state
+   `[a-z]{1,16}` (else none), name printable and at most 128 characters, snapshot id 64 hex
+   characters (else `invalid-<16 hex of its SHA-256>`, so one odd snapshot keeps one alert
+   and its text is never shown). The operation tag is never stored.
+4. **Unknown outcome:** one source, the alert worker. Stage 6 backups keep `unknown_since`
+   (no `finished_at` while unknown), fast reads `finished_at`; the worker uses
+   `coalesce(unknown_since, finished_at)`. The stage 6 hook `operation_unknown` is a no-op in
+   the adapter (the worker raises and closes the alert every minute).
+5. **Unknown copy:** the orphan scan collects unknown snapshots and raises their alerts after
+   the scan of each repository, outside its database session.
+6. **Catalog copy (stage 11):** new lasting event `catalog_copy_failed`, severity high (owner
+   question: the specification's table has no row for it). Raised and closed in the
+   transaction that records the copy state. Closing an alert by hand (`alert.close`) and the
+   purge (`alerts.purge`) no longer count as configuration changes for the catalog copy;
+   channel changes still do.
+7. **Destination and repository failures** (stage 5: rclone down for 10 minutes, repository
+   missing, password mismatch) have no event of their own in the specification: they surface
+   as `backup_failed` (reason `destination_unreachable`, `repository_missing`,
+   `repository_password`) and `catalog_copy_failed`. Owner question.
+8. **Restore (stage 10):** the central side is not built; no hook to wire. The stage 10
+   central design calls `stack_not_restarted` and `stack_restarted` (its points on restore
+   outcomes).
+9. **Navigation:** the old top bar is gone (new sidebar). The Alerts entry sits in the System
+   group (owner decision of 11 Dec). The unread count is polled by the application shell every
+   30 s in the background (the drawer's navigation exists only while open). Expanded: a pill
+   with the number (hidden from assistive technology) plus a visually hidden ", N unread" in
+   the link's name; collapsed: a dot on the icon, the count in the link's name and in the hint.
+   Theme tokens `danger` / `danger-foreground` (both themes, checked by the contrast test).
+10. **Web palette:** the stage 7 components use the theme tokens (`muted-foreground`,
+    `border`, `card`, `primary`, `danger`) instead of fixed colours.
 
 ## Tests
 
