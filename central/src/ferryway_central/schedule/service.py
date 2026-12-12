@@ -385,6 +385,10 @@ class ScheduleService:
             await db.commit()
         return int(count or 0)
 
+    async def busy(self) -> bool:
+        """True while a run is in progress (stage 9 ``RoundsGate.busy``)."""
+        return await self.runs_in_progress() > 0
+
     async def wait_idle(self, timeout: float | None = None) -> bool:
         """Wait until no run is in progress; False when ``timeout`` (seconds) passed first.
         Owner decision of 10 Dec: the maintenance window waits for the rounds in progress."""

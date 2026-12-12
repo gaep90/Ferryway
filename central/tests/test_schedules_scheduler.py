@@ -261,3 +261,43 @@ async def test_success_url_never_called_for_missed_runs(env: Env) -> None:
     await env.tick(DAY)
     await _restart(env, DUE + timedelta(hours=2))
     assert env.pinger.calls == []
+
+
+async def test_duplicate_in_a_savepoint_keeps_the_transaction(env: Env) -> None:
+    """The race the pre-check cannot see: on PostgreSQL an IntegrityError would abort the
+    whole fire transaction without the savepoint."""
+    from sqlalchemy.exc import IntegrityError
+
+    rid = await env.round(await _stacks(env))
+    await env.tick(DAY)
+
+    def run() -> ScheduleRun:
+        return ScheduleRun(
+            schedule_id=rid,
+            trigger_kind=RunTrigger.SCHEDULED.value,
+            planned_at=DUE,
+            status=RunStatus.RUNNING.value,
+            requested_by="system",
+            max_parallel_nodes=2,
+        )
+
+    async with env.sessions() as db:
+        db.add(run())
+        await db.flush()
+        with pytest.raises(IntegrityError):
+            async with db.begin_nested():
+                db.add(run())
+                await db.flush()
+        await settings_store.set_value(db, sm.CHECKED_UNTIL, DUE)  # still writable
+        await db.commit()
+    assert len(await env.runs(rid)) == 1
+    async with env.sessions() as db:
+        assert await settings_store.get(db, sm.CHECKED_UNTIL) == DUE
+
+
+def test_run_audit_is_not_a_configuration_change() -> None:
+    from ferryway_central.recovery.copier import is_config_change
+
+    assert is_config_change("schedule_run.finish", "success") is False
+    assert is_config_change("schedule_run.request", "success") is False
+    assert is_config_change("schedule.update", "success") is True

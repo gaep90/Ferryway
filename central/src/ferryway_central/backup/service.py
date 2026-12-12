@@ -1544,13 +1544,21 @@ class BackupService:
             stack_id, requested_by = op.stack_id, op.requested_by
             kind = CopyKind(op.copy_kind or CopyKind.MANUAL.value)
             schedule_id = op.schedule_id
+            queued_until = (op.params or {}).get("queue_deadline")
+            # The retry waits in the queue as long as the original could (a round's own wait).
+            wait = datetime.fromisoformat(queued_until) - op.created_at if queued_until else None
         unlocked = None if is_retry else await self._unlock(op_id)
         if unlocked is None or stack_id is None:
             await self.runtime.backup_alerts.backup_failed(ref, "preflight_locked", False)
             return
         try:
             retry_id, _ = await self.request(
-                stack_id, requested_by, kind=kind, schedule_id=schedule_id, retry_of=op_id
+                stack_id,
+                requested_by,
+                kind=kind,
+                schedule_id=schedule_id,
+                retry_of=op_id,
+                queue_deadline=wait,
             )
         except BackupRefusedError as err:
             log.warning("retry after the stale lock not queued: %s", err)

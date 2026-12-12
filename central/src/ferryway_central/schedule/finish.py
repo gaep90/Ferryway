@@ -259,7 +259,9 @@ class Finisher:
             )
             done = FinishedRun(run.id, run.schedule_id, run.status, copied)
             await db.commit()
-        for hook in list(self.service.hooks):
+        from ferryway_central.schedule import hooks as registry
+
+        for hook in (*registry.registered(), *self.service.hooks):
             try:
                 await hook(done)
             except Exception:

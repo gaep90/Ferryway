@@ -189,14 +189,16 @@ Settled while building (implementation of this contract; none changes an owner d
     expired, central restarted, request failed). The ping URL check is kept locally
     (`schedule.model.validate_ping_url`, same rule as stage 7's); the integrator may switch to
     stage 7's function and must register the scheduler loop in the stage 7 health worker list.
-24. **Service names.** The service is `Runtime.schedules` (`schedule/service.py`,
-    `ScheduleService`): scheduler loop and tick, `startup()`, `wake()`, `run_now()`,
-    `cancel_run()`, `runs_in_progress()`, `wait_idle(timeout)`, `purge()`. The after-run
-    registry is the instance method `ScheduleService.after_run(hook)` (not a module global, so
-    tests stay independent); a hook receives `FinishedRun(run_id, schedule_id, status,
-    copied_stack_ids)`. The lifespan registers the stage 11 hook; stage 9 registers
-    `retention.after_round(done.copied_stack_ids)` before it. The stage 6 wake-up is one call in
-    `BackupService.kick` (every transition kicks its node), debounced to one tick per second.
+24. **Service names and files.** The scheduler, the run API and the loop live in
+    `schedule/service.py` (`ScheduleService`, on `Runtime.schedules`; no `scheduler.py`): tick,
+    `startup()`, `wake()`, `run_now()`, `cancel_run()`, `runs_in_progress()`, `busy()` (the
+    stage 9 `RoundsGate`), `wait_idle(timeout)`, `purge()`. Stage 6 wakes it with
+    `runtime.schedules.wake()` from `BackupService.kick` (every transition kicks its node),
+    debounced to one tick per second. After-run hooks: `schedule.hooks.after_run(callback)`
+    (module registry, as the contract says; stage 9 registers `retention.after_round` there and
+    removes it at shutdown with `hooks.remove`) runs first, then the hooks of
+    `ScheduleService.after_run(callback)`, where the lifespan registers the stage 11 catalog
+    copy. A hook receives `FinishedRun(run_id, schedule_id, status, copied_stack_ids)`.
 25. **Startup in setup mode.** The tick does nothing while the master key is missing; the loop
     runs `startup()` (interrupted runs, pings, hooks, first check) once setup is completed, so
     nothing is missed or fired before then.
@@ -218,8 +220,16 @@ Settled while building (implementation of this contract; none changes an owner d
     sit on the Rounds page (`ScheduleSettingsCard`) instead of the Settings page, and the stack
     page "Rounds" section is the standalone component `components/schedules/StackSchedules.vue`
     (prop `stack-id`) that the integrator mounts in `StackDetailView`.
-30. **Tests.** The cap test runs 20 seeded completion orders through the database (200 made
-    the suite minutes longer); E2E (P4 scheduled part, P10, P11) is left to the integrator.
+30. **Stage 6 retry keeps the round's wait.** `_stale_lock_retry` passes the original queue
+    wait to `request` (a fourth small hunk in `backup/service.py`), so a round's retry is
+    bounded by the round's 60 minutes, not 12 hours.
+31. **Editor and API details.** Stacks are ordered with up/down buttons (keyboard accessible);
+    drag ordering is not built. `schedule_deleted` (409) is returned by "run now" on a deleted
+    round only through the service; the routes answer 404 for a deleted round first.
+32. **Tests.** The cap test runs 20 seeded completion orders through the database (200 made
+    the suite minutes longer). `tests/test_schedules_backup.py` drives "run now" through the
+    real application, stage 6 and a fake agent (hand-over racing the dispatch, result, ping).
+    E2E (P4 scheduled part, P10, P11) is left to the integrator.
 
 ## Data model (`db/models_schedules.py`, one migration made with `./dev py-migration`)
 

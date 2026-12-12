@@ -799,3 +799,58 @@ async def test_purge_after_180_days(env: Env) -> None:
     # The operation row stays (stage 6 purges it on its own schedule).
     async with env.sessions() as db:
         assert await db.scalar(select(Node.id)) is not None
+
+
+async def test_ping_urls_never_logged(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    from ferryway_central.schedule.alerting import unwired_ping
+
+    caplog.set_level(logging.DEBUG)
+    marker = "success-marker-token-s8"
+    _, run_id, _ = await _set_urls(env, success=True, failure=True)
+    await finish(env, run_id, "a1")
+    await finish(env, run_id, "a2")
+    env.pinger.result = PingOutcome(True, False, 4, "timeout")
+    rid2 = await env.round(
+        [await env.stack(await env.node("node-y"), "y1")], name="y-example", success_url=SUCCESS_URL
+    )
+    run2 = await start(env, rid2)
+    await finish(env, run2, "y1")
+    env.rt.round_ping = unwired_ping  # type: ignore[assignment]
+    rid3 = await env.round(
+        [await env.stack(await env.node("node-x"), "x1")], name="x-example", success_url=SUCCESS_URL
+    )
+    async with env.sessions() as db:  # a URL that no longer opens (moved row, other key)
+        await db.execute(
+            update(Schedule).where(Schedule.id == rid3).values(ping_success_url=b"\x01" + b"0" * 40)
+        )
+        await db.commit()
+    run3 = await start(env, rid3)
+    await finish(env, run3, "x1")
+    assert (await env.run(run3)).ping_error == "not_readable"
+    assert marker not in caplog.text
+    assert "monitor.example.test" not in caplog.text
+
+
+async def test_module_hooks_run_before_service_hooks(env: Env) -> None:
+    from ferryway_central.schedule import hooks
+
+    calls: list[str] = []
+
+    async def retention(_done: FinishedRun) -> None:
+        calls.append("retention")
+
+    async def catalog(_done: FinishedRun) -> None:
+        calls.append("catalog")
+
+    env.svc.after_run(catalog)
+    hooks.after_run(retention)
+    try:
+        rid = await env.round([await env.stack(await env.node("node-a"), "a1")])
+        run_id = await start(env, rid)
+        await finish(env, run_id, "a1")
+    finally:
+        hooks.remove(retention)
+    assert calls == ["retention", "catalog"]
+    assert await env.svc.busy() is False
