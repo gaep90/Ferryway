@@ -421,11 +421,11 @@ async function onClosed() {
         >
           <p v-if="lines.length === 0" class="text-code-muted">{{ t("activity.log.empty") }}</p>
           <p v-for="line in lines" :key="line.seq" class="break-all whitespace-pre-wrap" :data-level="line.level">
-            <span class="text-muted-foreground">{{ formatDateTime(line.at, locale) }}</span>
-            <span :class="line.level === 'error' ? 'text-code-danger' : line.level === 'warn' ? 'text-code-warning' : 'text-code-muted'">
-              {{ line.level.toUpperCase() }}</span
-            >
-            {{ line.text }}
+            <!-- Explicit spaces: the template compiler drops the whitespace between the spans. -->
+            <span class="text-muted-foreground">{{ formatDateTime(line.at, locale) }}</span>{{ " " }}<span
+              :class="line.level === 'error' ? 'text-code-danger' : line.level === 'warn' ? 'text-code-warning' : 'text-code-muted'"
+              >{{ line.level.toUpperCase() }}</span
+            >{{ " " }}{{ line.text }}
           </p>
         </div>
       </section>

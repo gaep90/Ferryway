@@ -218,6 +218,10 @@ describe("Operation page", () => {
     expect(progress.text()).toContain("not what has already reached the destination");
     expect(w.get('[role="progressbar"]').attributes("aria-valuenow")).toBe("40");
     expect(w.get('[data-testid="operation-log"]').text()).toContain("copy started");
+    // Time, level and text are separated by spaces (also when the log is copied).
+    expect(w.get('[data-testid="operation-log"] p[data-level="info"]').element.textContent).toMatch(
+      /\S INFO stopping example-app-1$/,
+    );
 
     // Observers cannot act.
     expect(w.find('[data-testid="operation-cancel"]').exists()).toBe(false);
