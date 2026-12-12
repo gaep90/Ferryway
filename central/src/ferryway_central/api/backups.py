@@ -117,7 +117,6 @@ async def list_copies(
     views = await plans.stack_views(db, stack_id, now=utcnow(), in_use_of=runtime.copies_in_use)
     retention = {c: (v, v.reasons.get(c, [])) for v in views for c in v.copies}
     times = {c: v.copies[c].retention_time for v in views for c in v.copies}
-    await db.rollback()
     out: list[CopyOut] = []
     for c in rows:
         view, reasons = retention.get(c.id, (None, []))

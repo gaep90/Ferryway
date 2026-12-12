@@ -178,7 +178,9 @@ async def make_world(
         db.add(node)
         await db.flush()
         stack = Stack(node_id=node.id, key=f"compose:{stack_name}", kind="compose", name=stack_name)
-        destination = Destination(name=f"local-{stack_name}", kind="local", params={})
+        destination = Destination(
+            name=f"local-{stack_name}", kind="local", params={"path": "/srv/example"}
+        )
         db.add_all([stack, destination])
         await db.flush()
         repo = Repository(

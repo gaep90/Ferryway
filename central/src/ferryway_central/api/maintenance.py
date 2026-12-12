@@ -195,7 +195,6 @@ async def _preview(
     wanted = await plans.stack_views(
         db, stack_id, now=now, in_use_of=runtime.copies_in_use, policy=counts
     )
-    await db.rollback()  # retention times computed in memory are not stored by a preview
     keep = [KeepOut(copy_id=c, reasons=r) for v in wanted for c, r in v.reasons.items()]
     forget = [c for v in wanted for c in v.forget]
     deferred = [DeferredOut(copy_id=c, reason=r) for v in wanted for c, r in v.deferred]
@@ -346,7 +345,6 @@ async def _default_users(
                 would_forget=sum(len(v.forget) for v in views),
             )
         )
-    await db.rollback()
     return out
 
 
@@ -466,7 +464,6 @@ async def delete_copy(
     views = await plans.stack_views(db, stack.id, now=utcnow(), in_use_of=runtime.copies_in_use)
     view = next((v for v in views if copy_id in v.copies), None)
     reason = plans.protected_reason(view, view.copies[copy_id]) if view else "copy_gone"
-    await db.rollback()
     if reason is not None:
         messages = {
             "copy_pinned": "the copy is pinned: unpin it first",
@@ -476,6 +473,7 @@ async def delete_copy(
         }
         raise StackError(messages[reason], code=reason)
     repository_id = copy.repository_id
+    await db.commit()  # the service writes in its own transactions
     try:
         job = await service.request_forget(
             repository_id, str(admin.id), only={copy_id}, reason="delete"

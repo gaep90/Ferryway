@@ -235,8 +235,9 @@ async def stack_views(
     policy: PolicyCounts | None = None,
 ) -> list[PlanView]:
     """The plans of a stack's repositories with ``policy`` (default: the current one), from
-    the catalog only (no restic). Nothing is written: ``retention_time`` values missing in the
-    catalog are computed in memory, the caller rolls back."""
+    the catalog only (no restic). ``retention_time`` values missing in the catalog are set on
+    the rows (the first time retention sees a copy); they are stored only if the caller
+    commits."""
     if policy is None:
         policy, _source = await stack_policy(db, stack_id)
     tz = await installation_zone(db)
