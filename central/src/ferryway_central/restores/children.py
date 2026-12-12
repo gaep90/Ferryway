@@ -212,8 +212,12 @@ class ChildLifecycle:
             parent = await db.get(Operation, op.parent_id)
             if parent is None or parent.status != OperationStatus.RUNNING.value:
                 return "parent_not_running", True
-            if parent.cancel_requested_at is not None and op.type != m.TYPE_STACK_START:
-                return "cancelled", True
+            if (
+                parent.cancel_requested_at is not None
+                and op.type != m.TYPE_STACK_START
+                and not (op.params or {}).get("rollback")
+            ):
+                return "cancelled", True  # a start and the rollback's stop always go out
             held = await locks.held_by(db, parent.id)
             if not any(
                 lk.resource_type == LockResource.NODE.value and lk.resource_id == op.node_id
@@ -788,15 +792,25 @@ class ChildLifecycle:
         self.child_final(op_id, parent_id, restore_id)
 
     async def close_child(
-        self, op_id: UUID, closed_by: str, confirm: Any = None
+        self,
+        op_id: UUID,
+        closed_by: str,
+        confirm: Any = None,
+        *,
+        restore_id: UUID | None = None,
     ) -> tuple[UUID | None, UUID | None]:
         """An administrator closes an ``unknown`` child as failed; returns (parent, restore).
-        ``confirm(db)`` runs in the closing transaction once the close is certain (the API
-        spends the step-up code there)."""
+        With ``restore_id``, only a child of that restore. ``confirm(db)`` runs in the closing
+        transaction once the close is certain (the API spends the step-up code and audits
+        there)."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id, with_for_update=True)
-            if op is None or op.type not in m.CHILD_TYPES:
+            if (
+                op is None
+                or op.type not in m.CHILD_TYPES
+                or (restore_id is not None and op.restore_id != restore_id)
+            ):
                 raise LookupError("not_found")
             if op.status != OperationStatus.UNKNOWN.value:
                 raise ValueError("not_unknown")

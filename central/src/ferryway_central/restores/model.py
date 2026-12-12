@@ -71,6 +71,10 @@ PORTAINER_RETRY = timedelta(minutes=2)
 PORTAINER_WAIT = timedelta(hours=24)
 HOLD_IDLE = timedelta(minutes=60)
 INVENTORY_FRESH = timedelta(minutes=3)
+START_ANYWAY_INVENTORY = timedelta(seconds=45)
+"""Longest wait of "Start on the original node anyway" for the arrival node's inventory."""
+REMNANT_RETRY = timedelta(hours=1)
+"""A remnant whose last stop failed is not stopped (nor alerted) again before this."""
 MAX_LOG_LINES = 10_000
 MAX_LOG_TEXT = 1024
 

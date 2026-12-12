@@ -433,7 +433,6 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 	}
 
 	// 3. Real paths: no symlink in a target, the rules again, users by real path.
-	var notEmpty []string
 	for _, t := range targets {
 		if t.missing {
 			continue
@@ -458,26 +457,31 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		} else {
 			t.res.WasEmpty = pr.Paths[t.host].Empty
 		}
-		if !t.res.WasEmpty {
-			notEmpty = append(notEmpty, t.name())
-		}
 	}
 	// Non-empty targets need the confirmation; without a stack, only a target with the
 	// copy's own name may be overwritten (a new volume is empty, or the restore of mode 2
 	// would write over a volume of another stack).
+	// The operation's flag covers every item; mode 3 confirms target by target.
+	allow := func(t *dataTarget) bool { return p.GetOverwriteNonempty() || t.item.GetOverwriteNonempty() }
 	for _, t := range targets {
-		if !t.res.WasEmpty && p.GetOverwriteNonempty() && p.GetStackKey() == "" && t.item.GetTarget() != "" &&
+		if !t.res.WasEmpty && allow(t) && p.GetStackKey() == "" && t.item.GetTarget() != "" &&
 			t.item.GetTarget() != t.item.GetSource() {
 			return out, t.failed(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_OUTSIDE_STACK, t.name())
 		}
 	}
-	if len(notEmpty) > 0 && !p.GetOverwriteNonempty() && !check {
+	var refused []string
+	for _, t := range targets {
+		if !t.res.WasEmpty && !allow(t) {
+			refused = append(refused, t.name())
+		}
+	}
+	if len(refused) > 0 && !check {
 		for _, t := range targets {
-			if !t.res.WasEmpty {
+			if !t.res.WasEmpty && !allow(t) {
 				t.res.Failure = agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY
 			}
 		}
-		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY, strings.Join(notEmpty, ", "))
+		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY, strings.Join(refused, ", "))
 	}
 
 	// 4. Every source is a directory of the snapshot (restic ls), still before anything
@@ -532,7 +536,7 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		hr, err := e.runHelper(ctx, scan.Own, &svcSpec{
 			opID: r.id, mounts: m, binds: b, network: true, caps: caps,
 			req: &HelperRequest{Action: ActionRestore, Repo: repo, Snapshot: p.GetSnapshotId(), Source: t.source,
-				Target: targetMount, AllowNonEmpty: p.GetOverwriteNonempty()},
+				Target: targetMount, AllowNonEmpty: allow(t)},
 			onLine: func(line []byte) {
 				var st struct {
 					MessageType string  `json:"message_type"`

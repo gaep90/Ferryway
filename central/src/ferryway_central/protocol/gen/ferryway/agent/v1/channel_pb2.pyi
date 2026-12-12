@@ -1156,14 +1156,16 @@ class RestoreNetworkCreateResult(_message.Message):
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., created: _Optional[bool] = ..., existed: _Optional[bool] = ..., differences: _Optional[_Iterable[str]] = ..., labels_differ: _Optional[bool] = ...) -> None: ...
 
 class RestoreDataItem(_message.Message):
-    __slots__ = ("kind", "source", "target")
+    __slots__ = ("kind", "source", "target", "overwrite_nonempty")
     KIND_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
+    OVERWRITE_NONEMPTY_FIELD_NUMBER: _ClassVar[int]
     kind: RestoreItemKind
     source: str
     target: str
-    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ...) -> None: ...
+    overwrite_nonempty: bool
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., overwrite_nonempty: _Optional[bool] = ...) -> None: ...
 
 class RestoreDataParams(_message.Message):
     __slots__ = ("repository", "snapshot_id", "stack_key", "items", "overwrite_nonempty", "timeout_s")

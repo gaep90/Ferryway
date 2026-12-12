@@ -596,20 +596,29 @@ async def close_child(
             "type the stack name exactly to confirm", code="name_mismatch", status=422
         )
     step_up = await require_step_up(request, db, admin, keys)
+    actor, actor_name, ip, stack_id = admin.id, admin.username, client_ip(request), r.stack_id
     await db.commit()
 
     async def confirm(tx: AsyncSession) -> None:
         await step_up.spend(tx)
+        await audit.record(
+            tx,
+            action="restore.close_child",
+            actor=actor,
+            actor_name=actor_name,
+            target=f"stack:{stack_id}",
+            ip=ip,
+            detail={"restore": str(restore_id), "operation": str(operation_id)},
+        )
 
     try:
-        await service.close_child(operation_id, str(admin.id), confirm)
+        await service.close_child(operation_id, str(admin.id), confirm, restore_id=restore_id)
     except LookupError:
         raise RestoreRefusedError("operation not found", code="not_found", status=404) from None
     except ValueError:
         raise RestoreRefusedError(
             "only an unknown outcome can be closed", code="not_unknown"
         ) from None
-    await _audit(db, request, admin, "restore.close_child", r)
     return StateOut(state="failed")
 
 

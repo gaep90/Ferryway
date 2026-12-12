@@ -5779,12 +5779,15 @@ func (x *RestoreNetworkCreateResult) GetLabelsDiffer() bool {
 }
 
 type RestoreDataItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          RestoreItemKind        `protobuf:"varint,1,opt,name=kind,proto3,enum=ferryway.agent.v1.RestoreItemKind" json:"kind,omitempty"`
-	Source        string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // volume name or host path, as in the copy
-	Target        string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"` // volume name on this node; "" for BIND
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Kind   RestoreItemKind        `protobuf:"varint,1,opt,name=kind,proto3,enum=ferryway.agent.v1.RestoreItemKind" json:"kind,omitempty"`
+	Source string                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"` // volume name or host path, as in the copy
+	Target string                 `protobuf:"bytes,3,opt,name=target,proto3" json:"target,omitempty"` // volume name on this node; "" for BIND
+	// This target may be written while not empty (it was confirmed); the operation's own
+	// overwrite_nonempty applies to every item. Mode 3 confirms target by target.
+	OverwriteNonempty bool `protobuf:"varint,310,opt,name=overwrite_nonempty,json=overwriteNonempty,proto3" json:"overwrite_nonempty,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *RestoreDataItem) Reset() {
@@ -5836,6 +5839,13 @@ func (x *RestoreDataItem) GetTarget() string {
 		return x.Target
 	}
 	return ""
+}
+
+func (x *RestoreDataItem) GetOverwriteNonempty() bool {
+	if x != nil {
+		return x.OverwriteNonempty
+	}
+	return false
 }
 
 // restore.data: write a data snapshot into existing volumes or bind folders
@@ -7727,11 +7737,12 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\acreated\x18\x02 \x01(\bR\acreated\x12\x18\n" +
 	"\aexisted\x18\x03 \x01(\bR\aexisted\x12 \n" +
 	"\vdifferences\x18\x04 \x03(\tR\vdifferences\x12#\n" +
-	"\rlabels_differ\x18\x05 \x01(\bR\flabelsDiffer\"y\n" +
+	"\rlabels_differ\x18\x05 \x01(\bR\flabelsDiffer\"\xa9\x01\n" +
 	"\x0fRestoreDataItem\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".ferryway.agent.v1.RestoreItemKindR\x04kind\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
-	"\x06target\x18\x03 \x01(\tR\x06target\"\x9d\x02\n" +
+	"\x06target\x18\x03 \x01(\tR\x06target\x12.\n" +
+	"\x12overwrite_nonempty\x18\xb6\x02 \x01(\bR\x11overwriteNonempty\"\x9d\x02\n" +
 	"\x11RestoreDataParams\x12D\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\v2$.ferryway.agent.v1.RestoreRepositoryR\n" +

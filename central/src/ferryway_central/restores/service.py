@@ -442,8 +442,10 @@ class RestoreService(ChildLifecycle):
             pause = min(1.0, pause * 2)
         return None
 
-    async def _fresh_inventory(self, node_id: UUID | None) -> bool:
-        """Ask the node for an inventory and wait for it (3 minutes at most)."""
+    async def _fresh_inventory(
+        self, node_id: UUID | None, timeout: timedelta = m.INVENTORY_FRESH
+    ) -> bool:
+        """Ask the node for an inventory and wait for it (3 minutes at most by default)."""
         ops = self.runtime.ops
         if ops is None or node_id is None or not self._connected(node_id):
             return False
@@ -453,7 +455,7 @@ class RestoreService(ChildLifecycle):
             op_id = await ops.request_inventory(node_id, SYSTEM)
         except OperationRefusedError:
             return False
-        return await self._wait_final(op_id, m.INVENTORY_FRESH) == OperationStatus.SUCCEEDED.value
+        return await self._wait_final(op_id, timeout) == OperationStatus.SUCCEEDED.value
 
     async def _preflight(self, restore_id: UUID) -> None:
         async with self.runtime.session_factory() as db:
@@ -541,19 +543,22 @@ class RestoreService(ChildLifecycle):
 
     def _data_items(self, r: Restore, *, for_check: bool = False) -> list[dict[str, Any]]:
         """``RestoreDataItem``s of the plan (safe: names and paths)."""
-        out = []
+        out: list[dict[str, Any]] = []
         for it in r.items:
             if not it.get("selected", True) or it.get("recreate_only"):
                 continue
             kind = it["kind"]
             if kind == "volume":
-                out.append({"kind": "volume", "source": it["source"], "target": it["target"]})
+                row = {"kind": "volume", "source": it["source"], "target": it["target"]}
             elif kind == "bind":
-                out.append({"kind": "bind", "source": it["source"], "target": ""})
+                row = {"kind": "bind", "source": it["source"], "target": ""}
             elif kind == "bind_to_volume":
-                out.append(
-                    {"kind": "bind_to_volume", "source": it["source"], "target": it["target"]}
-                )
+                row = {"kind": "bind_to_volume", "source": it["source"], "target": it["target"]}
+            else:
+                continue
+            if not for_check and it.get("overwrite_confirmed"):
+                row["overwrite_nonempty"] = True  # mode 3: ticked at the start (point 20)
+            out.append(row)
         return out
 
     async def evaluate(self, restore_id: UUID) -> None:
@@ -1475,7 +1480,9 @@ class RestoreService(ChildLifecycle):
                     "items": items,
                     "snapshot_id": r.data_snapshot_id,
                     "stack_key": self._stack_key(r) if mode == RestoreMode.IN_PLACE.value else "",
-                    "overwrite_nonempty": mode != RestoreMode.NEW_VOLUMES.value,
+                    # In place, the stack's own targets (confirmed by the typed name); mode 3,
+                    # only the targets ticked at the start (per item); mode 2, none.
+                    "overwrite_nonempty": mode == RestoreMode.IN_PLACE.value,
                 },
             )
             return False
@@ -1526,6 +1533,7 @@ class RestoreService(ChildLifecycle):
                     "stack_key": r.recreated_key or self._stack_key(r),
                     "purpose": "relocate",
                     "set_restart_policy_no": True,
+                    "rollback": True,  # sent even when the run is cancelled (point 28)
                 },
             )
             return False
@@ -1687,11 +1695,23 @@ class RestoreService(ChildLifecycle):
                         restore_id, "central_restarted" if restarted else "cancelled"
                     )
                 return
-            reason = (
-                "cancelled"
-                if cancelled
-                else ("stop_failed" if mode == RestoreMode.IN_PLACE.value else "origin_stop_failed")
-            )
+            if restarted:
+                reason = "central_restarted"
+            elif cancelled:
+                reason = "cancelled"
+            else:
+                in_place = mode == RestoreMode.IN_PLACE.value
+                reason = "stop_failed" if in_place else "origin_stop_failed"
+            if code == "closed_by_admin":
+                # The stop's outcome stays unknown: the stack may be held (stopped) there.
+                # "Start anyway" releases that hold; a relocate hold never expires: alerted.
+                await self._patch(restore_id, stop_unknown=str(child.id))
+                if mode == RestoreMode.FULL_STACK.value:
+                    async with self.runtime.session_factory() as db:
+                        r2 = await db.get(Restore, restore_id)
+                        assert r2 is not None
+                        ref = await self._ref(db, r2, child.node_id)
+                    self.runtime.restore_alerts.stack_not_restarted(ref, [], "stop_outcome_unknown")
             await self._fail(restore_id, reason, step_failed=True)
             return
         if step == "data":
@@ -1812,7 +1832,8 @@ class RestoreService(ChildLifecycle):
         containers = res.get("containers") or []
         is_start_check = child.type == m.TYPE_STACK_START
         if is_start_check:
-            created = True
+            # STACK_UNKNOWN: Portainer created no container of the key on the node.
+            created = code != "stack_unknown"
             healthy = ok and bool(res.get("healthy"))
             key = r.expected_key
         else:
@@ -1820,6 +1841,13 @@ class RestoreService(ChildLifecycle):
             healthy = ok
             key = res.get("stack_key") or r.expected_key
         await self._patch(restore_id, health=containers, recreate_failure=None if ok else code)
+        if not is_start_check and res.get("stack_key"):
+            # The rollback's arrival stop must target the key the recreate really made.
+            async with self.runtime.session_factory() as db:
+                r3 = await db.get(Restore, restore_id, with_for_update=True)
+                assert r3 is not None
+                r3.recreated_key = str(res["stack_key"])
+                await db.commit()
         if state.get("central_restarted"):
             healthy = False
         if healthy:
@@ -2095,6 +2123,9 @@ class RestoreService(ChildLifecycle):
         if ops is not None:
             with contextlib.suppress(Exception):
                 await ops.request_inventory(r.target_node_id, SYSTEM)
+            # Point 14: the definition is read again on the arrival node.
+            with contextlib.suppress(Exception):
+                await ops.request_definition_read(r.stack_id, SYSTEM)
         if self.runtime.catalog is not None:
             # The switch is a configuration change: the catalog copy follows (stage 11).
             with contextlib.suppress(Exception):
@@ -2251,7 +2282,14 @@ class RestoreService(ChildLifecycle):
             assert r is not None and r.operation_id is not None
             nxt = (r.result or {}).get("portainer_next")
             expired = r.phase_until is not None and now >= r.phase_until
-            if not now_try and not expired and nxt and datetime.fromisoformat(nxt) > now:
+            cancelled = bool((r.result or {}).get("portainer_cancel"))
+            if (
+                not now_try
+                and not expired
+                and not cancelled
+                and nxt
+                and datetime.fromisoformat(nxt) > now
+            ):
                 return False
             wanted = [(LockResource.NODE, r.target_node_id, LockMode.EXCLUSIVE)]
             if (r.result or {}).get("origin_reachable") and r.source_node_id:
@@ -2260,10 +2298,17 @@ class RestoreService(ChildLifecycle):
                 wanted.append((LockResource.REPOSITORY, r.repository_id, LockMode.SHARED))
             if not await locks.try_acquire(db, r.operation_id, wanted):
                 await db.rollback()
-                return False
+                return False  # the next sweep tries again
             r.phase = None
-            if expired:
-                r.result = {**(r.result or {}), "first_failure": "portainer_unavailable"}
+            if cancelled or expired:
+                # The rollback as for "created nothing", with every lock of the run.
+                reason = "cancelled" if cancelled else "portainer_unavailable"
+                r.result = {
+                    **(r.result or {}),
+                    "first_failure": (r.result or {}).get("first_failure") or reason,
+                    "cancel_handled": True,
+                }
+                await self._set_step(db, r.operation_id, "recreate", StepState.FAILED)
                 await self._set_step(db, r.operation_id, "rollback", StepState.RUNNING)
                 r.step = "arrival_stop"
             await db.commit()
@@ -2327,7 +2372,10 @@ class RestoreService(ChildLifecycle):
                 stack_key=str(params.get("stack_key") or ""),
                 items=[
                     pb.RestoreDataItem(
-                        kind=kinds[i["kind"]], source=i["source"], target=i.get("target") or ""
+                        kind=kinds[i["kind"]],
+                        source=i["source"],
+                        target=i.get("target") or "",
+                        overwrite_nonempty=bool(i.get("overwrite_nonempty")),
                     )
                     for i in params.get("items") or []
                 ],
@@ -2457,8 +2505,32 @@ class RestoreService(ChildLifecycle):
             return
         if parent_id is None:
             self.spawn(self.evaluate(restore_id))
+            self.spawn(self._after_start_anyway(op_id))
         else:
             self.spawn(self.advance(restore_id))
+
+    async def _after_start_anyway(self, op_id: UUID) -> None:
+        """The outcome of "start anyway" closes or keeps the ``stack_not_restarted`` alert."""
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.type != m.TYPE_STACK_START or op.restore_id is None:
+                return
+            r = await db.get(Restore, op.restore_id)
+            if r is None:
+                return
+            ref = await self._ref(db, r, op.node_id)
+            res = op.result or {}
+            healthy = op.status == OperationStatus.SUCCEEDED.value and bool(res.get("healthy"))
+        alerts = self.runtime.restore_alerts
+        if healthy:
+            alerts.stack_restarted(ref)
+            return
+        down = [
+            f"{c.get('name')}: {c.get('status') or 'unknown'}/{c.get('health') or '-'}"
+            for c in res.get("containers") or []
+            if not c.get("up")
+        ]
+        alerts.stack_not_restarted(ref, down, "not_healthy")
 
     async def child_accepted(self, op_id: UUID) -> None:
         """``restore.data`` accepted: from now on the volumes may be partly written."""
@@ -2484,7 +2556,9 @@ class RestoreService(ChildLifecycle):
         if hold_id is None:
             return
         async with self.runtime.session_factory() as db:
-            r = await db.scalar(select(Restore).where(Restore.stop_operation_id == hold_id))
+            r = await db.scalar(
+                select(Restore).where(Restore.stop_operation_id == hold_id).with_for_update()
+            )
             if r is None:
                 return
             if (
@@ -2542,21 +2616,12 @@ class RestoreService(ChildLifecycle):
                 )
                 await db.commit()
                 return OperationStatus.CANCELLED.value
-            waiting = r.phase == "waiting_portainer"
-            if waiting:
-                r.phase = None
-                r.result = {**(r.result or {}), "first_failure": "cancelled"}
-                r.step = "arrival_stop"
+            if r.phase == "waiting_portainer":
+                # The run stays paused until it holds every lock again (target, origin,
+                # repository); then the rollback as for "created nothing" (design, Cancel).
+                r.result = {**(r.result or {}), "portainer_cancel": True}
             status: str = parent.status
             await db.commit()
-        if waiting:
-            async with self.runtime.session_factory() as db:
-                r = await db.get(Restore, restore_id)
-                assert r is not None and r.operation_id is not None
-                await locks.try_acquire(
-                    db, r.operation_id, [(LockResource.NODE, r.target_node_id, LockMode.EXCLUSIVE)]
-                )
-                await db.commit()
         self.spawn(self.advance(restore_id))
         return status
 
@@ -2679,38 +2744,73 @@ class RestoreService(ChildLifecycle):
 
     # --- actions after an end ---------------------------------------------------------------
 
+    # Ends after which the stack may be left stopped by the run (start-anyway applies).
+    _START_ANYWAY = frozenset(
+        ("rollback_blocked", "hold_lost", "not_healthy", "data_failed", "data_refused")
+    )
+
     async def start_anyway(
         self, restore_id: UUID, *, confirm: Callable[[AsyncSession], Awaitable[None]] | None = None
     ) -> UUID:
-        """After ``rollback_blocked`` or ``hold_lost`` with the stack down: a standalone
-        ``stack.start`` LISTED on the stack's current node only (single node guarantee)."""
-        now = utcnow()
+        """The stack left stopped by a failed run (``rollback_blocked``, ``hold_lost``, a start
+        or origin restart not healthy, a stop closed by an administrator): a standalone
+        ``stack.start`` HELD (it releases the hold; the listed containers when the agent no
+        longer has it) on the stack's current node only (single node guarantee). In mode 3
+        only after a fresh inventory of the arrival node shows no running container of the
+        key (design, mode 3 failure table)."""
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id)
             if r is None or r.operation_id is None:
                 raise RestoreRefusedError("restore not found", code="not_found", status=404)
             parent = await db.get(Operation, r.operation_id)
+            state = dict(r.result or {})
+            hold_id = r.stop_operation_id or _uuid(state.get("stop_unknown") or "")
             if (
                 parent is None
                 or parent.status != OperationStatus.FAILED.value
-                or parent.failure_reason
-                not in (
-                    "rollback_blocked",
-                    "hold_lost",
-                    "not_healthy",
-                    "data_failed",
-                    "data_refused",
+                or r.switched_at is not None
+                or not (
+                    parent.failure_reason in self._START_ANYWAY
+                    or state.get("origin_not_healthy")
+                    or state.get("stop_unknown")
                 )
             ):
                 raise RestoreRefusedError("nothing to start", code="not_applicable")
+            if not (r.stopped_containers or hold_id):
+                raise RestoreRefusedError("no container to start", code="not_applicable")
+            full, target = r.mode == RestoreMode.FULL_STACK.value, r.target_node_id
+            keys = {k for k in (r.expected_key, r.recreated_key) if k}
+        if full:
+            # The arrival node must answer now: a stored inventory may predate the recreate.
+            if not self._connected(target):
+                raise RestoreRefusedError(
+                    "the arrival node is not connected: its containers cannot be checked",
+                    code="arrival_unreachable",
+                )
+            asked = utcnow()
+            if not await self._fresh_inventory(target, m.START_ANYWAY_INVENTORY):
+                raise RestoreRefusedError(
+                    "the arrival node did not send a new inventory; try again",
+                    code="arrival_unreachable",
+                )
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
             stack = await db.get(Stack, r.stack_id)
-            assert stack is not None
-            if r.mode == RestoreMode.FULL_STACK.value:
-                inv = await self._inventory(db, r.target_node_id)
+            if stack is None or stack.deleted_at is not None:
+                raise RestoreRefusedError("stack not found", code="not_found", status=404)
+            if full:
+                row = await db.scalar(select(NodeInventory).where(NodeInventory.node_id == target))
+                if row is None or row.received_at < asked - timedelta(seconds=1):
+                    raise RestoreRefusedError(
+                        "the arrival node did not send a new inventory; try again",
+                        code="arrival_unreachable",
+                    )
                 running = [
                     c
-                    for s in inv.get("stacks") or []
-                    if s.get("key") in (r.expected_key, r.recreated_key)
+                    for s in (row.content or {}).get("stacks") or []
+                    if s.get("key") in keys
                     for c in s.get("containers") or []
                     if c.get("state") == "running"
                 ]
@@ -2720,9 +2820,16 @@ class RestoreService(ChildLifecycle):
                         code="arrival_running",
                     )
             node_id = stack.node_id
-            containers = r.stopped_containers or []
-            if not containers:
-                raise RestoreRefusedError("no container to start", code="not_applicable")
+            params: dict[str, Any] = {
+                "stack_key": stack.key,
+                "mode": "held" if hold_id else "listed",
+                "containers": r.stopped_containers or [],
+                "restore_restart_policy": True,
+                "policies": (r.previous_policies or {}).get(str(node_id), []),
+                "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
+            }
+            if hold_id:
+                params["hold_operation_id"] = str(hold_id)
             op = await self.create_child(
                 db,
                 type_=m.TYPE_STACK_START,
@@ -2731,14 +2838,7 @@ class RestoreService(ChildLifecycle):
                 restore_id=r.id,
                 parent_id=None,
                 requested_by=SYSTEM,
-                params={
-                    "stack_key": stack.key,
-                    "mode": "listed",
-                    "containers": containers,
-                    "restore_restart_policy": True,
-                    "policies": (r.previous_policies or {}).get(str(node_id), []),
-                    "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
-                },
+                params=params,
                 now=now,
             )
             if confirm is not None:

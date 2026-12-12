@@ -194,6 +194,45 @@ func TestDataNotEmptyNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// Mode 3 confirms target by target: only an item with its own flag may be non-empty.
+func TestDataNotEmptyConfirmedPerItem(t *testing.T) {
+	run := func(flagged string) (*agentv1.OperationResult, *harness) {
+		h := newHarness(t)
+		h.f.AddVolume(volJSON("wa10-a", nil))
+		h.f.AddVolume(volJSON("wa10-b", nil))
+		h.answer = func(s *svcSpec) (*HelperResult, error) {
+			r, err := defaultAnswer(s)
+			if r != nil && r.Empty != nil {
+				r.Empty["/probe/1"] = false
+			}
+			return r, err
+		}
+		a := item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-a", "wa10-a")
+		b := item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "wa10-b", "wa10-b")
+		a.OverwriteNonempty, b.OverwriteNonempty = flagged == "wa10-a", flagged == "wa10-b"
+		res, _ := h.do(dataOp("p1", "", a, b))
+		return res, h
+	}
+	res, h := run("wa10-a")
+	if res.GetRestoreData().GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_TARGET_NOT_EMPTY ||
+		!strings.Contains(res.GetDetail(), "volume wa10-b") || len(h.reqs) != 1 {
+		t.Fatalf("an unconfirmed non-empty target was not refused: %v", res)
+	}
+	res, h = run("wa10-b")
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("got %v", res)
+	}
+	var allowed []bool
+	for _, r := range h.reqs {
+		if r.req.Action == ActionRestore {
+			allowed = append(allowed, r.req.AllowNonEmpty)
+		}
+	}
+	if !slices.Equal(allowed, []bool{false, true}) {
+		t.Fatalf("AllowNonEmpty per target: %v", allowed)
+	}
+}
+
 func TestDataHelperFailures(t *testing.T) {
 	cases := map[string]agentv1.RestoreFailure{
 		HErrSourceMissing: agentv1.RestoreFailure_RESTORE_FAILURE_SOURCE_MISSING,

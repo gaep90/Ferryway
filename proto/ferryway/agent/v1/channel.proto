@@ -672,6 +672,9 @@ message RestoreDataItem {
   RestoreItemKind kind = 1;
   string source = 2;                       // volume name or host path, as in the copy
   string target = 3;                       // volume name on this node; "" for BIND
+  // This target may be written while not empty (it was confirmed); the operation's own
+  // overwrite_nonempty applies to every item. Mode 3 confirms target by target.
+  bool overwrite_nonempty = 310;
 }
 
 // restore.data: write a data snapshot into existing volumes or bind folders
