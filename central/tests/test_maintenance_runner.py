@@ -1,0 +1,371 @@
+"""Stage 9 runner: window times (daylight saving), passes (waiting for rounds, merged windows,
+late window, deadline), the two-layer repository lock and its refusals, startup recovery, the
+after-round hook, expiry. A controlled clock drives everything."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ferryway_central import settings_store
+from ferryway_central.db.models import Operation
+from ferryway_central.db.models_destinations import DataGrant
+from ferryway_central.db.models_maintenance import MaintenancePass, RepositoryCheckState
+from ferryway_central.db.models_operations import BackupCopy, ResourceLock
+from ferryway_central.destinations.locks import LOCKS
+from ferryway_central.maintenance import locks
+from ferryway_central.maintenance import settings as ms
+from ferryway_central.maintenance import state as st
+from ferryway_central.maintenance.service import MaintenanceService
+from tests.helpers import Clock, install_clock
+from tests.maintenance_fixtures import FakeAccess, Rounds, World, add_copy, hexid, make_world
+
+ROME = "Europe/Rome"
+
+
+@pytest.fixture
+def clk(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    c = install_clock(monkeypatch)
+    c.now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)  # a Saturday
+    return c
+
+
+@pytest.fixture
+async def world(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path, clk: Clock
+) -> World:
+    w = await make_world(session_factory, FakeAccess(tmp_path))
+    w.runtime.rounds_gate = Rounds()
+    async with w.sessions() as db:
+        await settings_store.set_value(db, settings_store.TIMEZONE, ROME)
+        await db.commit()
+    return w
+
+
+def service(world: World, running_since: datetime | None = None) -> MaintenanceService:
+    svc = MaintenanceService(world.runtime, running_since=running_since)  # type: ignore[arg-type]
+    world.runtime.maintenance = svc
+    return svc
+
+
+async def passes(world: World) -> list[MaintenancePass]:
+    async with world.sessions() as db:
+        return list(await db.scalars(select(MaintenancePass).order_by(MaintenancePass.created_at)))
+
+
+async def ops(world: World, type_: str | None = None) -> list[Operation]:
+    async with world.sessions() as db:
+        query = select(Operation).where(Operation.node_id.is_(None)).order_by(Operation.id)
+        if type_:
+            query = query.where(Operation.type == type_)
+        return list(await db.scalars(query))
+
+
+# --- window times ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        # Clocks jump forward on 29 Mar: 02:30 does not exist, the window runs at 03:00 CEST.
+        (datetime(2026, 3, 28, 12, 0, tzinfo=UTC), datetime(2026, 3, 29, 1, 0, tzinfo=UTC)),
+        # Clocks go back on 25 Oct: 02:30 happens twice, the window runs once, the first time.
+        (datetime(2026, 10, 24, 12, 0, tzinfo=UTC), datetime(2026, 10, 25, 0, 30, tzinfo=UTC)),
+        (datetime(2026, 10, 25, 0, 31, tzinfo=UTC), datetime(2026, 11, 1, 1, 30, tzinfo=UTC)),
+    ],
+)
+async def test_window_at_daylight_saving_changes(
+    world: World, now: datetime, expected: datetime
+) -> None:
+    async with world.sessions() as db:
+        await settings_store.set_value(db, ms.WINDOW, ms.WindowSetting(weekday=6, at="02:30"))
+        await db.commit()
+    assert await service(world).next_window_at(now) == expected
+
+
+async def test_default_window_is_sunday_five(world: World) -> None:
+    assert await service(world).next_window_at() == datetime(2026, 11, 29, 4, 0, tzinfo=UTC)
+
+
+# --- passes ------------------------------------------------------------------------------
+
+
+async def test_window_opens_a_pass_that_waits_for_rounds(world: World, clk: Clock) -> None:
+    svc = service(world)
+    await svc.tick()  # first tick: nothing before now is reported
+    assert await passes(world) == []
+    rounds: Rounds = world.runtime.rounds_gate
+    rounds.running = True
+    clk.now = datetime(2026, 11, 29, 4, 0, 30, tzinfo=UTC)
+    await svc.tick()
+    (row,) = await passes(world)
+    assert (row.trigger, row.state) == ("window", "waiting_for_rounds")
+    clk.advance(minutes=5)
+    await svc.tick()
+    assert (await passes(world))[0].state == "waiting_for_rounds"
+    rounds.running = False
+    await svc.tick()
+    (row,) = await passes(world)
+    assert row.state == "running" and row.total == 1
+    parents = await ops(world, "maintenance")
+    children = [o for o in await ops(world) if o.parent_id == parents[0].id]
+    assert sorted(o.type for o in children) == ["check", "forget", "prune"]
+    await svc.drain()
+    (row,) = await passes(world)
+    assert (row.state, row.done, row.failed, row.skipped) == ("done", 1, 0, 0)
+    assert {o.status for o in await ops(world)} == {"succeeded"}
+    async with world.sessions() as db:
+        assert list(await db.scalars(select(ResourceLock))) == []
+    assert not LOCKS.in_maintenance(world.repository_id)
+
+
+async def test_window_during_a_pass_is_merged(world: World, clk: Clock) -> None:
+    svc = service(world)
+    first, new = await svc.open_pass(ms_trigger("window"), clk.now)
+    second, again = await svc.open_pass(ms_trigger("window"), clk.now)
+    assert new and not again and first == second
+    assert (await passes(world))[0].merged_windows == 1
+
+
+def ms_trigger(value: str):  # type: ignore[no-untyped-def]
+    from ferryway_central.db.models_maintenance import PassTrigger
+
+    return PassTrigger(value)
+
+
+async def test_missed_window_runs_late_once(world: World, clk: Clock) -> None:
+    async with world.sessions() as db:
+        await settings_store.set_value(
+            db, ms.CHECKED_UNTIL, datetime(2026, 11, 27, 0, 0, tzinfo=UTC)
+        )
+        await db.commit()
+    clk.now = datetime(2026, 11, 30, 9, 0, tzinfo=UTC)  # the central was off on Sunday
+    svc = service(world, running_since=clk.now)
+    await svc.tick()
+    assert await passes(world) == []
+    clk.advance(minutes=10)
+    await svc.tick()
+    (row,) = await passes(world)
+    assert (row.trigger, row.window_at) == ("late", datetime(2026, 11, 29, 4, 0, tzinfo=UTC))
+    await svc.drain()
+    clk.advance(minutes=10)
+    await svc.tick()
+    assert len(await passes(world)) == 1
+
+
+async def test_window_missed_long_ago_is_not_run(world: World, clk: Clock) -> None:
+    async with world.sessions() as db:
+        await settings_store.set_value(db, ms.CHECKED_UNTIL, datetime(2026, 11, 1, tzinfo=UTC))
+        await db.commit()
+    clk.now = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)  # newest missed: 22 Nov, 6 days ago
+    svc = service(world, running_since=clk.now)
+    await svc.tick()
+    clk.advance(minutes=11)
+    await svc.tick()
+    assert await passes(world) == []
+
+
+async def test_busy_repository_is_deferred_until_the_deadline(world: World, clk: Clock) -> None:
+    await add_copy(world, clk.now - timedelta(days=1), data_id=hexid(1, "d"))
+    async with world.sessions() as db:
+        backup = Operation(
+            type="backup",
+            node_id=world.node_id,
+            stack_id=world.stack_id,
+            status="running",
+            requested_by="system",
+            deadline_at=clk.now + timedelta(hours=1),
+            repository_id=world.repository_id,
+        )
+        db.add(backup)
+        await db.flush()
+        db.add(
+            ResourceLock(
+                resource_type="repository",
+                resource_id=world.repository_id,
+                operation_id=backup.id,
+                mode="shared",
+            )
+        )
+        await db.commit()
+    svc = service(world)
+    pass_id = await svc.run_now("system")
+    await svc.drain()
+    (row,) = await passes(world)
+    assert row.state == "running"
+    parent = (await ops(world, "maintenance"))[0]
+    assert parent.status == "pending" and parent.detail == "waiting: busy"
+    clk.advance(hours=25)
+    await svc.drain()
+    (row,) = await passes(world)
+    assert row.id == pass_id and (row.state, row.skipped, row.deferred) == ("incomplete", 1, 1)
+    parent = (await ops(world, "maintenance"))[0]
+    assert (parent.status, parent.failure_reason) == ("skipped", "busy")
+
+
+# --- locks -------------------------------------------------------------------------------
+
+
+async def _try(world: World) -> str | None:
+    async with world.sessions() as db:
+        op = Operation(
+            type="forget",
+            node_id=None,
+            status="pending",
+            requested_by="system",
+            deadline_at=datetime(2026, 12, 1, tzinfo=UTC),
+            repository_id=world.repository_id,
+        )
+        db.add(op)
+        await db.commit()
+    try:
+        async with locks.hold(world.runtime, world.repository_id, op.id):  # type: ignore[arg-type]
+            async with world.sessions() as db:
+                held = list(await db.scalars(select(ResourceLock)))
+            assert [(lk.mode, lk.operation_id) for lk in held if lk.operation_id == op.id] == [
+                ("exclusive", op.id)
+            ]
+            assert LOCKS.in_maintenance(world.repository_id)
+    except locks.BusyError as err:
+        return err.reason
+    assert not LOCKS.in_maintenance(world.repository_id)
+    return None
+
+
+async def _op(world: World, status: str, type_: str = "backup") -> UUID:
+    async with world.sessions() as db:
+        op = Operation(
+            type=type_,
+            node_id=world.node_id,
+            stack_id=world.stack_id,
+            status=status,
+            requested_by="system",
+            deadline_at=datetime(2026, 12, 1, tzinfo=UTC),
+            repository_id=world.repository_id,
+        )
+        db.add(op)
+        await db.commit()
+        return op.id
+
+
+async def test_lock_refused_while_a_backup_holds_its_shared_lock(world: World) -> None:
+    assert await _try(world) is None
+    op_id = await _op(world, "running")
+    async with world.sessions() as db:
+        db.add(
+            ResourceLock(
+                resource_type="repository",
+                resource_id=world.repository_id,
+                operation_id=op_id,
+                mode="shared",
+            )
+        )
+        await db.commit()
+    assert await _try(world) == "busy"
+    assert not LOCKS.in_maintenance(world.repository_id)
+
+
+async def test_lock_refused_while_a_restore_parent_holds_its_shared_lock(world: World) -> None:
+    op_id = await _op(world, "running", type_="restore")
+    async with world.sessions() as db:
+        lock = ResourceLock(
+            resource_type="repository",
+            resource_id=world.repository_id,
+            operation_id=op_id,
+            mode="shared",
+        )
+        db.add(lock)
+        await db.commit()
+    assert await _try(world) == "busy"
+    async with world.sessions() as db:
+        await db.delete(await db.get(ResourceLock, lock.id))
+        await db.commit()
+    # Waiting for Portainer with its locks released: maintenance may run.
+    assert await _try(world) is None
+
+
+async def test_lock_refused_while_a_grant_is_in_use(world: World, clk: Clock) -> None:
+    op_id = await _op(world, "sent")
+    async with world.sessions() as db:
+        db.add(
+            DataGrant(
+                operation_id=op_id,
+                node_id=world.node_id,
+                repository_id=world.repository_id,
+                mode="write",
+                expires_at=clk.now + timedelta(hours=1),
+            )
+        )
+        await db.commit()
+    assert await _try(world) == "busy"
+
+
+async def test_lock_refused_while_an_outcome_is_unknown(world: World) -> None:
+    await _op(world, "unknown")
+    assert await _try(world) == "outcome_unknown"
+
+
+async def test_lock_refused_while_the_central_writes_metadata(world: World) -> None:
+    async with LOCKS.central_writer(world.repository_id):
+        assert await _try(world) == "busy"
+    assert await _try(world) is None
+
+
+# --- recovery, after round, expiry ---------------------------------------------------------
+
+
+async def test_startup_recovery(world: World, clk: Clock) -> None:
+    svc = service(world)
+    await svc.run_now("system")
+    async with world.sessions() as db:
+        parent = await db.scalar(select(Operation).where(Operation.type == "maintenance"))
+        assert parent is not None
+        parent.status = "running"
+        db.add(
+            ResourceLock(
+                resource_type="repository",
+                resource_id=world.repository_id,
+                operation_id=parent.id,
+                mode="exclusive",
+            )
+        )
+        await db.commit()
+    fresh = service(world)
+    assert await fresh.recover() == 4
+    by_type = {o.type: o for o in await ops(world)}
+    assert (by_type["maintenance"].status, by_type["maintenance"].failure_reason) == (
+        "failed",
+        "interrupted",
+    )
+    assert by_type["forget"].status == "skipped"
+    async with world.sessions() as db:
+        assert list(await db.scalars(select(ResourceLock))) == []
+        state = await db.get(RepositoryCheckState, st.repository_target(world.repository_id))
+    assert state is not None and state.unlock_needed
+    assert (await passes(world))[0].state == "incomplete"
+
+
+async def test_after_round_forgets_and_returns(world: World, clk: Clock) -> None:
+    svc = service(world)
+    await svc.start()
+    try:
+        await svc.after_round([world.stack_id])
+    finally:
+        await svc.close()
+    (op,) = await ops(world, "forget")
+    assert op.status == "succeeded" and op.params is not None and op.params["trigger"] == "round"
+
+
+async def test_history_expires_after_180_days(world: World, clk: Clock) -> None:
+    copy_id, _ = await add_copy(world, clk.now - timedelta(days=400), data_id=hexid(1, "d"))
+    async with world.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None
+        copy.status = "forgotten"
+        copy.forgotten_at = clk.now - timedelta(days=181)
+        await db.commit()
+    counts = await service(world).purge()
+    assert counts["copies"] == 1

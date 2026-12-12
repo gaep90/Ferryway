@@ -26,6 +26,7 @@ resolves only once that data reads correctly. A repository with ``errors`` is "t
 (``check_failed``); backups go on (stage 5 grants accept it).
 """
 
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -42,6 +43,7 @@ from ferryway_central.maintenance.settings import CHECK_SUBSETS
 from ferryway_central.runtime import Runtime
 
 MAX_BROKEN_PACKS = 20
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -173,7 +175,8 @@ async def check_target(
         "duration_s": round(duration, 1),
     }
     if verdict.message:
-        detail["message"] = verdict.message
+        # Restic's own text may name the destination's folders: server log only.
+        log.warning("check of %s aborted: %s", ref.target, verdict.message)
     hook = runtime.maintenance_alerts
     async with runtime.session_factory() as db:
         row = await st.check_state(db, ref.target, destination_id=ref.destination_id)
