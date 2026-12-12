@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ferryway_central.config import Settings
+from ferryway_central.destinations.locks import LOCKS
 from tests.agents import wait_until
 from tests.helpers import (
     ADMIN_NAME,
@@ -64,6 +65,9 @@ class Env:
             return body["state"] in ("succeeded", "failed", "skipped")
 
         wait_until(done, 10)
+        # The operation is final just before the job lets go of the repository; a job asked for
+        # in between would find it busy and wait 10 minutes.
+        wait_until(lambda: not LOCKS.in_maintenance(self.world.repository_id), 10)
         return body
 
 
