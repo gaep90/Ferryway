@@ -44,6 +44,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
+markers = ["slow: long simulations (stage 9 P14, about 20 minutes with restic); -m 'not slow' skips them"]
 
 [tool.ruff]
 line-length = 100

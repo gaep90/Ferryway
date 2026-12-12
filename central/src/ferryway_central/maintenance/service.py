@@ -146,6 +146,10 @@ class MaintenanceService:
         self._late_window: datetime | None = None
         self._last_purge: datetime | None = None
         self._first_tick = True
+        self._checked: datetime | None = None
+        """Up to where windows were looked at; stored only when a window was found (the
+        setting is exported with the catalog: a value rewritten every tick would make every
+        catalog copy differ)."""
         self._pass_lock = asyncio.Lock()
 
     # --- access ------------------------------------------------------------------------------
@@ -217,7 +221,8 @@ class MaintenanceService:
         return None
 
     async def drain(self, lane: str | None = None) -> int:
-        """Run every job that may run now, one after the other (tests and "run now")."""
+        """Run every job that may run now, one after the other, in the caller's task (tests;
+        the lanes do the same in the background)."""
         ran = 0
         for name in (lane,) if lane else ("quick", "heavy"):
             while True:
@@ -579,7 +584,7 @@ class MaintenanceService:
                     StepState.FAILED
                     if op_status(result) == OperationStatus.FAILED
                     else StepState.DONE,
-                    result.reason,
+                    None,  # the child operation carries the reason
                 )
                 await db.commit()
         failed = [n for n, r in results.items() if op_status(r) == OperationStatus.FAILED]
@@ -589,7 +594,7 @@ class MaintenanceService:
                 db,
                 job.operation_id,
                 status,
-                reason=",".join(failed)[:64] if failed else None,
+                reason=(results[failed[0]].reason or "failed") if failed else None,
                 result={n: {"outcome": r.outcome, "reason": r.reason} for n, r in results.items()},
             )
             await db.commit()
@@ -648,10 +653,14 @@ class MaintenanceService:
         now = now or utcnow()
         async with self.runtime.session_factory() as db:
             times = await self.window_times(db)
-            checked = await settings_store.get(db, ms.CHECKED_UNTIL)
+            stored = await settings_store.get(db, ms.CHECKED_UNTIL)
+            # The API sets the setting to "now" when the window changes: the later one wins.
+            checked = max((c for c in (stored, self._checked) if c is not None), default=None)
             found = check_runs(times, checked, now, self.running_since)
-            await settings_store.set_value(db, ms.CHECKED_UNTIL, now)
-            await db.commit()
+            self._checked = now
+            if stored is None or found.due or found.missed:
+                await settings_store.set_value(db, ms.CHECKED_UNTIL, now)
+                await db.commit()
         if self._first_tick and found.missed:
             newest = found.missed[-1]
             if now - newest < LATE_MAX_AGE:
@@ -752,12 +761,16 @@ class MaintenanceService:
             if row.state == PassState.WAITING_FOR_ROUNDS.value:
                 if await self.runtime.rounds_gate.busy():
                     return
-                await self._start_pass(db, row, now)
+                jobs = await self._start_pass(db, row, now)
                 await db.commit()
+                # Only once their operations exist for everyone (a lane may start at once).
+                for job in jobs:
+                    self._queue(job)
                 return
             await self._maybe_end_pass(db, row, now)
 
-    async def _start_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> None:
+    async def _start_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> list[Job]:
+        """Create the pass's operations (caller commits) and return its jobs to queue."""
         hours = await settings_store.get(db, ms.PASS_DEADLINE_HOURS)
         row.state = PassState.RUNNING.value
         row.started_at = now
@@ -765,6 +778,7 @@ class MaintenanceService:
         targets = await self._targets(db)
         row.total = len(targets)
         requested_by = audit.SYSTEM
+        jobs: list[Job] = []
         for kind, target_id, stack_id in targets:
             if kind == "repository":
                 parent = await self._new_op(
@@ -815,8 +829,9 @@ class MaintenanceService:
                     destination_id=target_id,
                     pass_id=row.id,
                 )
-            self._queue(job)
+            jobs.append(job)
         log.info("maintenance pass %s started with %d jobs", row.id, row.total)
+        return jobs
 
     async def _maybe_end_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> None:
         pending = [j for lane in self._jobs.values() for j in lane if j.pass_id == row.id]

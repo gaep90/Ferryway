@@ -464,23 +464,27 @@ async def delete_copy(
     views = await plans.stack_views(db, stack.id, now=utcnow(), in_use_of=runtime.copies_in_use)
     view = next((v for v in views if copy_id in v.copies), None)
     reason = plans.protected_reason(view, view.copies[copy_id]) if view else "copy_gone"
+    if reason is None and copy.status != "ok":
+        reason = "copy_meta_pending"  # its metadata snapshot may still be written
     if reason is not None:
         messages = {
             "copy_pinned": "the copy is pinned: unpin it first",
             "copy_in_use": "a restore is using this copy",
             "copy_protected": "this is the most recent or the last successful copy of the stack",
             "copy_gone": "the copy no longer exists",
+            "copy_meta_pending": "the copy's metadata is still being written; try again later",
         }
         raise StackError(messages[reason], code=reason)
     repository_id = copy.repository_id
-    await db.commit()  # the service writes in its own transactions
+    # The code is spent before anything is queued: a replayed code queues nothing.
+    await step_up.spend(db)
+    await db.commit()
     try:
         job = await service.request_forget(
             repository_id, str(admin.id), only={copy_id}, reason="delete"
         )
     except MaintenanceError as err:
         raise _refused(err) from None
-    await step_up.spend(db)
     await _audit(
         db,
         request,
@@ -840,14 +844,17 @@ async def delete_unknown(
     admin: AdminUser,
     step_up: StepUpCode,
     db: Db,
-    runtime: RuntimeDep,
     service: Service,
 ) -> OperationStarted:
+    """Queues a forget of that one snapshot; the row is marked removed (and its alert closed)
+    by the forget step once a fresh listing no longer shows it."""
     row, stack = await _unknown(db, unknown_id)
     _typed(body.name, stack)
     if row.removed_at is not None or row.gone_at is not None:
         raise StackError("the snapshot is already gone", code="snapshot_gone")
     repository_id, snapshot_id = row.repository_id, row.snapshot_id
+    # The code is spent before anything is queued: a replayed code queues nothing.
+    await step_up.spend(db)
     await db.commit()
     try:
         job = await service.request_forget(
@@ -855,13 +862,6 @@ async def delete_unknown(
         )
     except MaintenanceError as err:
         raise _refused(err) from None
-    row, stack = await _unknown(db, unknown_id)
-    was_open = unknowns.is_open(row)
-    row.removed_at = utcnow()
-    row.removed_by = str(admin.id)
-    if was_open:
-        await runtime.maintenance_alerts.unknown_copy_closed(db, repository_id, snapshot_id)
-    await step_up.spend(db)
     await _audit(
         db,
         request,

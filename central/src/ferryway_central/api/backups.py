@@ -20,7 +20,7 @@ from ferryway_central.auth.deps import AdminUser, CurrentUser, Db, client_ip, re
 from ferryway_central.backup import model as m
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, Stack
-from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.stacks.errors import StackError
 
@@ -111,7 +111,9 @@ async def list_copies(
         .limit(limit)
     )
     if not include_forgotten:
-        query = query.where(BackupCopy.status.in_(LIVE_COPY_STATES))
+        # The 180-day history of removed copies only on request; missing copies and copies
+        # being removed stay visible.
+        query = query.where(BackupCopy.status != CopyStatus.FORGOTTEN.value)
     rows = list(await db.scalars(query))
     # Stage 9: why each live copy is kept, from the current plan (catalog only, not stored).
     views = await plans.stack_views(db, stack_id, now=utcnow(), in_use_of=runtime.copies_in_use)

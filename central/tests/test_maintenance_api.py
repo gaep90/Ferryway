@@ -102,6 +102,18 @@ def env(
         yield env
 
 
+async def _set_status(world: World, copy_id: str, status: str) -> None:
+    from uuid import UUID
+
+    from ferryway_central.db.models_operations import BackupCopy
+
+    async with world.sessions() as db:
+        row = await db.get(BackupCopy, UUID(copy_id))
+        assert row is not None
+        row.status = status
+        await db.commit()
+
+
 async def _add(world: World, at: Any, data: str, meta: str) -> Any:
     return await add_copy(world, at, data_id=data, meta_id=meta)
 
@@ -175,6 +187,19 @@ def test_pin_and_delete_by_hand(env: Env) -> None:
     )
     assert (r.status_code, r.json()["code"]) == (409, "copy_protected")
     assert client.post(f"/api/v1/copies/{older}/unpin").json()["pinned"] is False
+    # A copy whose metadata is still being written is not deleted by hand (Resolved 8).
+    pending = rows[1]["id"]
+    portal = client.portal
+    assert portal is not None
+    portal.call(_set_status, env.world, pending, "meta_pending")
+    r = client.request(
+        "DELETE",
+        f"/api/v1/copies/{pending}",
+        json={"name": "example"},
+        headers=step_up(c, admin.secret),
+    )
+    assert (r.status_code, r.json()["code"]) == (409, "copy_meta_pending")
+    portal.call(_set_status, env.world, pending, "ok")
     r = client.request("DELETE", url, json={"name": "wrong"}, headers=step_up(c, admin.secret))
     assert (r.status_code, r.json()["code"]) == (422, "name_mismatch")
     r = client.request("DELETE", url, json={"name": "example"}, headers=step_up(c, admin.secret))
@@ -208,6 +233,8 @@ def test_repositories_unknown_snapshots_and_passes(env: Env) -> None:
     env.wait_final(r.json()["operation_id"])
     left = {s["id"] for s in env.access.state(env.world.repository_id)["snapshots"]}
     assert hexid(77, "a") not in left
+    removed = client.get("/api/v1/unknown-snapshots", params={"state": "removed"}).json()
+    assert [u["id"] for u in removed] == [uid]
 
     r = client.post(f"/api/v1/repositories/{env.repo}/check", json={"read_all": True})
     assert r.status_code == 202

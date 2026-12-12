@@ -34,6 +34,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from ferryway_central.db.models import Operation
 from ferryway_central.db.models_destinations import Destination, Repository, RepositoryStatus
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
@@ -229,6 +230,8 @@ async def forget_repository(
                     refused[str(copy_id)] = "copy_gone"
                     continue
                 reason = plans.protected_reason(view, wanted)
+                if reason is None and wanted.status != CopyStatus.OK.value:
+                    reason = "copy_meta_pending"  # Resolved 8
                 if reason is not None:
                     refused[str(copy_id)] = reason
                     continue
@@ -293,6 +296,13 @@ async def forget_repository(
                 mr.safe_line(result, cmd.hidden),
             )
 
+    removed_by = None
+    if removable_unknown and operation_id is not None:
+        async with runtime.session_factory() as db:
+            requester = await db.scalar(
+                select(Operation.requested_by).where(Operation.id == operation_id)
+            )
+        removed_by = requester
     forgotten: list[str] = []
     if to_forget:
         after, problem = await list_snapshots(cmd)
@@ -317,7 +327,8 @@ async def forget_repository(
                 ):
                     if row.snapshot_id not in remaining:
                         was_open = unknowns.is_open(row)
-                        row.gone_at = now
+                        row.removed_at = now
+                        row.removed_by = removed_by
                         if was_open:
                             await alerts_hook.unknown_copy_closed(
                                 db, repository_id, row.snapshot_id

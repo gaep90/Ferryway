@@ -35,7 +35,10 @@ from ferryway_central.maintenance.service import MaintenanceService
 from tests.helpers import install_clock
 from tests.maintenance_fixtures import PASSWORD, RESTIC, LocalAccess, add_stack, make_world
 
-pytestmark = pytest.mark.skipif(not RESTIC, reason="restic not available (./dev py-test-restic)")
+pytestmark = [
+    pytest.mark.skipif(not RESTIC, reason="restic not available (./dev py-test-restic)"),
+    pytest.mark.slow,
+]
 
 ROME = ZoneInfo("Europe/Rome")
 FIRST = date(2026, 4, 1)

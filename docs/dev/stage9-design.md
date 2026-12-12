@@ -347,8 +347,21 @@ Recorded by the implementation; none changes an owner decision.
 35. **P14** runs on real repositories with both snapshots written by `backup --stdin --time`;
     the daily after-round forget is not repeated per day (one restic process per day and stack),
     and the unit test `test_daily_application_equals_one_plan` (50 seeded histories) shows that
-    daily and weekly application end with the same copies. It takes about 19 minutes.
-36. **Web.** No new route: a "Retention" tab on the stack page (rules, preview, apply now, copies
+    daily and weekly application end with the same copies. It takes about 19 minutes and is
+    marked `slow` (`-m "not slow"` leaves it out).
+36. **Requests that delete.** The step-up code is spent and committed before the forget is
+    queued, so a replayed code queues nothing. A delete by hand of a copy that is not `ok`
+    (its metadata still pending) is refused (`copy_meta_pending`, Resolved 8). An unknown
+    snapshot deleted by hand becomes `removed` (and its alert closes) only when the fresh
+    listing after the forget no longer shows it. The copies list hides only `forgotten` copies
+    by default; `missing` and `forget_pending` ones stay visible.
+37. **`maintenance.checked_until`** is stored only when a window was found (and on the first
+    tick); between those the runner keeps it in memory. The setting is exported with the
+    catalog, and a value rewritten every 30 s would make every catalog copy differ.
+38. **Window job reasons.** A failed window job carries the reason code of its first failed
+    child (`check_errors`, `forget_failed`...); its steps carry no message, the children do.
+    A pass's jobs reach the lanes only after its operations are committed.
+39. **Web.** No new route: a "Retention" tab on the stack page (rules, preview, apply now, copies
     with reasons and actions), a "Maintenance" section in Settings, and a maintenance section on
     the Destinations page, each a component of its own under `components/maintenance/` mounted with
     one line. Activity names the four types and shows "central" as their node.

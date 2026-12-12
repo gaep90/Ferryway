@@ -2,6 +2,7 @@
 late window, deadline), the two-layer repository lock and its refusals, startup recovery, the
 after-round hook, expiry. A controlled clock drives everything."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -21,7 +22,15 @@ from ferryway_central.maintenance import settings as ms
 from ferryway_central.maintenance import state as st
 from ferryway_central.maintenance.service import MaintenanceService
 from tests.helpers import Clock, install_clock
-from tests.maintenance_fixtures import FakeAccess, Rounds, World, add_copy, hexid, make_world
+from tests.maintenance_fixtures import (
+    FakeAccess,
+    Rounds,
+    World,
+    add_copy,
+    add_stack,
+    hexid,
+    make_world,
+)
 
 ROME = "Europe/Rome"
 
@@ -369,3 +378,26 @@ async def test_history_expires_after_180_days(world: World, clk: Clock) -> None:
         await db.commit()
     counts = await service(world).purge()
     assert counts["copies"] == 1
+
+
+async def test_pass_with_lanes_running_and_several_repositories(world: World, clk: Clock) -> None:
+    """The jobs of a pass reach the lanes only after their operations are committed."""
+    for name in ("second", "third"):
+        await add_stack(world, name)
+    async with world.sessions() as db:
+        await settings_store.set_value(db, ms.PARALLEL, 2)
+        await db.commit()
+    svc = service(world)
+    await svc.start()
+    try:
+        pass_id = await svc.run_now("system")
+        for _ in range(200):
+            rows = await passes(world)
+            if rows and rows[0].state not in ("waiting_for_rounds", "running"):
+                break
+            await asyncio.sleep(0.05)
+    finally:
+        await svc.close()
+    (row,) = await passes(world)
+    assert row.id == pass_id and (row.state, row.total, row.done) == ("done", 3, 3)
+    assert {o.status for o in await ops(world)} == {"succeeded"}

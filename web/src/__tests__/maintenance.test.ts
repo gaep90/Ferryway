@@ -1,12 +1,13 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MaintenanceState, RepositoryMaintenance, RetentionCopy, StackRetention } from "@/api/maintenance";
-import type { StackDetail } from "@/api/types";
+import type { ActivityDetail, StackDetail } from "@/api/types";
 import { messages } from "@/i18n";
 import { parseCounts, reasonMessage } from "@/lib/maintenance";
 import { useAuthStore } from "@/stores/auth";
 import DestinationsView from "@/views/DestinationsView.vue";
 import SettingsView from "@/views/SettingsView.vue";
+import OperationView from "@/views/OperationView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
 import { COMPOSE_DETAIL } from "./stack-fixtures";
@@ -333,5 +334,63 @@ describe("maintenance helpers and catalogs", () => {
         expect(typeof value).toBe("string");
       }
     }
+  });
+});
+
+describe("operation page: a maintenance job of the central", () => {
+  it("names the job, its steps and the reason, and shows the node as the central", async () => {
+    const job: ActivityDetail = {
+      id: OP,
+      type: "maintenance",
+      status: "failed",
+      state: "failed",
+      detail: null,
+      failure_reason: "check_errors",
+      warnings: null,
+      node_id: null,
+      node_name: null,
+      stack_id: ID,
+      stack_name: "example",
+      requested_by: "system",
+      requested_by_name: "system",
+      copy_kind: null,
+      retry_of: null,
+      created_at: "2026-12-06T04:00:00Z",
+      sent_at: null,
+      started_at: "2026-12-06T04:00:01Z",
+      finished_at: "2026-12-06T04:20:00Z",
+      unknown_since: null,
+      cancel_requested: false,
+      duration_s: 1199,
+      downtime_ms: null,
+      steps: [
+        { name: "forget", state: "done", started_at: null, finished_at: null, duration_s: null, message: null },
+        { name: "prune", state: "done", started_at: null, finished_at: null, duration_s: null, message: null },
+        { name: "check", state: "failed", started_at: null, finished_at: null, duration_s: null, message: null },
+      ],
+      progress: null,
+      result: null,
+      copy: null,
+      log_lines: 0,
+      can_cancel: false,
+      can_close: false,
+    };
+    mockApi({
+      [`GET /operations/${OP}`]: { body: job },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountApp(OperationView, { path: `/activity/${OP}` });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    const text = w.text();
+    expect(text).toContain("Maintenance");
+    expect(text).toContain("Cleanup");
+    expect(text).toContain("Prune");
+    expect(text).toContain("Integrity check");
+    expect(text).toContain("central");
+    expect(w.get('[data-testid="operation-reason"]').text()).toContain("errors in the data");
+    expect(text).not.toContain("maintenance.");
+    expect(text).not.toContain("activity.");
+    w.unmount();
   });
 });

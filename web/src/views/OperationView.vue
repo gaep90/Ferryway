@@ -27,6 +27,7 @@ import {
 } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
@@ -162,6 +163,7 @@ function stepMessage(message: string | null): string {
     .join(" ");
 }
 function stepLabel(name: string): string {
+  if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
   return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
@@ -174,6 +176,8 @@ const percent = computed(() => {
 const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
+  const maintenanceKey = reasonCodeKey(code);
+  if (maintenanceKey && !isKnownReason(code)) return t(maintenanceKey);
   return isKnownReason(code) ? t(`activity.reasons.${code}`) : code;
 });
 const result = computed(() => op.value?.result ?? null);

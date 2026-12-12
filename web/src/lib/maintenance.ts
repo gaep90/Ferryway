@@ -60,6 +60,7 @@ const CODES: Record<string, string> = {
   copy_protected: "maintenance.errors.copyProtected",
   copy_in_use: "maintenance.errors.copyInUse",
   copy_gone: "maintenance.errors.copyGone",
+  copy_meta_pending: "maintenance.errors.copyMetaPending",
   no_repository: "maintenance.errors.noRepository",
   repository_to_verify: "maintenance.errors.repositoryToVerify",
   repository_not_ready: "maintenance.errors.repositoryNotReady",
@@ -77,6 +78,16 @@ export function maintenanceErrorKey(err: unknown): string {
 export const CHECK_OUTCOMES = ["passed", "errors", "not_run"] as const;
 export const PRUNE_OUTCOMES = ["done", "failed", "skipped"] as const;
 export const REASON_CODES = [
+  "forget_failed",
+  "copy_meta_pending",
+  "copy_protected",
+  "copy_pinned",
+  "copy_in_use",
+  "copy_gone",
+  "clock_behind",
+  "not_found",
+  "internal_error",
+  "central_restarted",
   "check_errors",
   "check_aborted",
   "repository_missing",
@@ -98,6 +109,13 @@ export const REASON_CODES = [
 export function reasonCodeKey(code: string | null | undefined): string | null {
   if (!code) return null;
   return (REASON_CODES as readonly string[]).includes(code) ? `maintenance.codes.${code}` : null;
+}
+
+/** Operation types (and window job steps) the central runs itself. */
+export const MAINTENANCE_TYPES = ["maintenance", "forget", "prune", "check"] as const;
+
+export function isMaintenanceType(name: string): boolean {
+  return (MAINTENANCE_TYPES as readonly string[]).includes(name);
 }
 
 /** Weekday numbers of the window (Monday is 0) in display order. */
