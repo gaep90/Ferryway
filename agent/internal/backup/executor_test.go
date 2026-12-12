@@ -812,3 +812,19 @@ func TestSharedSlotWithRestore(t *testing.T) {
 		t.Fatalf("slot still held by %q", got)
 	}
 }
+
+// A stack held stopped by a stack.stop (stage 10) is never backed up: the backup would start it.
+func TestHeldStackRefused(t *testing.T) {
+	e := newFakeStack()
+	e.script = blockingScript(false)
+	h := newHarness(t, e)
+	h.ex.Held = func(key string) bool { return true }
+	h.handle("op-held", params())
+	r := h.rejected("op-held")
+	if r.GetReason() != agentv1.RejectReason_REJECT_REASON_INVALID || !strings.Contains(r.GetDetail(), "stack_held") {
+		t.Fatalf("got %v", r)
+	}
+	if h.ex.Journal.Has("op-held") {
+		t.Fatal("journaled")
+	}
+}

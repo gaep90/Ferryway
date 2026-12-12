@@ -104,6 +104,9 @@ def env(
             e = Env(client, agent, admin, c)
             runtime.restore_alerts = e.alerts
             yield e
+            # Let the restore steps still running end before the application stops.
+            assert runtime.restores is not None
+            call(client, runtime.restores.close)
 
 
 def setup_node(
@@ -220,7 +223,7 @@ def test_in_place_with_safety_copy(env: Env) -> None:
         assert r.status_code == 422 and r.json()["code"] == "name_mismatch", r.text
         r = env.client.post(f"/api/v1/restores/{rid}/start", json={"name": "example"})
         assert r.status_code == 403, r.text
-        env.c.advance(seconds=31)
+        # The same code again (same time step): the refused start spent nothing.
         r = env.client.post(
             f"/api/v1/restores/{rid}/start",
             json={"name": "example"},
@@ -429,6 +432,12 @@ def test_full_stack_switch_and_claims(env: Env) -> None:
             select(Stack).where(Stack.key == "compose:example", Stack.deleted_at.is_(None))
         )
         assert len(stacks) == 1
+        # Its containers run there: the remnant is stopped again (point 31) and alerted.
+        pump([a, b], lambda: len(a.of_type("stack.stop")) == 2)
+        again = a.of_type("stack.stop")[1].stack_stop
+        assert again.purpose == pb.STACK_HOLD_PURPOSE_RELOCATE and again.set_restart_policy_no
+        assert "running_left" in env.alerts.kinds()
+        assert "restore.remnant_stopped" in [e.action for e in env.rows(select(AuditEntry))]
         r = env.client.get(f"/api/v1/stacks/{env.stack_id()}/claims")
         assert r.status_code == 200 and r.json()["claims"][0]["kind"] == "remnant"
 
@@ -462,6 +471,9 @@ def test_full_stack_rollback_gate(env: Env) -> None:
             wb,
             inventory=empty_inventory(),
             answers={"restore.stack.recreate": unhealthy, "stack.stop": stop_never},
+        )
+        b.answers["restore.stack.recreate"] = lambda op: (
+            setattr(b, "inventory", fx.default_inventory()) or unhealthy(op)
         )
         rid = plan(
             env,
@@ -698,3 +710,373 @@ def test_leak_no_definition_or_secret_in_answers(
     for text in texts:
         for secret in secrets:
             assert secret not in text
+
+
+# --- Portainer route ---------------------------------------------------------------------------
+
+
+def test_portainer_route_rules() -> None:
+    from ferryway_central.definitions import bundle as bundles
+    from ferryway_central.restores import plan as rplan
+
+    labels = {"Config": {"Labels": {"com.docker.compose.project": "Example"}}}
+    docker = {"containers": [labels], "volumes": [], "networks": []}
+    portainer = {
+        "file": "services: {}\n",
+        "env": [{"name": "K", "value": "v"}],
+        "additional_files": [],
+    }
+    ok_, reason, body = rplan.portainer_route(
+        {"docker": docker, "portainer": portainer}, "portainer"
+    )
+    assert ok_ and reason is None and body is not None and body["name"] == "example"
+    assert (
+        rplan.portainer_route(
+            {"docker": docker, "portainer": {**portainer, "additional_files": ["a"]}}, "portainer"
+        )[1]
+        == "portainer_additional_files"
+    )
+    assert rplan.portainer_route({"docker": docker}, "container")[1] == "single_container"
+
+    def compose(content: str, configs: int = 1) -> dict[str, Any]:
+        files = [
+            bundles.file_entry("/srv/x/compose.yaml", "compose", content.encode()),
+            bundles.file_entry("/srv/x/.env", "env", b"A=1\n"),
+        ]
+        return {
+            "docker": docker,
+            "compose": {
+                "working_dir": "/srv/x",
+                "config_files": ["/srv/x/compose.yaml"] * configs,
+                "missing_files": [],
+                "files": files,
+            },
+        }
+
+    ok_, _reason, body = rplan.portainer_route(
+        compose("services:\n  a:\n    image: busybox:1.37\n"), "compose"
+    )
+    assert ok_ and body is not None and body["env"] == [{"name": "A", "value": "1"}]
+    for bad in ("    env_file: x.env\n", "    build: .\n", "    volumes:\n      - ./data:/data\n"):
+        assert (
+            rplan.portainer_route(compose("services:\n  a:\n" + bad), "compose")[1]
+            == "portainer_not_expressible"
+        )
+    assert (
+        rplan.portainer_route(compose("services: {}\n", configs=2), "compose")[1]
+        == "portainer_not_expressible"
+    )
+
+
+class CreatingPortainer:
+    """The fake Portainer of stage 4 plus the stack creation of stage 10."""
+
+    def __init__(self) -> None:
+        from tests.fake_portainer import FakePortainer
+
+        self.fake = FakePortainer.with_node()
+        self.created: list[dict[str, Any]] = []
+        self.conflict = False
+
+    def transport(self, _access: Any = None) -> Any:
+        import httpx2 as httpx
+
+        return httpx.MockTransport(self.handle)
+
+    def handle(self, request: Any) -> Any:
+        import json
+
+        import httpx2 as httpx
+
+        from tests.fake_portainer import stack_record
+
+        if request.method == "POST" and request.url.path == "/api/stacks/create/standalone/string":
+            if self.fake.down:
+                raise httpx.ConnectError("refused", request=request)
+            if self.conflict:
+                return httpx.Response(409, json={"message": "name already used"})
+            body = json.loads(request.content)
+            eid = int(request.url.params["endpointId"])
+            self.created.append({**body, "endpoint": eid})
+            self.fake.stacks.append(stack_record(77, body["name"], eid))
+            return httpx.Response(200, json={"Id": 77, "Name": body["name"]})
+        return self.fake.handle(request)
+
+
+@pytest.fixture
+def portainer_env(env: Env, monkeypatch: pytest.MonkeyPatch) -> tuple[Env, CreatingPortainer]:
+    from ferryway_central.restores import plan as rplan
+
+    fake = CreatingPortainer()
+    runtime_of(env.client).portainer.transport = fake.transport  # type: ignore[union-attr]
+    body = {
+        "name": "portainer-example",
+        "url": "https://portainer.example.test:9443",
+        "api_key": sx.PORTAINER_KEY,
+    }
+    r = env.client.post(
+        "/api/v1/portainer-instances", json=body, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 201, r.text
+    env.c.advance(seconds=31)
+
+    def route(bundle: Any, kind: str) -> tuple[bool, str | None, dict[str, Any] | None]:
+        return (
+            True,
+            None,
+            {
+                "name": "example",
+                "file": "services:\n  app:\n    image: busybox:1.37\n",
+                "env": [{"name": "DB_PASSWORD", "value": sx.PORTAINER_ENV_SECRET}],
+            },
+        )
+
+    monkeypatch.setattr(rplan, "portainer_route", route)
+    return env, fake
+
+
+def _portainer_nodes(env: Env) -> tuple[EnrolledNode, EnrolledNode]:
+    return two_nodes(env)
+
+
+def _session(env: Env, node: EnrolledNode, engine: str) -> Any:
+    from contextlib import contextmanager
+
+    from tests.agents import channel, connect
+    from tests.stage6 import resync
+
+    @contextmanager
+    def go() -> Iterator[Any]:
+        with channel(env.agent, node.fingerprint) as ws:
+            connect(ws, docker_engine_id=engine)
+            resync(ws)
+            yield ws
+
+    return go()
+
+
+def _matched(env: Env, node: EnrolledNode) -> None:
+    from tests.helpers import settle
+
+    runtime = runtime_of(env.client)
+
+    def done() -> bool:
+        settle(env.client)
+        call(env.client, runtime.portainer.sync_all)  # type: ignore[union-attr]
+        return bool(
+            env.client.get(f"/api/v1/nodes/{node.node_id}").json()["portainer_match"] == "matched"
+        )
+
+    wait_until(done, 10)
+
+
+def test_full_stack_through_portainer(
+    portainer_env: tuple[Env, CreatingPortainer], caplog: pytest.LogCaptureFixture
+) -> None:
+    env, fake = portainer_env
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        body = env.restore(rid)
+        assert body["recreate_route"] == "portainer", body
+        assert levels(body)["recreate"] == "green", body["checks"]
+        yellow = [c["id"] for c in body["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert fake.created == [
+            {
+                "name": "example",
+                "stackFileContent": "services:\n  app:\n    image: busybox:1.37\n",
+                "env": [{"name": "DB_PASSWORD", "value": sx.PORTAINER_ENV_SECRET}],
+                "endpoint": 2,
+            }
+        ]
+        check = b.of_type("stack.start")[0].stack_start
+        assert check.mode == pb.STACK_START_MODE_CHECK and check.stack_key == "compose:example"
+        assert not b.of_type("restore.stack.recreate")
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert str(stack.node_id) == nb.node_id and stack.portainer_stack_id == 77
+    texts = [
+        env.client.get(f"/api/v1/restores/{rid}").text,
+        caplog.text,
+        repr([(e.action, e.detail) for e in env.rows(select(AuditEntry))]),
+        repr([(o.params, o.result) for o in env.rows(select(Operation))]),
+    ]
+    for text in texts:
+        assert sx.PORTAINER_ENV_SECRET not in text
+
+
+def test_portainer_refusal_and_outage(portainer_env: tuple[Env, CreatingPortainer]) -> None:
+    env, fake = portainer_env
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+
+        def outage(op: pb.Operation) -> pb.OperationResult | None:
+            fake.fake.down = True  # Portainer goes down while the data is written
+            return default_answer(op)
+
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"restore.data": outage})
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: env.restore(rid)["phase"] == "waiting_portainer")
+        parent = env.restore(rid)["operation_id"]
+        assert not [lk for lk in env.rows(select(ResourceLock)) if str(lk.operation_id) == parent]
+        assert not a.of_type("stack.start"), "the origin stays held while waiting"
+        # Portainer answers again but refuses the name: the agent recreates the stack.
+        fake.fake.down = False
+        fake.conflict = True
+        r = env.client.post(f"/api/v1/restores/{rid}/portainer-retry")
+        assert r.status_code == 200, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert body["route_reason"] == "portainer_refused"
+        assert b.of_type("restore.stack.recreate")
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert stack.portainer_stack_id is None and str(stack.node_id) == nb.node_id
+
+
+# --- gates ---------------------------------------------------------------------------------------
+
+
+def _start_in_place(env: Env, a: FakeAgent, copy_id: UUID, **extra: Any) -> str:
+    rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+    r = env.client.post(
+        f"/api/v1/restores/{rid}/start",
+        json={"name": "example", "skip_safety_copy": True, **extra},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 202, r.text
+    return rid
+
+
+def test_waiting_backup_skipped_when_the_restore_starts(env: Env) -> None:
+    from datetime import timedelta
+
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        runtime = runtime_of(env.client)
+
+        async def queue() -> UUID:
+            async with runtime.session_factory() as db:
+                later = (env.c.now + timedelta(hours=1)).isoformat()
+                op = Operation(
+                    type="backup",
+                    node_id=UUID(node.node_id),
+                    stack_id=UUID(env.stack_id()),
+                    status="pending",
+                    requested_by="system",
+                    deadline_at=env.c.now + timedelta(hours=12),
+                    params={"retry_at": later, "queue_deadline": later},
+                )
+                db.add(op)
+                await db.commit()
+                return op.id
+
+        waiting = call(env.client, queue)
+        a = FakeAgent(ws)
+        rid = _start_in_place(env, a, copy_id, accept_warnings=["stack_busy"])
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "succeeded", body
+        op = env.rows(select(Operation).where(Operation.id == waiting))[0]
+        assert op.status == "skipped" and op.failure_reason == "restore_in_progress"
+
+
+def test_hold_lost_turns_the_start_into_a_check(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+
+        def lost(op: pb.Operation) -> pb.OperationResult | None:
+            stop = a.of_type("stack.stop")[0]
+            send(
+                ws,
+                pb.Frame(
+                    resync=pb.Resync(
+                        entries=[
+                            pb.JournalEntry(
+                                operation_id=stop.operation_id,
+                                type="stack.stop",
+                                state="finished",
+                                stack_hold=pb.StackHoldState(
+                                    hold_operation_id=stop.operation_id,
+                                    stack_key="compose:example",
+                                    purpose=pb.STACK_HOLD_PURPOSE_RESTORE_IN_PLACE,
+                                    state="released",
+                                    released_by="idle_timeout",
+                                    healthy=True,
+                                ),
+                            )
+                        ]
+                    )
+                ),
+            )
+            return default_answer(op)
+
+        a = FakeAgent(ws, answers={"restore.data": lost})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "hold_lost", body
+        assert a.of_type("stack.start")[0].stack_start.mode == pb.STACK_START_MODE_CHECK
+
+
+def test_admin_close_of_an_unknown_child(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": lambda op: None})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(a.of_type("restore.data")))
+        data = UUID(a.of_type("restore.data")[0].operation_id)
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        call(env.client, runtime.restores.to_unknown, [data], "node_silent")
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/children/{data}/close",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 200, r.text
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed", body
+        assert a.of_type("stack.start"), "the failure path starts the stack"

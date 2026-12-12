@@ -596,10 +596,13 @@ async def close_child(
             "type the stack name exactly to confirm", code="name_mismatch", status=422
         )
     step_up = await require_step_up(request, db, admin, keys)
-    await step_up.spend(db)
     await db.commit()
+
+    async def confirm(tx: AsyncSession) -> None:
+        await step_up.spend(tx)
+
     try:
-        await service.close_child(operation_id, str(admin.id))
+        await service.close_child(operation_id, str(admin.id), confirm)
     except LookupError:
         raise RestoreRefusedError("operation not found", code="not_found", status=404) from None
     except ValueError:

@@ -416,6 +416,22 @@ Points settled while building; none changes an owner decision.
 48. **Integrator note 10 (agent-written definition) is not built here.** It changes the stage 6
     backup (the definition written into the data snapshot by the agent at backup time) and is
     listed as open for the backup track.
+49. **Alert hooks.** `Runtime.restore_alerts` (`restores/alerting.py`, default: log lines) with
+    four synchronous hooks: `stack_not_restarted` (critical, lasting, key `stack:<id>`; reason
+    `not_healthy`, `origin_not_healthy` or `rollback_blocked`, containers as
+    `"<name>: <status>/<health>"`), `stack_restarted` (closes it), `operation_unknown`
+    (warning, a child unknown for an hour), `stack_running_on_left_node` (high, instant, point
+    31; requested from stage 7). Stage 7's functions are async: the adapter schedules them.
+50. **Agent integrator notes.** Note 0 is answered by `stack.stop`/`stack.start`; notes 2 (results
+    in the stage 6 journal), 5 (numbered logs through a `LogBook` of the restore executor) and
+    6 (10 s stability window) are built. Note 10 stays open (point 48).
+51. **Preflight checks of a plan** that wait for a busy node lock end after 30 minutes
+    (`node_busy`); the plan then offers "Check again". Restores and their children are purged
+    after 180 days (claims and node history stay).
+52. **Portainer route preflight** lists the instance's stacks: a name taken on the arrival
+    environment is red (`portainer_name_taken`), on another environment yellow, an instance
+    that does not answer yellow. On `portainer_refused` the recreate runs on the description
+    route directly (it repeats every check itself) instead of a `restore.stack.check` first.
 
 ## Concepts
 

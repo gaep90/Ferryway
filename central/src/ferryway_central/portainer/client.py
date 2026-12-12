@@ -444,6 +444,14 @@ class PortainerClient:
             raise PortainerError("unexpected stacks answer", code="bad_answer")
         return [s for s in map(parse_stack, data) if s is not None]
 
+    async def stacks_all(self) -> list[PortainerStack]:
+        """``GET /api/stacks`` without a filter: the stacks of every environment (stage 10:
+        a stack name used on another environment of the same instance)."""
+        data = await self._json("/api/stacks")
+        if not isinstance(data, list):
+            raise PortainerError("unexpected stacks answer", code="bad_answer")
+        return [s for s in map(parse_stack, data) if s is not None]
+
     async def stack(self, stack_id: int) -> PortainerStack:
         found = parse_stack(await self._json(f"/api/stacks/{int(stack_id)}"))
         if found is None:

@@ -110,10 +110,17 @@ class RestoreService(ChildLifecycle):
         self._log_last: dict[UUID, int] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
         self._locks: dict[UUID, asyncio.Lock] = {}
+        self._last_purge: datetime | None = None
+        self._closing = False
+        self._sweeping: asyncio.Future[None] | None = None
 
     # --- tasks ------------------------------------------------------------------------------
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        if self._closing:
+            coro.close()  # the central is stopping: the sweep of the next start resumes
+            return asyncio.ensure_future(asyncio.sleep(0))
+
         async def guard() -> None:
             try:
                 await coro
@@ -142,6 +149,13 @@ class RestoreService(ChildLifecycle):
             await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
+        """Stop the sweep, let running steps end (a few seconds: a step never waits for an
+        agent while holding a database transaction), then cancel what is left."""
+        self._closing = True
+        if self._sweeping is not None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(asyncio.shield(self._sweeping), 5.0)
+        await self.idle(3.0)
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):
@@ -149,12 +163,20 @@ class RestoreService(ChildLifecycle):
                 await task
 
     async def run(self, every: timedelta = SWEEP_EVERY) -> None:
-        while True:
+        while not self._closing:
             await asyncio.sleep(every.total_seconds())
+            if self._closing:
+                return
+            self._sweeping = asyncio.ensure_future(self.sweep())
             try:
-                await self.sweep()
+                await asyncio.shield(self._sweeping)
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 log.exception("restore sweep failed")
+            finally:
+                if self._sweeping.done():
+                    self._sweeping = None
 
     # --- helpers ----------------------------------------------------------------------------
 
@@ -309,11 +331,12 @@ class RestoreService(ChildLifecycle):
                     new["selected"] = bool(c["selected"])
                 if "create" in c and row["kind"] == "volume" and not row.get("recreate_only"):
                     new["create"] = bool(c["create"])
-                if (
-                    c.get("target")
-                    and row["kind"] in ("volume", "bind_to_volume")
-                    and row["create"]
-                ):
+                # New names only for the new volumes of mode 2 (elsewhere the target is the
+                # copy's own name: a rename would write into another volume).
+                renamable = row["kind"] == "bind_to_volume" or (
+                    row["kind"] == "volume" and row["create"] and row["target"] != row["source"]
+                )
+                if c.get("target") and renamable:
                     new["target"] = str(c["target"])[:128]
             out.append(new)
         return out
@@ -805,7 +828,7 @@ class RestoreService(ChildLifecycle):
         # recreate
         op = results.get("recreate")
         if r.recreate_route == "portainer":
-            add("recreate", "green", "restore.checks.route_portainer")
+            await self._portainer_preflight(db, r, stack, add)
         elif op is not None:
             res = op.result or {}
             code = failure_code(res) if op.status != OperationStatus.SUCCEEDED.value else "none"
@@ -1143,6 +1166,7 @@ class RestoreService(ChildLifecycle):
             parent = await db.get(Operation, r.operation_id, with_for_update=True)
             if parent is None or parent.status != OperationStatus.PENDING.value:
                 return False
+            parent_id = parent.id
             if parent.cancel_requested_at is not None:
                 await self._finish_db(db, r, parent, OperationStatus.CANCELLED, "cancelled", now)
                 await db.commit()
@@ -1224,7 +1248,7 @@ class RestoreService(ChildLifecycle):
                     await db.rollback()
                     async with self.runtime.session_factory() as db2:
                         r2 = await db2.get(Restore, restore_id)
-                        p2 = await db2.get(Operation, r.operation_id)
+                        p2 = await db2.get(Operation, parent_id)
                         assert r2 is not None and p2 is not None
                         await self._finish_db(db2, r2, p2, OperationStatus.FAILED, "recheck", now)
                         await db2.commit()
@@ -2074,44 +2098,91 @@ class RestoreService(ChildLifecycle):
 
     # --- Portainer route (points 25 and 26) -------------------------------------------------
 
+    async def _portainer_access(
+        self, db: AsyncSession, r: Restore
+    ) -> tuple[Any, int, dict[str, Any] | None] | None:
+        """(instance access, arrival endpoint, Portainer body) of the plan, None when the route
+        cannot be used. The body holds the file and environment values: memory only."""
+        from ferryway_central.db.models import PortainerInstance
+        from ferryway_central.portainer.sync import access_of
+
+        node = await db.get(Node, r.target_node_id)
+        stack = await db.get(Stack, r.stack_id)
+        copy = await db.get(BackupCopy, r.copy_id) if r.copy_id else None
+        keys = self.runtime.keys
+        if node is None or node.portainer_instance_id is None or node.portainer_endpoint_id is None:
+            return None
+        inst = await db.get(PortainerInstance, node.portainer_instance_id)
+        if inst is None or keys is None or self.runtime.portainer is None:
+            return None
+        possible, _reason, body = plan.portainer_route(
+            await self._bundle(db, copy), stack.kind if stack else "compose"
+        )
+        if not possible or body is None:
+            return None
+        return access_of(inst, keys.db_secrets), int(node.portainer_endpoint_id), body
+
+    async def _portainer_preflight(
+        self, db: AsyncSession, r: Restore, stack: Stack | None, add: Callable[..., None]
+    ) -> None:
+        """Section "Portainer route": a stack name taken on the arrival environment is red;
+        taken on another environment of the instance, yellow (Portainer may refuse it: the
+        agent route is then used); an instance that does not answer, yellow (the creation
+        waits)."""
+        from ferryway_central.portainer.client import PortainerError
+
+        found = await self._portainer_access(db, r)
+        if found is None:
+            add(
+                "recreate",
+                "yellow",
+                "restore.checks.route_fallback",
+                reason="portainer_not_expressible",
+            )
+            return
+        access, endpoint, body = found
+        assert body is not None and self.runtime.portainer is not None
+        name = body["name"]
+        del body
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                here = [s for s in await client.stacks(endpoint) if s.name == name]
+                elsewhere = [
+                    s
+                    for s in await client.stacks_all()
+                    if s.name == name and s.endpoint_id != endpoint
+                ]
+        except PortainerError:
+            add("recreate", "yellow", "restore.checks.portainer_unreachable")
+            return
+        if here:
+            add("recreate", "red", "restore.checks.portainer_name_taken", name=name)
+        elif elsewhere:
+            add("recreate", "yellow", "restore.checks.portainer_name_elsewhere", name=name)
+        else:
+            add("recreate", "green", "restore.checks.route_portainer")
+
     async def _portainer_create(self, restore_id: UUID) -> bool:
         """Create the stack through the arrival node's Portainer instance, then check its
         health with ``stack.start`` CHECK. A lost answer is never retried blindly."""
         from ferryway_central.portainer.client import PortainerError
-        from ferryway_central.portainer.sync import access_of
 
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id)
             assert r is not None
-            node = await db.get(Node, r.target_node_id)
             stack = await db.get(Stack, r.stack_id)
-            copy = await db.get(BackupCopy, r.copy_id) if r.copy_id else None
-            bundle = await self._bundle(db, copy)
-            from ferryway_central.db.models import PortainerInstance
-
-            inst = (
-                await db.get(PortainerInstance, node.portainer_instance_id)
-                if node is not None and node.portainer_instance_id
-                else None
-            )
-            keys = self.runtime.keys
-            possible, _reason, body = plan.portainer_route(
-                bundle, stack.kind if stack else "compose"
-            )
-            endpoint = node.portainer_endpoint_id if node else None
+            found = await self._portainer_access(db, r)
+            node = await db.get(Node, r.target_node_id)
+            inst_id = node.portainer_instance_id if node else None
         sync = self.runtime.portainer
-        if (
-            inst is None
-            or keys is None
-            or sync is None
-            or not possible
-            or body is None
-            or endpoint is None
-        ):
+        if found is None or sync is None or inst_id is None:
             return await self._to_agent_route(restore_id, "portainer_not_expressible")
-        access = access_of(inst, keys.db_secrets)
+        access, endpoint, body = found
+        assert body is not None
         try:
             async with sync.client(access) as client:
+                # The preflight refused a name taken on the arrival environment: a stack with
+                # this name there now is this restore's own (a create whose answer was lost).
                 existing = [s for s in await client.stacks(endpoint) if s.name == body["name"]]
                 if existing:
                     created_id = existing[0].id
@@ -2133,7 +2204,7 @@ class RestoreService(ChildLifecycle):
             r2 = await db.get(Restore, restore_id, with_for_update=True)
             assert r2 is not None
             r2.portainer_stack_id_created = int(created_id)
-            r2.portainer_instance_id = inst.id
+            r2.portainer_instance_id = inst_id
             await db.commit()
         health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         await self._new_child(
@@ -2498,8 +2569,60 @@ class RestoreService(ChildLifecycle):
                 r.result = {**(r.result or {}), "central_restarted": True}
             await db.commit()
 
+    async def purge(self, now: datetime) -> int:
+        """Restores whose parent ended, and plans never started, older than 180 days (like the
+        operations), with their children, steps and logs; claims and node history stay."""
+        from sqlalchemy import delete
+
+        from ferryway_central.db.models_operations import OperationLog
+
+        cutoff = now - timedelta(days=180)
+        async with self.runtime.session_factory() as db:
+            old = list(
+                await db.scalars(
+                    select(Restore.id)
+                    .outerjoin(Operation, Operation.id == Restore.operation_id)
+                    .where(
+                        Restore.created_at < cutoff,
+                        (
+                            Operation.id.is_(None)
+                            & Restore.state.in_(("discarded", "draft", "ready"))
+                        )
+                        | (Operation.status.in_(FINAL) & (Operation.finished_at < cutoff)),
+                    )
+                )
+            )
+            if not old:
+                return 0
+            ops = list(
+                await db.scalars(
+                    select(Operation.id).where(
+                        Operation.restore_id.in_(old), Operation.status.in_(FINAL)
+                    )
+                )
+            )
+            if ops:
+                await db.execute(delete(OperationLog).where(OperationLog.operation_id.in_(ops)))
+                await db.execute(delete(OperationStep).where(OperationStep.operation_id.in_(ops)))
+                await db.execute(
+                    update(BackupCopy)
+                    .where(BackupCopy.operation_id.in_(ops))
+                    .values(operation_id=None)
+                )
+            await db.execute(delete(Restore).where(Restore.id.in_(old)))
+            if ops:
+                await db.execute(delete(Operation).where(Operation.id.in_(ops)))
+            await audit.record(
+                db, action="maintenance.purge_restores", detail={"restores": len(old)}
+            )
+            await db.commit()
+        return len(old)
+
     async def sweep(self, now: datetime | None = None) -> None:
         now = now or utcnow()
+        if self._last_purge is None or now - self._last_purge >= timedelta(hours=1):
+            self._last_purge = now
+            await self.purge(now)
         alerts = await self.sweep_children(now)
         for op, since in alerts:
             async with self.runtime.session_factory() as db:

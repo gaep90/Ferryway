@@ -259,8 +259,11 @@ class ChildLifecycle:
                 repo_id = (op.params or {}).get("repository_id")
                 if op.type in m.READING_TYPES and repo_id:
                     wanted.append((LockResource.REPOSITORY, UUID(repo_id), LockMode.SHARED))
+                created = op.created_at  # read before the rollback expires the row
                 if not await locks.try_acquire(db, op.id, wanted):
                     await db.rollback()
+                    if created < now - m.PREFLIGHT_VALID:
+                        await self._expire_check(op_id, now)
                     return
             frame = await self.build_frame(db, op)
             if frame is None:
@@ -270,6 +273,7 @@ class ChildLifecycle:
                 self.child_final(op_id, parent_id, restore_id)
                 return
             delivery = now + m.DELIVERY
+            node_id = op.node_id  # read before a rollback expires the row
             refused: str | None = None
             if op.type in m.READING_TYPES:
                 repo = await db.get(Repository, UUID(str((op.params or {})["repository_id"])))
@@ -294,7 +298,6 @@ class ChildLifecycle:
             else:
                 await self._mark_sent(db, op, now, delivery)
                 await db.commit()
-            node_id = op.node_id
         if refused is not None:
             async with self.runtime.session_factory() as db:
                 op = await db.get(Operation, op_id, with_for_update=True)
@@ -772,8 +775,24 @@ class ChildLifecycle:
             await self.dispatch(op_id)
         return alerts
 
-    async def close_child(self, op_id: UUID, closed_by: str) -> tuple[UUID | None, UUID | None]:
-        """An administrator closes an ``unknown`` child as failed; returns (parent, restore)."""
+    async def _expire_check(self, op_id: UUID, now: datetime) -> None:
+        """A check whose node stayed busy for 30 minutes ends (the plan offers "check
+        again")."""
+        async with self.runtime.session_factory() as db:
+            late = await db.get(Operation, op_id, with_for_update=True)
+            if late is None or late.status != OperationStatus.PENDING.value:
+                return
+            await self.finalize_child(db, late, OperationStatus.FAILED, "node_busy", now)
+            parent_id, restore_id = late.parent_id, late.restore_id
+            await db.commit()
+        self.child_final(op_id, parent_id, restore_id)
+
+    async def close_child(
+        self, op_id: UUID, closed_by: str, confirm: Any = None
+    ) -> tuple[UUID | None, UUID | None]:
+        """An administrator closes an ``unknown`` child as failed; returns (parent, restore).
+        ``confirm(db)`` runs in the closing transaction once the close is certain (the API
+        spends the step-up code there)."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id, with_for_update=True)
@@ -792,6 +811,8 @@ class ChildLifecycle:
                 grant_reason=GrantEndReason.REVOKED,
             )
             parent_id, restore_id = op.parent_id, op.restore_id
+            if confirm is not None:
+                await confirm(db)
             await db.commit()
         self.child_final(op_id, parent_id, restore_id)
         return parent_id, restore_id
