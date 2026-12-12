@@ -3,10 +3,12 @@ package restore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
 
 	"ferryway/agent/internal/backup"
@@ -387,5 +389,78 @@ func TestBindToVolume(t *testing.T) {
 			item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME, "relative/path", "wb10-x")}}}})
 	if rej.GetReason() != agentv1.RejectReason_REJECT_REASON_INVALID {
 		t.Fatalf("validation: %v", rej)
+	}
+}
+
+func TestRelocateHoldPruned(t *testing.T) {
+	h := newHarness(t)
+	withJournal(t, h)
+	holdStack(h)
+	now := time.Now()
+	h.e.Now = func() time.Time { return now }
+	h.e.Slot = &longslot.Slot{}
+	if res, _ := h.do(stopOp("p1", agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE)); !res.GetStackStop().GetHeld() {
+		t.Fatalf("stop: %v", res)
+	}
+	holdState := func() *agentv1.StackHoldState {
+		for _, je := range h.e.ResyncEntries(nil) {
+			if je.GetOperationId() == "p1" {
+				return je.GetStackHold()
+			}
+		}
+		return nil
+	}
+	// Started by hand on the node it left: recorded, the hold stays.
+	h.f.status["wb10-app-web-1"] = "running"
+	h.e.TickHolds(context.Background())
+	if s := holdState(); !h.e.Held("compose:wb10-app") || !slices.Equal(s.GetRunning(), []string{"wb10-app-web-1"}) {
+		t.Fatalf("running not recorded: %v", s)
+	}
+	// Some containers still there: the hold stays at the next daily check.
+	h.f.InspectErr[dockerfake.ID("wb10-app-web-1")] = fmt.Errorf("gone: %w", cerrdefs.ErrNotFound)
+	now = now.Add(25 * time.Hour)
+	h.e.TickHolds(context.Background())
+	if !h.e.Held("compose:wb10-app") {
+		t.Fatal("pruned while containers remain")
+	}
+	// All removed (by hand or in Portainer): pruned at the next daily check, not before.
+	for _, n := range []string{"wb10-app-db-1", "wb10-app-job-1"} {
+		h.f.InspectErr[dockerfake.ID(n)] = fmt.Errorf("gone: %w", cerrdefs.ErrNotFound)
+	}
+	now = now.Add(time.Hour)
+	h.e.TickHolds(context.Background())
+	if !h.e.Held("compose:wb10-app") {
+		t.Fatal("pruned before a day passed")
+	}
+	now = now.Add(24 * time.Hour)
+	h.e.TickHolds(context.Background())
+	if s := holdState(); h.e.Held("compose:wb10-app") || s.GetReleasedBy() != releasedByPruned || s.GetState() != holdReleased {
+		t.Fatalf("not pruned: %v", s)
+	}
+}
+
+func TestStackStopCancelled(t *testing.T) {
+	h := newHarness(t)
+	withJournal(t, h)
+	holdStack(h)
+	// Cancel arrives while the first container stops: the stop is undone.
+	h.f.onStop = func(name string) {
+		if name == "wb10-app-web-1" {
+			h.e.Cancel("c1")
+		}
+	}
+	res, _ := h.do(stopOp("c1", agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RESTORE_IN_PLACE))
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED ||
+		res.GetStackStop().GetFailure() != agentv1.StackFailure_STACK_FAILURE_CANCELLED || res.GetStackStop().GetHeld() {
+		t.Fatalf("cancelled stop: %v", res)
+	}
+	if slices.Contains(h.f.stopped, "wb10-app-db-1") {
+		t.Fatalf("stopped after the cancel: %v", h.f.stopped)
+	}
+	if !slices.Contains(h.f.started, "wb10-app-web-1") || h.e.Held("compose:wb10-app") {
+		t.Fatalf("not undone: started %v", h.f.started)
+	}
+	if p := h.f.updates[dockerfake.ID("wb10-app-db-1")]; p.Name != "always" {
+		t.Fatalf("policy not put back: %+v", p)
 	}
 }

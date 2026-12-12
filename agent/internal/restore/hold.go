@@ -29,7 +29,7 @@ const (
 	holdStarting = "starting"
 	holdReleased = "released"
 
-	purposeInPlace = "restore_in_place"
+	purposeInPlace  = "restore_in_place"
 	purposeRelocate = "relocate"
 
 	releasedByStart      = "start"
@@ -326,7 +326,7 @@ func (e *Executor) putBackPolicies(ctx context.Context, h *holdRecord, fallback 
 	logf func(string, ...any)) bool {
 	type target struct {
 		ref, name, policy string
-		max                uint32
+		max               uint32
 	}
 	var targets []target
 	for _, c := range h.Containers {

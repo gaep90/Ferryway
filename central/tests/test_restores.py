@@ -38,7 +38,15 @@ from tests.helpers import (
 )
 from tests.restore_fixtures import FakeAgent, add_copy, default_answer, ok, pump
 from tests.stage4 import answer_reads
-from tests.stage6 import READS, FakeStorage, RecordingAlerts, agent_session, call, runtime_of
+from tests.stage6 import (
+    READS,
+    REPO_ID,
+    FakeStorage,
+    RecordingAlerts,
+    agent_session,
+    call,
+    runtime_of,
+)
 
 
 @pytest.fixture
@@ -353,6 +361,16 @@ def test_backup_refused_while_restore_open(env: Env) -> None:
             (parent, "node", "exclusive"),
             (parent, "repository", "shared"),
         }
+        # The open restore's copy is kept by the retention (stage 9).
+        from ferryway_central.restores.service import open_copies
+
+        runtime = runtime_of(env.client)
+
+        async def protected() -> list[UUID]:
+            async with runtime.session_factory() as db:
+                return await open_copies(db, REPO_ID)
+
+        assert call(env.client, protected) == [copy_id]
         # The write's read grant outlives a 24 h restore.
         data_op = a.of_type("restore.data")[0].operation_id
         grant = env.rows(select(DataGrant).where(DataGrant.operation_id == UUID(data_op)))[0]
@@ -1080,3 +1098,247 @@ def test_admin_close_of_an_unknown_child(env: Env) -> None:
         body = run_to_end(env, [a], rid)
         assert body["failure_reason"] == "data_failed", body
         assert a.of_type("stack.start"), "the failure path starts the stack"
+
+
+def test_undo_restores_the_safety_copy(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        failures = {"left": 1}
+
+        def data_fails_once(op: pb.Operation) -> pb.OperationResult | None:
+            if failures["left"]:
+                failures["left"] -= 1
+                return pb.OperationResult(
+                    outcome=pb.OPERATION_OUTCOME_FAILED,
+                    detail="restic",
+                    restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+                )
+            return default_answer(op)
+
+        a = FakeAgent(ws, answers={"restore.data": data_fails_once})
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed" and body["safety_copy_id"], body
+        safety = body["safety_copy_id"]
+        assert len(a.of_type("backup")) == 1
+
+        r = env.client.post(f"/api/v1/restores/{rid}/undo")
+        assert r.status_code == 201, r.text
+        undo = str(r.json()["restore_id"])
+        pump([a], lambda: env.restore(undo)["state"] == "ready")
+        plan_body = env.restore(undo)
+        assert plan_body["copy_id"] == safety and plan_body["mode"] == "in_place"
+        # The safety copy of an undo is skipped even when the request does not say so.
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{undo}/start",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a], undo)
+        assert body["run_state"] == "succeeded", body
+        assert body["skip_safety_copy"] is True and body["result"]["undo_of"] == rid, body
+        assert len(a.of_type("backup")) == 1, "no second safety copy"
+        assert a.of_type("restore.data")[-1].restore_data.snapshot_id == a.backup_snapshot
+
+
+def test_plan_update_cancel_and_unknown_backup(env: Env) -> None:
+    from ferryway_central.clock import utcnow
+    from ferryway_central.restores.service import open_copies
+
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        checks = len(a.of_type("restore.data.check"))
+        assert checks >= 1
+        # Changing the items runs the checks again.
+        r = env.client.patch(
+            f"/api/v1/restores/{rid}",
+            json={
+                "items": [{"kind": "bind", "source": "/srv/example/app/data", "selected": False}]
+            },
+        )
+        assert r.status_code == 200, r.text
+        pump([a], lambda: env.restore(rid)["state"] == "ready")
+        assert len(a.of_type("restore.data.check")) > checks
+        items = {i["source"]: i for i in env.restore(rid)["items"]}
+        assert items["/srv/example/app/data"]["selected"] is False
+        assert items["example_pgdata"]["selected"] is not False
+        # A draft protects no copy (stage 9).
+        runtime = runtime_of(env.client)
+
+        async def protected() -> list[UUID]:
+            async with runtime.session_factory() as db:
+                return await open_copies(db, REPO_ID)
+
+        assert call(env.client, protected) == []
+
+        # A backup of the stack whose outcome is unknown refuses the start; nothing is spent.
+        stack_id = UUID(env.stack_id())
+
+        async def unknown_backup() -> None:
+            async with runtime.session_factory() as db:
+                stack = await db.get(Stack, stack_id)
+                assert stack is not None
+                db.add(
+                    Operation(
+                        type="backup",
+                        node_id=stack.node_id,
+                        stack_id=stack.id,
+                        status="unknown",
+                        requested_by="system",
+                        params={},
+                        deadline_at=utcnow(),
+                        created_at=utcnow(),
+                    )
+                )
+                await db.commit()
+
+        call(env.client, unknown_backup)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "skip_safety_copy": True},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 409 and r.json()["code"] == "outcome_unknown", r.text
+        assert not env.rows(select(Operation).where(Operation.type == "restore"))
+        # Cancelling a plan discards it; it can no longer be changed.
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 200 and r.json()["state"] == "discarded", r.text
+        r = env.client.patch(f"/api/v1/restores/{rid}", json={"items": []})
+        assert r.status_code == 409 and r.json()["code"] == "not_draft", r.text
+
+
+def _cancelled_result(op: pb.Operation) -> pb.OperationResult:
+    return pb.OperationResult(
+        operation_id=op.operation_id,
+        outcome=pb.OPERATION_OUTCOME_CANCELLED,
+        detail="cancelled",
+        restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_CANCELLED),
+    )
+
+
+def test_cancel_during_the_write_starts_the_stack(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": lambda op: None})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(a.of_type("restore.data")))
+        data = a.of_type("restore.data")[0]
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 200, r.text
+        pump([a], lambda: data.operation_id in a.cancels)
+        send(ws, pb.Frame(operation_result=_cancelled_result(data)))
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "cancelled", body
+        start = a.of_type("stack.start")
+        assert start and start[0].stack_start.mode == pb.STACK_START_MODE_HELD
+        assert not env.rows(select(ResourceLock))
+        assert "restore.cancel" in [e.action for e in env.rows(select(AuditEntry))]
+        # The start is not cancellable, a finished restore neither.
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 409 and r.json()["code"] == "finished", r.text
+
+
+def test_full_stack_cancel_during_the_write_rolls_back(env: Env) -> None:
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client)
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"restore.data": lambda op: None})
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: bool(b.of_type("restore.data")))
+        assert a.of_type("stack.stop"), "the origin is held before the write"
+        data = b.of_type("restore.data")[0]
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 200, r.text
+        pump([a, b], lambda: data.operation_id in b.cancels)
+        send(wb, pb.Frame(operation_result=_cancelled_result(data)))
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "cancelled", (body["failure_reason"], body["steps"])
+        # Nothing recreated on B; the origin is started again from its hold; no switch.
+        assert not b.of_type("restore.stack.recreate")
+        start = a.of_type("stack.start")
+        hold = a.of_type("stack.stop")[0].operation_id
+        assert start and start[0].stack_start.hold_operation_id == hold
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert str(stack.node_id) == na.node_id
+        assert not env.rows(select(StackNodeHistory))
+        assert not env.rows(select(ResourceLock))
+
+
+def test_full_stack_needs_every_non_empty_target_confirmed(env: Env) -> None:
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client)
+
+        def not_empty(op: pb.Operation) -> pb.OperationResult | None:
+            items = [
+                pb.RestoreItemResult(kind=i.kind, source=i.source, target=i.target, was_empty=False)
+                for i in op.restore_data_check.items
+            ]
+            return ok(
+                op,
+                restore_data_check=pb.RestoreDataResult(
+                    failure=pb.RESTORE_FAILURE_NONE, items=items
+                ),
+            )
+
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"restore.data.check": not_empty})
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        checks = {c["id"]: c for c in env.restore(rid)["checks"]}
+        targets = checks["targets"]["params"]["targets"]
+        assert targets, checks["targets"]
+        yellow = [c for c, v in checks.items() if v["level"] == "yellow"]
+        body = {"name": "example", "accept_warnings": yellow}
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start", json=body, headers=step_up(env.c, env.admin.secret)
+        )
+        assert r.status_code == 409 and r.json()["code"] == "unconfirmed", r.text
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={**body, "confirm_nonempty": targets},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text

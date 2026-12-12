@@ -46,6 +46,8 @@ type fakeEngine struct {
 	startErr map[string]error
 	stopErr  map[string]error // by container name
 	stopped  []string         // container names, in order
+	// onStop runs before a container is stopped (outside the lock), by container name.
+	onStop func(name string)
 	// startedHealth is the health given to a started container ("" = no healthcheck).
 	startedHealth map[string]string
 	// startedExit makes a started container exit at once with that code (run-once).
@@ -168,6 +170,9 @@ func (f *fakeEngine) ContainerStop(ctx context.Context, id string, _ client.Cont
 		return client.ContainerStopResult{}, err
 	}
 	name := strings.TrimPrefix(r.Container.Name, "/")
+	if f.onStop != nil {
+		f.onStop(name)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.stopErr[name]; err != nil {

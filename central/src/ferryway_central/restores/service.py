@@ -984,11 +984,14 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError(
                     "the copy was removed since the plan was made", code="copy_gone"
                 )
+            # An undo plan restores the safety copy itself: its own safety copy stays skipped.
+            undo_of = (r.result or {}).get("undo_of")
             checks = self._check_index(r)
             red = [
                 c
                 for c in checks.values()
-                if c["level"] == "red" and not (c["id"] == "safety_copy" and skip_safety_copy)
+                if c["level"] == "red"
+                and not (c["id"] == "safety_copy" and (skip_safety_copy or undo_of))
             ]
             if red:
                 raise RestoreRefusedError("some checks are red", code="checks_red")
@@ -1021,7 +1024,9 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError(
                     "the outcome of a backup of this stack is unknown", code="outcome_unknown"
                 )
-            r.skip_safety_copy = bool(skip_safety_copy) and r.mode == RestoreMode.IN_PLACE.value
+            r.skip_safety_copy = (
+                bool(skip_safety_copy or undo_of) and r.mode == RestoreMode.IN_PLACE.value
+            )
             r.accepted_warnings = sorted(set(accept_warnings))
             r.confirm_overwrite_files = bool(confirm_overwrite_files)
             for it in r.items:
@@ -1055,7 +1060,7 @@ class RestoreService(ChildLifecycle):
                 db.add(OperationStep(operation_id=parent.id, name=step, position=position))
             r.operation_id = parent.id
             r.state = RestoreState.STARTED.value
-            r.result = {}
+            r.result = {"undo_of": undo_of} if undo_of else {}
             if confirm is not None:
                 await confirm(db, r, parent)
             parent_id = parent.id

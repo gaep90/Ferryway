@@ -432,6 +432,18 @@ Points settled while building; none changes an owner decision.
     environment is red (`portainer_name_taken`), on another environment yellow, an instance
     that does not answer yellow. On `portainer_refused` the recreate runs on the description
     route directly (it repeats every check itself) instead of a `restore.stack.check` first.
+53. **Undo plans.** A plan made by `POST /restores/{id}/undo` keeps its safety copy skipped
+    whatever the start request says (the copy it restores is the safety copy), and its result
+    keeps `undo_of`.
+54. **Integrator note 10 stays open, on purpose.** An agent-written (or agent-signed) definition
+    in the data snapshot does not close the gap of point 24 without a trust root outside the
+    central: the central holds the repository password and issues the agents' certificates, so
+    a compromised central can write or sign a data snapshot as well. It also changes the stage 6
+    backup format. Left for the backup track with that analysis (owner question 4 of the agent
+    design keeps its default: unsafe settings refused on every node).
+55. **`./dev go-it-restore` runs alone.** Its bind fixtures live under the checkout's `.cache`,
+    and every other `./dev` toolchain container mounts the whole checkout: a toolchain container
+    running at the same time makes the agent's in-use rule refuse the bind targets (correctly).
 
 ## Concepts
 

@@ -61,21 +61,21 @@ const TypePrefix = "restore."
 
 // Default and maximum run times.
 const (
-	maxDataTimeout      = 24 * time.Hour
-	defaultImageTimeout = 30 * time.Minute
-	maxImageTimeout     = 6 * time.Hour
-	defaultRecreateTime = 60 * time.Minute
-	maxRecreateTime     = 6 * time.Hour
-	quickTimeout        = 2 * time.Minute
+	maxDataTimeout       = 24 * time.Hour
+	defaultImageTimeout  = 30 * time.Minute
+	maxImageTimeout      = 6 * time.Hour
+	defaultRecreateTime  = 60 * time.Minute
+	maxRecreateTime      = 6 * time.Hour
+	quickTimeout         = 2 * time.Minute
 	defaultDataCheckTime = 10 * time.Minute
-	shutdownGrace       = 3 * time.Second // SIGINT to SIGKILL when the agent stops (docker stop waits 10 s by default)
-	defaultHealth       = 300 * time.Second
-	maxHealth           = 60 * time.Minute
-	rememberedIDs       = 1000
-	maxKeptResults      = 50
-	keptResultsFor      = 24 * time.Hour
-	maxDetailLen        = 200
-	maxOperationIDLen   = 128
+	shutdownGrace        = 3 * time.Second // SIGINT to SIGKILL when the agent stops (docker stop waits 10 s by default)
+	defaultHealth        = 300 * time.Second
+	maxHealth            = 60 * time.Minute
+	rememberedIDs        = 1000
+	maxKeptResults       = 50
+	keptResultsFor       = 24 * time.Hour
+	maxDetailLen         = 200
+	maxOperationIDLen    = 128
 )
 
 // Sender sends one frame; safe for concurrent use.
@@ -112,9 +112,9 @@ type Executor struct {
 	// HoldTick is how often the holds are checked (idle timeout, pruning): 30 s.
 	HoldTick time.Duration
 
-	holdMu   sync.Mutex
-	memHolds map[string]*backup.Entry // holds without a journal (unit tests)
-	lastBusy time.Time                // the slot was last seen busy
+	holdMu    sync.Mutex
+	memHolds  map[string]*backup.Entry // holds without a journal (unit tests)
+	lastBusy  time.Time                // the slot was last seen busy
 	lastPrune time.Time
 
 	// helper replaces the service container in unit tests (package-internal).
