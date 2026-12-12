@@ -775,7 +775,16 @@ def test_portainer_route_rules() -> None:
         compose("services:\n  a:\n    image: busybox:1.37\n"), "compose"
     )
     assert ok_ and body is not None and body["env"] == [{"name": "A", "value": "1"}]
-    for bad in ("    env_file: x.env\n", "    build: .\n", "    volumes:\n      - ./data:/data\n"):
+    for bad in (
+        "    env_file: x.env\n",
+        "    build: .\n",
+        "    volumes:\n      - ./data:/data\n",
+        "    volumes:\n      - type: bind\n        source: ./data\n        target: /data\n",
+        "    volumes:\n      - type: bind\n        source: '../data'\n        target: /data\n",
+        "    volumes:\n      - ~/data:/data\n",
+        "    env_file:\n      - path: ./a.env\n",
+        '    volumes: ["./data:/data"]\n',
+    ):
         assert (
             rplan.portainer_route(compose("services:\n  a:\n" + bad), "compose")[1]
             == "portainer_not_expressible"

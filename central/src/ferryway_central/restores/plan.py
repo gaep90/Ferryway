@@ -297,13 +297,17 @@ def portainer_route(
     return True, None, {"name": project.lower(), "file": content, "env": env}
 
 
-_RELATIVE_BIND = re.compile(r"^\s*-\s*['\"]?\.\.?/", re.MULTILINE)
-_KEYS = re.compile(r"^\s*(env_file|extends|include|build)\s*:", re.MULTILINE)
+# Conservative on purpose (no YAML parser): any value that starts with "./", "../" or "~/"
+# (short or long volume syntax, quoted or not) sends the copy to the agent route, even when it
+# is not a bind source; so does any of the keys below, also as the first key of a list item.
+_RELATIVE_PATH = re.compile(r"""(?:^|[\s'"\[,:=])(?:\.{1,2}|~)/""", re.MULTILINE)
+_KEYS = re.compile(r"^[\s-]*['\"]?(env_file|extends|include|build)['\"]?\s*:", re.MULTILINE)
 
 
 def _not_expressible(content: str) -> bool:
-    """No ``env_file:``, ``extends:``, ``include:``, ``build:`` and no relative bind source."""
-    return bool(_KEYS.search(content) or _RELATIVE_BIND.search(content))
+    """No ``env_file:``, ``extends:``, ``include:``, ``build:`` and no relative or home
+    path."""
+    return bool(_KEYS.search(content) or _RELATIVE_PATH.search(content))
 
 
 def agent_route(bundle: dict[str, Any] | None) -> str:

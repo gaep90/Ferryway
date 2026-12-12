@@ -176,7 +176,7 @@ class ChildLifecycle:
         type_: str,
         node_id: UUID,
         stack_id: UUID,
-        restore_id: UUID,
+        restore_id: UUID | None,
         parent_id: UUID | None,
         requested_by: str,
         params: dict[str, Any],

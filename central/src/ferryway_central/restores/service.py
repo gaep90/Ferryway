@@ -69,10 +69,17 @@ log = logging.getLogger(__name__)
 SYSTEM = audit.SYSTEM
 SWEEP_EVERY = timedelta(seconds=2)
 _BACKUP_ACTIVE = ("pending", "sent", "running", "unknown")
+_FORWARD_STEPS = frozenset(("volumes", "images", "stop", "data", "recreate"))
+"""Steps whose child moves the run forward (never sent after a central restart, point 32)."""
 
 
 class RestoreRefusedError(StackError):
     """A request that cannot be accepted; ``code`` and ``status`` for the API."""
+
+
+class _ClosingError(Exception):
+    """The central is stopping: a step that waits ends there, without a change (the next
+    start resumes from the stored state, point 32)."""
 
 
 def _uuid(text: Any) -> UUID | None:
@@ -101,6 +108,23 @@ async def open_copies(db: AsyncSession, repository_id: UUID) -> list[UUID]:
     return [c for c in rows if c is not None]
 
 
+def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
+    """An existing network differs from the copy's (preflight ``networks``, red): driver,
+    subnets, gateways or parent interface (macvlan/ipvlan). Settings the copy leaves empty
+    (Docker chose them) are not compared."""
+    if have.get("driver") and have.get("driver") != want["driver"]:
+        return True
+    pools = [p for p in have.get("ipam") or [] if isinstance(p, dict)]
+    if want["ipam"]:
+        if {str(p.get("subnet") or "") for p in pools} != {p["subnet"] for p in want["ipam"]}:
+            return True
+        gateways = {p["gateway"] for p in want["ipam"] if p["gateway"]}
+        if gateways and not gateways <= {str(p.get("gateway") or "") for p in pools}:
+            return True
+    parent = str(want["options"].get("parent") or "")
+    return bool(parent) and parent != str(have.get("parent") or "")
+
+
 class RestoreService(ChildLifecycle):
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
@@ -126,6 +150,8 @@ class RestoreService(ChildLifecycle):
                 await coro
             except asyncio.CancelledError:
                 raise
+            except _ClosingError:
+                return
             except Exception:
                 log.exception("restore task failed")
 
@@ -149,13 +175,19 @@ class RestoreService(ChildLifecycle):
             await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
-        """Stop the sweep, let running steps end (a few seconds: a step never waits for an
-        agent while holding a database transaction), then cancel what is left."""
+        """Stop the sweep and let running steps end before the database goes away: a step
+        never waits for an agent while holding a transaction, and the waits end at once
+        (``_ClosingError``). Only a step stuck past 10 s (a slow Portainer answer) is
+        cancelled, and every task is awaited to its end."""
         self._closing = True
-        if self._sweeping is not None:
+        sweeping = self._sweeping
+        if sweeping is not None:
+            await asyncio.wait({sweeping}, timeout=10.0)
+            if not sweeping.done():
+                sweeping.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await asyncio.wait_for(asyncio.shield(self._sweeping), 5.0)
-        await self.idle(3.0)
+                await sweeping
+        await self.idle(10.0)
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):
@@ -419,19 +451,23 @@ class RestoreService(ChildLifecycle):
                     )
                 )
             )
+            # A generation: checks started earlier for this plan create no child any more.
+            gen = int((r.preflight or {}).get("gen") or 0) + 1
             r.state = RestoreState.CHECKING.value
-            r.preflight = {"checks": [], "children": {}, "pending": True}
+            r.preflight = {"checks": [], "children": {}, "pending": True, "gen": gen}
             r.preflight_at = None
             await db.commit()
         for op_id in old:
             await self.cancel_child(op_id)
-        self.spawn(self._preflight(restore_id))
+        self.spawn(self._preflight(restore_id, gen))
 
     async def _wait_final(self, op_id: UUID, timeout: timedelta) -> str | None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout.total_seconds()
         pause = 0.05
         while loop.time() < deadline:
+            if self._closing:
+                raise _ClosingError
             async with self.runtime.session_factory() as db:
                 status: str | None = await db.scalar(
                     select(Operation.status).where(Operation.id == op_id)
@@ -457,7 +493,7 @@ class RestoreService(ChildLifecycle):
             return False
         return await self._wait_final(op_id, timeout) == OperationStatus.SUCCEEDED.value
 
-    async def _preflight(self, restore_id: UUID) -> None:
+    async def _preflight(self, restore_id: UUID, gen: int = 0) -> None:
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id)
             if r is None:
@@ -473,6 +509,8 @@ class RestoreService(ChildLifecycle):
             r = await db.get(Restore, restore_id, with_for_update=True)
             if r is None or r.state != RestoreState.CHECKING.value:
                 return
+            if int((r.preflight or {}).get("gen") or 0) != gen:
+                return  # newer checks were started meanwhile
             children: dict[str, str] = {}
             base = {"repository_id": str(r.repository_id) if r.repository_id else None}
             if self._connected(r.target_node_id) and r.repository_id is not None:
@@ -534,7 +572,13 @@ class RestoreService(ChildLifecycle):
                         children["recreate"] = str(op.id)
                         created.append(op.id)
             # "started": the children exist; until then the sweep does not evaluate.
-            r.preflight = {"checks": [], "children": children, "pending": True, "started": True}
+            r.preflight = {
+                "checks": [],
+                "children": children,
+                "pending": True,
+                "started": True,
+                "gen": gen,
+            }
             await db.commit()
         for op_id in created:
             self.kick_child(op_id)
@@ -581,7 +625,12 @@ class RestoreService(ChildLifecycle):
                     return  # still running: evaluated after its result
                 results[check_id] = op
             checks = await self._checks(db, r, results)
-            r.preflight = {"checks": checks, "children": children, "pending": False}
+            r.preflight = {
+                "checks": checks,
+                "children": children,
+                "pending": False,
+                "gen": (r.preflight or {}).get("gen"),
+            }
             r.preflight_at = now
             r.state = RestoreState.READY.value
             await db.commit()
@@ -874,8 +923,7 @@ class RestoreService(ChildLifecycle):
             have = nets.get(name)
             if have is None:
                 continue
-            want = plan.network_spec(desc, name)
-            if have.get("driver") and have.get("driver") != want["driver"]:
+            if _network_differs(have, plan.network_spec(desc, name)):
                 conflict.append(name)
             else:
                 labels_only.append(name)
@@ -1265,8 +1313,10 @@ class RestoreService(ChildLifecycle):
                     return False
             await db.commit()
         # The recheck: fresh inventory of the target, then the fast checks on the central.
-        await self._fresh_inventory(r.target_node_id)
+        fresh = await self._fresh_inventory(r.target_node_id)
         problem = await self._recheck(restore_id)
+        if problem is None and not fresh:
+            problem = "preflight_stale"  # the checks would run on a stale inventory
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id, with_for_update=True)
             assert r is not None and r.operation_id is not None
@@ -1645,7 +1695,11 @@ class RestoreService(ChildLifecycle):
                 RestoreMode.NEW_VOLUMES.value: "target_exists",
                 RestoreMode.FULL_STACK.value: "arrival_prepare_failed",
             }[mode]
-            await self._fail(restore_id, "cancelled" if cancelled else reason, step_failed=True)
+            if restarted:
+                reason = "central_restarted"
+            elif cancelled:
+                reason = "cancelled"
+            await self._fail(restore_id, reason, step_failed=True)
             return
         if step == "images":
             images = res.get("images") or []
@@ -1653,9 +1707,13 @@ class RestoreService(ChildLifecycle):
             if ok and not bad and not restarted:
                 await self._go(restore_id, "stop", done="images")
                 return
-            await self._fail(
-                restore_id, "cancelled" if cancelled else "arrival_prepare_failed", step_failed=True
-            )
+            if restarted:
+                reason = "central_restarted"
+            elif cancelled:
+                reason = "cancelled"
+            else:
+                reason = "arrival_prepare_failed"
+            await self._fail(restore_id, reason, step_failed=True)
             return
         if step == "stop":
             if ok:
@@ -1836,6 +1894,8 @@ class RestoreService(ChildLifecycle):
             created = code != "stack_unknown"
             healthy = ok and bool(res.get("healthy"))
             key = r.expected_key
+        elif code == "central_restarted" and child.sent_at is None:
+            created, healthy = False, False  # never sent: cancelled by the restart (point 32)
         else:
             created = bool(containers) or (not ok and code not in m.RECREATE_NOTHING_CODES)
             healthy = ok
@@ -2210,6 +2270,7 @@ class RestoreService(ChildLifecycle):
             found = await self._portainer_access(db, r)
             node = await db.get(Node, r.target_node_id)
             inst_id = node.portainer_instance_id if node else None
+            attempted = bool((r.result or {}).get("portainer_create_sent"))
         sync = self.runtime.portainer
         if found is None or sync is None or inst_id is None:
             return await self._to_agent_route(restore_id, "portainer_not_expressible")
@@ -2217,12 +2278,16 @@ class RestoreService(ChildLifecycle):
         assert body is not None
         try:
             async with sync.client(access) as client:
-                # The preflight refused a name taken on the arrival environment: a stack with
-                # this name there now is this restore's own (a create whose answer was lost).
+                # A stack with this name on the arrival environment is this restore's own only
+                # when an earlier create of this run may have reached Portainer (its answer
+                # lost); otherwise it is someone else's: the name is refused.
                 existing = [s for s in await client.stacks(endpoint) if s.name == body["name"]]
+                if existing and not attempted:
+                    return await self._to_agent_route(restore_id, "portainer_refused")
                 if existing:
                     created_id = existing[0].id
                 else:
+                    await self._patch(restore_id, portainer_create_sent=True)
                     created_id = await client.create_standalone_string_stack(
                         endpoint, body["name"], body["file"], body["env"]
                     )
@@ -2346,7 +2411,21 @@ class RestoreService(ChildLifecycle):
         keys = self.runtime.keys
         params = op.params or {}
         r = await db.get(Restore, op.restore_id) if op.restore_id else None
-        if r is None or keys is None:
+        if keys is None:
+            return None
+        if r is None:
+            # A remnant stop (point 31) outlives its restore (purged after 180 days).
+            if op.type == m.TYPE_STACK_STOP and params.get("remnant_claim"):
+                frame = pb.Operation(operation_id=str(op.id), type=op.type)
+                frame.stack_stop.CopyFrom(
+                    pb.StackStopParams(
+                        stack_key=str(params.get("stack_key")),
+                        stack_id=str(op.stack_id),
+                        purpose=pb.STACK_HOLD_PURPOSE_RELOCATE,
+                        set_restart_policy_no=True,
+                    )
+                )
+                return frame
             return None
         frame = pb.Operation(operation_id=str(op.id), type=op.type)
         repo = None
@@ -2630,6 +2709,7 @@ class RestoreService(ChildLifecycle):
         parent is marked: it waits for its current child, then takes the failure path of that
         step and never moves forward."""
         await self.recover_children()
+        now = utcnow()
         async with self.runtime.session_factory() as db:
             for r in await db.scalars(
                 select(Restore)
@@ -2637,6 +2717,22 @@ class RestoreService(ChildLifecycle):
                 .where(Operation.status == OperationStatus.RUNNING.value)
             ):
                 r.result = {**(r.result or {}), "central_restarted": True}
+                if r.step not in _FORWARD_STEPS:
+                    continue  # a start or a rollback step: its pending child still goes out
+                # A child of a step that moves forward and was never sent is not sent now.
+                for op in await db.scalars(
+                    select(Operation)
+                    .where(
+                        Operation.parent_id == r.operation_id,
+                        Operation.type.in_(m.CHILD_TYPES),
+                        Operation.status == OperationStatus.PENDING.value,
+                    )
+                    .with_for_update()
+                ):
+                    op.result = {"outcome": "failed", "failure": "central_restarted"}
+                    await self.finalize_child(
+                        db, op, OperationStatus.FAILED, "central_restarted", now
+                    )
             await db.commit()
 
     async def purge(self, now: datetime) -> int:
@@ -2679,6 +2775,13 @@ class RestoreService(ChildLifecycle):
                     .where(BackupCopy.operation_id.in_(ops))
                     .values(operation_id=None)
                 )
+            # Claims stay (their remnant stop no longer needs the restore row).
+            await db.execute(
+                update(StackKeyClaim)
+                .where(StackKeyClaim.restore_id.in_(old))
+                .values(restore_id=None)
+                .execution_options(synchronize_session=False)
+            )
             await db.execute(delete(Restore).where(Restore.id.in_(old)))
             if ops:
                 await db.execute(delete(Operation).where(Operation.id.in_(ops)))
@@ -2737,10 +2840,12 @@ class RestoreService(ChildLifecycle):
                 .execution_options(synchronize_session=False)
             )
             await db.commit()
+        # Each run in its own task: one that waits (an inventory, Portainer) never holds up
+        # the others or the next sweep; ``advance`` skips a run that is already moving.
         for rid in open_ids:
-            await self.advance(rid)
+            self.spawn(self.advance(rid))
         for rid in checking:
-            await self.evaluate(rid)
+            self.spawn(self.evaluate(rid))
 
     # --- actions after an end ---------------------------------------------------------------
 
@@ -2922,7 +3027,26 @@ class RestoreService(ChildLifecycle):
                     Operation.status.in_(ACTIVE),
                 )
             )
-            if busy is not None or claim.restore_id is None:
+            if busy is not None:
+                return
+            # A stop that failed recently is not repeated (nor alerted) on every inventory.
+            prev = await db.scalar(
+                select(Operation)
+                .where(
+                    Operation.type == m.TYPE_STACK_STOP,
+                    Operation.node_id == claim.node_id,
+                    Operation.stack_id == claim.stack_id,
+                    Operation.parent_id.is_(None),
+                )
+                .order_by(Operation.created_at.desc())
+                .limit(1)
+            )
+            if (
+                prev is not None
+                and prev.status != OperationStatus.SUCCEEDED.value
+                and prev.finished_at is not None
+                and now - prev.finished_at < m.REMNANT_RETRY
+            ):
                 return
             op = await self.create_child(
                 db,
@@ -2957,7 +3081,7 @@ class RestoreService(ChildLifecycle):
                 target=f"stack:{claim.stack_id}",
                 detail={
                     "node": str(claim.node_id),
-                    "restore": str(claim.restore_id),
+                    "restore": str(claim.restore_id) if claim.restore_id else None,
                     "operation": str(op.id),
                 },
             )
@@ -2970,6 +3094,18 @@ class RestoreService(ChildLifecycle):
         problem = await super()._child_problem(db, op)
         if problem is not None:
             return problem
+        if op.parent_id is not None and op.restore_id is not None:
+            # Point 3: a child for the origin goes out only while the origin is still the
+            # stack's current node.
+            r = await db.get(Restore, op.restore_id)
+            if (
+                r is not None
+                and r.mode == RestoreMode.FULL_STACK.value
+                and op.node_id == r.source_node_id
+            ):
+                stack = await db.get(Stack, r.stack_id)
+                if stack is None or stack.node_id != op.node_id:
+                    return "origin_moved", True
         claim_text = (op.params or {}).get("remnant_claim")
         if claim_text:
             claim = await db.get(StackKeyClaim, UUID(str(claim_text)))
