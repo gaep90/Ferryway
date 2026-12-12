@@ -36,6 +36,8 @@ describe("audit page", () => {
     expect(w.text()).toContain("System");
     expect(w.text()).toContain("Denied");
     expect(w.text()).toContain("Page 1 of 3");
+    // The marker and "Show" stay on one line in the narrow last column.
+    expect(w.get("summary").classes()).toContain("whitespace-nowrap");
 
     await w.get('[data-testid="audit-next"]').trigger("click");
     await flushPromises();

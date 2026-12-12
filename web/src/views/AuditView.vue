@@ -197,7 +197,7 @@ function actorLabel(e: AuditEntry): string {
               </td>
               <td class="px-4 py-2.5">
                 <details v-if="e.detail && Object.keys(e.detail).length">
-                  <summary class="cursor-pointer text-primary">{{ t("audit.showDetail") }}</summary>
+                  <summary class="cursor-pointer whitespace-nowrap text-primary">{{ t("audit.showDetail") }}</summary>
                   <pre class="mt-2 max-w-md overflow-x-auto rounded bg-muted p-2 text-xs">{{
                     JSON.stringify(e.detail, null, 2)
                   }}</pre>
