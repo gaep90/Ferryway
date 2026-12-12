@@ -284,6 +284,75 @@ Settled here. None of these changes an owner decision.
     - Otherwise a quick-lane forget for that one copy is queued. The space is freed at the next
       prune.
 
+### Resolved while building (deviations and additions)
+
+Recorded by the implementation; none changes an owner decision.
+
+23. **Package.** `ferryway_central/maintenance.py` became the package `maintenance/` (the purge code
+    is unchanged in `__init__.py`). New modules: `forget`, `plan`, `check`, `prune`, `locks`,
+    `service` (runner, lanes, window, passes), `restic` (one runner and the access interface),
+    `unknown`, `state`, `settings`, `hooks`, `overview`. ORM models in `db/models_maintenance.py`,
+    router in `api/maintenance.py`, revision `s9_0001`.
+24. **No table rebuild on SQLite.** `operations.node_id` becomes nullable and
+    `ck_backup_copies_status` is widened by SQLite's documented in-place procedure (edit the
+    table's SQL in `sqlite_schema`, bump `schema_version`, `integrity_check`), because a batch
+    rebuild drops the old table with foreign keys on and cascades (steps, logs, locks, grants;
+    stage 10 tables that reference copies). A migration test on a populated database checks that
+    no row is lost. PostgreSQL uses plain `ALTER TABLE`. The ORM keeps `node_id` typed as a UUID
+    (`nullable=True` in the column), so agent-side code, which selects its operations by type,
+    is unchanged. `parent_id` is added only when absent (stage 10 adds it too).
+25. **One lock, one critical section.** Inside the stage 5 guard: the in-memory checks (grants in
+    progress, maintenance, central writers), then the repository row lock and the exclusive
+    `resource_locks` row, committed with the operation moving to `running`, then the in-memory
+    mark. Marking last means a backup that took its shared row before is seen by the database
+    check and a grant is never refused half-way through a backup's start. Released in reverse.
+    Backups waiting in the stage 6 queue are woken when the lock goes.
+26. **Central writers.** The stage 6 metadata retry runs `restic backup` without an operation
+    lock. It now registers as a central writer (`LOCKS.central_writer`): maintenance refuses to
+    start while one runs, and the retry waits while maintenance runs. Without this, a restic lock
+    seen by maintenance could be the central's own live one.
+27. **Orphan adoption.** `backup.orphans.adopt` does not exist: the stage 6 orphan scan was split
+    and `BackupService.adopt_orphan(repository_id, snapshot)` is called by the reconcile step
+    (cases 3 and 4). The stage 6 scan stores its unknown snapshots in `unknown_snapshots` too, so
+    one alert per snapshot holds across restarts; a stored row that a later listing classifies
+    as known (or does not list) gets `gone_at`.
+28. **Interfaces on the runtime** (integrator wires them): `maintenance_alerts`
+    (`MaintenanceAlerts`, stage 7; arguments are a `TargetRef`), `rounds_gate` (`RoundsGate`:
+    `busy()`, `wait_idle()`, over stage 8's `runs_in_progress()` / `wait_idle()`), `copies_in_use`
+    (`CopiesInUse.open_copies(db, repository_id)`, stage 10), `maintenance_access`
+    (`ResticAccess`: tests point it at local repositories). Defaults: log lines, no round, no
+    copy in use, stage 5 and stage 11 access. The after-round hook is
+    `MaintenanceService.after_round(stack_ids)` (`runtime.maintenance`), to register with
+    `schedule.hooks.after_run`.
+29. **Events raised** (all through `runtime.maintenance_alerts`): `integrity_check_failed`
+    (critical; reasons `check_errors`, `check_aborted`, `repository_missing`,
+    `password_mismatch`, `copy_missing`), `integrity_check_passed` (resolves it), `unknown_copy`
+    (high, one per snapshot), `unknown_copy_closed` (acknowledge, delete, gone). Catalog targets
+    use the same two integrity hooks with a `TargetRef` that has no repository and no stack.
+30. **Restic text is never stored.** The first error line of an aborted check goes to the server
+    log only; results, audit entries and answers carry outcome, reason code and counts.
+31. **Catalog targets** join the weekly check only once stage 11 wrote a catalog copy there
+    (`catalog.state`), so a new destination does not raise "repository missing". The stage 11
+    copier gained one lock per target (`CatalogCopier.target_lock`), shared with the check.
+32. **API additions.** `GET /maintenance/repositories` (every repository and catalog target with
+    its maintenance state, for the Destinations page) and `POST /retention/default/preview`
+    (the stacks a new default affects, before it is saved). `GET /maintenance` also returns the
+    Overview counts. The copies list computes reasons and states from the current plan.
+33. **Retention time** is stored the first time a plan sees the copy: the forget step, or a
+    preview or copies list whose transaction commits. It is the same value either way.
+34. **Passes.** `deferred` counts the jobs deferred at least once. Maintenance operations still
+    queued at a restart become `skipped` (`central_restarted`); the window catches them. Purge of
+    forgotten copies, passes and maintenance operations after 180 days runs on the runner's
+    hourly tick. A changed window sets `maintenance.checked_until` to now.
+35. **P14** runs on real repositories with both snapshots written by `backup --stdin --time`;
+    the daily after-round forget is not repeated per day (one restic process per day and stack),
+    and the unit test `test_daily_application_equals_one_plan` (50 seeded histories) shows that
+    daily and weekly application end with the same copies. It takes about 19 minutes.
+36. **Web.** No new route: a "Retention" tab on the stack page (rules, preview, apply now, copies
+    with reasons and actions), a "Maintenance" section in Settings, and a maintenance section on
+    the Destinations page, each a component of its own under `components/maintenance/` mounted with
+    one line. Activity names the four types and shows "central" as their node.
+
 ## Verified (restic 0.20.0, `restic/restic:0.20.0`, local repository, 11 Dec)
 
 Drafting checks run by hand. The implementer turns them into scripts under `spikes/stage9/`.
@@ -315,16 +384,28 @@ Drafting checks run by hand. The implementer turns them into scripts under `spik
   - A killed central command leaves an exclusive lock that `unlock --remove-all` clears.
   - The node-facing rclone works after a central prune.
 
-Still to test in this stage:
-- M4: an interrupted `prune` (SIGKILL in its repack and delete phases) leaves a repository
-  that `check` passes after `unlock --remove-all` and a new `prune`.
-- M5: prune and check durations for a repository of about 10 GB on a local destination. This
-  sizes the timeouts.
-- M6: `check` with the default temporary cache under the central's read-only root filesystem
-  (where restic puts it, and whether `RESTIC_CACHE_DIR` on the cache volume is enough).
-- M7: `check` on a repository with a damaged index file and with a damaged snapshot file. Record
-  the exit code and whether a `summary` line comes out. This confirms the `check_aborted` row of
-  Resolved 13.
+Tested while building (12 Dec; `spikes/stage9/run.sh` runs `checks.sh` in
+`restic/restic:0.20.0` with a read-only root and one volume named `wb9-s9-*`; the Python
+integration tests repeat the behaviour the code relies on):
+- M1 and M2 again: one missing id, alone or with a known id, exits 1 and removes nothing. 32
+  packs fell into groups of 4, 3, 3, 3, 3, 6, 2 and 8, 32 in total. `broken_packs` is `null`, not
+  `[]`, when empty; a missing repository exits 10 and still prints a summary (the exit code
+  decides).
+- M4: a `prune` killed with SIGKILL leaves its exclusive lock (the next `prune` exits 11). After
+  `unlock --remove-all`, `prune` exits 0 and `check --read-data` passes; the kept copy is intact
+  (`test_interrupted_prune_leaves_a_repository_that_checks`).
+- M5: 1 GiB on a local disk: backup 8 s, prune under 1 s, `check --read-data-subset=1/8` 1 s,
+  `check --read-data` 3 s. 10 GiB was not run; local disks stay far below the limits, remote
+  destinations are bound by their bandwidth (about 17 min per full read of 10 GiB at 10 MB/s).
+  The limits stay as set.
+- M6: with `RESTIC_CACHE_DIR` on a writable volume, `check` (also with a data subset) works with
+  a read-only `TMPDIR`; without a writable cache directory every command fails. `backup` and
+  `prune` need a writable `TMPDIR` for temporary packs (the central's `/tmp` is a tmpfs).
+- M7: a damaged index file and a damaged snapshot file both exit 1 with a `summary` line:
+  `check_errors`. `check_aborted` stays for any other ending.
+- A `restic backup` killed while holding its lock makes the next `forget` exit 11 on the same
+  host; one `unlock --remove-all` and the retry succeed
+  (`test_stale_lock_is_removed_and_the_command_retried`).
 
 ## Data model (migrations via `./dev py-migration`)
 
@@ -828,8 +909,8 @@ environment values.
 
 ## Open questions (technical)
 
-1. M4–M6 (interrupted prune, durations, temporary cache of `check`) are not run yet. The
-   timeouts above are first values.
+1. M4–M7 were run (see "Verified"); M5 only at 1 GiB. The timeouts above stay first values for
+   remote destinations.
 2. Whether `prune --json` gives a usable summary in 0.20.0 (freed bytes) is not checked. Until
    it is, only outcome, duration and the destination's free space are shown.
 3. A destination that drops in the middle of a check may give `errors` instead of `not_run`
