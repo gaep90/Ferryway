@@ -111,9 +111,10 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
   applies (a node cut off from the central is bounded by min(5 min, downtime limit)).
 - `./dev py-test`: intermittent "unclosed database" ResourceWarning in
   `test_nodes.py::test_pending_certificate_activated_on_connect` (also on the pre-integration
-  `main`: 1 run of 4) and an occasional stall at the teardown of a `test_nodes.py` test (an
-  agent-channel task that does not end when cancelled). Stage 7's monitor and alert worker
-  now stop between runs; the channel handler still needs the same treatment.
+  `main`: 1 run of 4), and an occasional stall at the teardown of a `test_nodes.py` test (1 of
+  3 targeted runs and 1 of 2 full runs on 12 Dec; a stall was also seen on 11 Dec): the
+  thread dump shows the test client's event loop cancelling its last tasks without end. Cause
+  not established; stage 7's monitor and alert worker now stop between runs.
 - Stage 10 integrator notes still open: 0 (stop/start operations), 2 (restore results in the
   journal; accepted ids are now kept on disk), 5 (log lines), 6 (shared health rule), 10
   (agent-written definition).

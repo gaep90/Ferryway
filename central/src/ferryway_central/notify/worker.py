@@ -41,6 +41,7 @@ from ferryway_central.notify.channels import ChannelError, Config, unseal
 from ferryway_central.notify.events import EventId
 from ferryway_central.notify.events import get as get_event
 from ferryway_central.notify.senders import Message, Result, Sender
+from ferryway_central.operations import store as op_store
 from ferryway_central.security.keys import KeySet
 
 log = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ CLAIM = timedelta(minutes=1)
 UNKNOWN_AFTER = timedelta(hours=1)
 SLOW_ERRORS = frozenset({"timeout", "unreachable"})
 """Failures after which a channel's other messages wait for the next run."""
-FAST_READS = ("inventory", "definition.read")
+FAST_READS = op_store.FAST_TYPES
 """Operation types without a journal on the agent (stage 4): never alerted as unknown."""
 
 

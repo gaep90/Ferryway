@@ -531,6 +531,7 @@ async def test_unknown_operation_after_one_hour(
         )
         db.add(stack)
         await db.flush()
+        # As stage 6 leaves a backup: unknown since T0, no finish time while unknown.
         backup = Operation(
             type="backup",
             node_id=node.id,
@@ -538,7 +539,8 @@ async def test_unknown_operation_after_one_hour(
             status=OperationStatus.UNKNOWN.value,
             requested_by="system",
             deadline_at=T0,
-            finished_at=T0,
+            unknown_since=T0,
+            finished_at=None,
         )
         read = Operation(
             type="inventory",
@@ -558,6 +560,7 @@ async def test_unknown_operation_after_one_hour(
         (alert,) = list(await db.scalars(select(Alert)))
         assert alert.event == "operation_unknown" and alert.operation_id == backup.id
         assert alert.params["stack"] == "app-example" and alert.params["operation"] == "backup"
+        assert alert.params["since"] == T0.isoformat()
         op = await db.get(Operation, backup.id)
         assert op is not None
         op.status = OperationStatus.SUCCEEDED.value

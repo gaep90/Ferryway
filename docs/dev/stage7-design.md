@@ -337,7 +337,11 @@ Stage 7 was built on an older base and replayed onto `main` after stages 5, 6, 1
    with the number (hidden from assistive technology) plus a visually hidden ", N unread" in
    the link's name; collapsed: a dot on the icon, the count in the link's name and in the hint.
    Theme tokens `danger` / `danger-foreground` (both themes, checked by the contrast test).
-10. **Web palette:** the stage 7 components use the theme tokens (`muted-foreground`,
+10. **Health endpoint:** "background workers run" covers every task the lifespan starts,
+    those of the later stages included (backup sweep, rclone housekeeping, catalog copy):
+    any of them ending gives 503. The unknown-outcome check takes its list of fast reads
+    from `operations/store.FAST_TYPES`.
+11. **Web palette:** the stage 7 components use the theme tokens (`muted-foreground`,
     `border`, `card`, `primary`, `danger`) instead of fixed colours.
 
 ## Tests

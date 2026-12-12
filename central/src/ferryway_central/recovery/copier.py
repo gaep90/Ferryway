@@ -473,7 +473,11 @@ class CatalogCopier:
                     target=f"destination:{result.key}" if result.key else "catalog",
                     detail={"reason": result.code or "catalog_copy_failed"},
                 )
-            await self._alerts(session, results)
+            try:
+                async with session.begin_nested():  # an alert never costs the state above
+                    await self._alerts(session, results)
+            except Exception as err:
+                log.error("could not record the catalog copy alerts (%s)", type(err).__name__)
             await session.commit()
 
     @staticmethod
