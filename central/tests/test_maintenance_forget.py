@@ -36,9 +36,7 @@ T0 = datetime(2026, 11, 1, 2, 30, tzinfo=UTC)
 
 
 @pytest.fixture
-async def world(
-    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
-) -> World:
+async def world(session_factory: async_sessionmaker[AsyncSession], tmp_path: Path) -> World:
     return await make_world(session_factory, FakeAccess(tmp_path))
 
 
@@ -211,9 +209,7 @@ async def test_policy_forgets_by_ids_and_keeps_the_rest(world: World) -> None:
     assert len(forgets) == 1 and len(forgets[0]) == 1 + 14  # 7 copies, data and meta each
     assert all("--prune" not in c and not any(a.startswith("--keep") for a in c) for c in calls)
     async with world.sessions() as db:
-        entry = await db.scalar(
-            select(AuditEntry).where(AuditEntry.action == "maintenance.forget")
-        )
+        entry = await db.scalar(select(AuditEntry).where(AuditEntry.action == "maintenance.forget"))
     assert entry is not None and entry.detail["forgotten"] == 7
 
 
@@ -329,20 +325,16 @@ async def test_reconcile_cases(world: World) -> None:
         db.add(orphan_op)
         await db.commit()
     tags = [f"fw-stack={world.stack_id}", f"fw-op={orphan_op.id}"]
-    state["snapshots"].append(
-        snap(hexid(50, "d"), T0 + timedelta(days=1, minutes=35), host=host, tags=[*tags, "fw-kind=data"])
-    )
+    at = T0 + timedelta(days=1, minutes=35)
+    state["snapshots"].append(snap(hexid(50, "d"), at, host=host, tags=[*tags, "fw-kind=data"]))
     # 4. the central's metadata write of a meta_pending copy
     pending_id, pending_op = await add_copy(
         world, T0 + timedelta(days=1, hours=1), data_id=hexid(60, "d"), status="meta_pending"
     )
     ptags = [f"fw-stack={world.stack_id}", f"fw-op={pending_op}"]
-    state["snapshots"].append(
-        snap(hexid(60, "d"), T0 + timedelta(days=1, hours=1), host=host, tags=[*ptags, "fw-kind=data"])
-    )
-    state["snapshots"].append(
-        snap(hexid(60, "e"), T0 + timedelta(days=1, hours=1), host=host, tags=[*ptags, "fw-kind=meta"])
-    )
+    at = T0 + timedelta(days=1, hours=1)
+    state["snapshots"].append(snap(hexid(60, "d"), at, host=host, tags=[*ptags, "fw-kind=data"]))
+    state["snapshots"].append(snap(hexid(60, "e"), at, host=host, tags=[*ptags, "fw-kind=meta"]))
     # 5. unknown: forged tags, control characters in the host name, very long values
     state["snapshots"].append(
         snap(
@@ -501,7 +493,7 @@ def _history(rng: random.Random) -> list[CopyRecord]:
 
 @pytest.mark.parametrize("seed", range(50))
 def test_daily_application_equals_one_plan(seed: int) -> None:
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - reproducible test data
     history = _history(rng)
     policy = RetentionPolicy(
         keep_last=rng.choice([0, 0, 2]),

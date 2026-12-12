@@ -20,7 +20,9 @@ from tests.maintenance_fixtures import FakeAccess, World, make_world
 NOW = datetime(2026, 12, 6, 5, 0, tzinfo=UTC)
 
 
-def result(code: int, summary: dict[str, object] | None = None, *, timed_out: bool = False) -> mr.Result:
+def result(
+    code: int, summary: dict[str, object] | None = None, *, timed_out: bool = False
+) -> mr.Result:
     out = json.dumps({"message_type": "summary", **summary}).encode() if summary else b""
     return mr.Result(code, out, "Fatal: something at /srv/example.test/ferryway", timed_out)
 
