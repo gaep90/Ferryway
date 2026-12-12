@@ -1082,10 +1082,13 @@ class RestoreService(ChildLifecycle):
             )
             r.accepted_warnings = sorted(set(accept_warnings))
             r.confirm_overwrite_files = bool(confirm_overwrite_files)
-            for it in r.items:
-                if it.get("target") in confirm_nonempty or it.get("source") in confirm_nonempty:
-                    it["overwrite_confirmed"] = True
-            r.items = [dict(it) for it in r.items]
+            # New dicts (not changed in place: the JSON column would not see the change).
+            r.items = [
+                {**it, "overwrite_confirmed": True}
+                if it.get("target") in confirm_nonempty or it.get("source") in confirm_nonempty
+                else dict(it)
+                for it in r.items
+            ]
             parent = Operation(
                 type=m.TYPE_RESTORE,
                 node_id=r.target_node_id,

@@ -9,6 +9,7 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
+import { ApiError } from "@/api/client";
 import { errorKey } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import { usePolling } from "@/lib/polling";
@@ -24,6 +25,8 @@ const claims = ref<StackClaim[]>([]);
 const error = ref("");
 const typed = ref("");
 const anywayOpen = ref(false);
+/** Why the central refused "start anyway" (the arrival node still runs it, or cannot tell). */
+const anywayRefused = ref("");
 const id = computed(() => String(route.params.id));
 
 let force = false;
@@ -68,7 +71,16 @@ async function again(kind: "undo" | "retry") {
 
 async function startAnyway(code: string) {
   if (!restore.value) return;
-  await restoresApi.startAnyway(restore.value.id, typed.value, code);
+  anywayRefused.value = "";
+  try {
+    await restoresApi.startAnyway(restore.value.id, typed.value, code);
+  } catch (err) {
+    if (err instanceof ApiError && (err.code === "arrival_running" || err.code === "arrival_unreachable")) {
+      anywayRefused.value = t(`restore.startAnywayRefused.${err.code}`);
+      return;
+    }
+    throw err;
+  }
 }
 
 async function forget(claim: StackClaim) {
@@ -138,6 +150,7 @@ async function forget(claim: StackClaim) {
 
     <section v-if="actions.length || (auth.isAdmin && isLive(restore) && restore.state === 'started')" class="space-y-2" data-testid="restore-actions">
       <UiInput v-if="actions.includes('startAnyway') || claims.length" v-model="typed" :label="t('restore.wizard.typeName')" autocomplete="off" />
+      <UiAlert v-if="anywayRefused" variant="warning" data-testid="start-anyway-refused">{{ anywayRefused }}</UiAlert>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="actions.includes('undo')" data-testid="action-undo" @click="again('undo')">{{ t("restore.actions.undo") }}</UiButton>
         <UiButton v-if="actions.includes('retry')" variant="secondary" data-testid="action-retry" @click="again('retry')">{{ t("restore.actions.retry") }}</UiButton>

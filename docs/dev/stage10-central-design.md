@@ -445,6 +445,56 @@ Points settled while building; none changes an owner decision.
     and every other `./dev` toolchain container mounts the whole checkout: a toolchain container
     running at the same time makes the agent's in-use rule refuse the bind targets (correctly).
 
+### Review fixes (12 Dec)
+
+56. **Cancel while `waiting_portainer`.** The run stays paused until `_portainer_wait` holds every
+    lock of the run again (target, origin when reachable, repository), retried by the sweep; then
+    the rollback as for "created nothing" with `cancelled`. The rollback's arrival `stack.stop`
+    carries `rollback = true` and goes out although the parent is cancelled (like a start).
+57. **Start anyway** (`POST /restores/{id}/start-anyway`) sends `stack.start{HELD,
+    hold_operation_id}` (the stop that held the stack; the listed containers are the agent's
+    fallback when the hold is gone), never `LISTED` alone, so a relocate hold is released. It
+    applies after `rollback_blocked`, `hold_lost`, `not_healthy` (not after the switch),
+    `data_failed`, `data_refused`, an origin restart not healthy (`origin_not_healthy`) and a
+    stop whose unknown outcome an administrator closed (`stop_unknown`: the hold id is that
+    stop's id). In mode 3 the arrival node must be connected and send a new inventory within
+    45 s (`arrival_unreachable` otherwise), which must show no running container of the
+    expected or recreated key (`arrival_running`). Default adopted: refused while the arrival
+    node is unreachable (the design's rule; whether an owner may override it is an owner
+    question).
+58. **Per-item overwrite (point 20).** `RestoreDataItem.overwrite_nonempty = 310` (proto, added).
+    Mode 3 sends the operation's flag false and the item's flag true for the targets ticked at
+    the start only; mode 1 keeps the operation's flag (the stack's own targets); an agent
+    without the field refuses every non-empty target (`TARGET_NOT_EMPTY`), the safe side.
+59. **Central restart.** Pending children of a step that moves forward (`volumes`, `images`,
+    `stop`, `data`, `recreate`) end `failed` (`central_restarted`) at startup and are never sent;
+    a pending start or rollback child still goes out.
+60. **Remnants after the purge.** The purge clears `stack_key_claim.restore_id`; a remnant stop
+    needs only the claim (its frame is built without the restore row). A remnant whose last stop
+    failed less than an hour ago is neither stopped nor alerted again.
+61. **Sweep.** Each open restore and each plan being checked advances in its own task; `close()`
+    makes every wait end at once and awaits the tasks (a task still running after 10 s is
+    cancelled, then awaited) before the database goes away.
+62. **Smaller rules.** The recheck fails `preflight_stale` when the target's fresh inventory does
+    not arrive. Checks carry a generation: an older run of the checks creates no child. A child
+    for the origin goes out only while the origin is the stack's node (`origin_moved`). The
+    rollback's arrival stop uses the key the recreate returned, even when it failed. The
+    Portainer CHECK start on `STACK_UNKNOWN` counts as "created nothing". After the switch a
+    definition read is requested on the arrival node. Networks are compared by driver, subnets,
+    gateways and parent interface. `close_child` checks that the operation belongs to the restore
+    and audits in the closing transaction. Hold states are read under a row lock.
+63. **Portainer adoption (changes point 44).** A stack with the expected name on the arrival
+    environment is adopted only when this run already sent a create (`portainer_create_sent`, an
+    answer may have been lost); otherwise it belongs to someone else and the agent route is used
+    (`portainer_refused`).
+64. **Portainer route test is conservative.** Without a YAML parser, any value starting with
+    `./`, `../` or `~/` (short or long volume syntax, quoted or not) and any `env_file`, `extends`,
+    `include` or `build` key, also as the first key of a list item, sends the copy to the agent
+    route.
+65. **Not done: the `safety_copy` downtime-estimate yellow.** Stage 6 estimates only a first copy
+    and has no size read of volumes and binds (`included_bytes` is null), and the safety copy is
+    never a first copy. Left until stage 6 offers an estimate.
+
 ## Concepts
 
 | Mode | `mode` value | Target node | Stack touched | Identity | Specification row |
@@ -804,8 +854,8 @@ Sequence after `start`. Gates are in bold.
      on a node that is not its current node (specification, single node guarantee).
    - A failure (`STOP`, `POLICY`, `JOURNAL`) fails the parent: the agent already started again
      what it stopped.
-4. **Write:** `restore.data{stack_key = "", items (VOLUME and BIND), overwrite_nonempty = true for
-   the ticked targets only}`.
+4. **Write:** `restore.data{stack_key = "", items (VOLUME and BIND), overwrite_nonempty = false}`,
+   each ticked target with its own `RestoreDataItem.overwrite_nonempty = true` (point 58).
 5. **Recreate:**
    - Portainer route: the central creates the Portainer stack (point 26), then sends
      `stack.start{CHECK, stack_key = expected key}`.
@@ -1004,6 +1054,10 @@ Audit rows hold ids and names only.
   The parameters are the container name and its last state, as the hook expects.
 - `alerts.stack_restarted` closes it when a later start of that stack (a restore start, a backup
   restart, an origin restart) is healthy.
+- `stack_not_restarted` also when an administrator closes an origin `stack.stop` of mode 3 whose
+  outcome was unknown (reason `stop_outcome_unknown`, no container list: a relocate hold may keep
+  the stack down there), and when "start anyway" ends not healthy (reason `not_healthy`); a
+  healthy "start anyway" raises `stack_restarted`.
 - `operation_unknown`: children, through the stage 6 rule (1 h).
 - No other alert is raised by a restore: restores are interactive and their outcome is on the page.
   The new event for point 31 is a request to stage 7 (integration points).

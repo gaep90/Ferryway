@@ -31,9 +31,11 @@ from tests.stage6 import (
 Answer = Callable[[pb.Operation], pb.OperationResult | None]
 
 
-def add_copy(client: TestClient, stack_key: str = "compose:example") -> UUID:
+def add_copy(
+    client: TestClient, stack_key: str = "compose:example", repo_id: UUID = REPO_ID
+) -> UUID:
     """A copy of the stack (status ok, manifest with a volume and a bind folder) in the
-    stack's repository ``REPO_ID``."""
+    stack's repository (``REPO_ID`` unless given)."""
     runtime = runtime_of(client)
 
     async def go() -> UUID:
@@ -47,12 +49,12 @@ def add_copy(client: TestClient, stack_key: str = "compose:example") -> UUID:
                 .limit(1)
             )
             stack_id, node_id = stack.id, stack.node_id
-        await add_repository(runtime, stack_id, REPO_ID)
+        await add_repository(runtime, stack_id, repo_id)
         async with runtime.session_factory() as db:
             copy = BackupCopy(
                 id=uuid7(),
                 stack_id=stack_id,
-                repository_id=REPO_ID,
+                repository_id=repo_id,
                 node_id=node_id,
                 kind="manual",
                 data_snapshot_id=SNAP_1,

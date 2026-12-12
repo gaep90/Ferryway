@@ -7,10 +7,12 @@ Events raised (severity from the specification's alert table, stage 7 design):
 
 - ``stack_not_restarted`` (critical, lasting, key ``stack:<id>``): the in-place start is not
   healthy; the stack recreated on another node is not healthy and nothing was rolled back;
-  the origin is not healthy after a rollback; the rollback is blocked (both nodes down).
+  the origin is not healthy after a rollback; the rollback is blocked (both nodes down); an
+  administrator closed a mode 3 origin stop whose outcome was unknown (``stop_outcome_unknown``:
+  a relocate hold may keep it down); "start anyway" is not healthy.
   Parameters: container names and their last state.
 - ``stack_restarted`` (closes ``stack_not_restarted``): a later start of that stack by a
-  restore is healthy.
+  restore, or "start anyway", is healthy.
 - ``operation_unknown`` (warning): a child operation's outcome is unknown for an hour (stage 6
   rule).
 - ``stack_running_on_left_node`` (high, instant, key ``stack:<id>``; requested from stage 7,

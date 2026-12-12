@@ -2496,6 +2496,10 @@ const it: MessageSchema = {
       targets_not_empty: "Queste destinazioni non sono vuote e verranno sovrascritte: {targets}.",
       targets_exist: "Queste destinazioni esistono già: {targets}.",
     },
+    startAnywayRefused: {
+      arrival_running: "Il nodo di destinazione esegue ancora container di questo stack: fermali lì, poi riprova.",
+      arrival_unreachable: "Il nodo di destinazione non ha inviato un nuovo inventario, quindi Ferryway non può sapere se lo stack è ancora in esecuzione lì. Riprova quando il nodo è connesso.",
+    },
   },
 };
 

@@ -134,6 +134,17 @@ describe("restore helpers", () => {
       "startAnyway",
     ]);
     expect(failureActions(restore({ state: "started", run_state: "succeeded" }))).toEqual([]);
+    // The origin restart after a rollback was not healthy, or a stop closed by an administrator.
+    expect(
+      failureActions(restore({ state: "started", run_state: "failed", failure_reason: "recreate_failed", mode: "full_stack", result: { origin_not_healthy: true } })),
+    ).toEqual(["retry", "startAnyway"]);
+    expect(
+      failureActions(restore({ state: "started", run_state: "failed", failure_reason: "origin_stop_failed", mode: "full_stack", result: { stop_unknown: COPY } })),
+    ).toEqual(["retry", "startAnyway"]);
+    // After the switch the stack lives on the arrival node: nothing to start on the origin.
+    expect(
+      failureActions(restore({ state: "started", run_state: "failed", failure_reason: "not_healthy", mode: "full_stack", switched_at: "2026-12-09T05:12:00Z" })),
+    ).toEqual(["retry"]);
   });
 });
 

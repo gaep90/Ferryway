@@ -4,8 +4,9 @@ the claims, step-up and typed name, grants, backups during a restore, central re
 the leak rules. Every value is invented."""
 
 import logging
+import threading
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -27,11 +28,14 @@ from tests.agents import EnrolledNode, add_node, agent_client, send, wait_until
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
+    CSRF,
     Admin,
     Clock,
     complete_setup,
+    enrol_user,
     install_clock,
     login,
+    other_client,
     running,
     session_of,
     step_up,
@@ -206,6 +210,15 @@ def test_new_volumes_end_to_end(env: Env) -> None:
         grants = env.rows(select(DataGrant))
         modes = {g.mode for g in grants}
         assert modes == {"read"}, modes
+        # expires_at = delivery deadline + the child's timeout + 10 min (design point 4).
+        from ferryway_central.restores import children as rchildren
+        from ferryway_central.restores import model as rmodel
+
+        for g in grants:
+            op = env.rows(select(Operation).where(Operation.id == g.operation_id))[0]
+            assert op.sent_at is not None
+            want = op.sent_at + rmodel.DELIVERY + rchildren.child_timeout(op) + rmodel.GRANT_MARGIN
+            assert g.expires_at == want, (op.type, g.expires_at, want)
         assert not env.rows(select(ResourceLock))
 
 
@@ -1351,3 +1364,418 @@ def test_full_stack_needs_every_non_empty_target_confirmed(env: Env) -> None:
             headers=step_up(env.c, env.admin.secret),
         )
         assert r.status_code == 202, r.text
+        body_ = run_to_end(env, [a, b], rid)
+        assert body_["run_state"] == "succeeded", body_["failure_reason"]
+        # Only the ticked targets may be written while not empty (point 20), item by item.
+        data = b.of_type("restore.data")[0].restore_data
+        assert not data.overwrite_nonempty
+        flagged = {i.target or i.source for i in data.items if i.overwrite_nonempty}
+        assert flagged == set(targets), (flagged, targets)
+        check = b.of_type("restore.data.check")[0].restore_data_check
+        assert not any(i.overwrite_nonempty for i in check.items)
+
+
+# --- review fixes --------------------------------------------------------------------------------
+
+
+def _hold_node(env: Env, node_id: UUID) -> UUID:
+    """Another operation holds the node's lock (as a backup of another stack would)."""
+    from ferryway_central.db.models_operations import LockMode, LockResource
+
+    runtime = runtime_of(env.client)
+
+    async def go() -> UUID:
+        async with runtime.session_factory() as db:
+            op = Operation(
+                type="inventory",
+                node_id=node_id,
+                status="running",
+                requested_by="system",
+                deadline_at=env.c.now + timedelta(days=1),
+            )
+            db.add(op)
+            await db.flush()
+            db.add(
+                ResourceLock(
+                    resource_type=LockResource.NODE.value,
+                    resource_id=node_id,
+                    operation_id=op.id,
+                    mode=LockMode.EXCLUSIVE.value,
+                )
+            )
+            await db.commit()
+            return op.id
+
+    result: UUID = call(env.client, go)
+    return result
+
+
+def _release_node(env: Env, op_id: UUID) -> None:
+    from sqlalchemy import delete
+
+    runtime = runtime_of(env.client)
+
+    async def go() -> None:
+        async with runtime.session_factory() as db:
+            await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op_id))
+            await db.commit()
+
+    call(env.client, go)
+
+
+def test_cancel_while_waiting_for_portainer_takes_every_lock_first(
+    portainer_env: tuple[Env, CreatingPortainer],
+) -> None:
+    env, fake = portainer_env
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+
+        def outage(op: pb.Operation) -> pb.OperationResult | None:
+            fake.fake.down = True
+            return default_answer(op)
+
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"restore.data": outage})
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: env.restore(rid)["phase"] == "waiting_portainer")
+        blocker = _hold_node(env, UUID(na.node_id))
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 200, r.text
+        # The origin's lock is taken by someone else: the run stays paused, nothing is sent.
+        for _ in range(40):
+            a.step(0.05)
+            b.step(0.05)
+        assert env.restore(rid)["phase"] == "waiting_portainer"
+        assert not b.of_type("stack.stop") and not a.of_type("stack.start")
+        _release_node(env, blocker)
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "cancelled", (body["failure_reason"], body["steps"])
+        # The rollback as for "created nothing": the arrival stop, then the origin start.
+        stop = b.of_type("stack.stop")[0].stack_stop
+        assert stop.purpose == pb.STACK_HOLD_PURPOSE_RELOCATE and stop.set_restart_policy_no
+        start = a.of_type("stack.start")[0].stack_start
+        assert start.mode == pb.STACK_START_MODE_HELD
+        assert start.hold_operation_id == a.of_type("stack.stop")[0].operation_id
+        parent = body["operation_id"]
+        assert not [lk for lk in env.rows(select(ResourceLock)) if str(lk.operation_id) == parent]
+
+
+def _post_while_pumping(env: Env, agents: list[FakeAgent], url: str, body: dict[str, Any]) -> Any:
+    """A request that waits for a node (start anyway reads a fresh inventory) while the
+    fake agents answer."""
+    out: list[Any] = []
+    headers = step_up(env.c, env.admin.secret)
+    worker = threading.Thread(
+        target=lambda: out.append(env.client.post(url, json=body, headers=headers))
+    )
+    worker.start()
+    pump(agents, lambda: bool(out), 60)
+    worker.join()
+    return out[0]
+
+
+def test_start_anyway_after_rollback_blocked(env: Env) -> None:
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client)
+
+        def failed(op: pb.Operation) -> pb.OperationResult | None:
+            if op.type == "restore.stack.recreate":
+                return pb.OperationResult(
+                    outcome=pb.OPERATION_OUTCOME_FAILED,
+                    detail="start",
+                    restore_stack_recreate=pb.RestoreStackRecreateResult(
+                        failure=pb.RESTORE_FAILURE_START,
+                        stack_key="compose:example",
+                        containers=[pb.RestoreContainerState(name="example-app-1")],
+                    ),
+                )
+            return pb.OperationResult(
+                outcome=pb.OPERATION_OUTCOME_FAILED,
+                detail="docker",
+                stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_DOCKER),
+            )
+
+        a = FakeAgent(wa)
+        b = FakeAgent(
+            wb,
+            inventory=empty_inventory(),
+            answers={"restore.stack.recreate": failed, "stack.stop": failed},
+        )
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["failure_reason"] == "rollback_blocked", body
+        assert not a.of_type("stack.start")
+        url = f"/api/v1/restores/{rid}/start-anyway"
+        # A fresh inventory of the arrival node shows the stack running: refused.
+        env.c.advance(seconds=31)
+        b.inventory = fx.default_inventory(inventory_id="inv-arrival")
+        r = _post_while_pumping(env, [a, b], url, {"name": "example"})
+        assert r.status_code == 409 and r.json()["code"] == "arrival_running", r.text
+        assert not a.of_type("stack.start")
+        # Nothing runs there any more: the origin's hold is released (HELD, not LISTED).
+        env.c.advance(seconds=31)
+        b.inventory = empty_inventory()
+        r = _post_while_pumping(env, [a, b], url, {"name": "example"})
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: bool(a.of_type("stack.start")))
+        start = a.of_type("stack.start")[0].stack_start
+        assert start.mode == pb.STACK_START_MODE_HELD
+        assert start.hold_operation_id == a.of_type("stack.stop")[0].operation_id
+        assert list(start.containers) == ["example-app-1", "example-db-1"]
+        pump([a, b], lambda: ("restarted", na.node_id) in env.alerts.events)
+        actions = [e.action for e in env.rows(select(AuditEntry))]
+        assert actions.count("restore.start_anyway") == 1
+
+
+def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client)
+        a = FakeAgent(wa)
+        b = FakeAgent(
+            wb,
+            inventory=empty_inventory(),
+            answers={
+                "restore.stack.recreate": lambda op: (
+                    setattr(b, "inventory", fx.default_inventory()) or default_answer(op)
+                )
+            },
+        )
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        assert run_to_end(env, [a, b], rid)["run_state"] == "succeeded"
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        purged = call(env.client, runtime.restores.purge, env.c.now + timedelta(days=181))
+        assert purged == 1
+        claims = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))
+        assert [(str(cl.node_id), cl.kind, cl.restore_id) for cl in claims] == [
+            (na.node_id, "remnant", None)
+        ]
+        # The remnant runs on node A: stopped again although its restore is gone. The stop
+        # fails; the next inventories within the hour neither repeat it nor alert again.
+        a.answers["stack.stop"] = lambda op: pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_DOCKER),
+        )
+        stops = len(a.of_type("stack.stop"))
+        send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-1")))
+        pump([a, b], lambda: len(a.of_type("stack.stop")) == stops + 1)
+        assert a.of_type("stack.stop")[-1].stack_stop.purpose == pb.STACK_HOLD_PURPOSE_RELOCATE
+        remnant_op = UUID(a.of_type("stack.stop")[-1].operation_id)
+        wait_until(
+            lambda: (
+                env.rows(select(Operation).where(Operation.id == remnant_op))[0].status == "failed"
+            )
+        )
+        alerts = env.alerts.kinds().count("running_left")
+        send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-2")))
+        for _ in range(20):
+            a.step(0.05)
+        assert len(a.of_type("stack.stop")) == stops + 1
+        assert env.alerts.kinds().count("running_left") == alerts
+        env.c.advance(seconds=3700)
+        send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-3")))
+        pump([a, b], lambda: len(a.of_type("stack.stop")) == stops + 2)
+
+
+def test_restart_never_sends_a_pending_forward_child(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        held: list[pb.Operation] = []
+
+        def wait(op: pb.Operation) -> pb.OperationResult | None:
+            held.append(op)
+            return None
+
+        a = FakeAgent(ws, answers={"restore.data": wait})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(held))
+        data = UUID(held[0].operation_id)
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        restores = runtime.restores
+
+        async def restart_before_sending() -> None:
+            # As if the central had stopped right after creating the child: still pending.
+            async with runtime.session_factory() as db:
+                op = await db.get(Operation, data)
+                assert op is not None
+                op.status, op.sent_at, op.started_at = "pending", None, None
+                op.params = {**(op.params or {}), "retry_at": "2999-01-01T00:00:00+00:00"}
+                await db.commit()
+            await restores.recover()
+
+        call(env.client, restart_before_sending)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "central_restarted", (body["steps"], body["result"])
+        op = env.rows(select(Operation).where(Operation.id == data))[0]
+        assert op.status == "failed" and op.failure_reason == "central_restarted"
+        assert len(a.of_type("restore.data")) == 1, "never sent again"
+        assert a.of_type("stack.start"), "the failure path starts the stack"
+
+
+OBSERVER_PASSWORD = "test-only-user-pass-1"  # noqa: S105 - fake test value
+
+
+def test_observers_cannot_act_on_restores(env: Env) -> None:
+    r = env.client.post(
+        "/api/v1/users",
+        json={"username": "observer-example", "password": OBSERVER_PASSWORD, "role": "observer"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 201, r.text
+    some = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+    calls = [
+        ("post", "/api/v1/restores", {"stack_id": some, "copy_id": some, "mode": "in_place"}),
+        ("patch", f"/api/v1/restores/{some}", {"items": []}),
+        ("post", f"/api/v1/restores/{some}/check", None),
+        ("post", f"/api/v1/restores/{some}/start", {"name": "example"}),
+        ("post", f"/api/v1/restores/{some}/cancel", None),
+        ("post", f"/api/v1/restores/{some}/portainer-retry", None),
+        ("post", f"/api/v1/restores/{some}/route", {"route": "agent_description"}),
+        ("post", f"/api/v1/restores/{some}/start-anyway", {"name": "example"}),
+        ("post", f"/api/v1/restores/{some}/retry", None),
+        ("post", f"/api/v1/restores/{some}/undo", None),
+        ("post", f"/api/v1/restores/{some}/children/{some}/close", {"name": "example"}),
+        ("post", f"/api/v1/stacks/{some}/claims/{some}/forget", {"name": "example"}),
+    ]
+    with other_client(env.client, headers=dict(CSRF)) as browser:
+        enrol_user(browser, env.c, "observer-example", OBSERVER_PASSWORD)
+        for method, url, body in calls:
+            r = getattr(browser, method)(url, **({"json": body} if body is not None else {}))
+            assert r.status_code == 403, (url, r.status_code, r.text)
+
+
+def test_network_comparison() -> None:
+    from ferryway_central.restores.service import _network_differs
+
+    want = {
+        "driver": "macvlan",
+        "options": {"parent": "eth0"},
+        "ipam": [{"subnet": "192.0.2.0/24", "gateway": "192.0.2.1", "ip_range": ""}],
+    }
+    same = {
+        "driver": "macvlan",
+        "parent": "eth0",
+        "ipam": [{"subnet": "192.0.2.0/24", "gateway": "192.0.2.1", "ip_range": ""}],
+    }
+    assert not _network_differs(same, want)
+    assert _network_differs({**same, "driver": "bridge"}, want)
+    assert _network_differs({**same, "parent": "eth1"}, want)
+    other_subnet = [{"subnet": "198.51.100.0/24", "gateway": "198.51.100.1", "ip_range": ""}]
+    assert _network_differs({**same, "ipam": other_subnet}, want)
+    other_gw = [{"subnet": "192.0.2.0/24", "gateway": "192.0.2.254", "ip_range": ""}]
+    assert _network_differs({**same, "ipam": other_gw}, want)
+    # Settings the copy left to Docker are not compared.
+    assert not _network_differs(
+        {"driver": "bridge", "ipam": other_subnet},
+        {
+            "driver": "bridge",
+            "options": {},
+            "ipam": [],
+        },
+    )
+
+
+def test_two_restores_compete_for_one_node(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        other_key = next(k for k in env.stacks if k != "compose:example")
+        other_copy = add_copy(
+            env.client, stack_key=other_key, repo_id=UUID("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c")
+        )
+        held: list[pb.Operation] = []
+
+        def hold_first(op: pb.Operation) -> pb.OperationResult | None:
+            if not held:
+                held.append(op)
+                return None
+            return default_answer(op)
+
+        a = FakeAgent(ws, answers={"restore.data": hold_first})
+        # The second plan is checked first (its checks need the node's lock too).
+        second = plan(
+            env,
+            [a],
+            stack_id=env.stack_id(other_key),
+            copy_id=str(other_copy),
+            mode="new_volumes",
+            target_node_id=node.node_id,
+        )
+        reds = [c for c in env.restore(second)["checks"] if c["level"] == "red"]
+        assert not reds, reds
+        first = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(held))
+        yellow = [c["id"] for c in env.restore(second)["checks"] if c["level"] == "yellow"]
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{second}/start",
+            json={"accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        # The node is the first restore's: the second waits and sends nothing.
+        for _ in range(40):
+            a.step(0.05)
+        assert env.restore(second)["run_state"] == "waiting"
+        assert len(a.of_type("restore.data")) == 1
+        send(ws, pb.Frame(operation_result=default_answer(held[0])))
+        assert run_to_end(env, [a], first)["run_state"] == "succeeded"
+        assert run_to_end(env, [a], second)["run_state"] == "succeeded"
+        assert len(a.of_type("restore.data")) == 2
+        assert not env.rows(select(ResourceLock))

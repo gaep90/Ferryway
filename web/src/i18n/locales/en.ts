@@ -2497,6 +2497,10 @@ const en = {
       targets_not_empty: "These targets are not empty and will be overwritten: {targets}.",
       targets_exist: "These targets already exist: {targets}.",
     },
+    startAnywayRefused: {
+      arrival_running: "The target node still runs containers of this stack: stop them there first, then try again.",
+      arrival_unreachable: "The target node did not send a new inventory, so Ferryway cannot tell whether the stack still runs there. Try again when the node is connected.",
+    },
   },
 };
 

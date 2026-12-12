@@ -259,6 +259,11 @@ export function failureActions(r: RestoreDetail): ("undo" | "retry" | "startAnyw
   const reason = r.failure_reason ?? "";
   if (r.mode === "in_place" && r.safety_copy_id && r.data_written) out.push("undo");
   out.push("retry");
-  if (["rollback_blocked", "hold_lost", "not_healthy"].includes(reason)) out.push("startAnyway");
+  // The stack may be left stopped (same rule as the central's start-anyway): never after the
+  // switch of mode 3, where the stack already lives on the arrival node.
+  const result = r.result ?? {};
+  const leftDown =
+    ["rollback_blocked", "hold_lost", "not_healthy"].includes(reason) || Boolean(result.origin_not_healthy) || Boolean(result.stop_unknown);
+  if (leftDown && !r.switched_at) out.push("startAnyway");
   return out;
 }
