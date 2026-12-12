@@ -369,7 +369,7 @@ class ScheduleService:
                 schedule.next_run_at = next_run_after(times, now)
             if started:
                 newest = await db.scalar(
-                    select(func.max(ScheduleRun.created_at)).where(
+                    select(func.max(ScheduleRun.finished_at)).where(
                         ScheduleRun.status == RunStatus.SKIPPED.value
                     )
                 )

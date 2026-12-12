@@ -178,7 +178,7 @@ Settled while building (implementation of this contract; none changes an owner d
 
     | Hook | Stage 7 event (specification row) | Severity |
     | --- | --- | --- |
-    | `round_skipped(db, name, planned_at)` | `round_skipped` (Giro saltato); also for a run due during the recovery hold (Resolved 33) | high |
+    | `round_skipped(db, name, planned_at)` | `round_skipped` (Giro saltato); also for a run due during the recovery hold (Resolved 33) and a run that could not start (`start_failed`, Resolved 40) | high |
     | `rounds_on_time(db)` | closes `round_skipped` | – |
     | `stacks_skipped_node_unreachable(db, node, names)` | `stack_skipped_node_unreachable` | high |
     | `node_back_for_rounds(db, node_id)` | closes it | – |
@@ -301,7 +301,8 @@ Settled in the second review fixes:
     "run now" answer 409 for good. 10 minutes after it was created it is recorded `skipped`
     with reason `start_failed`, audited `schedule_run.skip`, with one `round_skipped` alert and
     the failure URL called (as a missed run, Resolved 17), never started late. A run that
-    started follows the close rule.
+    started follows the close rule. `rounds_on_time` looks at the newest skipped run's
+    `finished_at` (when its alert was raised), not its `created_at`.
 41. **The round re-check during the preparation.** Stage 6 re-checks after the fresh
     inventory read (`_prepare`); a `round_inactive` found there ends the operation `skipped`
     with no `backup_failed` alert, as the same re-check in `_start` and `_send` (a fifth small
@@ -329,8 +330,8 @@ Every id is a UUID v7. Growing tables expire after 180 days (specification), hou
   stack_id)` (a stack appears once in a round; it may be in several rounds). At most 500 items.
 - `schedule_runs`: id, schedule_id, trigger (`scheduled` | `manual`), planned_at (UTC; for a
   manual run the request time), started_at, finished_at, status (`running` | `succeeded` |
-  `partial` | `failed` | `cancelled` | `skipped`), reason (`central_off` | `central_stalled` for
-  skipped runs; null otherwise), requested_by (user id or `system`), max_parallel_nodes
+  `partial` | `failed` | `cancelled` | `skipped`), reason (`central_off` | `central_stalled` |
+  `recovery_hold` | `start_failed` for skipped runs; null otherwise), requested_by (user id or `system`), max_parallel_nodes
   (snapshot), cancel_requested_at, interrupted_at (Resolved 4), counts (`succeeded`, `failed`, `skipped`, `cancelled`,
   `unknown`), ping_kind (`success` | `failure` | null), ping_status (`none` | `pending` | `sent` |
   `failed` | `expired`), ping_error (fixed code from stage 7), ping_attempts, ping_at,
