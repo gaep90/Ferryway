@@ -1,10 +1,10 @@
 # Ferryway – status
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## State
-Phase 1. Stages 0–4 done. Stages 5, 6, 10 (agent side) and 11 built in parallel tracks and
-integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own track.
+Phase 1. Stages 0–4 done. Stages 5, 6, 7, 10 (agent side) and 11 built in parallel tracks and
+integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation and blue theme.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -59,6 +59,16 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
   locks on PostgreSQL, admission window 180 s, step messages as translated codes. Designs:
   stage 6 items 30–33, stage 10 points 24 and 29.
 
+- Integration of stage 7 and the web UI track (12 Dec, `main`, Alembic line 0001–0008):
+  - Stage 7: alerts (16 events of the specification plus `catalog_copy_failed`), dedupe and
+    "resolved" messages, Telegram and generic webhook channels (HMAC), retries, health endpoint
+    `/api/v1/health`, heartbeat ping sender (for stage 8), Alerts page. `docs/dev/stage7-design.md`.
+  - Web UI: sidebar with groups (Overview; Work; Infrastructure; System), collapsible, drawer on
+    phones, own blue `--fw-*` tokens with a contrast test; Alerts entry with the unread count.
+  - Wired: stage 6 backup hooks (raise and resolve), unknown outcome (alert worker), unknown
+    copies, catalog copy failures (stage 11), node and certificate events, failed sign-ins.
+    Revision `0008`: unique index on backup copies (repository, data snapshot).
+
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
   (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
@@ -71,12 +81,13 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Merge stage 7 (alerts) and set `Runtime.backup_alerts`; stages 8 (schedules, then
-   `notify_round_finished()` of the catalog copy) and 9 (retention, integrity: reconcile the
-   stage 5 in-memory maintenance lock with the stage 6 lock table).
-2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent).
+1. Stages 8 (schedules: call `alerts.round_skipped`, `round_summary`, the ping sender and the
+   catalog copy's `notify_round_finished()`) and 9 (retention, integrity: one repository lock;
+   `integrity_check_failed`, `destination_almost_full`).
+2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;
+   `stack_not_restarted` / `stack_restarted` hooks).
 3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).
-4. Stage 12 closing.
+4. Stage 12 closing (`agent_outdated` wiring, `master_key_check_due`).
 
 ## Before version 0 (repo goes public)
 - README, `docs/` (architecture, security, recovery), user manual, installation guide. Written
@@ -98,12 +109,16 @@ integrated on `main` (11 Dec, not pushed). Stage 7 (alerts) is still on its own 
   must use one.
 - The central never sends `repository_unreachable_grace_s`: the agent's 5-minute default
   applies (a node cut off from the central is bounded by min(5 min, downtime limit)).
-- `./dev py-test`: intermittent "unclosed database" ResourceWarning (1 run of 3 on 11 Dec)
-  and one run stalled; the stage 7 track fixes a node-monitor shutdown leak of this kind.
+- `./dev py-test`: intermittent "unclosed database" ResourceWarning in
+  `test_nodes.py::test_pending_certificate_activated_on_connect` (also on the pre-integration
+  `main`: 1 run of 4) and an occasional stall at the teardown of a `test_nodes.py` test (an
+  agent-channel task that does not end when cancelled). Stage 7's monitor and alert worker
+  now stop between runs; the channel handler still needs the same treatment.
 - Stage 10 integrator notes still open: 0 (stop/start operations), 2 (restore results in the
   journal; accepted ids are now kept on disk), 5 (log lines), 6 (shared health rule), 10
   (agent-written definition).
 - A stack with nothing to copy gets no copy (`nothing_to_copy`); a definition-only copy is an
   owner question (stage 6 open question 3).
-- No unique index on `(repository_id, data_snapshot_id)` yet (application check under the
-  repository lock); add it with the next migration once stage 7's chain is merged.
+- Alert events without a row in the specification: `catalog_copy_failed` (severity high by
+  default); destination down, repository missing and password mismatch only surface as
+  `backup_failed` / `catalog_copy_failed` (owner questions).
