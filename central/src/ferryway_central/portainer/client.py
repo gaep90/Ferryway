@@ -457,6 +457,26 @@ class PortainerClient:
         content: str = data["StackFileContent"]
         return content
 
+    async def create_standalone_string_stack(
+        self, endpoint_id: int, name: str, content: str, env: list[dict[str, str]]
+    ) -> int:
+        """``POST /api/stacks/create/standalone/string?endpointId=<id>`` (stage 10, restore
+        on a Portainer node): returns the new stack's ``Id``. The body holds the file and the
+        environment values: never logged; errors carry the status only."""
+        response = await self._request(
+            "POST",
+            "/api/stacks/create/standalone/string",
+            params={"endpointId": int(endpoint_id)},
+            body={"name": name, "stackFileContent": content, "env": env},
+        )
+        try:
+            data = response.json()
+        except ValueError:
+            raise PortainerError("Portainer's answer is not JSON", code="bad_answer") from None
+        if not isinstance(data, dict) or not isinstance(data.get("Id"), int):
+            raise PortainerError("unexpected stack answer", code="bad_answer")
+        return int(data["Id"])
+
     # --- Docker proxy (agent installation) --------------------------------------------
 
     def _docker(self, endpoint_id: int, path: str) -> str:

@@ -26,7 +26,7 @@
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -43,6 +43,7 @@ from ferryway_central.db.models import (
     StackKind,
     StackStatus,
 )
+from ferryway_central.db.models_restore import StackKeyClaim
 from ferryway_central.inventory import system_paths
 from ferryway_central.inventory.assembly import Assembled
 from ferryway_central.nodes import commands
@@ -78,6 +79,9 @@ class ApplyResult:
     skipped: list[str]
     stale: bool = False
     """True when the inventory was older than the stored one and not applied."""
+    remnants_running: list[UUID] = field(default_factory=list)
+    """Stage 10: open remnant claims of this node whose key has a running container or a
+    restart policy other than "no" (the restore stops them again, design point 31)."""
 
 
 def _clean_key(text: str) -> str | None:
@@ -336,8 +340,20 @@ async def apply(
         ):
             components.setdefault(comp.stack_id, []).append(comp)
     claimed = await _claim_standalone(db, inv, stacks, components, by_key)
+    # Stage 10: keys claimed by a restore (reserved for the stack being recreated here, or
+    # left here by a stack that moved) never become a Stack of this node.
+    claims = {
+        c.key: c
+        for c in await db.scalars(
+            select(StackKeyClaim).where(
+                StackKeyClaim.node_id == node_id, StackKeyClaim.closed_at.is_(None)
+            )
+        )
+    }
+    remnants_running: list[UUID] = []
 
     seen: set[UUID] = set()
+    seen_claims: set[str] = set()
     reads: list[ReadRequest] = []
     skipped: list[str] = []
     projects: set[str] = set()
@@ -362,6 +378,34 @@ async def apply(
             continue
         containers = item.get("containers", [])
         is_new = False
+        claim = claims.get(key)
+        if stack is None and claim is not None:
+            claim.detail = {
+                "containers": [
+                    {
+                        "name": str(c.get("name", ""))[:255],
+                        "state": str(c.get("state", ""))[:32],
+                        "restart_policy": str(c.get("restart_policy", ""))[:32],
+                    }
+                    for c in containers[:100]
+                ],
+                "volumes": sorted(
+                    {
+                        str(mt.get("source", ""))[:255]
+                        for c in containers
+                        for mt in c.get("mounts") or []
+                        if mt.get("type") == "volume"
+                    }
+                )[:100],
+                "seen_at": now.isoformat(),
+            }
+            if claim.kind == "remnant" and any(
+                c.get("state") == "running" or c.get("restart_policy") not in ("no", "")
+                for c in containers
+            ):
+                remnants_running.append(claim.id)
+            seen_claims.add(key)
+            continue
         if stack is None:
             stack = Stack(
                 node_id=node_id,
@@ -430,6 +474,11 @@ async def apply(
         ):
             reads.append(ReadRequest(stack.id, key, sig))
 
+    for key, claim in claims.items():
+        if key not in seen_claims and claim.kind == "remnant":
+            # The key is gone from the node: the remnant was removed by hand.
+            claim.closed_at, claim.closed_reason = now, "gone"
+
     missing = 0
     for stack in stacks:
         if stack.id in seen:
@@ -471,7 +520,7 @@ async def apply(
             len(skipped),
             ", ".join(sorted(set(skipped))),
         )
-    return ApplyResult(reads, len(seen), missing, skipped)
+    return ApplyResult(reads, len(seen), missing, skipped, remnants_running=remnants_running)
 
 
 async def current_signature(db: AsyncSession, stack: Stack) -> str:

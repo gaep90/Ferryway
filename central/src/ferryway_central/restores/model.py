@@ -1,0 +1,127 @@
+"""Constants of the restore: operation types, parent steps, child timeouts and codes."""
+
+from datetime import timedelta
+
+TYPE_RESTORE = "restore"
+TYPE_VOLUME_CREATE = "restore.volume.create"
+TYPE_NETWORK_CREATE = "restore.network.create"
+TYPE_DATA = "restore.data"
+TYPE_DATA_CHECK = "restore.data.check"
+TYPE_IMAGES_CHECK = "restore.images.check"
+TYPE_STACK_RECREATE = "restore.stack.recreate"
+TYPE_STACK_CHECK = "restore.stack.check"
+TYPE_STACK_STOP = "stack.stop"
+TYPE_STACK_START = "stack.start"
+
+CHILD_TYPES = frozenset(
+    {
+        TYPE_VOLUME_CREATE,
+        TYPE_NETWORK_CREATE,
+        TYPE_DATA,
+        TYPE_DATA_CHECK,
+        TYPE_IMAGES_CHECK,
+        TYPE_STACK_RECREATE,
+        TYPE_STACK_CHECK,
+        TYPE_STACK_STOP,
+        TYPE_STACK_START,
+    }
+)
+"""Agent operations owned by the restore service (the safety copy is a stage 6 ``backup``)."""
+
+READING_TYPES = frozenset(
+    {TYPE_DATA, TYPE_DATA_CHECK, TYPE_IMAGES_CHECK, TYPE_STACK_RECREATE, TYPE_STACK_CHECK}
+)
+"""Child types that read the repository: a stage 5 ``read`` grant each (design point 4)."""
+
+NON_REPOSITORY_TYPES = frozenset(
+    {
+        TYPE_RESTORE,
+        TYPE_STACK_STOP,
+        TYPE_STACK_START,
+        TYPE_VOLUME_CREATE,
+        TYPE_NETWORK_CREATE,
+        "restore.restart_policy",
+    }
+)
+"""Types for which stage 5 refuses any grant."""
+
+TIMEOUTS: dict[str, timedelta] = {
+    TYPE_VOLUME_CREATE: timedelta(minutes=2),
+    TYPE_NETWORK_CREATE: timedelta(minutes=2),
+    TYPE_DATA: timedelta(hours=24),
+    TYPE_DATA_CHECK: timedelta(minutes=10),
+    TYPE_IMAGES_CHECK: timedelta(minutes=30),
+    TYPE_STACK_CHECK: timedelta(minutes=30),
+    TYPE_STACK_RECREATE: timedelta(minutes=60),
+    TYPE_STACK_STOP: timedelta(minutes=10),
+    TYPE_STACK_START: timedelta(minutes=5),  # plus the health timeout
+}
+
+DELIVERY = timedelta(minutes=5)
+"""Delivery deadline of every child (stage 6)."""
+GRANT_MARGIN = timedelta(minutes=10)
+BUSY_RETRY = timedelta(seconds=30)
+ADMISSION_GRACE = timedelta(seconds=180)
+SILENCE = timedelta(seconds=90)
+UNKNOWN_ALERT_AFTER = timedelta(hours=1)
+PREFLIGHT_VALID = timedelta(minutes=30)
+DRAFT_LIFETIME = timedelta(hours=24)
+QUEUE_DEADLINE = timedelta(hours=12)
+PORTAINER_RETRY = timedelta(minutes=2)
+PORTAINER_WAIT = timedelta(hours=24)
+HOLD_IDLE = timedelta(minutes=60)
+INVENTORY_FRESH = timedelta(minutes=3)
+MAX_LOG_LINES = 10_000
+MAX_LOG_TEXT = 1024
+
+# Parent steps (operation_step rows), per mode.
+STEPS = {
+    "in_place": ("recheck", "safety_copy", "volumes", "stop", "data", "start", "close"),
+    "new_volumes": ("recheck", "volumes", "data", "close"),
+    "full_stack": (
+        "recheck",
+        "volumes",
+        "images",
+        "stop",
+        "data",
+        "recreate",
+        "switch",
+        "rollback",
+        "close",
+    ),
+}
+
+DATA_CHECK_CODES = frozenset(
+    {
+        "volume_missing",
+        "volume_not_local",
+        "in_use",
+        "used_outside_stack",
+        "target_not_empty",
+        "source_missing",
+        "system_path",
+        "unsupported_path",
+        "target_outside_stack",
+        "stack_unknown",
+        "own_container",
+        "repository",
+    }
+)
+"""restore.data failures reached before anything is written (``data_refused``)."""
+
+RECREATE_NOTHING_CODES = frozenset(
+    {
+        "stack_exists",
+        "image_unavailable",
+        "files_differ",
+        "unsafe_setting",
+        "definition_missing",
+        "definition_invalid",
+        "network_missing",
+        "volume_missing",
+        "repository",
+        "own_container",
+        "unsupported_path",
+    }
+)
+"""restore.stack.recreate failures that created no container (design, mode 3 table)."""

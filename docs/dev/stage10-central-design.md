@@ -366,6 +366,57 @@ owner decides otherwise.
     are central-side too and are excluded by their null `node_id`; the restore parent needs the
     type rule because its `node_id` is set.
 
+
+### Implementation notes (track build, 12 Dec)
+
+Points settled while building; none changes an owner decision.
+
+37. **Merge contract over the web section.** The track adds three routes (`/restores`,
+    `/stacks/:id/restore`, `/restores/:id`) and one menu entry. The remnant list, the
+    reverse-proxy reminder and the claims are on the progress page; the stack page block, the
+    per-copy "Restore" button and the Activity links are left to the integrator (the API
+    `GET /stacks/{id}/claims` and the wizard's `?copy=` and `?plan=` parameters exist). Every
+    string is under the `restore` namespace. The wizard creates the plan when the target is
+    chosen; items are edited on the checks step (each change runs the checks again).
+38. **Protocol details.** Added with the reserved numbers: `StackStopResult.stopped_at_unix_ms`,
+    `StackStartResult.healthy_at_unix_ms` (downtime), `StackHoldState.running` (relocate
+    containers found running), `RestoreItemResult.in_use_by_stack = 310`. Results of
+    `stack.*` travel in `JournalEntry.restore_result` (an `OperationResult`). The central
+    acknowledges every stored child result with `BackupResultAck` (generic "result stored").
+    A released hold has no acknowledgement: it stays in every `Resync` for 24 h.
+39. **Agent journal.** Restore and stack results and the holds use the stage 6 journal
+    directory (entry kind = operation type; a hold is the `stack.stop` entry, state `held`
+    until released, so the stage 6 prune never removes an active hold). The backup's recovery
+    and `Resync` skip the other kinds. An operation left running by an agent restart ends
+    `failed` ("interrupted"). The restore executor runs `stack.stop` and `stack.start` (one
+    slot, one id store, one journal); the backup gets a `Held` hook to refuse a held stack.
+40. **`restore.data.check` and missing volumes.** A volume target that does not exist yet
+    (mode 1 "create", modes 2 and 3) is reported on its item (`VOLUME_MISSING`, treated as
+    new and empty), not as a failure. Sources are still checked.
+41. **`restore.stack.check` without writing.** Files that differ are compared in a service
+    container that mounts only the existing roots read-only with the mount API (a missing
+    source is never created); the project model is read from a copy of the files written to
+    tmpfs mounts at the same paths. Files that differ fail the check only without
+    `confirm_overwrite_files`, after the host-access rule.
+42. **Admin close of an unknown child:** `POST /restores/{id}/children/{op}/close` (typed name,
+    step-up), then the failure path of that step. The parent advances on every child result
+    and on a 2 s sweep (the safety copy, a stage 6 backup, has no direct hook).
+43. **Point 31 trigger.** The central stops a remnant again when an inventory of its node shows
+    the key with a running container or a restart policy other than "no".
+44. **Portainer create.** The arrival environment's stacks are listed before every create
+    (not only after a lost answer): a stack with the expected name is adopted. A 409 switches
+    to the agent route (`portainer_refused`); unreachable or timeout pauses in
+    `waiting_portainer`. Cancelling while waiting goes to the rollback.
+45. **Mode 2 volumes** are created with the local driver, no options and the two restore
+    labels only (no bind-backed device, no Compose label).
+46. **Recheck** refreshes the target's inventory only (the origin's state is the stop's own
+    result).
+47. **`GET /restores/targets`** takes `stack_id` and `mode` (the copy does not change
+    eligibility in phase 1).
+48. **Integrator note 10 (agent-written definition) is not built here.** It changes the stage 6
+    backup (the definition written into the data snapshot by the agent at backup time) and is
+    listed as open for the backup track.
+
 ## Concepts
 
 | Mode | `mode` value | Target node | Stack touched | Identity | Specification row |

@@ -329,8 +329,16 @@ class Dispatcher:
         backups = self.runtime.backups
         return op_id is not None and backups is not None and await backups.owns(op_id)
 
+    async def _restore(self, op_id: UUID | None) -> bool:
+        """True when the frame is about a restore child (stage 10)."""
+        restores = self.runtime.restores
+        return op_id is not None and restores is not None and await restores.owns(op_id)
+
     async def on_accepted(self, conn: Connection, msg: pb.OperationAccepted) -> None:
         op_id = _uuid(msg.operation_id)
+        if op_id is not None and self.runtime.restores is not None and await self._restore(op_id):
+            await self.runtime.restores.on_accepted(conn, op_id)
+            return
         if op_id is not None and self.runtime.backups is not None and await self._long(op_id):
             await self.runtime.backups.on_accepted(conn, op_id)
             return
@@ -345,6 +353,9 @@ class Dispatcher:
             return
         if self.runtime.backups is not None and await self._long(op_id):
             await self.runtime.backups.on_rejected(conn, msg)
+            return
+        if self.runtime.restores is not None and await self._restore(op_id):
+            await self.runtime.restores.on_rejected(conn, msg)
             return
         reason = msg.reason
         if reason == pb.REJECT_REASON_BUSY:
@@ -413,6 +424,9 @@ class Dispatcher:
                 self._inventory_done[op_id] = assembled.inventory_id
         for read in result.reads:
             self.spawn(self._scheduled_read(read))
+        if self.runtime.restores is not None:  # stage 10: remnants found running
+            for claim_id in result.remnants_running:
+                self.spawn(self.runtime.restores.stop_remnant(claim_id))
 
     async def _scheduled_read(self, read: inventory_apply.ReadRequest) -> None:
         try:
@@ -426,6 +440,9 @@ class Dispatcher:
             return
         if self.runtime.backups is not None and await self._long(op_id):
             await self.runtime.backups.on_result(conn, msg)
+            return
+        if self.runtime.restores is not None and await self._restore(op_id):
+            await self.runtime.restores.on_result(conn, msg)
             return
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)

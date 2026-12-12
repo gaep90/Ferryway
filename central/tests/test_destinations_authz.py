@@ -363,10 +363,20 @@ def test_grant_type_and_node_must_fit_the_mode(w: World) -> None:
     # A write grant only for a backup, by the node of the repository's stack.
     assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "backup", write) == "created"
     assert _try_grant(w, w.b.node_id, w.stack_a, w.repo_a, "backup", write) == "grant_mismatch"
-    assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "restore", write) == "grant_mismatch"
+    restore = "restore.data"
+    assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, restore, write) == "grant_mismatch"
     # Read: a restore may run on another node (migration target, test node); a backup or an
     # operation that does not use a repository may not hold a read grant.
-    assert _try_grant(w, w.b.node_id, w.stack_a, w.repo_a, "restore", read) == "created"
+    assert _try_grant(w, w.b.node_id, w.stack_a, w.repo_a, "restore.data", read) == "created"
     assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, "backup", read) == "grant_mismatch"
-    for type_ in ("inventory", "definition.read", "stack.size"):
+    # Stage 10: the restore parent and the children that never read the repository.
+    for type_ in (
+        "inventory",
+        "definition.read",
+        "stack.size",
+        "restore",
+        "stack.stop",
+        "stack.start",
+        "restore.volume.create",
+    ):
         assert _try_grant(w, w.a.node_id, w.stack_a, w.repo_a, type_, read) == "grant_mismatch"

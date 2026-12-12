@@ -174,7 +174,7 @@ def start_operation(
         now = utcnow()
         async with env.runtime.session_factory() as db:
             op = Operation(
-                type="backup" if mode == GrantMode.WRITE else "restore",
+                type="backup" if mode == GrantMode.WRITE else "restore.data",
                 node_id=UUID(str(node_id)),
                 stack_id=stack_id,
                 status=status.value,

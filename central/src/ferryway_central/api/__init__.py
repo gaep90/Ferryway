@@ -19,6 +19,7 @@ from ferryway_central.api import (
     users,
 )
 from ferryway_central.api import recovery as recovery_api
+from ferryway_central.api import restores as restores_api
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(setup.router)
@@ -36,3 +37,4 @@ router.include_router(recovery_api.router)
 router.include_router(alerts_api.router)
 router.include_router(schedules.router)
 router.include_router(maintenance.router)
+router.include_router(restores_api.router)

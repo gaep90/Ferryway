@@ -13,6 +13,9 @@ import OverviewView from "@/views/OverviewView.vue";
 import ScheduleDetailView from "@/views/ScheduleDetailView.vue";
 import ScheduleRunView from "@/views/ScheduleRunView.vue";
 import SchedulesView from "@/views/SchedulesView.vue";
+import RestoreProgressView from "@/views/RestoreProgressView.vue";
+import RestoresView from "@/views/RestoresView.vue";
+import RestoreWizardView from "@/views/RestoreWizardView.vue";
 import SettingsView from "@/views/SettingsView.vue";
 import SetupView from "@/views/SetupView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
@@ -48,6 +51,10 @@ export const routes: RouteRecordRaw[] = [
   { path: "/schedules", name: "schedules", component: SchedulesView },
   { path: "/schedules/:id", name: "schedule", component: ScheduleDetailView },
   { path: "/schedule-runs/:id", name: "schedule-run", component: ScheduleRunView },
+  // Stage 10: restore (menu page, wizard, progress).
+  { path: "/restores", name: "restore", component: RestoresView },
+  { path: "/stacks/:id/restore", name: "restore-wizard", component: RestoreWizardView, meta: { admin: true } },
+  { path: "/restores/:id", name: "restore-run", component: RestoreProgressView },
   { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },
 ];
 

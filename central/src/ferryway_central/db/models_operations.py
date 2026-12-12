@@ -181,6 +181,8 @@ class BackupCopy(Entity):
     forget_operation_id: Mapped[UUID | None]
     warnings: Mapped[list[str] | None] = mapped_column(JSON)
     """Stage 9 warning codes: ``copy_time_mismatch``, ``meta_missing``."""
+    restore_id: Mapped[UUID | None]
+    """The restore whose safety copy this is (``pre_restore``; stage 10)."""
 
 
 Index(

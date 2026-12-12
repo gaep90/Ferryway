@@ -1,0 +1,223 @@
+import { flushPromises } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Component } from "vue";
+import enCatalog from "@/i18n/locales/en";
+import itCatalog from "@/i18n/locales/it";
+import { failureActions, needsStepUp, readiness, summaryLines, type RestoreDetail } from "@/lib/restores";
+import { useAuthStore } from "@/stores/auth";
+import RestoreProgressView from "@/views/RestoreProgressView.vue";
+import RestoreWizardView from "@/views/RestoreWizardView.vue";
+import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
+
+// Invented values only.
+const STACK = "0190a0b2-0000-7000-8000-0000000000c1";
+const NODE_A = "0190a0b2-0000-7000-8000-0000000000a1";
+const COPY = "0190a0b2-0000-7000-8000-0000000000d1";
+const PLAN = "0190a0b2-0000-7000-8000-0000000000f1";
+
+function restore(patch: Partial<RestoreDetail> = {}): RestoreDetail {
+  return {
+    id: PLAN,
+    state: "ready",
+    run_state: null,
+    mode: "in_place",
+    stack_id: STACK,
+    stack_name: "app-example",
+    copy_id: COPY,
+    copy_time: "2026-12-09T05:12:00Z",
+    source_node_id: NODE_A,
+    target_node_id: NODE_A,
+    target_node_name: "node-example",
+    operation_id: null,
+    created_at: "2026-12-10T10:00:00Z",
+    items: [
+      { kind: "volume", source: "app_data", target: "app_data", selected: true, create: false },
+      { kind: "bind", source: "/srv/app-example/cfg", target: "", selected: true, create: false },
+    ],
+    recreate_route: null,
+    route_reason: null,
+    skip_safety_copy: false,
+    checks: [
+      { id: "copy", level: "green", key: "restore.checks.copy_ok", params: {} },
+      { id: "safety_copy", level: "green", key: "restore.checks.safety_copy_ok", params: {} },
+    ],
+    checks_pending: false,
+    checked_at: new Date().toISOString(),
+    step: null,
+    phase: null,
+    origin_action: null,
+    data_written: false,
+    safety_copy_id: null,
+    switched_at: null,
+    downtime_ms: null,
+    failure_reason: null,
+    result: {},
+    steps: [],
+    children: [],
+    ...patch,
+  };
+}
+
+const target = (mode: string, eligible: boolean, own = true) => ({
+  node_id: NODE_A,
+  name: "node-example",
+  connected: eligible,
+  active: true,
+  eligible,
+  reason: eligible ? null : mode === "full_stack" ? "same_node" : "node_not_connected",
+  portainer: false,
+  architecture: "amd64",
+  agent_version: "0.1.0",
+  is_stack_node: own,
+});
+
+async function mountAs(component: Component, user: typeof ADMIN | typeof OBSERVER, path: string, locale: "en" | "it" = "en") {
+  const ctx = await mountApp(component, { path, locale });
+  useAuthStore().setUser(user);
+  await flushPromises();
+  return ctx;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  document.body.innerHTML = "";
+});
+
+describe("restore helpers", () => {
+  it("asks for step-up in modes 1 and 3 only", () => {
+    expect(needsStepUp("in_place")).toBe(true);
+    expect(needsStepUp("full_stack")).toBe(true);
+    expect(needsStepUp("new_volumes")).toBe(false);
+  });
+
+  it("blocks the start on red checks, unaccepted warnings and unticked targets", () => {
+    const r = restore({
+      mode: "full_stack",
+      checks: [
+        { id: "safety_copy", level: "red", key: "restore.checks.safety_copy_impossible", params: {} },
+        { id: "targets", level: "yellow", key: "restore.checks.targets_not_empty", params: { targets: ["app_data"] } },
+        { id: "recreate", level: "yellow", key: "restore.checks.files_differ", params: { files: ["/srv/a/compose.yaml"] } },
+      ],
+    });
+    const none = { accepted: [], ticked: [], overwriteFiles: false, skipSafety: false };
+    const blocked = readiness(r, none);
+    expect(blocked.ok).toBe(false);
+    expect(blocked.red.map((c) => c.id)).toEqual(["safety_copy"]);
+    expect(blocked.unaccepted).toEqual(["targets", "recreate"]);
+    expect(blocked.missingTicks).toEqual(["app_data"]);
+    expect(blocked.filesUnticked).toBe(true);
+    const all = { accepted: ["targets", "recreate"], ticked: ["app_data"], overwriteFiles: true, skipSafety: true };
+    expect(readiness(r, all).ok).toBe(true);
+  });
+
+  it("writes the confirmation in order for each mode", () => {
+    const ctx = { stack: "app-example", node: "node-b", origin: "node-a", date: "9 Dec", originReachable: true, safetyCopy: true };
+    expect(summaryLines(restore(), ctx).map((l) => l.key)).toEqual([
+      "restore.summary.safetyCopy",
+      "restore.summary.stopInPlace",
+      "restore.summary.overwrite",
+      "restore.summary.startAgain",
+    ]);
+    expect(summaryLines(restore(), { ...ctx, safetyCopy: false })[0]?.key).toBe("restore.summary.stopInPlace");
+    expect(summaryLines(restore({ mode: "new_volumes" }), ctx)[0]?.params.count).toBe(2);
+    const full = summaryLines(restore({ mode: "full_stack" }), { ...ctx, originReachable: false }).map((l) => l.key);
+    expect(full).toContain("restore.summary.originUnreachable");
+  });
+
+  it("offers the actions that match the failure", () => {
+    expect(failureActions(restore({ state: "started", run_state: "failed", failure_reason: "data_failed", data_written: true, safety_copy_id: COPY }))).toEqual([
+      "undo",
+      "retry",
+    ]);
+    expect(failureActions(restore({ state: "started", run_state: "failed", failure_reason: "rollback_blocked", mode: "full_stack" }))).toEqual([
+      "retry",
+      "startAnyway",
+    ]);
+    expect(failureActions(restore({ state: "started", run_state: "succeeded" }))).toEqual([]);
+  });
+});
+
+describe("restore wizard", () => {
+  it("disables a mode with its reason, then runs an in-place restore with the double tick, typed name and step-up", async () => {
+    const api = mockApi({
+      [`GET /stacks/${STACK}`]: { body: { id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "present" } },
+      [`GET /stacks/${STACK}/copies`]: {
+        body: [{ id: COPY, operation_id: null, repository_id: COPY, kind: "manual", data_snapshot_id: "a".repeat(64), meta_snapshot_id: "b".repeat(64), snapshot_time: "2026-12-09T05:12:00Z", size_bytes: 10, data_added_bytes: 1, file_count: 2, duration_s: 1, complete: true, unreadable_count: 0, downtime_ms: 1000, status: "ok", created_at: "2026-12-09T05:12:00Z" }],
+      },
+      "GET /restores/targets": (call) => ({
+        body: [target(call.query.get("mode") ?? "", call.query.get("mode") !== "full_stack")],
+      }),
+      "POST /restores": { status: 201, body: { restore_id: PLAN } },
+      [`GET /restores/${PLAN}`]: { body: restore() },
+      [`POST /restores/${PLAN}/start`]: { status: 202, body: { operation_id: PLAN } },
+    });
+    const { wrapper, router } = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore`);
+    await wrapper.get('[data-testid="next-copy"]').trigger("click");
+    expect(wrapper.get('[data-testid="mode-disabled-full_stack"]').text()).toContain("no other node");
+    expect(wrapper.get('[data-testid="mode-full_stack"]').attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="mode-in_place"]').setValue(true);
+    await wrapper.get('[data-testid="next-mode"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/restores")[0]?.body).toMatchObject({ stack_id: STACK, copy_id: COPY, mode: "in_place", target_node_id: null });
+    expect(wrapper.find('[data-testid="check-copy"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="next-checks"]').trigger("click");
+    expect(wrapper.get('[data-testid="summary"]').text()).toContain("safety copy");
+    const start = () => wrapper.get('[data-testid="start"]');
+    expect(start().attributes("disabled")).toBeDefined(); // typed name missing
+    await wrapper.get('[data-testid="typed-name"]').setValue("app-example");
+    expect(start().attributes("disabled")).toBeUndefined();
+    await wrapper.get('[data-testid="safety-copy"]').setValue(false);
+    expect(start().attributes("disabled")).toBeDefined(); // second tick required
+    await wrapper.get('[data-testid="skip-understood"]').setValue(true);
+    expect(start().attributes("disabled")).toBeUndefined();
+    await start().trigger("click");
+    await flushPromises();
+    expect(api.find("POST", `/restores/${PLAN}/start`)).toHaveLength(0); // step-up first
+    await wrapper.get('input[autocomplete="one-time-code"]').setValue("123456");
+    await wrapper.get('[data-testid="stepup-submit"]').trigger("click");
+    await flushPromises();
+    const call = api.find("POST", `/restores/${PLAN}/start`)[0];
+    expect(call?.headers["x-ferryway-totp"]).toBe("123456");
+    expect(call?.body).toMatchObject({ name: "app-example", skip_safety_copy: true });
+    expect(router.currentRoute.value.path).toBe(`/restores/${PLAN}`);
+  });
+});
+
+describe("restore progress", () => {
+  it("shows the failure, the safety copy undo and retry; observers get no buttons", async () => {
+    const failed = restore({ state: "started", run_state: "failed", failure_reason: "data_failed", data_written: true, safety_copy_id: COPY,
+      steps: [{ name: "data", state: "failed", started_at: null, finished_at: null, message: null }],
+      children: [{ id: COPY, type: "restore.data", state: "failed", node_id: NODE_A, failure_reason: "restic", progress: null }] });
+    mockApi({ [`GET /restores/${PLAN}`]: { body: failed } });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="failure"]').text()).toContain("partly restored");
+    expect(wrapper.find('[data-testid="action-undo"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="action-retry"]').exists()).toBe(true);
+    expect(wrapper.get('[data-testid="restore-children"]').text()).toContain("Write the data");
+    wrapper.unmount();
+    const obs = await mountAs(RestoreProgressView, OBSERVER, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(obs.wrapper.find('[data-testid="action-undo"]').exists()).toBe(false);
+  });
+
+  it("asks for the typed name before starting a blocked stack anyway", async () => {
+    const blocked = restore({ state: "started", run_state: "failed", failure_reason: "rollback_blocked", mode: "full_stack" });
+    mockApi({ [`GET /restores/${PLAN}`]: { body: blocked } });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`, "it");
+    await flushPromises();
+    expect(wrapper.get('[data-testid="failure"]').text()).toContain("entrambi i nodi");
+    expect(wrapper.get('[data-testid="action-start-anyway"]').attributes("disabled")).toBeDefined();
+  });
+});
+
+describe("restore catalogs", () => {
+  it("has every check key and failure in both languages", () => {
+    const checks = Object.keys(enCatalog.restore.checks);
+    expect(Object.keys(itCatalog.restore.checks)).toEqual(checks);
+    for (const key of ["copy_gone", "targets_not_empty", "unsafe_settings", "origin_unreachable", "names_exist", "images_unavailable"]) {
+      expect(checks).toContain(key);
+    }
+    expect(Object.keys(itCatalog.restore.failures)).toEqual(Object.keys(enCatalog.restore.failures));
+  });
+});

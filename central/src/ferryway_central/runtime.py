@@ -33,6 +33,7 @@ from ferryway_central.schedule.alerting import (
     unwired_ping,
 )
 from ferryway_central.schedule.hold import NotHeld, RoundsHold
+from ferryway_central.restores.alerting import LogRestoreAlerts, RestoreAlerts
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
     from ferryway_central.schedule.service import ScheduleService
+    from ferryway_central.restores.service import RestoreService
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)
@@ -123,6 +125,10 @@ class Runtime:
     """Rounds in progress (stage 8 ``ScheduleService`` adapter goes here)."""
     copies_in_use: CopiesInUse = field(default_factory=NoCopiesInUse, repr=False)
     """Copies held by started restores (stage 10 ``restores.open_copies`` adapter goes here)."""
+    restores: "RestoreService | None" = field(default=None, repr=False)
+    """Restores (stage 10); set by the application lifespan."""
+    restore_alerts: RestoreAlerts = field(default_factory=LogRestoreAlerts, repr=False)
+    """Alert hooks of the restore (stage 7 adapter goes here)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

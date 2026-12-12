@@ -66,6 +66,7 @@ from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery.copier import CatalogCopier
+from ferryway_central.restores.service import RestoreService
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import hooks as schedule_hooks
 from ferryway_central.schedule.finish import FinishedRun
@@ -208,6 +209,8 @@ def create_app(
         catalog = runtime.catalog = CatalogCopier(runtime)
         maintenance = runtime.maintenance = MaintenanceService(runtime)  # stage 9
         await maintenance.recover()
+        restores = runtime.restores = RestoreService(runtime)
+        await restores.recover()
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -249,6 +252,7 @@ def create_app(
             asyncio.create_task(catalog.run()),
             notifier_task,
             asyncio.create_task(schedules.run()),
+            asyncio.create_task(restores.run()),
         ]
         await maintenance.start()
         # Watched by the health check (any of them ended means a stuck service).
@@ -265,6 +269,7 @@ def create_app(
             await runtime.channels.close_all()
             await ops.close()
             await backups.close()
+            await restores.close()
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()

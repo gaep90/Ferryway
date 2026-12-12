@@ -364,9 +364,13 @@ class BackupService:
         schedule_id: UUID | None = None,
         retry_of: UUID | None = None,
         queue_deadline: timedelta | None = None,
+        parent_id: UUID | None = None,
+        restore_id: UUID | None = None,
     ) -> tuple[UUID, bool]:
         """Queue a backup of the stack; returns (operation id, queued behind other work).
-        ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own)."""
+        ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own).
+        ``parent_id``: the safety copy of a restore (stage 10), run under its parent's locks;
+        any other backup is refused while a restore of the stack is open."""
         now = utcnow()
         queue_until = now + (queue_deadline or m.QUEUE_DEADLINE)
         async with self.runtime.session_factory() as db:
@@ -383,6 +387,16 @@ class BackupService:
                 raise BackupRefusedError("node not found", code="not_found", status=404)
             if node.status != NodeStatus.ACTIVE.value:
                 raise BackupRefusedError("the node is revoked", code="node_revoked")
+            if parent_id is None and await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == stack_id,
+                    Operation.type == "restore",
+                    Operation.status.in_(m.ACTIVE),
+                )
+            ):
+                raise BackupRefusedError(
+                    "a restore of this stack is in progress", code="restore_in_progress"
+                )
             existing = await db.scalar(
                 select(Operation)
                 .where(
@@ -418,6 +432,8 @@ class BackupService:
                 copy_kind=kind.value,
                 schedule_id=schedule_id,
                 retry_of=retry_of,
+                parent_id=parent_id,
+                restore_id=restore_id,
             )
             db.add(op)
             try:
@@ -580,8 +596,10 @@ class BackupService:
             return False
         now = utcnow()
         async with self.runtime.session_factory() as db:
-            if await locks.holders(db, LockResource.NODE, node_id):
-                return False
+            # A restore's safety copy runs under its parent's node lock (stage 10).
+            holder_ids = {
+                lk.operation_id for lk in await locks.holders(db, LockResource.NODE, node_id)
+            }
             queued = list(
                 await db.scalars(
                     select(Operation)
@@ -594,6 +612,8 @@ class BackupService:
                 )
             )
         for op in queued:
+            if holder_ids and op.parent_id not in holder_ids:
+                continue
             retry_at = (op.params or {}).get("retry_at")
             if retry_at and datetime.fromisoformat(retry_at) > now:
                 continue
@@ -670,14 +690,25 @@ class BackupService:
                 return False
             op = await db.get(Operation, op_id)
             assert op is not None
-            taken = await locks.try_acquire(
-                db,
-                op.id,
-                [
-                    (LockResource.NODE, op.node_id, LockMode.EXCLUSIVE),
-                    (LockResource.REPOSITORY, repo.id, LockMode.SHARED),
-                ],
-            )
+            if op.parent_id is not None:
+                # Stage 10 safety copy: the parent holds the node and repository locks.
+                held = {
+                    (lk.resource_type, lk.resource_id)
+                    for lk in await locks.held_by(db, op.parent_id)
+                }
+                taken = (LockResource.NODE.value, op.node_id) in held and (
+                    LockResource.REPOSITORY.value,
+                    repo.id,
+                ) in held
+            else:
+                taken = await locks.try_acquire(
+                    db,
+                    op.id,
+                    [
+                        (LockResource.NODE, op.node_id, LockMode.EXCLUSIVE),
+                        (LockResource.REPOSITORY, repo.id, LockMode.SHARED),
+                    ],
+                )
             if not taken:
                 await db.rollback()
                 return False  # prune or check on the repository: woken when it ends
@@ -1248,6 +1279,7 @@ class BackupService:
                         downtime_ms=br.downtime_ms if br.stack_touched else None,
                         status=CopyStatus.META_PENDING.value,
                         created_at=now,
+                        restore_id=op.restore_id,
                     )
                     try:
                         async with db.begin_nested():

@@ -52,7 +52,20 @@ WRITE_TYPES = frozenset({"backup"})
 """Operation types that may write to their stack's repository (stage 6 ``backup``). Later
 stages that write (e.g. the source side of a migration, if it is not a ``backup``) add theirs."""
 
-NON_DATA_TYPES = frozenset({"inventory", "definition.read", "stack.size"})
+NON_DATA_TYPES = frozenset(
+    {
+        "inventory",
+        "definition.read",
+        "stack.size",
+        # Stage 10: the restore parent and the children that do not read the repository.
+        "restore",
+        "stack.stop",
+        "stack.start",
+        "restore.volume.create",
+        "restore.network.create",
+        "restore.restart_policy",
+    }
+)
 """Operation types that never reach a repository: refused for any grant."""
 
 USABLE = (RepositoryStatus.READY.value, RepositoryStatus.CHECK_FAILED.value)

@@ -507,11 +507,14 @@ class Operation(Entity):
     cancel_requested_at: Mapped[datetime | None]
     closed_by: Mapped[str | None] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    # --- stage 9 (maintenance), revision 0010 ---
+    # --- stage 9 (maintenance), revision 0010; parent_id is shared with stage 10 ---
     parent_id: Mapped[UUID | None] = mapped_column(index=True)
     """The parent operation whose locks a child runs under (stage 9 window job, stage 10
     restore)."""
     maintenance_pass_id: Mapped[UUID | None]
+    # --- stage 10 (restore), revision 0011 ---
+    restore_id: Mapped[UUID | None] = mapped_column(index=True)
+    """The restore plan of a preflight check or of a child."""
 
 
 class NodeInventory(Entity):
