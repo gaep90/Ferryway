@@ -1318,3 +1318,26 @@ and the web UI track. Decisions taken there:
    and to the parent operation (`OperationOut.parent_id`, `restore_id`). The track's views use
    the theme tokens instead of the default Tailwind colours, which the web UI track removed.
 
+
+## End-to-end proofs (13 Dec)
+
+`./dev e2e` now runs P12 and P13 with real containers (`tests/e2e/restore.py`): mode 1 and
+mode 2 on the backup test's Compose stack, mode 3 to a new node by the agent's Compose route
+(no Portainer there yet) and, after a Portainer CE server is started on that node and
+registered, mode 3 of a second Compose stack by the Portainer route. Two product bugs surfaced
+and are fixed:
+
+1. **Portainer deploys after answering.** Portainer CE 2.45.5 answers
+   `POST /api/stacks/create/standalone/string` within milliseconds with `Status` 3
+   (deploying) and runs `compose up` afterwards (observed: no container right after the
+   answer, the container a few seconds later; `Status` 1 when active, 4 with a
+   `DeploymentStatus` message when the deployment failed). The `stack.start` CHECK sent at once
+   found no container (`stack_unknown`) and the restore rolled back. The Portainer route now
+   reads the created stack until it leaves `Status` 3 (at most 5 minutes,
+   `PORTAINER_DEPLOY_WAIT`; a read error or the limit ends the wait and the agent's check
+   decides). `Status` 4 fails the recreate (`recreate_failed`, `portainer_error: deploy`) and
+   takes the rollback of "created nothing", arrival stop first. `PortainerStack.status` carries
+   the value.
+2. **A completed rollback showed as failed.** After a rollback whose origin start was healthy,
+   the parent closed with `done="origin_start"`, which is not a step name, so the `rollback`
+   step was still running at the close and was marked `failed`. It is now marked `done`.

@@ -1883,7 +1883,9 @@ class RestoreService(ChildLifecycle):
         if healthy:
             await alerts.stack_restarted(ref)
             if origin:
-                await self._fail(restore_id, first or "recreate_failed", done="origin_start")
+                # The origin runs again: the rollback is complete ("origin_start" is a phase
+                # of the rollback step, not a step of its own).
+                await self._fail(restore_id, first or "recreate_failed", done="rollback")
             elif first:
                 await self._fail(restore_id, first, done="start")
             else:
@@ -2328,6 +2330,10 @@ class RestoreService(ChildLifecycle):
             r2.portainer_stack_id_created = int(created_id)
             r2.portainer_instance_id = inst_id
             await db.commit()
+        if await self._portainer_deploy_failed(access, int(created_id)):
+            await self._patch(restore_id, first_failure="recreate_failed", portainer_error="deploy")
+            await self._rollback(restore_id, step_failed=True)
+            return True
         health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         await self._new_child(
             restore_id,
@@ -2336,6 +2342,39 @@ class RestoreService(ChildLifecycle):
             {"stack_key": r.expected_key, "mode": "check", "health_timeout_s": health},
         )
         return False
+
+    async def _portainer_deploy_failed(self, access: Any, stack_id: int) -> bool:
+        """Wait while Portainer still deploys the stack it just created (2.45 answers the
+        create before ``compose up`` has run, so a health check sent at once finds no
+        container). True when Portainer reports the deployment failed. A read error, or a
+        deployment still running after ``PORTAINER_DEPLOY_WAIT``, ends the wait: the agent's
+        check then decides."""
+        from ferryway_central.portainer.client import (
+            STACK_DEPLOY_FAILED,
+            STACK_DEPLOYING,
+            PortainerError,
+        )
+
+        sync = self.runtime.portainer
+        if sync is None:
+            return False
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + m.PORTAINER_DEPLOY_WAIT.total_seconds()
+        pause = 0.25
+        while True:
+            if self._closing:
+                raise _ClosingError
+            try:
+                async with sync.client(access) as client:
+                    status = (await client.stack(stack_id)).status
+            except PortainerError:
+                return False
+            if status == STACK_DEPLOY_FAILED:
+                return True
+            if status != STACK_DEPLOYING or loop.time() >= deadline:
+                return False
+            await asyncio.sleep(pause)
+            pause = min(2.0, pause * 2)
 
     async def _to_agent_route(self, restore_id: UUID, reason: str) -> bool:
         async with self.runtime.session_factory() as db:

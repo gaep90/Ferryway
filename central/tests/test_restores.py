@@ -832,6 +832,10 @@ class CreatingPortainer:
         self.fake = FakePortainer.with_node()
         self.created: list[dict[str, Any]] = []
         self.conflict = False
+        # Statuses the created stack reports on each read (the last one stays): Portainer
+        # 2.45 answers the create while it still deploys (3), then active (1) or failed (4).
+        self.deploy_states: list[int] = []
+        self.status_reads = 0
 
     def transport(self, _access: Any = None) -> Any:
         import httpx2 as httpx
@@ -853,8 +857,18 @@ class CreatingPortainer:
             body = json.loads(request.content)
             eid = int(request.url.params["endpointId"])
             self.created.append({**body, "endpoint": eid})
-            self.fake.stacks.append(stack_record(77, body["name"], eid))
-            return httpx.Response(200, json={"Id": 77, "Name": body["name"]})
+            record = stack_record(77, body["name"], eid)
+            if self.deploy_states:
+                record["Status"] = self.deploy_states[0]
+            self.fake.stacks.append(record)
+            return httpx.Response(200, json={"Id": 77, "Name": body["name"], "Status": 3})
+        if request.method == "GET" and request.url.path == "/api/stacks/77":
+            self.status_reads += 1
+            for record in self.fake.stacks:
+                if record["Id"] == 77 and self.deploy_states:
+                    record["Status"] = self.deploy_states.pop(0)
+                    if not self.deploy_states:
+                        self.deploy_states.append(record["Status"])
         return self.fake.handle(request)
 
 
@@ -977,6 +991,85 @@ def test_full_stack_through_portainer(
     ]
     for text in texts:
         assert sx.PORTAINER_ENV_SECRET not in text
+
+
+def _portainer_restore(
+    env: Env, a: FakeAgent, b: FakeAgent, nb: EnrolledNode, copy_id: UUID
+) -> str:
+    rid = plan(
+        env,
+        [a, b],
+        stack_id=env.stack_id(),
+        copy_id=str(copy_id),
+        mode="full_stack",
+        target_node_id=nb.node_id,
+    )
+    assert env.restore(rid)["recreate_route"] == "portainer"
+    yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+    r = env.client.post(
+        f"/api/v1/restores/{rid}/start",
+        json={"name": "example", "accept_warnings": yellow},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 202, r.text
+    return rid
+
+
+def test_portainer_route_waits_for_the_deployment(
+    portainer_env: tuple[Env, CreatingPortainer],
+) -> None:
+    """Portainer 2.45 answers the create before ``compose up`` has run (status 3, deploying):
+    the health check goes out only once the stack is active (found by the end-to-end test)."""
+    env, fake = portainer_env
+    fake.deploy_states = [3, 3, 1]
+    seen: list[int] = []
+
+    def check(op: pb.Operation) -> pb.OperationResult | None:
+        seen.append(fake.status_reads)
+        return default_answer(op)
+
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"stack.start": check})
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert seen == [3], (seen, fake.status_reads)  # sent after the third read: active
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert str(stack.node_id) == nb.node_id and stack.portainer_stack_id == 77
+
+
+def test_portainer_deployment_failure_rolls_back(
+    portainer_env: tuple[Env, CreatingPortainer],
+) -> None:
+    env, fake = portainer_env
+    fake.deploy_states = [3, 4]
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "failed", body["steps"]
+        assert body["failure_reason"] == "recreate_failed", body["failure_reason"]
+        assert body["result"]["portainer_error"] == "deploy", body["result"]
+        steps = {st["name"]: st["state"] for st in body["steps"]}
+        assert steps["recreate"] == "failed" and steps["rollback"] == "done", steps
+        # No health check on the arrival node; its stop confirms nothing runs there, then
+        # the origin is started again.
+        check = pb.STACK_START_MODE_CHECK
+        assert not [op for op in b.of_type("stack.start") if op.stack_start.mode == check]
+        assert b.of_type("stack.stop") and a.of_type("stack.start")
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert str(stack.node_id) == na.node_id
 
 
 def test_portainer_refusal_and_outage(portainer_env: tuple[Env, CreatingPortainer]) -> None:

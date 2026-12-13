@@ -243,6 +243,14 @@ class PortainerStack:
     env: list[tuple[str, str]] = field(repr=False)
     additional_files: list[str]
     git: GitSource | None
+    status: int = 0
+    """Portainer's ``Status``: 1 active, 2 inactive; 2.45 also answers 3 while a new stack is
+    still deploying (``POST /api/stacks/create/...`` returns before ``compose up`` ends) and 4
+    when that deployment failed."""
+
+
+STACK_DEPLOYING = 3
+STACK_DEPLOY_FAILED = 4
 
 
 def _str(value: Any) -> str:
@@ -301,6 +309,7 @@ def parse_stack(raw: Any) -> PortainerStack | None:
         env=env,
         additional_files=files,
         git=parse_git(raw.get("GitConfig")),
+        status=_int(raw.get("Status")),
     )
 
 
