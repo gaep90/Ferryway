@@ -20,8 +20,9 @@ from starlette.testclient import WebSocketTestSession
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Operation, TotpCredential
-from ferryway_central.db.models_destinations import DataGrant
+from ferryway_central.db.models_destinations import DataGrant, Repository
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
+from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.security.keys import parse_master_key, repository_password
 from tests import inventory_fixtures as fx
@@ -613,15 +614,16 @@ def test_stale_lock_removed_and_retried_once(env: Env, node: EnrolledNode) -> No
     }
     runtime = runtime_of(env.client)
     held: list[tuple[str, str, str]] = []
+    marked: list[bool] = []
 
     async def unlock() -> None:
-        # The repository lock is held exclusively while restic removes its locks.
+        # The repository lock is held exclusively while restic removes its locks: the
+        # database row and the in-memory mark (no grant, no central write meanwhile).
         env.storage.restic_.calls.append(("unlock", None))
         async with runtime.session_factory() as db:
-            held.extend(
-                (lock.resource_type, lock.mode, str(lock.operation_id))
-                for lock in await db.scalars(select(ResourceLock))
-            )
+            rows = list(await db.scalars(select(ResourceLock)))
+            held.extend((lock.resource_type, lock.mode, str(lock.operation_id)) for lock in rows)
+        marked.extend(LOCKS.in_maintenance(lock.resource_id) for lock in rows)
 
     env.storage.restic_.unlock_remove_all = unlock  # type: ignore[method-assign]
     with agent_session(env.agent, node) as (ws, _):
@@ -631,6 +633,8 @@ def test_stale_lock_removed_and_retried_once(env: Env, node: EnrolledNode) -> No
         send(ws, pb.Frame(operation_result=backup_result(op_id, **locked)))
         retry = serve_until_backup(ws)
         assert held == [("repository", "exclusive", op_id)]
+        assert marked == [True]
+        assert not any(LOCKS.in_maintenance(r.id) for r in env.rows(select(Repository)))
         assert retry.operation_id != op_id
         assert [c for c in env.storage.restic_.calls if c[0] == "unlock"] == [("unlock", None)]
         body = env.op(retry.operation_id)
@@ -642,6 +646,32 @@ def test_stale_lock_removed_and_retried_once(env: Env, node: EnrolledNode) -> No
         env.wait_state(retry.operation_id, "failed")
         wait_until(lambda: env.alerts.events == [("failed", "preflight_locked")])
         assert len([c for c in env.storage.restic_.calls if c[0] == "unlock"]) == 1
+
+
+def test_stale_lock_kept_while_the_central_writes(env: Env, node: EnrolledNode) -> None:
+    """A restic lock may be the central's own live one while it writes a copy's metadata: the
+    stale lock is not removed then, and the backup fails as locked."""
+    locked = {
+        "outcome": pb.OPERATION_OUTCOME_FAILED,
+        "failure": pb.BACKUP_FAILURE_PREFLIGHT_LOCKED,
+        "snapshot": "",
+        "touched": False,
+    }
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        (repo,) = env.rows(select(Repository))
+        LOCKS._writers[repo.id] = 1  # a central write in progress
+        try:
+            send(ws, pb.Frame(operation_result=backup_result(op_id, **locked)))
+            env.wait_state(op_id, "failed")
+            wait_until(lambda: env.alerts.events == [("failed", "preflight_locked")])
+        finally:
+            LOCKS._writers.pop(repo.id, None)
+        assert [c for c in env.storage.restic_.calls if c[0] == "unlock"] == []
+        assert not LOCKS.in_maintenance(repo.id)
+        assert env.rows(select(ResourceLock)) == []
 
 
 def test_cancel_waiting_and_running(env: Env, node: EnrolledNode) -> None:

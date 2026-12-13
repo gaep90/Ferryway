@@ -1523,6 +1523,8 @@ const it: MessageSchema = {
         name: "Controllo di integrità fallito",
         title: "Controllo di integrità fallito per {stack} sulla destinazione {destination}",
         resolved: "Il controllo di integrità di {stack} sulla destinazione {destination} è di nuovo riuscito",
+        titleCatalog: "Controllo di integrità fallito per il repository del catalogo sulla destinazione {destination}",
+        resolvedCatalog: "Il controllo di integrità del repository del catalogo sulla destinazione {destination} è di nuovo riuscito",
       },
       restore_test_failed: {
         name: "Test di ripristino fallito",
@@ -1641,6 +1643,13 @@ const it: MessageSchema = {
         closed: "Chiusura",
       },
       notFound: "Questo avviso non esiste più. Gli avvisi chiusi si cancellano dopo il periodo di conservazione.",
+    },
+    checkReasons: {
+      check_errors: "Il controllo ha trovato {num_errors} errori nei dati del repository. Vedi il repository nella pagina Destinazioni.",
+      repository_missing: "Il repository manca sulla destinazione. Controlla che la destinazione sia montata.",
+      password_mismatch: "Il repository non si apre con la sua password.",
+      check_aborted: "Il controllo si è fermato con un errore prima di finire. I dettagli sono nel log del centrale.",
+      copy_missing: "Mancano {num_errors} copie dal repository.",
     },
     catalogReasons: {
       destination_unreachable: "La destinazione non era raggiungibile o non ha accettato la scrittura. Controlla la destinazione.",

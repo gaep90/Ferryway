@@ -166,6 +166,11 @@ class MaintenanceService:
 
     # --- lifecycle ---------------------------------------------------------------------------
 
+    @property
+    def tasks(self) -> tuple[asyncio.Task[Any], ...]:
+        """The lanes and the ticker (the health check watches them)."""
+        return tuple(self._tasks)
+
     async def start(self) -> None:
         async with self.runtime.session_factory() as db:
             parallel = await settings_store.get(db, ms.PARALLEL)
@@ -757,22 +762,29 @@ class MaintenanceService:
         return [(kind, target_id, stack) for _l, _k, kind, target_id, stack in out]
 
     async def _advance_passes(self, now: datetime) -> None:
-        async with self._pass_lock, self.runtime.session_factory() as db:
-            row = await db.scalar(
-                select(MaintenancePass).where(MaintenancePass.state.in_(OPEN_PASS)).limit(1)
-            )
-            if row is None:
+        async with self._pass_lock:
+            # Asked before the session opens: the stage 8 gate reads the database in its own
+            # session, which on SQLite would wait for this one's write transaction.
+            rounds_busy = await self.runtime.rounds_gate.busy()
+            async with self.runtime.session_factory() as db:
+                await self._advance_pass(db, now, rounds_busy)
+
+    async def _advance_pass(self, db: AsyncSession, now: datetime, rounds_busy: bool) -> None:
+        row = await db.scalar(
+            select(MaintenancePass).where(MaintenancePass.state.in_(OPEN_PASS)).limit(1)
+        )
+        if row is None:
+            return
+        if row.state == PassState.WAITING_FOR_ROUNDS.value:
+            if rounds_busy:
                 return
-            if row.state == PassState.WAITING_FOR_ROUNDS.value:
-                if await self.runtime.rounds_gate.busy():
-                    return
-                jobs = await self._start_pass(db, row, now)
-                await db.commit()
-                # Only once their operations exist for everyone (a lane may start at once).
-                for job in jobs:
-                    self._queue(job)
-                return
-            await self._maybe_end_pass(db, row, now)
+            jobs = await self._start_pass(db, row, now)
+            await db.commit()
+            # Only once their operations exist for everyone (a lane may start at once).
+            for job in jobs:
+                self._queue(job)
+            return
+        await self._maybe_end_pass(db, row, now)
 
     async def _start_pass(self, db: AsyncSession, row: MaintenancePass, now: datetime) -> list[Job]:
         """Create the pass's operations (caller commits) and return its jobs to queue."""

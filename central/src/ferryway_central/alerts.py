@@ -169,18 +169,43 @@ async def copy_complete(db: AsyncSession, stack_id: UUID) -> bool:
     return await close_alert(db, EventId.COPY_INCOMPLETE, stack_key(stack_id))
 
 
+def repository_key(repository_id: UUID) -> str:
+    return f"repository:{repository_id}"
+
+
+def unknown_copy_key(repository_id: UUID, snapshot: str) -> str:
+    return f"repository:{repository_id}:snapshot:{snapshot}"[:255]
+
+
+CATALOG_VARIANT = "catalog"
+"""``variant`` parameter of an alert about a destination's catalog repository: its texts are the
+event's ``titleCatalog`` / ``resolvedCatalog`` (no stack)."""
+
+
 async def integrity_check_failed(
     db: AsyncSession,
     repository_id: UUID,
     stack: Stack,
     destination_name: str,
     operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
+    num_errors: int | None = None,
 ) -> Alert:
+    """``reason`` is a fixed code (``check_errors``, ``repository_missing``,
+    ``password_mismatch``, ``check_aborted``, ``copy_missing``); ``num_errors`` the number of
+    errors or missing copies, when known (stage 9)."""
     return await raise_alert(
         db,
         EventId.INTEGRITY_CHECK_FAILED,
-        f"repository:{repository_id}",
-        {"stack": stack.name, "destination": destination_name, "operation_id": _id(operation_id)},
+        repository_key(repository_id),
+        {
+            "stack": stack.name,
+            "destination": destination_name,
+            "reason": reason,
+            "num_errors": num_errors,
+            "operation_id": _id(operation_id),
+        },
         node_id=stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,
@@ -188,7 +213,38 @@ async def integrity_check_failed(
 
 
 async def integrity_check_passed(db: AsyncSession, repository_id: UUID) -> bool:
-    return await close_alert(db, EventId.INTEGRITY_CHECK_FAILED, f"repository:{repository_id}")
+    return await close_alert(db, EventId.INTEGRITY_CHECK_FAILED, repository_key(repository_id))
+
+
+async def catalog_check_failed(
+    db: AsyncSession,
+    destination_id: UUID,
+    destination_name: str,
+    operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
+    num_errors: int | None = None,
+) -> Alert:
+    """The integrity check of a destination's catalog repository failed (stage 9): the same
+    event, keyed by the destination, with no stack."""
+    return await raise_alert(
+        db,
+        EventId.INTEGRITY_CHECK_FAILED,
+        catalog_key(str(destination_id)),
+        {
+            "stack": None,
+            "destination": destination_name,
+            "variant": CATALOG_VARIANT,
+            "reason": reason,
+            "num_errors": num_errors,
+            "operation_id": _id(operation_id),
+        },
+        operation_id=operation_id,
+    )
+
+
+async def catalog_check_passed(db: AsyncSession, destination_id: UUID) -> bool:
+    return await close_alert(db, EventId.INTEGRITY_CHECK_FAILED, catalog_key(str(destination_id)))
 
 
 async def restore_test_failed(
@@ -222,12 +278,12 @@ async def unknown_copy(
     Closing it by hand acknowledges that snapshot: while a closed alert of the same snapshot
     closed by an administrator is kept (alert retention, 90 days by default), a later scan
     (also after a restart) raises nothing and returns that alert."""
-    key = f"repository:{repository_id}:snapshot:{snapshot}"
+    key = unknown_copy_key(repository_id, snapshot)
     acknowledged = await db.scalar(
         select(Alert)
         .where(
             Alert.event == EventId.UNKNOWN_COPY.value,
-            Alert.key == key[:255],
+            Alert.key == key,
             Alert.status == AlertStatus.CLOSED.value,
             Alert.closed_by.not_in((service.SYSTEM, service.GONE)),
         )
@@ -244,6 +300,14 @@ async def unknown_copy(
         node_id=stack.node_id,
         stack_id=stack.id,
     )
+
+
+async def unknown_copy_closed(db: AsyncSession, repository_id: UUID, snapshot: str) -> bool:
+    """The unknown snapshot was acknowledged or deleted on the repository page, or is gone
+    from the repository (stage 9): its alert closes as resolved. A closed alert of this kind
+    is not an administrator's acknowledgement (:func:`unknown_copy`): stage 9 keeps that state
+    in its own table."""
+    return await close_alert(db, EventId.UNKNOWN_COPY, unknown_copy_key(repository_id, snapshot))
 
 
 async def destination_almost_full(

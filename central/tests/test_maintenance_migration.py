@@ -1,6 +1,6 @@
-"""Revision s9_0001 on a populated database: no row of the existing tables is lost (SQLite
+"""Revision 0010 (stage 9) on a populated database: no row of the existing tables is lost (SQLite
 edits the constraints in place, never rebuilding ``operations``), the new constraints hold, and
-the downgrade restores the stage 6 schema."""
+the downgrade restores the schema of revision 0009."""
 
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -126,11 +126,11 @@ async def _counts(engine: AsyncEngine) -> dict[str, int]:
 
 
 async def test_upgrade_keeps_every_row_and_widens_constraints(engine: AsyncEngine) -> None:
-    await migrate.run_command(engine, "upgrade", "0006")
+    await migrate.run_command(engine, "upgrade", "0009")
     await _populate(engine)
     before = await _counts(engine)
     assert all(before.values())
-    await migrate.run_command(engine, "upgrade", "s9_0001")
+    await migrate.run_command(engine, "upgrade", "0010")
     assert await _counts(engine) == before
     async with engine.connect() as conn:
         copy_op = (
@@ -191,7 +191,7 @@ async def test_upgrade_keeps_every_row_and_widens_constraints(engine: AsyncEngin
                     "n": _id(UUID("01930000-0000-7000-8000-0000000000ff"), engine),
                 },
             )
-    await migrate.run_command(engine, "downgrade", "0006")
+    await migrate.run_command(engine, "downgrade", "0009")
     after = await _counts(engine)
     assert after["operations"] == before["operations"]  # the node-less one is removed
     assert after["backup_copies"] == 0  # the forgotten copy cannot be held by stage 6

@@ -60,12 +60,14 @@ from ferryway_central.maintenance import purge_expired, purge_loop
 from ferryway_central.maintenance.service import MaintenanceService
 from ferryway_central.notify import ping
 from ferryway_central.notify.backup_hooks import AlertBackupHooks
+from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery.copier import CatalogCopier
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import hooks as schedule_hooks
 from ferryway_central.schedule.finish import FinishedRun
 from ferryway_central.schedule.service import ScheduleService
 from ferryway_central.security.keys import KeySet, load_keys
@@ -194,6 +196,8 @@ def create_app(
         # Stage 8 rounds raise their alerts and send the heartbeat ping through stage 7.
         runtime.schedule_alerts = AlertScheduleHooks()
         runtime.round_ping = ping.round_ping
+        # Stage 9 maintenance raises its alerts through stage 7.
+        runtime.maintenance_alerts = AlertMaintenanceHooks()
         # Stage 11: catalog copies and the recovery use the stage 5 destinations.
         recovery_link.install(settings)
         monitor = Monitor(runtime)
@@ -213,10 +217,20 @@ def create_app(
         # Stage 8: interrupted runs, pending pings and hooks, missed runs; before the agent
         # port accepts connections (specification, startup steps 4 and 5).
         schedules = runtime.schedules = ScheduleService(runtime)
-        # After-run hooks in order: stage 9 retention ``forget`` (registered by stage 9),
-        # then the stage 11 catalog copy.
+        # The maintenance window waits for the rounds in progress (owner decision of 10 Dec).
+        runtime.rounds_gate = schedules
+        # After-run hooks in order: the stage 9 retention ``forget`` of the stacks that got a
+        # copy (registry hooks run first), then the stage 11 catalog copy, which then reflects
+        # the forgotten copies. Registered before the startup, which runs the hooks of runs
+        # closed before a restart again.
+        forget_after_round = schedule_hooks.for_stacks(maintenance.after_round)
+        schedule_hooks.after_run(forget_after_round)
         schedules.after_run(_catalog_after_round(catalog))
-        await schedules.startup()
+        try:
+            await schedules.startup()
+        except BaseException:
+            schedule_hooks.remove(forget_after_round)
+            raise
         app.state.runtime = runtime
         app.state.monitor = monitor
         app.state.notifier = notifier
@@ -236,8 +250,9 @@ def create_app(
             notifier_task,
             asyncio.create_task(schedules.run()),
         ]
-        app.state.background_tasks = tasks
         await maintenance.start()
+        # Watched by the health check (any of them ended means a stuck service).
+        app.state.background_tasks = [*tasks, *maintenance.tasks]
         portainer.trigger()
         try:
             yield
@@ -246,6 +261,7 @@ def create_app(
             agent_app.state.proxy_secret = None
             # First: the tick in progress ends before the services it calls stop.
             await schedules.close()
+            schedule_hooks.remove(forget_after_round)
             await runtime.channels.close_all()
             await ops.close()
             await backups.close()

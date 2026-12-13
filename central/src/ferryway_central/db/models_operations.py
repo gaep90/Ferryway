@@ -166,7 +166,7 @@ class BackupCopy(Entity):
     meta_error: Mapped[str | None] = mapped_column(String(512))
     pinned: Mapped[bool] = mapped_column(Boolean, default=False)
     manifest: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    # --- stage 9 (retention), revision s9_0001 ---
+    # --- stage 9 (retention), revision 0010 ---
     retention_time: Mapped[datetime | None]
     """The instant retention uses: the data snapshot's time, or the operation's start when the
     node's time lies outside the operation's window (warning ``copy_time_mismatch``)."""

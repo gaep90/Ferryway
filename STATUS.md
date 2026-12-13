@@ -3,8 +3,9 @@
 Last updated: 2026-12-13
 
 ## State
-Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 10 (agent side) and 11 built in parallel tracks
-and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation and blue theme.
+Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 (agent side) and 11 built in parallel
+tracks and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation and
+blue theme.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -84,6 +85,23 @@ and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigat
     texts. Revision `0009`: the round tables.
   - Not run yet: E2E for P4 (scheduled part), P10 and P11.
 
+- Integration of stage 9 (13 Dec, `main`, Alembic line 0001–0010):
+  - Stage 9: per-stack retention with an installation default, forget by snapshot id after
+    each round and in the weekly window, prune, weekly rotating integrity check (8 subsets,
+    full read on demand), catalog repositories checked too, unknown snapshots stored,
+    acknowledged or deleted, pins, maintenance passes; Retention tab, Settings → Maintenance,
+    repository maintenance on Destinations. `docs/dev/stage9-design.md`.
+  - Wired: stage 7 alerts through `notify/maintenance_hooks.py` (`integrity_check_failed`
+    with reason and number of errors, a catalog variant without a stack, `unknown_copy` and
+    its close hook; one alert per unknown snapshot between stages 6 and 9), the forget as
+    stage 8's first after-run hook, the window waiting for rounds, maintenance loops under
+    the health check. One repository lock: stage 6's stale-lock unlock now also takes the
+    in-memory layer. Revision `0010`.
+  - SQLite connections open shielded from cancellation (the random "unclosed database"
+    warning of the full suite).
+  - P14 (8 months, about 17 minutes) is marked `slow` and left out by default
+    (`./dev py-test-restic -m slow tests/test_retention_p14.py`).
+
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
   (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
@@ -96,13 +114,11 @@ and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigat
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Stage 9 (retention, integrity: one repository lock; `integrity_check_failed`,
-   `destination_almost_full`; register `retention.after_round` with
-   `schedule.hooks.after_run(schedule.hooks.for_stacks(...))` and set
-   `runtime.rounds_gate = runtime.schedules`, stage 8 design, integration item 8).
-   E2E for P4 (scheduled part), P10 and P11.
-2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;
-   `stack_not_restarted` / `stack_restarted` hooks).
+1. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;
+   `stack_not_restarted` / `stack_restarted` hooks). Its revision follows `0010` and adds
+   `operations.parent_id` and its index only when absent (stage 9 design, integration item 1);
+   wire `Runtime.copies_in_use` to `restores.open_copies` (wrapped in a set).
+2. E2E for P4 (scheduled part), P10 and P11; `destination_almost_full` wiring.
 3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).
 4. Stage 12 closing (`agent_outdated` wiring, `master_key_check_due`).
 
@@ -122,8 +138,8 @@ and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigat
 - Central-wide sign-in cap (300 per 15 min) set by the stage 2 fixer: may need an owner decision.
 - A restored central writes and prunes catalog copies on the real destinations at once (stage 11
   open question 3, default: no pause); to be confirmed.
-- Two repository locks: stage 5 in-memory maintenance lock and the stage 6 lock table; stage 9
-  must use one.
+- Repository lock: one mechanism in two layers since the stage 9 integration (stage 9 design,
+  integration item 6); catalog repositories use the copier's per-target lock.
 - The central never sends `repository_unreachable_grace_s`: the agent's 5-minute default
   applies (a node cut off from the central is bounded by min(5 min, downtime limit)).
 - `./dev py-test`: intermittent "unclosed database" ResourceWarning in

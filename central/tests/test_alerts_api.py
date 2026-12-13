@@ -20,7 +20,9 @@ from ferryway_central.db.models import AuditEntry, Certificate, Node
 from ferryway_central.db.models_alerts import Alert, AlertChannel, AlertDelivery
 from ferryway_central.notify import channels, ping
 from ferryway_central.notify.events import EventId
+from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
+from ferryway_central.schedule import hooks as schedule_hooks
 from tests.fake_receiver import FakeReceiver, fake_receiver
 from tests.helpers import (
     ADMIN_NAME,
@@ -488,6 +490,15 @@ def test_health(
         assert "ScheduleService.run" in [t.get_coro().__qualname__ for t in tasks]
         assert isinstance(runtime.schedule_alerts, AlertScheduleHooks)
         assert runtime.round_ping is ping.round_ping
+        # Stage 9: the maintenance lanes and ticker are watched too; maintenance raises its
+        # alerts through stage 7, waits for the rounds, and its forget runs after each round
+        # before the catalog copy.
+        names = [t.get_coro().__qualname__ for t in tasks]
+        assert "MaintenanceService._ticker" in names
+        assert "MaintenanceService._lane" in names
+        assert isinstance(runtime.maintenance_alerts, AlertMaintenanceHooks)
+        assert runtime.rounds_gate is runtime.schedules
+        assert [h.__qualname__ for h in schedule_hooks.registered()] == ["for_stacks.<locals>.hook"]
 
 
 # --- wired hooks -------------------------------------------------------------------------------

@@ -210,10 +210,10 @@ async def forget_repository(
             ):
                 copy.status = CopyStatus.FORGOTTEN.value
                 copy.forgotten_at = now
-        for snapshot_id, snap in unknown_snaps.items():
+        for snap in unknown_snaps.values():
             row, new = await unknowns.record(db, repository_id, snap, now)
             if new:
-                await alerts_hook.unknown_copy(db, ref, snapshot_id)
+                await alerts_hook.unknown_copy(db, ref, row.snapshot_id)
         for row in await unknowns.mark_gone(db, repository_id, unknown_snaps, now):
             await alerts_hook.unknown_copy_closed(db, repository_id, row.snapshot_id)
         if missing:

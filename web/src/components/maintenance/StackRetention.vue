@@ -239,19 +239,19 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
     </UiAlert>
 
     <section
-      class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+      class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="retention-title"
     >
       <div>
         <h3 id="retention-title" class="flex items-center gap-2 text-lg font-semibold">
-          <ShieldCheck class="size-5 text-zinc-500" aria-hidden="true" />
+          <ShieldCheck class="size-5 text-muted-foreground" aria-hidden="true" />
           {{ t("maintenance.retention.title") }}
         </h3>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.retention.intro") }}</p>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400" data-testid="retention-periods-hint">
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("maintenance.retention.intro") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground" data-testid="retention-periods-hint">
           {{ t("maintenance.retention.periodsHint") }}
         </p>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.retention.alwaysKept") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("maintenance.retention.alwaysKept") }}</p>
       </div>
       <p v-if="retention" class="text-sm" data-testid="retention-source">
         {{ retention.source === "stack" ? t("maintenance.retention.sourceStack") : t("maintenance.retention.sourceDefault") }}
@@ -279,7 +279,7 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
           <p class="font-medium">{{ t("maintenance.retention.previewTitle") }}</p>
           <p>{{ t("maintenance.retention.preview", { keep: preview.keep.length, forget: preview.forget.length }) }}</p>
           <p v-if="preview.deferred.length">{{ t("maintenance.retention.previewDeferred", { n: preview.deferred.length }) }}</p>
-          <p v-if="preview.newly_forgotten.length" class="text-amber-800 dark:text-amber-300" data-testid="retention-newly">
+          <p v-if="preview.newly_forgotten.length" class="text-warning-ink" data-testid="retention-newly">
             <TriangleAlert class="inline size-4" aria-hidden="true" />
             {{ t("maintenance.retention.newlyForgotten", { n: preview.newly_forgotten.length }) }}
           </p>
@@ -299,12 +299,12 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
             {{ t("maintenance.retention.apply") }}
           </UiButton>
         </div>
-        <p class="text-xs text-zinc-600 dark:text-zinc-400">{{ t("maintenance.retention.applyIntro") }}</p>
+        <p class="text-xs text-muted-foreground">{{ t("maintenance.retention.applyIntro") }}</p>
         <UiAlert v-if="saveMessage" variant="success" data-testid="retention-saved">{{ saveMessage }}</UiAlert>
         <UiAlert v-if="saveError" variant="error" data-testid="retention-error">{{ saveError }}</UiAlert>
         <UiAlert v-if="applied" variant="info" data-testid="retention-applied">
           <p>{{ t("maintenance.retention.applied") }}</p>
-          <RouterLink :to="{ name: 'operation', params: { id: applied } }" class="text-teal-800 underline dark:text-teal-300">
+          <RouterLink :to="{ name: 'operation', params: { id: applied } }" class="text-primary underline">
             {{ t("maintenance.retention.openOperation") }}
           </RouterLink>
         </UiAlert>
@@ -317,7 +317,7 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
     <section aria-labelledby="retention-copies-title" class="space-y-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h3 id="retention-copies-title" class="flex items-center gap-2 text-lg font-semibold">
-          <Archive class="size-5 text-zinc-500" aria-hidden="true" />
+          <Archive class="size-5 text-muted-foreground" aria-hidden="true" />
           {{ t("maintenance.copies.title") }}
         </h3>
         <label class="flex items-center gap-2 text-sm">
@@ -327,11 +327,11 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
       </div>
       <UiAlert v-if="actionError" variant="error" data-testid="copies-action-error">{{ actionError }}</UiAlert>
       <UiAlert v-if="actionMessage" variant="info">{{ actionMessage }}</UiAlert>
-      <p v-if="copies === null && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-      <p v-else-if="copies && copies.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.copies.empty") }}</p>
-      <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+      <p v-if="copies === null && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+      <p v-else-if="copies && copies.length === 0" class="text-sm text-muted-foreground">{{ t("maintenance.copies.empty") }}</p>
+      <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[44rem] text-left text-sm" data-testid="retention-copies">
-          <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+          <thead class="border-b border-border text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.copies.columns.date") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.copies.columns.kind") }}</th>
@@ -339,7 +339,7 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
               <th v-if="admin" scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.copies.columns.actions") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="c in copies" :key="c.id" :data-testid="`retention-copy-${c.id}`">
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</td>
               <td class="px-4 py-2.5">{{ kindLabel(c.kind) }}</td>
@@ -361,7 +361,7 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
                   </UiBadge>
                   <UiBadge v-if="c.warnings?.includes('copy_time_mismatch')" tone="warning">{{ t("maintenance.copies.timeMismatch") }}</UiBadge>
                 </div>
-                <p v-if="c.pin_note" class="text-xs text-zinc-600 dark:text-zinc-400">{{ c.pin_note }}</p>
+                <p v-if="c.pin_note" class="text-xs text-muted-foreground">{{ c.pin_note }}</p>
               </td>
               <td v-if="admin" class="px-4 py-2.5 whitespace-nowrap">
                 <template v-if="live(c)">

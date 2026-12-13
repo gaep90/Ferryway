@@ -1,5 +1,5 @@
 """ORM models of stage 9: retention policies, the check state of each repository, unknown
-snapshots and maintenance passes (revision ``s9_0001``).
+snapshots and maintenance passes (revision ``0010``).
 
 The stage 6 :class:`~ferryway_central.db.models_operations.BackupCopy` and the stage 4
 :class:`~ferryway_central.db.models.Operation` get their stage 9 columns in place. No value

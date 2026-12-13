@@ -292,7 +292,7 @@ Recorded by the implementation; none changes an owner decision.
     is unchanged in `__init__.py`). New modules: `forget`, `plan`, `check`, `prune`, `locks`,
     `service` (runner, lanes, window, passes), `restic` (one runner and the access interface),
     `unknown`, `state`, `settings`, `hooks`, `overview`. ORM models in `db/models_maintenance.py`,
-    router in `api/maintenance.py`, revision `s9_0001`.
+    router in `api/maintenance.py`, revision `s9_0001` (`0010` since the integration).
 24. **No table rebuild on SQLite.** `operations.node_id` becomes nullable and
     `ck_backup_copies_status` is widened by SQLite's documented in-place procedure (edit the
     table's SQL in `sqlite_schema`, bump `schema_version`, `integrity_check`), because a batch
@@ -951,6 +951,73 @@ environment values.
 | `retention_time` check | snapshot time within the operation's window ± 1 h | central |
 | Forgotten copy rows | 180 days | hourly purge |
 | Maintenance passes | 180 days | hourly purge |
+
+## Integration (13 Dec)
+
+Stage 9 was built on the wave B base and replayed onto `main` after stages 7 and 8 and the web
+UI track. Decisions taken there:
+
+1. **Migration:** `s9_0001` became `0010` (down revision `0009`, file
+   `0010_retention_maintenance.py`); the Alembic line is 0001–0010. The SQLite in-place edit of
+   `operations.node_id` and `ck_backup_copies_status` is unchanged and still matches the table
+   text after 0007–0009 (the migration test now populates at 0009). `operations.parent_id` and
+   `ix_operations_parent_id` are added only when absent and dropped only when present and
+   stage 10's `restore_id` is absent. **Stage 10's revision, renumbered after this one, must do
+   the same:** add the column (`sa.Uuid()`, nullable) and the index only when absent, and drop
+   them only when present.
+2. **Alerts:** `notify/maintenance_hooks.py` (`AlertMaintenanceHooks`, set as
+   `Runtime.maintenance_alerts` by the application), each alert in a savepoint as for the
+   rounds. Stage 7 gained:
+   - `reason` (filtered to a code, otherwise `other`) and `num_errors` on
+     `integrity_check_failed`; explanations under `alerts.checkReasons` (en, it), exported to
+     the channel catalog as `reasons.check`;
+   - the catalog variant `catalog_check_failed` / `catalog_check_passed`: same event, key
+     `catalog:<destination id>`, no stack, parameter `variant: "catalog"`. The web page and the
+     channel messages then use the event's `titleCatalog` / `resolvedCatalog` texts;
+   - `unknown_copy_closed(db, repository_id, snapshot)`: closes the alert as resolved
+     (`closed_by` system). Stage 7's "closed by an administrator = acknowledged" rule is
+     unchanged; stage 9 keeps its own acknowledged state in `unknown_snapshots`.
+   - A failed write of `unknown_copy` is logged and not retried: the snapshot is already stored,
+     so it stays visible on the repository (open unknown copies) without an alert.
+3. **One alert per unknown snapshot:** stage 6's orphan scan and stage 9's reconcile both store
+   the snapshot with `unknown.record` and raise only when the row is new, and both build the
+   key from the stored id (an odd id longer than 64 characters is cut the same way for raise
+   and close). Tested both orders (`test_maintenance_alerts.py`).
+4. **Rounds:** `runtime.rounds_gate = runtime.schedules`. Stage 8's `wait_idle(timeout)`
+   returns nothing and raises `TimeoutError`; stage 9 only calls `busy()`, and the protocol now
+   has stage 8's signature. `busy()` reads the database in its own session, so the pass
+   advance asks it before opening its session (on SQLite the nested write transaction waited
+   for the busy timeout and failed "run maintenance now").
+   `MaintenanceService.after_round` is registered with
+   `schedule.hooks.after_run(schedule.hooks.for_stacks(...))` before the startup (which runs the
+   hooks of runs closed before a restart) and before the catalog hook, and removed at shutdown.
+   A replayed hook only queues its forgets: the lanes start later in the lifespan.
+5. **Health:** the maintenance lanes and ticker are among the tasks the health check watches.
+   Shutdown: rounds first (their hooks may finish within 30 s), then the other services, then
+   maintenance.
+6. **One repository lock.** Every place where the central touches a repository takes the
+   same two layers, `destinations.locks.LOCKS` (in memory: guard, maintenance mark, central
+   writers) and the `resource_locks` rows:
+   - backups, manual and of rounds (stage 8 goes through stage 6): a shared row, and a grant,
+     which is refused while the repository is marked;
+   - the metadata write and retry of stage 6: `LOCKS.central_writer`, refused while marked;
+   - stage 6's stale-lock `unlock --remove-all`: the exclusive row, then the mark, refused
+     while a central writer runs (it kept the row only before);
+   - stage 9 maintenance: `maintenance.locks.hold` (both layers, see "Locks");
+   - stage 5's `repositories.maintenance()` (used only by tests now): the mark, refused while a
+     grant is held or a central writer runs;
+   - the central's reads (orphan scan, comparison, listing) use `--no-lock`.
+   Catalog repositories have no repository row: the copier and the catalog check share the
+   per-target lock `CatalogCopier.target_lock`.
+7. **Stage 10:** `Runtime.copies_in_use` keeps its default (no copy in use) until stage 10's
+   central side is merged; its `restores.open_copies` returns a list, so the adapter wraps it in
+   a set.
+8. **Web:** the Retention tab of the stack page, the Maintenance section of Settings and the
+   repository maintenance on Destinations use the theme tokens instead of fixed colours.
+9. **SQLite connection open:** the engine opens SQLite connections shielded from cancellation
+   (`db/engine.py`). A service cancelled at shutdown while `aiosqlite` opened a connection left
+   that connection unclosed; its `ResourceWarning` failed the full SQLite suite at random
+   since stage 9 (the open was traced to a cancelled Portainer sync task).
 
 ## Open questions (technical)
 

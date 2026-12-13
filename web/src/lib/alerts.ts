@@ -40,7 +40,25 @@ export const TITLE_PARAMS = [
   "container",
   "container_state",
   "duration_s",
+  "num_errors",
 ];
+
+/** Message key of an alert's title: the event's `title` / `resolved`, or its variant
+ * (`titleCatalog` for the `catalog` variant: a destination's catalog repository) when the
+ * catalog has one. */
+export function titleKey(
+  item: Pick<AlertItem, "event" | "params">,
+  resolved: boolean,
+  known: (key: string) => boolean,
+): string {
+  const base = `alerts.events.${item.event}.${resolved ? "resolved" : "title"}`;
+  const variant = item.params.variant;
+  if (typeof variant === "string" && /^[a-z]+$/.test(variant)) {
+    const key = `${base}${variant.charAt(0).toUpperCase()}${variant.slice(1)}`;
+    if (known(key)) return key;
+  }
+  return base;
+}
 
 export function titleParams(
   item: Pick<AlertItem, "params">,
@@ -50,10 +68,17 @@ export function titleParams(
 }
 
 /** Events whose `reason` parameter (a fixed failure code) is explained, and where: backup
- * failures with the operation reasons, catalog copies with their own texts. */
+ * failures with the operation reasons, catalog copies and integrity checks with their own
+ * texts. */
+const REASON_GROUPS: Record<string, string> = {
+  backup_failed: "activity.reasons",
+  catalog_copy_failed: "alerts.catalogReasons",
+  integrity_check_failed: "alerts.checkReasons",
+};
+
 export function reasonKey(event: string, code: unknown, known: (key: string) => boolean): { key: string; code: string } | null {
   if (typeof code !== "string" || !code) return null;
-  const group = event === "backup_failed" ? "activity.reasons" : event === "catalog_copy_failed" ? "alerts.catalogReasons" : null;
+  const group = REASON_GROUPS[event];
   if (!group) return null;
   const key = `${group}.${code}`;
   return { key: known(key) ? key : "alerts.message.reasonCode", code };

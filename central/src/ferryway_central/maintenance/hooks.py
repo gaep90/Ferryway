@@ -1,8 +1,9 @@
 """What stage 9 needs from stages built in parallel, as small interfaces with harmless defaults.
 The integrator plugs the real implementations into the runtime:
 
-- ``Runtime.maintenance_alerts`` (:class:`MaintenanceAlerts`, stage 7). Every event raised here,
-  with its severity from the specification's event table:
+- ``Runtime.maintenance_alerts`` (:class:`MaintenanceAlerts`, stage 7; wired by the
+  application to :class:`ferryway_central.notify.maintenance_hooks.AlertMaintenanceHooks`).
+  Every event raised here, with its severity from the specification's event table:
 
   ======================================  ==========  =========================================
   Hook                                    Severity    Key (stage 7)
@@ -20,11 +21,13 @@ The integrator plugs the real implementations into the runtime:
   catalog variant and the close hook of ``unknown_copy`` (the stage 9 design, "Integration
   points"). No other event is raised: a failed prune or a missed window is shown on the
   repository, in Activity and on the Overview (stage 9 Resolved 19).
-- ``Runtime.rounds_gate`` (:class:`RoundsGate`, stage 8 ``ScheduleService.runs_in_progress()``
-  and ``wait_idle()``): the maintenance window waits for the rounds in progress.
+- ``Runtime.rounds_gate`` (:class:`RoundsGate`, stage 8 ``ScheduleService.busy()`` and
+  ``wait_idle()``; wired by the application): the maintenance window waits for the rounds in
+  progress.
 - ``Runtime.copies_in_use`` (:class:`CopiesInUse`, stage 10 ``restores.open_copies(db,
-  repository_id)``): copies chosen by restores that started and are not final are never
-  forgotten.
+  repository_id)``, which returns a list: wrap it in a set): copies chosen by restores that
+  started and are not final are never forgotten. Not wired until stage 10's central side is in
+  (the default holds no copy).
 
 Hooks run in the caller's transaction (``db``; the caller commits). Arguments are ids, names,
 codes and counts: never a password, a definition or a restic message.
@@ -114,12 +117,18 @@ class LogMaintenanceAlerts:
 
 
 class RoundsGate(Protocol):
+    """Stage 8's ``ScheduleService`` is one as it is (``runtime.rounds_gate =
+    runtime.schedules``). Both calls read the database in their own session: never call them
+    while holding an open session (on SQLite the second write transaction would wait for the
+    first one until the busy timeout)."""
+
     async def busy(self) -> bool:
         """True while a round runs (stage 8 ``runs_in_progress()`` above zero)."""
         ...
 
-    async def wait_idle(self) -> None:
-        """Return when no round runs (stage 8 ``wait_idle()``)."""
+    async def wait_idle(self, timeout: float | None = None) -> None:
+        """Return when no round runs; :class:`TimeoutError` when ``timeout`` seconds passed
+        first (stage 8 ``wait_idle()``)."""
         ...
 
 
@@ -129,7 +138,7 @@ class NoRounds:
     async def busy(self) -> bool:
         return False
 
-    async def wait_idle(self) -> None:
+    async def wait_idle(self, timeout: float | None = None) -> None:
         await asyncio.sleep(0)
 
 

@@ -74,7 +74,7 @@ writes it out.
 | `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built (stage 5) |
 | Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
 | Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built (stage 7) |
-| Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping (built, stage 8); retention, pruning, secondary copies (planned) | In progress |
+| Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping (built, stage 8); retention by snapshot id after each round, weekly maintenance window with prune and a rotating integrity check, unknown copies (built, stage 9); secondary copies (planned) | In progress |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is

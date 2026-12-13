@@ -337,18 +337,23 @@ def closing(alert: Alert) -> str:
     return "gone" if alert.closed_by == GONE else "user"
 
 
-REASON_GROUPS = {EventId.BACKUP_FAILED: "backup", EventId.CATALOG_COPY_FAILED: "catalog"}
+REASON_GROUPS = {
+    EventId.BACKUP_FAILED: "backup",
+    EventId.CATALOG_COPY_FAILED: "catalog",
+    EventId.INTEGRITY_CHECK_FAILED: "check",
+}
 """Events whose ``reason`` parameter (a fixed code) is explained in the message, and the
 catalog group of the explanations."""
 
 
-def reason_line(language: str, alert: Alert) -> str:
-    """What happened, from the alert's failure code; empty when it has none."""
+def reason_line(language: str, alert: Alert, values: dict[str, str] | None = None) -> str:
+    """What happened, from the alert's failure code (filled with ``values``, the alert's
+    displayed parameters); empty when it has none."""
     group = REASON_GROUPS.get(EventId(alert.event))
     code = alert.params.get("reason")
     if group is None or not isinstance(code, str) or not code:
         return ""
-    return catalog.reason(language, group, code)
+    return catalog.reason(language, group, code, values)
 
 
 def build_message(
@@ -365,7 +370,14 @@ def build_message(
     event = EventId(alert.event)
     values = display_values(alert.params, zone)
     how = closing(alert) if resolved else "open"
-    title = catalog.event_title(language, event, values, resolved=how == "resolved")
+    variant = alert.params.get("variant")
+    title = catalog.event_title(
+        language,
+        event,
+        values,
+        resolved=how == "resolved",
+        variant=variant if isinstance(variant, str) else None,
+    )
     if how == "resolved":
         head = catalog.text(language, "resolved")
     elif how == "gone":
@@ -375,7 +387,7 @@ def build_message(
     else:
         head = catalog.severity_label(language, Severity(alert.severity))
     lines = [f"{head} · {title}"]
-    if how != "resolved" and (why := reason_line(language, alert)):
+    if how != "resolved" and (why := reason_line(language, alert, values)):
         lines.append(why)
     if op_url := operation_link(web_url, alert.operation_id):
         lines.append(catalog.text(language, "operation", {"link": op_url}))

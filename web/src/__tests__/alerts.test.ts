@@ -4,7 +4,7 @@ import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertChannel, AlertDetail, AlertItem } from "@/api/alerts";
 import { messages, SUPPORTED_LOCALES } from "@/i18n";
-import { deliveryErrorKey, displayParams, titleParams } from "@/lib/alerts";
+import { deliveryErrorKey, displayParams, reasonKey, titleKey, titleParams } from "@/lib/alerts";
 import { useAlertsStore } from "@/stores/alerts";
 import { useAuthStore } from "@/stores/auth";
 import AlertsView from "@/views/AlertsView.vue";
@@ -153,8 +153,11 @@ describe("alert catalog for the central", () => {
     const exported = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
     const expected = Object.fromEntries(
       SUPPORTED_LOCALES.map((l) => {
-        const { events, severities, message, catalogReasons } = messages[l]!.alerts;
-        return [l, { events, severities, message, reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons } }];
+        const { events, severities, message, catalogReasons, checkReasons } = messages[l]!.alerts;
+        return [
+          l,
+          { events, severities, message, reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons, check: checkReasons } },
+        ];
       }),
     );
     expect(exported).toEqual(JSON.parse(JSON.stringify(expected)));
@@ -166,6 +169,25 @@ describe("alert helpers", () => {
     const params = displayParams({ params: { stacks: ["a", "b"], n: 2, x: null, since: "2026-12-10T09:00:00Z" } }, () => "T");
     expect(params).toEqual({ stacks: "a, b", n: "2", x: "–", since: "T" });
     expect(titleParams({ params: {} }, () => "T").node).toBe("–");
+  });
+
+  it("picks the catalog variant title and explains integrity check reasons", () => {
+    const known = (key: string) => key === "alerts.events.integrity_check_failed.titleCatalog" || key.startsWith("alerts.checkReasons.check_");
+    const catalogAlert = { event: "integrity_check_failed" as const, params: { variant: "catalog" } };
+    expect(titleKey(catalogAlert, false, known)).toBe("alerts.events.integrity_check_failed.titleCatalog");
+    // No resolvedCatalog known here: the event's own text.
+    expect(titleKey(catalogAlert, true, known)).toBe("alerts.events.integrity_check_failed.resolved");
+    expect(titleKey({ event: "integrity_check_failed" as const, params: {} }, false, known)).toBe("alerts.events.integrity_check_failed.title");
+    expect(titleKey({ event: "integrity_check_failed" as const, params: { variant: "Bad-1" } }, false, () => true)).toBe(
+      "alerts.events.integrity_check_failed.title",
+    );
+    expect(reasonKey("integrity_check_failed", "check_errors", known)).toEqual({ key: "alerts.checkReasons.check_errors", code: "check_errors" });
+    expect(reasonKey("integrity_check_failed", "weird", known)).toEqual({ key: "alerts.message.reasonCode", code: "weird" });
+    for (const l of SUPPORTED_LOCALES) {
+      const ev = messages[l]!.alerts.events.integrity_check_failed;
+      expect(ev.titleCatalog).toContain("{destination}");
+      expect(ev.resolvedCatalog).toContain("{destination}");
+    }
   });
 
   it("maps delivery error codes", () => {

@@ -777,7 +777,8 @@ track. Decisions taken there:
    the old `schedules.nav` key is gone). The stack page shows `StackSchedules` in its Backups
    tab, below the copies. The stage 8 pages use the theme tokens (`muted-foreground`, `border`,
    `card`, `input`, `primary`, `danger`, `warning-ink`) instead of fixed colours.
-8. **Still open:** stage 9 registers `retention.after_round` in the lifespan (`app.py`, before
+8. **Still open** (the stage 9 part done at its integration, `docs/dev/stage9-design.md`):
+   stage 9 registers `retention.after_round` in the lifespan (`app.py`, before
    `schedules.after_run(_catalog_after_round(catalog))`, with
    `schedule.hooks.after_run(schedule.hooks.for_stacks(...))`, removed with `hooks.remove` at
    shutdown) and sets `runtime.rounds_gate = runtime.schedules`. Stage 11 has no recovery hold

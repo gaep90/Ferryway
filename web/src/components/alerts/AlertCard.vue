@@ -6,7 +6,7 @@ import { RouterLink } from "vue-router";
 import type { AlertDetail, AlertItem } from "@/api/alerts";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
-import { deliveryErrorKey, reasonKey, titleParams } from "@/lib/alerts";
+import { deliveryErrorKey, reasonKey, titleKey, titleParams } from "@/lib/alerts";
 import { formatDateTime } from "@/lib/format";
 import SeverityBadge from "./SeverityBadge.vue";
 
@@ -24,12 +24,13 @@ const when = (iso: string | null) => formatDateTime(iso, locale.value);
 const resolved = computed(() => props.alert.status === "closed" && props.alert.kind === "lasting" && props.alert.closed_by === "system");
 const title = computed(() => {
   const params = titleParams(props.alert, (iso) => when(iso));
-  return t(`alerts.events.${props.alert.event}.${resolved.value ? "resolved" : "title"}`, params);
+  return t(titleKey(props.alert, resolved.value, (key) => te(key)), params);
 });
-/** What happened (failure code of a backup or a catalog copy), in the user's language. */
+/** What happened (failure code of a backup, a catalog copy or an integrity check), in the
+ * user's language. */
 const reason = computed(() => {
   const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key));
-  return found ? t(found.key, { code: found.code }) : "";
+  return found ? t(found.key, { ...titleParams(props.alert, (iso) => when(iso)), code: found.code }) : "";
 });
 const closedText = computed(() =>
   props.alert.closed_by === "user"

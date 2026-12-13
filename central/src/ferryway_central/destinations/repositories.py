@@ -332,8 +332,11 @@ async def maintenance(runtime: Runtime, repository_id: UUID) -> AsyncIterator[Ma
     """Hold the repository for the central's maintenance: refused (409 ``repository_busy``)
     while an operation that was granted this repository is still sent, running or "outcome
     unknown" (also after its grant expired or was ended by a revocation: the block stays until
-    the agent reports or an administrator closes the operation; specification), or while
-    another maintenance runs; new grants are refused until it ends."""
+    the agent reports or an administrator closes the operation; specification), while the
+    central itself writes to it (``LOCKS.central_writer``), or while another maintenance runs;
+    new grants are refused until it ends. Stage 9 maintenance holds the repository with
+    :func:`ferryway_central.maintenance.locks.hold` instead (this layer plus the exclusive
+    ``resource_locks`` row)."""
     async with LOCKS.guard(repository_id):
         async with runtime.session_factory() as db:
             repo = await db.get(Repository, repository_id)
@@ -342,7 +345,7 @@ async def maintenance(runtime: Runtime, repository_id: UUID) -> AsyncIterator[Ma
             held = await grants.held_on_repository(db, repository_id)
             destination = await db.get(Destination, repo.destination_id)
             assert destination is not None
-        if held:
+        if held or LOCKS.has_writers(repository_id):
             raise DestinationError("an operation is using this repository", code="repository_busy")
         if not LOCKS.mark(repository_id):
             raise DestinationError("maintenance already running", code="repository_busy")

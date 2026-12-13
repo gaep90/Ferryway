@@ -18,12 +18,14 @@ widened). SQLite documents a procedure for exactly these, editing the table's SQ
 NULL constraints"); ``PRAGMA integrity_check`` must pass afterwards. PostgreSQL uses plain
 ``ALTER TABLE``.
 
-``operations.parent_id`` is also added by stage 10 with the same definition (a nullable uuid):
-it is added here only when absent, and the downgrade keeps it when stage 10's ``restore_id``
-column is there too (stage 10 then owns it).
+``operations.parent_id`` (a nullable uuid with the index ``ix_operations_parent_id``) is
+also needed by stage 10: it is added here only when absent, and the downgrade keeps it when
+stage 10's ``restore_id`` column is there too (stage 10 then owns it). Stage 10's revision,
+which follows this one, must likewise add the column and the index only when absent and drop
+them only when present.
 
-Revision ID: s9_0001
-Revises: 0006
+Revision ID: 0010
+Revises: 0009
 Create Date: 2026-12-11
 """
 
@@ -36,8 +38,8 @@ from alembic import op
 
 from ferryway_central.db.types import UTCDateTime
 
-revision: str = "s9_0001"
-down_revision: str | None = "0006"
+revision: str = "0010"
+down_revision: str | None = "0009"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -243,7 +245,7 @@ def upgrade() -> None:
         sqlite_where=sa.text(LIVE),
         postgresql_where=sa.text(LIVE),
     )
-    # Shared with stage 10 (s10_0001), which defines it the same way: column and index.
+    # Shared with stage 10, which defines it the same way: column and index.
     if not _has_column("operations", "parent_id"):
         op.add_column("operations", sa.Column("parent_id", sa.Uuid(), nullable=True))
     if not _has_index("operations", op.f("ix_operations_parent_id")):

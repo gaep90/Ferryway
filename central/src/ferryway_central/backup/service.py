@@ -1481,10 +1481,12 @@ class BackupService:
         """The "unknown copy" alert, once per snapshot: stored in ``unknown_snapshots``
         (stage 9), so a restart does not raise it again and an acknowledged one stays quiet."""
         async with self.runtime.session_factory() as db:
-            _row, new = await unknown_snapshots.record(db, repository_id, snap, utcnow())
+            row, new = await unknown_snapshots.record(db, repository_id, snap, utcnow())
+            # The stored id: stage 9 closes the alert with it, so both use the same key.
+            snapshot_id = row.snapshot_id
             await db.commit()
         if new:
-            await self.runtime.backup_alerts.unknown_copy(repository_id, str(snap.get("id", "")), tag)
+            await self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
 
     # --- stale locks ------------------------------------------------------------------------
 
@@ -1521,7 +1523,13 @@ class BackupService:
         """``unlock --remove-all`` when no other operation holds or uses the repository,
         holding the repository lock exclusively meanwhile (a backup dispatched during the
         unlock would lose its live restic lock); returns the operation when the lock was
-        removed."""
+        removed.
+
+        Both layers of the repository lock are held, as stage 9 maintenance holds them
+        (:mod:`ferryway_central.maintenance.locks`): the exclusive ``resource_locks`` row, then
+        the in-memory mark of :data:`~ferryway_central.destinations.locks.LOCKS`, refused while
+        the central itself writes to the repository (the metadata retry) or maintains it. While
+        marked, no grant is created and no central write starts."""
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
             if op is None or op.repository_id is None:
@@ -1539,17 +1547,29 @@ class BackupService:
                 return None
             self._unlock_holds.add(op.id)
             await db.commit()
+        marked = False
         try:
+            async with LOCKS.guard(repository_id):
+                if not LOCKS.in_maintenance(repository_id) and not LOCKS.has_writers(repository_id):
+                    marked = LOCKS.mark(repository_id)
+            if not marked:
+                # The central's own restic lock may be live: keep it.
+                log.info("stale lock on repository %s kept: the central uses it", repository_id)
+                return None
             await self.runtime.backup_storage.restic(repository_id).unlock_remove_all()
         except (ResticError, StorageError) as err:
             log.warning("restic unlock on repository %s failed: %s", repository_id, err)
             return None
         finally:
-            async with self.runtime.session_factory() as db:
-                await locks.release(db, op_id)
-                await db.commit()
-            self._unlock_holds.discard(op_id)
-            self.kick(node_id)
+            try:
+                async with self.runtime.session_factory() as db:
+                    await locks.release(db, op_id)
+                    await db.commit()
+            finally:
+                if marked:
+                    LOCKS.release(repository_id)
+                self._unlock_holds.discard(op_id)
+                self.kick(node_id)
         return op
 
     async def _unlock_if_free(self, op_id: UUID) -> None:

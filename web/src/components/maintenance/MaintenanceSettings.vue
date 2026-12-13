@@ -144,16 +144,16 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
 
 <template>
   <section
-    class="space-y-5 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-5 rounded-xl border border-border bg-card p-5"
     aria-labelledby="maintenance-settings-title"
     data-testid="maintenance-settings"
   >
     <div>
       <h2 id="maintenance-settings-title" class="flex items-center gap-2 text-lg font-semibold">
-        <Wrench class="size-5 text-zinc-500" aria-hidden="true" />
+        <Wrench class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("maintenance.settings.title") }}
       </h2>
-      <p class="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.settings.intro") }}</p>
+      <p class="mt-1 text-sm text-muted-foreground">{{ t("maintenance.settings.intro") }}</p>
       <p v-if="counts" class="mt-1 text-sm" data-testid="maintenance-counts">{{ counts }}</p>
     </div>
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
@@ -162,7 +162,7 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
 
     <div v-if="state" class="space-y-3">
       <h3 class="flex items-center gap-2 font-semibold">
-        <CalendarClock class="size-4 text-zinc-500" aria-hidden="true" />
+        <CalendarClock class="size-4 text-muted-foreground" aria-hidden="true" />
         {{ t("maintenance.settings.windowTitle") }}
       </h3>
       <form v-if="admin" class="flex flex-wrap items-end gap-3" novalidate @submit.prevent="saveWindow">
@@ -178,7 +178,7 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
       <p v-else class="text-sm" data-testid="window-readonly">
         {{ t(`maintenance.weekdays.d${state.window.weekday}`) }} {{ state.window.at }}
       </p>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+      <p class="text-sm text-muted-foreground">
         {{ t("maintenance.settings.zone", { zone: state.window.time_zone }) }}
         <span data-testid="window-next">{{ t("maintenance.settings.next", { date: formatDateTime(state.next_window_at, locale) }) }}</span>
       </p>
@@ -186,7 +186,7 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
 
     <div v-if="defaults" class="space-y-3">
       <h3 class="font-semibold">{{ t("maintenance.settings.defaultTitle") }}</h3>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">
+      <p class="text-sm text-muted-foreground">
         {{ t("maintenance.settings.defaultIntro") }} {{ t("maintenance.retention.periodsHint") }}
       </p>
       <form v-if="admin" class="space-y-3" novalidate @submit.prevent="askDefault">
@@ -214,10 +214,10 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
           <Play class="size-4" aria-hidden="true" />{{ t("maintenance.settings.runNow") }}
         </UiButton>
       </div>
-      <p v-if="state.passes.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.settings.passesEmpty") }}</p>
+      <p v-if="state.passes.length === 0" class="text-sm text-muted-foreground">{{ t("maintenance.settings.passesEmpty") }}</p>
       <div v-else class="overflow-x-auto">
         <table class="w-full min-w-[40rem] text-left text-sm" data-testid="maintenance-passes">
-          <thead class="text-xs text-zinc-600 uppercase dark:text-zinc-400">
+          <thead class="text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="py-1 pr-3 font-medium">{{ t("maintenance.settings.columns.trigger") }}</th>
               <th scope="col" class="py-1 pr-3 font-medium">{{ t("maintenance.settings.columns.start") }}</th>
@@ -229,7 +229,7 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
               <th scope="col" class="py-1 font-medium">{{ t("maintenance.settings.columns.failed") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="p in state.passes" :key="p.id">
               <td class="py-1 pr-3">{{ t(`maintenance.settings.triggers.${p.trigger}`) }}</td>
               <td class="py-1 pr-3 whitespace-nowrap">{{ formatDateTime(p.started_at ?? p.created_at, locale) }}</td>

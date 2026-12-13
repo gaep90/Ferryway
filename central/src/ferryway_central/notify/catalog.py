@@ -1,8 +1,9 @@
 """Message texts for external channels, in every language of the web interface.
 
 ``catalog.json`` is generated from the web catalogs (``alerts.events``, ``alerts.severities``,
-``alerts.message`` of ``web/src/i18n/locales/*.ts``; ``reasons.backup`` from ``activity.reasons``
-and ``reasons.catalog`` from ``alerts.catalogReasons``) by ``./dev alerts-catalog``: the texts
+``alerts.message`` of ``web/src/i18n/locales/*.ts``; ``reasons.backup`` from ``activity.reasons``,
+``reasons.catalog`` from ``alerts.catalogReasons`` and ``reasons.check`` from
+``alerts.checkReasons``) by ``./dev alerts-catalog``: the texts
 are written once, for the web app and the channels. Placeholders use the web syntax ``{name}``.
 """
 
@@ -51,9 +52,26 @@ def placeholders(template: str) -> set[str]:
     return set(_PLACEHOLDER.findall(template))
 
 
-def event_title(language: str, event: EventId, values: dict[str, str], *, resolved: bool) -> str:
-    template = _lookup(language, "events", event.value, "resolved" if resolved else "title")
-    return fill(template, values)
+def event_title(
+    language: str,
+    event: EventId,
+    values: dict[str, str],
+    *,
+    resolved: bool,
+    variant: str | None = None,
+) -> str:
+    """The title of ``event``. ``variant`` (an alert's ``variant`` parameter, ``catalog`` for a
+    destination's catalog repository) picks ``titleCatalog`` / ``resolvedCatalog`` when the
+    event has them."""
+    part = "resolved" if resolved else "title"
+    if variant and variant.isalpha():
+        try:
+            template = _lookup(language, "events", event.value, part + variant.capitalize())
+        except KeyError:
+            pass
+        else:
+            return fill(template, values)
+    return fill(_lookup(language, "events", event.value, part), values)
 
 
 def severity_label(language: str, severity: Severity) -> str:
@@ -65,10 +83,10 @@ def text(language: str, key: str, values: dict[str, str] | None = None) -> str:
     return fill(_lookup(language, "message", key), values or {})
 
 
-def reason(language: str, group: str, code: str) -> str:
-    """The explanation of a failure code (``group``: ``backup`` or ``catalog``); an unknown
-    code is shown as itself."""
+def reason(language: str, group: str, code: str, values: dict[str, str] | None = None) -> str:
+    """The explanation of a failure code (``group``: ``backup``, ``catalog`` or ``check``),
+    filled with the alert's ``values``; an unknown code is shown as itself."""
     try:
-        return _lookup(language, "reasons", group, code)
+        return fill(_lookup(language, "reasons", group, code), values or {})
     except KeyError:
         return text(language, "reasonCode", {"code": code})

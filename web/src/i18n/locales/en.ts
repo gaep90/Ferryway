@@ -1524,6 +1524,8 @@ const en = {
         name: "Integrity check failed",
         title: "Integrity check failed for {stack} on destination {destination}",
         resolved: "Integrity check of {stack} on destination {destination} passed again",
+        titleCatalog: "Integrity check failed for the catalog repository on destination {destination}",
+        resolvedCatalog: "Integrity check of the catalog repository on destination {destination} passed again",
       },
       restore_test_failed: {
         name: "Restore test failed",
@@ -1642,6 +1644,13 @@ const en = {
         closed: "Closing",
       },
       notFound: "This alert no longer exists. Closed alerts are deleted after the retention period.",
+    },
+    checkReasons: {
+      check_errors: "The check found {num_errors} errors in the repository's data. See the repository on the Destinations page.",
+      repository_missing: "The repository is missing at the destination. Check that the destination is mounted.",
+      password_mismatch: "The repository does not open with its password.",
+      check_aborted: "The check stopped with an error before it finished. The central's log has the details.",
+      copy_missing: "{num_errors} copies are missing from the repository.",
     },
     catalogReasons: {
       destination_unreachable: "The destination could not be reached or did not accept the write. Check the destination.",

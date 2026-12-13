@@ -142,10 +142,10 @@ const deleteSummary = computed(() =>
   <section class="space-y-4" aria-labelledby="repo-maintenance-title" data-testid="repository-maintenance">
     <div>
       <h2 id="repo-maintenance-title" class="flex items-center gap-2 text-lg font-semibold">
-        <Wrench class="size-5 text-zinc-500" aria-hidden="true" />
+        <Wrench class="size-5 text-muted-foreground" aria-hidden="true" />
         {{ t("maintenance.repositories.title") }}
       </h2>
-      <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.repositories.intro") }}</p>
+      <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("maintenance.repositories.intro") }}</p>
     </div>
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
     <UiAlert v-if="message" variant="info" data-testid="repo-maintenance-message">{{ message }}</UiAlert>
@@ -154,10 +154,10 @@ const deleteSummary = computed(() =>
       {{ t("maintenance.repositories.toVerifyText") }}
     </UiAlert>
 
-    <p v-if="rows && rows.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.repositories.empty") }}</p>
-    <div v-else-if="rows" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+    <p v-if="rows && rows.length === 0" class="text-sm text-muted-foreground">{{ t("maintenance.repositories.empty") }}</p>
+    <div v-else-if="rows" class="overflow-x-auto rounded-xl border border-border bg-card">
       <table class="w-full min-w-[56rem] text-left text-sm" data-testid="repo-maintenance-table">
-        <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+        <thead class="border-b border-border text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.repositories.columns.repository") }}</th>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.repositories.columns.status") }}</th>
@@ -167,7 +167,7 @@ const deleteSummary = computed(() =>
             <th v-if="admin" scope="col" class="px-4 py-2.5 font-medium">{{ t("maintenance.repositories.columns.actions") }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr v-for="r in rows" :key="r.target" :data-testid="`repo-maintenance-${r.stack_name ?? r.target}`">
             <td class="px-4 py-2.5">{{ title(r) }}</td>
             <td class="px-4 py-2.5">
@@ -176,11 +176,11 @@ const deleteSummary = computed(() =>
             </td>
             <td class="px-4 py-2.5">
               <p data-testid="repo-check-line">{{ checkLine(r) }}</p>
-              <p v-if="fullLine(r)" class="text-xs text-zinc-600 dark:text-zinc-400">{{ fullLine(r) }}</p>
+              <p v-if="fullLine(r)" class="text-xs text-muted-foreground">{{ fullLine(r) }}</p>
             </td>
             <td class="px-4 py-2.5">
               <p v-if="r.kind === 'repository'">{{ pruneLine(r) }}</p>
-              <p v-if="r.last_forget_at" class="text-xs text-zinc-600 dark:text-zinc-400">
+              <p v-if="r.last_forget_at" class="text-xs text-muted-foreground">
                 {{ t("maintenance.repositories.columns.cleanup") }}: {{ formatDateTime(r.last_forget_at, locale) }}
               </p>
             </td>
@@ -208,11 +208,11 @@ const deleteSummary = computed(() =>
 
     <div class="space-y-2">
       <h3 class="font-semibold">{{ t("maintenance.unknown.title") }}</h3>
-      <p class="max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.unknown.intro") }}</p>
-      <p v-if="unknown.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("maintenance.unknown.empty") }}</p>
+      <p class="max-w-3xl text-sm text-muted-foreground">{{ t("maintenance.unknown.intro") }}</p>
+      <p v-if="unknown.length === 0" class="text-sm text-muted-foreground">{{ t("maintenance.unknown.empty") }}</p>
       <div v-else class="overflow-x-auto">
         <table class="w-full min-w-[44rem] text-left text-sm" data-testid="unknown-table">
-          <thead class="text-xs text-zinc-600 uppercase dark:text-zinc-400">
+          <thead class="text-xs text-muted-foreground uppercase">
             <tr>
               <th scope="col" class="py-1 pr-3 font-medium">{{ t("maintenance.unknown.columns.repository") }}</th>
               <th scope="col" class="py-1 pr-3 font-medium">{{ t("maintenance.unknown.columns.time") }}</th>
@@ -222,7 +222,7 @@ const deleteSummary = computed(() =>
               <th v-if="admin" scope="col" class="py-1 font-medium">{{ t("maintenance.unknown.columns.actions") }}</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+          <tbody class="divide-y divide-border">
             <tr v-for="u in unknown" :key="u.id" :data-testid="`unknown-${u.snapshot_id.slice(0, 12)}`">
               <td class="py-1 pr-3">{{ u.stack_name }}</td>
               <td class="py-1 pr-3 whitespace-nowrap">{{ u.snapshot_time ? formatDateTime(u.snapshot_time, locale) : "–" }}</td>
