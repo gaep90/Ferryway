@@ -58,6 +58,7 @@ from ferryway_central.db.models_restore import (
 )
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.recovery import hold
 from ferryway_central.restores import model as m
 from ferryway_central.restores import plan
 from ferryway_central.restores.alerting import StackRef
@@ -146,6 +147,9 @@ class RestoreService(ChildLifecycle):
         self._last_purge: datetime | None = None
         self._closing = False
         self._sweeping: asyncio.Future[None] | None = None
+        self._held_remnants: dict[UUID, datetime] = {}
+        """Remnants alerted but left running while the central is held (stage 11): the
+        notice is not repeated for an hour, as a stop that failed."""
 
     # --- tasks ------------------------------------------------------------------------------
 
@@ -1177,6 +1181,10 @@ class RestoreService(ChildLifecycle):
             if parent is None or parent.status in FINAL:
                 return False
             status = parent.status
+            inherited = await hold.inherited(self.runtime.recovery_hold, db, parent.created_at)
+        if inherited:  # stage 11: open in the restored catalog, never moved by this central
+            await self._close_inherited(restore_id)
+            return False
         if status == OperationStatus.PENDING.value:
             return await self._begin(restore_id)
         if status != OperationStatus.RUNNING.value:
@@ -2654,6 +2662,8 @@ class RestoreService(ChildLifecycle):
             op = await db.get(Operation, op_id)
             if op is None or op.type != m.TYPE_STACK_START or op.restore_id is None:
                 return
+            if op.failure_reason == "central_restarted" and op.sent_at is None:
+                return  # never sent (stage 11 recovery hold): nothing was started
             r = await db.get(Restore, op.restore_id)
             if r is None:
                 return
@@ -2795,6 +2805,93 @@ class RestoreService(ChildLifecycle):
                     )
             await db.commit()
 
+    # --- recovery hold (stage 11, Resolved 22) -------------------------------------------------
+
+    async def close_inherited(self) -> int:
+        """While the central is held after a restore from the catalog: every restore that was
+        open in the catalog ends ``failed`` ``recovery_hold`` with no forward or rollback step
+        on the nodes (the old central asked for it and may be running it still; this one never
+        acts on it; its stack may be left stopped, so "start anyway" is offered), and the
+        standalone children queued in the catalog (a remnant stop, "start anyway", a plan's
+        checks) are never sent. Called right after the restore and at every start; the guards
+        in ``_advance_once`` and ``_child_problem`` cover what a sweep reaches first. Returns
+        the number of restores closed."""
+        pending = OperationStatus.PENDING.value
+        async with self.runtime.session_factory() as db:
+            limit = await self.runtime.recovery_hold.cutoff(db)
+            if limit is None:
+                return 0
+            ids = list(
+                await db.scalars(
+                    select(Restore.id)
+                    .join(Operation, Operation.id == Restore.operation_id)
+                    .where(
+                        Operation.status.in_((pending, OperationStatus.RUNNING.value)),
+                        Operation.created_at < limit,
+                    )
+                )
+            )
+            now = utcnow()
+            for op in await db.scalars(
+                select(Operation)
+                .where(
+                    Operation.type.in_(m.CHILD_TYPES),
+                    Operation.parent_id.is_(None),
+                    Operation.status == pending,
+                    Operation.created_at < limit,
+                )
+                .with_for_update()
+            ):
+                op.result = {"outcome": "failed", "failure": "central_restarted"}
+                await self.finalize_child(db, op, OperationStatus.FAILED, "central_restarted", now)
+            await db.commit()
+        closed = 0
+        for rid in ids:
+            if await self._close_inherited(rid):
+                closed += 1
+        return closed
+
+    async def _close_inherited(self, restore_id: UUID) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id, with_for_update=True)
+            if r is None or r.operation_id is None:
+                return False
+            parent = await db.get(Operation, r.operation_id, with_for_update=True)
+            if parent is None or parent.status in FINAL:
+                return False
+            if not await hold.inherited(self.runtime.recovery_hold, db, parent.created_at):
+                return False
+            r.result = {
+                **(r.result or {}),
+                "central_restarted": True,
+                "restart_handled": True,
+                "first_failure": (r.result or {}).get("first_failure") or hold.REASON,
+            }
+            for child in await db.scalars(
+                select(Operation)
+                .where(
+                    Operation.parent_id == parent.id,
+                    Operation.type.in_(m.CHILD_TYPES),
+                    Operation.status == OperationStatus.PENDING.value,
+                )
+                .with_for_update()
+            ):
+                child.result = {"outcome": "failed", "failure": "central_restarted"}
+                await self.finalize_child(
+                    db, child, OperationStatus.FAILED, "central_restarted", now
+                )
+            # A child the old central had sent stays as it is (unknown after a restart): its
+            # node reports it, and the closed parent takes no step from it.
+            await self._finish_db(db, r, parent, OperationStatus.FAILED, hold.REASON, now)
+            await db.commit()
+        log.warning(
+            "restore %s was open in the restored catalog: closed as failed, nothing sent to "
+            "the nodes (recovery hold)",
+            restore_id,
+        )
+        return True
+
     async def purge(self, now: datetime) -> int:
         """Restores whose parent ended, and plans never started, older than 180 days (like the
         operations), with their children, steps and logs; claims and node history stay."""
@@ -2911,7 +3008,14 @@ class RestoreService(ChildLifecycle):
 
     # Ends after which the stack may be left stopped by the run (start-anyway applies).
     _START_ANYWAY = frozenset(
-        ("rollback_blocked", "hold_lost", "not_healthy", "data_failed", "data_refused")
+        (
+            "rollback_blocked",
+            "hold_lost",
+            "not_healthy",
+            "data_failed",
+            "data_refused",
+            hold.REASON,  # stage 11: an inherited restore closed with no step on the nodes
+        )
     )
 
     async def start_anyway(
@@ -3074,7 +3178,10 @@ class RestoreService(ChildLifecycle):
 
     async def stop_remnant(self, claim_id: UUID) -> None:
         """A remnant found running (or with a restart policy other than "no"): a standalone
-        ``stack.stop`` RELOCATE, policy "no", audited, alerted."""
+        ``stack.stop`` RELOCATE, policy "no", audited, alerted. While the central is held
+        after a recovery (stage 11) nothing is stopped: the claim may be one the old central
+        closed after the catalog copy (it restored the stack back there); the alert says the
+        stack is left running, at most once an hour."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
             claim = await db.get(StackKeyClaim, claim_id, with_for_update=True)
@@ -3083,6 +3190,25 @@ class RestoreService(ChildLifecycle):
                 or claim.closed_at is not None
                 or claim.kind != ClaimKind.REMNANT.value
             ):
+                return
+            if await self.runtime.recovery_hold.held(db):
+                last = self._held_remnants.get(claim_id)
+                if last is not None and now - last < m.REMNANT_RETRY:
+                    return
+                self._held_remnants[claim_id] = now
+                stack = await db.get(Stack, claim.stack_id)
+                node = await db.get(Node, claim.node_id)
+                held_ref = StackRef(
+                    stack_id=claim.stack_id,
+                    stack_name=stack.name if stack else None,
+                    node_id=claim.node_id,
+                    node_name=node.name if node else None,
+                    restore_id=claim.restore_id,
+                )
+                await db.rollback()
+                await self.runtime.restore_alerts.stack_running_on_left_node(
+                    held_ref, stopped=False
+                )
                 return
             busy = await db.scalar(
                 select(Operation.id).where(

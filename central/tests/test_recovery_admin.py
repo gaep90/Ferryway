@@ -175,3 +175,46 @@ async def test_hold_state_alert_and_release(
         assert await stored.held(db) is False
         (alert,) = list(await db.scalars(select(Alert).where(Alert.event == "recovery_hold")))
         assert alert.status == "closed"
+
+
+async def test_a_second_confirmation_removes_nothing(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Two administrators confirm at once: the one that comes second, even with the hold
+    still in its session, removes nothing (``release`` answers None, the route rolls back:
+    no code spent, no second audit entry)."""
+    value = hold.initial_value(snapshot_id="ef" * 32, catalog_created_at=clock.utcnow())
+    async with session_factory() as db:
+        await settings_store.set_value(db, hold.HOLD, value)
+        await db.commit()
+    async with session_factory() as first, session_factory() as second:
+        assert await hold.state(second) == value  # the second request has read it
+        await second.commit()
+        assert await hold.release(first) == value
+        await first.commit()
+        assert await hold.release(second) is None
+        await second.rollback()
+    async with session_factory() as db:
+        assert await hold.state(db) is None
+
+
+async def test_inherited_operations_are_those_before_the_cutoff(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """The cutoff is the later of the restore's time and the catalog's (rows of the old
+    central carry its clock); not held: nothing is inherited."""
+    from datetime import timedelta
+
+    stored = hold.SettingHold()
+    now = clock.utcnow()
+    async with session_factory() as db:
+        assert await stored.cutoff(db) is None
+        assert await hold.inherited(stored, db, now - timedelta(days=1)) is False
+        ahead = now + timedelta(minutes=3)  # the old central's clock was ahead
+        value = hold.initial_value(snapshot_id="ab" * 32, catalog_created_at=ahead, now=now)
+        await settings_store.set_value(db, hold.HOLD, value)
+        assert await stored.cutoff(db) == ahead.replace(microsecond=0)
+        assert await hold.inherited(stored, db, now + timedelta(minutes=2)) is True
+        assert await hold.inherited(stored, db, now + timedelta(minutes=4)) is False
+        await db.rollback()
+    assert hold.cutoff_of({}) > now + timedelta(days=365 * 1000)

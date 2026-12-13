@@ -224,8 +224,31 @@ Technical points settled here (no owner decision needed).
       forgotten and pruned): the old central may still write and prune the same catalog
       repository. Due copies are dropped; "copy now" answers 409 `recovery_hold`; the
       confirmation asks for a copy at once.
-    - **Restores (stage 10)** are allowed: they are what a recovery is for, and each one is an
-      explicit administrator action (typed name and step-up where the stage asks for them).
+    - **Restores (stage 10)** are allowed: they are what a recovery is for, and each one this
+      central starts is an explicit administrator action (typed name and step-up where the
+      stage asks for them).
+    - **Work that came with the catalog** was asked of the old central, which may still be
+      running it. An operation "came with the catalog" when it was created before the cutoff
+      `RecoveryHold.cutoff(db)`: the later of `since` and `catalog_created_at` (the old
+      central's rows carry its clock). While held:
+      - a backup queued in the catalog (manual, of a round, or the safety copy of a restore of
+        the catalog) is not sent: the re-check before sending (`BackupService._recheck`) ends
+        it `skipped` `recovery_hold` (a round item takes that reason);
+      - a restore open in the catalog ends `failed` `recovery_hold` with no forward or
+        rollback step on the nodes (`RestoreService.close_inherited`, right after the restore
+        from the catalog and at every start; `_advance_once` closes one a sweep reaches
+        first). Its queued children and the standalone children queued in the catalog (a
+        remnant stop, "start anyway", a plan's checks) end `failed` `central_restarted`
+        unsent (`_child_problem` guards the dispatch too); a child the old central had sent
+        stays unknown until its node reports it, and the closed restore takes no step from
+        it. Its stack may be left stopped: "start anyway" is offered;
+      - a remnant found running on the node a restore moved it from is alerted (variant
+        `held`) but not stopped (stage 10 point 31);
+      - the periodic metadata retry and orphan scan (stage 6) wait: they write to and lock
+        the repositories. A safety copy made during the hold still writes its metadata;
+      - right after the restore from the catalog the open maintenance operations end as at a
+        restart (`MaintenanceService.recover`); the restic unlock that this schedules runs
+        only with the next forget or check, both suspended while held.
     - **Alert.** `recovery_hold` (stage 7, high, lasting, key `recovery`, param `since`):
       raised after the restore and at every start while held (not counted again when open),
       closed by the confirmation.
@@ -233,7 +256,9 @@ Technical points settled here (no owner decision needed).
       `POST /api/v1/recovery/hold/confirm` (admin, step-up code) removes the setting, closes
       the alert, audits `recovery.hold_release` (detail: `since`, `catalog_created_at`) and
       triggers a catalog copy; when not held it answers `{held: false}` without spending the
-      code. The scheduler and the maintenance pick the change up at their next tick.
+      code. The setting is removed by a `DELETE` whose row count decides, before the code is
+      spent and in the same transaction: a second simultaneous confirmation deletes nothing,
+      rolls back (its code stays unspent, no second audit entry) and answers `{held: false}`. The scheduler and the maintenance pick the change up at their next tick.
     - **Web.** Every page of the shell shows administrators a warning notice (polled every
       60 s, background requests) with "The old central is off", which opens the step-up
       dialog; observers neither see nor ask for it. The restore wizard's last page says that

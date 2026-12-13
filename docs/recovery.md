@@ -111,7 +111,11 @@ contain sign-in sessions or one-time enrolment tokens.
    check runs (the weekly maintenance pass waits; a check by hand is refused, because a check
    may remove restic locks the old central still holds) and no catalog copy is written. This
    keeps two centrals from stopping the same stacks at the same hour or deleting each other's
-   copies. Restores are possible. Every
+   copies. Restores are possible. Work the old central had left open in the catalog is not
+   resumed: queued backups end as skipped, a restore in progress ends as failed without any
+   step on the nodes (check its stack, which may be stopped: the restore page offers **Start
+   the stack as it is**), and a stack found running on a node a restore moved it from is
+   reported but not stopped. Every
    page shows administrators a notice with the button **The old central is off**, which asks
    for a fresh two-factor code; the high alert "Central suspended after a recovery" stays open
    until then. Switch the old central off for good first (stop its containers, or keep its

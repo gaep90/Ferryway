@@ -45,6 +45,7 @@ from ferryway_central.destinations import grants as data_grants
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.inventory.plain import plain
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.recovery import hold
 from ferryway_central.restores import model as m
 
 log = logging.getLogger(__name__)
@@ -208,6 +209,9 @@ class ChildLifecycle:
         """(reason, final) when the child cannot be sent now; final=False: wait."""
         if op.cancel_requested_at is not None:
             return "cancelled", True
+        if await hold.inherited(self.runtime.recovery_hold, db, op.created_at):
+            # Stage 11: queued in the restored catalog; the old central asked for it.
+            return "central_restarted", True
         if op.parent_id is not None:
             parent = await db.get(Operation, op.parent_id)
             if parent is None or parent.status != OperationStatus.RUNNING.value:

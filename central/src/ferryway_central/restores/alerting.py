@@ -22,7 +22,8 @@ Events raised (severity from the specification's alert table, stage 7 design):
   adapter does nothing here.
 - ``stack_running_on_left_node`` (high, one-shot, key ``stack:<id>``; added to stage 7 by the
   integration, design point 31): a stack left on a node by a restore was found running there
-  and is being stopped again.
+  and is being stopped again; while the central is held after a recovery (stage 11) it is left
+  running and the alert says so (variant ``held``).
 """
 
 import logging
@@ -57,8 +58,9 @@ class RestoreAlerts(Protocol):
         """Warning: a child's outcome is unknown for an hour."""
         ...
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
-        """High: a remnant of a restored stack was found running and is stopped again."""
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
+        """High: a remnant of a restored stack was found running and is stopped again
+        (``stopped=False``: left running, the central is held after a recovery)."""
         ...
 
 
@@ -90,11 +92,12 @@ class LogRestoreAlerts:
             since.isoformat(timespec="seconds"),
         )
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
         log.error(
-            "restore %s: %s was left there by a restore and is running: stopping it",
+            "restore %s: %s was left there by a restore and is running: %s",
             ref.restore_id,
             _name(ref),
+            "stopping it" if stopped else "left running while the central is held",
         )
 
 

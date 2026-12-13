@@ -123,6 +123,7 @@ export const KNOWN_REASONS = [
   "stack_deleted",
   "stack_moved",
   "round_inactive",
+  "recovery_hold",
   "node_not_connected",
   "timed_out",
   "failed",

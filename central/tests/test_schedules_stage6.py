@@ -239,3 +239,32 @@ async def test_backups_are_refused_while_the_recovery_hold_lasts(env: Env) -> No
         assert manual is not None
     finally:
         await service.close()
+
+
+async def test_queued_backups_end_skipped_while_the_recovery_hold_lasts(env: Env) -> None:
+    """Backups queued in a restored catalog (stage 11, Resolved 22), of a running round and
+    by hand, are never sent while the central is held: the re-check before sending skips them
+    with ``recovery_hold`` and the round item takes that reason."""
+    node = await env.node()
+    stack = await env.stack(node, "app-example")
+    rid = await env.round([stack])
+    run_id = await env.svc.run_now(rid, "admin-example")
+    await env.tick()
+    (round_op,) = await env.ops()
+    manual, _ = await env.backups.request(await env.stack(node, "other-example"), "system")
+    service = BackupService(env.rt)  # type: ignore[arg-type]
+    env.rt.recovery_hold.on = True
+    try:
+        assert await service._start(round_op.id) is True
+        assert await service._start(manual) is True
+    finally:
+        await service.close()
+    async with env.sessions() as db:
+        for op_id in (round_op.id, manual):
+            stored = await db.get(Operation, op_id)
+            assert stored is not None
+            assert (stored.status, stored.failure_reason) == ("skipped", "recovery_hold")
+    await env.tick(env.advance(seconds=10))
+    (item,) = await env.items(run_id)
+    assert (item.state, item.reason) == ("skipped", "recovery_hold")
+    env.rt.recovery_hold.on = False

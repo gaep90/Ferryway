@@ -243,6 +243,9 @@ class FakeHold:
     async def held(self, db: AsyncSession) -> bool:
         return self.on
 
+    async def cutoff(self, db: AsyncSession) -> datetime | None:
+        return datetime.max.replace(tzinfo=UTC) if self.on else None
+
 
 class FakeRuntime:
     def __init__(self, sessions: async_sessionmaker[AsyncSession]) -> None:

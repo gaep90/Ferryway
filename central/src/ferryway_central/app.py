@@ -235,6 +235,10 @@ def create_app(
         await maintenance.recover()
         restores = runtime.restores = RestoreService(runtime)
         await restores.recover()
+        try:  # stage 11: restores open in a restored catalog, while held (Resolved 22)
+            await restores.close_inherited()
+        except Exception:
+            log.exception("the restores of the restored catalog could not be closed")
         recovered = await ops.recover()
         if recovered:
             log.warning(

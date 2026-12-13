@@ -21,8 +21,21 @@ restore still starts held), and while it is set:
 - the catalog copies (stage 11): none is written (nor are old versions forgotten and pruned);
   the confirmation asks for one at once.
 
-Restores (stage 10) are allowed: they are what a recovery is for, and every one is an explicit
-administrator action.
+Restores (stage 10) are allowed: they are what a recovery is for, and every one this central
+starts is an explicit administrator action. Work that came with the catalog is not: the old
+central asked for it, and it may be running it still. So:
+
+- a backup queued in the catalog (manual or of a round) is not sent: it ends ``skipped``
+  ``recovery_hold`` when it comes up for dispatch;
+- a restore open in the catalog ends ``failed`` ``recovery_hold`` with no forward or rollback
+  step on the nodes (``RestoreService.close_inherited``; its stack may be left stopped, so
+  "start anyway" is offered); its children queued in the catalog, and the standalone ones (a
+  remnant stop, "start anyway", a plan's checks), end ``failed`` ``central_restarted`` unsent;
+- a remnant found running on the node a restore moved it from is alerted but not stopped;
+- the periodic metadata retry and orphan scan wait (they write to and read the repositories).
+
+"Came with the catalog" means created before :meth:`RecoveryHold.cutoff`: the later of the
+restore's time and the catalog's (rows of the old central carry its clock).
 
 The state is the setting ``recovery.hold`` (``{since, snapshot, catalog_created_at}`` or
 absent). Settings under ``recovery.`` are not exported with the catalog, so a catalog copy never
@@ -31,9 +44,10 @@ carries the hold, and confirming it is not a configuration change. The high aler
 ``Runtime.recovery_hold``, inside its own transaction.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import alerts, settings_store
@@ -60,6 +74,28 @@ class RecoveryHold(Protocol):
         transaction; it must not commit)."""
         ...
 
+    async def cutoff(self, db: AsyncSession) -> datetime | None:
+        """While held, the instant before which an operation came with the catalog (None:
+        not held)."""
+        ...
+
+
+def _parse(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def cutoff_of(value: dict[str, Any]) -> datetime:
+    """The later of the restore's time and the catalog's. Unreadable: every open operation
+    counts as inherited (the stricter reading)."""
+    times = [t for t in (_parse(value.get("since")), _parse(value.get("catalog_created_at"))) if t]
+    return max(times) if times else datetime.max.replace(tzinfo=UTC)
+
 
 class SettingHold:
     """The hold as stored in the database (the runtime's default)."""
@@ -67,12 +103,32 @@ class SettingHold:
     async def held(self, db: AsyncSession) -> bool:
         return await settings_store.get(db, HOLD) is not None
 
+    async def cutoff(self, db: AsyncSession) -> datetime | None:
+        value = await settings_store.get(db, HOLD)
+        return None if value is None else cutoff_of(value)
+
 
 class NotHeld:
     """Never held (tests that do not exercise the hold)."""
 
     async def held(self, db: AsyncSession) -> bool:
         return False
+
+    async def cutoff(self, db: AsyncSession) -> datetime | None:
+        return None
+
+
+async def inherited(hold: RecoveryHold, db: AsyncSession, created_at: datetime | None) -> bool:
+    """True while held for an operation that came with the catalog (created before the
+    cutoff): the old central asked for it, so this one never acts on it."""
+    limit = await hold.cutoff(db)
+    if limit is None:
+        return False
+    if created_at is None:
+        return True
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=UTC)
+    return created_at < limit
 
 
 def initial_value(
@@ -102,14 +158,21 @@ async def ensure_alert(db: AsyncSession) -> bool:
 
 
 async def release(db: AsyncSession) -> dict[str, Any] | None:
-    """Remove the hold and close its alert; returns the removed value (None: was not held).
-    The caller commits."""
+    """Remove the hold and close its alert; returns the removed value (None: was not held,
+    or another request removed it first: the caller then rolls back). The caller commits.
+
+    The delete is a statement whose row count decides: on PostgreSQL a second confirmation
+    waits for the first one's commit and then deletes nothing, so it neither spends its
+    step-up code nor writes a second audit entry."""
     current = await state(db)
     if current is None:
         return None
-    row = await db.get(Setting, HOLD.key)
-    if row is not None:  # through the session, so a later read in it sees the change
-        await db.delete(row)
-        await db.flush()
+    result = await db.execute(
+        delete(Setting)
+        .where(Setting.key == HOLD.key)
+        .execution_options(synchronize_session="fetch")
+    )
+    if int(getattr(result, "rowcount", 0) or 0) != 1:
+        return None
     await alerts.recovery_hold_released(db)
     return current

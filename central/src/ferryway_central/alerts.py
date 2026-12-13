@@ -141,20 +141,35 @@ async def stack_restarted(db: AsyncSession, stack_id: UUID) -> bool:
     return await close_alert(db, EventId.STACK_NOT_RESTARTED, stack_key(stack_id))
 
 
+HELD_VARIANT = "held"
+"""``variant`` of ``stack_running_on_left_node`` while the central is held after a recovery
+(stage 11): the stack is left running, not stopped."""
+
+
 async def stack_running_on_left_node(
     db: AsyncSession,
     stack: Stack,
     node_id: UUID,
     node_name: str | None,
     operation_id: UUID | None,
+    *,
+    variant: str | None = None,
 ) -> Alert:
     """Stage 10 (design point 31): a stack a restore moved to another node was found running
-    on ``node_id``, the node it left, and is being stopped again (one-shot, high)."""
+    on ``node_id``, the node it left, and is being stopped again (one-shot, high). Variant
+    :data:`HELD_VARIANT` (title ``titleHeld``): left running, the central is held after a
+    recovery (stage 11)."""
+    params: dict[str, Any] = {
+        **_stack_params(stack, node_name),
+        "operation_id": _id(operation_id),
+    }
+    if variant is not None:
+        params["variant"] = variant
     return await raise_alert(
         db,
         EventId.STACK_RUNNING_ON_LEFT_NODE,
         stack_key(stack.id),
-        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        params,
         node_id=node_id,
         stack_id=stack.id,
         operation_id=operation_id,

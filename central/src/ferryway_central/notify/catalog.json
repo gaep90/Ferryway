@@ -52,7 +52,9 @@
       "stack_running_on_left_node": {
         "name": "Stack running on the node it left",
         "title": "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
-        "resolved": "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again"
+        "resolved": "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
+        "titleHeld": "Stack {stack} was found running on node {node}, which a restore moved it away from: it is left running until an administrator confirms that the old central is off",
+        "resolvedHeld": "Stack {stack} was found running on node {node}, which a restore moved it away from: it is left running until an administrator confirms that the old central is off"
       },
       "catalog_copy_failed": {
         "name": "Catalog copy failed",
@@ -158,6 +160,7 @@
         "stack_deleted": "The stack was removed before the backup started. Nothing was stopped.",
         "stack_moved": "The stack is now on another node. Nothing was stopped; start the backup there.",
         "round_inactive": "The round of this backup is no longer active. Nothing was stopped.",
+        "recovery_hold": "This backup was queued before the central was rebuilt from a catalog copy. Nothing was stopped; back it up again after an administrator confirms that the old central is off.",
         "node_not_connected": "The node disconnected while the backup was being prepared. Nothing was stopped; check that its agent runs.",
         "timed_out": "The operation did not end in time on the node.",
         "failed": "The operation failed on the node.",
@@ -258,7 +261,9 @@
       "stack_running_on_left_node": {
         "name": "Stack in esecuzione sul nodo che ha lasciato",
         "title": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
-        "resolved": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo"
+        "resolved": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
+        "titleHeld": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
+        "resolvedHeld": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento"
       },
       "catalog_copy_failed": {
         "name": "Copia del catalogo non riuscita",
@@ -364,6 +369,7 @@
         "stack_deleted": "Lo stack è stato rimosso prima che il backup partisse. Non è stato fermato nulla.",
         "stack_moved": "Lo stack ora è su un altro nodo. Non è stato fermato nulla; avvia il backup da lì.",
         "round_inactive": "Il giro di questo backup non è più attivo. Non è stato fermato nulla.",
+        "recovery_hold": "Questo backup era in coda prima che il centrale fosse ricostruito da una copia del catalogo. Non è stato fermato nulla; rifallo dopo che un amministratore ha confermato che il vecchio centrale è spento.",
         "node_not_connected": "Il nodo si è scollegato durante la preparazione del backup. Non è stato fermato nulla; controlla che il suo agente sia avviato.",
         "timed_out": "L'operazione non si è conclusa in tempo sul nodo.",
         "failed": "L'operazione non è riuscita sul nodo.",

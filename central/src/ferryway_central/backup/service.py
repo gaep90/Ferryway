@@ -629,6 +629,15 @@ class BackupService:
     async def _recheck(self, db: AsyncSession, op: Operation) -> tuple[str, str] | None:
         """Specification, delivery of operations: before sending, the round is active, the
         stack exists (on that node) and the node is not revoked."""
+        # Stage 11 (Resolved 22): a backup queued in the restored catalog (manual or of a
+        # round) is not sent while the central is held; it ends skipped. A restore's safety
+        # copy (``parent_id``) runs under the restore's locks, unless its restore came with
+        # the catalog too (that restore is closed without any step on the nodes).
+        if op.parent_id is None:
+            if await self.runtime.recovery_hold.held(db):
+                return hold.REASON, hold.MESSAGE
+        elif await hold.inherited(self.runtime.recovery_hold, db, op.created_at):
+            return hold.REASON, hold.MESSAGE
         stack = await db.get(Stack, op.stack_id) if op.stack_id else None
         if stack is None or stack.deleted_at is not None:
             return "stack_deleted", "the stack was removed"
@@ -1932,7 +1941,16 @@ class BackupService:
             await self.purge(now)
 
     async def _meta_round(self) -> None:
-        """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan."""
+        """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan.
+        Both wait while the central is held after a recovery (stage 11, Resolved 22): they
+        write to and lock the repositories the old central may still be pruning."""
+        try:
+            async with self.runtime.session_factory() as db:
+                if await self.runtime.recovery_hold.held(db):
+                    return
+        except Exception as err:
+            log.error("metadata retry round: hold not readable: %s", type(err).__name__)
+            return
         try:
             await self.retry_metadata()
         except Exception as err:  # never on cancellation: the central is stopping

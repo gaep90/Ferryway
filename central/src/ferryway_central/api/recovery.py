@@ -135,6 +135,18 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
     )
     # From here on the installation is restored and the setup code no longer works: a failure
     # below is logged and reported, never answered as an error.
+    try:  # stage 11 (Resolved 22): work open in the catalog was the old central's. Restores
+        # end with no step on the nodes, unsent children are never sent, open maintenance
+        # ends as at a restart (no lock removal while held). Before the agents can connect.
+        if runtime.restores is not None:
+            await runtime.restores.recover()
+            closed = await runtime.restores.close_inherited()
+            if closed:
+                log.warning("%d restores of the catalog were open: closed, nothing sent", closed)
+        if runtime.maintenance is not None:
+            await runtime.maintenance.recover()
+    except Exception:
+        log.exception("could not close the restored open restores and maintenance")
     try:  # the agent port gets a certificate from the restored CA: agents reconnect
         await agent_endpoint.refresh(runtime)
     except Exception:
@@ -302,14 +314,14 @@ async def confirm_old_central_off(
     """An administrator confirms that the old central is off: rounds, backups, forget/prune
     and catalog copies run again. Already released: answered as it is, the code is not
     spent."""
-    if await hold.state(db) is None:
-        await db.commit()
+    # The hold is removed first and the code spent after, in one transaction: when another
+    # administrator confirmed meanwhile nothing is removed, and the rollback leaves this
+    # request's code unspent; a refused code rolls the removal back.
+    released = await hold.release(db)
+    if released is None:
+        await db.rollback()
         return HoldOut(held=False)
     await step_up.spend(db)
-    released = await hold.release(db)
-    if released is None:  # another administrator confirmed meanwhile
-        await db.commit()
-        return HoldOut(held=False)
     await audit.record(
         db,
         action="recovery.hold_release",

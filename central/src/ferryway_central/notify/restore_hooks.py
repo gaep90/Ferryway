@@ -93,13 +93,18 @@ class AlertRestoreHooks:
     async def operation_unknown(self, ref: StackRef, since: datetime) -> None:
         return None  # the alert worker raises and closes it (module docstring)
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
         async def action(db: AsyncSession) -> None:
             stack = await db.get(Stack, ref.stack_id)
             if stack is None or ref.node_id is None:
                 return
             await alerts.stack_running_on_left_node(
-                db, stack, ref.node_id, ref.node_name, ref.operation_id
+                db,
+                stack,
+                ref.node_id,
+                ref.node_name,
+                ref.operation_id,
+                variant=None if stopped else alerts.HELD_VARIANT,
             )
 
         await self._write("stack running on the node it left", action)
