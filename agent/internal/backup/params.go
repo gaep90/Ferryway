@@ -228,7 +228,7 @@ func BuildPlan(scan *inventory.Scan, p *agentv1.BackupParams, dockerRoot string)
 			return nil, invalid("bind path is on the system list")
 		}
 		if holdsDockerData(b, dockerRoot) {
-			return nil, invalid("bind path contains the data directory of Docker or containerd")
+			return nil, invalid("bind path contains the data directory of Docker")
 		}
 		plan.Mounts = append(plan.Mounts, Mount{Source: b, Target: BindsRoot + b})
 	}
@@ -269,21 +269,17 @@ func SnapshotPathName(p string) (string, bool) {
 }
 
 // holdsDockerData reports whether host path p contains the data directory of
-// Docker or of containerd: copying it would take in every other stack's
-// volumes and the images. (p itself being one of them, or below one, is on the
-// system list already.)
+// Docker: copying it would take in every other stack's volumes. (p itself
+// being it, or below it, is on the system list already.) containerd's data
+// directory is an ordinary folder for a backup (owner decision of 11 Dec): a
+// bind on it, below it or above it is copied like any other.
 func holdsDockerData(p, dockerRoot string) bool {
 	p = filepath.Clean(p)
 	root := inventory.DefaultDockerRootDir
 	if dockerRoot != "" {
 		root = filepath.Clean(dockerRoot)
 	}
-	for _, d := range []string{root, inventory.ContainerdRootDir} {
-		if p == "/" || d == p || strings.HasPrefix(d, p+"/") {
-			return true
-		}
-	}
-	return false
+	return p == "/" || root == p || strings.HasPrefix(root, p+"/")
 }
 
 // VolumeInfo is what the backup reads from a volume inspect. Driver options

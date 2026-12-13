@@ -131,23 +131,18 @@ def _uuid(text: str) -> UUID | None:
         return None
 
 
-CONTAINERD_ROOT = "/var/lib/containerd"
-
-
 def _holds_docker_data(path: str, docker_root: str | None) -> bool:
-    """``path`` contains the data directory of Docker or containerd (the agent's rule)."""
+    """``path`` contains the data directory of Docker (the agent's rule). containerd's data
+    directory is an ordinary folder here (owner decision of 11 Dec)."""
     cleaned = system_paths.clean(path)
     root = system_paths.clean(docker_root) if docker_root else system_paths.DEFAULT_DOCKER_ROOT
-    return any(
-        cleaned == "/" or d == cleaned or d.startswith(cleaned.rstrip("/") + "/")
-        for d in (root, CONTAINERD_ROOT)
-    )
+    return cleaned == "/" or root == cleaned or root.startswith(cleaned.rstrip("/") + "/")
 
 
 def _unsafe_component(comps: list[Component], docker_root: str | None) -> str | None:
     """The message for the first included bind folder or bind-backed volume that the agent
     refuses (stage 6 agent items 18 and 19): a system path, or a folder that contains the data
-    of Docker or containerd. The backup fails in preparation instead of on every run."""
+    of Docker. The backup fails in preparation instead of on every run."""
     found = _unsafe_component_of(comps, docker_root)
     return found[0] if found is not None else None
 

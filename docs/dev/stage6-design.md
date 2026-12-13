@@ -407,7 +407,7 @@ Technical points settled while implementing (none changes an owner decision):
    The delivery deadline is an admission check only; the backup is never cut by it.
 2. **INVALID vs STACK_CHANGED:** malformed parameters, an unknown stack key, a volume not mounted
    by the stack, a bind that is not a bind source of the stack or is on the system list, a bind
-   that contains the Docker or containerd data directory (item 19) and a volume that is not a plain
+   that contains the Docker data directory (item 19) and a volume that is not a plain
    local one (item 18) are rejected `INVALID` (nothing journaled). A container list that differs from the live one is
    accepted and ends `FAILED` with `STACK_CHANGED`, stack untouched. Docker unreachable during
    admission: accepted, `FAILED` with `PREFLIGHT_FAILED` (`docker_unreachable`).
@@ -485,9 +485,11 @@ Technical points settled while implementing (none changes an owner decision):
     when its directory (`Options.device`) passes the bind tests (system list, item 19); its driver
     options are never logged (a CIFS password is readable there). A volume gone ends `STACK_CHANGED`.
 19. **Binds that contain Docker's data:** a bind that is an ancestor of the Docker root directory
-    (`DockerRootDir`) or of `/var/lib/containerd` (for example `/var` or `/var/lib`) is refused
-    `INVALID`: copying it would take in every other stack's volumes and the images. The stage 4
-    system list (shared with the inventory) is unchanged; the test lives in the backup package.
+    (`DockerRootDir`, for example `/var` or `/var/lib`) is refused `INVALID`: copying it would
+    take in every other stack's volumes. The stage 4 system list (shared with the inventory) is
+    unchanged; the test lives in the backup package. containerd's data directory
+    (`/var/lib/containerd`) is not a system folder (owner decision of 11 Dec): a bind on it,
+    below it or holding it (Docker's root elsewhere) is copied like any other.
 20. **Cancel during admission:** a cancel that arrives while the operation is admitted (the Docker
     scan, up to 60 s) is kept and applied when the run starts: `CANCELLED`, no probe, no stop.
 21. **Text in frames is valid UTF-8:** proto3 refuses a string that is not, so every text that
@@ -719,8 +721,9 @@ Integrator notes are marked **(integrator)**.
     repository lock exclusively while `unlock --remove-all` runs.
 24. **Unsafe folders:** the preparation fails (`unsafe_path`, stack untouched) when an
     included bind folder or bind-backed volume is a system path or contains the data
-    directory of Docker (the node's `DockerRootDir`) or containerd, with the folder to exclude
-    in the message; the agent refuses the same paths (agent items 18–19).
+    directory of Docker (the node's `DockerRootDir`), with the folder to exclude in the
+    message; the agent refuses the same paths (agent items 18–19). containerd's data directory
+    is an ordinary folder (owner decision of 11 Dec).
 25. **Close as failed:** the step-up code is spent and `operation.close` audited in the
     transaction that closes the operation; a close refused because a result arrived spends and
     records nothing.

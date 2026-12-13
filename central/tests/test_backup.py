@@ -1219,11 +1219,18 @@ def test_unsafe_components_rule() -> None:
 
     ok = [comp("bind", "/srv/example/data"), comp("volume", "example_pgdata")]
     assert _unsafe_component(ok, "/var/lib/docker") is None
-    for path in ("/var", "/var/lib", "/", "/srv/docker-root"):
+    for path in ("/", "/srv", "/srv/docker-root"):
         msg = _unsafe_component([comp("bind", path)], "/srv/docker-root/data")
         assert msg is not None and path in msg, path
     assert _unsafe_component([comp("bind", "/var/lib")], None) is not None  # default root
-    assert _unsafe_component([comp("bind", "/var/lib/containerd")], None) is not None
+    # containerd's data directory is an ordinary folder (owner decision of 11 Dec): a bind on
+    # it, below it, or holding it while Docker's root is elsewhere is copied.
+    for path in ("/var/lib/containerd", "/var/lib/containerd/io.containerd.content.v1.content"):
+        assert _unsafe_component([comp("bind", path)], None) is None, path
+    for path in ("/var", "/var/lib"):
+        assert _unsafe_component([comp("bind", path)], "/srv/docker-root/data") is None, path
+    on_containerd = comp("volume", "example_images", bind_device="/var/lib/containerd")
+    assert _unsafe_component([on_containerd], None) is None
     backed = comp("volume", "example_host", bind_device="/proc")
     assert "system path" in (_unsafe_component([backed], None) or "")
     excluded = comp("bind", "/var")

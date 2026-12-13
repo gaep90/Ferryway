@@ -339,8 +339,9 @@ Paths are cleaned (`filepath.Clean`) and a leading `/var/run` is read as `/run`.
 | `DockerRootDir` from info (default `/var/lib/docker`) | the path or below it |
 
 A match sets `system_path` and `system_reason`. The list is a constant in the agent, mirrored in
-the central only for display. `/var/lib/containerd` is not on it (open question 16); the
-definition helper refuses to mount it all the same (below).
+the central only for display. `/var/lib/containerd` is not on it (owner decision of 11 Dec: it
+is not a system folder, so a bind on it can be backed up); the definition helper refuses to
+mount it all the same (below).
 
 A local volume of kind `BIND_BACKED` whose `device` matches the list is locked like such a bind
 (`system_path`, reason of the matching entry): it would copy the same directory.
@@ -862,8 +863,9 @@ values.
       these units "Container" instead of "Compose project" / "Portainer stack".
     Still technical, no owner input needed: the database image list and the "unsure → true" rule
     (specification), observers see drift flags but never definition versions.
-16. The containerd data directory (`/var/lib/containerd`) is not on the specification's fixed list,
-    so binds under it are not locked (the helper never mounts it). Owner: add it to the list?
+16. ~~The containerd data directory on the fixed list?~~ Settled by the owner (11 Dec): it is not
+    a system folder; binds on it or under it are not locked and are copied like any other (the
+    helper still never mounts it).
 18. Containers started with `docker run --rm` (temporary jobs) and Swarm tasks become standalone
     units like any container, and stay as `missing` stacks after they end. Owner: list them,
     flag them, or leave them out?
