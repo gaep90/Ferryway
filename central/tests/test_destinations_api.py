@@ -280,11 +280,12 @@ def test_repository_creation_and_stack_destination(env: Env) -> None:
     assert all("RESTIC_PASSWORD" in e["env"] for e in restic_calls)
     password = env.runtime.keys.repository_password(uuid.UUID(repo["id"]))
     assert all(password not in " ".join(e["argv"]) for e in restic_calls)
-    # A stack with a repository cannot move to another destination.
+    # A stack whose repository holds no copy changes destination without a choice (with
+    # copies: test_destination_change_api.py).
     r = env.client.put(
         f"/api/v1/stacks/{stack_id}/destination", json={"destination_id": other["id"]}
     )
-    assert r.status_code == 409 and r.json()["code"] == "stack_has_repository"
+    assert r.status_code == 200 and r.json()["destination_name"] == "nas-2"
     # A destination with repositories (or stacks) cannot be removed or re-rooted.
     r = env.client.request(
         "DELETE",

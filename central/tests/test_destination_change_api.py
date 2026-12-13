@@ -1,0 +1,243 @@
+"""The destination change through the API (owner decision of 11 Dec): a stack with copies
+needs a choice; "keep" leaves the copies listed and restorable on the old destination and
+blocks its removal; "move" needs the admin role, a step-up code and the stack name. With real
+rclone and restic (``./dev py-test-restic``) a move runs end to end through the central's own
+rclone remotes: two local destinations, two derived passwords."""
+
+import json
+import os
+import subprocess
+import time
+from collections.abc import Iterator
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from sqlalchemy import select
+
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Operation
+from ferryway_central.db.models_destinations import Repository
+from ferryway_central.db.models_operations import BackupCopy
+from tests.agents import add_node
+from tests.destinations_fixtures import (
+    Env,
+    _add,
+    add_stack,
+    central,
+    create_destination,
+    link_stack,
+    local_form,
+    ready_repository,
+)
+from tests.helpers import Clock, install_clock, session_of, step_up
+
+RESTIC = os.environ.get("FERRYWAY_TEST_RESTIC")
+RCLONE = os.environ.get("FERRYWAY_TEST_RCLONE")
+
+
+@pytest.fixture
+def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    return install_clock(monkeypatch)
+
+
+@pytest.fixture
+def env(
+    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+) -> Iterator[Env]:
+    with central(tmp_path, database_url, caplog, c) as e:
+        yield e
+
+
+def a_copy(env: Env, stack_id: UUID, repository_id: UUID, data: str, meta: str | None) -> UUID:
+    op = Operation(
+        type="backup",
+        node_id=None,
+        stack_id=stack_id,
+        status="succeeded",
+        requested_by="system",
+        deadline_at=utcnow(),
+        repository_id=repository_id,
+        finished_at=utcnow(),
+    )
+    copy = BackupCopy(
+        stack_id=stack_id,
+        repository_id=repository_id,
+        operation_id=op.id,
+        kind="manual",
+        data_snapshot_id=data,
+        meta_snapshot_id=meta,
+        snapshot_time=utcnow() - timedelta(hours=1),
+        status="ok",
+    )
+    env.call(_add, env.runtime, op, copy)
+    return copy.id
+
+
+def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
+    old = create_destination(env, local_form(env.work / "nas"))
+    new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    repo_id = ready_repository(env, stack_id, old["id"])
+    copy_id = a_copy(env, stack_id, repo_id, "a" * 64, "b" * 64)
+    url = f"/api/v1/stacks/{stack_id}/destination"
+    out = env.client.get(url).json()
+    assert out["destination_name"] == "nas-example" and out["copies"] == 1
+    # A choice is needed.
+    r = env.client.put(url, json={"destination_id": new["id"]})
+    assert r.status_code == 409 and r.json()["code"] == "stack_has_copies"
+    r = env.client.put(url, json={"destination_id": new["id"], "keep_copies": True})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["destination_name"] == "nas-2" and out["copies"] == 0
+    assert out["kept_elsewhere"] == [
+        {"destination_id": old["id"], "destination_name": "nas-example", "copies": 1}
+    ]
+    # The copy keeps its repository, is still listed with its destination and restorable.
+    copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
+    assert [(x["id"], x["destination_name"], x["status"]) for x in copies] == [
+        (str(copy_id), "nas-example", "ok")
+    ]
+    # Recorded as a finished operation.
+    ops = env.client.get("/api/v1/operations?type=destination.change").json()["items"]
+    assert len(ops) == 1 and ops[0]["state"] == "succeeded" and ops[0]["node_id"] is None
+    detail = env.client.get(f"/api/v1/operations/{ops[0]['id']}").json()
+    assert detail["can_cancel"] is False and detail["result"] == {"mode": "keep", "kept": 1}
+    assert [s["name"] for s in detail["steps"]] == ["switch"]
+    # The old destination holds linked copies: it cannot be removed.
+    r = env.client.request(
+        "DELETE",
+        f"/api/v1/destinations/{old['id']}",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 409 and r.json()["code"] == "destination_has_copies"
+    # Moving back needs nothing (no copies on the new destination yet).
+    r = env.client.put(url, json={"destination_id": old["id"]})
+    assert r.status_code == 200 and r.json()["copies"] == 1
+
+
+def test_move_needs_step_up_and_the_stack_name(env: Env) -> None:
+    old = create_destination(env, local_form(env.work / "nas"))
+    new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    url = f"/api/v1/stacks/{stack_id}/destination/move"
+    body = {"destination_id": new["id"], "name": "example"}
+    r = env.client.post(url, json=body)
+    assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
+    r = env.client.post(
+        url, json={**body, "name": "other"}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
+    link_stack(env, stack_id, old["id"])
+    r = env.client.post(url, json=body, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 409 and r.json()["code"] == "no_copies"
+    r = env.client.post(
+        url, json={**body, "destination_id": old["id"]}, headers=step_up(env.c, env.admin.secret)
+    )
+    assert r.status_code == 409 and r.json()["code"] == "same_destination"
+    with session_of(env.client) as db:
+        assert not db(select(Operation).where(Operation.type == "destination.change"))
+
+
+def _restic(repo: Path, password: str, *args: str, stdin: bytes | None = None) -> str:
+    assert RESTIC is not None
+    env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "RESTIC_PASSWORD": password}  # noqa: S108
+    proc = subprocess.run(  # noqa: S603 - test helper, fixed program
+        [RESTIC, "-r", str(repo), "--no-cache", *args],
+        env=env,
+        input=stdin,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr[-300:]
+    return proc.stdout.decode()
+
+
+@pytest.mark.skipif(
+    not (RESTIC and RCLONE), reason="restic and rclone not available (./dev py-test-restic)"
+)
+def test_move_end_to_end_through_rclone(
+    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+) -> None:
+    assert RESTIC is not None and RCLONE is not None
+    with central(
+        tmp_path, database_url, caplog, c, rclone=Path(RCLONE), restic=Path(RESTIC)
+    ) as env:
+        old = create_destination(env, local_form(env.work / "nas"))
+        new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+        node = add_node(env.client, env.agent, env.c, env.admin)
+        stack_id = add_stack(env, node.node_id)
+        link_stack(env, stack_id, old["id"])
+        r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+        assert r.status_code == 200 and r.json()["repository"]["status"] == "ready", r.text
+        source_id = UUID(r.json()["repository"]["id"])
+        keys = env.runtime.keys
+        source_path = env.work / "nas" / "ferryway" / "repos" / str(source_id)
+        source_password = keys.repository_password(source_id)
+        made = []
+        for n in range(2):
+            out = _restic(
+                source_path,
+                source_password,
+                "backup",
+                "--stdin",
+                "--stdin-filename",
+                "data",
+                "--json",
+                "--host",
+                node.node_id,
+                "--tag",
+                f"fw-stack={stack_id}",
+                stdin=os.urandom(4000 + n),
+            )
+            sid = next(
+                json.loads(line)["snapshot_id"] for line in out.splitlines() if '"summary"' in line
+            )
+            made.append(sid)
+            a_copy(env, stack_id, source_id, sid, None)
+        url = f"/api/v1/stacks/{stack_id}/destination"
+        r = env.client.put(url, json={"destination_id": new["id"]})
+        assert r.status_code == 409 and r.json()["code"] == "stack_has_copies"
+        r = env.client.post(
+            f"{url}/move",
+            json={"destination_id": new["id"], "name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        op_id = r.json()["operation_id"]
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            detail = env.client.get(f"/api/v1/operations/{op_id}").json()
+            if detail["state"] not in ("waiting", "running"):
+                break
+            time.sleep(0.2)
+        assert detail["state"] == "succeeded", detail
+        assert [s["state"] for s in detail["steps"]] == ["done"] * 5
+        assert detail["type"] == "destination.change" and detail["can_cancel"] is False
+        out = env.client.get(url).json()
+        assert out["destination_name"] == "nas-2" and out["copies"] == 2
+        assert out["kept_elsewhere"] == []
+        with session_of(env.client) as db:
+            (target,) = db(
+                select(Repository).where(
+                    Repository.stack_id == stack_id, Repository.destination_id == UUID(new["id"])
+                )
+            )
+        target_path = env.work / "nas2" / "ferryway" / "repos" / str(target.id)
+        listed = json.loads(
+            _restic(target_path, keys.repository_password(target.id), "snapshots", "--json")
+        )
+        assert sorted(s["original"] for s in listed) == sorted(made)
+        assert json.loads(_restic(source_path, source_password, "snapshots", "--json")) == []
+        copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
+        assert {x["destination_name"] for x in copies} == {"nas-2"}
+        assert {x["data_snapshot_id"] for x in copies} == {s["id"] for s in listed}
+        # Neither password reached a log line or the operation's answer.
+        logs = env.client.get(f"/api/v1/operations/{op_id}/logs").json()["lines"]
+        text = json.dumps(logs) + json.dumps(detail) + caplog.text
+        assert source_password not in text
+        assert keys.repository_password(target.id) not in text
