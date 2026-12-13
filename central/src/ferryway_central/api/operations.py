@@ -36,6 +36,7 @@ from ferryway_central.backup.service import BackupRefusedError, BackupService
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack, User
 from ferryway_central.db.models_operations import BackupCopy, OperationLog, OperationStep
 from ferryway_central.deps import get_runtime
+from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
 
@@ -259,6 +260,13 @@ async def get_operation(
     result = dict(op.result or {})
     result.pop("from_agent", None)
     is_backup = op.type == m.TYPE_BACKUP
+    can_cancel = is_backup and op.status in m.ACTIVE and op.cancel_requested_at is None
+    if op.type == moves.TYPE_CHANGE:
+        can_cancel = (
+            op.status in moves.OPEN
+            and op.cancel_requested_at is None
+            and not await moves.is_switched(db, op.id)
+        )
     progress = runtime.backups.progress.get(op.id) if runtime.backups is not None else None
     base = _out(
         op, stack.name if stack else None, node.name if node else None, names.get(op.requested_by)
@@ -280,7 +288,7 @@ async def get_operation(
         if copy is not None
         else None,
         log_lines=lines,
-        can_cancel=is_backup and op.status in m.ACTIVE and op.cancel_requested_at is None,
+        can_cancel=can_cancel,
         can_close=is_backup and op.status == OperationStatus.UNKNOWN.value,
     )
 
@@ -349,14 +357,27 @@ class CancelOut(BaseModel):
 
 @router.post("/operations/{operation_id}/cancel")
 async def cancel_operation(
-    operation_id: UUID, request: Request, admin: AdminUser, db: Db, service: Backups
+    operation_id: UUID,
+    request: Request,
+    admin: AdminUser,
+    db: Db,
+    service: Backups,
+    runtime: RuntimeDep,
 ) -> CancelOut:
     op = await _operation(db, operation_id)
-    if op.type != m.TYPE_BACKUP:
-        raise StackError("only backups can be cancelled", code="not_cancellable")
+    if op.type not in (m.TYPE_BACKUP, moves.TYPE_CHANGE):
+        raise StackError(
+            "only backups and destination changes can be cancelled", code="not_cancellable"
+        )
     actor, name = admin.id, admin.username
     await db.commit()
-    status = await service.cancel(operation_id)
+    if op.type == moves.TYPE_CHANGE:
+        changes = runtime.destination_changes
+        if changes is None:
+            raise StackError("operations are not available", code="unavailable", status=503)
+        status = await changes.cancel(operation_id)
+    else:
+        status = await service.cancel(operation_id)
     op = await _operation(db, operation_id)
     await audit.record(
         db,

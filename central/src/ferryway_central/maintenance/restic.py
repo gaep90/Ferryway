@@ -169,6 +169,13 @@ class ResticAccess(Protocol):
         """restic on the catalog repository of a destination (stage 11)."""
         ...
 
+    def pair(
+        self, source_repository_id: UUID, target_repository_id: UUID
+    ) -> AbstractAsyncContextManager[Command]:
+        """restic on ``target_repository_id`` with ``source_repository_id`` as the source of
+        ``copy`` and ``init --copy-chunker-params`` (:func:`pair_command`)."""
+        ...
+
 
 class DestinationAccess:
     """The default access: stage 5 destinations and stage 11 catalog locations."""
@@ -199,6 +206,16 @@ class DestinationAccess:
             raise AccessError(str(err), code=err.code) from None
 
     @asynccontextmanager
+    async def pair(
+        self, source_repository_id: UUID, target_repository_id: UUID
+    ) -> AsyncIterator[Command]:
+        async with (
+            self.repository(target_repository_id) as target,
+            self.repository(source_repository_id) as source,
+        ):
+            yield pair_command(target, source)
+
+    @asynccontextmanager
     async def catalog(self, destination_id: UUID) -> AsyncIterator[Command]:
         from ferryway_central.recovery import locations
         from ferryway_central.recovery.restic import default_binary
@@ -225,6 +242,49 @@ class DestinationAccess:
             env,
             [password, *location.hidden],
         )
+
+
+RCLONE_TARGET = "DEST"
+RCLONE_SOURCE = "SRC"
+_RCLONE_CONFIG = "RCLONE_CONFIG_"
+_CA_CERT = "RCLONE_CA_CERT"
+
+
+def _repository_of(cmd: Command) -> str:
+    """The ``-r`` value of a command."""
+    return cmd.prefix[cmd.prefix.index("-r") + 1]
+
+
+def pair_command(target: Command, source: Command) -> Command:
+    """One restic command on ``target`` that reads ``source`` too (``restic copy``, ``init
+    --copy-chunker-params``). restic 0.20.0 takes the source from ``RESTIC_FROM_REPOSITORY`` and
+    its password from ``RESTIC_FROM_PASSWORD`` (environment only, never the command line;
+    https://restic.readthedocs.io/en/v0.20.0/075_scripting.html#environment-variables).
+
+    Both stage 5 repositories are rclone remotes named ``DEST`` in their own environment; the
+    source's ``RCLONE_CONFIG_DEST_*`` variables become ``RCLONE_CONFIG_SRC_*`` and its location
+    ``rclone:SRC:...``, so the two ``rclone serve restic --stdio`` children restic starts (one
+    per repository, both inheriting the same environment) each find their own remote. The
+    global ``-o rclone.program`` applies to both. rclone has one CA setting for the process
+    (``RCLONE_CA_CERT``, a list read as CSV from the environment): when both destinations have
+    their own CA, both files are listed."""
+    source_location = _repository_of(source)
+    env = dict(target.env)
+    rename = source_location.startswith(f"rclone:{RCLONE_TARGET}:")
+    for key, value in source.env.items():
+        if key.startswith(_RCLONE_CONFIG + RCLONE_TARGET + "_") and rename:
+            env[_RCLONE_CONFIG + RCLONE_SOURCE + key[len(_RCLONE_CONFIG + RCLONE_TARGET) :]] = value
+        elif key == _CA_CERT:
+            mine = env.get(_CA_CERT)
+            env[_CA_CERT] = value if not mine or mine == value else f"{mine},{value}"
+        elif key not in env:
+            env[key] = value
+    if rename:
+        source_location = f"rclone:{RCLONE_SOURCE}:" + source_location[len("rclone:DEST:") :]
+    env["RESTIC_FROM_REPOSITORY"] = source_location
+    env["RESTIC_FROM_PASSWORD"] = source.env.get("RESTIC_PASSWORD", "")
+    hidden = [*target.hidden, *source.hidden]
+    return Command(target.program, list(target.prefix), env, hidden)
 
 
 def environment_secrets(env: Mapping[str, str]) -> list[str]:

@@ -44,10 +44,12 @@ from ferryway_central.db.models_destinations import (
     Repository,
     StackDestination,
 )
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.destinations import grants, kinds, probe, rclone, repositories, store
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.destinations.supervisor import RcloneSupervisor, set_space
+from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -570,6 +572,23 @@ async def delete_destination(
             raise DestinationError(
                 "type the destination name exactly to confirm", code="name_mismatch", status=422
             )
+        copies = await db.scalar(
+            select(func.count())
+            .select_from(BackupCopy)
+            .join(Repository, Repository.id == BackupCopy.repository_id)
+            .where(
+                Repository.destination_id == row.id,
+                BackupCopy.status.in_(LIVE_COPY_STATES),
+            )
+        )
+        if copies:
+            # Copies left there by a destination change (or of stacks still on it) stay listed
+            # and restorable from it (owner decision of 11 Dec).
+            raise DestinationError(
+                f"{copies} copies are linked to this destination; move them or let retention "
+                "remove them first",
+                code="destination_has_copies",
+            )
         repos = await db.scalar(
             select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
         )
@@ -757,10 +776,69 @@ class StackDestinationOut(BaseModel):
     stack_id: UUID
     destination_id: UUID | None
     destination_name: str | None
+    copies: int = 0
+    """Live copies of the stack on its current destination: a change then needs a choice
+    (move them, or keep them where they are)."""
+    change_operation_id: UUID | None = None
+    """The destination change in progress, if any."""
+    kept_elsewhere: list[dict[str, Any]] = []
+    """``{destination_id, destination_name, copies}`` of the stack's live copies left on other
+    destinations (still listed and restorable from there)."""
 
 
 class StackDestinationIn(Input):
     destination_id: UUID
+    keep_copies: bool = False
+    """The stack has copies on its current destination: leave them there (owner decision of
+    11 Dec). Moving them is ``POST /stacks/{id}/destination/move``."""
+
+
+class MoveIn(Input):
+    destination_id: UUID
+    name: Annotated[str, Field(min_length=1, max_length=255)]
+    """The stack name, typed again: the copies are removed from the old destination."""
+
+
+class MoveOut(BaseModel):
+    operation_id: UUID
+
+
+async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
+    link = await db.get(StackDestination, stack_id)
+    dest = await db.get(Destination, link.destination_id) if link else None
+    counts: dict[UUID, int] = {
+        repo_dest: int(n)
+        for repo_dest, n in await db.execute(
+            select(Repository.destination_id, func.count(BackupCopy.id))
+            .join(BackupCopy, BackupCopy.repository_id == Repository.id)
+            .where(
+                Repository.stack_id == stack_id,
+                BackupCopy.status.in_(LIVE_COPY_STATES),
+            )
+            .group_by(Repository.destination_id)
+        )
+    }
+    elsewhere = []
+    for other_id, n in sorted(counts.items(), key=lambda kv: str(kv[0])):
+        if dest is not None and other_id == dest.id:
+            continue
+        other = await db.get(Destination, other_id)
+        elsewhere.append(
+            {
+                "destination_id": str(other_id),
+                "destination_name": other.name if other else "",
+                "copies": n,
+            }
+        )
+    change = await moves.open_change(db, stack_id)
+    return StackDestinationOut(
+        stack_id=stack_id,
+        destination_id=dest.id if dest else None,
+        destination_name=dest.name if dest else None,
+        copies=counts.get(dest.id, 0) if dest else 0,
+        change_operation_id=change.id if change else None,
+        kept_elsewhere=elsewhere,
+    )
 
 
 @router.get("/stacks/{stack_id}/destination")
@@ -768,22 +846,19 @@ async def get_stack_destination(stack_id: UUID, _user: CurrentUser, db: Db) -> S
     stack = await db.get(Stack, stack_id)
     if stack is None or stack.deleted_at is not None:
         raise DestinationError("stack not found", code="not_found", status=404)
-    link = await db.get(StackDestination, stack_id)
-    dest = await db.get(Destination, link.destination_id) if link else None
-    return StackDestinationOut(
-        stack_id=stack_id,
-        destination_id=dest.id if dest else None,
-        destination_name=dest.name if dest else None,
-    )
+    return await _stack_destination_out(db, stack_id)
 
 
 @router.put("/stacks/{stack_id}/destination")
 async def set_stack_destination(
     stack_id: UUID, body: StackDestinationIn, request: Request, admin: AdminUser, db: Db
 ) -> StackDestinationOut:
-    """Choose the one destination of a stack. Refused while the stack has a repository on its
-    current destination: its copies live there."""
+    """Choose the one destination of a stack. When the stack has copies on its current
+    destination the administrator chooses each time (owner decision of 11 Dec): keep them
+    there (``keep_copies``, here) or move them (``POST .../destination/move``)."""
     target = f"stack:{stack_id}"
+    kept = 0
+    source: Repository | None = None
     try:
         stack = await db.get(Stack, stack_id)
         if stack is None or stack.deleted_at is not None:
@@ -793,34 +868,84 @@ async def set_stack_destination(
             raise DestinationError("not a primary destination", code="role_not_supported")
         link = await db.get(StackDestination, stack_id)
         if link is not None and link.destination_id != dest.id:
-            existing = await db.scalar(
-                select(Repository).where(
-                    Repository.stack_id == stack_id,
-                    Repository.destination_id == link.destination_id,
-                )
-            )
-            if existing is not None:
+            if await moves.open_change(db, stack_id) is not None:
                 raise DestinationError(
-                    "the stack's copies live in a repository on its current destination; "
-                    "it cannot move to another one",
-                    code="stack_has_repository",
+                    "a destination change of this stack is in progress",
+                    code="destination_change_running",
+                )
+            source = await moves.repository_of(db, stack_id, link.destination_id)
+            kept = len(await moves.live_copies(db, source.id)) if source is not None else 0
+            if kept and not body.keep_copies:
+                raise DestinationError(
+                    "the stack has copies on its current destination; choose whether to move "
+                    "them or keep them there",
+                    code="stack_has_copies",
                 )
     except DestinationError as err:
         await _refused(db, request, admin, "stack.destination", target, err.code)
         raise
+    detail: dict[str, Any] = {"name": stack.name, "destination": dest.name}
     if link is None:
         db.add(StackDestination(stack_id=stack_id, destination_id=dest.id))
-    else:
+    elif link.destination_id != dest.id:
+        if kept and source is not None:
+            op = await moves.record_keep(
+                db,
+                stack_id=stack_id,
+                from_destination_id=link.destination_id,
+                to_destination_id=dest.id,
+                repository_id=source.id,
+                copies=kept,
+                requested_by=str(admin.id),
+            )
+            detail |= {"copies": "kept", "kept": kept, "operation": str(op.id)}
         link.destination_id = dest.id
-    await _audit(
+    await _audit(db, request, admin, "stack.destination", target, detail)
+    await db.commit()
+    return await _stack_destination_out(db, stack_id)
+
+
+@router.post("/stacks/{stack_id}/destination/move", status_code=202, dependencies=ADMIN_STEP_UP)
+async def move_stack_destination(
+    stack_id: UUID,
+    body: MoveIn,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    runtime: RuntimeDep,
+) -> MoveOut:
+    """Move the stack to another destination with its copies (owner decision of 11 Dec):
+    copied with restic, verified, then removed from the old destination. Needs a step-up code
+    and the stack name typed again (it deletes); runs as a ``destination.change`` operation."""
+    target = f"stack:{stack_id}"
+    actor, actor_name = admin.id, admin.username
+    try:
+        service = runtime.destination_changes
+        if service is None:
+            raise DestinationError("not available", code="unavailable", status=503)
+        stack = await db.get(Stack, stack_id)
+        if stack is None or stack.deleted_at is not None:
+            raise DestinationError("stack not found", code="not_found", status=404)
+        if body.name != stack.name:
+            raise DestinationError(
+                "type the stack name exactly to confirm", code="name_mismatch", status=422
+            )
+        await db.commit()
+        op_id = await service.request_move(
+            stack_id, body.destination_id, requested_by=str(actor), on_created=step_up.spend
+        )
+    except DestinationError as err:
+        await _refused(db, request, admin, "stack.destination.move", target, err.code)
+        raise
+    await audit.record(
         db,
-        request,
-        admin,
-        "stack.destination",
-        target,
-        {"name": stack.name, "destination": dest.name},
+        action="stack.destination.move",
+        actor=actor,
+        actor_name=actor_name,
+        target=target,
+        ip=client_ip(request),
+        detail={"destination": str(body.destination_id), "operation": str(op_id)},
     )
     await db.commit()
-    return StackDestinationOut(
-        stack_id=stack_id, destination_id=dest.id, destination_name=dest.name
-    )
+    return MoveOut(operation_id=op_id)

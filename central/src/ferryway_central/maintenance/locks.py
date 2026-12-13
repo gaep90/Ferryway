@@ -92,6 +92,16 @@ async def _layer2_free(db: AsyncSession, repository_id: UUID, operation_id: UUID
     return "busy" if in_flight else None
 
 
+async def repository_problem(
+    db: AsyncSession, repository_id: UUID, operation_id: UUID
+) -> str | None:
+    """The database layer's verdict for ``operation_id`` taking the repository alone (rows of
+    other operations, operations in flight or "outcome unknown"): ``busy``,
+    ``outcome_unknown`` or None. Used by the destination change, which holds two
+    repositories."""
+    return await _layer2_free(db, repository_id, operation_id)
+
+
 @asynccontextmanager
 async def hold(
     runtime: Runtime,
