@@ -313,10 +313,13 @@ class MaintenanceService:
             await db.commit()
         return held
 
-    async def refuse_if_held(self) -> None:
+    async def refuse_if_held(self, db: AsyncSession | None = None) -> None:
         """:class:`MaintenanceError` ``recovery_hold`` while forget and prune are suspended
-        after a restore from the catalog (the API asks before it spends a step-up code)."""
-        if await self.held():
+        after a restore from the catalog. ``db``: read in the caller's transaction (the API
+        asks before it spends a step-up code; on SQLite a second session would wait for the
+        request's write lock)."""
+        held = await self.runtime.recovery_hold.held(db) if db is not None else await self.held()
+        if held:
             raise MaintenanceError(recovery_hold.MESSAGE, code=recovery_hold.REASON)
 
     async def request_forget(
