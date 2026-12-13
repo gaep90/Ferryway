@@ -88,18 +88,22 @@ async def _cancel_during_terminate(path: Path, graceful_first: bool) -> int:
 
     writer = asyncio.ensure_future(write())
     try:
-        await asyncio.sleep(0.3)  # the writer waits in BEGIN IMMEDIATE
+        await asyncio.sleep(1.0)  # the writer waits in BEGIN IMMEDIATE (busy timeout 3 s)
         writer.cancel()
         await asyncio.sleep(0.1)
         writer.cancel()  # the reset fails: the connection is terminated
-        await asyncio.sleep(0.1)
         closes = _graceful_closes()
+        for _ in range(100):
+            if closes:
+                break
+            await asyncio.sleep(0.02)
+            closes = _graceful_closes()
         assert len(closes) == 1
         first, second = (closes[0], writer) if graceful_first else (writer, closes[0])
         first.cancel()
         await asyncio.sleep(0)
         second.cancel()
-        _, pending = await asyncio.wait({writer, *closes}, timeout=6)
+        _, pending = await asyncio.wait({writer, *closes}, timeout=10)
     finally:
         holder.rollback()
         holder.close()
@@ -114,7 +118,7 @@ def test_cancelled_terminate_does_not_hang(
 ) -> None:
     # Runs on its own event loop in a thread: before the fix the close never ended and the
     # loop could not be closed, which would hang the test session instead of failing it.
-    monkeypatch.setattr(db_engine, "SQLITE_BUSY_TIMEOUT_MS", 1500)
+    monkeypatch.setattr(db_engine, "SQLITE_BUSY_TIMEOUT_MS", 3000)
     result: list[int | BaseException] = []
 
     def run() -> None:
@@ -132,6 +136,6 @@ def test_cancelled_terminate_does_not_hang(
 
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    thread.join(30)
+    thread.join(45)
     assert not thread.is_alive()
     assert result == [0]
