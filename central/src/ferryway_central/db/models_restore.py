@@ -3,7 +3,7 @@ the node history of a stack (docs/dev/stage10-central-design.md, "Data model").
 
 The stage 4 :class:`~ferryway_central.db.models.Operation` gains ``parent_id`` and
 ``restore_id`` and stage 6's :class:`~ferryway_central.db.models_operations.BackupCopy` gains
-``restore_id`` (nullable columns, revision ``s10_0001``). No row here holds definition text,
+``restore_id`` (nullable columns, revision ``0011``). No row here holds definition text,
 an environment value or a password.
 """
 
@@ -177,4 +177,4 @@ Index(
     sqlite_where=text(_OPEN_RESTORE),
     postgresql_where=text(_OPEN_RESTORE),
 )
-"""At most one open restore per stack (revision ``s10_0001``)."""
+"""At most one open restore per stack (revision ``0011``)."""

@@ -10,6 +10,7 @@ import BackupSettingsForm from "@/components/backup/BackupSettingsForm.vue";
 import StackBackups from "@/components/backup/StackBackups.vue";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import StackRetention from "@/components/maintenance/StackRetention.vue";
+import StackRestores from "@/components/restore/StackRestores.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StackSchedules from "@/components/schedules/StackSchedules.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
@@ -210,6 +211,7 @@ async function onRemove(typed: string) {
           <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
           <div v-else-if="tab === 'backups'" class="space-y-5">
             <StackBackups :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
+            <StackRestores :stack-id="stack.id" :admin="auth.isAdmin" />
             <StackSchedules :stack-id="stack.id" />
           </div>
           <StackRetention v-else-if="tab === 'retention'" :stack-id="stack.id" :stack-name="stack.name" :admin="auth.isAdmin" />

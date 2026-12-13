@@ -132,6 +132,7 @@ describe("stack page: backups", () => {
     expect(row.text()).toContain("1 min 05 s");
     expect(row.get('[data-testid="copy-incomplete"]').text()).toBe("Incomplete: 2 files not read");
     expect(row.get('[data-testid="copy-meta-pending"]').text()).toBe("Metadata pending");
+    expect(row.find(`[data-testid="copy-restore-${COPY.id}"]`).exists()).toBe(false); // admins only
     const history = w.get('[data-testid="downtime-table"]');
     expect(history.text()).toContain("30 min 15 s");
     expect(history.get('[data-testid="downtime-limit-reached"]').text()).toBe("Limit reached");
@@ -192,6 +193,18 @@ describe("stack page: backups", () => {
     expect(section.text()).toContain("Rounds");
     expect(section.text()).toContain("nightly-example");
     expect(section.text()).toContain("position 2");
+    w.unmount();
+  });
+});
+
+describe("stack page: restore from a copy (stage 10)", () => {
+  it("opens the restore wizard on the chosen copy", async () => {
+    api({ [`GET ${BASE}/copies`]: { body: [COPY] } }, { ...FIRST, first_copy: false });
+    const { wrapper: w } = await openBackups(ADMIN);
+    const link = w.get(`[data-testid="copy-restore-${COPY.id}"]`);
+    expect(link.attributes("href")).toBe(`/stacks/${ID}/restore?copy=${COPY.id}`);
+    expect(link.attributes("aria-label")).toContain("Restore the copy of");
+    expect(w.find('[data-testid="stack-restores"]').exists()).toBe(true);
     w.unmount();
   });
 });

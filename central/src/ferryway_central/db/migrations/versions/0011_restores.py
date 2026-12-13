@@ -5,8 +5,13 @@ at most one open restore per stack.
 Only nullable columns without foreign keys are added to existing tables, so SQLite never
 rebuilds them.
 
-Revision ID: s10_0001
-Revises: 0006
+``operations.parent_id`` and its index ``ix_operations_parent_id`` are shared with stage 9
+(revision 0010, which adds them and drops them on its own downgrade once ``restore_id`` is
+gone). This revision adds them only when absent and never drops them: after its downgrade the
+schema is exactly revision 0010's.
+
+Revision ID: 0011
+Revises: 0010
 Create Date: 2026-12-11
 """
 
@@ -17,18 +22,28 @@ from alembic import op
 
 from ferryway_central.db.types import UTCDateTime
 
-revision: str = "s10_0001"
-down_revision: str | None = "0006"
+revision: str = "0011"
+down_revision: str | None = "0010"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _OPEN_RESTORE = "type = 'restore' AND status IN ('pending', 'sent', 'running', 'unknown')"
 
 
+def _has_column(table: str, column: str) -> bool:
+    return any(c["name"] == column for c in sa.inspect(op.get_bind()).get_columns(table))
+
+
+def _has_index(table: str, name: str) -> bool:
+    return any(i["name"] == name for i in sa.inspect(op.get_bind()).get_indexes(table))
+
+
 def upgrade() -> None:
-    op.add_column("operations", sa.Column("parent_id", sa.Uuid(), nullable=True))
+    if not _has_column("operations", "parent_id"):
+        op.add_column("operations", sa.Column("parent_id", sa.Uuid(), nullable=True))
+    if not _has_index("operations", op.f("ix_operations_parent_id")):
+        op.create_index(op.f("ix_operations_parent_id"), "operations", ["parent_id"])
     op.add_column("operations", sa.Column("restore_id", sa.Uuid(), nullable=True))
-    op.create_index(op.f("ix_operations_parent_id"), "operations", ["parent_id"])
     op.create_index(op.f("ix_operations_restore_id"), "operations", ["restore_id"])
     op.create_index(
         "uq_operations_open_restore",
@@ -197,6 +212,5 @@ def downgrade() -> None:
     op.drop_column("backup_copies", "restore_id")
     op.drop_index("uq_operations_open_restore", table_name="operations")
     op.drop_index(op.f("ix_operations_restore_id"), table_name="operations")
-    op.drop_index(op.f("ix_operations_parent_id"), table_name="operations")
     op.drop_column("operations", "restore_id")
-    op.drop_column("operations", "parent_id")
+    # parent_id and ix_operations_parent_id belong to revision 0010 (module docstring).

@@ -74,6 +74,7 @@ writes it out.
 | `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built (stage 5) |
 | Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
 | Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built (stage 7) |
+| Restore | Restore plans checked before anything changes, three modes (in place with a safety copy, into new volumes, the whole stack on another node with rollback and a single node running it), stop and start of a stack as agent operations, wizard, progress page and a Restores section on the stack page (built, stage 10) | Built |
 | Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping (built, stage 8); retention by snapshot id after each round, weekly maintenance window with prune and a rotating integrity check, unknown copies (built, stage 9); secondary copies (planned) | In progress |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
@@ -85,9 +86,9 @@ expired rows, serve. A second central pointed at the same database refuses to st
 
 The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **built** for
 enrolment, channel, certificate renewal, Docker health, the two read operations (inventory, read a
-definition), the backup (stage 6) and the restore operations (stage 10, agent side);
-**planned** for stop and start of a stack as operations of their own, image export and import
-and the pre-migration checks.
+definition), the backup (stage 6), the restore operations and stop and start of a stack as
+operations of their own (stage 10); **planned** for image export and import and the
+pre-migration checks.
 
 - It mounts the Docker socket and a small state volume (private key, certificate, CA
   certificate, operation journal).
@@ -138,7 +139,7 @@ Commands, data and definitions travel separately, each with its own protection.
 
 | Flow | Between | Carries | Protection | Status |
 | --- | --- | --- | --- | --- |
-| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | Built (channel, reads, backup); restore orchestration planned |
+| Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | Built (channel, reads, backup, restore) |
 | Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Built (stage 5) |
 | Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | In progress |
 

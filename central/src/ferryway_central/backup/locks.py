@@ -3,7 +3,13 @@
 check take it alone. A lock is released only when its operation reaches a final state (an
 operation with an unknown outcome keeps its locks). The single central instance (stage 2
 lease) and the per-node dispatch lock serialise acquisitions; the unique constraint guards
-against taking the same lock twice."""
+against taking the same lock twice.
+
+A repository lock is taken under ``SELECT ... FOR UPDATE`` on the repository row (PostgreSQL;
+SQLite serialises writers anyway), the row the stage 9 maintenance lock
+(:func:`ferryway_central.maintenance.locks.hold`) and the stage 6 stale-lock removal take
+before their exclusive row: a shared row of a backup or a stage 10 restore and their exclusive
+row are never inserted side by side."""
 
 from uuid import UUID
 
@@ -11,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.clock import utcnow
+from ferryway_central.db.models_destinations import Repository
 from ferryway_central.db.models_operations import LockMode, LockResource, ResourceLock
 
 
@@ -40,7 +47,17 @@ async def try_acquire(
     wanted: list[tuple[LockResource, UUID, LockMode]],
 ) -> bool:
     """Take every lock of ``wanted`` or none (caller commits). Locks the operation already
-    holds count as taken."""
+    holds count as taken. Repository rows are locked first (module docstring)."""
+    repositories = sorted(
+        {rid for resource, rid, _ in wanted if resource == LockResource.REPOSITORY}, key=str
+    )
+    if repositories:
+        await db.execute(
+            select(Repository.id)
+            .where(Repository.id.in_(repositories))
+            .order_by(Repository.id)
+            .with_for_update()
+        )
     plan: list[tuple[LockResource, UUID, LockMode]] = []
     for resource, resource_id, mode in wanted:
         held = await holders(db, resource, resource_id)

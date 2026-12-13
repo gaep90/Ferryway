@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Archive, History, Play, TriangleAlert } from "@lucide/vue";
+import { Archive, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backupApi } from "@/api/endpoints";
@@ -161,6 +161,7 @@ function outcomeLabel(state: string): string {
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.added") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.downtime") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.state") }}</th>
+              <th v-if="admin" scope="col" class="px-4 py-2.5 font-medium"><span class="sr-only">{{ t("restore.copyAction") }}</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
@@ -186,6 +187,17 @@ function outcomeLabel(state: string): string {
                 <UiBadge v-if="c.status === 'meta_pending'" tone="info" :title="t('backup.copies.metaPendingHint')" data-testid="copy-meta-pending">
                   {{ t("backup.copies.metaPending") }}
                 </UiBadge>
+              </td>
+              <td v-if="admin" class="px-4 py-2.5 text-right whitespace-nowrap">
+                <RouterLink
+                  :to="{ name: 'restore-wizard', params: { id: stack.id }, query: { copy: c.id } }"
+                  class="inline-flex items-center gap-1 text-primary hover:underline"
+                  :aria-label="t('restore.copyActionLabel', { date: formatDateTime(c.snapshot_time ?? c.created_at, locale) })"
+                  :data-testid="`copy-restore-${c.id}`"
+                >
+                  <RotateCcw class="size-4" aria-hidden="true" />
+                  {{ t("restore.copyAction") }}
+                </RouterLink>
               </td>
             </tr>
           </tbody>

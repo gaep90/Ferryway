@@ -435,6 +435,10 @@ export interface ActivityOperation {
   requested_by_name: string | null;
   copy_kind: string | null;
   retry_of: string | null;
+  /** The parent whose locks it runs under (stage 9 window job, stage 10 restore). */
+  parent_id?: string | null;
+  /** The stage 10 restore of a restore parent, its children and its checks. */
+  restore_id?: string | null;
   created_at: string;
   sent_at: string | null;
   started_at: string | null;

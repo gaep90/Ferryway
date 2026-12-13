@@ -1519,6 +1519,7 @@ const en = {
         name: "Stack not running after an operation",
         title: "Stack {stack} on {node} did not come back up after an operation (container {container}: {container_state})",
         resolved: "Stack {stack} on {node} is running again",
+        titleRestore: "Stack {stack} on {node} is not running after a restore",
       },
       integrity_check_failed: {
         name: "Integrity check failed",
@@ -1561,6 +1562,11 @@ const en = {
         name: "Unknown copy in a repository",
         title: "Unknown copy found in the repository of {stack} on destination {destination}",
         resolved: "Unknown copy in the repository of {stack} handled",
+      },
+      stack_running_on_left_node: {
+        name: "Stack running on the node it left",
+        title: "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
+        resolved: "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
       },
       catalog_copy_failed: {
         name: "Catalog copy failed",
@@ -1644,6 +1650,13 @@ const en = {
         closed: "Closing",
       },
       notFound: "This alert no longer exists. Closed alerts are deleted after the retention period.",
+    },
+    restoreReasons: {
+      not_healthy: "The stack was started after the restore, but not every container became healthy in time.",
+      origin_not_healthy: "The restore to another node was rolled back, but the stack did not come back up healthy on its original node.",
+      rollback_blocked: "The restore to another node could not be rolled back because neither node can be reached. The stack may be stopped on both.",
+      stop_outcome_unknown: "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
+      start_anyway_not_healthy: "The stack was started as it is, but not every container became healthy in time.",
     },
     checkReasons: {
       check_errors: "The check found {num_errors} errors in the repository's data. See the repository on the Destinations page.",
@@ -2281,7 +2294,26 @@ const en = {
     },
   },
   restore: {
-    nav: "Restore",
+    activityType: "Restore",
+    stackBlock: {
+      title: "Restores",
+      start: "Restore this stack",
+      inProgress: "A restore of this stack is in progress.",
+      open: "Open the restore",
+      none: "This stack has not been restored yet.",
+      all: "All restores",
+      remnantsTitle: "Left on another node",
+      remnantsHelp: "A restore moved this stack to another node. Its containers and volumes are still on the node it left, stopped. They are stopped again if they start.",
+    },
+    copyAction: "Restore",
+    copyActionLabel: "Restore the copy of {date}",
+    links: {
+      restore: "Restore",
+      openRestore: "Open the restore",
+      parent: "Part of",
+      parentOperation: "Open the parent operation",
+      operation: "Open in Activity",
+    },
     title: "Restore",
     intro: "Choose a stack, then a copy, how to restore it and where. Every step is checked before anything changes.",
     listTitle: "Restores",

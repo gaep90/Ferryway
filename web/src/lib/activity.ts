@@ -22,15 +22,31 @@ export const ACTIVITY_STATES: ActivityState[] = [
   "unknown",
 ];
 
-/** Operation types the Activity page names (stored values); any other type is shown as its code. */
-export const KNOWN_TYPES = ["backup", "inventory", "definition.read", "maintenance", "forget", "prune", "check"] as const;
+/** Operation types the Activity page filters on and names (stored values); any other type is
+ * shown as its code. */
+export const KNOWN_TYPES = ["backup", "inventory", "definition.read", "restore", "maintenance", "forget", "prune", "check"] as const;
 
 /** Operations the central runs itself (stage 9): no node, shown as "central". */
 const MAINTENANCE_TYPES = ["maintenance", "forget", "prune", "check"];
 
+/** Operations a restore (stage 10) runs on the nodes, named like on its progress page. */
+const RESTORE_CHILD_TYPES = [
+  "restore.volume.create",
+  "restore.network.create",
+  "restore.data",
+  "restore.data.check",
+  "restore.images.check",
+  "restore.stack.recreate",
+  "restore.stack.check",
+  "stack.stop",
+  "stack.start",
+];
+
 /** Catalogue key of an operation type, or null for a type without a name. */
 export function typeKey(type: string): string | null {
   if (MAINTENANCE_TYPES.includes(type)) return `maintenance.activity.types.${type}`;
+  if (type === "restore") return "restore.activityType";
+  if (RESTORE_CHILD_TYPES.includes(type)) return `restore.childTypes.${type.replaceAll(".", "_")}`;
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
 }
 

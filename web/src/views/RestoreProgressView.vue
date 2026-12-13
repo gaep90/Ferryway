@@ -120,12 +120,19 @@ async function forget(claim: StackClaim) {
       </ol>
     </section>
 
+    <RouterLink
+      v-if="restore.operation_id"
+      :to="{ name: 'operation', params: { id: restore.operation_id } }"
+      class="inline-block text-sm text-primary hover:underline"
+      data-testid="restore-operation"
+      >{{ t("restore.links.operation") }}</RouterLink
+    >
     <section class="space-y-2">
       <h2 class="text-lg font-semibold">{{ t("restore.progress.children") }}</h2>
       <ul class="space-y-1 text-sm" data-testid="restore-children">
         <li v-for="c in restore.children" :key="c.id" class="flex items-center gap-2">
           <UiBadge :tone="tone(c.state)">{{ t(`restore.states.${c.state}`) }}</UiBadge>
-          <RouterLink :to="`/activity/${c.id}`" class="text-teal-800 hover:underline dark:text-teal-300">{{ t(`restore.childTypes.${c.type.replaceAll('.', '_')}`) }}</RouterLink>
+          <RouterLink :to="`/activity/${c.id}`" class="text-primary hover:underline">{{ t(`restore.childTypes.${c.type.replaceAll('.', '_')}`) }}</RouterLink>
           <span v-if="c.progress?.percent !== undefined && c.progress.percent >= 0">{{ c.progress.percent }}%</span>
         </li>
       </ul>

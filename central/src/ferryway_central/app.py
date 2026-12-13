@@ -61,12 +61,13 @@ from ferryway_central.maintenance.service import MaintenanceService
 from ferryway_central.notify import ping
 from ferryway_central.notify.backup_hooks import AlertBackupHooks
 from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
+from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery.copier import CatalogCopier
-from ferryway_central.restores.service import RestoreService
+from ferryway_central.restores.service import OpenRestoreCopies, RestoreService
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import hooks as schedule_hooks
 from ferryway_central.schedule.finish import FinishedRun
@@ -199,6 +200,10 @@ def create_app(
         runtime.round_ping = ping.round_ping
         # Stage 9 maintenance raises its alerts through stage 7.
         runtime.maintenance_alerts = AlertMaintenanceHooks()
+        # Stage 10 restores raise their alerts through stage 7, and stage 9 keeps the copies
+        # that started restores use.
+        runtime.restore_alerts = AlertRestoreHooks(runtime.session_factory)
+        runtime.copies_in_use = OpenRestoreCopies()
         # Stage 11: catalog copies and the recovery use the stage 5 destinations.
         recovery_link.install(settings)
         monitor = Monitor(runtime)

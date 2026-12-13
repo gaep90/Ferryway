@@ -153,10 +153,15 @@ describe("alert catalog for the central", () => {
     const exported = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
     const expected = Object.fromEntries(
       SUPPORTED_LOCALES.map((l) => {
-        const { events, severities, message, catalogReasons, checkReasons } = messages[l]!.alerts;
+        const { events, severities, message, catalogReasons, checkReasons, restoreReasons } = messages[l]!.alerts;
         return [
           l,
-          { events, severities, message, reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons, check: checkReasons } },
+          {
+            events,
+            severities,
+            message,
+            reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons, check: checkReasons, restore: restoreReasons },
+          },
         ];
       }),
     );

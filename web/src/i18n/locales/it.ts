@@ -1518,6 +1518,7 @@ const it: MessageSchema = {
         name: "Stack non ripartito dopo un'operazione",
         title: "Lo stack {stack} su {node} non è ripartito dopo un'operazione (container {container}: {container_state})",
         resolved: "Lo stack {stack} su {node} è di nuovo in funzione",
+        titleRestore: "Lo stack {stack} su {node} non è in esecuzione dopo un ripristino",
       },
       integrity_check_failed: {
         name: "Controllo di integrità fallito",
@@ -1560,6 +1561,11 @@ const it: MessageSchema = {
         name: "Copia sconosciuta in un repository",
         title: "Trovata una copia sconosciuta nel repository di {stack} sulla destinazione {destination}",
         resolved: "La copia sconosciuta nel repository di {stack} è stata gestita",
+      },
+      stack_running_on_left_node: {
+        name: "Stack in esecuzione sul nodo che ha lasciato",
+        title: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
+        resolved: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
       },
       catalog_copy_failed: {
         name: "Copia del catalogo non riuscita",
@@ -1643,6 +1649,13 @@ const it: MessageSchema = {
         closed: "Chiusura",
       },
       notFound: "Questo avviso non esiste più. Gli avvisi chiusi si cancellano dopo il periodo di conservazione.",
+    },
+    restoreReasons: {
+      not_healthy: "Lo stack è stato avviato dopo il ripristino, ma non tutti i container sono diventati sani in tempo.",
+      origin_not_healthy: "Il ripristino su un altro nodo è stato annullato, ma lo stack non è ripartito sano sul nodo di origine.",
+      rollback_blocked: "Il ripristino su un altro nodo non si può annullare perché nessuno dei due nodi è raggiungibile. Lo stack potrebbe essere fermo su entrambi.",
+      stop_outcome_unknown: "Un amministratore ha chiuso l'arresto sul nodo di origine, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack così com'è» nella pagina del ripristino.",
+      start_anyway_not_healthy: "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo.",
     },
     checkReasons: {
       check_errors: "Il controllo ha trovato {num_errors} errori nei dati del repository. Vedi il repository nella pagina Destinazioni.",
@@ -2280,7 +2293,26 @@ const it: MessageSchema = {
     },
   },
   restore: {
-    nav: "Ripristino",
+    activityType: "Ripristino",
+    stackBlock: {
+      title: "Ripristini",
+      start: "Ripristina questo stack",
+      inProgress: "È in corso un ripristino di questo stack.",
+      open: "Apri il ripristino",
+      none: "Questo stack non è ancora stato ripristinato.",
+      all: "Tutti i ripristini",
+      remnantsTitle: "Rimasto su un altro nodo",
+      remnantsHelp: "Un ripristino ha spostato questo stack su un altro nodo. I suoi container e volumi sono ancora fermi sul nodo che ha lasciato. Se ripartono, vengono fermati di nuovo.",
+    },
+    copyAction: "Ripristina",
+    copyActionLabel: "Ripristina la copia del {date}",
+    links: {
+      restore: "Ripristino",
+      openRestore: "Apri il ripristino",
+      parent: "Parte di",
+      parentOperation: "Apri l'operazione principale",
+      operation: "Apri in Attività",
+    },
     title: "Ripristino",
     intro: "Scegli uno stack, poi una copia, come ripristinarla e dove. Ogni passo viene controllato prima di cambiare qualcosa.",
     listTitle: "Ripristini",

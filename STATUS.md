@@ -3,9 +3,8 @@
 Last updated: 2026-12-13
 
 ## State
-Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 (agent side) and 11 built in parallel
-tracks and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation and
-blue theme.
+Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
+integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation and blue theme.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -102,6 +101,20 @@ blue theme.
   - P14 (8 months, about 17 minutes) is marked `slow` and left out by default
     (`./dev py-test-restic -m slow tests/test_retention_p14.py`).
 
+- Integration of stage 10, central side (13 Dec, `main`, Alembic line 0001–0011):
+  - Stage 10: restore plans and checks, modes 1 (in place, safety copy), 2 (new volumes) and
+    3 (whole stack on another node: origin held, rollback, identity switch, remnants stopped
+    again), Portainer route, central restart recovery; agent `stack.stop` / `stack.start` with
+    holds, `restore.data.check`, `restore.stack.check`, results in the journal; wizard,
+    progress page, Restore menu page. `docs/dev/stage10-central-design.md`.
+  - Wired: stage 7 alerts through `notify/restore_hooks.py` (`stack_not_restarted` with a
+    restore variant and reason, `stack_restarted`, the new one-shot
+    `stack_running_on_left_node`), stage 9 keeps the copies of started restores
+    (`copies_in_use`), the restore's repository locks taken under the repository row lock like
+    maintenance's, restore sweep under the health check. Restores section on the stack page,
+    "Restore" per copy, restore links on the Activity and operation pages. Revision `0011`.
+  - Not run yet: E2E for the restore (P12, P13).
+
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
   (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
@@ -114,11 +127,10 @@ blue theme.
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;
-   `stack_not_restarted` / `stack_restarted` hooks). Its revision follows `0010` and adds
-   `operations.parent_id` and its index only when absent (stage 9 design, integration item 1);
-   wire `Runtime.copies_in_use` to `restores.open_copies` (wrapped in a set).
-2. E2E for P4 (scheduled part), P10 and P11; `destination_almost_full` wiring.
+1. E2E for the restore (P12, P13), P4 (scheduled part), P10 and P11;
+   `destination_almost_full` wiring.
+2. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
+   downtime-estimate warning (needs size reads).
 3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).
 4. Stage 12 closing (`agent_outdated` wiring, `master_key_check_due`).
 

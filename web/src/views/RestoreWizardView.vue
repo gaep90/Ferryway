@@ -223,7 +223,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
         <li
           v-for="(name, i) in stepNames"
           :key="name"
-          :class="['rounded-full px-3 py-1', step === i + 1 ? 'bg-teal-700 text-white' : 'bg-zinc-100 dark:bg-zinc-800']"
+          :class="['rounded-full px-3 py-1', step === i + 1 ? 'bg-primary text-primary-foreground' : 'bg-muted']"
           :aria-current="step === i + 1 ? 'step' : undefined"
         >
           {{ i + 1 }}. {{ t(`restore.wizard.steps.${name}`) }}
@@ -235,7 +235,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
     <!-- 1. copy -->
     <section v-if="step === 1" class="space-y-3" data-testid="step-copy">
       <p v-if="!copies.length" class="text-sm">{{ t("restore.wizard.noCopies") }}</p>
-      <label v-for="c in copies" :key="c.id" class="flex items-center gap-3 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700">
+      <label v-for="c in copies" :key="c.id" class="flex items-center gap-3 rounded-lg border border-border p-3 text-sm">
         <input v-model="copyId" type="radio" name="copy" :value="c.id" :data-testid="`copy-${c.id}`" />
         <span class="font-medium">{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
         <UiBadge>{{ t(`restore.wizard.copyKinds.${c.kind}`) }}</UiBadge>
@@ -250,14 +250,14 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       <label
         v-for="m in ['in_place', 'new_volumes', 'full_stack'] as RestoreMode[]"
         :key="m"
-        :class="['block rounded-lg border p-3 text-sm', modeDisabled[m] ? 'opacity-60' : '', 'border-zinc-200 dark:border-zinc-700']"
+        :class="['block rounded-lg border p-3 text-sm', modeDisabled[m] ? 'opacity-60' : '', 'border-border']"
       >
         <span class="flex items-center gap-2 font-medium">
           <input v-model="mode" type="radio" name="mode" :value="m" :disabled="Boolean(modeDisabled[m])" :data-testid="`mode-${m}`" />
           {{ t(`restore.modes.${m}`) }}
         </span>
-        <span class="mt-1 block text-zinc-600 dark:text-zinc-400">{{ t(`restore.modeHelp.${m}`) }}</span>
-        <span v-if="modeDisabled[m]" class="mt-1 block text-amber-800 dark:text-amber-300" :data-testid="`mode-disabled-${m}`">{{ modeDisabled[m] }}</span>
+        <span class="mt-1 block text-muted-foreground">{{ t(`restore.modeHelp.${m}`) }}</span>
+        <span v-if="modeDisabled[m]" class="mt-1 block text-warning-ink" :data-testid="`mode-disabled-${m}`">{{ modeDisabled[m] }}</span>
       </label>
       <div class="flex gap-2">
         <UiButton variant="secondary" @click="step = 1">{{ t("restore.wizard.back") }}</UiButton>
@@ -272,7 +272,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       <label
         v-for="n in nodeChoices"
         :key="n.node_id"
-        :class="['flex items-center gap-2 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700', n.eligible ? '' : 'opacity-60']"
+        :class="['flex items-center gap-2 rounded-lg border border-border p-3 text-sm', n.eligible ? '' : 'opacity-60']"
       >
         <input v-model="targetId" type="radio" name="target" :value="n.node_id" :disabled="!n.eligible" :data-testid="`target-${n.name}`" />
         <span class="font-medium">{{ n.name }}</span>

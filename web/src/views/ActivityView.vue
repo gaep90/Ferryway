@@ -173,7 +173,16 @@ function requester(op: ActivityOperation): string {
                 <UiBadge :tone="stateLook(op.state).tone" :icon="stateLook(op.state).icon">{{ t(`activity.states.${op.state}`) }}</UiBadge>
               </RouterLink>
             </td>
-            <td class="px-4 py-2.5">{{ typeLabel(op) }}</td>
+            <td class="px-4 py-2.5">
+              {{ typeLabel(op) }}
+              <RouterLink
+                v-if="op.restore_id"
+                :to="{ name: 'restore-run', params: { id: op.restore_id } }"
+                class="ml-1 text-xs text-primary hover:underline"
+                :data-testid="`activity-restore-${op.id}`"
+                >{{ t("restore.links.openRestore") }}</RouterLink
+              >
+            </td>
             <td class="px-4 py-2.5 break-all">
               <RouterLink
                 v-if="op.stack_id"

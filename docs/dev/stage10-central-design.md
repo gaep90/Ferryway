@@ -1062,6 +1062,9 @@ Audit rows hold ids and names only.
 - `operation_unknown`: children, through the stage 6 rule (1 h).
 - No other alert is raised by a restore: restores are interactive and their outcome is on the page.
   The new event for point 31 is a request to stage 7 (integration points).
+- At the integration (see "Integration (13 Dec)") the hooks became async, "start anyway" not
+  healthy got its own reason `start_anyway_not_healthy`, and point 31's event was added to stage 7
+  as `stack_running_on_left_node`.
 
 ## Timeouts
 
@@ -1259,3 +1262,56 @@ Audit rows hold ids and names only.
    the confirmation text. Its JSON output in 0.20.0 is not checked.
 7. **Daemon restart during a relocate hold** relies on restart policy "no" (Docker documentation).
    The e2e restarts the dind daemon; a real host reboot is not tested.
+
+## Integration (13 Dec)
+
+The central side was built on the wave B base and replayed onto `main` after stages 7, 8 and 9
+and the web UI track. Decisions taken there:
+
+1. **Migration:** `s10_0001` became `0011` (down revision `0010`, file `0011_restores.py`); the
+   Alembic line is 0001–0011. `operations.parent_id` and `ix_operations_parent_id` belong to
+   revision 0010 (stage 9 window jobs use them too): 0011 adds them only when absent and never
+   drops them, so a downgrade to 0010 gives back exactly revision 0010's schema, and 0010's own
+   downgrade drops them once `restore_id` is gone. Tested on SQLite and PostgreSQL on a populated
+   database, 0009 → 0011 → 0010 → 0011 → 0009, and 0008 → head → 0008
+   (`test_restore_migration.py`).
+2. **Alerts** (`notify/restore_hooks.py`, `AlertRestoreHooks`, set as `Runtime.restore_alerts`
+   by the application). The `RestoreAlerts` hooks are now async and awaited after the restore's
+   own commit, in the order the conditions happen (a scheduled task could have let a "restarted"
+   overtake the "not restarted" it closes). Each hook writes in a short transaction of its own;
+   a failure is logged by error type and never changes the restore.
+   - `stack_not_restarted` gained `reason`, `variant` and `node_id` in stage 7: the restore sets
+     `variant: "restore"` (title `titleRestore`), a reason code filtered by `safe_code`
+     (`not_healthy`, `origin_not_healthy`, `rollback_blocked`, `stop_outcome_unknown`,
+     `start_anyway_not_healthy`; texts under `alerts.restoreReasons` in en and it, exported to
+     the channel catalog as `reasons.restore`) and the node where the stack should run (in mode 3
+     not yet the stack's node). The first container that is not up is split from the restore's
+     `"<name>: <status>/<health>"` and filtered as for the backups. The operation link is the
+     restore parent.
+   - `stack_restarted` closes it; `operation_unknown` does nothing (stage 7's alert worker
+     raises and closes it for every operation type that is not a fast read, restore children
+     included).
+   - `stack_running_on_left_node`: new stage 7 event, high, one-shot, key `stack:<id>`, node =
+     the node the stack left, operation = the new `stack.stop`. Not in the specification's event
+     table (owner question in the integration report; default: added).
+3. **Stage 9:** `Runtime.copies_in_use = OpenRestoreCopies()` (`restores/service.py`), the set
+   of `open_copies`. A started restore's copy is refused by a forget (`copy_in_use`) until its
+   parent is final; a draft protects nothing.
+4. **One repository lock.** `backup.locks.try_acquire` now takes `SELECT ... FOR UPDATE` on the
+   repository rows of the repository locks it is asked for, the row `maintenance.locks.hold`
+   and the stage 6 stale-lock removal take before their exclusive row. The restore parent (at
+   the start and when it takes its locks again after waiting for Portainer) and the preflight
+   checks that read the repository therefore never insert their shared row beside
+   maintenance's exclusive one on PostgreSQL. The children's read grants go through
+   `destinations.grants.granting` (refused while the repository is marked), and the safety copy
+   is a stage 6 backup under the parent's locks. Restores that find the exclusive row wait for
+   the 2 s sweep.
+5. **Web** (point 37): the menu page keeps the route name `restore` (the sidebar entry of the
+   web UI track) and the progress page is `restore-run`; the stack page's Backups tab has a
+   Restores section (the restore in progress, the last five, what a mode 3 restore left on the
+   node the stack came from, "Restore this stack" for administrators); each copy has a
+   "Restore" link to the wizard with `?copy=`; the Activity list names the restore types and
+   links a restore's operations to the restore page; the operation page links to the restore
+   and to the parent operation (`OperationOut.parent_id`, `restore_id`). The track's views use
+   the theme tokens instead of the default Tailwind colours, which the web UI track removed.
+

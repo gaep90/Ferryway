@@ -73,6 +73,10 @@ class OperationOut(BaseModel):
     requested_by_name: str | None
     copy_kind: str | None
     retry_of: UUID | None
+    parent_id: UUID | None
+    """The parent whose locks this operation runs under (stage 9 window job, stage 10 restore)."""
+    restore_id: UUID | None
+    """The stage 10 restore plan of a restore parent, its children and its checks."""
     created_at: datetime
     sent_at: datetime | None
     started_at: datetime | None
@@ -144,6 +148,8 @@ def _out(op: Operation, stack: str | None, node: str | None, user: str | None) -
         "requested_by_name": "system" if op.requested_by == audit.SYSTEM else user,
         "copy_kind": op.copy_kind,
         "retry_of": op.retry_of,
+        "parent_id": op.parent_id,
+        "restore_id": op.restore_id,
         "created_at": op.created_at,
         "sent_at": op.sent_at,
         "started_at": op.started_at,

@@ -26,6 +26,7 @@ from ferryway_central.maintenance.hooks import (
     NoRounds,
     RoundsGate,
 )
+from ferryway_central.restores.alerting import LogRestoreAlerts, RestoreAlerts
 from ferryway_central.schedule.alerting import (
     LogScheduleAlerts,
     RoundPinger,
@@ -33,7 +34,6 @@ from ferryway_central.schedule.alerting import (
     unwired_ping,
 )
 from ferryway_central.schedule.hold import NotHeld, RoundsHold
-from ferryway_central.restores.alerting import LogRestoreAlerts, RestoreAlerts
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
@@ -45,8 +45,8 @@ if TYPE_CHECKING:
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
-    from ferryway_central.schedule.service import ScheduleService
     from ferryway_central.restores.service import RestoreService
+    from ferryway_central.schedule.service import ScheduleService
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)

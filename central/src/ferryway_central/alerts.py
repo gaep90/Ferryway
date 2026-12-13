@@ -10,6 +10,7 @@ names, ids, times and counts: never definitions, variables, passwords or log lin
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -104,21 +105,33 @@ async def stack_not_restarted(
     *,
     container: str | None,
     container_state: str | None,
+    reason: str | None = None,
+    variant: str | None = None,
+    node_id: UUID | None = None,
 ) -> Alert:
     """The stack is not up after an operation (most severe event). ``container`` is the
     container that did not come back and ``container_state`` the last state the calling stage
-    reports for it (a short fixed word, never log text); specification, backup steps."""
+    reports for it (a short fixed word, never log text); specification, backup steps.
+
+    Stage 10 passes ``variant="restore"`` (title ``titleRestore``), a fixed ``reason`` code
+    (explained under ``alerts.restoreReasons``) and ``node_id``, the node where the stack
+    should run (in a restore to another node it is not yet the stack's node)."""
+    params: dict[str, Any] = {
+        **_stack_params(stack, node_name),
+        "operation_id": _id(operation_id),
+        "container": container,
+        "container_state": container_state,
+    }
+    if reason is not None:
+        params["reason"] = reason
+    if variant is not None:
+        params["variant"] = variant
     return await raise_alert(
         db,
         EventId.STACK_NOT_RESTARTED,
         stack_key(stack.id),
-        {
-            **_stack_params(stack, node_name),
-            "operation_id": _id(operation_id),
-            "container": container,
-            "container_state": container_state,
-        },
-        node_id=stack.node_id,
+        params,
+        node_id=node_id or stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,
     )
@@ -126,6 +139,26 @@ async def stack_not_restarted(
 
 async def stack_restarted(db: AsyncSession, stack_id: UUID) -> bool:
     return await close_alert(db, EventId.STACK_NOT_RESTARTED, stack_key(stack_id))
+
+
+async def stack_running_on_left_node(
+    db: AsyncSession,
+    stack: Stack,
+    node_id: UUID,
+    node_name: str | None,
+    operation_id: UUID | None,
+) -> Alert:
+    """Stage 10 (design point 31): a stack a restore moved to another node was found running
+    on ``node_id``, the node it left, and is being stopped again (one-shot, high)."""
+    return await raise_alert(
+        db,
+        EventId.STACK_RUNNING_ON_LEFT_NODE,
+        stack_key(stack.id),
+        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        node_id=node_id,
+        stack_id=stack.id,
+        operation_id=operation_id,
+    )
 
 
 async def backup_failed(

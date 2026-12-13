@@ -144,10 +144,11 @@ export const restoresApi = {
     request<{ operation_id: string }>("POST", `/restores/${encodeURIComponent(id)}/start-anyway`, { body: { name }, totp }),
   retry: (id: string) => request<{ restore_id: string }>("POST", `/restores/${encodeURIComponent(id)}/retry`),
   undo: (id: string) => request<{ restore_id: string }>("POST", `/restores/${encodeURIComponent(id)}/undo`),
-  claims: (stackId: string) =>
+  claims: (stackId: string, opts: { background?: boolean } = {}) =>
     request<{ claims: StackClaim[]; history: { from_node_id: string | null; to_node_id: string; at: string; reason: string }[] }>(
       "GET",
       `/stacks/${encodeURIComponent(stackId)}/claims`,
+      bg(opts.background),
     ),
   forgetClaim: (stackId: string, claimId: string, name: string) =>
     request<{ state: string }>("POST", `/stacks/${encodeURIComponent(stackId)}/claims/${encodeURIComponent(claimId)}/forget`, {

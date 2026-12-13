@@ -13,9 +13,9 @@ const { t } = useI18n();
 
 const icons = { red: CircleX, yellow: TriangleAlert, green: CircleCheck };
 const tones = {
-  red: "text-red-700 dark:text-red-400",
-  yellow: "text-amber-700 dark:text-amber-400",
-  green: "text-emerald-700 dark:text-emerald-400",
+  red: "text-danger-ink",
+  yellow: "text-warning-ink",
+  green: "text-success-ink",
 };
 
 function toggle(list: string[], value: string, on: boolean): string[] {
@@ -29,7 +29,7 @@ const isFiles = (c: RestoreCheck) => c.id === "recreate" && c.key.endsWith("file
     <li
       v-for="c in props.restore.checks"
       :key="c.id"
-      class="rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700"
+      class="rounded-lg border border-border p-3 text-sm"
       :data-testid="`check-${c.id}`"
       :data-level="c.level"
     >
@@ -40,7 +40,7 @@ const isFiles = (c: RestoreCheck) => c.id === "recreate" && c.key.endsWith("file
             <span class="sr-only">{{ t(`restore.checkLevels.${c.level}`) }}: </span>
             {{ t(c.key, checkParams(c)) }}
           </p>
-          <p v-if="c.key.endsWith('unsafe_settings') || c.id === 'recreate' && c.level !== 'green'" class="text-xs text-zinc-600 dark:text-zinc-400">
+          <p v-if="c.key.endsWith('unsafe_settings') || c.id === 'recreate' && c.level !== 'green'" class="text-xs text-muted-foreground">
             {{ t("restore.wizard.downloadDefinition") }}
           </p>
           <template v-if="!props.readonly && c.level === 'yellow'">

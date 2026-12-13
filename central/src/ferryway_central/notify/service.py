@@ -341,6 +341,7 @@ REASON_GROUPS = {
     EventId.BACKUP_FAILED: "backup",
     EventId.CATALOG_COPY_FAILED: "catalog",
     EventId.INTEGRITY_CHECK_FAILED: "check",
+    EventId.STACK_NOT_RESTARTED: "restore",  # only stage 10 sets a reason on it
 }
 """Events whose ``reason`` parameter (a fixed code) is explained in the message, and the
 catalog group of the explanations."""

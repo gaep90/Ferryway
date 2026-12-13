@@ -39,20 +39,20 @@ const tone = (s: string) =>
   <section class="space-y-6">
     <header class="space-y-1">
       <h1 class="flex items-center gap-2 text-2xl font-semibold"><History class="size-6" aria-hidden="true" />{{ t("restore.title") }}</h1>
-      <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("restore.intro") }}</p>
+      <p class="text-sm text-muted-foreground">{{ t("restore.intro") }}</p>
     </header>
     <UiAlert v-if="error" variant="error">{{ t("restore.loadError") }}</UiAlert>
     <UiAlert v-if="!auth.isAdmin" variant="info">{{ t("restore.observerNote") }}</UiAlert>
 
     <section v-if="auth.isAdmin" class="space-y-2">
       <h2 class="text-lg font-semibold">{{ t("restore.pickStack") }}</h2>
-      <ul class="divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800" data-testid="restore-stacks">
+      <ul class="divide-y divide-border rounded-lg border border-border" data-testid="restore-stacks">
         <li v-for="s in sorted" :key="s.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
           <span class="flex items-center gap-2">
-            {{ s.name }} <span class="text-zinc-500">{{ s.node_name }}</span>
+            {{ s.name }} <span class="text-muted-foreground">{{ s.node_name }}</span>
             <UiBadge v-if="s.status === 'missing'" tone="warning">{{ t("restore.nodeLost") }}</UiBadge>
           </span>
-          <RouterLink :to="`/stacks/${s.id}/restore`" class="font-medium text-teal-800 hover:underline dark:text-teal-300">
+          <RouterLink :to="`/stacks/${s.id}/restore`" class="font-medium text-primary hover:underline">
             {{ t("restore.restoreStack") }}
           </RouterLink>
         </li>
@@ -61,10 +61,10 @@ const tone = (s: string) =>
 
     <section class="space-y-2">
       <h2 class="text-lg font-semibold">{{ t("restore.listTitle") }}</h2>
-      <p v-if="!restores.length" class="text-sm text-zinc-600">{{ t("restore.empty") }}</p>
+      <p v-if="!restores.length" class="text-sm text-muted-foreground">{{ t("restore.empty") }}</p>
       <table v-else class="w-full text-left text-sm" data-testid="restore-list">
         <thead>
-          <tr class="text-zinc-600 dark:text-zinc-400">
+          <tr class="text-muted-foreground">
             <th class="py-1">{{ t("restore.columns.stack") }}</th>
             <th>{{ t("restore.columns.mode") }}</th>
             <th>{{ t("restore.columns.copy") }}</th>
@@ -73,8 +73,8 @@ const tone = (s: string) =>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in restores" :key="r.id" class="border-t border-zinc-200 dark:border-zinc-800">
-            <td class="py-1"><RouterLink :to="`/restores/${r.id}`" class="text-teal-800 hover:underline dark:text-teal-300">{{ r.stack_name }}</RouterLink></td>
+          <tr v-for="r in restores" :key="r.id" class="border-t border-border">
+            <td class="py-1"><RouterLink :to="`/restores/${r.id}`" class="text-primary hover:underline">{{ r.stack_name }}</RouterLink></td>
             <td>{{ t(`restore.modes.${r.mode}`) }}</td>
             <td>{{ formatDateTime(r.copy_time, locale) }}</td>
             <td>{{ r.target_node_name }}</td>

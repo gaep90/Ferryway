@@ -46,6 +46,7 @@ class EventId(enum.StrEnum):
     NODE_UNREACHABLE = "node_unreachable"
     OPERATION_UNKNOWN = "operation_unknown"
     UNKNOWN_COPY = "unknown_copy"
+    STACK_RUNNING_ON_LEFT_NODE = "stack_running_on_left_node"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
@@ -80,6 +81,10 @@ _TABLE = (
     # Not in the specification's table (stage 11 catalog copy): severity chosen by the
     # integration, high like a failed backup (the catalog is what a recovery starts from).
     Event(EventId.CATALOG_COPY_FAILED, Severity.HIGH),
+    # Not in the specification's table (stage 10, design point 31): a stack a restore moved
+    # away was found running on the node it left and is being stopped again. High and one-shot
+    # (an instant notice); the restore stops it and does not repeat the notice for an hour.
+    Event(EventId.STACK_RUNNING_ON_LEFT_NODE, Severity.HIGH, Kind.ONE_SHOT),
     Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),

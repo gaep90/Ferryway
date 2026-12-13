@@ -62,16 +62,16 @@ class RecordingRestoreAlerts:
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
 
-    def stack_not_restarted(self, ref: StackRef, containers: list[str], reason: str) -> None:
+    async def stack_not_restarted(self, ref: StackRef, containers: list[str], reason: str) -> None:
         self.events.append(("not_restarted", reason))
 
-    def stack_restarted(self, ref: StackRef) -> None:
+    async def stack_restarted(self, ref: StackRef) -> None:
         self.events.append(("restarted", str(ref.node_id)))
 
-    def operation_unknown(self, ref: StackRef, since: datetime) -> None:
+    async def operation_unknown(self, ref: StackRef, since: datetime) -> None:
         self.events.append(("unknown", str(ref.operation_id)))
 
-    def stack_running_on_left_node(self, ref: StackRef) -> None:
+    async def stack_running_on_left_node(self, ref: StackRef) -> None:
         self.events.append(("running_left", str(ref.node_id)))
 
     def kinds(self) -> list[str]:

@@ -281,6 +281,22 @@ async function onClosed() {
             </RouterLink>
           </dd>
         </div>
+        <div v-if="op.restore_id">
+          <dt class="text-muted-foreground">{{ t("restore.links.restore") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'restore-run', params: { id: op.restore_id } }" class="text-primary hover:underline" data-testid="operation-restore">
+              {{ t("restore.links.openRestore") }}
+            </RouterLink>
+          </dd>
+        </div>
+        <div v-if="op.parent_id">
+          <dt class="text-muted-foreground">{{ t("restore.links.parent") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'operation', params: { id: op.parent_id } }" class="text-primary hover:underline" data-testid="operation-parent">
+              {{ t("restore.links.parentOperation") }}
+            </RouterLink>
+          </dd>
+        </div>
         <div>
           <dt class="text-muted-foreground">{{ t("activity.detail.node") }}</dt>
           <dd class="break-all">{{ op.node_name ?? (op.node_id ? "–" : t("maintenance.activity.central")) }}</dd>

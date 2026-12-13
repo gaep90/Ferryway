@@ -398,3 +398,32 @@ describe("Operation page", () => {
     w.unmount();
   });
 });
+
+describe("restore operations (stage 10)", () => {
+  const PARENT = "0190a0b2-0000-7000-8000-0000000000e9";
+  const PLAN = "0190a0b2-0000-7000-8000-0000000000f1";
+
+  it("names the restore types and links a child to its restore and its parent", async () => {
+    const child = detail({ type: "stack.stop", copy_kind: null, steps: [], progress: null, parent_id: PARENT, restore_id: PLAN });
+    mockApi({
+      [`GET /operations/${OP}`]: { body: child },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
+    expect(w.get('[data-testid="operation-title"]').text()).toBe("Stop the stack of app-example");
+    expect(w.get('[data-testid="operation-restore"]').attributes("href")).toBe(`/restores/${PLAN}`);
+    expect(w.get('[data-testid="operation-parent"]').attributes("href")).toBe(`/activity/${PARENT}`);
+    w.unmount();
+  });
+
+  it("shows the restore parent in the list with a link to its restore page", async () => {
+    const parent: ActivityOperation = { ...BASE_OP, id: PARENT, type: "restore", copy_kind: null, restore_id: PLAN };
+    mockApi({ "GET /operations": { body: { items: [parent, BASE_OP], next_cursor: null } } });
+    const { wrapper: w } = await mountAs(ActivityView, OBSERVER, "/activity", "it");
+    const row = w.get(`[data-testid="activity-row-${PARENT}"]`);
+    expect(row.text()).toContain("Ripristino");
+    expect(w.get(`[data-testid="activity-restore-${PARENT}"]`).attributes("href")).toBe(`/restores/${PLAN}`);
+    expect(w.find(`[data-testid="activity-restore-${OP}"]`).exists()).toBe(false);
+    w.unmount();
+  });
+});

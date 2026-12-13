@@ -68,12 +68,14 @@ export function titleParams(
 }
 
 /** Events whose `reason` parameter (a fixed failure code) is explained, and where: backup
- * failures with the operation reasons, catalog copies and integrity checks with their own
- * texts. */
+ * failures with the operation reasons, catalog copies, integrity checks and restores with
+ * their own texts. */
 const REASON_GROUPS: Record<string, string> = {
   backup_failed: "activity.reasons",
   catalog_copy_failed: "alerts.catalogReasons",
   integrity_check_failed: "alerts.checkReasons",
+  // Only a restore (stage 10) sets a reason on it.
+  stack_not_restarted: "alerts.restoreReasons",
 };
 
 export function reasonKey(event: string, code: unknown, known: (key: string) => boolean): { key: string; code: string } | null {

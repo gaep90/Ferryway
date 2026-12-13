@@ -108,6 +108,14 @@ async def open_copies(db: AsyncSession, repository_id: UUID) -> list[UUID]:
     return [c for c in rows if c is not None]
 
 
+class OpenRestoreCopies:
+    """``Runtime.copies_in_use`` (stage 9 :class:`~ferryway_central.maintenance.hooks.CopiesInUse`)
+    on top of :func:`open_copies`: retention never forgets a copy a started restore uses."""
+
+    async def open_copies(self, db: AsyncSession, repository_id: UUID) -> set[UUID]:
+        return set(await open_copies(db, repository_id))
+
+
 def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
     """An existing network differs from the copy's (preflight ``networks``, red): driver,
     subnets, gateways or parent interface (macvlan/ipvlan). The copy's description holds the
@@ -1777,7 +1785,9 @@ class RestoreService(ChildLifecycle):
                         r2 = await db.get(Restore, restore_id)
                         assert r2 is not None
                         ref = await self._ref(db, r2, child.node_id)
-                    self.runtime.restore_alerts.stack_not_restarted(ref, [], "stop_outcome_unknown")
+                    await self.runtime.restore_alerts.stack_not_restarted(
+                        ref, [], "stop_outcome_unknown"
+                    )
             await self._fail(restore_id, reason, step_failed=True)
             return
         if step == "data":
@@ -1871,7 +1881,7 @@ class RestoreService(ChildLifecycle):
         alerts = self.runtime.restore_alerts
         first = state.get("first_failure")
         if healthy:
-            alerts.stack_restarted(ref)
+            await alerts.stack_restarted(ref)
             if origin:
                 await self._fail(restore_id, first or "recreate_failed", done="origin_start")
             elif first:
@@ -1879,7 +1889,9 @@ class RestoreService(ChildLifecycle):
             else:
                 await self._go(restore_id, "close", done="start")
             return
-        alerts.stack_not_restarted(ref, down, "origin_not_healthy" if origin else "not_healthy")
+        await alerts.stack_not_restarted(
+            ref, down, "origin_not_healthy" if origin else "not_healthy"
+        )
         if origin:
             await self._patch(restore_id, origin_not_healthy=True)
             await self._fail(restore_id, first or "recreate_failed", step_failed=True)
@@ -1949,7 +1961,7 @@ class RestoreService(ChildLifecycle):
             for c in containers
             if not c.get("up")
         ]
-        self.runtime.restore_alerts.stack_not_restarted(ref, down, "not_healthy")
+        await self.runtime.restore_alerts.stack_not_restarted(ref, down, "not_healthy")
 
     async def _rollback(self, restore_id: UUID, *, step_failed: bool = False) -> None:
         """Mode 3 rollback (point 28): the arrival stop first; the origin is started only after
@@ -1968,7 +1980,7 @@ class RestoreService(ChildLifecycle):
             r = await db.get(Restore, restore_id)
             assert r is not None
             ref = await self._ref(db, r, r.source_node_id)
-        self.runtime.restore_alerts.stack_not_restarted(ref, [], "rollback_blocked")
+        await self.runtime.restore_alerts.stack_not_restarted(ref, [], "rollback_blocked")
         await self._fail(restore_id, "rollback_blocked", step_failed=True)
 
     async def _fail_path(self, restore_id: UUID, reason: str, *, step_failed: bool = False) -> bool:
@@ -2611,14 +2623,14 @@ class RestoreService(ChildLifecycle):
             healthy = op.status == OperationStatus.SUCCEEDED.value and bool(res.get("healthy"))
         alerts = self.runtime.restore_alerts
         if healthy:
-            alerts.stack_restarted(ref)
+            await alerts.stack_restarted(ref)
             return
         down = [
             f"{c.get('name')}: {c.get('status') or 'unknown'}/{c.get('health') or '-'}"
             for c in res.get("containers") or []
             if not c.get("up")
         ]
-        alerts.stack_not_restarted(ref, down, "not_healthy")
+        await alerts.stack_not_restarted(ref, down, "start_anyway_not_healthy")
 
     async def child_accepted(self, op_id: UUID) -> None:
         """``restore.data`` accepted: from now on the volumes may be partly written."""
@@ -2812,7 +2824,7 @@ class RestoreService(ChildLifecycle):
                 if r is None:
                     continue
                 ref = await self._ref(db, r, op.node_id)
-            self.runtime.restore_alerts.operation_unknown(
+            await self.runtime.restore_alerts.operation_unknown(
                 StackRef(**{**ref.__dict__, "operation_id": op.id}), since
             )
         async with self.runtime.session_factory() as db:
@@ -3102,7 +3114,7 @@ class RestoreService(ChildLifecycle):
             )
             op_id = op.id
             await db.commit()
-        self.runtime.restore_alerts.stack_running_on_left_node(ref)
+        await self.runtime.restore_alerts.stack_running_on_left_node(ref)
         self.kick_child(op_id)
 
     async def _child_problem(self, db: AsyncSession, op: Operation) -> tuple[str, bool] | None:

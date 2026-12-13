@@ -1,10 +1,12 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Component } from "vue";
+import { type Component, defineComponent, h } from "vue";
 import enCatalog from "@/i18n/locales/en";
 import itCatalog from "@/i18n/locales/it";
 import { failureActions, needsStepUp, readiness, summaryLines, type RestoreDetail } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
+import StackRestores from "@/components/restore/StackRestores.vue";
+import { typeKey } from "@/lib/activity";
 import RestoreProgressView from "@/views/RestoreProgressView.vue";
 import RestoreWizardView from "@/views/RestoreWizardView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
@@ -236,5 +238,79 @@ describe("restore catalogs", () => {
       expect(checks).toContain(key);
     }
     expect(Object.keys(itCatalog.restore.failures)).toEqual(Object.keys(enCatalog.restore.failures));
+  });
+});
+
+describe("restore on the stack page", () => {
+  const OTHER = "0190a0b2-0000-7000-8000-0000000000f2";
+  const block = (admin: boolean) => defineComponent({ render: () => h(StackRestores, { stackId: STACK, admin }) });
+  const summary = (id: string, state: string, run: string | null) => ({
+    id,
+    state,
+    run_state: run,
+    mode: "full_stack",
+    stack_id: STACK,
+    stack_name: "app-example",
+    copy_time: "2026-12-09T05:12:00Z",
+    target_node_name: "node-example-b",
+    failure_reason: null,
+    created_at: "2026-12-10T10:00:00Z",
+  });
+
+  it("shows the restore in progress, what was left on the other node and the wizard button", async () => {
+    mockApi({
+      "GET /restores": { body: [summary(PLAN, "started", "running"), summary(OTHER, "started", "succeeded")] },
+      [`GET /stacks/${STACK}/claims`]: {
+        body: {
+          claims: [
+            { id: "c1", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "remnant", restore_id: OTHER,
+              origin_unreachable: false, detail: null, stopped_at: null, created_at: "2026-12-10T10:00:00Z" },
+            { id: "c2", node_id: NODE_A, node_name: "node-example", key: "compose:other", kind: "reserved", restore_id: PLAN,
+              origin_unreachable: false, detail: null, stopped_at: null, created_at: "2026-12-10T10:00:00Z" },
+          ],
+          history: [],
+        },
+      },
+    });
+    const { wrapper } = await mountAs(block(true), ADMIN, `/stacks/${STACK}`);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="stack-restore-current"] a').attributes("href")).toBe(`/restores/${PLAN}`);
+    const remnants = wrapper.get('[data-testid="stack-restore-remnants"]');
+    expect(remnants.findAll("li")).toHaveLength(1);
+    expect(remnants.get("a").attributes("href")).toBe(`/restores/${OTHER}`);
+    // One restore at a time: the button waits for the current one.
+    expect(wrapper.get('[data-testid="stack-restore-start"]').attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("opens the wizard for administrators only", async () => {
+    mockApi({
+      "GET /restores": { body: [summary(OTHER, "started", "failed")] },
+      [`GET /stacks/${STACK}/claims`]: { body: { claims: [], history: [] } },
+    });
+    const { wrapper, router } = await mountAs(block(true), ADMIN, `/stacks/${STACK}`);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="stack-restore-current"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="stack-restore-start"]').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.path).toBe(`/stacks/${STACK}/restore`);
+    wrapper.unmount();
+    const obs = await mountAs(block(false), OBSERVER, `/stacks/${STACK}`);
+    await flushPromises();
+    expect(obs.wrapper.find('[data-testid="stack-restore-start"]').exists()).toBe(false);
+    expect(obs.wrapper.find(`[data-testid="stack-restore-${OTHER}"]`).exists()).toBe(true);
+  });
+
+  it("names every restore operation type in both languages", () => {
+    const types = ["restore", "restore.volume.create", "restore.network.create", "restore.data", "restore.data.check",
+      "restore.images.check", "restore.stack.recreate", "restore.stack.check", "stack.stop", "stack.start"];
+    for (const catalog of [enCatalog, itCatalog]) {
+      for (const type of types) {
+        const key = typeKey(type);
+        expect(key, type).not.toBeNull();
+        const value = key!.split(".").reduce<unknown>((node, part) => (node as Record<string, unknown>)?.[part], catalog);
+        expect(typeof value, `${type} ${key}`).toBe("string");
+      }
+    }
   });
 });
