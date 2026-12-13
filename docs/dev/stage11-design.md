@@ -233,7 +233,9 @@ Technical points settled here (no owner decision needed).
       central's rows carry its clock). While held:
       - a backup queued in the catalog (manual, of a round, or the safety copy of a restore of
         the catalog) is not sent: the re-check before sending (`BackupService._recheck`) ends
-        it `skipped` `recovery_hold` (a round item takes that reason);
+        it `skipped` `recovery_hold` (a round item takes that reason); the backup sweep closes
+        the parent-less ones whose node stays away the same way, so none goes out after the
+        confirmation;
       - a restore open in the catalog ends `failed` `recovery_hold` with no forward or
         rollback step on the nodes (`RestoreService.close_inherited`, right after the restore
         from the catalog and at every start; `_advance_once` closes one a sweep reaches

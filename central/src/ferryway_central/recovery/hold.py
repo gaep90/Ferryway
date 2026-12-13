@@ -26,7 +26,8 @@ starts is an explicit administrator action. Work that came with the catalog is n
 central asked for it, and it may be running it still. So:
 
 - a backup queued in the catalog (manual or of a round) is not sent: it ends ``skipped``
-  ``recovery_hold`` when it comes up for dispatch;
+  ``recovery_hold`` when it comes up for dispatch, or at the next backup sweep when its node
+  stays away;
 - a restore open in the catalog ends ``failed`` ``recovery_hold`` with no forward or rollback
   step on the nodes (``RestoreService.close_inherited``; its stack may be left stopped, so
   "start anyway" is offered); its children queued in the catalog, and the standalone ones (a

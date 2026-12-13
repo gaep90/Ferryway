@@ -1907,6 +1907,24 @@ class BackupService:
                 op.unknown_alerted_at = now
                 assert op.unknown_since is not None
                 alerts.append((await self._ref(db, op), op.unknown_since))
+            if await self.runtime.recovery_hold.held(db):
+                # Stage 11 (Resolved 22): a backup queued in the restored catalog whose node
+                # stays away is not left to go out after the confirmation, up to 12 h late.
+                for op in await db.scalars(
+                    select(Operation)
+                    .where(
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status == OperationStatus.PENDING.value,
+                        Operation.parent_id.is_(None),
+                    )
+                    .with_for_update()
+                ):
+                    if await locks.held_by(db, op.id):
+                        continue  # being prepared: the re-check before sending skips it
+                    await self._finalize(
+                        db, op, OperationStatus.SKIPPED, hold.REASON, detail=hold.MESSAGE, now=now
+                    )
+                    await self._audit_end(db, op)
             for op in await db.scalars(
                 select(Operation)
                 .where(

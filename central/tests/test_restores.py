@@ -1863,8 +1863,10 @@ def test_recovery_hold_closes_a_restore_open_in_the_catalog(env: Env) -> None:
         stop_id = call(env.client, queue_standalone_stop)
         _hold_from(env, env.c.now + timedelta(minutes=1))
         call(env.client, restores.recover)  # as the restore from the catalog does
-        # Closed here, or already by a step the restore was taking (the guard of advance).
+        # Closed here, or already by the restore sweep (every 2 s), whose advance closes it.
         assert call(env.client, restores.close_inherited) in (0, 1)
+        ends = env.rows(select(AuditEntry).where(AuditEntry.action == "restore.end"))
+        assert [e.detail["reason"] for e in ends if e.detail["restore"] == rid] == ["recovery_hold"]
         body = env.restore(rid)
         assert (body["run_state"], body["failure_reason"]) == ("failed", "recovery_hold"), body
         stop = env.rows(select(Operation).where(Operation.id == stop_id))[0]

@@ -411,8 +411,18 @@ def test_restore_starts_the_destinations_and_recovers_backups(
         seen.append(("backups", self.runtime.keys is not None))
         await recover(self)
 
+    from ferryway_central.restores.service import RestoreService
+
+    closed: list[bool] = []
+    close_inherited = RestoreService.close_inherited
+
+    async def spy_close(self: RestoreService) -> int:
+        closed.append(self.runtime.keys is not None)
+        return await close_inherited(self)
+
     monkeypatch.setattr(RcloneSupervisor, "start", spy_start)
     monkeypatch.setattr(BackupService, "recover", spy_recover)
+    monkeypatch.setattr(RestoreService, "close_inherited", spy_close)
     with running(settings, caplog) as (client, code):
         assert seen == [("rclone", False), ("backups", False)]  # setup mode: nothing to do
         info = inspect(client, code, original.admin.master_key, dest).json()
@@ -427,3 +437,6 @@ def test_restore_starts_the_destinations_and_recovers_backups(
         )
         assert r.status_code == 200, r.text
         assert seen[2:] == [("rclone", True), ("backups", True)]
+        # Stage 11: the restores open in the catalog are closed right after the restore.
+        assert closed and closed[-1] is True
+        assert "could not close the restored open" not in caplog.text

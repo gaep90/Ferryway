@@ -740,6 +740,29 @@ def test_queued_backup_is_not_sent_while_the_recovery_hold_lasts(
     assert ends and ends[-1]["reason"] == "recovery_hold"
 
 
+def test_queued_backup_of_an_absent_node_ends_while_the_recovery_hold_lasts(
+    env: Env, node: EnrolledNode
+) -> None:
+    """A backup queued in a restored catalog whose node stays away is closed by the sweep
+    while held: it never goes out after the confirmation."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+    op_id = env.start()["operation_id"]
+    before = runtime.recovery_hold
+    runtime.recovery_hold = _Held()
+    try:
+        call(env.client, runtime.backups.sweep)
+    finally:
+        runtime.recovery_hold = before
+    body = env.op(op_id)
+    assert (body["state"], body["failure_reason"]) == ("skipped", "recovery_hold")
+    with agent_session(env.agent, node) as (ws, _), pytest.raises(TimeoutError):
+        while True:
+            assert expect_body(ws, "operation", timeout=0.5).operation.type != "backup"
+
+
 def test_cancel_waiting_and_running(env: Env, node: EnrolledNode) -> None:
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
