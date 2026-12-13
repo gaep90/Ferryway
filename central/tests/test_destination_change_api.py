@@ -11,15 +11,18 @@ import time
 from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
+from ferryway_central.api.maintenance import _stack_repositories as stack_repositories
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation
-from ferryway_central.db.models_destinations import Repository
+from ferryway_central.db.models_destinations import Repository, RepositoryStatus
 from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.db.models_restore import Restore
 from tests.agents import add_node
 from tests.destinations_fixtures import (
     Env,
@@ -75,6 +78,24 @@ def a_copy(env: Env, stack_id: UUID, repository_id: UUID, data: str, meta: str |
     return copy.id
 
 
+async def _get(runtime: Any, model: Any, key: UUID) -> Any:
+    async with runtime.session_factory() as db:
+        return await db.get(model, key)
+
+
+async def _apply_targets(runtime: Any, stack_id: UUID) -> list[UUID]:
+    async with runtime.session_factory() as db:
+        return await stack_repositories(db, stack_id)
+
+
+async def _drop_copy(runtime: Any, copy_id: UUID) -> None:
+    async with runtime.session_factory() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None
+        copy.status = "forgotten"
+        await db.commit()
+
+
 def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
     old = create_destination(env, local_form(env.work / "nas"))
     new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
@@ -106,6 +127,28 @@ def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
     detail = env.client.get(f"/api/v1/operations/{ops[0]['id']}").json()
     assert detail["can_cancel"] is False and detail["result"] == {"mode": "keep", "kept": 1}
     assert [s["name"] for s in detail["steps"]] == ["switch"]
+    # A restore of the kept copy reads it from the old destination's repository.
+    r = env.client.post(
+        "/api/v1/restores",
+        json={"stack_id": str(stack_id), "copy_id": str(copy_id), "mode": "in_place"},
+    )
+    assert r.status_code == 201, r.text
+    restore = env.call(_get, env.runtime, Restore, UUID(r.json()["restore_id"]))
+    assert restore.repository_id == repo_id and restore.copy_id == copy_id
+    r = env.client.post(f"/api/v1/restores/{r.json()['restore_id']}/cancel")
+    assert r.status_code in (200, 202), r.text
+    # "Apply retention now" covers every repository holding copies, the current one first.
+    assert env.call(_apply_targets, env.runtime, stack_id) == [repo_id]
+    new_repo = Repository(
+        stack_id=stack_id,
+        destination_id=UUID(new["id"]),
+        status=RepositoryStatus.READY.value,
+    )
+    new_repo.path = f"repos/{new_repo.id}"
+    env.call(_add, env.runtime, new_repo)
+    later = a_copy(env, stack_id, new_repo.id, "c" * 64, "d" * 64)
+    assert env.call(_apply_targets, env.runtime, stack_id) == [new_repo.id, repo_id]
+    env.call(_drop_copy, env.runtime, later)
     # The old destination holds linked copies: it cannot be removed.
     r = env.client.request(
         "DELETE",

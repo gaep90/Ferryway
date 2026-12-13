@@ -32,10 +32,16 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
 - The copies keep their repository, hence their destination. They stay in the copies list
   (with their destination name), are kept or forgotten by retention on that repository
   (stage 9 handles every repository, not only the stack's current one) and restore from there
-  (stage 10 uses the copy's own repository).
+  (stage 10 uses the copy's own repository; the API test plans a restore of a kept copy and
+  checks its repository).
 - Recorded as a `destination.change` operation that is final at once (`succeeded`, one step
   `switch`, message `copies_kept:<n>`), so the change shows in Activity and in the audit log
   (`stack.destination`, detail `copies: kept`).
+- "Apply retention now" (`POST /stacks/{id}/retention/apply`) starts one forget per repository
+  of the stack that holds live copies, the current destination's first (`operation_id`; all of
+  them in `operation_ids`). A repository that refuses (busy) is skipped and named in the audit
+  detail; its copies wait for the next maintenance window. Before, the endpoint picked one
+  repository, which with copies on two destinations could be either.
 - No step-up code: nothing is deleted, as for the first choice of a destination.
 - No repository lock: a backup in flight finishes in the old repository (its copy stays there,
   like the others); a queued backup binds its repository when it starts, so it goes to the new

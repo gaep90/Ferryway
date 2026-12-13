@@ -31,7 +31,12 @@ from ferryway_central.auth.deps import (
 )
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Stack, User
-from ferryway_central.db.models_destinations import Destination, Repository, RepositoryStatus
+from ferryway_central.db.models_destinations import (
+    Destination,
+    Repository,
+    RepositoryStatus,
+    StackDestination,
+)
 from ferryway_central.db.models_maintenance import (
     MaintenancePass,
     PassState,
@@ -274,38 +279,78 @@ class OperationStarted(BaseModel):
     operation_id: UUID
 
 
-async def _stack_repository(db: AsyncSession, stack_id: UUID) -> UUID:
-    repository_id = await db.scalar(
-        select(BackupCopy.repository_id)
-        .where(BackupCopy.stack_id == stack_id, BackupCopy.status.in_(LIVE_COPY_STATES))
-        .limit(1)
-    ) or await db.scalar(select(Repository.id).where(Repository.stack_id == stack_id).limit(1))
-    if repository_id is None:
+class RetentionApplied(OperationStarted):
+    operation_ids: list[UUID] = []
+    """One forget per repository of the stack holding live copies: after a destination change
+    that kept the old copies (owner decision of 11 Dec) a stack has copies on several
+    destinations. ``operation_id`` is the first one (the stack's current destination when it
+    holds copies)."""
+
+
+async def _stack_repositories(db: AsyncSession, stack_id: UUID) -> list[UUID]:
+    """The stack's repositories holding live copies, its current destination's first; when none
+    holds any, the current destination's repository (or any repository of the stack)."""
+    current = await db.scalar(
+        select(Repository.id)
+        .join(
+            StackDestination,
+            and_(
+                StackDestination.stack_id == Repository.stack_id,
+                StackDestination.destination_id == Repository.destination_id,
+            ),
+        )
+        .where(Repository.stack_id == stack_id)
+    )
+    with_copies = sorted(
+        set(
+            await db.scalars(
+                select(BackupCopy.repository_id).where(
+                    BackupCopy.stack_id == stack_id, BackupCopy.status.in_(LIVE_COPY_STATES)
+                )
+            )
+        ),
+        key=lambda r: (r != current, str(r)),
+    )
+    if with_copies:
+        return with_copies
+    fallback = current or await db.scalar(
+        select(Repository.id).where(Repository.stack_id == stack_id).limit(1)
+    )
+    if fallback is None:
         raise StackError("this stack has no repository yet", code="no_repository")
-    return repository_id
+    return [fallback]
 
 
 @router.post("/stacks/{stack_id}/retention/apply", status_code=status.HTTP_202_ACCEPTED)
 async def apply_retention(
     stack_id: UUID, request: Request, admin: AdminUser, db: Db, service: Service
-) -> OperationStarted:
+) -> RetentionApplied:
     await _stack(db, stack_id)
-    repository_id = await _stack_repository(db, stack_id)
+    repository_ids = await _stack_repositories(db, stack_id)
     await db.commit()
-    try:
-        job = await service.request_forget(repository_id, str(admin.id), reason="apply")
-    except MaintenanceError as err:
-        raise _refused(err) from None
-    await _audit(
-        db,
-        request,
-        admin,
-        "stack.retention_apply",
-        f"stack:{stack_id}",
-        {"operation": str(job.operation_id)},
-    )
+    started: list[UUID] = []
+    refused: list[str] = []
+    first_error: MaintenanceError | None = None
+    for repository_id in repository_ids:
+        try:
+            job = await service.request_forget(repository_id, str(admin.id), reason="apply")
+        except MaintenanceError as err:
+            # A busy repository gets its forget at the next maintenance window.
+            first_error = first_error or err
+            refused.append(str(repository_id))
+            continue
+        started.append(job.operation_id)
+    if not started:
+        assert first_error is not None
+        raise _refused(first_error) from None
+    detail: dict[str, Any] = {"operation": str(started[0])}
+    if len(repository_ids) > 1:
+        detail["operations"] = [str(o) for o in started]
+    if refused:
+        detail["refused_repositories"] = refused
+    await _audit(db, request, admin, "stack.retention_apply", f"stack:{stack_id}", detail)
     await db.commit()
-    return OperationStarted(operation_id=job.operation_id)
+    return RetentionApplied(operation_id=started[0], operation_ids=started)
 
 
 class DefaultUse(BaseModel):
