@@ -1,0 +1,220 @@
+"""Shared scanner of the secrets suite (``test_secrets_suite.py``): a registry of invented
+secret values (canaries) and a scan of every place one could surface.
+
+Each canary is searched as is, JSON-escaped, URL-encoded, hex-encoded and base64/base64url
+encoded at the three byte offsets. A hit is reported by canary kind, collector, location and
+form, never by value, so a failing assertion cannot print a secret.
+
+Collectors (all fed by the test):
+
+- ``responses``: every API answer (status line, headers, body), recorded by a client hook;
+- ``access_log``: the request line uvicorn would log for each recorded request;
+- ``log``: every captured log record, formatted like the server formats it, with tracebacks;
+- ``stderr``: what the process wrote to its standard streams (child programs included);
+- ``db``: every column of every row, located as ``table.column``;
+- ``db_file``: the raw bytes of the SQLite file and its journal (``-wal``);
+- any other named text the test adds (alert texts, tool argument logs, catalog export).
+"""
+
+import base64
+import json
+import logging
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, quote_plus
+
+import httpx2 as httpx
+from sqlalchemy import select
+
+from ferryway_central.db.engine import create_engine
+from ferryway_central.db.models import Base
+
+MIN_LENGTH = 12
+SERVER_FORMAT = logging.Formatter("%(levelname)s:%(name)s:%(message)s")
+
+
+def _base64_forms(value: bytes) -> list[tuple[str, str]]:
+    """Substrings any base64 encoding of ``value`` contains, whatever bytes come before it:
+    the characters that depend only on ``value`` at each of the three alignments."""
+    out: list[tuple[str, str]] = []
+    for offset in range(3):
+        encoded = base64.b64encode(b"\0" * offset + value).decode()
+        start = -(-offset * 4 // 3)  # characters touched by the leading bytes
+        end = (offset + len(value)) // 3 * 4  # the last full group
+        middle = encoded[start:end]
+        if len(middle) >= 8:
+            out.append((f"base64@{offset}", middle))
+            urlsafe = middle.replace("+", "-").replace("/", "_")
+            if urlsafe != middle:
+                out.append((f"base64url@{offset}", urlsafe))
+    return out
+
+
+def forms(value: str) -> list[tuple[str, str]]:
+    """``(form name, text)`` for every form a canary is searched in."""
+    raw = value.encode()
+    found: dict[str, str] = {"raw": value}
+    found["json"] = json.dumps(value)[1:-1]
+    found["json_ascii"] = json.dumps(value, ensure_ascii=True)[1:-1]
+    found["url"] = quote(value, safe="")
+    found["url_plus"] = quote_plus(value, safe="")
+    found["hex"] = raw.hex()
+    found["HEX"] = raw.hex().upper()
+    found.update(_base64_forms(raw))
+    seen: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for name, text in found.items():
+        if text not in seen:
+            seen.add(text)
+            out.append((name, text))
+    return out
+
+
+@dataclass(frozen=True)
+class Hit:
+    kind: str
+    collector: str
+    location: str
+    form: str
+
+    def __str__(self) -> str:
+        return f"{self.kind} in {self.collector} at {self.location} ({self.form})"
+
+
+Allowed = Callable[[str, str, str], bool]
+"""``allowed(kind, collector, location)``: True where a canary of that kind may appear."""
+
+
+def nowhere(_kind: str, _collector: str, _location: str) -> bool:
+    return False
+
+
+@dataclass
+class Canaries:
+    """Registered invented secrets by kind."""
+
+    by_kind: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
+
+    def add(self, kind: str, *values: str) -> None:
+        for value in values:
+            if len(value) < MIN_LENGTH:
+                raise ValueError(f"a {kind} canary is shorter than {MIN_LENGTH} characters")
+            self.by_kind[kind].add(value)
+
+    def kinds(self) -> set[str]:
+        return set(self.by_kind)
+
+    def search(self, text: str | bytes) -> Iterator[tuple[str, str]]:
+        """``(kind, form)`` of every canary found in ``text``."""
+        if isinstance(text, bytes):
+            text = text.decode("latin-1")
+        for kind, values in self.by_kind.items():
+            for value in values:
+                for name, form in forms(value):
+                    if form in text:
+                        yield kind, name
+                        break
+
+
+@dataclass
+class Scan:
+    """Texts gathered from every collector, scanned against the canaries."""
+
+    canaries: Canaries
+    texts: list[tuple[str, str, str | bytes]] = field(default_factory=list)
+
+    def add(self, collector: str, location: str, text: str | bytes) -> None:
+        self.texts.append((collector, location, text))
+
+    def add_many(self, collector: str, items: Iterable[tuple[str, str | bytes]]) -> None:
+        for location, text in items:
+            self.add(collector, location, text)
+
+    def collectors(self) -> set[str]:
+        return {collector for collector, _, _ in self.texts}
+
+    def hits(self, allowed: Allowed = nowhere) -> list[Hit]:
+        found: set[Hit] = set()
+        for collector, location, text in self.texts:
+            for kind, form in self.canaries.search(text):
+                if not allowed(kind, collector, location):
+                    found.add(Hit(kind, collector, location, form))
+        return sorted(found, key=str)
+
+    def assert_clean(self, allowed: Allowed = nowhere) -> None:
+        hits = self.hits(allowed)
+        assert not hits, "secret found: " + "; ".join(str(h) for h in hits)
+
+
+class Recorder:
+    """httpx response hook: keeps every answer and the request line of every request."""
+
+    def __init__(self) -> None:
+        self.responses: list[tuple[str, str]] = []
+        self.requests: list[tuple[str, str]] = []
+
+    def __call__(self, response: httpx.Response) -> None:
+        response.read()
+        request = response.request
+        target = request.url.raw_path.decode("latin-1")
+        self.requests.append(
+            (request.url.path, f'127.0.0.1:50000 - "{request.method} {target} HTTP/1.1"')
+        )
+        headers = "\n".join(f"{k}: {v}" for k, v in response.headers.items())
+        status = f"{response.status_code} {response.reason_phrase}"
+        body = response.content.decode("latin-1")
+        self.responses.append(
+            (f"{request.method} {request.url.path}", f"{status}\n{headers}\n{body}")
+        )
+
+    def attach(self, client: Any) -> None:
+        hooks = client.event_hooks
+        hooks["response"] = [*hooks.get("response", []), self]
+        client.event_hooks = hooks
+
+    def into(self, scan: Scan) -> None:
+        scan.add_many("responses", self.responses)
+        scan.add_many("access_log", self.requests)
+
+
+def log_texts(records: Iterable[logging.LogRecord]) -> list[tuple[str, str]]:
+    """Each record as the server would write it: message, arguments and traceback."""
+    out = []
+    for i, record in enumerate(records):
+        text = SERVER_FORMAT.format(record)
+        if record.exc_info and not record.exc_text:
+            text += "\n" + SERVER_FORMAT.formatException(record.exc_info)
+        out.append((f"record {i} ({record.name})", text))
+    return out
+
+
+async def dump_tables(url: str) -> list[tuple[str, str | bytes]]:
+    """Every value of every row, located as ``table.column``; binary values as bytes."""
+    engine = create_engine(url)
+    out: list[tuple[str, str | bytes]] = []
+    try:
+        async with engine.connect() as conn:
+            for table in Base.metadata.sorted_tables:
+                columns = list(table.columns)
+                for row in await conn.execute(select(table)):
+                    for column, value in zip(columns, row, strict=True):
+                        if value is None:
+                            continue
+                        text = value if isinstance(value, bytes) else str(value)
+                        out.append((f"{table.name}.{column.name}", text))
+    finally:
+        await engine.dispose()
+    return out
+
+
+def sqlite_files(database_url: str) -> list[tuple[str, bytes]]:
+    """Raw bytes of the SQLite database and its journal files (empty for PostgreSQL)."""
+    if not database_url.startswith("sqlite"):
+        return []
+    path = Path(database_url.split("///", 1)[1])
+    return [
+        (p.name, p.read_bytes()) for p in sorted(path.parent.glob(path.name + "*")) if p.is_file()
+    ]
