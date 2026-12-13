@@ -56,8 +56,20 @@ The sidebar has four groups:
 - States are always shown with text and an icon, never by colour alone.
 - Lists that change by themselves (Nodes, Stacks, Activity) refresh every few seconds while the
   page is open. If a refresh fails, a notice says the list may be out of date.
-- **Overview** is a placeholder in this version: use the Stacks, Rounds, Activity and Alerts
-  pages to see the state of your backups.
+- **Overview** is the first page after sign-in, for every role. It refreshes every 30 seconds
+  and shows what needs attention, each card with a link to the page that handles it:
+  - the last backup round, its outcome and when it ended (a round missed while the central was
+    off shows as skipped, with the reason);
+  - unreachable nodes, with when each was last heard from;
+  - the number of open alerts by severity;
+  - used and free space on each destination, as last measured;
+  - repository maintenance: repositories to verify, not checked for 14 days, whose last prune
+    failed, and unknown copies to review;
+  - stacks without a recent copy: a stack in an enabled round is listed when its newest
+    complete copy is not newer than one hour before the round's last planned run. Stacks in no
+    enabled round are listed apart: they are not backed up automatically.
+
+  A card with nothing to report says what is fine.
 - **Alerts** in the sidebar shows the number of unread alerts.
 
 ## Roles in one line

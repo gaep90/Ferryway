@@ -62,10 +62,12 @@ progress), and a waiting backup of it is skipped too.
 4. **Start**: the stack is started again with its previous restart policies, and Ferryway waits
    until it is healthy.
 
-If the write fails partway, the stack is started again anyway. The restore ends **Failed**, the
-page says that the volumes may be partly restored, and offers **Restore the safety copy** and
-**Retry**. If the stack is not healthy after a restore, the critical alert **Stack not running
-after an operation** opens.
+If the write fails partway, the stack is started again anyway, on partly restored data. The
+restore ends **Failed**, the page says that the volumes may be partly restored, and offers
+**Restore the safety copy** and **Retry**. The high-severity alert **Restore failed partway
+through the write** opens; it stays open until a later **In place** or **Full stack on another
+node** restore of the stack succeeds. If the stack is not healthy after a restore, the critical
+alert **Stack not running after an operation** opens.
 
 ## Into new volumes
 
@@ -89,11 +91,16 @@ reach the files. Ferryway never deletes them: remove them by hand when you are d
 If the recreated stack does not come up healthy, it is stopped and the original stack is started
 again (**Rollback**). If the stop on the new node cannot be confirmed, the rollback does not
 start the original: the stack stays down on both nodes and the page explains what to do. **Start
-the stack as it is** (a fresh code) then starts it on its current node.
+the stack as it is** (a fresh code) then starts it on its current node. The same holds when the
+stack was created through Portainer and Portainer has still not reported the outcome of the
+deployment at the end of the wait (the stack's **Health wait**, at least 5 minutes): Ferryway
+cannot tell whether the containers will start on the new node, so it does not start the original
+stack again.
 
 **Left on the original node.** After a successful move, the old containers and volumes stay on
 the original node, stopped, with restart policy "no". If they are started again, Ferryway stops
-them and sends the notice **Stack running on the node it left**. The restore page lists them under
+them and sends the notice **Stack running on the node it left**. The same notice is sent for
+containers that a failed restore left stopped on the new node. The restore page lists them under
 **Left on the original node**, the stack page under **Left on another node**; remove them by hand (or in Portainer) when
 you no longer need them, then **Forget** them in Ferryway.
 
@@ -119,6 +126,9 @@ If Portainer does not answer during the restore, the data is restored and the st
 as soon as Portainer answers: Ferryway tries every 2 minutes for 24 hours (**Try now** tries at
 once). After 24 hours the original stack is started again.
 
+Once the request to create the stack has gone to Portainer, the restore can no longer be
+cancelled: Portainer may already be starting the containers.
+
 A definition that asks for host-level access (for example containers sharing the namespaces of
 containers outside the stack, or custom security profiles) is not recreated: the check blocks the
 start. Download the definition from the stack page and recreate the stack by hand.
@@ -133,7 +143,7 @@ actions that fit the situation:
 
 | Action | When |
 | --- | --- |
-| **Cancel the restore** | Before the point of no return |
+| **Cancel the restore** | Before the point of no return; never once the stack has been sent to Portainer for creation |
 | **Restore the safety copy** | After an in-place restore |
 | **Retry** | After a failure |
 | **Try now** / **Recreate with Ferryway instead** | While waiting for Portainer |

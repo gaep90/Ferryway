@@ -67,7 +67,8 @@ Actions that ask for a code:
 - definitions: **Show in clear**, **Download**;
 - restore: start an **In place** or **Full stack on another node** restore, **Start the stack
   as it is**, close a restore's node operation as failed;
-- copies: delete a copy, delete an unknown copy; close an operation whose outcome is unknown.
+- copies: delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
+- recovery: confirm that the old central is off, after a rebuild from the catalog copy.
 
 Editing a notification channel does not ask for a code (see [Alerts](alerts.md#secrets-of-a-channel)).
 

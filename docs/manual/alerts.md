@@ -35,11 +35,16 @@ the channels tab).
 | **Operation outcome unknown for over an hour** | High | A node has not reported the outcome of an operation for an hour |
 | **Unknown copy in a repository** | High | A copy the catalog does not know was found in a repository |
 | **Catalog copy failed** | High | The catalog copy could not be written to a destination |
-| **Stack running on the node it left** | High (notice) | A stack moved by a restore was found running on its old node and is being stopped again |
+| **Restore failed partway through the write** | High | An in-place restore failed while writing: the stack runs again on partly restored data. Closes when a later in-place or full-stack restore of the stack succeeds |
+| **Stack running on the node it left** | High (notice) | Containers that a restore left stopped on a node (the old node after a move, or the new node after a failed restore) were found running and are being stopped again |
 | **Incomplete copy** | Medium | Some files of a stack could not be read during a backup |
 | **Agent certificate not renewed** | Medium | A node's certificate is getting close to its end and was not renewed |
 | **Repeated failed sign-ins** | Medium | A user was locked after repeated failed sign-ins |
 | **End of round summary** | Information (notice) | A round finished: succeeded, failed and skipped stacks, with duration and downtime |
+
+A central rebuilt from its catalog copy also keeps a high-severity alert open, "Central suspended
+after a recovery", until an administrator confirms that the old central is off (see
+[Catalog copy and recovery](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended)).
 
 The event list of a channel also shows events that this version does not raise yet (destination
 almost full, agent needs an update, and events of features of later versions). You can select

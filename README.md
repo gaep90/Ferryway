@@ -65,8 +65,6 @@ from one node to another while it keeps running (migration) comes in a later ver
 - **Keys.** A master key, created at the first installation and shown once, protects every
   stored secret and every repository. Without it nobody can read the backups.
 
-The [architecture document](docs/architecture.md) has the details.
-
 ## Quick start
 
 There are no published images yet: you build them from this repository. You need a Linux
@@ -93,7 +91,6 @@ change (`FERRYWAY_TRUSTED_PROXIES`) and how to get the agent image onto the node
   upgrades, uninstall.
 - [User manual](docs/manual/README.md): concepts, destinations, stacks, backups and rounds,
   retention, restore, alerts, users, recovery, troubleshooting, security.
-- [Architecture](docs/architecture.md): components, flows, ports, keys.
 - [Offline recovery tool](tools/recover/README.md).
 - [Reporting a vulnerability](SECURITY.md).
 

@@ -385,11 +385,30 @@ code does today:
    deleted automatically. With PostgreSQL it copies nothing.
 3. **Then the agents.** The central accepts agents speaking the current and the previous
    protocol version; the Nodes page marks older agents **Agent to update**. There is no
-   automatic agent update yet. To update an agent by hand, copy the new image to the node, wait
-   until no backup or restore runs on it (Activity page), then recreate the container with the
-   new image, the same name, the same state volume and the same `FERRYWAY_CENTRAL_URL` and
-   `FERRYWAY_CA_FINGERPRINT` values. The enrolment token is not needed again: the state volume
-   holds the node's certificate. Never remove the state volume of an enrolled node.
+   automatic agent update yet. To update an agent by hand:
+   1. Copy the new image to the node and wait until no backup or restore runs on it (Activity
+      page).
+   2. Remove only the container, keeping its state volume: `docker rm -f ferryway-agent`.
+   3. Start it again with the same `docker run` line as at installation (see
+      [Add a node with the pasted command](#add-a-node-with-the-pasted-command)), with the new
+      image name and without the `FERRYWAY_ENROLL_TOKEN` line. Keep every other option: the
+      Docker socket, the state volume, `--read-only`, `--cap-drop ALL`, `no-new-privileges`,
+      the restart policy, the `io.ferryway.component=agent` label and the same
+      `FERRYWAY_CENTRAL_URL` (`https://<address for agents>:<agent port>`).
+      `FERRYWAY_CA_FINGERPRINT` can be left out for an enrolled node; if you give it, it must be
+      the one used at installation, or the agent refuses to start. For example:
+
+      ```sh
+      docker rm -f ferryway-agent
+      docker run -d --name ferryway-agent --restart unless-stopped --read-only \
+        --security-opt no-new-privileges --cap-drop ALL --label io.ferryway.component=agent \
+        -v /var/run/docker.sock:/var/run/docker.sock -v ferryway-agent-state:/state \
+        -e FERRYWAY_CENTRAL_URL=https://central.example.test:8443 \
+        registry.example.test/ferryway-agent:<new version>
+      ```
+
+   The enrolment token is not needed again: the state volume holds the node's certificate.
+   Never remove the state volume of an enrolled node.
 
 ## Backing up the central
 

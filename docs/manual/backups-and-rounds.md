@@ -10,7 +10,8 @@ operation's page:
    is missing or does not open with its password, the backup fails here and **the stack is not
    stopped**.
 2. **Stop.** The agent writes its journal on disk, then stops the stack's containers in reverse
-   dependency order.
+   dependency order. A stack with nothing to copy is not stopped (see
+   [Stacks with nothing to copy](stacks.md#stacks-with-nothing-to-copy)).
 3. **Copy.** A short-lived service container on the node runs restic on the included volumes and
    bind folders, mounted read-only. restic encrypts the data on the node; only changes since the
    previous copy are sent.
@@ -22,7 +23,7 @@ operation's page:
    same repository, linked to the copy. If that write fails, the data is safe and the metadata is
    tried again every 10 minutes (**Metadata pending**).
 
-Backups always stop the stack, databases included: data is copied cold.
+Backups always stop a stack that has data to copy, databases included: data is copied cold.
 
 ### The downtime limit
 
@@ -48,7 +49,9 @@ copy counts as a failure for its round: see [Run results](#run-results).
 
 On the stack page, tab **Backups**, **Back up now** (administrators). If the node is busy with
 another long operation or is not connected, the backup waits in the queue and starts when the
-node is free. Follow it on the **Activity** page.
+node is free. Follow it on the **Activity** page. On a central rebuilt from its catalog copy,
+backups by hand are refused until an administrator confirms that the old central is off (see
+[After a recovery of the central](#after-a-recovery-of-the-central)).
 
 The **Backups** tab also lists:
 
@@ -109,7 +112,8 @@ missing from its node, more nodes than can work at once.
 ### How a round runs
 
 - Stacks of the same node go one after the other, in the order of the list. Different nodes work
-  in parallel, at most **Nodes working at the same time in a round** (default 2).
+  in parallel, at most two at a time (**Nodes working at the same time in a round**: 1 or 2,
+  default 2).
 - A backup of the round that cannot start because its node is busy is skipped after the
   **Longest wait for a busy node** (default 60 minutes), so a stack is never stopped hours after
   the round time.
@@ -126,7 +130,7 @@ missing from its node, more nodes than can work at once.
   skipped, with duration and downtime for each.
 
 Both round settings are on the **Rounds** page, card **Round settings** (administrators):
-**Nodes working at the same time in a round** (1 to 16, default 2) and **Longest wait for a busy
+**Nodes working at the same time in a round** (1 or 2, default 2) and **Longest wait for a busy
 node** (5 to 720 minutes, default 60).
 
 ### Run results
@@ -175,7 +179,9 @@ The central's own health can also be watched from outside: see
 
 ## After a recovery of the central
 
-A central rebuilt from its catalog copy keeps rounds (and the removal of old copies) suspended
-until an administrator confirms that the old central is off, so that two centrals never work on
-the same repositories. While suspended, each run is recorded **Skipped** with that reason and no
-heartbeat is sent. See [Catalog copy and recovery](recovery.md).
+A central rebuilt from its catalog copy keeps rounds, backups (also by hand), the removal of old
+copies and the catalog copies suspended until an administrator confirms that the old central is
+off, so that two centrals never work on the same repositories. While suspended, each run that
+comes due is recorded **Skipped** with that reason, it is not started later, and no heartbeat
+address is called. Restores remain possible. See
+[After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended).

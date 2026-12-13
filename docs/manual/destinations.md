@@ -104,5 +104,9 @@ choose what happens to the copies already made:
   and only then removes them from the old destination; or
 - leave them on the old destination, where they stay listed and can still be restored.
 
+A move can be cancelled until the copies are switched over to the new destination; a cancel
+before that point removes what was already copied there and leaves the stack as it was. Once the
+switch is done the move can no longer be cancelled: it goes on to remove the old copies.
+
 New backups go to the new destination from then on. While copies stay on the old destination,
 that destination cannot be deleted.

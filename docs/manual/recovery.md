@@ -65,8 +65,10 @@ and the destinations (**Compare again**).
 **Make sure the old central is off for good** before you start. A rebuilt central is a full copy
 of the old one: if both run, both work on the same repositories.
 
-1. Install a new central as described in the [installation guide](../install.md). If you can,
-   give it the **same address** the agents used before (the same DNS name or IP address).
+1. Install a new central as described in the [installation guide](../install.md). It must be
+   reachable at the **same address and agent port** the agents used before: the same DNS name
+   (point the name at the new machine) or the same IP address. The address and the port come
+   back with the catalog, and changing them is not supported in this version.
 2. Make the destination available to the new central as a folder. This version's form opens only
    a folder mounted in the central's container: for a local or NFS destination, bind it in as in
    the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
@@ -87,21 +89,32 @@ of the old one: if both run, both work on the same repositories.
    wizard (such as an administrator) is replaced.
 6. **Sign in** with your usual username, password and two-factor code: users come back with the
    catalog.
-7. **Agents.** If the central's address is the same, the agents reconnect on their own: the
-   certificate authority came back with the catalog, so their certificates are still valid. If
-   the address changed, run the installation command again on each node.
+7. **Agents.** The agents reconnect on their own: the certificate authority came back with the
+   catalog, so their certificates are still valid. If they do not, check that the address and
+   port the nodes use lead to the new central. Do not run the installation command again on the
+   nodes: they are already enrolled.
 8. **Differences.** At the end Ferryway compares the catalog with what the destinations hold and
    lists the differences: repositories that are missing, that do not open with the master key or
    that the catalog does not know, copies the catalog records but a repository does not have, and
    copies made after the catalog copy. The report stays available in **Settings → Catalog copy**.
 
-### After the rebuild: rounds and cleanup stay suspended
+### After the rebuild: backups, rounds and cleanup stay suspended
 
-The rebuilt central does not run backup rounds, nor remove old copies, until an administrator
-confirms that the old central is off. This protects your repositories if the old central is in
-fact still running somewhere. Until then, each round run is recorded **Skipped** with that reason
-and the alert **Round skipped** stays open. Confirm only once you are sure the old machine is
-stopped and will not start again.
+The rebuilt central runs no backup round, starts no backup (also refusing backups by hand),
+removes no old copy and writes no catalog copy until an administrator confirms that the old
+central is off. This protects your repositories if the old central is in fact still running
+somewhere. Restores remain possible.
+
+Until then:
+
+- each round run that comes due is recorded **Skipped** with that reason and is not started
+  later; the alert **Round skipped** opens and no heartbeat address is called;
+- the high-severity alert "Central suspended after a recovery" stays open;
+- administrators see a notice at the top of the page after sign-in. Its confirmation asks for a
+  fresh code from your authenticator app.
+
+Confirm only once you are sure the old machine is stopped and will not start again. Rounds that
+came due before the confirmation stay skipped.
 
 The restore is offered only while the new central is in setup mode. If the wizard already
 created a new master key on this machine, Ferryway refuses to restore with a different one:
@@ -127,8 +140,10 @@ file or a pipe), never from the command line. How to build it and all its option
 The examples use restic and a local folder as the destination. For another kind of destination
 use the matching restic repository address (for example
 `sftp:backup@nas.example.test:/srv/ferryway/...` or `s3:https://s3.example.test/bucket/...`; see
-the restic documentation, "Preparing a new repository"). Work as a user whose files others cannot
-read (`umask 077`), and delete the password files at the end. `master.key` below is a file that
+the restic documentation, "Preparing a new repository"). Run the commands as root (for example
+in a `sudo -i` shell): restic restores file owners and permissions only when run as root, and
+many services (databases in particular) refuse to start on files with the wrong owner. Keep the
+password files private (`umask 077`) and delete them at the end. `master.key` below is a file that
 holds the master key (the central's key file, or the key typed into a file).
 
 ### 1. Find the repository of the stack

@@ -59,7 +59,11 @@ Some components are locked out, with the reason shown next to them:
 - **Ferryway itself**.
 
 `/var/lib/containerd` is not a system folder: a container that binds it can have it included in
-its backups like any other folder.
+its backups. Restoring it is limited, because the folder also holds the image content that every
+other container of the node uses: a restore never overwrites `/var/lib/containerd` itself. Its
+copy can be restored **Into new volumes**; an **In place** restore of it, and a **Full stack on
+another node** restore of a container that binds it, are refused. A folder below it is restored
+like any other folder.
 
 A bind folder that contains Docker's data directory (for example a bind of `/var/lib`) is
 refused when the backup is prepared, before the stack is stopped: exclude it on the Components
@@ -68,7 +72,9 @@ tab.
 ## Stacks with nothing to copy
 
 A stack that has no volume and no bind folder, or whose volumes and folders are all excluded,
-is still part of its rounds: each backup of it is a copy that holds only its definition.
+is still part of its rounds: each backup of it is a copy that holds only its definition. Such a
+backup does not stop the stack. The copy is enough to recreate the stack on another node
+(**Full stack on another node**, see [Restore](restore.md)).
 
 ## Definitions
 
