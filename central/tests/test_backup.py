@@ -552,9 +552,9 @@ def test_destination_unreachable_fails_before_stop(env: Env, node: EnrolledNode)
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
         op_id = env.start()["operation_id"]
-        with pytest.raises(TimeoutError):  # reads answered, no backup sent
-            serve_until_backup(ws, timeout=0.5)
-        body = env.wait_state(op_id, "failed")
+        # Reads answered, no backup sent (a fixed 0.5 s window missed the definition read on
+        # a loaded machine).
+        body = serve_reads_until(env, ws, op_id, "failed")
         assert body["failure_reason"] == "destination_unreachable"
         assert body["result"]["stack_touched"] is False
         steps = {s["name"]: s["state"] for s in body["steps"]}
