@@ -93,8 +93,8 @@ the stack as it is** (a fresh code) then starts it on its current node.
 
 **Left on the original node.** After a successful move, the old containers and volumes stay on
 the original node, stopped, with restart policy "no". If they are started again, Ferryway stops
-them and sends the notice **Stack running on the node it left**. The restore page and the stack
-page list them under **Left on the original node**; remove them by hand (or in Portainer) when
+them and sends the notice **Stack running on the node it left**. The restore page lists them under
+**Left on the original node**, the stack page under **Left on another node**; remove them by hand (or in Portainer) when
 you no longer need them, then **Forget** them in Ferryway.
 
 If a reverse proxy pointed at the original node, point it at the new one: the restore page reminds

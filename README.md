@@ -16,7 +16,7 @@ from one node to another while it keeps running (migration) comes in a later ver
   pasting one `docker run` command, or through Portainer if the host is managed there.
 - **Inventory.** The agent finds every Compose project, Portainer stack and standalone
   container on its host, with their volumes, bind folders, networks and images. You choose
-  which volumes, folders and images go into the backup; system folders are always left out.
+  which volumes and folders go into the backup; system folders are always left out.
 - **Definitions.** Ferryway saves what is needed to recreate each stack: the Compose files and
   `.env`, the Portainer stack, or the container description read from Docker. Definitions are
   stored encrypted and never appear in logs or notifications.

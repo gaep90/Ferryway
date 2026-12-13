@@ -166,8 +166,8 @@ restic -r $REPO --password-file repo.pass dump --tag fw-kind=meta latest /ferryw
 REPO=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
 ferryway-recover repo-password --repository 0190f1a2-0000-7000-8000-00000000abcd \
   < master.key > repo.pass
-restic -r $REPO --password-file repo.pass snapshots
-restic -r $REPO --password-file repo.pass ls latest /data/volumes
+restic -r $REPO --password-file repo.pass snapshots --tag fw-kind=data
+restic -r $REPO --password-file repo.pass ls --tag fw-kind=data latest /data/volumes
 ```
 
 Each backup is two restic snapshots: the data (tag `fw-kind=data`), with volumes under
@@ -182,7 +182,7 @@ restic -r $REPO --password-file repo.pass restore latest --tag fw-kind=data \
 ```
 
 The files land in `/srv/restore/data/volumes/app_data`. Pick an older copy by replacing `latest`
-with an id from `restic snapshots`.
+with an id from `restic snapshots --tag fw-kind=data`.
 
 Put the files back into the Docker volume while the stack is stopped, then start it again:
 
