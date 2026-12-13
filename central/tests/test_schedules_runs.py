@@ -8,7 +8,6 @@ import asyncio
 import random
 from collections.abc import Iterable, Iterator
 from datetime import timedelta
-from typing import Protocol
 from uuid import UUID
 
 import pytest
@@ -991,16 +990,10 @@ async def test_module_hooks_run_before_service_hooks(env: Env) -> None:
 # --- stage 9 and stage 11 contracts ---------------------------------------------------------
 
 
-class _RoundsGate(Protocol):
-    """Copy of the stage 9 ``maintenance.hooks.RoundsGate`` protocol."""
-
-    async def busy(self) -> bool: ...
-
-    async def wait_idle(self) -> None: ...
-
-
 async def test_service_is_the_stage_9_rounds_gate(env: Env) -> None:
-    gate: _RoundsGate = env.svc  # checked by mypy: the service needs no adapter
+    from ferryway_central.maintenance.hooks import RoundsGate
+
+    gate: RoundsGate = env.svc  # the application sets runtime.rounds_gate to the service
     assert await gate.busy() is False
     await gate.wait_idle()
 

@@ -1006,7 +1006,7 @@ UI track. Decisions taken there:
    - stage 9 maintenance: `maintenance.locks.hold` (both layers, see "Locks");
    - stage 5's `repositories.maintenance()` (used only by tests now): the mark, refused while a
      grant is held or a central writer runs;
-   - the central's reads (orphan scan, comparison, listing) use `--no-lock`.
+   - stage 6's orphan scan and stage 9's listing read with `--no-lock`.
    Catalog repositories have no repository row: the copier and the catalog check share the
    per-target lock `CatalogCopier.target_lock`.
 7. **Stage 10:** `Runtime.copies_in_use` keeps its default (no copy in use) until stage 10's

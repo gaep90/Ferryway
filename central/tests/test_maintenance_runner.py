@@ -441,6 +441,36 @@ async def test_after_round_forgets_and_returns(world: World, clk: Clock) -> None
     assert op.status == "succeeded" and op.params is not None and op.params["trigger"] == "round"
 
 
+async def test_stage8_after_run_hook_forgets_before_the_catalog_copy(
+    world: World, clk: Clock
+) -> None:
+    """The lifespan's wiring: ``schedule.hooks.for_stacks(after_round)`` in stage 8's registry
+    takes the run's copied stacks, and its forget has settled when the catalog hook (a
+    service hook, run after the registry ones) starts."""
+    from ferryway_central.schedule import hooks
+    from ferryway_central.schedule.finish import FinishedRun
+
+    svc = service(world)
+    seen: list[str] = []
+
+    async def catalog(_done: FinishedRun) -> None:
+        seen.extend(o.status for o in await ops(world, "forget"))
+
+    forget = hooks.for_stacks(svc.after_round)
+    hooks.after_run(forget)
+    await svc.start()
+    try:
+        done = FinishedRun(uuid7(), uuid7(), "succeeded", (world.stack_id,))
+        for hook in (*hooks.registered(), catalog):  # the order of ``run_hooks``
+            await hook(done)
+    finally:
+        hooks.remove(forget)
+        await svc.close()
+    assert seen == ["succeeded"]
+    (op,) = await ops(world, "forget")
+    assert op.requested_by == "system" and op.repository_id == world.repository_id
+
+
 async def test_history_expires_after_180_days(world: World, clk: Clock) -> None:
     copy_id, _ = await add_copy(world, clk.now - timedelta(days=400), data_id=hexid(1, "d"))
     async with world.sessions() as db:
