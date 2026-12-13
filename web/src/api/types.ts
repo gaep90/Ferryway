@@ -561,6 +561,10 @@ export interface BackupCopy {
   /** `ok` or `meta_pending`. */
   status: string;
   created_at: string;
+  /** Where the copy lives: after a destination change that kept the copies, a stack has
+   * copies on several destinations. */
+  destination_id?: string | null;
+  destination_name?: string | null;
 }
 
 export interface BackupDowntime {

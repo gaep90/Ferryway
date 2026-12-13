@@ -201,7 +201,7 @@ async def record_keep(
     db.add(op)
     await db.flush()
     await st.set_step(
-        db, op.id, "switch", POSITION["switch"], StepState.DONE, f"{copies} copies kept"
+        db, op.id, "switch", POSITION["switch"], StepState.DONE, f"copies_kept:{copies}"
     )
     return op
 
@@ -243,16 +243,25 @@ def build_mapping(
     return mapping, missing
 
 
-def _exit_reason(result: mr.Result, default: str) -> str:
+def side_reason(side: str, problem: str | None) -> str:
+    """``source_*`` / ``target_*`` failure code of a repository that could not be listed or
+    opened: ``missing``, ``password_mismatch`` or ``unreachable`` (timeouts and lock
+    failures included)."""
+    if problem == "repository_missing":
+        return f"{side}_missing"
+    if problem == "password_mismatch":
+        return f"{side}_password_mismatch"
+    return f"{side}_unreachable"
+
+
+def _exit_problem(result: mr.Result) -> str:
     if result.timed_out:
         return "timeout"
     if result.code == mr.EXIT_MISSING:
         return "repository_missing"
-    if result.code == mr.EXIT_LOCKED:
-        return "locked"
     if result.code == mr.EXIT_WRONG_PASSWORD:
         return "password_mismatch"
-    return default
+    return "unreachable"
 
 
 # --- the service -----------------------------------------------------------------------------
@@ -675,7 +684,7 @@ class DestinationChangeService:
         if problem is not None:
             return await self._fail_step(op_id, "prepare", problem)
         plan = await self._plan(op_id, source)
-        await self._step(op_id, "prepare", StepState.DONE, f"{len(plan)} copies to move")
+        await self._step(op_id, "prepare", StepState.DONE, f"copies_to_move:{len(plan)}")
 
         # 2. copy
         if await self._cancel_requested(op_id):
@@ -684,7 +693,7 @@ class DestinationChangeService:
         async with self.access.repository(source) as scmd:
             listing, problem = await forgets.list_snapshots(scmd)
         if listing is None:
-            return await self._fail_step(op_id, "copy", f"source_{problem}")
+            return await self._fail_step(op_id, "copy", side_reason("source", problem))
         source_snaps = {str(s.get("id", "")): s for s in listing.snapshots}
         ids = [i for c in plan for i in (c["data"], c["meta"]) if i]
         absent = [i for i in ids if i not in source_snaps]
@@ -708,8 +717,9 @@ class DestinationChangeService:
                 )
                 if result.code != 0 or result.timed_out:
                     await self._log(op_id, "error", "copy: " + mr.safe_line(result, pcmd.hidden))
-                    return await self._fail_step(op_id, "copy", _exit_reason(result, "copy_failed"))
-        await self._step(op_id, "copy", StepState.DONE, f"{len(ids)} snapshots copied")
+                    reason = "copy_timeout" if result.timed_out else "copy_failed"
+                    return await self._fail_step(op_id, "copy", reason)
+        await self._step(op_id, "copy", StepState.DONE, f"snapshots_copied:{len(ids)}")
 
         # 3. verify
         if await self._cancel_requested(op_id):
@@ -718,7 +728,7 @@ class DestinationChangeService:
         async with self.access.repository(target) as tcmd:
             after, problem = await forgets.list_snapshots(tcmd)
             if after is None:
-                return await self._fail_step(op_id, "verify", f"target_{problem}")
+                return await self._fail_step(op_id, "verify", side_reason("target", problem))
             mapping, missing = build_mapping(source_snaps, after.snapshots, ids)
             if missing:
                 await self._log(
@@ -750,9 +760,7 @@ class DestinationChangeService:
                     self.runtime, target, False, f"destination change: {verdict.reason}"
                 )
             return await self._fail_step(op_id, "verify", "verify_failed")
-        await self._step(
-            op_id, "verify", StepState.DONE, f"{len(new_ids)} snapshots read without errors"
-        )
+        await self._step(op_id, "verify", StepState.DONE, f"snapshots_verified:{len(new_ids)}")
 
         # 4. switch
         return await self._switch(op_id, source, target, plan, mapping)
@@ -783,7 +791,7 @@ class DestinationChangeService:
                 )
         if result.code != 0 or result.timed_out:
             await self._log(op_id, "error", "open: " + mr.safe_line(result, hidden))
-            return "target_" + _exit_reason(result, "unreachable")
+            return side_reason("target", _exit_problem(result))
         try:
             config = json.loads(result.out)
         except ValueError:
@@ -973,7 +981,7 @@ class DestinationChangeService:
                 "not_moved": skipped,
                 "snapshots": len(mapping),
             }
-            done = f"{len(moved)} copies moved"
+            done = f"copies_moved:{len(moved)}"
             await st.set_step(db, op_id, "switch", POSITION["switch"], StepState.DONE, done)
             await st.log_line(
                 db,
@@ -1018,15 +1026,12 @@ class DestinationChangeService:
         warnings = 0
         if forget.outcome != "done":
             warnings += 1
-            message = (
-                "the old copies could not be removed now; the next maintenance on the old "
-                "destination removes them"
-            )
+            message = "old_copies_left"
         elif prune is None or prune.outcome != "done":
             warnings += 1
-            message = "old copies forgotten; their space is freed by the next prune"
+            message = "old_copies_forgotten"
         else:
-            message = "old copies forgotten and their space freed"
+            message = "old_copies_removed"
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
             assert op is not None
@@ -1036,7 +1041,7 @@ class DestinationChangeService:
                 op_id,
                 "cleanup",
                 POSITION["cleanup"],
-                StepState.DONE if not warnings else StepState.FAILED,
+                StepState.DONE if forget.outcome == "done" else StepState.FAILED,
                 message,
             )
             await db.commit()

@@ -120,6 +120,10 @@ async def list_copies(
         # being removed stay visible.
         query = query.where(BackupCopy.status != CopyStatus.FORGOTTEN.value)
     rows = list(await db.scalars(query))
+    if not include_forgotten:
+        # The old snapshot ids of a moved copy wait for their removal on the old destination:
+        # the copy itself is listed once, on its new destination.
+        rows = [c for c in rows if "moved" not in (c.warnings or [])]
     places: dict[UUID, tuple[UUID, str]] = {
         repo_id: (dest_id, dest_name)
         for repo_id, dest_id, dest_name in await db.execute(

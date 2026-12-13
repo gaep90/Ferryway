@@ -81,6 +81,9 @@ const coverText = computed(() => {
 });
 
 const KINDS = ["scheduled", "manual", "pre_restore", "migration", "image"];
+/** The destination column appears once the copies sit on more than one destination. */
+const manyPlaces = computed(() => new Set((copies.value ?? []).map((c) => c.destination_id ?? "")).size > 1);
+
 function kindLabel(kind: string): string {
   return KINDS.includes(kind) ? t(`backup.copies.kinds.${kind}`) : kind;
 }
@@ -157,6 +160,7 @@ function outcomeLabel(state: string): string {
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.date") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.kind") }}</th>
+              <th v-if="manyPlaces" scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.destination") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.size") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.added") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.downtime") }}</th>
@@ -176,6 +180,7 @@ function outcomeLabel(state: string): string {
                 <span v-else>{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
               </td>
               <td class="px-4 py-2.5">{{ kindLabel(c.kind) }}</td>
+              <td v-if="manyPlaces" class="px-4 py-2.5 break-all" data-testid="copy-destination">{{ c.destination_name ?? "–" }}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.size_bytes, locale) || "–" }}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.data_added_bytes, locale) || "–" }}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ downtimeText(c.downtime_ms) }}</td>

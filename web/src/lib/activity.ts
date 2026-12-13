@@ -24,7 +24,17 @@ export const ACTIVITY_STATES: ActivityState[] = [
 
 /** Operation types the Activity page filters on and names (stored values); any other type is
  * shown as its code. */
-export const KNOWN_TYPES = ["backup", "inventory", "definition.read", "restore", "maintenance", "forget", "prune", "check"] as const;
+export const KNOWN_TYPES = [
+  "backup",
+  "inventory",
+  "definition.read",
+  "restore",
+  "maintenance",
+  "forget",
+  "prune",
+  "check",
+  "destination.change",
+] as const;
 
 /** Operations the central runs itself (stage 9): no node, shown as "central". */
 const MAINTENANCE_TYPES = ["maintenance", "forget", "prune", "check"];
@@ -50,7 +60,18 @@ export function typeKey(type: string): string | null {
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
 }
 
-export const STEP_NAMES = ["prepare", "stop", "copy", "start", "health", "metadata", "close"] as const;
+export const STEP_NAMES = [
+  "prepare",
+  "stop",
+  "copy",
+  "verify",
+  "switch",
+  "start",
+  "health",
+  "metadata",
+  "cleanup",
+  "close",
+] as const;
 
 export function isActive(state: ActivityState): boolean {
   return state === "waiting" || state === "sent" || state === "running" || state === "unknown";
@@ -131,6 +152,22 @@ export const KNOWN_REASONS = [
   "not_ready",
   "restic_failed",
   "repository_locked",
+  // Destination change (owner decision of 11 Dec).
+  "source_missing",
+  "source_password_mismatch",
+  "source_unreachable",
+  "source_snapshot_missing",
+  "target_missing",
+  "target_password_mismatch",
+  "target_unreachable",
+  "target_mismatch",
+  "target_init_failed",
+  "copy_failed",
+  "copy_timeout",
+  "mapping_incomplete",
+  "verify_failed",
+  "snapshot_conflict",
+  "internal_error",
 ] as const;
 export type KnownReason = (typeof KNOWN_REASONS)[number];
 
@@ -145,6 +182,15 @@ export const STEP_MESSAGES = [
   "definition_read_failed",
   "metadata_retry",
   "data_snapshot_mismatch",
+  // Destination change (owner decision of 11 Dec).
+  "copies_to_move",
+  "snapshots_copied",
+  "snapshots_verified",
+  "copies_moved",
+  "copies_kept",
+  "old_copies_removed",
+  "old_copies_forgotten",
+  "old_copies_left",
 ] as const;
 export type StepMessage = (typeof STEP_MESSAGES)[number];
 
