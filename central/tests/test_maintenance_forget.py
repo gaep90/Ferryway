@@ -136,6 +136,23 @@ def test_in_use_copy_is_kept_with_its_own_reason() -> None:
     assert plan.protected_reason(view, new) == "copy_protected"
 
 
+def test_the_last_copy_with_data_is_kept_and_protected() -> None:
+    # Owner decision of 11 Dec: definition-only copies never push out the copy with data.
+    data = _copy(retention_time=T0)
+    empty = [_copy(retention_time=T0 + timedelta(days=d), definition_only=True) for d in (1, 2, 3)]
+    view = plan.build_plan(
+        [data, *empty],
+        ms.PolicyCounts(keep_last=1, daily=0, weekly=0, monthly=0, yearly=0),
+        now=T0 + timedelta(days=4),
+        tz=ZoneInfo("UTC"),
+        in_use=set(),
+    )
+    assert plan.record_of(empty[0], False).definition_only  # type: ignore[union-attr]
+    assert view.reasons[data.id] == [{"rule": "last_with_data", "period": None}]
+    assert sorted(view.forget) == sorted([empty[0].id, empty[1].id])
+    assert plan.protected_reason(view, data) == "copy_protected"
+
+
 def test_retention_time_is_clamped_to_the_operation_window() -> None:
     op = Operation(
         sent_at=T0, started_at=T0 + timedelta(seconds=5), finished_at=T0 + timedelta(minutes=9)

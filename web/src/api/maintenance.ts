@@ -17,7 +17,7 @@ export interface StackRetention {
 }
 
 export interface KeepReason {
-  /** keep_last, daily, weekly, monthly, yearly, most_recent, last_successful, pinned,
+  /** keep_last, daily, weekly, monthly, yearly, most_recent, last_successful, last_with_data, pinned,
    * pre_restore, migration_pending, in_use */
   rule: string;
   period: string | null;

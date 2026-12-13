@@ -292,7 +292,8 @@ stack in reverse dependency order, copies the included volumes and bind folders,
 containers that were running, in every case, then checks that they are healthy. The most severe
 alert is raised if a stack does not come back. A stack with nothing to copy (no volume or bind
 folder, or all of them excluded) is not stopped: its copy holds the definition only, and it can
-recreate the stack on another node. A copy with unreadable files is marked incomplete and makes
+recreate the stack on another node. Retention always keeps the newest copy that holds data, so
+these copies never push it out. A copy with unreadable files is marked incomplete and makes
 its round count as failed, so the success heartbeat is not sent. Retention, pruning, integrity
 checks and secondary copies run on the central. Copies can also be started by hand.
 

@@ -76,6 +76,11 @@ Owner decisions applied as written. They are not reopened here.
 4. **Never-forget rules (specification, retention):**
    - the most recent copy;
    - the last successful copy;
+   - the last copy with data, when the last successful copy holds the definition only (owner
+     decision of 11 Dec: a stack with nothing to copy still gets a copy each round). The
+     newest complete regular copy that has data is kept with the reason `last_with_data`
+     (else the newest complete copy with data of another kind), so empty copies never push
+     out the only copy with data. Otherwise a definition-only copy counts like any other;
    - pinned copies, until someone unpins them;
    - copies made before a restore, for 14 days (14 × 24 h from the snapshot time);
    - migration copies, until the migration is confirmed (phase 2).
@@ -279,7 +284,7 @@ Settled here. None of these changes an owner decision.
 22. **Deleting a copy by hand** (in the specification's step-up list) is part of this stage.
     - It needs the admin role, step-up and the typed stack name.
     - It is refused for a pinned copy (`copy_pinned`), for a copy that the current plan keeps
-      as most recent or last successful (`copy_protected`), and for a copy in use
+      as most recent, last successful or last with data (`copy_protected`), and for a copy in use
       (`copy_in_use`).
     - Otherwise a quick-lane forget for that one copy is queued. The space is freed at the next
       prune.
@@ -769,7 +774,7 @@ environment values.
   - Text: "7 daily = the 7 most recent days that have a copy".
 - **Stack page, copies list:** each copy shows badges, as text and icon:
   - why it is kept ("daily 2026-12-10", "monthly 2026-11", "pinned", "kept before a restore
-    until …", "most recent", "last successful");
+    until …", "most recent", "last successful", "last copy with data");
   - "will be removed at the next cleanup";
   - "incomplete", "metadata pending", "missing from the repository".
 

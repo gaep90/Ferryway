@@ -171,7 +171,7 @@ describe("stack page: retention", () => {
     const [del] = mock.find("DELETE", `/copies/${target.id}`);
     expect(del?.body).toEqual({ name: STACK.name });
     expect(del?.headers["x-ferryway-totp"]).toBe("123456");
-    expect(w.get('[data-testid="copies-action-error"]').text()).toContain("most recent or the last successful copy");
+    expect(w.get('[data-testid="copies-action-error"]').text()).toContain("the last successful copy or the last copy with data");
     w.unmount();
   });
 
@@ -327,7 +327,7 @@ describe("maintenance helpers and catalogs", () => {
   });
 
   it("has every reason in both languages", () => {
-    for (const rule of ["keep_last", "daily", "weekly", "monthly", "yearly", "most_recent", "last_successful", "pinned", "pre_restore", "migration_pending", "in_use", "odd"]) {
+    for (const rule of ["keep_last", "daily", "weekly", "monthly", "yearly", "most_recent", "last_successful", "last_with_data", "pinned", "pre_restore", "migration_pending", "in_use", "odd"]) {
       const key = reasonMessage({ rule, period: null }).key.split(".");
       for (const locale of ["en", "it"] as const) {
         const value = key.reduce<unknown>((o, p) => (o as Record<string, unknown>)[p], messages[locale]);

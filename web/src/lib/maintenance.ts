@@ -37,6 +37,7 @@ const REASON_KEYS: Record<string, string> = {
   yearly: "yearly",
   most_recent: "mostRecent",
   last_successful: "lastSuccessful",
+  last_with_data: "lastWithData",
   pinned: "pinned",
   pre_restore: "preRestore",
   migration_pending: "migrationPending",

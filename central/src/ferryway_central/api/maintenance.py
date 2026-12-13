@@ -475,7 +475,10 @@ async def delete_copy(
         messages = {
             "copy_pinned": "the copy is pinned: unpin it first",
             "copy_in_use": "a restore is using this copy",
-            "copy_protected": "this is the most recent or the last successful copy of the stack",
+            "copy_protected": (
+                "this is the most recent, the last successful or the last copy with data "
+                "of the stack"
+            ),
             "copy_gone": "the copy no longer exists",
             "copy_meta_pending": "the copy's metadata is still being written; try again later",
         }

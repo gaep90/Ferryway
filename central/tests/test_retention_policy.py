@@ -70,6 +70,9 @@ def check_invariants(copies: list[CopyRecord], result: RetentionPlan) -> None:
     complete = [c for c in copies if c.complete and not c.hot]
     if complete:
         assert any(c.id not in forget for c in complete), "a complete copy always survives"
+    with_data = [c for c in complete if not c.definition_only]
+    if with_data:
+        assert any(c.id not in forget for c in with_data), "a copy with data always survives"
 
 
 # --- independent oracle --------------------------------------------------------------------
@@ -112,8 +115,17 @@ def oracle(
             pool,
         ):
             if candidates:
-                out[newest(candidates).id].add(Rule.LAST_SUCCESSFUL)
+                successful = newest(candidates)
+                out[successful.id].add(Rule.LAST_SUCCESSFUL)
                 break
+        if successful.definition_only:
+            for candidates in (
+                [c for c in regular if c.complete and not c.definition_only],
+                [c for c in not_hot if c.complete and not c.definition_only],
+            ):
+                if candidates:
+                    out[newest(candidates).id].add(Rule.LAST_WITH_DATA)
+                    break
     for c in copies:
         if c.pinned:
             out[c.id].add(Rule.PINNED)
@@ -341,6 +353,53 @@ def test_most_recent_and_last_successful_copies_survive_any_policy() -> None:
         Rule.LAST_SUCCESSFUL,
     }
     assert alone.forget == ("older-incomplete",)
+
+
+def test_definition_only_copies_never_push_out_the_last_copy_with_data() -> None:
+    # Owner decision of 11 Dec: once every volume is excluded, each round writes a copy with the
+    # definition only. With keep_last=3 the three empty copies fill the count, yet the newest
+    # copy that holds data stays.
+    data = [CopyRecord(f"data-{d}", at(date(2026, 6, d))) for d in (1, 2)]
+    empty = [
+        CopyRecord(f"empty-{d}", at(date(2026, 6, d)), definition_only=True) for d in (3, 4, 5)
+    ]
+    result = plan([*data, *empty], RetentionPolicy(keep_last=3, daily=0, weekly=0, monthly=0))
+    assert result.reasons("data-2") == (KeepReason(Rule.LAST_WITH_DATA),)
+    assert rules(result, "empty-5") == {Rule.KEEP_LAST, Rule.MOST_RECENT, Rule.LAST_SUCCESSFUL}
+    assert result.forget == ("data-1",)
+
+
+def test_daily_slots_of_empty_copies_keep_the_last_copy_with_data() -> None:
+    days = [CopyRecord(f"data-{d}", at(date(2026, 6, d))) for d in range(1, 4)]
+    days += [
+        CopyRecord(f"empty-{d}", at(date(2026, 6, d)), definition_only=True) for d in range(4, 12)
+    ]
+    result = plan(days, ONLY_DAILY)
+    assert rules(result, "data-3") == {Rule.LAST_WITH_DATA}
+    assert {"data-1", "data-2", "empty-4"} == set(result.forget)
+
+
+def test_last_with_data_falls_back_to_another_kind() -> None:
+    copies = [
+        CopyRecord("pre", at(date(2026, 6, 1)), CopyKind.PRE_RESTORE),
+        CopyRecord("empty", at(date(2026, 6, 2)), definition_only=True),
+    ]
+    result = plan(copies, MINIMAL, now=at(date(2026, 7, 1)))
+    assert result.reasons("pre") == (KeepReason(Rule.LAST_WITH_DATA),)
+
+
+def test_no_last_with_data_reason_when_the_last_successful_copy_has_data() -> None:
+    copies = [
+        CopyRecord("empty", at(date(2026, 6, 1)), definition_only=True),
+        CopyRecord("data", at(date(2026, 6, 2))),
+    ]
+    result = plan(copies, MINIMAL)
+    assert result.reasons("data") == (
+        KeepReason(Rule.KEEP_LAST),
+        KeepReason(Rule.MOST_RECENT),
+        KeepReason(Rule.LAST_SUCCESSFUL),
+    )
+    assert result.forget == ("empty",)
 
 
 def test_pinned_copies_are_kept() -> None:
@@ -687,15 +746,18 @@ def random_copies(rng: random.Random, n_days: int, allow_hot: bool = True) -> li
         kind = rng.choice(list(CopyKind))
         hot = allow_hot and kind == CopyKind.MIGRATION and rng.random() < 0.5
         created = start + timedelta(minutes=rng.randint(0, n_days * 24 * 60))
+        complete = rng.random() > 0.2
         copies.append(
             CopyRecord(
                 f"c{index:04d}",
                 created,
                 kind=kind,
-                complete=rng.random() > 0.2,
+                complete=complete,
                 pinned=rng.random() < 0.03,
                 hot=hot,
                 migration_pending=allow_hot and rng.random() < 0.3,
+                # A definition-only copy is always complete (its empty snapshot never fails).
+                definition_only=complete and rng.random() < 0.3,
             )
         )
     return copies
