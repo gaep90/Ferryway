@@ -61,6 +61,8 @@ def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
 class RecordingRestoreAlerts:
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
+        self.data_failed: list[tuple[list[str], bool]] = []
+        self.data_complete: list[tuple[list[str] | None, bool]] = []
 
     async def stack_not_restarted(self, ref: StackRef, containers: list[str], reason: str) -> None:
         self.events.append(("not_restarted", reason))
@@ -74,11 +76,17 @@ class RecordingRestoreAlerts:
     async def stack_running_on_left_node(self, ref: StackRef) -> None:
         self.events.append(("running_left", str(ref.node_id)))
 
-    async def restore_data_failed(self, ref: StackRef) -> None:
+    async def restore_data_failed(
+        self, ref: StackRef, targets: list[str], *, running: bool
+    ) -> None:
         self.events.append(("data_failed", str(ref.node_id)))
+        self.data_failed.append((targets, running))
 
-    async def restore_data_complete(self, ref: StackRef) -> None:
+    async def restore_data_complete(
+        self, ref: StackRef, restored: list[str] | None, *, every_item: bool
+    ) -> None:
         self.events.append(("data_complete", str(ref.stack_id)))
+        self.data_complete.append((restored, every_item))
 
     def kinds(self) -> list[str]:
         return [k for k, _ in self.events]
@@ -339,6 +347,90 @@ def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
             if e.action == "restore.start"
         ]
         assert actions[0][1]["skip_safety_copy"] is True
+
+
+def _restic_fails(op: pb.Operation) -> pb.OperationResult:
+    return pb.OperationResult(
+        outcome=pb.OPERATION_OUTCOME_FAILED,
+        detail="restic",
+        restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+    )
+
+
+def test_partial_write_alert_records_the_targets(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": _restic_fails})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
+        items = a.of_type("restore.data")[0].restore_data.items
+        written = sorted({i.target or i.source for i in items})
+        assert env.alerts.data_failed == [(written, True)]
+        assert ("data_failed", node.node_id) in env.alerts.events
+
+
+def test_data_child_never_accepted_raises_no_partial_alert(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        # The agent refuses the write: nothing was written, the volumes are untouched.
+        a = FakeAgent(ws, reject={"restore.data"})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed", body
+        assert body["data_written"] is False
+        assert a.of_type("stack.start"), "the failure path starts the stack again"
+        assert "restarted" in env.alerts.kinds()
+        assert "data_failed" not in env.alerts.kinds()
+
+
+def test_partial_write_on_a_stack_that_was_not_running(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+
+        def nothing_to_stop(op: pb.Operation) -> pb.OperationResult | None:
+            return ok(op, stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_NONE, held=False))
+
+        a = FakeAgent(ws, answers={"stack.stop": nothing_to_stop, "restore.data": _restic_fails})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
+        assert not a.of_type("stack.start"), "a stack that was not running is not started"
+        assert [running for _, running in env.alerts.data_failed] == [False]
+
+
+def test_a_restore_of_some_items_reports_only_those(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        r = env.client.patch(
+            f"/api/v1/restores/{rid}",
+            json={
+                "items": [{"kind": "bind", "source": "/srv/example/app/data", "selected": False}]
+            },
+        )
+        assert r.status_code == 200, r.text
+        pump([a], lambda: env.restore(rid)["state"] == "ready")
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "skip_safety_copy": True},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "succeeded", body
+        [(restored, every_item)] = env.alerts.data_complete
+        assert restored is not None and "/srv/example/app/data" not in restored
+        assert "example_pgdata" in restored and every_item is False
 
 
 def test_backup_refused_while_restore_open(env: Env) -> None:

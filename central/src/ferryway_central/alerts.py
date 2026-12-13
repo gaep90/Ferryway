@@ -7,7 +7,7 @@ raising an open alert again only counts it, closing a closed one does nothing. P
 names, ids, times and counts: never definitions, variables, passwords or log lines.
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -167,22 +167,71 @@ async def restore_data_failed(
     node_id: UUID | None,
     node_name: str | None,
     operation_id: UUID | None,
+    targets: Sequence[str] = (),
+    *,
+    running: bool = True,
 ) -> Alert:
-    """Stage 10 (decision of 11 Dec): an in-place restore failed partway through the write and
-    the stack was started again on partly restored data (high, lasting, key ``stack:<id>``)."""
+    """Stage 10 (decision of 11 Dec): an in-place restore failed partway through the write
+    (high, lasting, key ``stack:<id>``). ``running``: the stack was started again on partly
+    restored data; otherwise it stays stopped on it (variant ``stopped``). ``targets`` (the
+    volumes and bind paths written) are added to those of the open alert; when they are too
+    many or too long to keep whole, ``targets_unknown`` is set and only a restore of every item
+    closes the alert (:func:`restore_data_complete`)."""
+    existing = await service.find_open(
+        db, EventId.RESTORE_DATA_FAILED, stack_key(stack.id), lock=True
+    )
+    unknown = False
+    before: list[str] = []
+    if existing is not None:
+        kept = existing.params.get("targets")
+        if existing.params.get("targets_unknown") or not isinstance(kept, list):
+            unknown = True
+        else:
+            before = [str(t) for t in kept]
+    union = sorted({*before, *targets})
+    if len(union) > service.MAX_LIST or any(len(t) > service.MAX_TEXT for t in union):
+        unknown = True
     return await raise_alert(
         db,
         EventId.RESTORE_DATA_FAILED,
         stack_key(stack.id),
-        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        {
+            **_stack_params(stack, node_name),
+            "operation_id": _id(operation_id),
+            # Always set: a later raise replaces the variant of the open alert.
+            "variant": None if running else "stopped",
+            "targets": [] if unknown else union,
+            "targets_unknown": unknown,
+        },
         node_id=node_id or stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,
     )
 
 
-async def restore_data_complete(db: AsyncSession, stack_id: UUID) -> bool:
-    return await close_alert(db, EventId.RESTORE_DATA_FAILED, stack_key(stack_id))
+async def restore_data_complete(
+    db: AsyncSession,
+    stack_id: UUID,
+    restored: Collection[str] | None = None,
+    *,
+    every_item: bool = True,
+) -> bool:
+    """Close the open ``restore_data_failed`` of the stack when a later restore succeeded and
+    covers it: ``restored`` None (the stack runs on volumes a restore created), or every
+    recorded target written again; with no recorded targets, only a restore of every item."""
+    alert = await service.find_open(db, EventId.RESTORE_DATA_FAILED, stack_key(stack_id), lock=True)
+    if alert is None:
+        return False
+    if restored is not None:
+        targets = alert.params.get("targets")
+        if alert.params.get("targets_unknown") or not isinstance(targets, list):
+            covered = every_item
+        else:
+            covered = {str(t) for t in targets} <= set(restored)
+        if not covered:
+            return False
+    await service.close(db, alert)
+    return True
 
 
 async def backup_failed(

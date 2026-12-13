@@ -624,6 +624,19 @@ class RestoreService(ChildLifecycle):
             out.append(row)
         return out
 
+    def _written_targets(self, r: Restore) -> list[str]:
+        """What a run writes: the target of each data item (a bind's host path), as the
+        partial-write alert records and compares them."""
+        return sorted({it["target"] or it["source"] for it in self._data_items(r)})
+
+    def _writes_every_item(self, r: Restore) -> bool:
+        """Every data item of the copy is selected (nothing left out by the user)."""
+        return all(
+            it.get("selected", True)
+            for it in r.items
+            if not it.get("recreate_only") and it.get("kind") in ("volume", "bind")
+        )
+
     async def evaluate(self, restore_id: UUID) -> None:
         """Turn inventories, catalog and check results into the preflight list (levels red,
         yellow, green; message keys and safe parameters only)."""
@@ -1890,15 +1903,22 @@ class RestoreService(ChildLifecycle):
                 at = datetime.fromtimestamp(int(healthy_at) / 1000, tz=utcnow().tzinfo)
                 r.downtime_ms = max(0, int((at - r.first_stop_at).total_seconds() * 1000))
             r.result = {**state, "health": res.get("containers") or [], "healthy": healthy}
+            # Decision of 11 Dec: a write that failed partway restarts the stack with an
+            # alert; a write the agent never accepted left the volumes untouched.
+            first = state.get("first_failure")
+            partial = (
+                not origin
+                and first == "data_failed"
+                and r.mode == RestoreMode.IN_PLACE.value
+                and r.data_written
+            )
+            targets = self._written_targets(r)
             await db.commit()
         alerts = self.runtime.restore_alerts
-        first = state.get("first_failure")
-        # Decision of 11 Dec: a write that failed partway restarts the stack with an alert.
-        partial = not origin and first == "data_failed" and r.mode == RestoreMode.IN_PLACE.value
         if healthy:
             await alerts.stack_restarted(ref)
             if partial:
-                await alerts.restore_data_failed(ref)
+                await alerts.restore_data_failed(ref, targets, running=True)
             if origin:
                 # The origin runs again: the rollback is complete ("origin_start" is a phase
                 # of the rollback step, not a step of its own).
@@ -1912,7 +1932,7 @@ class RestoreService(ChildLifecycle):
             ref, down, "origin_not_healthy" if origin else "not_healthy"
         )
         if partial:
-            await alerts.restore_data_failed(ref)
+            await alerts.restore_data_failed(ref, targets, running=False)
         if origin:
             await self._patch(restore_id, origin_not_healthy=True)
             await self._fail(restore_id, first or "recreate_failed", step_failed=True)
@@ -2041,7 +2061,19 @@ class RestoreService(ChildLifecycle):
                     r.step = "origin_start"
                     await db.commit()
                     return True
+            # An in-place write that failed partway on a stack that was not running (no
+            # hold, so no start): the stack stays stopped on partly restored data.
+            partial = (
+                r.mode == RestoreMode.IN_PLACE.value
+                and r.step == "data"
+                and r.result["first_failure"] == "data_failed"
+                and r.data_written
+            )
+            ref = await self._ref(db, r, r.target_node_id) if partial else None
+            targets = self._written_targets(r)
             await db.commit()
+        if ref is not None:
+            await self.runtime.restore_alerts.restore_data_failed(ref, targets, running=False)
         await self._fail(restore_id, reason)
         return False
 
@@ -2074,10 +2106,16 @@ class RestoreService(ChildLifecycle):
             await self._finish_db(db, r, parent, status, first, utcnow())
             complete = not first and r.mode != RestoreMode.NEW_VOLUMES.value
             ref = await self._ref(db, r, r.target_node_id)
+            # Mode 3 runs the stack on volumes it created: a partial write left behind on the
+            # node it came from no longer matters. In place, only what this run wrote counts.
+            restored = None if r.mode == RestoreMode.FULL_STACK.value else self._written_targets(r)
+            every_item = self._writes_every_item(r)
             await db.commit()
         if complete:
-            # The stack's data is wholly restored: a partial write noticed earlier is over.
-            await self.runtime.restore_alerts.restore_data_complete(ref)
+            # A partial write noticed earlier is over once its targets are restored again.
+            await self.runtime.restore_alerts.restore_data_complete(
+                ref, restored, every_item=every_item
+            )
         await self._after_final(restore_id)
         return False
 

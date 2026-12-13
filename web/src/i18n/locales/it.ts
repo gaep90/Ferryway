@@ -1570,6 +1570,7 @@ const it: MessageSchema = {
       restore_data_failed: {
         name: "Ripristino interrotto a metà scrittura",
         title: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",
+        titleStopped: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack non era in esecuzione e resta fermo con dati ripristinati in parte",
         resolved: "Lo stack {stack} su {node} è stato ripristinato completamente",
       },
       catalog_copy_failed: {

@@ -564,6 +564,7 @@ class ChildLifecycle:
             if op.result is not None and op.result.get("from_agent"):
                 return True
             summary = summarize(msg)
+            was = op.status
             if op.status in FINAL:
                 # Late: the child was closed meanwhile (admin close); kept for the record.
                 op.result = {**summary, "late": True}
@@ -587,7 +588,12 @@ class ChildLifecycle:
             await self.finalize_child(db, op, status, reason, now)
             op.result = summary
             parent_id, restore_id = op.parent_id, op.restore_id
+            # An agent result means the agent ran the operation, even when its "accepted"
+            # frame was lost with an earlier connection.
+            ran_unaccepted = op.type == m.TYPE_DATA and was != OperationStatus.RUNNING.value
             await db.commit()
+        if ran_unaccepted:
+            await self.child_accepted(op_id)
         self._log_last.pop(op_id, None)
         self.child_final(op_id, parent_id, restore_id)
         return True

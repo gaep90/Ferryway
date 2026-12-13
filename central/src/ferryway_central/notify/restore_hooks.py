@@ -16,7 +16,8 @@ Hook                               Stage 7 event                               S
 ``stack_running_on_left_node``     ``stack_running_on_left_node`` (one-shot),   high
                                    key ``stack:<id>``
 ``restore_data_failed``            ``restore_data_failed``, key ``stack:<id>``  high
-``restore_data_complete``          closes it                                   -
+                                   (variant ``stopped``), ``targets`` list
+``restore_data_complete``          closes it once its targets are restored     -
 =================================  ==========================================  ========
 
 Container names and states come from the node: the first container that is not up is kept,
@@ -106,21 +107,32 @@ class AlertRestoreHooks:
 
         await self._write("stack running on the node it left", action)
 
-    async def restore_data_failed(self, ref: StackRef) -> None:
+    async def restore_data_failed(
+        self, ref: StackRef, targets: list[str], *, running: bool
+    ) -> None:
         async def action(db: AsyncSession) -> None:
             stack = await db.get(Stack, ref.stack_id)
             if stack is None:
                 return
             await alerts.restore_data_failed(
-                db, stack, ref.node_id, ref.node_name, ref.operation_id
+                db,
+                stack,
+                ref.node_id,
+                ref.node_name,
+                ref.operation_id,
+                targets,
+                running=running,
             )
 
         await self._write("restore data failed", action)
 
-    async def restore_data_complete(self, ref: StackRef) -> None:
+    async def restore_data_complete(
+        self, ref: StackRef, restored: list[str] | None, *, every_item: bool
+    ) -> None:
         stack_id = ref.stack_id
         await self._write(
-            "restore data failed", lambda db: alerts.restore_data_complete(db, stack_id)
+            "restore data failed",
+            lambda db: alerts.restore_data_complete(db, stack_id, restored, every_item=every_item),
         )
 
 

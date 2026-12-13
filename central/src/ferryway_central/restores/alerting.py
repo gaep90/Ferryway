@@ -24,9 +24,14 @@ Events raised (severity from the specification's alert table, stage 7 design):
   integration, design point 31): a stack left stopped on a node by a restore was found
   running there and is being stopped again.
 - ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place
-  restore failed partway through the write and the stack was started again on partly restored
-  data. ``restore_data_complete`` closes it: a later in-place or full-stack restore of the
-  stack succeeded.
+  restore failed partway through a write the agent had accepted, and the stack was started
+  again on partly restored data (``running``), or it was not running before the restore and
+  stays stopped on it. ``targets`` are the volumes and bind paths the run was writing; a
+  second failed run adds its own. ``restore_data_complete`` closes it when a later restore of
+  the stack succeeded: a full-stack restore (``restored`` is None: the stack runs on volumes
+  it created), or an in-place restore that wrote every recorded target again
+  (``every_item``: it wrote every item of its copy, used when the targets were too many to
+  record).
 """
 
 import logging
@@ -65,12 +70,18 @@ class RestoreAlerts(Protocol):
         """High: a remnant of a restored stack was found running and is stopped again."""
         ...
 
-    async def restore_data_failed(self, ref: StackRef) -> None:
-        """High: the stack runs again on partly restored data (in-place write failed)."""
+    async def restore_data_failed(
+        self, ref: StackRef, targets: list[str], *, running: bool
+    ) -> None:
+        """High: an in-place write failed partway; ``running``: the stack was started again on
+        that data (otherwise it stays stopped)."""
         ...
 
-    async def restore_data_complete(self, ref: StackRef) -> None:
-        """Closes an open ``restore_data_failed`` of the stack."""
+    async def restore_data_complete(
+        self, ref: StackRef, restored: list[str] | None, *, every_item: bool
+    ) -> None:
+        """Closes an open ``restore_data_failed`` of the stack when ``restored`` covers its
+        targets (module docstring)."""
         ...
 
 
@@ -109,15 +120,20 @@ class LogRestoreAlerts:
             _name(ref),
         )
 
-    async def restore_data_failed(self, ref: StackRef) -> None:
+    async def restore_data_failed(
+        self, ref: StackRef, targets: list[str], *, running: bool
+    ) -> None:
         log.error(
-            "restore %s: the write failed partway; %s runs on partly restored data",
+            "restore %s: the write failed partway; %s %s on partly restored data",
             ref.restore_id,
             _name(ref),
+            "runs" if running else "is stopped",
         )
 
-    async def restore_data_complete(self, ref: StackRef) -> None:
-        log.info("restore %s: %s was restored completely", ref.restore_id, _name(ref))
+    async def restore_data_complete(
+        self, ref: StackRef, restored: list[str] | None, *, every_item: bool
+    ) -> None:
+        log.info("restore %s: %s was restored", ref.restore_id, _name(ref))
 
 
 __all__ = ["LogRestoreAlerts", "RestoreAlerts", "StackRef"]

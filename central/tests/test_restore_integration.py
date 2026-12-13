@@ -154,13 +154,57 @@ async def test_stack_running_on_the_node_it_left_is_a_one_shot_high_alert(world:
 
 async def test_partial_in_place_write_is_a_lasting_high_alert(world: World) -> None:
     hooks = AlertRestoreHooks(world.sessions)
-    for _ in range(2):
-        await hooks.restore_data_failed(_ref(world))
+    await hooks.restore_data_failed(_ref(world), ["example_db"], running=True)
+    await hooks.restore_data_failed(_ref(world), ["example_app"], running=True)
     [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
     assert alert.status == "open" and alert.severity == "high"
+    # A second failed run adds its targets to those of the open alert.
+    assert alert.params["targets"] == ["example_app", "example_db"]
+    assert alert.params["targets_unknown"] is False
     msg = service.build_message(alert, language="en", resolved=False, web_url=None, zone=ZONE)
-    assert "failed partway through the write" in msg.title
-    await hooks.restore_data_complete(_ref(world))
+    assert "failed partway through the write" in msg.title and "runs again" in msg.title
+    # A later restore of only some of the targets leaves it open.
+    await hooks.restore_data_complete(_ref(world), ["example_db"], every_item=False)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "open"
+    await hooks.restore_data_complete(
+        _ref(world), ["example_app", "example_db", "/srv/example"], every_item=True
+    )
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "closed"
+
+
+async def test_partial_write_on_a_stopped_stack_says_it_stays_stopped(world: World) -> None:
+    hooks = AlertRestoreHooks(world.sessions)
+    await hooks.restore_data_failed(_ref(world), ["example_db"], running=False)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    msg = service.build_message(alert, language="en", resolved=False, web_url=None, zone=ZONE)
+    assert "stays stopped" in msg.title
+    # A later failed run that started the stack replaces the variant.
+    await hooks.restore_data_failed(_ref(world), ["example_db"], running=True)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    msg = service.build_message(alert, language="en", resolved=False, web_url=None, zone=ZONE)
+    assert "runs again" in msg.title
+
+
+async def test_partial_write_with_too_many_targets_needs_every_item(world: World) -> None:
+    hooks = AlertRestoreHooks(world.sessions)
+    many = [f"example_{i:03}" for i in range(service.MAX_LIST + 1)]
+    await hooks.restore_data_failed(_ref(world), many, running=True)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.params["targets_unknown"] is True and alert.params["targets"] == []
+    await hooks.restore_data_complete(_ref(world), many, every_item=False)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "open", "the targets are not all known: a subset never closes it"
+    await hooks.restore_data_complete(_ref(world), many, every_item=True)
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "closed"
+
+
+async def test_full_stack_restore_closes_a_partial_write(world: World) -> None:
+    hooks = AlertRestoreHooks(world.sessions)
+    await hooks.restore_data_failed(_ref(world), ["example_db"], running=True)
+    await hooks.restore_data_complete(_ref(world), None, every_item=False)
     [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
     assert alert.status == "closed"
 

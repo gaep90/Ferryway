@@ -201,6 +201,8 @@ class FakeAgent:
     cancels: list[str] = field(default_factory=list)
     count: int = 0
     backup_snapshot: str = "3" * 64
+    reject: set[str] = field(default_factory=set)
+    """Operation types refused (``invalid``) instead of accepted: nothing ran."""
 
     def of_type(self, type_: str) -> list[pb.Operation]:
         return [o for o in self.ops if o.type == type_]
@@ -219,6 +221,16 @@ class FakeAgent:
             return True
         op = frame.operation
         self.ops.append(op)
+        if op.type in self.reject:
+            send(
+                self.ws,
+                pb.Frame(
+                    operation_rejected=pb.OperationRejected(
+                        operation_id=op.operation_id, reason=pb.REJECT_REASON_INVALID
+                    )
+                ),
+            )
+            return True
         send(
             self.ws, pb.Frame(operation_accepted=pb.OperationAccepted(operation_id=op.operation_id))
         )

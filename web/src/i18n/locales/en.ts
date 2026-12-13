@@ -1571,6 +1571,7 @@ const en = {
       restore_data_failed: {
         name: "Restore failed partway through the write",
         title: "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",
+        titleStopped: "The restore of {stack} on {node} failed partway through the write: the stack was not running and stays stopped on partly restored data",
         resolved: "Stack {stack} on {node} was restored completely",
       },
       catalog_copy_failed: {
