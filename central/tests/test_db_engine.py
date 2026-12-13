@@ -1,8 +1,12 @@
 """The SQLite connection open is shielded: a caller cancelled while ``aiosqlite`` opens a
-connection does not leave that connection open (it is closed when it arrives)."""
+connection does not leave that connection open (it is closed when it arrives). A connection
+terminated by a cancelled caller does not leave a close waiting forever."""
 
 import asyncio
+import sqlite3
+import threading
 from collections.abc import Generator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -60,3 +64,76 @@ async def test_sqlite_engine_uses_the_shielded_open(
     finally:
         await eng.dispose()
     assert len(opened) == 1
+
+
+def _graceful_closes() -> list[asyncio.Task[Any]]:
+    return [
+        task
+        for task in asyncio.all_tasks()
+        if "_terminate_graceful_close" in repr(task.get_coro())
+    ]
+
+
+async def _cancel_during_terminate(path: Path, graceful_first: bool) -> int:
+    """A writer waits for the write lock and is cancelled until SQLAlchemy terminates its
+    connection with a shielded graceful close; then the writer and that close are both
+    cancelled. Returns how many of the two are still pending after the busy timeout."""
+    eng = db_engine.create_engine(f"sqlite+aiosqlite:///{path}")
+    async with eng.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+    holder = sqlite3.connect(path, isolation_level=None)
+    holder.execute("BEGIN IMMEDIATE")
+
+    async def write() -> None:
+        async with eng.begin() as conn:
+            await conn.exec_driver_sql("INSERT INTO t VALUES (1)")
+
+    writer = asyncio.ensure_future(write())
+    try:
+        await asyncio.sleep(0.3)  # the writer waits in BEGIN IMMEDIATE
+        writer.cancel()
+        await asyncio.sleep(0.1)
+        writer.cancel()  # the reset fails: the connection is terminated
+        await asyncio.sleep(0.1)
+        closes = _graceful_closes()
+        assert len(closes) == 1
+        first, second = (closes[0], writer) if graceful_first else (writer, closes[0])
+        first.cancel()
+        await asyncio.sleep(0)
+        second.cancel()
+        _, pending = await asyncio.wait({writer, *closes}, timeout=6)
+    finally:
+        holder.rollback()
+        holder.close()
+    if not pending:
+        await eng.dispose()
+    return len(pending)
+
+
+@pytest.mark.parametrize("graceful_first", [False, True])
+def test_cancelled_terminate_does_not_hang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graceful_first: bool
+) -> None:
+    # Runs on its own event loop in a thread: before the fix the close never ended and the
+    # loop could not be closed, which would hang the test session instead of failing it.
+    monkeypatch.setattr(db_engine, "SQLITE_BUSY_TIMEOUT_MS", 1500)
+    result: list[int | BaseException] = []
+
+    def run() -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            result.append(
+                loop.run_until_complete(
+                    _cancel_during_terminate(tmp_path / "lock.sqlite", graceful_first)
+                )
+            )
+        except BaseException as error:  # reported by the test below
+            result.append(error)
+        else:
+            loop.close()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(30)
+    assert not thread.is_alive()
+    assert result == [0]

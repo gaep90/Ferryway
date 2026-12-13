@@ -17,6 +17,15 @@ drop the connection the worker thread opened anyway, unclosed (``ResourceWarning
 collected): the open is shielded, and a connection that arrives after the cancellation is
 closed (:func:`_sqlite_connect`).
 
+``aiosqlite`` stops its worker thread with a sentinel queued by ``Connection.stop``; the thread
+exits on the first one, and ``Connection.close`` always awaits the future of a new one. When
+SQLAlchemy terminates a connection whose caller is cancelled (``AsyncAdapt_terminate``), the
+caller queues a stop (force close) while a shielded graceful close is still waiting behind a
+running statement; if that close is then cancelled too, it queues a second stop behind the
+first and awaits it forever, and the event loop never finishes shutting down. The connection
+class used here (:class:`_Connection`) queues one stop only: a later ``stop`` returns no
+future, so ``close`` does not wait.
+
 Statement parameters are never put into exception messages (``hide_parameters``): they can be
 password hashes, encrypted secrets or token hashes, and errors end up in logs.
 """
@@ -57,6 +66,19 @@ def _sqlite_on_connect(dbapi_connection: Any, _record: ConnectionPoolEntry) -> N
         cursor.close()
 
 
+class _Connection(aiosqlite.Connection):
+    """``aiosqlite.Connection`` whose ``stop`` is idempotent (see the module doc)."""
+
+    _stop_future: "asyncio.Future[Any] | None" = None
+
+    def stop(self) -> "asyncio.Future[Any] | None":
+        if not self._running:
+            # A stop is already queued and the worker thread ends on it: wait for that one.
+            return self._stop_future
+        self._stop_future = super().stop()
+        return self._stop_future
+
+
 def _close_orphan(task: "asyncio.Task[aiosqlite.Connection]") -> None:
     """A connection opened for a caller that was cancelled meanwhile: close it (``stop`` closes
     the sqlite3 connection in the worker thread)."""
@@ -80,6 +102,7 @@ def _sqlite_connect(*args: Any, **kwargs: Any) -> Awaitable[aiosqlite.Connection
     """``aiosqlite.connect`` as SQLAlchemy calls it (``async_creator_fn``), with the open
     shielded from cancellation (see the module doc)."""
     conn = aiosqlite.connect(*args, **kwargs)
+    conn.__class__ = _Connection  # same state, idempotent stop; the thread is not started yet
     thread = getattr(conn, "_thread", None)
     if thread is not None:
         thread.daemon = True  # as SQLAlchemy's own connect does
