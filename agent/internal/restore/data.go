@@ -533,6 +533,9 @@ func runData(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*
 		if t.host != "" {
 			caps = restoreHostCaps
 		}
+		// From here the target may be partly written, even when restic is stopped before it
+		// reports any count (the central's partial-write alert relies on it).
+		t.res.WriteStarted = true
 		hr, err := e.runHelper(ctx, scan.Own, &svcSpec{
 			opID: r.id, mounts: m, binds: b, network: true, caps: caps,
 			req: &HelperRequest{Action: ActionRestore, Repo: repo, Snapshot: p.GetSnapshotId(), Source: t.source,

@@ -1184,7 +1184,7 @@ class RestoreDataParams(_message.Message):
     def __init__(self, repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., snapshot_id: _Optional[str] = ..., stack_key: _Optional[str] = ..., items: _Optional[_Iterable[_Union[RestoreDataItem, _Mapping]]] = ..., overwrite_nonempty: _Optional[bool] = ..., timeout_s: _Optional[int] = ...) -> None: ...
 
 class RestoreItemResult(_message.Message):
-    __slots__ = ("kind", "source", "target", "done", "was_empty", "total_files", "files_restored", "files_skipped", "files_deleted", "total_bytes", "bytes_restored", "restic_exit_code", "failure", "in_use_by_stack")
+    __slots__ = ("kind", "source", "target", "done", "was_empty", "total_files", "files_restored", "files_skipped", "files_deleted", "total_bytes", "bytes_restored", "restic_exit_code", "failure", "write_started", "in_use_by_stack")
     KIND_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
@@ -1198,6 +1198,7 @@ class RestoreItemResult(_message.Message):
     BYTES_RESTORED_FIELD_NUMBER: _ClassVar[int]
     RESTIC_EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
     FAILURE_FIELD_NUMBER: _ClassVar[int]
+    WRITE_STARTED_FIELD_NUMBER: _ClassVar[int]
     IN_USE_BY_STACK_FIELD_NUMBER: _ClassVar[int]
     kind: RestoreItemKind
     source: str
@@ -1212,8 +1213,9 @@ class RestoreItemResult(_message.Message):
     bytes_restored: int
     restic_exit_code: int
     failure: RestoreFailure
+    write_started: bool
     in_use_by_stack: bool
-    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., done: _Optional[bool] = ..., was_empty: _Optional[bool] = ..., total_files: _Optional[int] = ..., files_restored: _Optional[int] = ..., files_skipped: _Optional[int] = ..., files_deleted: _Optional[int] = ..., total_bytes: _Optional[int] = ..., bytes_restored: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., failure: _Optional[_Union[RestoreFailure, str]] = ..., in_use_by_stack: _Optional[bool] = ...) -> None: ...
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., target: _Optional[str] = ..., done: _Optional[bool] = ..., was_empty: _Optional[bool] = ..., total_files: _Optional[int] = ..., files_restored: _Optional[int] = ..., files_skipped: _Optional[int] = ..., files_deleted: _Optional[int] = ..., total_bytes: _Optional[int] = ..., bytes_restored: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., failure: _Optional[_Union[RestoreFailure, str]] = ..., write_started: _Optional[bool] = ..., in_use_by_stack: _Optional[bool] = ...) -> None: ...
 
 class RestoreDataResult(_message.Message):
     __slots__ = ("failure", "items")

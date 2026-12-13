@@ -703,6 +703,9 @@ message RestoreItemResult {
   uint64 bytes_restored = 11;
   int32 restic_exit_code = 12;
   RestoreFailure failure = 13;
+  // restore.data: the write of this item began (restic restore was started for it). An
+  // item stopped mid-write may report no counts: this tells it from one never reached.
+  bool write_started = 14;
   // restore.data.check: a running container of the given stack uses the target (it will be
   // stopped before the write); restore.data refuses it (IN_USE).
   bool in_use_by_stack = 310;

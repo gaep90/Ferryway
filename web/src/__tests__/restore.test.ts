@@ -285,7 +285,10 @@ describe("restore cancel and route", () => {
     expect(errorKey(new ApiError(409, "not_cancellable"))).toBe("errors.conflict");
     for (const cat of [enCatalog, itCatalog]) {
       expect(cat.errors.restoreNotCancellable).toBeTruthy();
+      // The central refuses a cancel for in-place restores too: the text names no Portainer.
+      expect(cat.errors.restoreNotCancellable).not.toContain("Portainer");
       expect(cat.errors.restorePortainerCreateSent).toBeTruthy();
+      expect(cat.restore.startAnywayRefused.portainer_deploying).toContain("Portainer");
     }
   });
 

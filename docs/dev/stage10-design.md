@@ -309,7 +309,9 @@ file lists. restic's own `exit_error` messages are logged by the agent locally, 
    stack and with another name than the copy's → `target_outside_stack`. Nothing written.
 4. Sources (point 27): every source is a directory of the snapshot.
 5. Restore item by item; the first failure stops the operation (items already done are reported
-   `done`). Progress: one `Progress` frame per item start and at most one every 2 s from restic's
+   `done`). An item gets `write_started` just before restic runs for it: a restic stopped
+   mid-write (cancel, timeout) reports no counts, and the central's partial-write alert needs to
+   tell such an item from one never reached. Progress: one `Progress` frame per item start and at most one every 2 s from restic's
    status (`percent_done`).
 
 A container that starts while the restore runs is not prevented (the Engine has no volume lock); the

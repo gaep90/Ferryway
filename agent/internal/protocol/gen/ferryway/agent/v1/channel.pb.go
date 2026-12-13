@@ -5950,6 +5950,9 @@ type RestoreItemResult struct {
 	BytesRestored  uint64                 `protobuf:"varint,11,opt,name=bytes_restored,json=bytesRestored,proto3" json:"bytes_restored,omitempty"`
 	ResticExitCode int32                  `protobuf:"varint,12,opt,name=restic_exit_code,json=resticExitCode,proto3" json:"restic_exit_code,omitempty"`
 	Failure        RestoreFailure         `protobuf:"varint,13,opt,name=failure,proto3,enum=ferryway.agent.v1.RestoreFailure" json:"failure,omitempty"`
+	// restore.data: the write of this item began (restic restore was started for it). An
+	// item stopped mid-write may report no counts: this tells it from one never reached.
+	WriteStarted bool `protobuf:"varint,14,opt,name=write_started,json=writeStarted,proto3" json:"write_started,omitempty"`
 	// restore.data.check: a running container of the given stack uses the target (it will be
 	// stopped before the write); restore.data refuses it (IN_USE).
 	InUseByStack  bool `protobuf:"varint,310,opt,name=in_use_by_stack,json=inUseByStack,proto3" json:"in_use_by_stack,omitempty"`
@@ -6076,6 +6079,13 @@ func (x *RestoreItemResult) GetFailure() RestoreFailure {
 		return x.Failure
 	}
 	return RestoreFailure_RESTORE_FAILURE_UNSPECIFIED
+}
+
+func (x *RestoreItemResult) GetWriteStarted() bool {
+	if x != nil {
+		return x.WriteStarted
+	}
+	return false
 }
 
 func (x *RestoreItemResult) GetInUseByStack() bool {
@@ -7752,7 +7762,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\tstack_key\x18\x03 \x01(\tR\bstackKey\x128\n" +
 	"\x05items\x18\x04 \x03(\v2\".ferryway.agent.v1.RestoreDataItemR\x05items\x12-\n" +
 	"\x12overwrite_nonempty\x18\x05 \x01(\bR\x11overwriteNonempty\x12\x1b\n" +
-	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\x95\x04\n" +
+	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\xba\x04\n" +
 	"\x11RestoreItemResult\x126\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\".ferryway.agent.v1.RestoreItemKindR\x04kind\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x16\n" +
@@ -7769,7 +7779,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"totalBytes\x12%\n" +
 	"\x0ebytes_restored\x18\v \x01(\x04R\rbytesRestored\x12(\n" +
 	"\x10restic_exit_code\x18\f \x01(\x05R\x0eresticExitCode\x12;\n" +
-	"\afailure\x18\r \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12&\n" +
+	"\afailure\x18\r \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12#\n" +
+	"\rwrite_started\x18\x0e \x01(\bR\fwriteStarted\x12&\n" +
 	"\x0fin_use_by_stack\x18\xb6\x02 \x01(\bR\finUseByStack\"\x8c\x01\n" +
 	"\x11RestoreDataResult\x12;\n" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12:\n" +

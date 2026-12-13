@@ -24,9 +24,11 @@ Events raised (severity from the specification's alert table, stage 7 design):
   integration, design point 31): a stack left stopped on a node by a restore was found
   running there and is being stopped again.
 - ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place
-  restore failed partway through a write the agent had accepted, and the stack was started
-  again on partly restored data (``running``), or it was not running before the restore and
-  stays stopped on it. ``targets`` are the volumes and bind paths the run was writing; a
+  restore failed partway through a write the agent had begun (also when a cancel or a central
+  restart ended it), and the stack was started again on partly restored data (``state``
+  ``running``), started again but not healthy (``unhealthy``), or it was not running before
+  the restore and stays stopped on it (``stopped``). ``targets`` are the volumes and bind
+  paths the run may have left partly written; a
   second failed run adds its own. ``restore_data_complete`` closes it when a later restore of
   the stack succeeded: a full-stack restore (``restored`` is None: the stack runs on volumes
   it created), or an in-place restore that wrote every recorded target again
@@ -70,11 +72,9 @@ class RestoreAlerts(Protocol):
         """High: a remnant of a restored stack was found running and is stopped again."""
         ...
 
-    async def restore_data_failed(
-        self, ref: StackRef, targets: list[str], *, running: bool
-    ) -> None:
-        """High: an in-place write failed partway; ``running``: the stack was started again on
-        that data (otherwise it stays stopped)."""
+    async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
+        """High: an in-place write failed partway; ``state`` (``running``, ``unhealthy``,
+        ``stopped``): what became of the stack on that data."""
         ...
 
     async def restore_data_complete(
@@ -120,14 +120,12 @@ class LogRestoreAlerts:
             _name(ref),
         )
 
-    async def restore_data_failed(
-        self, ref: StackRef, targets: list[str], *, running: bool
-    ) -> None:
+    async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         log.error(
-            "restore %s: the write failed partway; %s %s on partly restored data",
+            "restore %s: the write failed partway; %s is %s on partly restored data",
             ref.restore_id,
             _name(ref),
-            "runs" if running else "is stopped",
+            state,
         )
 
     async def restore_data_complete(

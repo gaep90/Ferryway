@@ -461,7 +461,12 @@ Points settled while building; none changes an owner decision.
     45 s (`arrival_unreachable` otherwise), which must show no running container of the
     expected or recreated key (`arrival_running`). Default adopted: refused while the arrival
     node is unreachable (the design's rule; whether an owner may override it is an owner
-    question).
+    question). After a create sent to Portainer (`portainer_create_sent`, decision of 1 Dec),
+    Portainer is read first: refused (`portainer_deploying`) while the stack is still
+    deploying, Portainer cannot be read, or a stack looked up by name is not found sooner than
+    the deployment wait after the latest create (Portainer may not have stored it yet). A
+    failed or absent stack lets the request go on; a deployed one too, and then the arrival
+    inventory decides (the rollback may have stopped it there).
 58. **Per-item overwrite (point 20).** `RestoreDataItem.overwrite_nonempty = 310` (proto, added).
     Mode 3 sends the operation's flag false and the item's flag true for the targets ticked at
     the start only; mode 1 keeps the operation's flag (the stack's own targets); an agent
@@ -487,7 +492,24 @@ Points settled while building; none changes an owner decision.
 63. **Portainer adoption (changes point 44).** A stack with the expected name on the arrival
     environment is adopted only when this run already sent a create (`portainer_create_sent`, an
     answer may have been lost); otherwise it belongs to someone else and the agent route is used
-    (`portainer_refused`).
+    (`portainer_refused`). A create refused as a name conflict after such a create keeps the
+    flag: the run waits by name (as below) and adopts the stack once listed; only a stack still
+    absent after the deployment wait since the latest create sends the run to the agent route
+    (the name is someone else's, on another environment); still unknown at the end of the wait
+    blocks the run (`deploy_unknown`).
+66. **Lookup by name after a lost create.** The time of the latest create is stored with the
+    flag (`portainer_create_sent_at`). Looking a stack up by name (rollback's arrival stop,
+    conflict, start anyway), "no such stack" counts only once the deployment wait has passed
+    since that time, also across a central restart; before, it counts as still deploying.
+67. **Partial write (decision of 11 Dec), when.** The data step records the targets a
+    `restore.data` that did not succeed may have left partly written (`partial_write`), whatever
+    ended it: a failure, a cancel or a central restart. With the agent's result, the items it
+    began (`RestoreItemResult.write_started`, set just before restic runs for the item; a
+    restic stopped mid-write reports no counts) or finished; an agent result listing no item
+    wrote nothing. Without an agent result (closed by an administrator, lost), every target.
+    A failure code of the checks (`m.DATA_CHECK_CODES`) is `data_refused` only while no item
+    was begun. The alert's variant follows the stack: started again and healthy (default
+    title), started again but not healthy (`unhealthy`), or not running before (`stopped`).
 64. **Portainer route test is conservative.** Without a YAML parser, any value starting with
     `./`, `../` or `~/` (short or long volume syntax, quoted or not) and any `env_file`, `extends`,
     `include` or `build` key, also as the first key of a list item, sends the copy to the agent
@@ -791,8 +813,9 @@ Sequence after `start`:
    hold_idle_timeout_s = 3600}`. The previous policies from the result are stored on the restore
    row.
 5. **Write:** `restore.data{stack_key, items, overwrite_nonempty = true}`. `data_written` is set on
-   the restore row when the child is accepted: from then on, the failure path assumes the volumes
-   may be partly written.
+   the restore row when the child is accepted (or its result arrives without the accepted frame):
+   from then on, the volumes may be partly written. Which targets were (point 67) decides the
+   partial-write alert.
 6. **Start:** `stack.start{HELD, hold_operation_id, restore_restart_policy = true, policies =
    stored, containers = the containers running at the stop, health_timeout_s}`. This step runs
    whatever step 5 returned (point 10).
@@ -926,12 +949,13 @@ works either way.
 | `draft` / `checking` / `ready` | running checks are cancelled (stage 6 cancel); the plan is `discarded` |
 | Parent `waiting` | `cancelled` at once |
 | Mode 1, safety copy | stage 6 cancel of the backup; parent `cancelled` after its result; nothing written |
-| Mode 1, stop or write | cancel sent to the child; then step 6 (start) runs as on any failure |
+| Mode 1, stop or write | cancel sent to the child; then step 6 (start) runs as on any failure; a write the cancel stopped partway raises `restore_data_failed` (point 67) |
 | Mode 1, start | not cancellable (the start finishes) |
 | Mode 2 | cancel sent to the running child; volumes created so far are listed |
 | Mode 3, before step 3 | cancel the child; origin untouched |
 | Mode 3, steps 3–5 | cancel the child, then the rollback row that matches the state (gates apply) |
-| Mode 3, `waiting_portainer` | rollback as for "created nothing" |
+| Mode 3, `waiting_portainer` | rollback as for "created nothing" (the rollback waits for a create that may have reached Portainer first) |
+| Mode 3, create sent to Portainer | not cancellable (`not_cancellable`); a cancel recorded before the create stops it |
 | Mode 3, after the switch | not cancellable |
 
 ## Data model (new and changed)

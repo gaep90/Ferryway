@@ -77,7 +77,7 @@ const en = {
     forbidden: "Your role does not allow this action. Ask an administrator if you need it.",
     notFound: "The item no longer exists. Reload the page to see the current list.",
     conflict: "Someone else changed this item in the meantime. Reload the page and try again.",
-    restoreNotCancellable: "Portainer already has the stack: the restore can no longer be cancelled. It either finishes, or rolls back by itself if the stack does not start.",
+    restoreNotCancellable: "The restore can no longer be cancelled at this point: it either finishes, or rolls back by itself if the stack does not start.",
     restorePortainerCreateSent: "Portainer may already have created the stack, so Ferryway cannot recreate it as well. Try Portainer again, or cancel the restore.",
     rateLimited: "Too many requests in a short time. Wait a minute, then try again.",
     sessionExpired: "Your session has ended. Sign in again to continue.",
@@ -1574,6 +1574,7 @@ const en = {
         name: "Restore failed partway through the write",
         title: "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",
         titleStopped: "The restore of {stack} on {node} failed partway through the write: the stack was not running and stays stopped on partly restored data",
+        titleUnhealthy: "The restore of {stack} on {node} failed partway through the write: the stack was started again but is not healthy on partly restored data",
         resolved: "Stack {stack} on {node} was restored completely",
       },
       catalog_copy_failed: {
@@ -2552,6 +2553,7 @@ const en = {
     startAnywayRefused: {
       arrival_running: "The target node still runs containers of this stack: stop them there first, then try again.",
       arrival_unreachable: "The target node did not send a new inventory, so Ferryway cannot tell whether the stack still runs there. Try again when the node is connected.",
+      portainer_deploying: "Portainer may still be deploying the stack on the target node, or cannot be read. Check the stack in Portainer: once its deployment has failed or the stack is removed, try again.",
     },
   },
 };

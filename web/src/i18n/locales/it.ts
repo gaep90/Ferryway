@@ -76,7 +76,7 @@ const it: MessageSchema = {
     forbidden: "Il tuo ruolo non permette questa azione. Se ti serve, chiedi a un amministratore.",
     notFound: "L'elemento non esiste più. Ricarica la pagina per vedere l'elenco aggiornato.",
     conflict: "Qualcun altro ha modificato questo elemento nel frattempo. Ricarica la pagina e riprova.",
-    restoreNotCancellable: "Portainer ha già lo stack: il ripristino non si può più annullare. Arriva alla fine, oppure torna indietro da solo se lo stack non parte.",
+    restoreNotCancellable: "A questo punto il ripristino non si può più annullare: arriva alla fine, oppure torna indietro da solo se lo stack non parte.",
     restorePortainerCreateSent: "Portainer potrebbe aver già creato lo stack, quindi Ferryway non può ricrearlo a sua volta. Riprova con Portainer, oppure annulla il ripristino.",
     rateLimited: "Troppe richieste in poco tempo. Aspetta un minuto, poi riprova.",
     sessionExpired: "La sessione è scaduta. Accedi di nuovo per continuare.",
@@ -1573,6 +1573,7 @@ const it: MessageSchema = {
         name: "Ripristino interrotto a metà scrittura",
         title: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",
         titleStopped: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack non era in esecuzione e resta fermo con dati ripristinati in parte",
+        titleUnhealthy: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito ma non è in salute, con dati ripristinati in parte",
         resolved: "Lo stack {stack} su {node} è stato ripristinato completamente",
       },
       catalog_copy_failed: {
@@ -2551,6 +2552,7 @@ const it: MessageSchema = {
     startAnywayRefused: {
       arrival_running: "Il nodo di destinazione esegue ancora container di questo stack: fermali lì, poi riprova.",
       arrival_unreachable: "Il nodo di destinazione non ha inviato un nuovo inventario, quindi Ferryway non può sapere se lo stack è ancora in esecuzione lì. Riprova quando il nodo è connesso.",
+      portainer_deploying: "Portainer potrebbe stare ancora distribuendo lo stack sul nodo di destinazione, oppure non risponde. Controlla lo stack in Portainer: quando la distribuzione è fallita o lo stack è stato rimosso, riprova.",
     },
   },
 };

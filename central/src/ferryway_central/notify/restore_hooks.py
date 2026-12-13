@@ -16,7 +16,8 @@ Hook                               Stage 7 event                               S
 ``stack_running_on_left_node``     ``stack_running_on_left_node`` (one-shot),   high
                                    key ``stack:<id>``
 ``restore_data_failed``            ``restore_data_failed``, key ``stack:<id>``  high
-                                   (variant ``stopped``), ``targets`` list
+                                   (variants ``stopped``,
+                                   ``unhealthy``), ``targets`` list
 ``restore_data_complete``          closes it once its targets are restored     -
 =================================  ==========================================  ========
 
@@ -107,9 +108,7 @@ class AlertRestoreHooks:
 
         await self._write("stack running on the node it left", action)
 
-    async def restore_data_failed(
-        self, ref: StackRef, targets: list[str], *, running: bool
-    ) -> None:
+    async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         async def action(db: AsyncSession) -> None:
             stack = await db.get(Stack, ref.stack_id)
             if stack is None:
@@ -121,7 +120,7 @@ class AlertRestoreHooks:
                 ref.node_name,
                 ref.operation_id,
                 targets,
-                running=running,
+                state=state,
             )
 
         await self._write("restore data failed", action)

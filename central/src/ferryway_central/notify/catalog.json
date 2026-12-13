@@ -58,6 +58,7 @@
         "name": "Restore failed partway through the write",
         "title": "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",
         "titleStopped": "The restore of {stack} on {node} failed partway through the write: the stack was not running and stays stopped on partly restored data",
+        "titleUnhealthy": "The restore of {stack} on {node} failed partway through the write: the stack was started again but is not healthy on partly restored data",
         "resolved": "Stack {stack} on {node} was restored completely"
       },
       "catalog_copy_failed": {
@@ -265,6 +266,7 @@
         "name": "Ripristino interrotto a metà scrittura",
         "title": "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",
         "titleStopped": "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack non era in esecuzione e resta fermo con dati ripristinati in parte",
+        "titleUnhealthy": "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito ma non è in salute, con dati ripristinati in parte",
         "resolved": "Lo stack {stack} su {node} è stato ripristinato completamente"
       },
       "catalog_copy_failed": {

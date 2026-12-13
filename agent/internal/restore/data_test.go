@@ -259,6 +259,9 @@ func TestDataHelperFailures(t *testing.T) {
 			if d.GetFailure() != want || d.GetItems()[0].GetFailure() != want || d.GetItems()[0].GetResticExitCode() != 1 {
 				t.Fatalf("got %v", res)
 			}
+			if !d.GetItems()[0].GetWriteStarted() || d.GetItems()[1].GetWriteStarted() {
+				t.Fatalf("write_started: only the item restic ran for: %v", d.GetItems())
+			}
 			if got := h.actions(); !slices.Equal(got, []string{ActionProbe, ActionSources, ActionRestore}) {
 				t.Fatalf("the second item ran after a failure: %v", got)
 			}
@@ -379,6 +382,33 @@ func TestDataSourcesCheckedBeforeWriting(t *testing.T) {
 	}
 	if got := h.actions(); !slices.Equal(got, []string{ActionProbe, ActionSources}) {
 		t.Fatalf("ran %v", got)
+	}
+	for _, it := range d.GetItems() {
+		if it.GetWriteStarted() {
+			t.Fatalf("nothing was written, yet %v", it)
+		}
+	}
+}
+
+// A restic stopped mid-write (a cancel) reports no counts: write_started still tells the
+// item apart from those never reached.
+func TestDataCancelledMidWriteMarksTheItem(t *testing.T) {
+	h := newHarness(t)
+	h.f.AddVolume(volJSON("wa10-a", nil))
+	h.f.AddVolume(volJSON("wa10-b", nil))
+	h.answer = func(s *svcSpec) (*HelperResult, error) {
+		if s.req.Action == ActionRestore {
+			return nil, fail(agentv1.RestoreFailure_RESTORE_FAILURE_HELPER, "stopped")
+		}
+		return defaultAnswer(s)
+	}
+	res, _ := h.do(dataOp("c1", "",
+		item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "x", "wa10-a"),
+		item(agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, "y", "wa10-b")))
+	items := res.GetRestoreData().GetItems()
+	if len(items) != 2 || !items[0].GetWriteStarted() || items[0].GetFilesRestored() != 0 || items[0].GetDone() ||
+		items[1].GetWriteStarted() {
+		t.Fatalf("items: %v", items)
 	}
 }
 

@@ -61,7 +61,7 @@ def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
 class RecordingRestoreAlerts:
     def __init__(self) -> None:
         self.events: list[tuple[str, Any]] = []
-        self.data_failed: list[tuple[list[str], bool]] = []
+        self.data_failed: list[tuple[list[str], str]] = []
         self.data_complete: list[tuple[list[str] | None, bool]] = []
 
     async def stack_not_restarted(self, ref: StackRef, containers: list[str], reason: str) -> None:
@@ -76,11 +76,9 @@ class RecordingRestoreAlerts:
     async def stack_running_on_left_node(self, ref: StackRef) -> None:
         self.events.append(("running_left", str(ref.node_id)))
 
-    async def restore_data_failed(
-        self, ref: StackRef, targets: list[str], *, running: bool
-    ) -> None:
+    async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         self.events.append(("data_failed", str(ref.node_id)))
-        self.data_failed.append((targets, running))
+        self.data_failed.append((targets, state))
 
     async def restore_data_complete(
         self, ref: StackRef, restored: list[str] | None, *, every_item: bool
@@ -304,11 +302,7 @@ def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
 
         def data_fails(op: pb.Operation) -> pb.OperationResult | None:
             if op.type == "restore.data":
-                return pb.OperationResult(
-                    outcome=pb.OPERATION_OUTCOME_FAILED,
-                    detail="restic",
-                    restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
-                )
+                return _restic_fails(op)
             if op.type == "stack.start":
                 return pb.OperationResult(
                     outcome=pb.OPERATION_OUTCOME_FAILED,
@@ -340,6 +334,8 @@ def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
         assert not a.of_type("backup")
         assert ("not_restarted", "not_healthy") in env.alerts.events
         assert ("data_failed", node.node_id) in env.alerts.events
+        # Started again, but not healthy: neither "runs again" nor "stays stopped".
+        assert [state for _, state in env.alerts.data_failed] == ["unhealthy"]
         assert "data_complete" not in env.alerts.kinds()
         actions = [
             (e.action, e.detail)
@@ -349,11 +345,50 @@ def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
         assert actions[0][1]["skip_safety_copy"] is True
 
 
+def _item_results(op: pb.Operation, started: int) -> list[pb.RestoreItemResult]:
+    """The agent's per-item result: the first ``started`` items were being written."""
+    return [
+        pb.RestoreItemResult(
+            kind=i.kind, source=i.source, target=i.target, write_started=n < started
+        )
+        for n, i in enumerate(op.restore_data.items)
+    ]
+
+
+def _first_target(op: pb.Operation) -> str:
+    first = op.restore_data.items[0]
+    return first.target or first.source
+
+
 def _restic_fails(op: pb.Operation) -> pb.OperationResult:
+    """restic fails while writing the first item (no count reported)."""
     return pb.OperationResult(
         outcome=pb.OPERATION_OUTCOME_FAILED,
         detail="restic",
-        restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+        restore_data=pb.RestoreDataResult(
+            failure=pb.RESTORE_FAILURE_RESTIC, items=_item_results(op, 1)
+        ),
+    )
+
+
+def _sources_fail(op: pb.Operation) -> pb.OperationResult:
+    """restic fails while listing the snapshot's sources, before any item is written."""
+    return pb.OperationResult(
+        outcome=pb.OPERATION_OUTCOME_FAILED,
+        detail="restic",
+        restore_data=pb.RestoreDataResult(
+            failure=pb.RESTORE_FAILURE_RESTIC, items=_item_results(op, 0)
+        ),
+    )
+
+
+def _repository_lost_mid_write(op: pb.Operation) -> pb.OperationResult:
+    return pb.OperationResult(
+        outcome=pb.OPERATION_OUTCOME_FAILED,
+        detail="repository",
+        restore_data=pb.RestoreDataResult(
+            failure=pb.RESTORE_FAILURE_REPOSITORY, items=_item_results(op, 1)
+        ),
     )
 
 
@@ -366,10 +401,54 @@ def test_partial_write_alert_records_the_targets(env: Env) -> None:
         rid = _start_in_place(env, a, copy_id)
         body = run_to_end(env, [a], rid)
         assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
-        items = a.of_type("restore.data")[0].restore_data.items
-        written = sorted({i.target or i.source for i in items})
-        assert env.alerts.data_failed == [(written, True)]
+        # Only the item restic was writing: the others were never touched.
+        data = a.of_type("restore.data")[0]
+        assert len(data.restore_data.items) > 1
+        assert env.alerts.data_failed == [([_first_target(data)], "running")]
         assert ("data_failed", node.node_id) in env.alerts.events
+
+
+def test_write_failing_before_any_item_raises_no_partial_alert(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": _sources_fail})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        # Accepted, so possibly written, but the agent reports that no item was begun.
+        assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
+        assert a.of_type("stack.start") and "restarted" in env.alerts.kinds()
+        assert "data_failed" not in env.alerts.kinds()
+
+
+def test_check_code_after_the_write_began_is_a_partial_write(env: Env) -> None:
+    """A code that refuses a write before it starts (the repository) ends one under way
+    too: then it is a failed write, not a refusal."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": _repository_lost_mid_write})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed", body
+        data = a.of_type("restore.data")[0]
+        assert env.alerts.data_failed == [([_first_target(data)], "running")]
+
+
+def test_result_without_accepted_frame_counts_as_a_write(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        # The "accepted" frame is lost: the result alone shows the agent ran the write.
+        a = FakeAgent(ws, answers={"restore.data": _restic_fails}, unaccepted={"restore.data"})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
+        data = a.of_type("restore.data")[0]
+        assert env.alerts.data_failed == [([_first_target(data)], "running")]
 
 
 def test_data_child_never_accepted_raises_no_partial_alert(env: Env) -> None:
@@ -402,7 +481,7 @@ def test_partial_write_on_a_stack_that_was_not_running(env: Env) -> None:
         body = run_to_end(env, [a], rid)
         assert body["failure_reason"] == "data_failed" and body["data_written"] is True, body
         assert not a.of_type("stack.start"), "a stack that was not running is not started"
-        assert [running for _, running in env.alerts.data_failed] == [False]
+        assert [state for _, state in env.alerts.data_failed] == ["stopped"]
 
 
 def test_a_restore_of_some_items_reports_only_those(env: Env) -> None:
@@ -809,6 +888,7 @@ def test_central_restart_takes_the_failure_path(env: Env) -> None:
             body["result"],
         )
         assert a.of_type("stack.start")
+        assert "data_failed" not in env.alerts.kinds(), "the write itself succeeded"
 
 
 def _assert_no_leak(env: Env, caplog: pytest.LogCaptureFixture, password: str) -> None:
@@ -939,6 +1019,11 @@ class CreatingPortainer:
         self.status_reads = 0
         self.read_error = False  # reads of the created stack answer HTTP 500
         self.create_error = False  # the create is done, but its answer is HTTP 500
+        # The create reaches Portainer, which has not stored the stack yet, and its answer is
+        # lost (connection error).
+        self.create_lost = False
+        # A refused create (409) finds the stack of an earlier lost create stored meanwhile.
+        self.store_on_conflict = False
 
     def transport(self, _access: Any = None) -> Any:
         import httpx2 as httpx
@@ -953,9 +1038,13 @@ class CreatingPortainer:
         from tests.fake_portainer import stack_record
 
         if request.method == "POST" and request.url.path == "/api/stacks/create/standalone/string":
-            if self.fake.down:
+            if self.fake.down or self.create_lost:
                 raise httpx.ConnectError("refused", request=request)
             if self.conflict:
+                if self.store_on_conflict:
+                    body = json.loads(request.content)
+                    eid = int(request.url.params["endpointId"])
+                    self.fake.stacks.append(stack_record(77, body["name"], eid))
                 return httpx.Response(409, json={"message": "name already used"})
             body = json.loads(request.content)
             eid = int(request.url.params["endpointId"])
@@ -1253,6 +1342,184 @@ def test_lost_portainer_create_waits_before_the_arrival_stop(
         assert not b.of_type("stack.stop")
 
 
+def test_start_anyway_waits_for_portainer_after_an_unknown_deployment(
+    portainer_env: tuple[Env, CreatingPortainer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision of 1 Dec: after ``deploy_unknown``, "Start anyway" is refused while
+    Portainer may still deploy the stack on the arrival node; once it reports the deployment
+    failed, the arrival node's inventory decides as usual."""
+    env, fake = portainer_env
+    fake.deploy_states = [3]
+    _deploy_wait(monkeypatch, 2)
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        _blocked_on_both_nodes(env, a, b, rid, na)
+        url = f"/api/v1/restores/{rid}/start-anyway"
+        # Nothing runs on the arrival node yet, but Portainer still deploys there.
+        env.c.advance(seconds=31)
+        r = _post_while_pumping(env, [a, b], url, {"name": "example"})
+        assert r.status_code == 409 and r.json()["code"] == "portainer_deploying", r.text
+        # Portainer no longer answers: still refused.
+        fake.read_error = True
+        env.c.advance(seconds=31)
+        r = _post_while_pumping(env, [a, b], url, {"name": "example"})
+        assert r.status_code == 409 and r.json()["code"] == "portainer_deploying", r.text
+        assert not a.of_type("stack.start")
+        # The deployment failed: the origin may start.
+        fake.read_error = False
+        fake.deploy_states = [4]
+        env.c.advance(seconds=31)
+        r = _post_while_pumping(env, [a, b], url, {"name": "example"})
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: bool(a.of_type("stack.start")))
+
+
+def _not_healthy(op: pb.Operation) -> pb.OperationResult:
+    return pb.OperationResult(
+        outcome=pb.OPERATION_OUTCOME_FAILED,
+        detail="not_healthy",
+        stack_start=pb.StackStartResult(
+            failure=pb.STACK_FAILURE_NOT_HEALTHY,
+            containers=[pb.RestoreContainerState(name="example-db-1", status="restarting")],
+        ),
+    )
+
+
+def test_start_anyway_after_a_portainer_stack_that_was_stopped(
+    portainer_env: tuple[Env, CreatingPortainer],
+) -> None:
+    """Portainer deployed the stack, its health check failed, the rollback stopped it on the
+    arrival node and the origin's restart was not healthy: "Start anyway" is offered (the
+    stack is deployed in Portainer, but its inventory shows nothing running)."""
+    env, _fake = portainer_env
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(wa, answers={"stack.start": _not_healthy})
+        b = FakeAgent(wb, inventory=empty_inventory(), answers={"stack.start": _not_healthy})
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "failed" and body["result"]["origin_not_healthy"], body
+        assert b.of_type("stack.stop"), "the rollback stopped the arrival node first"
+        before = len(a.of_type("stack.start"))
+        env.c.advance(seconds=31)
+        r = _post_while_pumping(
+            env, [a, b], f"/api/v1/restores/{rid}/start-anyway", {"name": "example"}
+        )
+        assert r.status_code == 202, r.text
+        pump([a, b], lambda: len(a.of_type("stack.start")) > before)
+
+
+def test_name_conflict_after_a_lost_create_adopts_the_stack(
+    portainer_env: tuple[Env, CreatingPortainer],
+) -> None:
+    """The first create's answer is lost before Portainer lists the stack; the retry's create
+    is refused (the name is the lost create's own): the run waits for that stack and adopts
+    it, never recreating it with the agent beside it."""
+    env, fake = portainer_env
+    fake.create_lost = True
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        pump([a, b], lambda: env.restore(rid)["phase"] == "waiting_portainer")
+        assert env.restore(rid)["result"]["portainer_create_sent"] is True
+        fake.create_lost = False
+        fake.conflict = True
+        fake.store_on_conflict = True
+        r = env.client.post(f"/api/v1/restores/{rid}/portainer-retry")
+        assert r.status_code == 200, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert body["recreate_route"] == "portainer", body["route_reason"]
+        assert not b.of_type("restore.stack.recreate")
+        stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+        assert str(stack.node_id) == nb.node_id and stack.portainer_stack_id == 77
+
+
+@pytest.mark.parametrize("aged", [False, True])
+def test_name_conflict_after_a_lost_create_never_listed(
+    portainer_env: tuple[Env, CreatingPortainer], monkeypatch: pytest.MonkeyPatch, aged: bool
+) -> None:
+    """As above, but the name stays unlisted on the arrival environment: right after the
+    lost create Portainer may not have stored it yet, so the outcome is unknown (blocked);
+    once the wait has passed since that create, the name is someone else's: agent route."""
+    env, fake = portainer_env
+    fake.create_lost = True
+    _deploy_wait(monkeypatch, 2)
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        pump([a, b], lambda: env.restore(rid)["phase"] == "waiting_portainer")
+        fake.create_lost = False
+        fake.conflict = True
+        if aged:
+            env.c.advance(seconds=31)
+        r = env.client.post(f"/api/v1/restores/{rid}/portainer-retry")
+        assert r.status_code == 200, r.text
+        if not aged:
+            _blocked_on_both_nodes(env, a, b, rid, na)
+            return
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert body["route_reason"] == "portainer_refused"
+        assert b.of_type("restore.stack.recreate")
+        assert body["result"]["portainer_create_sent"] is False
+
+
+def test_cancel_before_the_portainer_create_wins(env: Env) -> None:
+    """A cancel recorded before the create goes to Portainer: the create is not sent (nor
+    marked sent), so the run stays cancellable and rolls back as for "created nothing"."""
+    from ferryway_central.clock import utcnow
+
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": lambda op: None})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(a.of_type("restore.data")))
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        service = runtime.restores
+
+        async def cancel_then_mark() -> bool:
+            async with runtime.session_factory() as db:
+                r = await db.get(Restore, UUID(rid))
+                assert r is not None and r.operation_id is not None
+                parent = await db.get(Operation, r.operation_id)
+                assert parent is not None
+                parent.cancel_requested_at = utcnow()
+                await db.commit()
+            return await service._mark_create_sent(UUID(rid))
+
+        assert call(env.client, cancel_then_mark) is False
+        result = env.restore(rid)["result"]
+        assert "portainer_create_sent" not in result and "portainer_create_sent_at" not in result
+        data = a.of_type("restore.data")[0]
+        send(ws, pb.Frame(operation_result=_cancelled_result(data)))
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "cancelled", body
+
+
 def test_portainer_refusal_and_outage(portainer_env: tuple[Env, CreatingPortainer]) -> None:
     env, fake = portainer_env
     na, nb = _portainer_nodes(env)
@@ -1423,6 +1690,10 @@ def test_admin_close_of_an_unknown_child(env: Env) -> None:
         body = run_to_end(env, [a], rid)
         assert body["failure_reason"] == "data_failed", body
         assert a.of_type("stack.start"), "the failure path starts the stack"
+        # No result from the agent: every target may be partly written.
+        items = a.of_type("restore.data")[0].restore_data.items
+        targets = sorted({i.target or i.source for i in items})
+        assert env.alerts.data_failed == [(targets, "running")]
 
 
 def test_undo_restores_the_safety_copy(env: Env) -> None:
@@ -1574,9 +1845,34 @@ def test_cancel_during_the_write_starts_the_stack(env: Env) -> None:
         assert start and start[0].stack_start.mode == pb.STACK_START_MODE_HELD
         assert not env.rows(select(ResourceLock))
         assert "restore.cancel" in [e.action for e in env.rows(select(AuditEntry))]
+        # The agent lists no item: it stopped before looking at any, nothing was written.
+        assert "data_failed" not in env.alerts.kinds()
         # The start is not cancellable, a finished restore neither.
         r = env.client.post(f"/api/v1/restores/{rid}/cancel")
         assert r.status_code == 409 and r.json()["code"] == "finished", r.text
+
+
+def test_cancel_mid_write_raises_the_partial_write_alert(env: Env) -> None:
+    """Decision of 11 Dec: a cancel that stops restic mid-write leaves the item partly
+    written, like a failure: the stack is started again with the lasting alert."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws, answers={"restore.data": lambda op: None})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(a.of_type("restore.data")))
+        data = a.of_type("restore.data")[0]
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 200, r.text
+        pump([a], lambda: data.operation_id in a.cancels)
+        result = _cancelled_result(data)
+        result.restore_data.items.extend(_item_results(data, 1))
+        send(ws, pb.Frame(operation_result=result))
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "cancelled", body
+        assert a.of_type("stack.start")
+        assert env.alerts.data_failed == [([_first_target(data)], "running")]
 
 
 def test_full_stack_cancel_during_the_write_rolls_back(env: Env) -> None:

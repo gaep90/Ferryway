@@ -169,11 +169,13 @@ async def restore_data_failed(
     operation_id: UUID | None,
     targets: Sequence[str] = (),
     *,
-    running: bool = True,
+    state: str = "running",
 ) -> Alert:
     """Stage 10 (decision of 11 Dec): an in-place restore failed partway through the write
-    (high, lasting, key ``stack:<id>``). ``running``: the stack was started again on partly
-    restored data; otherwise it stays stopped on it (variant ``stopped``). ``targets`` (the
+    (high, lasting, key ``stack:<id>``). ``state``: ``running`` the stack was started again on
+    partly restored data; ``unhealthy`` it was started again but is not healthy (variant
+    ``unhealthy``); ``stopped`` it was not running and stays stopped on it (variant
+    ``stopped``). ``targets`` (the
     volumes and bind paths written) are added to those of the open alert; when they are too
     many or too long to keep whole, ``targets_unknown`` is set and only a restore of every item
     closes the alert (:func:`restore_data_complete`)."""
@@ -199,7 +201,7 @@ async def restore_data_failed(
             **_stack_params(stack, node_name),
             "operation_id": _id(operation_id),
             # Always set: a later raise replaces the variant of the open alert.
-            "variant": None if running else "stopped",
+            "variant": None if state == "running" else state,
             "targets": [] if unknown else union,
             "targets_unknown": unknown,
         },

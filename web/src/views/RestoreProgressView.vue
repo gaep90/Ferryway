@@ -82,7 +82,7 @@ async function startAnyway(code: string) {
   try {
     await restoresApi.startAnyway(restore.value.id, typed.value, code);
   } catch (err) {
-    if (err instanceof ApiError && (err.code === "arrival_running" || err.code === "arrival_unreachable")) {
+    if (err instanceof ApiError && ["arrival_running", "arrival_unreachable", "portainer_deploying"].includes(err.code ?? "")) {
       anywayRefused.value = t(`restore.startAnywayRefused.${err.code}`);
       return;
     }

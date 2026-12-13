@@ -1831,7 +1831,17 @@ class RestoreService(ChildLifecycle):
             elif cancelled or state.get("cancel_handled"):
                 reason = "cancelled"
             else:
-                reason = "data_refused" if code in m.DATA_CHECK_CODES else "data_failed"
+                # A check code is a refusal only while no item was begun: the same codes can
+                # end a write that is already under way (a repository lost mid-write).
+                started = any(it.get("write_started") for it in res.get("items") or [])
+                refused = code in m.DATA_CHECK_CODES and not started
+                reason = "data_refused" if refused else "data_failed"
+            if not ok and mode == RestoreMode.IN_PLACE.value:
+                # Decision of 11 Dec, whatever ended the write (a failure, a cancel, a central
+                # restart): what it may have left partly written.
+                partial = await self._partial_targets(restore_id, res)
+                if partial:
+                    await self._patch(restore_id, partial_write=partial)
             await self._fail_path(restore_id, reason, step_failed=True)
             return
         if step == "start":
@@ -1861,6 +1871,40 @@ class RestoreService(ChildLifecycle):
             await self._after_start(restore_id, child, res, origin=True)
             return
 
+    async def _partial_targets(self, restore_id: UUID, res: dict[str, Any]) -> list[str]:
+        """The targets a ``restore.data`` that did not succeed may have left partly written
+        (as :meth:`_written_targets` names them). Nothing when the agent never ran it: not
+        accepted (``data_written``) and no result of its own (one means it ran, even when its
+        "accepted" frame was lost; ``data_written`` may then be set only after this). With the
+        agent's result: the items it began writing (``write_started``) or finished; none when
+        it lists no item (it stopped before looking at any). Without one (no answer, a result
+        lost with a restart): every target."""
+        from_agent = bool(res.get("from_agent"))
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
+            if not r.data_written and not from_agent:
+                return []
+            planned = self._data_items(r)
+        if not from_agent:
+            return sorted({it["target"] or it["source"] for it in planned})
+        touched = {
+            (it.get("kind"), it.get("source"))
+            for it in res.get("items") or []
+            if it.get("write_started")
+            or it.get("done")
+            or it.get("files_restored")
+            or it.get("files_deleted")
+            or it.get("bytes_restored")
+        }
+        return sorted(
+            {
+                it["target"] or it["source"]
+                for it in planned
+                if (it["kind"], it["source"]) in touched
+            }
+        )
+
     async def _record_items(self, restore_id: UUID, res: dict[str, Any]) -> None:
         items = [
             {
@@ -1877,6 +1921,7 @@ class RestoreService(ChildLifecycle):
                     "total_bytes",
                     "bytes_restored",
                     "failure",
+                    "write_started",
                 )
             }
             for it in res.get("items") or []
@@ -1903,22 +1948,17 @@ class RestoreService(ChildLifecycle):
                 at = datetime.fromtimestamp(int(healthy_at) / 1000, tz=utcnow().tzinfo)
                 r.downtime_ms = max(0, int((at - r.first_stop_at).total_seconds() * 1000))
             r.result = {**state, "health": res.get("containers") or [], "healthy": healthy}
-            # Decision of 11 Dec: a write that failed partway restarts the stack with an
-            # alert; a write the agent never accepted left the volumes untouched.
+            # Decision of 11 Dec: a write that ended partway (``partial_write``, set at the
+            # data step) restarts the stack with an alert.
             first = state.get("first_failure")
-            partial = (
-                not origin
-                and first == "data_failed"
-                and r.mode == RestoreMode.IN_PLACE.value
-                and r.data_written
-            )
-            targets = self._written_targets(r)
+            targets = [str(t) for t in state.get("partial_write") or []]
+            partial = not origin and r.mode == RestoreMode.IN_PLACE.value and bool(targets)
             await db.commit()
         alerts = self.runtime.restore_alerts
         if healthy:
             await alerts.stack_restarted(ref)
             if partial:
-                await alerts.restore_data_failed(ref, targets, running=True)
+                await alerts.restore_data_failed(ref, targets, state="running")
             if origin:
                 # The origin runs again: the rollback is complete ("origin_start" is a phase
                 # of the rollback step, not a step of its own).
@@ -1932,7 +1972,8 @@ class RestoreService(ChildLifecycle):
             ref, down, "origin_not_healthy" if origin else "not_healthy"
         )
         if partial:
-            await alerts.restore_data_failed(ref, targets, running=False)
+            # It was running: started again, but not healthy on partly restored data.
+            await alerts.restore_data_failed(ref, targets, state="unhealthy")
         if origin:
             await self._patch(restore_id, origin_not_healthy=True)
             await self._fail(restore_id, first or "recreate_failed", step_failed=True)
@@ -2061,19 +2102,14 @@ class RestoreService(ChildLifecycle):
                     r.step = "origin_start"
                     await db.commit()
                     return True
-            # An in-place write that failed partway on a stack that was not running (no
-            # hold, so no start): the stack stays stopped on partly restored data.
-            partial = (
-                r.mode == RestoreMode.IN_PLACE.value
-                and r.step == "data"
-                and r.result["first_failure"] == "data_failed"
-                and r.data_written
-            )
+            # An in-place write that ended partway on a stack that was not running (no hold,
+            # so no start): the stack stays stopped on partly restored data.
+            targets = [str(t) for t in state.get("partial_write") or []]
+            partial = r.mode == RestoreMode.IN_PLACE.value and r.step == "data" and bool(targets)
             ref = await self._ref(db, r, r.target_node_id) if partial else None
-            targets = self._written_targets(r)
             await db.commit()
         if ref is not None:
-            await self.runtime.restore_alerts.restore_data_failed(ref, targets, running=False)
+            await self.runtime.restore_alerts.restore_data_failed(ref, targets, state="stopped")
         await self._fail(restore_id, reason)
         return False
 
@@ -2356,6 +2392,7 @@ class RestoreService(ChildLifecycle):
             node = await db.get(Node, r.target_node_id)
             inst_id = node.portainer_instance_id if node else None
             attempted = bool((r.result or {}).get("portainer_create_sent"))
+            sent_at = self._create_sent_at(r)
         sync = self.runtime.portainer
         if found is None or sync is None or inst_id is None:
             return await self._to_agent_route(restore_id, "portainer_not_expressible")
@@ -2381,8 +2418,15 @@ class RestoreService(ChildLifecycle):
                     )
         except PortainerError as err:
             del body
+            if err.code == "conflict" and attempted:
+                # The name may be taken by this run's own earlier create (its answer lost,
+                # the stack not listed yet): never cleared before that create is settled.
+                return await self._conflict_after_lost_create(
+                    restore_id, access, endpoint, body_name, sent_at, stack
+                )
             if err.code == "conflict":
-                # The name is taken: Portainer created nothing for this run.
+                # The name is taken and no create of this run went out: Portainer created
+                # nothing for this run.
                 await self._patch(restore_id, portainer_create_sent=False)
                 return await self._to_agent_route(restore_id, "portainer_refused")
             if err.code in ("unreachable", "timeout"):
@@ -2401,6 +2445,9 @@ class RestoreService(ChildLifecycle):
         settled = await self._portainer_settle(
             access, endpoint, body_name, int(created_id), m.portainer_deploy_wait(health)
         )
+        return await self._after_settle(restore_id, r, settled, health)
+
+    async def _after_settle(self, restore_id: UUID, r: Restore, settled: str, health: int) -> bool:
         if settled == "unknown":
             # Still deploying, or not answering: Portainer may yet start the stack on the
             # arrival node, so the origin is not started again (the admin decides).
@@ -2421,6 +2468,45 @@ class RestoreService(ChildLifecycle):
         )
         return False
 
+    async def _conflict_after_lost_create(
+        self,
+        restore_id: UUID,
+        access: Any,
+        endpoint: int,
+        name: str,
+        sent_at: datetime | None,
+        stack: Stack | None,
+    ) -> bool:
+        """A create refused (name taken) after an earlier create of this run whose answer was
+        lost. The stack holding the name is this run's own while it may be: the run waits for
+        it by name, then adopts it (the next pass finds it on the arrival environment), or
+        takes the agent route once Portainer surely has no such stack there."""
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        settled = await self._portainer_settle(
+            access, endpoint, name, None, m.portainer_deploy_wait(health), sent_at=sent_at
+        )
+        if settled == "absent":
+            # Not on the arrival environment: the name is taken elsewhere; nothing of this
+            # run can deploy any more.
+            await self._patch(restore_id, portainer_create_sent=False)
+            return await self._to_agent_route(restore_id, "portainer_refused")
+        if settled == "unknown":
+            # Still deploying, or not answering: as for a create whose deployment does not end.
+            await self._patch(
+                restore_id, first_failure="recreate_failed", portainer_error="deploy_unknown"
+            )
+            await self._blocked(restore_id)
+            return False
+        return True  # listed now: the next pass adopts it (``existing``)
+
+    @staticmethod
+    def _create_sent_at(r: Restore) -> datetime | None:
+        text = (r.result or {}).get("portainer_create_sent_at")
+        try:
+            return datetime.fromisoformat(text) if isinstance(text, str) else None
+        except ValueError:
+            return None
+
     async def _mark_create_sent(self, restore_id: UUID) -> bool:
         """Record that the create goes to Portainer, unless a cancel came first (False): from
         here on the run is no longer cancellable (``cancel``)."""
@@ -2431,18 +2517,34 @@ class RestoreService(ChildLifecycle):
             if parent is not None and parent.cancel_requested_at is not None:
                 await db.rollback()
                 return False
-            r.result = {**(r.result or {}), "portainer_create_sent": True}
+            # The time of the latest create: a lookup by name trusts "no such stack" only once
+            # Portainer had the time to store it (``_portainer_settle``), also after a restart.
+            r.result = {
+                **(r.result or {}),
+                "portainer_create_sent": True,
+                "portainer_create_sent_at": utcnow().isoformat(),
+            }
             await db.commit()
         return True
 
     async def _portainer_settle(
-        self, access: Any, endpoint: int, name: str, stack_id: int | None, limit: timedelta
+        self,
+        access: Any,
+        endpoint: int,
+        name: str,
+        stack_id: int | None,
+        limit: timedelta,
+        *,
+        sent_at: datetime | None = None,
+        trust_after: timedelta | None = None,
     ) -> str:
         """Wait while Portainer still deploys a stack this run created (2.45 answers the create
         before ``compose up`` has run). ``deployed``, ``failed``, ``absent`` (no such stack),
         or ``unknown``: still deploying, or no answer, when ``limit`` is reached. The stack
         is read by id, or by name on the arrival environment when the create's answer was
-        lost."""
+        lost. By name, "no such stack" counts only once ``trust_after`` (default ``limit``)
+        has passed since the latest create (``sent_at``, unknown: never): Portainer may not
+        have stored a create it is still processing."""
         from ferryway_central.portainer.client import (
             STACK_DEPLOY_FAILED,
             STACK_DEPLOYING,
@@ -2466,8 +2568,12 @@ class RestoreService(ChildLifecycle):
                     else:
                         found = [s for s in await client.stacks(endpoint) if s.name == name]
                         if not found:
-                            return "absent"
-                        status = found[0].status
+                            wait = limit if trust_after is None else trust_after
+                            if sent_at is not None and utcnow() - sent_at >= wait:
+                                return "absent"
+                            status = STACK_DEPLOYING  # maybe not stored yet: as deploying
+                        else:
+                            status = found[0].status
             except PortainerError as err:
                 if err.code == "not_found":
                     return "absent"
@@ -2491,6 +2597,7 @@ class RestoreService(ChildLifecycle):
                 return True
             found = await self._portainer_access(db, r)
             stack_id = r.portainer_stack_id_created
+            sent_at = self._create_sent_at(r)
         if found is None:
             return False
         access, endpoint, body = found
@@ -2498,7 +2605,7 @@ class RestoreService(ChildLifecycle):
         name = str(body["name"])
         del body
         settled = await self._portainer_settle(
-            access, endpoint, name, stack_id, m.portainer_deploy_wait(health)
+            access, endpoint, name, stack_id, m.portainer_deploy_wait(health), sent_at=sent_at
         )
         return settled != "unknown"
 
@@ -3092,6 +3199,11 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError("no container to start", code="not_applicable")
             full, target = r.mode == RestoreMode.FULL_STACK.value, r.target_node_id
             keys = {k for k in (r.expected_key, r.recreated_key) if k}
+            create_sent = bool(state.get("portainer_create_sent"))
+        if full and create_sent:
+            # Decision of 1 Dec: a stack Portainer may still deploy on the arrival node would
+            # run there too once the origin is started.
+            await self._portainer_quiet(restore_id)
         if full:
             # The arrival node must answer now: a stored inventory may predate the recreate.
             if not self._connected(target):
@@ -3159,6 +3271,45 @@ class RestoreService(ChildLifecycle):
             await db.commit()
         self.kick_child(op_id)
         return op_id
+
+    async def _portainer_quiet(self, restore_id: UUID) -> None:
+        """Start anyway after a create sent to Portainer: refused (``portainer_deploying``)
+        unless Portainer says, now, that the stack failed, is gone, or is deployed (then the
+        arrival node's inventory decides, as after any recreate). Portainer that cannot be
+        read, a stack still deploying, or one not found by name too soon after the create
+        (Portainer may not have stored it yet) all refuse."""
+        refused = RestoreRefusedError(
+            "Portainer may still deploy the stack on the arrival node: check it there first",
+            code="portainer_deploying",
+        )
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
+            stack = await db.get(Stack, r.stack_id)
+            found = await self._portainer_access(db, r)
+            stack_id = r.portainer_stack_id_created
+            sent_at = self._create_sent_at(r)
+        if found is None:
+            raise refused
+        access, endpoint, body = found
+        assert body is not None
+        name = str(body["name"])
+        del body
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        try:
+            settled = await self._portainer_settle(
+                access,
+                endpoint,
+                name,
+                stack_id,
+                timedelta(0),
+                sent_at=sent_at,
+                trust_after=m.portainer_deploy_wait(health),
+            )
+        except _ClosingError:
+            raise refused from None
+        if settled == "unknown":
+            raise refused
 
     async def again(self, restore_id: UUID, requested_by: str, *, undo: bool = False) -> UUID:
         """ "Retry" (same choices) or "Restore the safety copy" (mode 1, the pre_restore copy,
