@@ -224,43 +224,56 @@ offline tool `ferryway-recover` from `tools/recover` (static, `.cache/e2e-bin`) 
 is a fresh copy of `fw-e2e-bapp` on the node that holds it, then a catalog copy on every
 destination ("copy now") and a first comparison.
 
-- P16, with app and Caddy stopped, the commands of `docs/recovery.md` ("Without Ferryway"):
-  the tool (master key on standard input) gives the catalog password; plain restic 0.20.0
-  dumps the newest catalog from the local destination; its `stacks` and `repositories` tables
-  name the stack's repository (also among the repository folders); the tool gives the
-  repository password (a bad key is refused, nothing printed; another installation's key gives a
-  password restic refuses); `ls latest --tag fw-kind=data` lists the volume, plain `latest` is
-  the description snapshot (why the doc adds the tag), the manifest (`fw-kind=meta`) names the
-  stack and the volume; the volume is restored into a scratch folder (`--include`) and straight
-  into a new Docker volume (`latest:/data/volumes/<volume>`): both the same tree as at copy time.
+- P16, with app and Caddy stopped, the procedure of the user manual's recovery page ("Without
+  Ferryway"): the tool (master key on standard input) gives the catalog password; plain restic
+  0.20.0 dumps the newest catalog from the local destination; its `stacks` and `repositories`
+  tables name the stack's repository (also among the repository folders) and its
+  `backup_copies` table the copy (complete, with data, kind `scheduled` or `manual`; never
+  restic's `latest`, which a node writing to its own repository can make point elsewhere); the
+  tool gives the repository password (a bad key is refused, nothing printed; another
+  installation's key gives a password and restic answers "wrong password or no key found"); the
+  data snapshot is listed, its manifest read from the copy's metadata snapshot (the one with the
+  same `fw-op` tag) names the stack and the volume; the volume is restored by snapshot id
+  (`"$SNAP:/data/volumes/<volume>"`) into a scratch folder and straight into a new Docker volume
+  with the restic image: both the same tree as at copy time.
 - P15: the SQLite file with its `-wal`/`-shm` and the master key file deleted from the data
   volume, the central started: setup mode with a new setup code; "restore an existing
   installation" through the API with the typed key (a wrong master key refused with
   `master_key_wrong`), key file written again, same CA, comparison without difference; the same
-  user signs in with the same password and TOTP; every node connected before reconnects on its
-  own (agent containers not restarted, no new enrolment), a revoked node stays revoked; a backup
-  to the local and one to the SFTP destination succeed; a second comparison is still clean.
-- P17: the Compose fixture carries an invented secret in an `environment` value; it is in the
-  clear view of the definition (positive control) and nowhere else: masked views, audit exports
-  (CSV, JSON), the catalog, the database files of the data volume, `restic snapshots --json` of
-  every repository; nor are the derived passwords, node keys, the SFTP password, the Portainer
-  key or the master key. `check_leaks` then scans every API answer and log of the run, and every
-  alert delivered (`alertsink.py`): before the rounds a webhook channel (JSON body, invented
-  header value and HMAC secret) and a Telegram channel (its Bot API address set to the same
-  listener in the runner, invented bot token) take every event; both channel tests must arrive,
-  on a full run at least one real alert per channel too, and no delivered body or header holds
-  a planted secret or the definition canary.
+  user signs in with the same password and TOTP; both alert channels deliver their tests again;
+  every node connected before reconnects on its own (agent containers not restarted, no new
+  enrolment); a revoked node (a full run has node D) is still revoked and its certificate is
+  refused on the agent channel (close code 4403, "revoked"). When the build has the recovery
+  hold, "back up now" and "copy now" are refused with `recovery_hold`, its alert is open and
+  delivered to both channels, and the administrator's confirmation (step-up code) releases it.
+  Then a backup to the local and one to the SFTP destination succeed; a second comparison is
+  still clean.
+- P17: the Compose fixture carries an invented secret in an `environment` value and an invented
+  note as a command argument (masking leaves it visible). The secret is in the clear view of the
+  definition and the note in the masked views (positive controls); nowhere else: masked views
+  (the secret), other API answers (the note), audit exports (CSV, JSON), the catalog, the
+  database files of the data volume (read as soon as the central stops, and again once
+  rebuilt), `restic snapshots --json` of every repository; nor are the derived passwords, node
+  keys, the SFTP password, the Portainer key or the master key. `check_leaks` then scans every
+  API answer and log of the run, and every alert delivered (`alertsink.py`): before the rounds a
+  webhook channel (JSON body, invented header value and HMAC secret) and a Telegram channel (its
+  Bot API address set to the same listener in the runner, invented bot token) take every event;
+  both channel tests must arrive, again after the restore, on a full run at least one real alert
+  per channel too, and no delivered body or header holds a planted secret or either definition
+  value.
 
 Browser test, stage 8 and 10 pages: a disabled round made in the round editor (time, every day,
 the Compose fixture) appears in the list in English and Italian; the Restore and Activity pages
 open without browser errors or 5xx answers.
 
-Browser test, P18 (`web/e2e/walk.ts`): a local destination is added and the round is run now
-(an operation, a copy, a round run, its alert), then every route of the router (lists, details
-of a stack, operation, alert, round and round run, the restore wizard, a missing page) is opened
-in English and again in Italian. Each screen fails on `<html lang>` not matching, on a catalog
-key shown as text, and in Italian on any text node or label attribute (`placeholder`, `title`,
-`aria-label`, `alt`) equal to an English message whose Italian differs (code, logs and the
-audit table's action codes excepted). The screens before sign-in (every setup wizard
+Browser test, P18 (`web/e2e/walk.ts`): a local destination is added, the round is run now (an
+operation, a copy, a round run, its alert) and a restore plan is made from the copy (never
+started, discarded at the end), then every route of the router (lists, details of a stack,
+operation, alert, round, round run and restore, the restore wizard, a missing page) is opened in
+English and again in Italian. Each screen fails on `<html lang>` not matching, on a text shaped
+like a message key (a top-level namespace of the catalog then dotted names: a missing message,
+even one whose key is built at run time), and in Italian on any text node or label attribute
+(`placeholder`, `title`, `aria-label`, `alt`) equal to an English message whose Italian differs
+(code, the lines of an operation's log and the audit table's action codes excepted). The screens before sign-in (every setup wizard
 step, the "restore an existing installation" form, both sign-in steps) are checked the same way
 in Italian and English through the page's language switcher, without reloading the wizard.

@@ -3,9 +3,10 @@
 What to do when the central, its database or its machine is lost, and how to get the data of a
 stack back with plain restic when Ferryway itself is not available.
 
-Parts marked **(planned)** are not finished yet: destinations other than a local folder in the
-restore wizard's form, and a "verify the key" function. Everything else is implemented and
-tested end to end (`tests/e2e`, P15 and P16).
+Parts marked **(planned)** depend on stages that are not finished yet: the destinations pages
+(until they exist the central has no destination to write its catalog copy to), destinations
+other than a local folder in the restore wizard, the catalog copy after every backup round, and
+the layout of the backup copies. Everything else is implemented and tested.
 
 All names and addresses below are examples (`example.test`, `/mnt/nas`).
 
@@ -41,9 +42,11 @@ encrypted), copies, stack definitions (encrypted), users with their password has
 (encrypted), settings, the audit log and the certificate authority of the agents. It does not
 contain sign-in sessions or one-time enrolment tokens.
 
+**(planned: written as soon as destinations can be added to the central.)**
+
 - A new catalog version is written a few minutes after a configuration change (5 minutes after the
-  last change, at most 30 minutes after the first one) and after every backup round. An
-  identical catalog is not written again.
+  last change, at most 30 minutes after the first one) and **(planned)** after every backup
+  round. An identical catalog is not written again.
 - The last 30 versions are kept; older ones are removed.
 - Every copy is a full version of the catalog, audit log included, so a new version is written
   whenever anything changed, even a sign-in; versions that are exactly the same are skipped.
@@ -95,11 +98,11 @@ contain sign-in sessions or one-time enrolment tokens.
    the address changed, run the installation command again on each node (Nodes page).
 8. **Differences.** At the end Ferryway compares the catalog with what the destination holds and
    lists the differences: repositories that are missing, that do not open with the master key,
-   or that the catalog does not know, and for each repository the copies the catalog knows but
-   the repository does not, and the other way round (backups made after the last catalog copy).
-   A destination that cannot be reached is reported as "not checked", never as missing. The
-   report stays available to administrators (`GET /api/v1/recovery/report`);
-   `POST /api/v1/recovery/compare` runs it again.
+   or that the catalog does not know. The report stays available to administrators
+   (`GET /api/v1/recovery/report`); `POST /api/v1/recovery/compare` runs it again.
+   **(planned)** The comparison of each stack's copies (backups made after the last catalog copy,
+   copies the catalog knows but the repository does not) arrives with the backup stage; until
+   then that part is reported as "not checked", never as missing.
 
 The restore is only offered while the new central is in setup mode. If the wizard already
 generated a new master key on this machine, Ferryway refuses to restore with a different one:
@@ -112,18 +115,12 @@ Every repository is a normal restic repository. With the master key, the offline
 stack repository or of the catalog. It needs neither the central nor the network, and it reads
 the master key only from a file or a pipe, never from the command line.
 
-The commands below (steps 1 to 3) are run end to end by the test suite with restic 0.20.0 and a
-local folder as the destination. For another kind of destination use the matching restic
-repository address (for example `sftp:backup@nas.example.test:/srv/ferryway/...` or
-`s3:https://s3.example.test/bucket/...`; see the restic documentation, "Preparing a new
-repository"). Run it as a user whose files others cannot read (`umask 077`), and delete the
-password files at the end.
-
-Every backup writes two restic snapshots into the stack's repository: the data (tag
-`fw-kind=data`, everything under `/data`) and a small description of the stack (tag
-`fw-kind=meta`, `/ferryway/manifest.json`), written just after the data. restic's `latest` alone
-means the newest snapshot of any kind, the description, so **always add `--tag fw-kind=data`**
-when you want the files.
+The commands below (steps 1 to 3) were run end to end with restic 0.20.0 and a local folder as
+the destination; the copy into the volume was run with the busybox `cp` of an Alpine-based image.
+For another kind of destination use the matching restic repository address (for example
+`sftp:backup@nas.example.test:/srv/ferryway/...` or `s3:https://s3.example.test/bucket/...`;
+see the restic documentation, "Preparing a new repository"). Run it as a user whose files
+others cannot read (`umask 077`), and delete the password files at the end.
 
 ### 1. Find the repository of the stack
 
@@ -138,8 +135,8 @@ restic -r /mnt/nas/ferryway/catalog --password-file catalog.pass \
 ```
 
 `catalog.json` is the whole database as JSON (it holds password hashes and encrypted secrets:
-keep it private and delete it afterwards). Its `stacks` table has the name and id of each
-stack; its `repositories` table maps each stack (`stack_id`) to its repository (`id`).
+keep it private and delete it afterwards). **(planned)** The `repositories` table maps each stack
+to its repository id.
 
 **Without the catalog.** List the repository folders: each name is a repository id.
 
@@ -147,12 +144,9 @@ stack; its `repositories` table maps each stack (`stack_id`) to its repository (
 ls /mnt/nas/ferryway/repos/
 ```
 
-Each repository can then be recognised by the description of its newest backup (stack name and
-id, node, volumes), once you have its password (step 2):
-
-```sh
-restic -r $REPO --password-file repo.pass dump --tag fw-kind=meta latest /ferryway/manifest.json
-```
+**(planned)** Each backup copy also holds a small description of the stack (name, node, volumes)
+in `/ferryway/manifest.json`, so a repository can be recognised without the catalog:
+`restic ... dump --tag fw-kind=meta latest /ferryway/manifest.json`.
 
 ### 2. Open the repository
 
@@ -161,40 +155,26 @@ REPO=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
 ferryway-recover repo-password --repository 0190f1a2-0000-7000-8000-00000000abcd \
   < master.key > repo.pass
 restic -r $REPO --password-file repo.pass snapshots
-restic -r $REPO --password-file repo.pass ls latest --tag fw-kind=data /data/volumes
+restic -r $REPO --password-file repo.pass ls latest /data/volumes
 ```
-
-The tool cannot tell a wrong master key from the right one: with a key of another installation
-it prints a password all the same, and restic refuses it ("wrong password or no key found").
 
 ### 3. Restore one volume
 
-Each volume of a copy is under `/data/volumes/<volume name>` (the manifest lists the path of
-every item as `path_in_snapshot`). Pick an older copy by replacing `latest` with an id from
-`restic snapshots --tag fw-kind=data`.
-
-**a. Into a folder**, to look at the files or copy some of them back:
-
 ```sh
-restic -r $REPO --password-file repo.pass restore latest --tag fw-kind=data \
-  --target /srv/restore --include /data/volumes/app_data
+restic -r $REPO --password-file repo.pass restore latest --target /srv/restore \
+  --include /data/volumes/app_data
 ```
 
-The files land in `/srv/restore/data/volumes/app_data`.
+The files land in `/srv/restore/data/volumes/app_data`. Pick an older copy by replacing `latest`
+with an id from `restic snapshots`. **(planned)** The path of each volume inside a copy is fixed
+by the backup stage (`/data/...`; the manifest lists it as `path_in_snapshot`).
 
-**b. Straight into the Docker volume**, with the official restic image, while the stack is
-stopped; then start it again. restic, running as root in the container, keeps owners, modes,
-times and links (a `cp -a` from the folder of step a would not keep the time of symbolic links).
-The repository is mounted read-only, so restic needs `--no-lock`:
+Put the files back into the Docker volume while the stack is stopped, then start it again:
 
 ```sh
-docker run --rm -v app_data:/dst -v "$REPO":/repo:ro -v "$PWD/repo.pass":/repo.pass:ro \
-  restic/restic:0.20.0 -r /repo --password-file /repo.pass --no-lock \
-  restore latest:/data/volumes/app_data --tag fw-kind=data --target /dst
+docker run --rm -v app_data:/dst -v /srv/restore/data/volumes/app_data:/src:ro \
+  alpine cp -a /src/. /dst/
 ```
-
-The files of a volume that already has data are overwritten; files that are not in the copy
-stay. To get exactly the copy, restore into a new empty volume and point the stack at it.
 
 Finally remove the password files and the restored copy:
 

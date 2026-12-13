@@ -42,6 +42,7 @@ import http.client
 import io
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -92,6 +93,12 @@ RESTIC = "restic --no-lock --no-cache"  # read-only mount: no lock file, no cach
 # An invented secret in the Compose fixture's definition (P17): only the clear view of the
 # definition and the stack's own containers may show it.
 DEFINITION_CANARY = "e2e-def-" + secrets.token_urlsafe(18)
+# A second one under an innocent name (a command argument): masking is best effort and leaves it
+# visible, so the masked definition views show it too, but nothing else may (logs, alerts, other
+# answers, the stores of P17).
+DEFINITION_NOTE = "e2e-note-" + secrets.token_urlsafe(18)
+# The answers allowed to hold DEFINITION_NOTE: a saved definition version and a comparison.
+DEFINITION_VIEW = re.compile(r"^GET /stacks/[^/?]+/definitions/[^/?]+(/diff\?.*)?$")
 
 
 @dataclass
@@ -161,7 +168,7 @@ services:
       - dbdata:/var/lib/db
   web:
     image: {BUSYBOX_IMAGE}
-    command: ["sleep", "86400"]
+    command: ["sh", "-c", "exec sleep 86400", "note", "{DEFINITION_NOTE}"]
     stop_grace_period: 1s
     depends_on:
       db:
@@ -847,7 +854,8 @@ def check_leaks(ctx: Ctx, full_run: bool) -> None:
     """Repository passwords, node keys, the SFTP password, the rounds' ping addresses, the
     alert channels' secrets and the Portainer key never in an API answer or a log; the master
     key and the one-time secrets of setup and enrolment never in a log; none of them, nor the
-    definition canary, in a delivered alert (``alertsink``)."""
+    definition canary, in a delivered alert (``alertsink``). The definition note (a value
+    masking leaves visible) only in the answers of the definition views."""
     values = [*ctx.hidden, *(repo_password(ctx.master_key, r) for r in ctx.repos.values())]
     ctx.api.call("GET", "/audit?limit=500")
     for stack_id in ctx.stacks.values():
@@ -866,7 +874,9 @@ def check_leaks(ctx: Ctx, full_run: bool) -> None:
             ctx.api.call("GET", f"/alerts/{alert['id']}")
     for where, text in ctx.api.answers:
         check_no_leak(f"the answer of {where}", text, values)
-    values += [*ctx.secrets, ctx.master_key]
+        if not DEFINITION_VIEW.match(where):
+            check_no_leak(f"the answer of {where}", text, [DEFINITION_NOTE])
+    values += [*ctx.secrets, ctx.master_key, DEFINITION_NOTE]
     central = (ctx.stack.container("app"), ctx.stack.container("caddy"))
     texts = {n: ctx.stack.logs(n) for n in central}
     for node in ctx.nodes.values():
@@ -933,6 +943,6 @@ def test_backup(
             restore.test_restore(ctx, c, Path(work))
         if part not in ("rounds", "restore"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
-            recovery.test_recovery(ctx)
+            recovery.test_recovery(ctx, full_run=not part)
         check_leaks(ctx, full_run=not part)
         ctx.alerts.close()
