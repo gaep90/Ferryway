@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { walk } from "./walk";
+import { bareProblems, walk } from "./walk";
 
 const ADMIN = "admin-example";
 const PASSWORD = `e2e-${randomBytes(18).toString("base64url")}`;
@@ -120,15 +120,26 @@ async function stepUp(page: Page, totp: Totp, mentions: string) {
 
 test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", async ({ page }) => {
   const problems = watchErrors(page);
+  // P18 before sign-in: each wizard step, the restore form and the sign-in steps in both languages.
+  const bare: string[] = [];
   let totp!: Totp;
 
   await test.step("setup wizard", async () => {
     await page.goto("/");
     await expect(page.getByTestId("step-title")).toHaveText("Setup code");
+    bare.push(...(await bareProblems(page, "setup code")));
+    // "Restore an existing installation": the form only (nothing is sent), then back.
+    await page.getByTestId("setup-code").fill(env("FW_SETUP_CODE"));
+    await page.getByTestId("restore-start").click();
+    await expect(page.getByTestId("restore-key")).toBeVisible();
+    bare.push(...(await bareProblems(page, "restore an existing installation")));
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByTestId("step-title")).toHaveText("Setup code");
     await page.getByTestId("setup-code").fill(env("FW_SETUP_CODE"));
     await page.getByRole("button", { name: "Continue" }).click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Administrator");
+    bare.push(...(await bareProblems(page, "administrator")));
     await page.getByLabel("Username", { exact: true }).fill(ADMIN);
     await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
     await page.getByLabel("Repeat the password", { exact: true }).fill(PASSWORD);
@@ -137,23 +148,28 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("step-title")).toHaveText("Two-factor sign-in");
     await expect(page.getByRole("img", { name: "QR code to add Ferryway to an authenticator app" })).toBeVisible();
     totp = new Totp((await page.getByTestId("totp-secret").innerText()).replace(/\s/g, ""));
+    bare.push(...(await bareProblems(page, "two-factor sign-in")));
     await page.getByTestId("totp-input").fill(await totp.next());
     await page.getByRole("button", { name: "Confirm code" }).click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Recovery codes");
     await expect(page.getByTestId("recovery-codes").locator("li")).toHaveCount(10);
+    bare.push(...(await bareProblems(page, "recovery codes")));
     await page.getByTestId("recovery-ack").check();
     await page.getByTestId("recovery-continue").click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Master key");
+    bare.push(...(await bareProblems(page, "master key")));
     await page.getByTestId("mk-generate").click();
     const cells = page.getByTestId("mk-groups").locator("li > span:last-child");
     await expect(cells).toHaveCount(13);
+    bare.push(...(await bareProblems(page, "master key shown")));
     const groups = await cells.allInnerTexts();
     await page.getByTestId("mk-ack").check();
     await page.getByTestId("mk-to-confirm").click();
     const inputs = page.locator("[data-testid^='mk-group-']");
     await expect(inputs).toHaveCount(2);
+    bare.push(...(await bareProblems(page, "master key confirmation")));
     for (const input of await inputs.all()) {
       const n = Number((await input.getAttribute("data-testid"))!.replace("mk-group-", ""));
       await input.fill(groups[n - 1]!.trim());
@@ -161,22 +177,27 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await page.getByTestId("mk-confirm").click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Settings");
+    bare.push(...(await bareProblems(page, "settings")));
     await page.getByTestId("globals-host").fill(AGENT_HOST);
     await page.getByTestId("globals-port").fill(AGENT_PORT);
     await page.getByRole("button", { name: "Save settings" }).click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Finish");
+    bare.push(...(await bareProblems(page, "finish")));
     await page.getByTestId("finish").click();
     await expect(page.getByTestId("setup-done")).toBeVisible();
+    bare.push(...(await bareProblems(page, "setup done")));
     await page.getByRole("button", { name: "Go to sign in" }).click();
   });
 
   await test.step("sign in with password and TOTP", async () => {
     await expect(page.getByTestId("login-title")).toHaveText("Sign in to Ferryway");
+    bare.push(...(await bareProblems(page, "sign in")));
     await page.getByTestId("login-username").fill(ADMIN);
     await page.getByTestId("login-password").fill(PASSWORD);
     await page.getByTestId("login-submit").click();
     await expect(page.getByTestId("login-title")).toHaveText("Two-factor code");
+    bare.push(...(await bareProblems(page, "sign-in code")));
     await page.getByTestId("totp-input").fill(await totp.next());
     await page.getByTestId("code-submit").click();
     // The user menu at the bottom of the sidebar names the signed-in user.
@@ -434,5 +455,6 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(row).toHaveCount(0);
   });
 
+  expect(bare).toEqual([]);
   expect(problems).toEqual([]);
 });

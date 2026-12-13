@@ -261,4 +261,6 @@ of a stack, operation, alert, round and round run, the restore wizard, a missing
 in English and again in Italian. Each screen fails on `<html lang>` not matching, on a catalog
 key shown as text, and in Italian on any text node or label attribute (`placeholder`, `title`,
 `aria-label`, `alt`) equal to an English message whose Italian differs (code, logs and the
-audit table's action codes excepted).
+audit table's action codes excepted). The screens before sign-in (every setup wizard
+step, the "restore an existing installation" form, both sign-in steps) are checked the same way
+in Italian and English through the page's language switcher, without reloading the wizard.

@@ -102,3 +102,17 @@ export async function walk(page: Page, lang: string, paths: string[]): Promise<s
   }
   return problems;
 }
+
+/** A screen before sign-in (setup wizard, restore form, sign-in) in Italian then English, through
+ * the page's own language switcher (nothing is reloaded: the wizard keeps its state). The page is
+ * left in English; returns the problems of both languages. */
+export async function bareProblems(page: Page, where: string): Promise<string[]> {
+  const select = page.locator("header select");
+  const problems: string[] = [];
+  for (const lang of ["it", "en"]) {
+    await select.selectOption(lang);
+    await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    for (const p of await screenProblems(page, lang)) problems.push(`${lang} ${where}: ${p}`);
+  }
+  return problems;
+}
