@@ -18,7 +18,7 @@ Acceptance tests of phase 1 (the specification) closed here, with real container
 - P3, data part: a revoked node can no longer read or write data.
 
 The rounds (``rounds.py``: P4 scheduled part, P10, P11) run on the same nodes right after P4,
-the restore (``restore.py``: P12, P13) last.
+the restore (``restore.py``: P12, P13) and the recovery (``recovery.py``: P15, P16) last.
 
 Fixtures (invented names and values), in two node engines of their own (``bnode``, ``bnode2``):
 
@@ -88,6 +88,9 @@ FRESH_BYTES = 24 * 1024 * 1024  # about 48 s at that rate: always running when a
 FINAL = ("succeeded", "failed", "cancelled", "skipped")
 SERVICE_PREFIX = "ferryway-backup-"
 RESTIC = "restic --no-lock --no-cache"  # read-only mount: no lock file, no cache folder
+# An invented secret in the Compose fixture's definition (P17): only the clear view of the
+# definition and the stack's own containers may show it.
+DEFINITION_CANARY = "e2e-def-" + secrets.token_urlsafe(18)
 
 
 @dataclass
@@ -161,6 +164,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    environment:
+      APP_TOKEN: {DEFINITION_CANARY}
     volumes:
       - ./files:/srv/files
 volumes:
@@ -877,14 +882,16 @@ def test_backup(
     relogin: Callable[[], None],
     extra: list[str],
 ) -> None:
-    """Backup, rounds and restore. ``FW_E2E_PART=rounds`` or ``restore`` (development only)
-    runs the setup and only that part."""
-    import restore  # here: restore and rounds import this module
+    """Backup, rounds, restore and recovery. ``FW_E2E_PART=rounds``, ``restore`` or
+    ``recovery`` (development only) runs the setup and only that part."""
+    import recovery  # here: recovery, restore and rounds import this module
+    import restore
     import rounds
 
     part = os.environ.get("FW_E2E_PART", "")
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
+    ctx.hidden.append(DEFINITION_CANARY)
     # Stage 4 points the agent image at its Portainer registry; the shown commands of this part
     # must name the default image again (``Stack.adapt_command`` replaces it with this build).
     image = {"agent_image": DEFAULT_AGENT_IMAGE}
@@ -904,16 +911,19 @@ def test_backup(
         ):
             assert key in found, sorted(found)
             prepare_stack(ctx, key, found[key]["id"], dest)
-        if part != "restore":
+        if part not in ("restore", "recovery"):
             check_p4(ctx, c)
             # Both nodes still connected: P3 below revokes node D.
             rounds.test_rounds(ctx, c, d)
-        if part not in ("rounds", "restore"):
+        if part not in ("rounds", "restore", "recovery"):
             check_p8_p9_p3_p5(ctx, c, d)
             check_p6(ctx, c)
             check_p7(ctx, c)
             check_after_faults(ctx, c)
-        if part != "rounds":
-            # Last: mode 3 moves the Compose stack off node C.
+        if part not in ("rounds", "recovery"):
+            # Mode 3 moves the Compose stack off node C.
             restore.test_restore(ctx, c, Path(work))
+        if part not in ("rounds", "restore"):
+            # Last: the central's database is deleted and rebuilt from the catalog copy.
+            recovery.test_recovery(ctx)
         check_leaks(ctx)

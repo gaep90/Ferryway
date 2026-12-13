@@ -11,6 +11,7 @@ FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
 FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
+FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
 ```
 
 ## How it runs
@@ -218,6 +219,38 @@ trees are compared entry by entry: type, mode, owner, group, modification time (
   takes the Portainer route, the stack is created in Portainer on that environment, runs
   healthy with the same volume tree, and the Ferryway stack is linked to the Portainer stack.
 
+Recovery, API test (`recovery.py`, stage 11), run after the restore. `./dev e2e` builds the
+offline tool `ferryway-recover` from `tools/recover` (static, `.cache/e2e-bin`) for it. The source
+is a fresh copy of `fw-e2e-bapp` on the node that holds it, then a catalog copy on every
+destination ("copy now") and a first comparison.
+
+- P16, with app and Caddy stopped: the tool (master key on standard input) gives the catalog
+  password; plain restic 0.20.0 dumps the newest catalog from the local destination; its
+  `repositories` table names the stack's repository and `backup_copies` the copy; the tool gives
+  the repository password (a bad key is refused, nothing printed); restic restores the volume's
+  folder of the copy (`<snapshot id>:/data/volumes/<volume>`) into a new Docker volume: same
+  tree as at copy time.
+- P15: the SQLite file and its `-wal`/`-shm` deleted from the data volume (the master key file
+  kept), the central started: setup mode with a new setup code; "restore an existing
+  installation" through the API (a wrong master key refused with `master_key_wrong`), same CA,
+  comparison without difference; the same user signs in with the same password and TOTP; every
+  node connected before reconnects on its own (agent containers not restarted, no new
+  enrolment), a revoked node stays revoked; a backup to the local and one to the SFTP
+  destination succeed; a second comparison is still clean.
+- P17: the Compose fixture carries an invented secret in an `environment` value; it is in the
+  clear view of the definition (positive control) and nowhere else: masked views, audit exports
+  (CSV, JSON), the catalog, the database files of the data volume, `restic snapshots --json` of
+  every repository; nor are the derived passwords, node keys, the SFTP password, the Portainer
+  key or the master key. `check_leaks` then scans every API answer and log of the run.
+
 Browser test, stage 8 and 10 pages: a disabled round made in the round editor (time, every day,
 the Compose fixture) appears in the list in English and Italian; the Restore and Activity pages
 open without browser errors or 5xx answers.
+
+Browser test, P18 (`web/e2e/walk.ts`): a local destination is added and the round is run now
+(an operation, a copy, a round run, its alert), then every route of the router (lists, details
+of a stack, operation, alert, round and round run, the restore wizard, a missing page) is opened
+in English and again in Italian. Each screen fails on `<html lang>` not matching, on a catalog
+key shown as text, and in Italian on any text node or label attribute (`placeholder`, `title`,
+`aria-label`, `alt`) equal to an English message whose Italian differs (code, logs and the
+audit table's action codes excepted).

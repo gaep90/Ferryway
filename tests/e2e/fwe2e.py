@@ -189,6 +189,7 @@ class Api:
         headers: dict[str, str] | None = None,
         expect: int | tuple[int, ...] = (200, 201, 204),
         clear: bool = False,
+        raw: bool = False,
     ) -> Any:
         data = json.dumps(body).encode() if body is not None else None
         url = self.base + "/api/v1" + path  # always the http:// URL of the app
@@ -212,6 +213,8 @@ class Api:
         wanted = (expect,) if isinstance(expect, int) else expect
         if status not in wanted:
             raise ApiError(method, path, status, text)
+        if raw:  # a download (CSV, JSON file): the text as it came
+            return text
         return json.loads(text) if text else None
 
 
