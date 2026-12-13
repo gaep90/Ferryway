@@ -1,0 +1,181 @@
+# Backups and rounds
+
+## What a backup does
+
+For each backup of a stack, the central and the agent go through these steps, shown on the
+operation's page:
+
+1. **Preparation.** The central checks the stack, the node and the destination. If the
+   destination cannot be reached, is disabled or has less than 1 GiB free, or if the repository
+   is missing or does not open with its password, the backup fails here and **the stack is not
+   stopped**.
+2. **Stop.** The agent writes its journal on disk, then stops the stack's containers in reverse
+   dependency order.
+3. **Copy.** A short-lived service container on the node runs restic on the included volumes and
+   bind folders, mounted read-only. restic encrypts the data on the node; only changes since the
+   previous copy are sent.
+4. **Restart.** The agent starts again the containers that were running before, **in every
+   case**: success, error, timeout, cancellation, lost connection, agent or node restart.
+5. **Health check.** The agent waits until the containers are running and, for those with a
+   health check, healthy, up to the stack's **Health wait** (default 5 minutes).
+6. **Metadata.** The central adds the stack's definition and a manifest (what was copied) to the
+   same repository, linked to the copy. If that write fails, the data is safe and the metadata is
+   tried again every 10 minutes (**Metadata pending**).
+
+Backups always stop the stack, databases included: data is copied cold.
+
+### The downtime limit
+
+Each stack has a **Downtime limit** (default 30 minutes, stack page, tab **Settings**). It runs
+from the first stop until the copy ends. When it is reached, the copy is stopped, the stack is
+started again and no copy is kept. The **Backups** tab warns about a first copy, which sends
+everything: it shows how much data the limit covers at the speed measured on that node (or an
+estimate before the first copy), with a link to **Raise the limit**.
+
+### If the stack does not come back
+
+If the stack is not healthy after the restart, the copy is still valid, and the critical alert
+**Stack not running after an operation** opens. Check the stack at once.
+
+### Complete and incomplete copies
+
+A copy is **Complete** when every file was read. When some files could not be read (for example
+because of their permissions), the copy is **Incomplete**: it is kept, the files are
+listed on the operation's page (up to 100), and the alert **Incomplete copy** opens. An incomplete
+copy counts as a failure for its round: see [Run results](#run-results).
+
+## Back up by hand
+
+On the stack page, tab **Backups**, **Back up now** (administrators). If the node is busy with
+another long operation or is not connected, the backup waits in the queue and starts when the
+node is free. Follow it on the **Activity** page.
+
+The **Backups** tab also lists:
+
+- **Copies**: date, kind (**Scheduled**, **Manual**, **Before a restore**), size, data added to
+  the destination, downtime and state. Each copy has a **Restore** link (administrators).
+- **Downtime history**: how long the stack stayed stopped at each backup.
+- **Rounds**: the rounds the stack belongs to, with its position and the next run.
+- **Restores**: the restore in progress, the last restores and **Restore this stack**.
+
+## One operation per node
+
+A node runs one long operation (a backup or a restore) at a time. Other backups for that node
+wait on the central. Different nodes work in parallel.
+
+## The Activity page
+
+**Activity** lists the operations running, waiting and finished on every node, with filters for
+state and type. States: **Waiting**, **Sent**, **Running**, **Succeeded**, **Failed**,
+**Cancelled**, **Skipped**, **Outcome unknown**.
+
+An operation's page shows its steps, progress (what has been read from the volumes, not what has
+reached the destination), the log with a level filter, the result (copy, size, data added,
+real downtime, unreadable files) and, for a failure, **What happened** with what to do.
+
+- **Cancel**: if the stack is stopped, the node stops the copy and starts the stack again. A copy
+  that is not finished is not kept.
+- **Outcome unknown**: the node stopped reporting during the operation. The stack may still be
+  stopped or already running again. Ferryway starts no other backup of that stack until the node
+  reports the real outcome, and opens the alert **Operation outcome unknown for over an hour**
+  after an hour. When the node reconnects, the agent reports from its journal. If you know the
+  operation ended (for example the node was reinstalled), **Close as failed** (typed stack name
+  and a fresh code); a late report from the node is still recorded.
+
+Operations are kept for 180 days.
+
+## Backup rounds
+
+A **round** backs up a list of stacks at a set time. Open **Rounds → New round**:
+
+| Field | Meaning |
+| --- | --- |
+| **Name** | 1 to 100 characters, unique |
+| **Time** | `HH:MM`, 24-hour, in the round's time zone |
+| **Days** | Every day, Monday to Friday, or any set of days |
+| **Time zone** | By default the installation time zone. Each round keeps the zone it was saved with |
+| **Stacks, in order** | Up to 500 stacks. Stacks of the same node are backed up in this order, one at a time |
+| **Heartbeat** | Optional addresses called at the end of the round (see below) |
+| **Enabled** | A disabled round does not run at its time; it can still be run by hand |
+
+The editor shows the **Next runs**, including how daylight saving changes are handled: when the
+time does not exist on a day (clocks go forward), the editor says when the round runs instead;
+when it occurs twice (clocks go back), the round runs once, at the first.
+
+Before saving, the editor warns about what would go wrong at the next run: a stack also in
+another round at the same time, a stack without a destination, a node not connected now, a stack
+missing from its node, more nodes than can work at once.
+
+### How a round runs
+
+- Stacks of the same node go one after the other, in the order of the list. Different nodes work
+  in parallel, at most **Nodes working at the same time in a round** (default 2).
+- A backup of the round that cannot start because its node is busy is skipped after the
+  **Longest wait for a busy node** (default 60 minutes), so a stack is never stopped hours after
+  the round time.
+- A stack is skipped (with the reason shown) when it is missing from its node, its node is
+  unreachable or revoked, a restore of it is in progress, its previous backup is still queued or
+  running, or the outcome of its previous backup is unknown.
+- **If the central is off at the round time, the round is skipped**: it is not started late when
+  the central comes back. The run is recorded **Skipped** with the reason, the alert **Round
+  skipped** opens and the failure heartbeat address is called. A run is also skipped, and not
+  started late, when the central was not working at that time (host suspended or overloaded).
+- After the round, the central removes the copies that the stacks' retention rules no longer keep
+  (see [Retention](retention-and-checks.md)) and then writes the catalog copy.
+- At the end, an **End of round summary** notice lists the stacks that succeeded, failed and were
+  skipped, with duration and downtime for each.
+
+Both round settings are on the **Rounds** page, card **Round settings** (administrators):
+**Nodes working at the same time in a round** (1 to 16, default 2) and **Longest wait for a busy
+node** (5 to 720 minutes, default 60).
+
+### Run results
+
+| Status | Meaning |
+| --- | --- |
+| **Succeeded** | Every stack succeeded with a complete copy |
+| **Partly failed** | Some stacks did not succeed |
+| **Failed** | No stack succeeded |
+| **Cancelled** | An administrator cancelled the run |
+| **Skipped** | The run was not started (central off, central not working, or an internal error) |
+
+A stack whose copy is incomplete does not count as succeeded: a round with an incomplete copy is
+never **Succeeded** and does not call the success heartbeat address.
+
+The round page shows the next runs and the **Run history**. Each run's page shows the nodes, the
+stacks with their state, reason, duration and downtime, and a **Back up now** button per stack.
+
+- **Run now** starts the round at once.
+- **Cancel run**: stacks not started yet are cancelled. Backups already sent to a node go on; each
+  can be cancelled on the Activity page.
+- **Delete** (typed round name): the round no longer runs. Its history stays. A run in progress
+  goes on only with the backups already sent.
+
+### Heartbeat addresses
+
+At the end of a round Ferryway can call an address of an external monitor, for example a push
+monitor of Uptime Kuma (`https://monitor.example.test/api/push/<token>`):
+
+- **Address when every stack succeeded**: called only when every stack of the round succeeded
+  with a complete copy. If the call does not arrive in time, the monitor raises its own alarm,
+  which also covers a central that is down.
+- **Address when a stack did not succeed** (optional): called otherwise, including for a round
+  skipped because the central was off.
+
+Each call is an HTTP `GET` with a 10-second timeout; redirects are not followed; any 2xx answer
+counts as success. A failed call is tried again after 10, 30 and 90 seconds. The run page shows
+the heartbeat result.
+
+The addresses contain the monitor's token: they are stored encrypted, never shown again, never
+logged and never returned by the API. To change one, use **Replace** or **Remove** in the
+editor.
+
+The central's own health can also be watched from outside: see
+[the health endpoint](alerts.md#the-health-endpoint).
+
+## After a recovery of the central
+
+A central rebuilt from its catalog copy keeps rounds (and the removal of old copies) suspended
+until an administrator confirms that the old central is off, so that two centrals never work on
+the same repositories. While suspended, each run is recorded **Skipped** with that reason and no
+heartbeat is sent. See [Catalog copy and recovery](recovery.md).

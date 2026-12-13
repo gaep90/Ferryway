@@ -1,0 +1,205 @@
+# Catalog copy and recovery
+
+What to do when the central, its database or its machine is lost, and how to get the data of a
+stack back with plain restic when Ferryway itself is not available.
+
+All names and paths below are examples (`example.test`, `/mnt/nas`).
+
+## What you need to keep
+
+- **The master key.** 52 letters and digits in 13 groups of 4, shown once by the setup wizard.
+  Keep it outside Ferryway: a password manager, or a printed copy in a safe place, ideally both.
+  Every backup and the catalog copy are encrypted with keys derived from it. **Without the master
+  key no backup can be read, by anyone.**
+- **Access to at least one destination**: the NAS folder, SMB share, SFTP or FTP account or S3
+  bucket where Ferryway writes, with its credentials.
+
+## What Ferryway saves for you
+
+On every destination, under the Ferryway folder (default `ferryway/`):
+
+| Folder | Content | Password |
+| --- | --- | --- |
+| `repos/<repository-id>/` | One restic repository per stack, named by a random id so the destination learns nothing about your stacks | Derived from the master key and the repository id |
+| `catalog/` | The **catalog copy**: one restic repository holding encrypted copies of the central's whole database | Derived from the master key |
+
+The catalog copy contains nodes, stacks, rounds, destinations (with their credentials,
+encrypted), copies, stack definitions (encrypted), users with their password hashes and
+two-factor secrets (encrypted), settings, the audit log and the certificate authority of the
+agents. It does not contain sign-in sessions or one-time enrolment tokens.
+
+Each copy of a stack in its repository also holds, next to the data, the stack's definition and a
+small manifest (stack, node, what was copied), so a repository can be understood without the
+catalog.
+
+### When the catalog copy is written
+
+- A few minutes after a configuration change (5 minutes after the last change, at most 30
+  minutes after the first one), and after every backup round. An identical catalog is not
+  written again.
+- To every enabled destination. The last 30 versions are kept on each; older ones are removed.
+- A failed copy is tried again after 15 minutes, and the alert **Catalog copy failed** opens.
+- If the catalog copy on a destination that already had one disappears (for example a folder
+  that is no longer mounted), Ferryway does not silently start a new one: the copy fails with "the
+  catalog copy is missing". Fix the mount; if the destination was emptied on purpose, use
+  **Create a new catalog copy here**.
+
+**Settings → Catalog copy** (administrators) shows the last copy on each destination and why a
+copy failed, writes one at once (**Copy now**), and shows the last comparison between the catalog
+and the destinations (**Compare again**).
+
+## What to do, case by case
+
+| What is lost | What you need | What to do |
+| --- | --- | --- |
+| The central's database | Master key and one destination | Install a new central, then **Restore an existing installation** |
+| The central's machine | Master key and one destination | The same, on a new machine |
+| A node | Another node with an agent | Restore the stack on the other node (mode **Full stack on another node**, see [Restore](restore.md)) |
+| Portainer | Nothing | Backups and restores go on; the definitions are in the catalog and in every copy |
+| The central and every catalog copy | Master key and destination access | The offline tool and plain restic (below) |
+| The master key, central still running | The central | The key file is still on the central (`master.key` in the `data` volume): copy it again to a safe place. The interface never shows it a second time |
+| The master key and the central | Nothing | The backups cannot be read any more |
+
+## Rebuild the central: "Restore an existing installation"
+
+**Make sure the old central is off for good** before you start. A rebuilt central is a full copy
+of the old one: if both run, both work on the same repositories.
+
+1. Install a new central as described in the [installation guide](../install.md). If you can,
+   give it the **same address** the agents used before (the same DNS name or IP address).
+2. Make the destination available to the new central as a folder. This version's form opens only
+   a folder mounted in the central's container: for a local or NFS destination, bind it in as in
+   the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
+   with a tool of your choice and bind the mount point in the same way.
+3. Open the web interface. Enter the setup code printed in the central's log, then choose
+   **Restore an existing installation** instead of continuing.
+4. Type the **Master key** (spaces, dashes and lower case do not matter), the **Folder** (the
+   absolute path inside the container) and the **Ferryway folder** (`ferryway` unless you changed
+   it). Click **Find the newest catalog**. Ferryway shows the date of the newest catalog
+   version, the Ferryway version that wrote it and how many users, nodes and stacks it holds.
+   - "No catalog copy was found there": check the folder and the Ferryway folder name.
+   - "This master key does not open the catalog": the key is not the one of this installation.
+   - "This catalog was written by a newer Ferryway": install that version (or a newer one) and
+     restore again. A catalog from an older version is upgraded during the restore.
+5. **Restore this catalog.** Ferryway rebuilds its database from the catalog in one step: if
+   anything fails, nothing is changed and the wizard stays open. Then it writes the master key
+   file, loads the certificate authority and leaves setup mode. Anything created earlier in this
+   wizard (such as an administrator) is replaced.
+6. **Sign in** with your usual username, password and two-factor code: users come back with the
+   catalog.
+7. **Agents.** If the central's address is the same, the agents reconnect on their own: the
+   certificate authority came back with the catalog, so their certificates are still valid. If
+   the address changed, run the installation command again on each node.
+8. **Differences.** At the end Ferryway compares the catalog with what the destinations hold and
+   lists the differences: repositories that are missing, that do not open with the master key or
+   that the catalog does not know, copies the catalog records but a repository does not have, and
+   copies made after the catalog copy. The report stays available in **Settings → Catalog copy**.
+
+### After the rebuild: rounds and cleanup stay suspended
+
+The rebuilt central does not run backup rounds, nor remove old copies, until an administrator
+confirms that the old central is off. This protects your repositories if the old central is in
+fact still running somewhere. Until then, each round run is recorded **Skipped** with that reason
+and the alert **Round skipped** stays open. Confirm only once you are sure the old machine is
+stopped and will not start again.
+
+The restore is offered only while the new central is in setup mode. If the wizard already
+created a new master key on this machine, Ferryway refuses to restore with a different one:
+delete the new key file (`master.key` in the `data` volume) and restart the central first.
+
+### Try it before you need it
+
+Try the rebuild once after installing Ferryway, but **never point a test central at the real
+destinations**. A restored central holds the real destinations with their credentials and, once
+running, writes its own catalog copies (and removes old versions) there. Instead, copy the
+`catalog/` folder of one destination to a scratch folder on a spare machine that cannot reach the
+real destinations (no NAS mount, no network route to the SFTP or S3 servers), restore from that
+copy, check the result, then stop and delete the test central.
+
+## Without Ferryway: the offline tool and plain restic
+
+Every repository is a standard restic repository. With the master key, the offline tool
+`ferryway-recover` gives the restic password of a stack repository or of the catalog. It needs
+neither the central nor the network, and it reads the master key only from standard input (a
+file or a pipe), never from the command line. How to build it and all its options:
+[`tools/recover/README.md`](../../tools/recover/README.md).
+
+The examples use restic and a local folder as the destination. For another kind of destination
+use the matching restic repository address (for example
+`sftp:backup@nas.example.test:/srv/ferryway/...` or `s3:https://s3.example.test/bucket/...`; see
+the restic documentation, "Preparing a new repository"). Work as a user whose files others cannot
+read (`umask 077`), and delete the password files at the end. `master.key` below is a file that
+holds the master key (the central's key file, or the key typed into a file).
+
+### 1. Find the repository of the stack
+
+**With the catalog.** Get the catalog password, list the catalog versions and save the newest:
+
+```sh
+umask 077
+ferryway-recover catalog-password < master.key > catalog.pass
+restic -r /mnt/nas/ferryway/catalog --password-file catalog.pass snapshots --tag ferryway-catalog
+restic -r /mnt/nas/ferryway/catalog --password-file catalog.pass \
+  dump --tag ferryway-catalog latest /ferryway-catalog.json > catalog.json
+```
+
+`catalog.json` is the whole database as JSON. It holds password hashes and encrypted secrets:
+keep it private and delete it afterwards. Its `repositories` table maps each stack (`stack_id`)
+to its repository id.
+
+**Without the catalog.** List the repository folders: each name is a repository id.
+
+```sh
+ls /mnt/nas/ferryway/repos/
+```
+
+Then read the manifest of the newest copy of a repository (step 2 gives its password) to see
+which stack it belongs to:
+
+```sh
+restic -r $REPO --password-file repo.pass dump --tag fw-kind=meta latest /ferryway/manifest.json
+```
+
+### 2. Open the repository
+
+```sh
+REPO=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
+ferryway-recover repo-password --repository 0190f1a2-0000-7000-8000-00000000abcd \
+  < master.key > repo.pass
+restic -r $REPO --password-file repo.pass snapshots
+restic -r $REPO --password-file repo.pass ls latest /data/volumes
+```
+
+Each backup is two restic snapshots: the data (tag `fw-kind=data`), with volumes under
+`/data/volumes/<volume name>` and bind folders under `/data/binds/<host path>`, and the
+metadata (tag `fw-kind=meta`), with the manifest and the definition under `/ferryway/`.
+
+### 3. Restore one volume
+
+```sh
+restic -r $REPO --password-file repo.pass restore latest --tag fw-kind=data \
+  --target /srv/restore --include /data/volumes/app_data
+```
+
+The files land in `/srv/restore/data/volumes/app_data`. Pick an older copy by replacing `latest`
+with an id from `restic snapshots`.
+
+Put the files back into the Docker volume while the stack is stopped, then start it again:
+
+```sh
+docker run --rm -v app_data:/dst -v /srv/restore/data/volumes/app_data:/src:ro \
+  alpine cp -a /src/. /dst/
+```
+
+Finally remove the password files and the restored copy:
+
+```sh
+rm catalog.pass repo.pass catalog.json
+rm -r /srv/restore
+```
+
+## Checks before you need them
+
+- Keep the master key in two places, at least one of them offline.
+- After the installation, run the "Without Ferryway" procedure once for one small volume.
+- Try the rebuild of the central on a spare machine, from a copy of the `catalog/` folder.

@@ -1,0 +1,74 @@
+# Concepts
+
+The words Ferryway uses, how the pieces fit together and how the web interface is organised.
+
+## Words
+
+| Word | Meaning |
+| --- | --- |
+| **Central** | The web application that runs everything: catalog, rounds, destinations, users. One per installation, on a machine of its own. |
+| **Agent** | The small container on each Docker host. It runs only the fixed operations the central asks for. |
+| **Node** | A Docker host with an agent. |
+| **Stack** | A set of containers backed up and restored together: a Compose project, a Portainer stack or a single standalone container. In this manual "stack" means any of the three. |
+| **Definition** | What is needed to recreate a stack: Compose files and `.env`, the Portainer stack, or the container description read from Docker. |
+| **Destination** | Where backups are stored: a local folder or NFS mount, an SMB share, an SFTP or FTP server, an S3 bucket. |
+| **Repository** | The encrypted restic archive of one stack on its destination. Each stack has its own. |
+| **Copy** | One backup of a stack at a given moment: its data plus its definition. |
+| **Round** | A backup plan: a list of stacks, in order, backed up at a set time on set days. |
+| **Heartbeat** | A call to an address of your choice at the end of a round, so that a monitor outside Ferryway knows the backups ran. |
+| **Master key** | The key created at the first installation, shown once, from which every other key is derived. |
+| **Catalog** | The central's database: nodes, stacks, copies, users, settings. An encrypted copy of it is kept on every destination. |
+
+## How the pieces fit together
+
+- The **agent** on each node opens one connection to the central's agent port (8443) and keeps
+  it open. The central sends operations over it: read the inventory, read a definition, back up,
+  restore, stop or start a stack. The agent accepts nothing else, and never from anyone but the
+  central.
+- A **backup** stops the stack, then a short-lived service container on the node runs restic on
+  the stack's volumes and bind folders. restic encrypts the data on the node and sends it through
+  the central to the destination. The agent starts the stack again in every case and waits until
+  it is healthy. Then the central adds the stack's definition and a manifest to the same
+  repository, linked to that copy.
+- **Only the central writes to destinations** and only the central knows their credentials.
+  Nodes can add data to their own stacks' repositories during their own operations, but cannot
+  delete or overwrite anything. Removing old copies (retention, pruning) is the central's job.
+- A node runs **one long operation at a time** (a backup or a restore). Other work for that node
+  waits its turn on the central.
+- **Portainer** is optional. If you register a Portainer instance, Ferryway reads the definitions
+  of Portainer stacks from it, can install agents through it and can recreate stacks through it
+  during a restore. Backup data never goes through Portainer.
+
+## The web interface
+
+The sidebar has four groups:
+
+| Group | Pages |
+| --- | --- |
+| (top) | **Overview** |
+| Work | **Stacks**, **Rounds**, **Activity**, **Restore** |
+| Infrastructure | **Nodes**, **Destinations** |
+| System | **Alerts**, **Users**, **Audit log** (administrators), **Settings** |
+
+- The sidebar can be collapsed; on a phone it opens as a drawer.
+- The interface is in English and Italian. Each user picks a language in **Settings**; it is
+  stored with the account. Light and dark themes are available (stored in the browser).
+- States are always shown with text and an icon, never by colour alone.
+- Lists that change by themselves (Nodes, Stacks, Activity) refresh every few seconds while the
+  page is open. If a refresh fails, a notice says the list may be out of date.
+- **Overview** is a placeholder in this version: use the Stacks, Rounds, Activity and Alerts
+  pages to see the state of your backups.
+- **Alerts** in the sidebar shows the number of unread alerts.
+
+## Roles in one line
+
+Administrators can do everything. Observers see status, copies, activity and alerts, but cannot
+change anything, start operations or see stack definitions. See
+[Users and access](users-and-access.md).
+
+## Limits of this version
+
+- One destination per stack. Copying backups to a second destination comes in a later version.
+- No automatic restore tests yet.
+- Locally built images are not copied: when a stack is recreated on another node, its images
+  must be pullable there or loaded by hand.

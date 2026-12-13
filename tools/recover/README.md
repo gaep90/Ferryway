@@ -3,7 +3,7 @@
 Offline tool: derives restic passwords from the master key, so a backup (or the central's
 catalog copy) can be opened with plain restic when the central is gone. It needs neither the
 central nor network access. The full procedure, from the catalog to one restored volume, is in
-[`docs/recovery.md`](../../docs/recovery.md).
+[the user manual, "Catalog copy and recovery"](../../docs/manual/recovery.md).
 
 Key format and derivation follow `docs/dev/stage2-design.md` (section "Keys"); the shared test
 vectors are in `testdata/key-derivation-vectors.json`.
