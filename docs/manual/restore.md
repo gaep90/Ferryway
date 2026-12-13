@@ -49,6 +49,9 @@ The wizard has five steps: **Copy**, **Mode**, **Target**, **Checks**, **Confirm
    **In place** and **Full stack on another node** ask you to type the stack name and a fresh
    code from your authenticator app. **Into new volumes** asks for neither.
 
+While a restore of a stack is open, backup rounds skip that stack (reason: a restore was in
+progress), and a waiting backup of it is skipped too.
+
 ### Host folders with device or setuid files
 
 Before anything is written into a folder of the node's own file system (a bind folder, or a
@@ -62,9 +65,6 @@ Cleaning the folder on the node does not help, because the refusal comes from th
 copy was written by a node: such files restored onto another host could give a node that was
 taken over root access there. To get the data, restore the copy **Into new volumes** (new Docker
 volumes, not host folders) and copy what you need by hand.
-
-While a restore of a stack is open, backup rounds skip that stack (reason: a restore was in
-progress), and a waiting backup of it is skipped too.
 
 ## In place
 
