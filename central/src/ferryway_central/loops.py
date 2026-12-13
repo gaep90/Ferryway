@@ -24,8 +24,12 @@ async def pause(stop: asyncio.Event, every: timedelta) -> bool:
 async def stop_task(
     stop: asyncio.Event, task: asyncio.Task[None], timeout: float = STOP_TIMEOUT
 ) -> None:
-    """Ask a loop to end at its next pause and wait for it; cancel it after ``timeout``."""
+    """Ask a loop to end at its next pause and wait for it; cancel it after ``timeout`` and
+    wait for that too (a task is never cancelled a second time before it has ended)."""
     stop.set()
     _, pending = await asyncio.wait({task}, timeout=timeout)
     for late in pending:
         late.cancel()
+    for late in pending:
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await late

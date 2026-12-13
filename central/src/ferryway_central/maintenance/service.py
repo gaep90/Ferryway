@@ -38,7 +38,7 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central import audit, settings_store
+from ferryway_central import audit, loops, settings_store
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, OperationStatus
 from ferryway_central.db.models_destinations import Destination, Repository
@@ -140,6 +140,7 @@ class MaintenanceService:
         self.running_since = running_since or utcnow()
         self._jobs: dict[str, list[Job]] = {"quick": [], "heavy": []}
         self._wake: dict[str, asyncio.Event] = {"quick": asyncio.Event(), "heavy": asyncio.Event()}
+        self._stopping = asyncio.Event()
         self._tasks: list[asyncio.Task[Any]] = []
         self._catalog_locks: dict[str, asyncio.Lock] = {}
         self._late_at: datetime | None = None
@@ -180,23 +181,33 @@ class MaintenanceService:
         self._tasks.append(asyncio.create_task(self._ticker()))
 
     async def close(self) -> None:
-        for task in self._tasks:
-            task.cancel()
-        for task in self._tasks:
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        """The ticker and the idle lanes end at once; a lane running a job has
+        :data:`loops.STOP_TIMEOUT` seconds to finish it, then it is cancelled (restic is
+        killed; the next start finds the operation and ends it). Never cancelled inside a
+        database read between jobs."""
+        self._stopping.set()
+        for wake in self._wake.values():
+            wake.set()
+        if self._tasks:
+            _, late = await asyncio.wait(self._tasks, timeout=loops.STOP_TIMEOUT)
+            for task in late:
+                task.cancel()
+            for task in late:
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
         self._tasks.clear()
 
     async def _ticker(self) -> None:
-        while True:
+        while not self._stopping.is_set():
             try:
                 await self.tick()
             except Exception:
                 log.exception("maintenance tick failed")
-            await asyncio.sleep(TICK.total_seconds())
+            if await loops.pause(self._stopping, TICK):
+                return
 
     async def _lane(self, lane: str) -> None:
-        while True:
+        while not self._stopping.is_set():
             try:
                 job = await self._take(lane)
             except Exception:
@@ -207,6 +218,9 @@ class MaintenanceService:
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._wake[lane].wait(), 15)
                 continue
+            if self._stopping.is_set():
+                self._jobs[lane].insert(0, job)  # not started: left as it was
+                return
             try:
                 await self._run(job)
             except Exception:

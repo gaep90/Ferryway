@@ -175,14 +175,20 @@ class ScheduleService:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._lock.acquire(), _CLOSE_WAIT)
             self._lock.release()
-        for task in list(self._tasks - self._hook_tasks):
+        # Each task is cancelled once and awaited before anything else is cancelled.
+        others = list(self._tasks - self._hook_tasks)
+        for task in others:
             task.cancel()
+        for task in others:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
         hooks = set(self._hook_tasks)
         if hooks:
             await asyncio.wait(hooks, timeout=max(0.0, deadline - loop.time()))
-        for task in list(self._tasks):
+        left = [task for task in self._tasks if not task.done()]
+        for task in left:
             task.cancel()
-        for task in list(self._tasks):
+        for task in left:
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
 
