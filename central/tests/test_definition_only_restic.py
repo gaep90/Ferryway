@@ -53,7 +53,9 @@ async def test_empty_data_snapshot(tmp_path: Path) -> None:
     assert len(snapshot_id) == 64 and not first.get("reused")
     (snap,) = await process.snapshots([f"fw-op={OP}", "fw-kind=data"])
     assert snap["id"] == snapshot_id and snap["hostname"] == NODE
-    assert sorted(snap["tags"]) == sorted([f"fw-stack={STACK}", f"fw-op={OP}", "fw-kind=data"])
+    assert sorted(snap["tags"]) == sorted(
+        [f"fw-stack={STACK}", f"fw-op={OP}", "fw-kind=data", f"fw-node={NODE}"]
+    )
     nodes = await process.ls(snapshot_id)
     assert nodes and all(n["type"] == "dir" for n in nodes)  # the leftover file is gone
     assert manifest.count_items([], [], nodes) == []

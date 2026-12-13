@@ -131,6 +131,18 @@ def _uuid(text: str) -> UUID | None:
         return None
 
 
+def included_data(comps: list[Component]) -> tuple[list[str], list[str]]:
+    """The volumes and bind folders a backup copies: present and included, sorted. Both empty:
+    the copy holds the definition only (owner decision of 11 Dec)."""
+    volumes = sorted(
+        c.key for c in comps if c.kind == ComponentKind.VOLUME.value and c.included and c.present
+    )
+    binds = sorted(
+        c.key for c in comps if c.kind == ComponentKind.BIND.value and c.included and c.present
+    )
+    return volumes, binds
+
+
 def _holds_docker_data(path: str, docker_root: str | None) -> bool:
     """``path`` contains the data directory of Docker (the agent's rule). containerd's data
     directory is an ordinary folder here (owner decision of 11 Dec)."""
@@ -785,12 +797,7 @@ class BackupService:
                     )
                 )
             )
-            volumes = sorted(
-                c.key for c in comps if c.kind == ComponentKind.VOLUME.value and c.included
-            )
-            binds = sorted(
-                c.key for c in comps if c.kind == ComponentKind.BIND.value and c.included
-            )
+            volumes, binds = included_data(comps)
             containers = sorted(c.key for c in comps if c.kind == ComponentKind.CONTAINER.value)
             docker_root = await db.scalar(
                 select(NodeInventory.docker_root_dir).where(NodeInventory.node_id == node_id)
@@ -1292,6 +1299,12 @@ class BackupService:
             if definition_only:
                 if op.status != OperationStatus.PENDING.value:
                     return True  # finalized while the snapshot was written (cancel, expiry)
+                if op.cancel_requested_at is not None:
+                    # Cancelled while the snapshot was written: the operation ends cancelled
+                    # and the orphan scan records the snapshot as a copy, as for an agent's.
+                    await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
+                    await db.commit()
+                    return True
                 summary["definition_only"] = True
                 op.sent_at = sent_at or now
             late = op.status in m.FINAL

@@ -166,11 +166,14 @@ Technical points settled here (none changes an owner decision).
     `/home/<user>/<folder>` (Compose projects often live there) and non-standard top-level
     directories (`/data`, `/volume1`). Refused with `system_path`. The `/etc` list is a deny list
     (best effort); paths are checked again on their real path (point 25). containerd's data
-    directory itself stays protected here although a backup may copy a bind on it (owner decision
-    of 11 Dec, which is about the backup): a restore writes with `--delete`, and the image content
-    there serves every other container. A bind on that directory is restored into a new volume
-    (mode 2); in place, and a recreated container that binds it, are refused (owner question). A
-    folder below it is an ordinary `/var/lib/<app>` folder.
+    directory and everything below it stay protected here although a backup may copy a bind on
+    them (owner decision of 11 Dec, which is about the backup): a restore writes with `--delete`,
+    and the image content and snapshots there serve every other container (writing a layer
+    changes every container that uses it). A bind on that directory or below it is restored into
+    a new volume (mode 2); in place, and a recreated container that binds it read-write, are
+    refused (owner question). The refusal shows in the targets check (`restore.data` check run)
+    before anything is stopped. A read-only bind below it is allowed on recreate; the directory
+    itself and its parents stay refused read-only too.
 20. **Network of the service containers.** Those that reach the repository join the agent
     container's network mode and networks; the probe, file writer and Compose containers have no
     network (Compose talks to the Engine through the socket; the Engine pulls).

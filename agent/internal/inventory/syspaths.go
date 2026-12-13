@@ -12,8 +12,8 @@ const DefaultDockerRootDir = "/var/lib/docker"
 // content and snapshots when Docker uses the containerd image store. It is not a
 // system folder (owner decision of 11 Dec): a bind on it is listed and copied
 // like any other. It is only kept away from the definition helper
-// (HelperRefused), and a restore never writes the directory itself
-// (restore.protectedPath).
+// (HelperRefused), and a restore never writes the directory nor anything below
+// it (restore.protectedPath).
 const ContainerdRootDir = "/var/lib/containerd"
 
 // Fixed list of system paths (specification, "cartelle in bind"; stage 4 design).

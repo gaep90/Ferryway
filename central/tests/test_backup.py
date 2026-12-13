@@ -624,7 +624,7 @@ def test_definition_only_copy(env: Env, node: EnrolledNode) -> None:
         assert {s["name"]: s["message"] for s in body["steps"]}["copy"] == "definition_only"
         backups = [c[1] for c in env.storage.restic_.calls if c[0] == "backup"]
         assert [b["tags"] for b in backups] == [
-            [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data"],
+            [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data", f"fw-node={node.node_id}"],
             [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=meta"],
         ]
         assert {b["host"] for b in backups} == {node.node_id}
@@ -642,6 +642,38 @@ def test_definition_only_copy(env: Env, node: EnrolledNode) -> None:
         serve_reads_until(env, ws, op2_id, "succeeded")
     assert env.alerts.events == []
     assert env.alerts.resolved == ["succeeded", "complete", "succeeded", "complete"]
+
+
+def test_definition_only_copy_cancelled_while_written(env: Env, node: EnrolledNode) -> None:
+    """A cancel that arrives while the central writes the empty data snapshot ends the
+    operation cancelled; the orphan scan then records the snapshot as a definition-only copy,
+    as for an agent's snapshot written before a cancel."""
+    key = "container:tool-example"
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    backups = runtime.backups
+    op_id = ""
+
+    async def cancel_now() -> None:
+        if env.storage.restic_.calls and "fw-kind=data" in env.storage.restic_.calls[-1][1].get(
+            "tags", []
+        ):
+            assert await backups.cancel(UUID(op_id)) == "pending"
+
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        exclude_all_data(env, key)
+        env.storage.restic_.on_backup = cancel_now
+        op_id = env.start(key)["operation_id"]
+        body = serve_reads_until(env, ws, op_id, "cancelled")
+        env.storage.restic_.on_backup = None
+        assert body["failure_reason"] == "cancelled" and body["copy"] is None
+        assert env.rows(select(ResourceLock)) == []
+        assert call(env.client, backups.scan_orphans) in (0, 1)  # the sweep may run first
+        wait_until(lambda: bool(env.op(op_id)["copy"]))
+        copy = env.op(op_id)["copy"]
+        assert copy["definition_only"] is True and copy["data_snapshot_id"] == EMPTY
+    assert "unknown_copy" not in env.alerts.kinds()
 
 
 def test_definition_only_copy_is_never_a_parent(env: Env, node: EnrolledNode) -> None:
@@ -699,7 +731,12 @@ def test_definition_only_copy_reuses_its_snapshot(env: Env, node: EnrolledNode) 
             {
                 "id": EMPTY,
                 "hostname": node.node_id,
-                "tags": [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data"],
+                "tags": [
+                    f"fw-stack={stack_id}",
+                    f"fw-op={op_id}",
+                    "fw-kind=data",
+                    f"fw-node={node.node_id}",
+                ],
             }
         )
         body = serve_reads_until(env, ws, op_id, "succeeded")
@@ -865,9 +902,12 @@ def test_close_unknown_and_late_result(env: Env, node: EnrolledNode) -> None:
     assert body["state"] == "failed" and body["failure_reason"] == "closed_by_admin"
     assert env.rows(select(ResourceLock)) == []
     assert env.rows(select(DataGrant))[0].end_reason == "revoked"
-    # Once closed, the scan records the copy; the late result then reuses it.
-    assert call(env.client, runtime.backups.scan_orphans) == 1
-    scanned = env.rows(select(BackupCopy))[0]
+    # Once closed, the scan records the copy; the late result then reuses it. The central's
+    # own background sweep may run its first scan meanwhile and record it first (0 then).
+    assert call(env.client, runtime.backups.scan_orphans) in (0, 1)
+    rows = env.rows(select(BackupCopy))
+    assert [str(row.operation_id) for row in rows] == [op_id]
+    scanned = rows[0]
     assert scanned.complete is True and scanned.definition_version_id is not None
     # A late result changes nothing but is recorded; it corrects the scanned copy.
     result = backup_result(op_id, complete=False, unreadable=2)

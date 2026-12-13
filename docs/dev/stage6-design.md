@@ -770,8 +770,9 @@ Integrator notes are marked **(integrator)**.
     gets a copy in every round and on a manual backup. The preparation runs as usual
     (inventory, definition read, repository, free space); then no frame goes to the node and
     the stack is never stopped. The central writes an empty data snapshot itself
-    (`metadata.write_empty_data`: the emptied metadata tree, tags `fw-stack`, `fw-op`,
-    `fw-kind=data`, host = the node id, exactly as the agent tags its own), then applies a
+    (`metadata.write_empty_data`: the emptied metadata tree, not the agent's `/data`; tags
+    `fw-stack`, `fw-op`, `fw-kind=data` and `fw-node`, host = the node id, as the agent tags
+    its own), then applies a
     synthesized result through the normal result handler: copy row with `definition_only =
     true` (track-local revision `dec_decA_0001`), `succeeded`, steps prepare done, stop/start/
     health skipped, copy done with message `definition_only`, no downtime, no grant, the usual
@@ -785,6 +786,15 @@ Integrator notes are marked **(integrator)**.
     with nothing to copy (`INVALID`): the central never sends one. Restore: only mode 3 (the
     whole stack on another node); modes 1 and 2 are refused (`definition_only_copy`), the
     items check is green (`restore.checks.definition_only`) and the `data` step is skipped.
+    As for every copy, the operation (and its round item) succeeds before the metadata snapshot
+    is written. While that write keeps failing, the copy stays `meta_pending` and holds only the
+    empty tree: a restore from it is refused (`restore.checks.copy_meta_pending`, red), but the
+    round has already counted it as succeeded and sent its heartbeat (owner question).
+    A cancel that arrives while the empty snapshot is written ends the operation `cancelled`;
+    the orphan scan then records the snapshot as a definition-only copy (from the operation's
+    `definition_only` parameter), as it does for an agent's snapshot written before a cancel.
+    Retention never lets these copies push out the newest copy with data (stage 9 design,
+    rule `last_with_data`).
 32. **(fixer, 11 Dec) Metadata errors.** Any error of a metadata attempt (not only restic,
     storage or file errors) counts as a failed attempt: the step ends `failed`, the copy keeps
     `meta_pending` with a fixed message (only the error type is logged), and one copy's error

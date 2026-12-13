@@ -797,6 +797,11 @@ class RestoreService(ChildLifecycle):
                 containers = s.get("containers") or []
         if stack is None or stack.status != StackStatus.PRESENT.value or not containers:
             add("safety_copy", "red", "restore.checks.safety_copy_impossible")
+        elif self._data_items(r) and not any(await self._stack_data(db, stack.id)):
+            # Every volume and bind folder of the stack is excluded now: the safety copy would
+            # hold the definition only and could not undo the write (owner decision of 11 Dec).
+            # The user may skip it on purpose; the run-time guard stays as a backstop.
+            add("safety_copy", "red", "restore.checks.safety_copy_impossible")
         else:
             add("safety_copy", "green", "restore.checks.safety_copy_ok")
         # A target used by a container outside the stack (specification).
@@ -816,6 +821,16 @@ class RestoreService(ChildLifecycle):
             )
         else:
             add("outside_users", "green", "restore.checks.not_used_outside")
+
+    @staticmethod
+    async def _stack_data(db: AsyncSession, stack_id: UUID) -> tuple[list[str], list[str]]:
+        """The volumes and bind folders a backup of the stack would copy now."""
+        from ferryway_central.backup.service import included_data
+
+        comps = await db.scalars(
+            select(Component).where(Component.stack_id == stack_id, Component.present.is_(True))
+        )
+        return included_data(list(comps))
 
     async def _check_full(
         self,

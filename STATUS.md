@@ -178,7 +178,11 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
   journal; accepted ids are now kept on disk), 5 (log lines), 6 (shared health rule), 10
   (agent-written definition).
 - A stack with nothing to copy gets a definition-only copy (owner decision of 11 Dec; stage 6
-  design item 31); it restores as a whole stack only.
+  design item 31); it restores as a whole stack only. Retention always keeps the newest copy
+  with data (`last_with_data`), and an in-place restore whose safety copy would hold no data
+  shows the red `safety_copy_impossible` check (the user may skip the safety copy).
+- A restore never writes into containerd's data directory nor below it (read-write); a bind
+  there is restored into a new volume (stage 10 design point 19).
 - Stage 8 recovery hold: `Runtime.rounds_hold` is never held until stage 11 keeps a "rounds
   suspended after a recovery" state (owner decision of 11 Dec).
 - Alert events without a row in the specification: `catalog_copy_failed` (severity high by

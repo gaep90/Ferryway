@@ -215,8 +215,10 @@ func TestProtectedPath(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/": true, "/var": true, "/var/lib": true, "/var/lib/docker/volumes/x": true, "/etc": true, "/home": true,
 		// containerd's data may be backed up (owner decision of 11 Dec); a restore never writes
-		// the directory as a whole (with --delete), a folder below it is a /var/lib/<app> one.
-		"/proc/1": true, "/run/x": true, "/var/lib/containerd": true, "/var/lib/containerd/x": false, "/srv": true,
+		// there: its content and snapshots serve every container of the node.
+		"/proc/1": true, "/run/x": true, "/var/lib/containerd": true, "/var/lib/containerd/x": true,
+		"/var/lib/containerd/io.containerd.snapshotter.v1.overlayfs/snapshots/1/fs": true,
+		"/var/lib/containerd-example": false, "/srv": true,
 		"/srv/wa10-app": false, "/etc/wa10-app": false, "/home/wa10/data": false, "/data": false, "/var/lib/wa10": false,
 		"/usr/local/wa10": true, "/boot/x": true, "/lib64/x": true, "/bin/x": true, "/sbin/x": true, "/var/lib/dpkg/x": true,
 		"/etc/ssl/private": true, "/etc/cron.d": true, "/etc/systemd/system": true, "/home/wa10": true, "/home/wa10/.ssh": true,

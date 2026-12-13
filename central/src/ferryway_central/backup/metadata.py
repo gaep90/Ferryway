@@ -162,7 +162,8 @@ async def write_empty_data(
 ) -> dict[str, Any]:
     """The data snapshot of a definition-only copy (owner decision of 11 Dec): an empty tree,
     tagged and hosted as the agent tags its own (``fw-stack``, ``fw-op``, ``fw-kind=data``,
-    the node's id), so retention, the orphan scan, the check and a recovery see an ordinary
+    ``fw-node``, host = the node's id; the tree is the central's emptied metadata folder, not
+    the agent's ``/data``), so retention, the orphan scan, the check and a recovery see an ordinary
     copy. One already written for the operation (a crash before its result was stored) is
     reused. Returns restic's summary with ``snapshot_id``; raises ``ResticError``,
     ``StorageError`` or ``OSError``."""
@@ -176,7 +177,10 @@ async def write_empty_data(
         await asyncio.to_thread(_empty_tree, root)
         return dict(
             await restic.backup(
-                root, host=host, tags=[stack_tag, f"fw-op={op_tag}", "fw-kind=data"], parent=None
+                root,
+                host=host,
+                tags=[stack_tag, f"fw-op={op_tag}", "fw-kind=data", f"fw-node={host}"],
+                parent=None,
             )
         )
 

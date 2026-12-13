@@ -507,6 +507,24 @@ async def test_incomplete_copy_makes_the_round_not_succeeded(env: Env) -> None:
     assert env.pinger.calls == []
 
 
+async def test_success_without_a_copy_makes_the_round_not_succeeded(env: Env) -> None:
+    """A backup that succeeded with no copy recorded (the node reported a malformed or another
+    copy's snapshot id) never sends the success heartbeat."""
+    a = await env.node("node-a")
+    stacks = [await env.stack(a, "a1"), await env.stack(a, "a2")]
+    rid = await env.round(stacks, success_url=SUCCESS_URL, failure_url=FAILURE_URL)
+    run_id = await start(env, rid)
+    await finish(env, run_id, "a1", copy=False)
+    await finish(env, run_id, "a2")
+    item = (await env.items(run_id))[0]
+    assert (item.state, item.complete) == ("succeeded", None)
+    run = await env.run(run_id)
+    assert (run.status, run.count_succeeded, run.count_failed) == ("partial", 1, 1)
+    assert env.pinger.calls == [(FAILURE_URL, False)]
+    (summary,) = env.alerts.of("summary")
+    assert summary[5][0].outcome == "failed"
+
+
 # --- cancel ---------------------------------------------------------------------------------
 
 

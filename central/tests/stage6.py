@@ -3,7 +3,7 @@ alert hooks, and a fake agent that answers the preparation reads and backup oper
 the channel. Every value is invented."""
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -72,6 +72,8 @@ class FakeRestic:
     runtime: Runtime | None = None
     empty_ids: list[str] = field(default_factory=list)
     """Empty data snapshots written so far (definition-only copies): ``EMPTY``, then others."""
+    on_backup: Callable[[], Awaitable[None]] | None = None
+    """Awaited when a backup starts (e.g. to cancel the operation while it writes)."""
 
     async def snapshots(self, tags: Any) -> list[dict[str, Any]]:
         self.calls.append(("snapshots", list(tags)))
@@ -114,6 +116,8 @@ class FakeRestic:
 
     async def backup(self, root: Path, *, host: str, tags: Any, parent: str | None) -> Any:
         self.calls.append(("backup", {"host": host, "tags": list(tags), "parent": parent}))
+        if self.on_backup is not None:
+            await self.on_backup()
         if self.fail_backup:
             raise ResticError(self.fail_backup, code="failed", exit_code=1)
         if "fw-kind=data" in tags:

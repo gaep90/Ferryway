@@ -45,9 +45,12 @@ var varAllowed = []string{"/var/lib", "/var/opt", "/var/www"}
 // protectedPath reports whether a directory may not be written by a restore (bind
 // folder, device of a bind-backed volume, Compose working directory and file folders)
 // nor bound read-write into a recreated container:
-//   - the stage 4 system list (/, /proc, /sys, /dev, /run, the Docker and containerd
-//     data, a few /etc files) and any directory that contains the Docker or containerd
-//     data (e.g. /var/lib);
+//   - the stage 4 system list (/, /proc, /sys, /dev, /run, the Docker data, a few /etc
+//     files) and any directory that contains the Docker or containerd data (e.g. /var/lib);
+//   - containerd's data directory and anything below it: a backup may copy a bind on it
+//     (owner decision of 11 Dec), but its image content and snapshots serve every
+//     container of the node, so a restore never writes there (mode 2 restores it into a
+//     new volume);
 //   - a standard top-level directory itself (/etc, /srv, /home, ...);
 //   - a denied tree (the operating system, package databases, sensitive /etc folders);
 //   - below /var, anything but /var/lib/<app>, /var/opt/<app> and /var/www/<site>;
@@ -70,6 +73,9 @@ func protectedPath(p, dockerRoot string) bool {
 		if within(d, p) {
 			return true
 		}
+	}
+	if within(p, inventory.ContainerdRootDir) {
+		return true
 	}
 	if slices.ContainsFunc(deniedTrees, func(d string) bool { return within(p, d) }) {
 		return true

@@ -44,9 +44,11 @@ func TestBindRefused(t *testing.T) {
 		{"/var/lib", true, "system path"},
 		{"/var/lib/docker/volumes", true, "system path"},
 		// Backed up like any bind (owner decision of 11 Dec); the directory itself is never
-		// bound on recreate.
+		// bound on recreate, and nothing below it read-write.
 		{"/var/lib/containerd", true, "system path"},
 		{"/var/lib/containerd", false, "system path"},
+		{"/var/lib/containerd/io.containerd.content.v1.content", false, "system path"},
+		{"/var/lib/containerd/io.containerd.content.v1.content", true, ""},
 		{"/etc", true, ""},
 		{"/etc", false, "system path"},
 		{"/etc/ssl/certs", true, ""},
