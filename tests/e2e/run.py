@@ -30,7 +30,7 @@ import tempfile
 import time
 import traceback
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -367,8 +367,15 @@ def test_stage3(
         {STEP_UP: totp.next_code()},
     )
     stack.remove_agent(agent_a)
-    node = node_by_name(api, "node-example-b")
-    assert node is not None
+    # node-example-b still holds a 120 s certificate: wait for its renewal (a 90-day one now)
+    # here, or it falls in stage 4 and the reconnect it causes abandons a running operation.
+    current = (node_by_name(api, "node-example-b") or {})["certificate"]
+    if datetime.fromisoformat(current["not_after"]) - datetime.now(UTC) < timedelta(days=1):
+        probe = renewed_from(api, current["serial"])
+        wait_for("the renewal to a 90-day certificate", probe, 150, every=1)
+    node = wait_connected(api, "node-example-b", 30)
+    end = datetime.fromisoformat(node["certificate"]["not_after"])
+    assert end - datetime.now(UTC) > timedelta(days=80), node["certificate"]
     return node
 
 
