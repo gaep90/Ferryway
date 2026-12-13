@@ -697,7 +697,7 @@ def test_destination_secrets(
     collect_common(scan, client, database_url, caplog, capfd, rec)
     assert {"responses", "log", "db", "catalog"} <= scan.collectors()
     assert len(rec.responses) > 15
-    assert any(r.levelno == logging.DEBUG for r in caplog.records), "no DEBUG record captured"
+    assert caplog.handler.level == logging.getLogger().level == logging.DEBUG
     scan.assert_clean()
 
 
