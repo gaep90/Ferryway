@@ -4,15 +4,18 @@ Acceptance tests of phase 1 closed here, with real containers only:
 
 - P16: with the central stopped, the offline tool ``ferryway-recover`` (built from
   ``tools/recover`` by ``./dev e2e``; the master key on standard input only) and plain restic
-  0.20.0 follow ``docs/recovery.md``: the catalog password, the newest catalog dumped from the
-  local destination, the stack's repository found in its ``repositories`` table (and the copy
-  in ``backup_copies``), the repository password, one volume restored by its snapshot id into a
-  new Docker volume: the same file tree as when the copy was made.
-- P15: the central's database deleted (the SQLite file with its ``-wal`` and ``-shm``; the
-  master key file stays, as on a central whose disk kept it) and the central started again: it
-  is in setup mode with a new setup code; "restore an existing installation" through the API
-  with the master key and the local destination (a wrong key refused first, without echoing
-  it) leaves setup mode, and the comparison with the destinations reports no difference. The
+  0.20.0 run the commands of ``docs/recovery.md`` ("Without Ferryway"): the catalog password,
+  the newest catalog dumped from the local destination, the stack's repository found in its
+  ``repositories`` table (and among the repository folders), the repository password (a bad
+  key refused; another installation's key gives a password restic refuses), ``ls`` and the
+  manifest of the newest copy by ``latest`` and the ``fw-kind`` tags, the volume restored into
+  a scratch folder and straight into a new Docker volume: both the same file tree as when the
+  copy was made.
+- P15: the central's database (the SQLite file with its ``-wal`` and ``-shm``) and its master
+  key file deleted, the central started again: it is in setup mode with a new setup code;
+  "restore an existing installation" through the API with the typed master key and the local
+  destination (a wrong key refused first, without echoing it) leaves setup mode, writes the key
+  file again, and the comparison with the destinations reports no difference. The
   same user signs in with the same password and TOTP; every node that was connected reconnects
   on its own (agent containers not restarted, no new enrolment) and a revoked node stays
   refused; a backup to the local destination and one to the SFTP destination (its password
@@ -67,6 +70,7 @@ from stage4 import check_no_leak
 DESTINATION = {"kind": "local", "params": {"path": BACKUP_DIR}, "root": ROOT}
 CATALOG_REPO = f"{BACKUP_DIR}/{ROOT}/catalog"
 DB_FILES = ("ferryway.sqlite", "ferryway.sqlite-wal", "ferryway.sqlite-shm")
+KEY_FILE = "master.key"
 
 
 # --- the offline tool and plain restic ---------------------------------------------------------
@@ -94,10 +98,16 @@ def password_from_tool(ctx: Ctx, *args: str) -> str:
 
 
 def plain_restic(
-    ctx: Ctx, password: str, repository: str, script: str, mounts: tuple[str, ...] = ()
+    ctx: Ctx,
+    password: str,
+    repository: str,
+    script: str,
+    mounts: tuple[str, ...] = (),
+    check: bool = True,
 ) -> bytes:
     """A shell script in a throw-away restic 0.20.0 container on the test host, the local
-    destination's folder mounted read-only, the password in the environment only."""
+    destination's folder mounted read-only, the password in the environment only. With
+    ``check=False`` a failure returns ``b""`` instead of raising."""
     name = f"{ctx.stack.project}-recover"
     cmd = [
         "docker", "run", "--rm", "--name", name, "--label", f"fw-e2e={ctx.stack.project}",
@@ -108,6 +118,8 @@ def plain_restic(
     environment = {**os.environ, "RESTIC_PASSWORD": password, "RESTIC_REPOSITORY": repository}
     result = subprocess.run(cmd, env=environment, capture_output=True, check=False)  # noqa: S603
     if result.returncode != 0:
+        if not check:
+            return b""
         tail = result.stderr.decode(errors="replace")[-600:].replace(password, "***")
         raise E2EError(f"restic in {name} failed ({result.returncode}): {tail}")
     return result.stdout
@@ -134,47 +146,121 @@ def host_volume_tree(ctx: Ctx, volume: str) -> Tree:
     return parse_tree(busybox(ctx, f"{volume}:/v:ro", TREE_SCRIPT.replace('"$1"', "/v")).decode())
 
 
+def newest_copy(catalog: dict[str, Any], repo_id: str) -> dict[str, Any]:
+    copies = [c for c in table(catalog, "backup_copies") if str(c["repository_id"]) == repo_id]
+    assert copies, "the catalog has no copy of the repository"
+    return max(copies, key=lambda c: str(c["snapshot_time"] or ""))
+
+
 def check_p16(
     ctx: Ctx, stack_id: str, copy: dict[str, Any], want: Tree
 ) -> tuple[dict[str, Any], str]:
-    """P16, with the central stopped; returns the dumped catalog and the catalog password."""
+    """P16, with the central stopped; returns the dumped catalog and the catalog password.
+
+    The restic commands are those of docs/recovery.md ("Without Ferryway", steps 1 to 3a/3b):
+    ``latest`` with the documented tags, the snapshot never taken from the API. The only
+    differences: the password comes from the environment instead of ``--password-file``, and
+    ``--no-lock --no-cache`` everywhere because the destination is mounted read-only here."""
     bad = recover(ctx, "repo-password", "--repository", ctx.repos[f"compose:{BAPP}"], key="x" * 52)
     assert bad.returncode == 1 and not bad.stdout, (bad.returncode, bad.stdout)
     catalog_password = password_from_tool(ctx, "catalog-password")
+    # Step 1, with the catalog: list the catalog versions, save the newest.
     raw = plain_restic(
         ctx,
         catalog_password,
         CATALOG_REPO,
+        f"{RESTIC} snapshots --tag ferryway-catalog >/dev/null && "
         f"{RESTIC} dump --tag ferryway-catalog latest /ferryway-catalog.json",
     )
     catalog = json.loads(raw)
     assert catalog["format"] == "ferryway-catalog", catalog.get("format")
+    names = {str(r["id"]): r["name"] for r in table(catalog, "stacks")}
+    assert names.get(stack_id) == BAPP, "the catalog's stacks table does not name the stack"
     repos = [r for r in table(catalog, "repositories") if str(r["stack_id"]) == stack_id]
     assert len(repos) == 1, repos
     repo_id = str(repos[0]["id"])
     assert repo_id == ctx.repos[f"compose:{BAPP}"], "the catalog names another repository"
-    snapshots = {str(c["data_snapshot_id"]) for c in table(catalog, "backup_copies")}
-    assert copy["data_snapshot_id"] in snapshots, "the newest copy is not in the catalog"
+    newest = newest_copy(catalog, repo_id)
+    repository = f"{BACKUP_DIR}/{ROOT}/repos/{repo_id}"
+    # Step 1, without the catalog: the repository folders are the repository ids.
+    assert repo_id in repository_folders(ctx), "the repository folder is missing"
 
+    # Step 2: open the repository. A well-formed key of another installation also gives a
+    # password (the tool cannot check a key); restic refuses it.
+    other = wrong_master_key()
+    ctx.hidden.append(other)
+    wrong = recover(ctx, "repo-password", "--repository", repo_id, key=other)
+    if wrong.returncode == 0:
+        ctx.hidden.append(wrong.stdout.strip())
+        script = f"{RESTIC} snapshots -q && echo opened"
+        opened = plain_restic(ctx, wrong.stdout.strip(), repository, script, check=False)
+        assert b"opened" not in opened, "the repository opened with another key's password"
+    else:
+        assert not wrong.stdout, "the tool printed something for a key it refused"
     password = password_from_tool(ctx, "repo-password", "--repository", repo_id)
     # The same derivation as the central's (P4 checks it against the shared test vectors).
     assert password == repo_password(ctx.master_key, repo_id)
+    out = plain_restic(
+        ctx,
+        password,
+        repository,
+        f"{RESTIC} snapshots >/dev/null && {RESTIC} ls latest --tag fw-kind=data /data/volumes",
+    ).decode()
+    assert f"/data/volumes/{BAPP_VOLUME}" in out.split(), "the volume is not in the newest copy"
+
+    # Why the documented commands carry the tag: plain ``latest`` is the description snapshot.
+    def snapshots(args: str) -> list[dict[str, Any]]:
+        script = f"{RESTIC} snapshots --json {args}"
+        found: list[dict[str, Any]] = json.loads(plain_restic(ctx, password, repository, script))
+        return found
+
+    untagged = snapshots("latest")
+    assert "fw-kind=meta" in (untagged[0].get("tags") or []), untagged[0].get("tags")
+    latest = snapshots("--tag fw-kind=data latest")
+    assert len(latest) == 1, len(latest)
+    assert latest[0]["id"] == newest["data_snapshot_id"], "latest is not the catalog's newest copy"
+    assert latest[0]["id"] == copy["data_snapshot_id"], "latest is not the copy just made"
+    # Without the catalog: the stack's description in the newest metadata snapshot.
+    manifest = json.loads(
+        plain_restic(
+            ctx,
+            password,
+            repository,
+            f"{RESTIC} dump --tag fw-kind=meta latest /ferryway/manifest.json",
+        )
+    )
+    assert manifest["stack"]["id"] == stack_id, manifest["stack"]
+    assert manifest["stack"].get("name") == BAPP, manifest["stack"]
+    assert manifest["data_snapshot_id"] == latest[0]["id"], "the manifest of another copy"
+    paths = {i.get("path_in_snapshot") for i in manifest["items"]}
+    assert f"/data/volumes/{BAPP_VOLUME}" in paths, "the manifest does not list the volume"
+
+    # Step 3a: restore the volume's folder into a scratch folder (a tmpfs here).
+    folder = f"/restore/data/volumes/{BAPP_VOLUME}"
+    tree = plain_restic(
+        ctx,
+        password,
+        repository,
+        f"{RESTIC} restore -q latest --tag fw-kind=data --target /restore "
+        f"--include /data/volumes/{BAPP_VOLUME} && " + TREE_SCRIPT.replace('"$1"', folder),
+    )
+    assert_same("the folder restored with plain restic", parse_tree(tree.decode()), want)
+    # Step 3b: restore it straight into a new Docker volume.
     volume = f"{ctx.stack.project}-recovered"
     sh("docker", "volume", "create", "--label", f"fw-e2e={ctx.stack.project}", volume)
-    # restic restores the volume's folder of the copy straight into the new volume: a busybox
-    # ``cp -a`` from a scratch folder (docs/recovery.md) would not keep the time of a link.
     plain_restic(
         ctx,
         password,
-        f"{BACKUP_DIR}/{ROOT}/repos/{repo_id}",
-        f"{RESTIC} snapshots -q >/dev/null && {RESTIC} restore -q --target /dst "
-        f"{copy['data_snapshot_id']}:/data/volumes/{BAPP_VOLUME}",
+        repository,
+        f"{RESTIC} restore -q latest:/data/volumes/{BAPP_VOLUME} --tag fw-kind=data --target /dst",
         ("-v", f"{volume}:/dst"),
     )
     assert_same("the volume restored with the offline tool", host_volume_tree(ctx, volume), want)
     log(
-        "P16: central stopped; ferryway-recover + plain restic: catalog read, repository found, "
-        f"volume restored by snapshot id into a new Docker volume, {len(want.sums)} files identical"
+        "P16: central stopped; ferryway-recover + plain restic with the documented commands: "
+        "catalog read, repository found, manifest read, another key's password refused; newest "
+        f"copy restored into a folder and into a new Docker volume, {len(want.sums)} files "
+        "identical"
     )
     return catalog, catalog_password
 
@@ -225,12 +311,15 @@ def differences(report: dict[str, Any]) -> list[str]:
 
 
 def check_p15(ctx: Ctx, before: dict[str, Any]) -> None:
-    """P15, from a stopped central: database deleted, rebuilt from the key and a destination."""
+    """P15, from a stopped central: database and key file deleted, rebuilt from the typed key
+    and a destination."""
     present = data_volume(ctx, "ls /d").decode().split()
-    assert "ferryway.sqlite" in present and "master.key" in present, present
-    data_volume(ctx, "rm -f " + " ".join(f"/d/{f}" for f in DB_FILES), read_only=False)
+    assert "ferryway.sqlite" in present and KEY_FILE in present, present
+    # The database and the master key file: only the typed key and the destination are left.
+    lost = (*DB_FILES, KEY_FILE)
+    data_volume(ctx, "rm -f " + " ".join(f"/d/{f}" for f in lost), read_only=False)
     present = data_volume(ctx, "ls /d").decode().split()
-    assert not set(DB_FILES) & set(present), present
+    assert not set(lost) & set(present), present
     codes = len(setup_codes(ctx))
     ctx.stack.compose("start", "app", "caddy")
     code = wait_for(
@@ -275,7 +364,11 @@ def check_p15(ctx: Ctx, before: dict[str, Any]) -> None:
     if applied["report"]["differences"]:
         problems.append(f"after the restore: {differences(applied['report'])}")
     assert ctx.api.call("GET", "/setup/status")["mode"] == "ready"
-    log("P15: database deleted, setup mode with a new code; restored from the catalog")
+    assert KEY_FILE in data_volume(ctx, "ls /d").decode().split(), "no master key file written"
+    log(
+        "P15: database and master key file deleted, setup mode with a new code; restored from "
+        "the typed key and the catalog, key file written again"
+    )
 
     ctx.relogin()  # sessions are not in the catalog: the same user, password and TOTP
     stacks = sorted(s["id"] for s in ctx.api.call("GET", "/stacks"))
