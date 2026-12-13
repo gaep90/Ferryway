@@ -21,9 +21,12 @@ node, and only administrators can restore. Observers can follow restores on the 
 
 The wizard has five steps: **Copy**, **Mode**, **Target**, **Checks**, **Confirm**.
 
-1. **Copy**: choose a copy. Incomplete copies and copies whose metadata is still pending are
-   marked; a full stack restore needs the metadata.
-2. **Mode**: one of the three above. A mode that is not possible now says why.
+1. **Copy**: choose a copy. The wizard preselects the newest copy that holds data. Incomplete
+   copies, copies whose metadata is still pending and **Definition only** copies are marked; a
+   full stack restore needs the metadata.
+2. **Mode**: one of the three above. A mode that is not possible now says why. A **Definition
+   only** copy (see [Definition-only copies](#definition-only-copies)) offers only **Full stack
+   on another node**.
 3. **Target**:
    - **In place**: choose what to restore (volumes and bind folders). A volume missing on the
      node can be created.
@@ -46,6 +49,20 @@ The wizard has five steps: **Copy**, **Mode**, **Target**, **Checks**, **Confirm
    **In place** and **Full stack on another node** ask you to type the stack name and a fresh
    code from your authenticator app. **Into new volumes** asks for neither.
 
+### Host folders with device or setuid files
+
+Before anything is written into a folder of the node's own file system (a bind folder, or a
+volume whose data lives in a host folder), the node reads what **the copy** holds for that
+folder. If the copy contains device files, or files with the setuid or setgid bit, the restore
+is refused; setgid directories are accepted. This applies to every mode that writes into such
+a folder: **In place**, and **Full stack on another node** on the new node. The **Checks** step
+already blocks the start, and nothing is written.
+
+Cleaning the folder on the node does not help, because the refusal comes from the copy. The
+copy was written by a node: such files restored onto another host could give a node that was
+taken over root access there. To get the data, restore the copy **Into new volumes** (new Docker
+volumes, not host folders) and copy what you need by hand.
+
 While a restore of a stack is open, backup rounds skip that stack (reason: a restore was in
 progress), and a waiting backup of it is skipped too.
 
@@ -57,17 +74,25 @@ progress), and a waiting backup of it is skipped too.
    If the safety copy fails, the restore stops before anything is written.
 2. **Stop**: the stack is stopped and its restart policy is set to "no", so that a node reboot
    cannot start containers on half-written data.
-3. **Data**: the volumes and folders are overwritten with the copy. The node refuses to write
-   into a bind folder that holds device files or setuid/setgid files, before writing anything.
+3. **Data**: the volumes and folders are overwritten with the copy (see also
+   [Host folders with device or setuid files](#host-folders-with-device-or-setuid-files)).
 4. **Start**: the stack is started again with its previous restart policies, and Ferryway waits
    until it is healthy.
 
-If the write fails partway, the stack is started again anyway, on partly restored data. The
-restore ends **Failed**, the page says that the volumes may be partly restored, and offers
-**Restore the safety copy** and **Retry**. The high-severity alert **Restore failed partway
-through the write** opens; it stays open until a later **In place** or **Full stack on another
-node** restore of the stack succeeds. If the stack is not healthy after a restore, the critical
-alert **Stack not running after an operation** opens.
+If the write fails partway, a stack that was running is started again anyway, on partly
+restored data; a stack that was not running stays stopped. The restore ends **Failed**, the
+page says that the volumes may be partly restored, and offers **Restore the safety copy** and
+**Retry**. When data was actually written, the high-severity alert **Restore failed partway
+through the write** opens (its message says whether the stack runs again or stays stopped). It
+closes when a later **Full stack on another node** restore of the stack succeeds, or a later
+**In place** restore succeeds that writes again every volume and folder the failed restore was
+writing; restoring only some of them leaves it open. If the write was refused before anything
+was written (for example the node was not connected), no alert opens. If the stack is not
+healthy after a restore, the critical alert **Stack not running after an operation** opens.
+
+If every volume and bind folder of the stack is now excluded from backups, the safety copy
+would hold the definition only and could not undo the write: the restore fails at the safety
+copy before anything is stopped. Untick the safety copy to restore anyway.
 
 ## Into new volumes
 
@@ -91,7 +116,7 @@ reach the files. Ferryway never deletes them: remove them by hand when you are d
 If the recreated stack does not come up healthy, it is stopped and the original stack is started
 again (**Rollback**). If the stop on the new node cannot be confirmed, the rollback does not
 start the original: the stack stays down on both nodes and the page explains what to do. **Start
-the stack as it is** (a fresh code) then starts it on its current node.
+the stack as it is** (typed stack name and a fresh code) then starts it on its current node.
 
 The rollback is also blocked when the stack was created through Portainer and Portainer has
 still not reported the outcome of the deployment at the end of the wait (the stack's **Health
@@ -138,6 +163,18 @@ start. Download the definition from the stack page and recreate the stack by han
 Images are pulled on the new node. Images built locally are not copied in this version: load them
 on the node by hand, then **Check again**.
 
+## Definition-only copies
+
+A stack with nothing to copy gets copies that hold its definition only (see
+[Stacks with nothing to copy](stacks.md#stacks-with-nothing-to-copy)). They are marked
+**Definition only**. Such a copy has no data:
+
+- **In place** and **Into new volumes** are not available for it;
+- **Full stack on another node** recreates the stack from the definition, **with empty
+  volumes**: the **Data** step writes nothing.
+
+To get data back, choose an older copy that holds data, if retention still keeps one.
+
 ## Progress and actions
 
 The restore page shows the steps, the operations sent to the nodes, the downtime, and the
@@ -149,7 +186,7 @@ actions that fit the situation:
 | **Restore the safety copy** | After an in-place restore |
 | **Retry** | After a failure |
 | **Try now** / **Recreate with Ferryway instead** | While waiting for Portainer |
-| **Start the stack as it is** | When the stack was left down (fresh code) |
+| **Start the stack as it is** | When the stack was left down (typed stack name and a fresh code) |
 | **Close as failed** | For a node operation whose outcome stays unknown (typed stack name and a fresh code) |
 
 ## Restoring without Ferryway

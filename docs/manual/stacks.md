@@ -72,9 +72,19 @@ tab.
 ## Stacks with nothing to copy
 
 A stack that has no volume and no bind folder, or whose volumes and folders are all excluded,
-is still part of its rounds: each backup of it is a copy that holds only its definition. Such a
-backup does not stop the stack. The copy is enough to recreate the stack on another node
-(**Full stack on another node**, see [Restore](restore.md)).
+is still part of its rounds: each backup of it is a copy that holds only its definition, marked
+**Definition only**. Such a backup does not stop the stack.
+
+- A definition-only copy can only recreate the stack on another node (**Full stack on another
+  node**), and the stack is recreated **with empty volumes**. **In place** and **Into new
+  volumes** are not available for it (see
+  [Definition-only copies](restore.md#definition-only-copies)).
+- Retention counts definition-only copies like any other copy. If you exclude every volume and
+  folder of a stack that had data copies, the new definition-only copies push the older data
+  copies out as retention ages them. Pin a data copy you want to keep (see
+  [Retention and integrity checks](retention-and-checks.md)).
+- An **In place** restore of such a stack cannot make a useful safety copy: it fails at the
+  safety copy unless you untick it (see [In place](restore.md#in-place)).
 
 ## Definitions
 

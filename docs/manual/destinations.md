@@ -66,13 +66,18 @@ Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test ag
 **Repositories**, **Delete**. Changing, disabling and deleting ask for a fresh code; deleting also
 asks you to type the destination name.
 
-A destination cannot be deleted while stacks use it, nor while it holds repositories. Deleting a
+A destination cannot be deleted while it holds copies of any stack, while it has ever held a
+repository (also when every copy was later moved away or removed: the repository and its
+history stay in the catalog), or while stacks use it. In practice, a destination that has
+received a backup cannot be deleted in this version: **Disable** it instead. Deleting a
 destination never deletes the data on it.
 
 ## Repositories
 
-Each stack has one repository on its destination, in `<folder>/repos/<repository-id>`. The id is
-random, so the destination learns nothing about your stacks. The catalog copy lives next to them
+A stack has one repository on each destination it has used, in
+`<folder>/repos/<repository-id>`: usually just one, on its current destination; more after its
+destination was changed and the copies were kept on the old one. The id is random, so the
+destination learns nothing about your stacks. The catalog copy lives next to them
 in `<folder>/catalog` (see [Catalog copy and recovery](recovery.md)).
 
 **Repositories** on a destination lists them with the stack, node, path, status and last check:
@@ -97,16 +102,30 @@ created with the first backup, or at once with **Create the repository now**.
 
 ## Change the destination of a stack that already has copies
 
-You can move a stack to another destination even when it already has copies. Each time, you
-choose what happens to the copies already made:
+You can move a stack to another destination even when it already has copies on its current
+one. Choose the new destination and Ferryway asks, every time, what happens to the copies on
+the old one:
 
-- move them to the new destination: Ferryway copies them there with restic, verifies them,
-  and only then removes them from the old destination; or
-- leave them on the old destination, where they stay listed and can still be restored.
+- **Move them to** the new destination: Ferryway copies them there with restic, reads back
+  every copied snapshot, and only then removes them from the old destination. Click **Move
+  stack and copies**, type the stack name and give a fresh code from your authenticator app.
+  The move runs as an operation of type **Destination change** on the **Activity** page, with
+  the steps **Preparation**, **Copy**, **Verification**, **Switch** and **Removal of the old
+  copies**.
+- **Keep them on** the old destination, then **Change destination**: they stay in the stack's
+  list of copies, with their destination, and can still be restored from there. Retention
+  still applies to them on that destination. No code is asked: nothing is deleted.
 
-A move can be cancelled until the copies are switched over to the new destination; a cancel
-before that point removes what was already copied there and leaves the stack as it was. Once the
-switch is done the move can no longer be cancelled: it goes on to remove the old copies.
+While a move runs, backups of the stack wait. A move is refused while a backup round runs,
+while a restore uses one of the copies, or while another operation holds one of the two
+repositories. Only the copies on the stack's current destination move; copies kept earlier on
+another destination stay where they are.
 
-New backups go to the new destination from then on. While copies stay on the old destination,
-that destination cannot be deleted.
+A move can be cancelled until the **Switch** step: a cancel (or a failure) before that point
+removes what was already copied to the new destination and changes nothing on the old one.
+Once the switch is done the move can no longer be cancelled: only the removal of the old copies
+is left. If the old copies cannot be removed at once (for example the old destination is down),
+the next maintenance of that destination removes them.
+
+New backups go to the new destination from then on. The old destination still cannot be
+deleted afterwards (see [The destination list](#the-destination-list)).

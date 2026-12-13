@@ -44,7 +44,7 @@ share them when asking for help. Check them for host names you would rather not 
 | SFTP test fails at **Server host key** | Confirm the host key; if the server's key changed on purpose, **Forget this key and test again** |
 | FTPS test fails while writing | Some FTP servers lose large uploads over TLS 1.3: try **TLS 1.2 only** |
 | "The server or its encryption changed: enter the password or keys again" | Stored secrets are only sent to the server they were entered for: type them again |
-| A destination cannot be deleted | Stacks still use it, or it holds repositories |
+| A destination cannot be deleted | It holds copies, has held a repository (also after a move) or stacks use it. In this version a destination that received a backup stays: **Disable** it instead |
 | Repository **Missing** | The destination folder is not mounted, or points elsewhere. Ferryway does not create a missing repository again by itself |
 | Repository **Password does not match** | The folder holds another installation's repository |
 

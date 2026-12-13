@@ -95,7 +95,9 @@ read), last prune, last cleanup and unknown copies. Actions (administrators):
 - **Check now**, or **Check now — read all data** for a full read;
 - **Prune now**.
 
-Each starts as soon as the repository is free.
+Each starts as soon as the repository is free. On a central rebuilt from its catalog copy, all
+of them are refused until an administrator confirms that the old central is off (see
+[After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended)).
 
 ### A repository "to verify"
 

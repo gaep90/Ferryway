@@ -383,9 +383,12 @@ code does today:
    schema changes by itself. With SQLite it first copies the database to
    `backups/ferryway-<time>-<revision>.sqlite` in the `data` volume; these copies are never
    deleted automatically. With PostgreSQL it copies nothing.
-3. **Then the agents.** The central accepts agents speaking the current and the previous
-   protocol version; the Nodes page marks older agents **Agent to update**. There is no
-   automatic agent update yet. To update an agent by hand:
+3. **Then the agents.** This version speaks one protocol version, the first, so every agent of
+   this phase connects. The Nodes page marks an agent **Agent to update** only when it speaks
+   an older protocol version than the central. An agent from an older build that speaks the
+   same protocol is not marked, but it may not know newer operations: those fail with a
+   message that the agent is too old (Activity or Restore page). Update every agent together
+   with the central. There is no automatic agent update yet. To update an agent by hand:
    1. Copy the new image to the node and wait until no backup or restore runs on it (Activity
       page).
    2. Remove only the container, keeping its state volume: `docker rm -f ferryway-agent`.

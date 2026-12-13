@@ -12,7 +12,7 @@ The words Ferryway uses, how the pieces fit together and how the web interface i
 | **Stack** | A set of containers backed up and restored together: a Compose project, a Portainer stack or a single standalone container. In this manual "stack" means any of the three. |
 | **Definition** | What is needed to recreate a stack: Compose files and `.env`, the Portainer stack, or the container description read from Docker. |
 | **Destination** | Where backups are stored: a local folder or NFS mount, an SMB share, an SFTP or FTP server, an S3 bucket. |
-| **Repository** | The encrypted restic archive of one stack on its destination. Each stack has its own. |
+| **Repository** | The encrypted restic archive of one stack on one destination. Each stack has its own; a stack whose destination changed and whose copies were kept on the old one has one on each. |
 | **Copy** | One backup of a stack at a given moment: its data plus its definition. |
 | **Round** | A backup plan: a list of stacks, in order, backed up at a set time on set days. |
 | **Heartbeat** | A call to an address of your choice at the end of a round, so that a monitor outside Ferryway knows the backups ran. |

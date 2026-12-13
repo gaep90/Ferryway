@@ -20,7 +20,7 @@ On every destination, under the Ferryway folder (default `ferryway/`):
 
 | Folder | Content | Password |
 | --- | --- | --- |
-| `repos/<repository-id>/` | One restic repository per stack, named by a random id so the destination learns nothing about your stacks | Derived from the master key and the repository id |
+| `repos/<repository-id>/` | One restic repository per stack (and per destination the stack has used), named by a random id so the destination learns nothing about your stacks | Derived from the master key and the repository id |
 | `catalog/` | The **catalog copy**: one restic repository holding encrypted copies of the central's whole database | Derived from the master key |
 
 The catalog copy contains nodes, stacks, rounds, destinations (with their credentials,
@@ -100,21 +100,29 @@ of the old one: if both run, both work on the same repositories.
 
 ### After the rebuild: backups, rounds and cleanup stay suspended
 
-The rebuilt central runs no backup round, starts no backup (also refusing backups by hand),
-removes no old copy and writes no catalog copy until an administrator confirms that the old
-central is off. This protects your repositories if the old central is in fact still running
-somewhere. Restores remain possible.
+The rebuilt central starts **suspended**. Until an administrator confirms that the old central
+is off:
 
-Until then:
+- no round runs: each run that comes due is recorded **Skipped** with the reason "suspended
+  until an administrator confirms that the old central is off", and is not started later. The
+  alert **Round skipped** opens and no heartbeat address is called (the old central may still
+  call the same monitor);
+- no backup starts, **Back up now** included. The safety copy of a restore is the one
+  exception; if it finds a restic lock in the repository it fails instead of removing the lock;
+- no old copy is forgotten or pruned, and no integrity check runs: the weekly maintenance pass
+  waits, and a check, a prune or **Run maintenance now** asked by hand is refused. A check can
+  remove restic locks that the old central or its nodes may still hold;
+- no catalog copy is written;
+- the high-severity alert **Central suspended after a recovery** stays open, and every page
+  shows administrators a notice with the button **The old central is off**.
 
-- each round run that comes due is recorded **Skipped** with that reason and is not started
-  later; the alert **Round skipped** opens and no heartbeat address is called;
-- the high-severity alert "Central suspended after a recovery" stays open;
-- administrators see a notice at the top of the page after sign-in. Its confirmation asks for a
-  fresh code from your authenticator app.
+Restores remain possible. This keeps two centrals from stopping the same stacks at the same hour
+or deleting each other's copies.
 
-Confirm only once you are sure the old machine is stopped and will not start again. Rounds that
-came due before the confirmation stay skipped.
+Switch the old central off for good first (stop its containers, or keep its machine off), then
+click **The old central is off** and give a fresh code from your authenticator app. Rounds,
+backups, clean-up, checks and catalog copies resume; rounds that came due before the
+confirmation stay skipped.
 
 The restore is offered only while the new central is in setup mode. If the wizard already
 created a new master key on this machine, Ferryway refuses to restore with a different one:
@@ -147,7 +155,7 @@ many services (databases in particular) refuse to start on files with the wrong 
 password files private (`umask 077`) and delete them at the end. `master.key` below is a file that
 holds the master key (the central's key file, or the key typed into a file).
 
-### 1. Find the repository of the stack
+### 1. Choose the repository and the copy
 
 **With the catalog.** Get the catalog password, list the catalog versions and save the newest:
 
@@ -160,8 +168,34 @@ restic -r /mnt/nas/ferryway/catalog --password-file catalog.pass \
 ```
 
 `catalog.json` is the whole database as JSON. It holds password hashes and encrypted secrets:
-keep it private and delete it afterwards. Its `repositories` table maps each stack (`stack_id`)
-to its repository id.
+keep it private and delete it afterwards. Each table is stored as a list of column names and a
+list of rows. This [jq](https://jqlang.org/) command lists every copy the catalog knows, one per
+line: stack, node, destination, repository id, time, kind, complete or not, data or definition
+only, and the id of the data snapshot:
+
+```sh
+jq -r '
+  def rows($t): .tables[] | select(.name == $t) | (.columns | map(.name)) as $c
+    | .rows[] | [$c, .] | transpose | map({(.[0]): .[1]}) | add;
+  (reduce rows("nodes") as $x ({}; .[$x.id] = $x.name)) as $nodes
+  | (reduce rows("stacks") as $x ({}; .[$x.id] = $x)) as $stacks
+  | (reduce rows("destinations") as $x ({}; .[$x.id] = $x.name)) as $dests
+  | (reduce rows("repositories") as $x ({}; .[$x.id] = $x)) as $repos
+  | rows("backup_copies")
+  | select(.status == "ok" or .status == "meta_pending")
+  | [$stacks[.stack_id].name, $nodes[$stacks[.stack_id].node_id],
+     $dests[$repos[.repository_id].destination_id], .repository_id, .snapshot_time, .kind,
+     (if .complete then "complete" else "incomplete" end),
+     (if .definition_only then "definition-only" else "data" end), .data_snapshot_id]
+  | @tsv' catalog.json | sort
+```
+
+Pick the line of your stack on the destination you are reading (a stack whose destination
+changed can have copies on several destinations, each in its own repository). Prefer a
+**complete** copy with **data** of kind `scheduled` or `manual`; `pre_restore` is a safety copy
+made before a restore. Note its repository id and its data snapshot id. Do not use `latest`
+instead: restic's newest snapshot in a repository can be a copy the catalog does not know (see
+[Security](security.md)), a definition-only copy with no data, or a safety copy.
 
 **Without the catalog.** List the repository folders: each name is a repository id.
 
@@ -169,12 +203,19 @@ to its repository id.
 ls /mnt/nas/ferryway/repos/
 ```
 
-Then read the manifest of the newest copy of a repository (step 2 gives its password) to see
-which stack it belongs to:
+With the password of a repository (step 2), its copies and the manifest of each copy (which
+names the stack and the node) can be read:
 
 ```sh
-restic -r $REPO --password-file repo.pass dump --tag fw-kind=meta latest /ferryway/manifest.json
+restic -r $REPO --password-file repo.pass snapshots --tag fw-kind=data
+restic -r $REPO --password-file repo.pass snapshots --tag fw-kind=meta
+restic -r $REPO --password-file repo.pass dump <meta snapshot id> /ferryway/manifest.json
 ```
+
+Without the catalog nothing proves that a snapshot was made by Ferryway: a node writes its own
+backups into the repository, so a node that was taken over could add a snapshot, with any tags
+and any manifest. Do not use `latest`. Pick a data snapshot by its id, by its time (the times
+of your rounds), and check what it holds (step 3) before you put it back.
 
 ### 2. Open the repository
 
@@ -183,29 +224,34 @@ REPO=/mnt/nas/ferryway/repos/0190f1a2-0000-7000-8000-00000000abcd
 ferryway-recover repo-password --repository 0190f1a2-0000-7000-8000-00000000abcd \
   < master.key > repo.pass
 restic -r $REPO --password-file repo.pass snapshots --tag fw-kind=data
-restic -r $REPO --password-file repo.pass ls --tag fw-kind=data latest /data/volumes
 ```
 
 Each backup is two restic snapshots: the data (tag `fw-kind=data`), with volumes under
 `/data/volumes/<volume name>` and bind folders under `/data/binds/<host path>`, and the
-metadata (tag `fw-kind=meta`), with the manifest and the definition under `/ferryway/`.
+metadata (tag `fw-kind=meta`), with the manifest and the definition under `/ferryway/`. Both
+carry the tag `fw-op=<operation id>` of the backup that made them.
 
 ### 3. Restore one volume
 
+`SNAP` is the data snapshot id chosen in step 1:
+
 ```sh
-restic -r $REPO --password-file repo.pass restore latest --tag fw-kind=data \
-  --target /srv/restore --include /data/volumes/app_data
+SNAP=4f3c2a1b
+restic -r $REPO --password-file repo.pass ls $SNAP /data/volumes
+restic -r $REPO --password-file repo.pass restore "$SNAP:/data/volumes/app_data" \
+  --target /srv/restore/app_data
 ```
 
-The files land in `/srv/restore/data/volumes/app_data`. Pick an older copy by replacing `latest`
-with an id from `restic snapshots --tag fw-kind=data`.
+The files of the volume land directly in `/srv/restore/app_data`.
 
 Put the files back into the Docker volume while the stack is stopped, then start it again:
 
 ```sh
-docker run --rm -v app_data:/dst -v /srv/restore/data/volumes/app_data:/src:ro \
+docker run --rm -v app_data:/dst -v /srv/restore/app_data:/src:ro \
   alpine cp -a /src/. /dst/
 ```
+
+`cp -a` keeps owners, permissions and file times, but not the times of symbolic links.
 
 Finally remove the password files and the restored copy:
 

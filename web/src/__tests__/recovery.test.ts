@@ -105,6 +105,9 @@ describe("restore an existing installation", () => {
     expect(done).toContain("Installation restored");
     expect(done).toContain("local: 4 repositories found, 3 open with the master key.");
     expect(done).toContain("A repository does not open with the master key.");
+    // The address comes back with the catalog: the agents need no new installation command.
+    expect(done).toContain("same address and agent port as before");
+    expect(done).not.toContain("If the address changed");
     expect(done).not.toContain(MASTER_KEY);
     expect(w.html()).not.toContain(MASTER_KEY.toLowerCase());
 

@@ -141,7 +141,7 @@ node** (5 to 720 minutes, default 60).
 | **Partly failed** | Some stacks did not succeed |
 | **Failed** | No stack succeeded |
 | **Cancelled** | An administrator cancelled the run |
-| **Skipped** | The run was not started (central off, central not working, or an internal error) |
+| **Skipped** | The run was not started (central off, central not working, suspended after a recovery of the central, or an internal error) |
 
 A stack whose copy is incomplete does not count as succeeded: a round with an incomplete copy is
 never **Succeeded** and does not call the success heartbeat address.
@@ -160,11 +160,16 @@ stacks with their state, reason, duration and downtime, and a **Back up now** bu
 At the end of a round Ferryway can call an address of an external monitor, for example a push
 monitor of Uptime Kuma (`https://monitor.example.test/api/push/<token>`):
 
-- **Address when every stack succeeded**: called only when every stack of the round succeeded
-  with a complete copy. If the call does not arrive in time, the monitor raises its own alarm,
-  which also covers a central that is down.
-- **Address when a stack did not succeed** (optional): called otherwise, including for a round
-  skipped because the central was off.
+- **Address when every stack succeeded with a complete copy**: called only when every stack
+  of the round succeeded with a complete copy. If the call does not arrive in time, the monitor
+  raises its own alarm, which also covers a central that is down.
+- **Address when a stack did not succeed** (optional): called when the run ends **Partly
+  failed** or **Failed**, and for a **Skipped** run (for example because the central was off;
+  when several runs were missed, once).
+
+No address is called for a run an administrator cancelled, for a round deleted meanwhile, or
+while the central is suspended after a recovery (see
+[After a recovery of the central](#after-a-recovery-of-the-central)).
 
 Each call is an HTTP `GET` with a 10-second timeout; redirects are not followed; any 2xx answer
 counts as success. A failed call is tried again after 10, 30 and 90 seconds. The run page shows
@@ -180,8 +185,8 @@ The central's own health can also be watched from outside: see
 ## After a recovery of the central
 
 A central rebuilt from its catalog copy keeps rounds, backups (also by hand), the removal of old
-copies and the catalog copies suspended until an administrator confirms that the old central is
-off, so that two centrals never work on the same repositories. While suspended, each run that
+copies, integrity checks and the catalog copies suspended until an administrator confirms that
+the old central is off, so that two centrals never work on the same repositories. While suspended, each run that
 comes due is recorded **Skipped** with that reason, it is not started later, and no heartbeat
 address is called. Restores remain possible. See
 [After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended).

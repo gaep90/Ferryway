@@ -35,7 +35,7 @@ the channels tab).
 | **Operation outcome unknown for over an hour** | High | A node has not reported the outcome of an operation for an hour |
 | **Unknown copy in a repository** | High | A copy the catalog does not know was found in a repository |
 | **Catalog copy failed** | High | The catalog copy could not be written to a destination |
-| **Restore failed partway through the write** | High | An in-place restore failed while writing: the stack runs again on partly restored data. Closes when a later in-place or full-stack restore of the stack succeeds |
+| **Restore failed partway through the write** | High | An in-place restore failed after it had written data: a stack that was running runs again on partly restored data, one that was stopped stays stopped. Closes when a later full-stack restore of the stack succeeds, or a later in-place restore that writes again every volume and folder the failed one was writing |
 | **Stack running on the node it left** | High (notice) | Containers that a restore left stopped on a node (the old node after a move, or the new node after a failed restore) were found running and are being stopped again |
 | **Incomplete copy** | Medium | Some files of a stack could not be read during a backup |
 | **Agent certificate not renewed** | Medium | A node's certificate is getting close to its end and was not renewed |

@@ -1487,7 +1487,7 @@ const en = {
     doneTitle: "Installation restored",
     doneText: "Sign in with your usual user name, password and two-factor code: users came back with the catalog.",
     agents:
-      "Agents reconnect by themselves if this central has the same address as before. If the address changed, run the installation command again on each node.",
+      "Agents reconnect by themselves; this central must answer at the same address and agent port as before. Do not run the installation command again on the nodes.",
     reportTitle: "Catalog and destinations compared",
     catalogNotChecked: "This version cannot yet compare each repository with the catalog: only what the destination holds is listed.",
     destinationChecked: "{name}: {found} repositories found, {readable} open with the master key.",
