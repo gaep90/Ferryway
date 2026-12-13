@@ -124,7 +124,8 @@ delete the new key file (`master.key` in the `data` volume) and restart the cent
 
 Try the rebuild once after installing Ferryway, but **never point a test central at the real
 destinations**. A restored central holds the real destinations with their credentials and, once
-running, writes its own catalog copies (and removes old versions) there. Instead, copy the
+the old central is confirmed off, runs rounds and writes its own catalog copies (and removes old
+versions) there. A wrong confirmation on a test central would harm the real installation. Instead, copy the
 `catalog/` folder of one destination to a scratch folder on a spare machine that cannot reach the
 real destinations (no NAS mount, no network route to the SFTP or S3 servers), restore from that
 copy, check the result, then stop and delete the test central.

@@ -91,11 +91,13 @@ reach the files. Ferryway never deletes them: remove them by hand when you are d
 If the recreated stack does not come up healthy, it is stopped and the original stack is started
 again (**Rollback**). If the stop on the new node cannot be confirmed, the rollback does not
 start the original: the stack stays down on both nodes and the page explains what to do. **Start
-the stack as it is** (a fresh code) then starts it on its current node. The same holds when the
-stack was created through Portainer and Portainer has still not reported the outcome of the
-deployment at the end of the wait (the stack's **Health wait**, at least 5 minutes): Ferryway
-cannot tell whether the containers will start on the new node, so it does not start the original
-stack again.
+the stack as it is** (a fresh code) then starts it on its current node.
+
+The rollback is also blocked when the stack was created through Portainer and Portainer has
+still not reported the outcome of the deployment at the end of the wait (the stack's **Health
+wait**, at least 5 minutes). Ferryway cannot tell whether the containers will start on the new
+node, so it does not start the original stack again: the stack may still come up on the new
+node. Check the new node and Portainer before you start anything.
 
 **Left on the original node.** After a successful move, the old containers and volumes stay on
 the original node, stopped, with restart policy "no". If they are started again, Ferryway stops
