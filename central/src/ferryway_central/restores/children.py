@@ -264,7 +264,9 @@ class ChildLifecycle:
                 if op.type in m.READING_TYPES and repo_id:
                     wanted.append((LockResource.REPOSITORY, UUID(repo_id), LockMode.SHARED))
                 created = op.created_at  # read before the rollback expires the row
-                if not await locks.try_acquire(db, op.id, wanted):
+                # No repository row lock here: the read grant below is created and committed
+                # under the stage 5 guard in this transaction (backup.locks.try_acquire).
+                if not await locks.try_acquire(db, op.id, wanted, lock_rows=False):
                     await db.rollback()
                     if created < now - m.PREFLIGHT_VALID:
                         await self._expire_check(op_id, now)

@@ -20,9 +20,8 @@ NULL constraints"); ``PRAGMA integrity_check`` must pass afterwards. PostgreSQL 
 
 ``operations.parent_id`` (a nullable uuid with the index ``ix_operations_parent_id``) is
 also needed by stage 10: it is added here only when absent, and the downgrade keeps it when
-stage 10's ``restore_id`` column is there too (stage 10 then owns it). Stage 10's revision,
-which follows this one, must likewise add the column and the index only when absent and drop
-them only when present.
+stage 10's ``restore_id`` column is there too. Stage 10's revision 0011, which follows this
+one, adds the column and the index only when absent and never drops them.
 
 Revision ID: 0010
 Revises: 0009

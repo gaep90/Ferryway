@@ -45,13 +45,22 @@ async def try_acquire(
     db: AsyncSession,
     operation_id: UUID,
     wanted: list[tuple[LockResource, UUID, LockMode]],
+    *,
+    lock_rows: bool = True,
 ) -> bool:
     """Take every lock of ``wanted`` or none (caller commits). Locks the operation already
-    holds count as taken. Repository rows are locked first (module docstring)."""
+    holds count as taken. Repository rows are locked first (module docstring).
+
+    ``lock_rows=False`` is only for a caller that creates a grant on the repository in the same
+    transaction: it then waits for the stage 5 guard, which maintenance takes *before* the
+    repository row, so holding the row there could deadlock (one side waits on an asyncio lock,
+    PostgreSQL cannot see it). The grant made and committed under the guard excludes
+    maintenance instead (refused once the repository is marked, and maintenance refuses a held
+    grant)."""
     repositories = sorted(
         {rid for resource, rid, _ in wanted if resource == LockResource.REPOSITORY}, key=str
     )
-    if repositories:
+    if repositories and lock_rows:
         await db.execute(
             select(Repository.id)
             .where(Repository.id.in_(repositories))

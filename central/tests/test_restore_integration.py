@@ -206,10 +206,10 @@ async def test_restore_waits_while_maintenance_holds_the_repository(world: World
     maintenance_op = await _operation(world, "prune", "pending")
     restore_op = await _operation(world, "restore", "running")
     wanted = [(LockResource.REPOSITORY, world.repository_id, LockMode.SHARED)]
-    async with maintenance_locks.hold(world.runtime, world.repository_id, maintenance_op):  # type: ignore[arg-type]
-        async with world.sessions() as db:
-            assert not await backup_locks.try_acquire(db, restore_op, wanted)
-            await db.rollback()
+    held = maintenance_locks.hold(world.runtime, world.repository_id, maintenance_op)  # type: ignore[arg-type]
+    async with held, world.sessions() as db:
+        assert not await backup_locks.try_acquire(db, restore_op, wanted)
+        await db.rollback()
     async with world.sessions() as db:
         assert await backup_locks.try_acquire(db, restore_op, wanted)
         await db.commit()
@@ -242,3 +242,27 @@ async def test_repository_lock_waits_for_the_repository_row(world: World) -> Non
         assert not task.done()  # waits for the row
         await holder.rollback()
     assert await asyncio.wait_for(task, 10)
+
+
+async def test_check_send_leaves_the_repository_row_free(world: World) -> None:
+    """PostgreSQL: a preflight check takes its shared row without the repository row lock,
+    because it then waits for the stage 5 guard in the same transaction, and maintenance takes
+    that guard before the row (holding both in opposite orders would hang both)."""
+    if world.sessions.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("PostgreSQL only")
+    check_op = await _operation(world, "restore.data.check", "pending")
+    wanted = [(LockResource.REPOSITORY, world.repository_id, LockMode.SHARED)]
+    async with world.sessions() as db:
+        assert await backup_locks.try_acquire(db, check_op, wanted, lock_rows=False)
+        async with world.sessions() as other:
+            row = await asyncio.wait_for(
+                other.scalar(
+                    select(Repository.id)
+                    .where(Repository.id == world.repository_id)
+                    .with_for_update(nowait=True)
+                ),
+                10,
+            )
+            assert row == world.repository_id
+            await other.rollback()
+        await db.rollback()

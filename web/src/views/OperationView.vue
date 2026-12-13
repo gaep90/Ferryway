@@ -33,7 +33,7 @@ import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 /** One operation: steps, progress, live log, result; admins cancel or close it. */
-const { t } = useI18n();
+const { t, te } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();
 const route = useRoute();
@@ -164,6 +164,8 @@ function stepMessage(message: string | null): string {
 }
 function stepLabel(name: string): string {
   if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
+  // A restore parent (stage 10) has its own steps, named as on its progress page.
+  if (op.value?.type === "restore" && te(`restore.steps.${name}`)) return t(`restore.steps.${name}`);
   return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));

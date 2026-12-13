@@ -962,9 +962,8 @@ UI track. Decisions taken there:
    `operations.node_id` and `ck_backup_copies_status` is unchanged and still matches the table
    text after 0007–0009 (the migration test now populates at 0009). `operations.parent_id` and
    `ix_operations_parent_id` are added only when absent and dropped only when present and
-   stage 10's `restore_id` is absent. **Stage 10's revision, renumbered after this one, must do
-   the same:** add the column (`sa.Uuid()`, nullable) and the index only when absent, and drop
-   them only when present.
+   stage 10's `restore_id` is absent. Stage 10's revision `0011` adds them only when absent and
+   never drops them (stage 10 design, "Integration (13 Dec)" item 1).
 2. **Alerts:** `notify/maintenance_hooks.py` (`AlertMaintenanceHooks`, set as
    `Runtime.maintenance_alerts` by the application), each alert in a savepoint as for the
    rounds. Stage 7 gained:

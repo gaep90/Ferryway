@@ -426,4 +426,22 @@ describe("restore operations (stage 10)", () => {
     expect(w.find(`[data-testid="activity-restore-${OP}"]`).exists()).toBe(false);
     w.unmount();
   });
+
+  it("names a restore parent's steps as its progress page does", async () => {
+    const parent = detail({
+      id: OP,
+      type: "restore",
+      copy_kind: null,
+      progress: null,
+      restore_id: PLAN,
+      steps: [{ name: "safety_copy", state: "done", started_at: null, finished_at: null, duration_s: 4, message: null }],
+    });
+    mockApi({
+      [`GET /operations/${OP}`]: { body: parent },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
+    expect(w.get('[data-testid="step-safety_copy"]').text()).toContain("Safety copy");
+    w.unmount();
+  });
 });

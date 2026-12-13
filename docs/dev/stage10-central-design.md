@@ -1302,10 +1302,13 @@ and the web UI track. Decisions taken there:
    and the stage 6 stale-lock removal take before their exclusive row. The restore parent (at
    the start and when it takes its locks again after waiting for Portainer) and the preflight
    checks that read the repository therefore never insert their shared row beside
-   maintenance's exclusive one on PostgreSQL. The children's read grants go through
-   `destinations.grants.granting` (refused while the repository is marked), and the safety copy
-   is a stage 6 backup under the parent's locks. Restores that find the exclusive row wait for
-   the 2 s sweep.
+   maintenance's exclusive one on PostgreSQL. A preflight check that reads the repository is
+   the exception (`lock_rows=False`): in the same transaction it creates its read grant under
+   the stage 5 guard, which maintenance takes before the row, so holding the row there could
+   hang both; the grant made and committed under the guard excludes maintenance instead. The
+   children's read grants go through `destinations.grants.granting` (refused while the
+   repository is marked), and the safety copy is a stage 6 backup under the parent's locks.
+   Restores that find the exclusive row wait for the 2 s sweep.
 5. **Web** (point 37): the menu page keeps the route name `restore` (the sidebar entry of the
    web UI track) and the progress page is `restore-run`; the stack page's Backups tab has a
    Restores section (the restore in progress, the last five, what a mode 3 restore left on the
