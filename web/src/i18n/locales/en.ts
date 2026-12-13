@@ -2454,6 +2454,15 @@ const en = {
       stack_stop: "Stop the stack",
       stack_start: "Start the stack",
     },
+    routeReasons: {
+      portainer_not_expressible: "Portainer cannot create this stack as it was",
+      portainer_refused: "Portainer refused the stack name",
+    },
+    portainerErrors: {
+      deploy: "Portainer reported that the deployment failed.",
+      deploy_unknown: "Portainer was still deploying the stack, or did not answer, when the wait ended: the original was not started again, so the stack never runs on two nodes. Check the stack in Portainer, then decide.",
+      other: "Portainer answered with an error ({code}).",
+    },
     failures: {
       recheck: "A check failed when the restore started; nothing was changed.",
       copy_gone: "The copy was removed since the plan was made.",
@@ -2514,7 +2523,7 @@ const en = {
       images_differ: "These images differ from the ones the copy recorded: {images}.",
       route_portainer: "The stack will be created through Portainer.",
       portainer_unreachable: "Portainer does not answer now: the stack will be created as soon as it answers.",
-      portainer_name_taken: "A Portainer stack named {name} already exists on the target node's environment.",
+      portainer_name_taken: "A Portainer stack named {name} already exists on the target node's environment. If an earlier failed restore left it there, remove it in Portainer, then check again.",
       portainer_name_elsewhere: "A Portainer stack named {name} exists on another environment: if Portainer refuses the name, Ferryway recreates the stack itself.",
       recreate_ok: "The stack can be recreated.",
       route_fallback: "The stack will be recreated by Ferryway ({reason}).",

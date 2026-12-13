@@ -2453,6 +2453,15 @@ const it: MessageSchema = {
       stack_stop: "Ferma lo stack",
       stack_start: "Avvia lo stack",
     },
+    routeReasons: {
+      portainer_not_expressible: "Portainer non può creare questo stack così com'era",
+      portainer_refused: "Portainer ha rifiutato il nome dello stack",
+    },
+    portainerErrors: {
+      deploy: "Portainer ha segnalato che il deploy non è riuscito.",
+      deploy_unknown: "Alla fine dell'attesa Portainer stava ancora facendo il deploy dello stack, o non rispondeva: l'originale non è stato riavviato, così lo stack non gira mai su due nodi. Controlla lo stack in Portainer, poi decidi.",
+      other: "Portainer ha risposto con un errore ({code}).",
+    },
     failures: {
       recheck: "Un controllo è fallito all'avvio del ripristino; non è cambiato niente.",
       copy_gone: "La copia è stata rimossa dopo la preparazione del piano.",
@@ -2513,7 +2522,7 @@ const it: MessageSchema = {
       images_differ: "Queste immagini sono diverse da quelle registrate nella copia: {images}.",
       route_portainer: "Lo stack verrà creato tramite Portainer.",
       portainer_unreachable: "Portainer ora non risponde: lo stack verrà creato appena risponde.",
-      portainer_name_taken: "Esiste già uno stack Portainer chiamato {name} nell'ambiente del nodo di destinazione.",
+      portainer_name_taken: "Esiste già uno stack Portainer chiamato {name} nell'ambiente del nodo di destinazione. Se l'ha lasciato un ripristino fallito, rimuovilo in Portainer e ripeti i controlli.",
       portainer_name_elsewhere: "Esiste uno stack Portainer chiamato {name} in un altro ambiente: se Portainer rifiuta il nome, Ferryway ricrea lo stack da sé.",
       recreate_ok: "Lo stack si può ricreare.",
       route_fallback: "Lo stack verrà ricreato da Ferryway ({reason}).",

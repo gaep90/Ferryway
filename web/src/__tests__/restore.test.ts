@@ -228,6 +228,20 @@ describe("restore progress", () => {
     expect(wrapper.get('[data-testid="failure"]').text()).toContain("entrambi i nodi");
     expect(wrapper.get('[data-testid="action-start-anyway"]').attributes("disabled")).toBeDefined();
   });
+
+  it("explains a Portainer outcome that stayed unknown, and an unknown Portainer code", async () => {
+    const blocked = restore({ state: "started", run_state: "failed", failure_reason: "rollback_blocked", mode: "full_stack",
+      result: { portainer_error: "deploy_unknown" } });
+    mockApi({ [`GET /restores/${PLAN}`]: { body: blocked } });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="portainer-error"]').text()).toContain("never runs on two nodes");
+    wrapper.unmount();
+    mockApi({ [`GET /restores/${PLAN}`]: { body: { ...blocked, result: { portainer_error: "http_500" } } } });
+    const other = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(other.wrapper.get('[data-testid="portainer-error"]').text()).toContain("(http_500)");
+  });
 });
 
 describe("restore catalogs", () => {
@@ -238,6 +252,8 @@ describe("restore catalogs", () => {
       expect(checks).toContain(key);
     }
     expect(Object.keys(itCatalog.restore.failures)).toEqual(Object.keys(enCatalog.restore.failures));
+    expect(Object.keys(itCatalog.restore.routeReasons)).toEqual(Object.keys(enCatalog.restore.routeReasons));
+    expect(Object.keys(itCatalog.restore.portainerErrors)).toEqual(Object.keys(enCatalog.restore.portainerErrors));
   });
 });
 

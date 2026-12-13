@@ -26,7 +26,7 @@ import {
   type RestoreTarget,
 } from "@/lib/restores";
 
-const { t, locale } = useI18n();
+const { t, te, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const stackId = computed(() => String(route.params.id));
@@ -305,7 +305,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       </ul>
       <p v-if="plan.mode === 'full_stack' && plan.recreate_route" class="text-sm" data-testid="route">
         {{ t(`restore.wizard.routes.${plan.recreate_route}`) }}
-        <span v-if="plan.route_reason && plan.route_reason !== 'chosen'"> — {{ t("restore.wizard.routeReason", { reason: plan.route_reason }) }}</span>
+        <span v-if="plan.route_reason && plan.route_reason !== 'chosen'"> — {{ t("restore.wizard.routeReason", { reason: te(`restore.routeReasons.${plan.route_reason}`) ? t(`restore.routeReasons.${plan.route_reason}`) : plan.route_reason }) }}</span>
         <UiButton v-if="plan.recreate_route === 'portainer'" size="sm" variant="ghost" @click="switchRoute">{{ t("restore.wizard.switchRoute") }}</UiButton>
       </p>
       <p v-if="plan.state === 'checking'" class="text-sm" data-testid="checking">{{ t("restore.wizard.checking") }}</p>

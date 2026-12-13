@@ -9,7 +9,15 @@ const props = defineProps<{ restore: RestoreDetail; readonly?: boolean }>();
 const accepted = defineModel<string[]>("accepted", { required: true });
 const ticked = defineModel<string[]>("ticked", { required: true });
 const overwriteFiles = defineModel<boolean>("overwriteFiles", { required: true });
-const { t } = useI18n();
+const { t, te } = useI18n();
+
+/** The check's parameters; a route reason code is shown as its sentence. */
+function params(c: RestoreCheck): Record<string, string | number> {
+  const p = checkParams(c);
+  const key = `restore.routeReasons.${p.reason}`;
+  if (c.key === "restore.checks.route_fallback" && te(key)) p.reason = t(key);
+  return p;
+}
 
 const icons = { red: CircleX, yellow: TriangleAlert, green: CircleCheck };
 const tones = {
@@ -38,7 +46,7 @@ const isFiles = (c: RestoreCheck) => c.id === "recreate" && c.key.endsWith("file
         <div class="space-y-1">
           <p>
             <span class="sr-only">{{ t(`restore.checkLevels.${c.level}`) }}: </span>
-            {{ t(c.key, checkParams(c)) }}
+            {{ t(c.key, params(c)) }}
           </p>
           <p v-if="c.key.endsWith('unsafe_settings') || c.id === 'recreate' && c.level !== 'green'" class="text-xs text-muted-foreground">
             {{ t("restore.wizard.downloadDefinition") }}

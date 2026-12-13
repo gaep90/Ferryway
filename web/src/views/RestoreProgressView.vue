@@ -16,7 +16,7 @@ import { usePolling } from "@/lib/polling";
 import { failureActions, isLive, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
-const { t, locale } = useI18n();
+const { t, te, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -44,6 +44,13 @@ const { refresh } = usePolling(async ({ background }) => {
 }, 2000);
 
 const state = computed(() => restore.value?.run_state ?? restore.value?.state ?? "");
+/** Why the Portainer route failed (a fixed code from the central), as a sentence. */
+const portainerError = computed(() => {
+  const code = restore.value?.result?.portainer_error;
+  if (typeof code !== "string" || !code) return "";
+  const key = `restore.portainerErrors.${code}`;
+  return te(key) ? t(key) : t("restore.portainerErrors.other", { code });
+});
 const actions = computed(() => (restore.value && auth.isAdmin ? failureActions(restore.value) : []));
 const tone = (s: string) =>
   s === "done" || s === "succeeded" ? "success" : s === "failed" ? "danger" : s === "running" ? "info" : "neutral";
@@ -100,6 +107,7 @@ async function forget(claim: StackClaim) {
     <UiAlert v-if="restore.failure_reason" variant="error" data-testid="failure">
       {{ t(`restore.failures.${restore.failure_reason}`) }}
       <span v-if="restore.data_written && restore.mode !== 'new_volumes' && restore.failure_reason === 'data_failed'"> {{ t("restore.progress.partial") }}</span>
+      <span v-if="portainerError" data-testid="portainer-error"> {{ portainerError }}</span>
     </UiAlert>
     <UiAlert v-if="restore.phase === 'waiting_portainer'" variant="warning" data-testid="waiting-portainer">
       {{ t("restore.progress.waitingPortainer") }}
