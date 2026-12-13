@@ -408,6 +408,29 @@ def test_partial_write_alert_records_the_targets(env: Env) -> None:
         assert ("data_failed", node.node_id) in env.alerts.events
 
 
+def test_partial_write_from_an_agent_without_write_started(env: Env) -> None:
+    """An agent that predates ``write_started``: restic's exit code (set only once restic ran
+    for the item) still marks the item."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+
+        def old_agent(op: pb.Operation) -> pb.OperationResult:
+            result = _restic_fails(op)
+            for n, item in enumerate(result.restore_data.items):
+                item.write_started = False
+                item.restic_exit_code = 1 if n == 0 else 0
+            return result
+
+        a = FakeAgent(ws, answers={"restore.data": old_agent})
+        rid = _start_in_place(env, a, copy_id)
+        body = run_to_end(env, [a], rid)
+        assert body["failure_reason"] == "data_failed", body
+        data = a.of_type("restore.data")[0]
+        assert env.alerts.data_failed == [([_first_target(data)], "running")]
+
+
 def test_write_failing_before_any_item_raises_no_partial_alert(env: Env) -> None:
     node = add_node(env.client, env.agent, env.c, env.admin)
     with agent_session(env.agent, node) as (ws, _):
@@ -942,6 +965,13 @@ def test_leak_no_definition_or_secret_in_answers(
 # --- Portainer route ---------------------------------------------------------------------------
 
 
+def test_portainer_deploy_wait_is_five_minutes_or_the_health_timeout() -> None:
+    from ferryway_central.restores import model as rmodel
+
+    assert rmodel.portainer_deploy_wait(30) == timedelta(minutes=5)
+    assert rmodel.portainer_deploy_wait(15 * 60) == timedelta(minutes=15)
+
+
 def test_portainer_route_rules() -> None:
     from ferryway_central.definitions import bundle as bundles
     from ferryway_central.restores import plan as rplan
@@ -1455,11 +1485,11 @@ def test_name_conflict_after_a_lost_create_never_listed(
     portainer_env: tuple[Env, CreatingPortainer], monkeypatch: pytest.MonkeyPatch, aged: bool
 ) -> None:
     """As above, but the name stays unlisted on the arrival environment: right after the
-    lost create Portainer may not have stored it yet, so the outcome is unknown (blocked);
-    once the wait has passed since that create, the name is someone else's: agent route."""
+    lost create Portainer may not have stored it yet, so the run waits; once the deployment
+    wait has passed since that create, the name is someone else's: agent route."""
     env, fake = portainer_env
     fake.create_lost = True
-    _deploy_wait(monkeypatch, 2)
+    _deploy_wait(monkeypatch, 60)
     na, nb = _portainer_nodes(env)
     with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
         setup_node(env, wa)
@@ -1472,12 +1502,22 @@ def test_name_conflict_after_a_lost_create_never_listed(
         fake.create_lost = False
         fake.conflict = True
         if aged:
-            env.c.advance(seconds=31)
+            env.c.advance(seconds=61)
         r = env.client.post(f"/api/v1/restores/{rid}/portainer-retry")
         assert r.status_code == 200, r.text
         if not aged:
-            _blocked_on_both_nodes(env, a, b, rid, na)
-            return
+            # Too soon after the lost create: the run waits, the guard stays.
+            import time
+
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end:
+                for agent in (a, b):
+                    agent.step()
+            body = env.restore(rid)
+            assert body["run_state"] == "running", body["failure_reason"]
+            assert body["result"]["portainer_create_sent"] is True
+            assert not b.of_type("restore.stack.recreate")
+            env.c.advance(seconds=61)
         body = run_to_end(env, [a, b], rid)
         assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
         assert body["route_reason"] == "portainer_refused"

@@ -1888,15 +1888,22 @@ class RestoreService(ChildLifecycle):
             planned = self._data_items(r)
         if not from_agent:
             return sorted({it["target"] or it["source"] for it in planned})
+        # restic's exit code is set only in the write loop too (an agent before
+        # ``write_started``).
         touched = {
             (it.get("kind"), it.get("source"))
             for it in res.get("items") or []
             if it.get("write_started")
             or it.get("done")
+            or it.get("restic_exit_code")
             or it.get("files_restored")
             or it.get("files_deleted")
             or it.get("bytes_restored")
         }
+        known = {(it["kind"], it["source"]) for it in planned}
+        if touched - known:
+            # An item the plan does not name (a source cut short): assume every target.
+            return sorted({it["target"] or it["source"] for it in planned})
         return sorted(
             {
                 it["target"] or it["source"]
