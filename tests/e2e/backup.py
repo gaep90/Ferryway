@@ -53,6 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from alertsink import AlertSink
 from fwe2e import (
     AGENT_HOST,
     AGENT_NETWORK,
@@ -137,6 +138,7 @@ class Ctx:
     nodes: dict[str, Node] = field(default_factory=dict)
     stacks: dict[str, str] = field(default_factory=dict)  # stack key -> id
     repos: dict[str, str] = field(default_factory=dict)  # stack key -> repository id
+    alerts: AlertSink | None = None  # webhook and Telegram deliveries (P17)
 
 
 # --- fixtures ---------------------------------------------------------------------------------
@@ -841,10 +843,11 @@ def check_after_faults(ctx: Ctx, c: Node) -> None:
     log("SFTP: standalone container copied, restored with plain restic, same SHA-256")
 
 
-def check_leaks(ctx: Ctx) -> None:
-    """Repository passwords, node keys, the SFTP password, the rounds' ping addresses and the
-    Portainer key never in an API answer or a log; the master key and the one-time secrets of
-    setup and enrolment never in a log."""
+def check_leaks(ctx: Ctx, full_run: bool) -> None:
+    """Repository passwords, node keys, the SFTP password, the rounds' ping addresses, the
+    alert channels' secrets and the Portainer key never in an API answer or a log; the master
+    key and the one-time secrets of setup and enrolment never in a log; none of them, nor the
+    definition canary, in a delivered alert (``alertsink``)."""
     values = [*ctx.hidden, *(repo_password(ctx.master_key, r) for r in ctx.repos.values())]
     ctx.api.call("GET", "/audit?limit=500")
     for stack_id in ctx.stacks.values():
@@ -870,6 +873,8 @@ def check_leaks(ctx: Ctx) -> None:
         texts[node.agent] = ctx.stack.agent_logs(node.agent, node.engine)
     for name, text in texts.items():
         check_no_leak(f"the log of {name}", text, values)
+    if ctx.alerts is not None:
+        ctx.alerts.check(values, full_run)
     answers = len(ctx.api.answers)
     log(f"backup: no password, key or ping address in {answers} answers, {len(texts)} logs")
 
@@ -903,6 +908,9 @@ def test_backup(
         d = enrol(ctx, d_engine, "node-example-d", "agent-d", Path(work))
         ctx.destination = create_destination(ctx)
         ctx.sftp_destination = create_sftp_destination(ctx)
+        assert stack.relay is not None
+        ctx.alerts = AlertSink(stack.relay.address)
+        ctx.alerts.install(ctx)
         found = run_inventory(api, c.id) | run_inventory(api, d.id)
         for key, dest in (
             (f"compose:{BAPP}", ctx.destination),
@@ -926,4 +934,5 @@ def test_backup(
         if part not in ("rounds", "restore"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx)
-        check_leaks(ctx)
+        check_leaks(ctx, full_run=not part)
+        ctx.alerts.close()
