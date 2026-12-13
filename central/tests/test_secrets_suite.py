@@ -226,12 +226,17 @@ def test_destination_secrets(
 
     # Failures first: a wrong password (rclone repeats it in its error line), invalid forms
     # that also carry a secret, an unknown secret field.
-    r = client.post("/api/v1/destinations/test", json=smb(fake_tools.WRONG_PASSWORD))
-    assert r.status_code == 422, r.status_code
+    assert env.log is not None
+    form = {k: v for k, v in smb(fake_tools.WRONG_PASSWORD).items() if k != "name"}
+    r = client.post("/api/v1/destinations/test", json=form)
+    assert (r.status_code, r.json()["ok"]) == (200, False), r.status_code
+    calls = len(env.log.read_text().splitlines())
+    assert calls > 0, "rclone did not run with the wrong password"
     r = client.post(
         "/api/v1/destinations", json=smb(fake_tools.WRONG_PASSWORD, "smb-bad"), headers=up()
     )
-    assert r.status_code == 422, r.status_code
+    assert (r.status_code, r.json().get("code")) == (422, "test_failed"), r.status_code
+    assert len(env.log.read_text().splitlines()) > calls, "rclone did not run again"
     bad = smb(SMB_PASSWORD) | {"kind": "nfs-not-a-kind"}
     assert client.post("/api/v1/destinations", json=bad, headers=up()).status_code == 422
     bad = smb(SMB_PASSWORD) | {"secrets": {"password": SMB_PASSWORD, "token": SMB_PASSWORD_2}}
@@ -383,16 +388,19 @@ def test_channel_and_alert_secrets(
         down = client.post("/api/v1/alerts/channels", json=unreachable)
         assert down.status_code == 201, down.status_code
         for ch in (tg, wh, down):
-            client.post(f"/api/v1/alerts/channels/{ch.json()['id']}/test")
+            r = client.post(f"/api/v1/alerts/channels/{ch.json()['id']}/test")
+            assert r.status_code == 200, r.status_code
         # Receivers that fail and echo what they got: a refused bot token, a server error.
         echo = f"bad token {TELEGRAM_TOKEN} for {URL_PATH_TOKEN}".encode()
         rx.reply(Reply(401, echo), Reply(500, echo), Reply(502, echo))
         for ch in (tg, wh):
-            client.post(f"/api/v1/alerts/channels/{ch.json()['id']}/test")
-        client.patch(
+            r = client.post(f"/api/v1/alerts/channels/{ch.json()['id']}/test")
+            assert r.status_code == 200, r.status_code
+        r = client.patch(
             f"/api/v1/alerts/channels/{wh.json()['id']}",
             json={"name": "gateway-renamed", "min_severity": "low"},
         )
+        assert r.status_code == 200, r.status_code
         _commit(
             client,
             lambda db: notify_service.raise_alert(
@@ -574,6 +582,7 @@ def test_round_backup_restore_secrets(
         pump([agent], lambda: restore_state(rid2)["state"] == "ready")
         assert client.post(f"/api/v1/restores/{rid2}/start", json={}).status_code == 202
         pump([agent], lambda: restore_state(rid2)["run_state"] in ("succeeded", "failed"))
+        assert restore_state(rid2)["run_state"] == "succeeded"
         data = agent.of_type("restore.data")
         assert data and all(o.restore_data.repository.password == password(env) for o in data)
         client.get("/api/v1/restores")
