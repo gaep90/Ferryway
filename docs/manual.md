@@ -285,6 +285,18 @@ Where copies are stored: NAS (NFS or local path), SMB, SFTP, FTP(S), S3-compatib
 connection test, space used and the state of each repository. Only the central writes to
 destinations; nodes never see their credentials.
 
+A stack's destination can change also when the stack already has copies. Ferryway then asks
+what to do with them, every time:
+
+- **Move them**: the copies are copied to the new destination with restic, every copied
+  snapshot is read back, and only then are they removed from the old destination. This runs as
+  an operation on the Activity page, asks for a two-factor code and the stack name, and can be
+  cancelled until the copies switch over (nothing changes on the old destination before that).
+  Backups of the stack wait while it runs.
+- **Keep them** on the old destination: they stay in the stack's list of copies and can still
+  be restored from there; new backups go to the new destination. A destination that still holds
+  copies cannot be deleted.
+
 ### Backups (planned)
 
 Each stack (or standalone container) gets its own encrypted restic repository. A backup stops the
