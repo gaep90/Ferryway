@@ -190,7 +190,8 @@ a failure heartbeat address; waits on the wall clock are the only fixed waits.
 - Heartbeat: the success address is called once, the failure address never; one round summary
   alert.
 - Stage 9: the retention forget after the round removes the older copy of the day (the P4
-  copy), status `forgotten` and gone from `restic snapshots`.
+  copy): it leaves the stack's list of copies and `restic snapshots` (not checked when the two
+  copies fall on two UTC days).
 - P10: a second round; the app and Caddy are stopped before its time and started 20 s after
   it: the run is recorded `skipped` with reason `central_off`, the `round_skipped` alert is
   open, the failure address is called once, the success address never, and no backup of the

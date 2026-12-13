@@ -253,6 +253,12 @@ def check_round(ctx: Ctx, c: Node, d: Node, listener: PingListener) -> None:
         copies = ctx.api.call("GET", f"/stacks/{ctx.stacks[bapp]}/copies")
         return all(cp["id"] != p4_copy["id"] or cp["status"] == "forgotten" for cp in copies)
 
+    if datetime.fromisoformat(p4_copy["created_at"]).date() != at.date():
+        # Around midnight (UTC, the installation zone) the copies fall on two days: the daily
+        # rule keeps both.
+        log("retention: the P4 copy and the round's copy are on two days; forget not checked")
+        disable(ctx, schedule["id"])
+        return
     try:
         wait_for("the P4 copy forgotten after the round", forgotten, 180, every=2)
     except E2EError:
