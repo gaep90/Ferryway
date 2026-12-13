@@ -1486,7 +1486,7 @@ const it: MessageSchema = {
     doneTitle: "Installazione ripristinata",
     doneText: "Accedi con il tuo solito nome utente, la password e il codice a due fattori: gli utenti sono tornati con il catalogo.",
     agents:
-      "Gli agenti si ricollegano da soli; questo centrale deve rispondere allo stesso indirizzo e sulla stessa porta per gli agenti usati finora. Non rilanciare il comando di installazione sui nodi.",
+      "Gli agenti si ricollegano da soli; questo centrale deve rispondere allo stesso indirizzo e sulla stessa porta per gli agenti di prima. Non rilanciare il comando di installazione sui nodi.",
     reportTitle: "Confronto tra catalogo e destinazioni",
     catalogNotChecked: "Questa versione non sa ancora confrontare ogni repository con il catalogo: è elencato solo ciò che contiene la destinazione.",
     destinationChecked: "{name}: {found} repository trovati, {readable} si aprono con la chiave madre.",
