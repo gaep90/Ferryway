@@ -1979,3 +1979,54 @@ def test_admin_closed_origin_stop_leaves_start_anyway(env: Env) -> None:
         pump([a, b], lambda: bool(a.of_type("stack.start")))
         start = a.of_type("stack.start")[0].stack_start
         assert start.mode == pb.STACK_START_MODE_HELD and start.hold_operation_id == str(stop)
+
+
+def test_a_copy_retention_removed_is_gone(env: Env) -> None:
+    """Stage 9 keeps forgotten, to-forget and missing copies for a while: a restore never
+    starts from one (plan, checks, start and the recheck after the locks)."""
+    from ferryway_central.db.models_operations import CopyStatus
+
+    runtime = runtime_of(env.client)
+    assert runtime.restores is not None
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+
+        def set_status(status: str) -> None:
+            async def go() -> None:
+                async with runtime.session_factory() as db:
+                    copy = await db.get(BackupCopy, copy_id)
+                    assert copy is not None
+                    copy.status = status
+                    await db.commit()
+
+            call(env.client, go)
+
+        for status in (
+            CopyStatus.FORGET_PENDING.value,
+            CopyStatus.FORGOTTEN.value,
+            CopyStatus.MISSING.value,
+        ):
+            set_status(status)
+            r = env.client.post(
+                f"/api/v1/restores/{rid}/start",
+                json={"name": "example", "skip_safety_copy": True},
+                headers=step_up(env.c, env.admin.secret),
+            )
+            assert r.status_code == 409 and r.json()["code"] == "copy_gone", (status, r.text)
+            assert call(env.client, runtime.restores._recheck, UUID(rid)) == "copy_gone"
+            r = env.client.post(
+                "/api/v1/restores",
+                json={"stack_id": env.stack_id(), "copy_id": str(copy_id), "mode": "in_place"},
+            )
+            assert r.status_code == 404 and r.json()["code"] == "copy_gone", (status, r.text)
+        r = env.client.post(f"/api/v1/restores/{rid}/check")
+        assert r.status_code == 200, r.text
+        pump([a], lambda: env.restore(rid)["state"] == "ready")
+        copy_check = next(c for c in env.restore(rid)["checks"] if c["id"] == "copy")
+        assert (copy_check["level"], copy_check["key"]) == ("red", "restore.checks.copy_gone")
+        assert env.restore(rid)["run_state"] is None
+        assert not a.of_type("stack.stop")

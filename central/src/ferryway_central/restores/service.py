@@ -39,6 +39,7 @@ from ferryway_central.db.models import (
 )
 from ferryway_central.db.models_destinations import Repository, RepositoryStatus
 from ferryway_central.db.models_operations import (
+    LIVE_COPY_STATES,
     BackupCopy,
     CopyKind,
     CopyStatus,
@@ -82,6 +83,11 @@ class _ClosingError(Exception):
     start resumes from the stored state, point 32)."""
 
 
+def _live(copy: BackupCopy) -> bool:
+    """A copy a restore can read: stage 9 keeps forgotten and missing rows for a while."""
+    return copy.status in LIVE_COPY_STATES
+
+
 def _uuid(text: Any) -> UUID | None:
     try:
         return UUID(str(text))
@@ -95,7 +101,7 @@ Confirm = Callable[[AsyncSession, Restore, Operation], Awaitable[None]]
 async def open_copies(db: AsyncSession, repository_id: UUID) -> list[UUID]:
     """Copies chosen by restores whose parent has started and is not final (stage 9 keeps
     them, also while a restore waits for Portainer with its locks released). A draft protects
-    nothing: ``start`` reports ``copy_gone``."""
+    nothing: ``start`` reports ``copy_gone`` once retention has marked the copy."""
     rows = await db.scalars(
         select(Restore.copy_id)
         .join(Operation, Operation.id == Restore.operation_id)
@@ -290,7 +296,7 @@ class RestoreService(ChildLifecycle):
             if stack is None or stack.deleted_at is not None:
                 raise RestoreRefusedError("stack not found", code="not_found", status=404)
             copy = await db.get(BackupCopy, copy_id)
-            if copy is None or copy.stack_id != stack_id:
+            if copy is None or copy.stack_id != stack_id or not _live(copy):
                 raise RestoreRefusedError("copy not found", code="copy_gone", status=404)
             if mode == RestoreMode.IN_PLACE.value:
                 target_node_id = stack.node_id
@@ -666,7 +672,7 @@ class RestoreService(ChildLifecycle):
         inv = await self._inventory(db, r.target_node_id)
         add("role", "green", "restore.checks.role")
         # copy
-        if copy is None:
+        if copy is None or not _live(copy):
             add("copy", "red", "restore.checks.copy_gone")
         elif mode == RestoreMode.FULL_STACK.value and copy.status != CopyStatus.OK.value:
             add("copy", "red", "restore.checks.copy_meta_pending")
@@ -1045,8 +1051,13 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError(
                     "type the stack name exactly to confirm", code="name_mismatch", status=422
                 )
-            copy = await db.get(BackupCopy, r.copy_id) if r.copy_id else None
-            if copy is None:
+            # Row lock (PostgreSQL): serialised with the retention forget's plan, which locks the
+            # repository's copies; it either sees this restore started (and keeps the copy) or
+            # has already marked the copy, which is then refused here.
+            copy = (
+                await db.get(BackupCopy, r.copy_id, with_for_update=True) if r.copy_id else None
+            )
+            if copy is None or not _live(copy):
                 raise RestoreRefusedError(
                     "the copy was removed since the plan was made", code="copy_gone"
                 )
@@ -1362,7 +1373,7 @@ class RestoreService(ChildLifecycle):
             r = await db.get(Restore, restore_id)
             assert r is not None
             copy = await db.get(BackupCopy, r.copy_id) if r.copy_id else None
-            if copy is None:
+            if copy is None or not _live(copy):
                 return "copy_gone"
             repo = await db.get(Repository, r.repository_id) if r.repository_id else None
             if repo is None or repo.status not in (
