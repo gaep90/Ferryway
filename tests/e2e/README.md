@@ -5,8 +5,8 @@ containers started with the command the central shows or installed through Porta
 Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api (about 25 minutes: stages 3-4, backup, rounds, restore)
-./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 3 minutes)
+./dev e2e      # API test: tests/e2e/run.py api (about 35 minutes: stages 3-4, backup, rounds, restore, recovery)
+./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 5 minutes)
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
