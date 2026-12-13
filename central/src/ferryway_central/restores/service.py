@@ -1054,9 +1054,7 @@ class RestoreService(ChildLifecycle):
             # Row lock (PostgreSQL): serialised with the retention forget's plan, which locks the
             # repository's copies; it either sees this restore started (and keeps the copy) or
             # has already marked the copy, which is then refused here.
-            copy = (
-                await db.get(BackupCopy, r.copy_id, with_for_update=True) if r.copy_id else None
-            )
+            copy = await db.get(BackupCopy, r.copy_id, with_for_update=True) if r.copy_id else None
             if copy is None or not _live(copy):
                 raise RestoreRefusedError(
                     "the copy was removed since the plan was made", code="copy_gone"
@@ -1602,6 +1600,10 @@ class RestoreService(ChildLifecycle):
         if step == "switch":
             return await self._switch(restore_id)
         if step == "arrival_stop":
+            if not await self._arrival_settled(restore_id, health):
+                await self._patch(restore_id, portainer_error="deploy_unknown")
+                await self._blocked(restore_id)
+                return False
             await self._new_child(
                 restore_id,
                 m.TYPE_STACK_STOP,
@@ -1891,8 +1893,12 @@ class RestoreService(ChildLifecycle):
             await db.commit()
         alerts = self.runtime.restore_alerts
         first = state.get("first_failure")
+        # Decision of 11 Dec: a write that failed partway restarts the stack with an alert.
+        partial = not origin and first == "data_failed" and r.mode == RestoreMode.IN_PLACE.value
         if healthy:
             await alerts.stack_restarted(ref)
+            if partial:
+                await alerts.restore_data_failed(ref)
             if origin:
                 # The origin runs again: the rollback is complete ("origin_start" is a phase
                 # of the rollback step, not a step of its own).
@@ -1905,6 +1911,8 @@ class RestoreService(ChildLifecycle):
         await alerts.stack_not_restarted(
             ref, down, "origin_not_healthy" if origin else "not_healthy"
         )
+        if partial:
+            await alerts.restore_data_failed(ref)
         if origin:
             await self._patch(restore_id, origin_not_healthy=True)
             await self._fail(restore_id, first or "recreate_failed", step_failed=True)
@@ -2064,7 +2072,12 @@ class RestoreService(ChildLifecycle):
             first = (r.result or {}).get("first_failure")
             status = OperationStatus.FAILED if first else OperationStatus.SUCCEEDED
             await self._finish_db(db, r, parent, status, first, utcnow())
+            complete = not first and r.mode != RestoreMode.NEW_VOLUMES.value
+            ref = await self._ref(db, r, r.target_node_id)
             await db.commit()
+        if complete:
+            # The stack's data is wholly restored: a partial write noticed earlier is over.
+            await self.runtime.restore_alerts.restore_data_complete(ref)
         await self._after_final(restore_id)
         return False
 
@@ -2310,6 +2323,7 @@ class RestoreService(ChildLifecycle):
             return await self._to_agent_route(restore_id, "portainer_not_expressible")
         access, endpoint, body = found
         assert body is not None
+        body_name = str(body["name"])
         try:
             async with sync.client(access) as client:
                 # A stack with this name on the arrival environment is this restore's own only
@@ -2321,13 +2335,17 @@ class RestoreService(ChildLifecycle):
                 if existing:
                     created_id = existing[0].id
                 else:
-                    await self._patch(restore_id, portainer_create_sent=True)
+                    if not await self._mark_create_sent(restore_id):
+                        await self._patch(restore_id, cancel_handled=True)
+                        return await self._fail_path(restore_id, "cancelled")
                     created_id = await client.create_standalone_string_stack(
                         endpoint, body["name"], body["file"], body["env"]
                     )
         except PortainerError as err:
             del body
             if err.code == "conflict":
+                # The name is taken: Portainer created nothing for this run.
+                await self._patch(restore_id, portainer_create_sent=False)
                 return await self._to_agent_route(restore_id, "portainer_refused")
             if err.code in ("unreachable", "timeout"):
                 return await self._wait_portainer(restore_id)
@@ -2341,11 +2359,22 @@ class RestoreService(ChildLifecycle):
             r2.portainer_stack_id_created = int(created_id)
             r2.portainer_instance_id = inst_id
             await db.commit()
-        if await self._portainer_deploy_failed(access, int(created_id)):
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        settled = await self._portainer_settle(
+            access, endpoint, body_name, int(created_id), m.portainer_deploy_wait(health)
+        )
+        if settled == "unknown":
+            # Still deploying, or not answering: Portainer may yet start the stack on the
+            # arrival node, so the origin is not started again (the admin decides).
+            await self._patch(
+                restore_id, first_failure="recreate_failed", portainer_error="deploy_unknown"
+            )
+            await self._blocked(restore_id)
+            return False
+        if settled != "deployed":
             await self._patch(restore_id, first_failure="recreate_failed", portainer_error="deploy")
             await self._rollback(restore_id, step_failed=True)
             return True
-        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         await self._new_child(
             restore_id,
             m.TYPE_STACK_START,
@@ -2354,12 +2383,28 @@ class RestoreService(ChildLifecycle):
         )
         return False
 
-    async def _portainer_deploy_failed(self, access: Any, stack_id: int) -> bool:
-        """Wait while Portainer still deploys the stack it just created (2.45 answers the
-        create before ``compose up`` has run, so a health check sent at once finds no
-        container). True when Portainer reports the deployment failed. A read error, or a
-        deployment still running after ``PORTAINER_DEPLOY_WAIT``, ends the wait: the agent's
-        check then decides."""
+    async def _mark_create_sent(self, restore_id: UUID) -> bool:
+        """Record that the create goes to Portainer, unless a cancel came first (False): from
+        here on the run is no longer cancellable (``cancel``)."""
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id, with_for_update=True)
+            assert r is not None and r.operation_id is not None
+            parent = await db.get(Operation, r.operation_id)
+            if parent is not None and parent.cancel_requested_at is not None:
+                await db.rollback()
+                return False
+            r.result = {**(r.result or {}), "portainer_create_sent": True}
+            await db.commit()
+        return True
+
+    async def _portainer_settle(
+        self, access: Any, endpoint: int, name: str, stack_id: int | None, limit: timedelta
+    ) -> str:
+        """Wait while Portainer still deploys a stack this run created (2.45 answers the create
+        before ``compose up`` has run). ``deployed``, ``failed``, ``absent`` (no such stack),
+        or ``unknown``: still deploying, or no answer, when ``limit`` is reached. The stack
+        is read by id, or by name on the arrival environment when the create's answer was
+        lost."""
         from ferryway_central.portainer.client import (
             STACK_DEPLOY_FAILED,
             STACK_DEPLOYING,
@@ -2368,24 +2413,56 @@ class RestoreService(ChildLifecycle):
 
         sync = self.runtime.portainer
         if sync is None:
-            return False
+            return "unknown"
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + m.PORTAINER_DEPLOY_WAIT.total_seconds()
+        deadline = loop.time() + limit.total_seconds()
         pause = 0.25
         while True:
             if self._closing:
                 raise _ClosingError
+            status: int | None = None
             try:
                 async with sync.client(access) as client:
-                    status = (await client.stack(stack_id)).status
-            except PortainerError:
-                return False
+                    if stack_id is not None:
+                        status = (await client.stack(stack_id)).status
+                    else:
+                        found = [s for s in await client.stacks(endpoint) if s.name == name]
+                        if not found:
+                            return "absent"
+                        status = found[0].status
+            except PortainerError as err:
+                if err.code == "not_found":
+                    return "absent"
             if status == STACK_DEPLOY_FAILED:
-                return True
-            if status != STACK_DEPLOYING or loop.time() >= deadline:
-                return False
+                return "failed"
+            if status is not None and status != STACK_DEPLOYING:
+                return "deployed"
+            if loop.time() >= deadline:
+                return "unknown"
             await asyncio.sleep(pause)
             pause = min(2.0, pause * 2)
+
+    async def _arrival_settled(self, restore_id: UUID, health: int) -> bool:
+        """Before the rollback's arrival stop on the Portainer route: a stack Portainer may
+        still be deploying would start after the stop found nothing, and then run on both
+        nodes once the origin is started again. False (unknown) blocks the rollback."""
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
+            if not (r.result or {}).get("portainer_create_sent"):
+                return True
+            found = await self._portainer_access(db, r)
+            stack_id = r.portainer_stack_id_created
+        if found is None:
+            return False
+        access, endpoint, body = found
+        assert body is not None
+        name = str(body["name"])
+        del body
+        settled = await self._portainer_settle(
+            access, endpoint, name, stack_id, m.portainer_deploy_wait(health)
+        )
+        return settled != "unknown"
 
     async def _to_agent_route(self, restore_id: UUID, reason: str) -> bool:
         async with self.runtime.session_factory() as db:
@@ -2755,7 +2832,14 @@ class RestoreService(ChildLifecycle):
             parent = await db.get(Operation, r.operation_id, with_for_update=True)
             if parent is None or parent.status in FINAL:
                 raise RestoreRefusedError("the restore has already ended", code="finished")
-            if r.switched_at is not None or r.step in ("start", "origin_start", "close"):
+            if (
+                r.switched_at is not None
+                or r.step in ("start", "origin_start", "close")
+                or (
+                    (r.result or {}).get("portainer_create_sent") and r.phase != "waiting_portainer"
+                )
+            ):
+                # Once Portainer has the create, the stack moves or the rollback decides.
                 raise RestoreRefusedError(
                     "the restore can no longer be cancelled", code="not_cancellable"
                 )

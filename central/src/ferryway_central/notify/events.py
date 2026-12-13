@@ -47,6 +47,7 @@ class EventId(enum.StrEnum):
     OPERATION_UNKNOWN = "operation_unknown"
     UNKNOWN_COPY = "unknown_copy"
     STACK_RUNNING_ON_LEFT_NODE = "stack_running_on_left_node"
+    RESTORE_DATA_FAILED = "restore_data_failed"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
@@ -85,6 +86,11 @@ _TABLE = (
     # away was found running on the node it left and is being stopped again. High and one-shot
     # (an instant notice); the restore stops it and does not repeat the notice for an hour.
     Event(EventId.STACK_RUNNING_ON_LEFT_NODE, Severity.HIGH, Kind.ONE_SHOT),
+    # Not in the specification's table (decision of 11 Dec: an in-place restore that fails
+    # partway through the write restarts the stack "with an alert"): the stack runs on
+    # partly restored data. High and lasting; a later in-place or full-stack restore of the
+    # stack that succeeds closes it.
+    Event(EventId.RESTORE_DATA_FAILED, Severity.HIGH),
     Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),

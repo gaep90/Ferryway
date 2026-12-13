@@ -68,9 +68,7 @@ async def test_sqlite_engine_uses_the_shielded_open(
 
 def _graceful_closes() -> list[asyncio.Task[Any]]:
     return [
-        task
-        for task in asyncio.all_tasks()
-        if "_terminate_graceful_close" in repr(task.get_coro())
+        task for task in asyncio.all_tasks() if "_terminate_graceful_close" in repr(task.get_coro())
     ]
 
 

@@ -161,6 +161,30 @@ async def stack_running_on_left_node(
     )
 
 
+async def restore_data_failed(
+    db: AsyncSession,
+    stack: Stack,
+    node_id: UUID | None,
+    node_name: str | None,
+    operation_id: UUID | None,
+) -> Alert:
+    """Stage 10 (decision of 11 Dec): an in-place restore failed partway through the write and
+    the stack was started again on partly restored data (high, lasting, key ``stack:<id>``)."""
+    return await raise_alert(
+        db,
+        EventId.RESTORE_DATA_FAILED,
+        stack_key(stack.id),
+        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        node_id=node_id or stack.node_id,
+        stack_id=stack.id,
+        operation_id=operation_id,
+    )
+
+
+async def restore_data_complete(db: AsyncSession, stack_id: UUID) -> bool:
+    return await close_alert(db, EventId.RESTORE_DATA_FAILED, stack_key(stack_id))
+
+
 async def backup_failed(
     db: AsyncSession,
     stack: Stack,

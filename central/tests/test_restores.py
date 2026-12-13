@@ -74,6 +74,12 @@ class RecordingRestoreAlerts:
     async def stack_running_on_left_node(self, ref: StackRef) -> None:
         self.events.append(("running_left", str(ref.node_id)))
 
+    async def restore_data_failed(self, ref: StackRef) -> None:
+        self.events.append(("data_failed", str(ref.node_id)))
+
+    async def restore_data_complete(self, ref: StackRef) -> None:
+        self.events.append(("data_complete", str(ref.stack_id)))
+
     def kinds(self) -> list[str]:
         return [k for k, _ in self.events]
 
@@ -275,7 +281,8 @@ def test_in_place_with_safety_copy(env: Env) -> None:
         assert len(copies) == 1 and str(copies[0].restore_id) == rid
         assert body["safety_copy_id"] == str(copies[0].id)
         assert body["downtime_ms"] == 30_000
-        assert "restarted" in env.alerts.kinds()
+        assert "restarted" in env.alerts.kinds() and "data_complete" in env.alerts.kinds()
+        assert "data_failed" not in env.alerts.kinds()
         assert not env.rows(select(ResourceLock))
         actions = [e.action for e in env.rows(select(AuditEntry))]
         assert "restore.start" in actions and "restore.end" in actions
@@ -324,6 +331,8 @@ def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
         assert a.of_type("stack.start"), "the stack must be started after a failed write"
         assert not a.of_type("backup")
         assert ("not_restarted", "not_healthy") in env.alerts.events
+        assert ("data_failed", node.node_id) in env.alerts.events
+        assert "data_complete" not in env.alerts.kinds()
         actions = [
             (e.action, e.detail)
             for e in env.rows(select(AuditEntry))
@@ -836,6 +845,8 @@ class CreatingPortainer:
         # 2.45 answers the create while it still deploys (3), then active (1) or failed (4).
         self.deploy_states: list[int] = []
         self.status_reads = 0
+        self.read_error = False  # reads of the created stack answer HTTP 500
+        self.create_error = False  # the create is done, but its answer is HTTP 500
 
     def transport(self, _access: Any = None) -> Any:
         import httpx2 as httpx
@@ -861,9 +872,13 @@ class CreatingPortainer:
             if self.deploy_states:
                 record["Status"] = self.deploy_states[0]
             self.fake.stacks.append(record)
+            if self.create_error:
+                return httpx.Response(500, json={"message": "internal"})
             return httpx.Response(200, json={"Id": 77, "Name": body["name"], "Status": 3})
         if request.method == "GET" and request.url.path == "/api/stacks/77":
             self.status_reads += 1
+            if self.read_error:
+                return httpx.Response(500, json={"message": "internal"})
             for record in self.fake.stacks:
                 if record["Id"] == 77 and self.deploy_states:
                     record["Status"] = self.deploy_states.pop(0)
@@ -1070,6 +1085,80 @@ def test_portainer_deployment_failure_rolls_back(
         assert b.of_type("stack.stop") and a.of_type("stack.start")
         stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
         assert str(stack.node_id) == na.node_id
+
+
+def _deploy_wait(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
+    from ferryway_central.restores import model as rmodel
+
+    monkeypatch.setattr(rmodel, "portainer_deploy_wait", lambda _h: timedelta(seconds=seconds))
+
+
+def _blocked_on_both_nodes(
+    env: Env, a: FakeAgent, b: FakeAgent, rid: str, origin: EnrolledNode
+) -> dict[str, Any]:
+    body = run_to_end(env, [a, b], rid)
+    assert body["run_state"] == "failed", body["steps"]
+    assert body["failure_reason"] == "rollback_blocked", body["failure_reason"]
+    assert body["result"]["portainer_error"] == "deploy_unknown", body["result"]
+    # Portainer may still start the stack on the arrival node: the origin is not started
+    # again, and no health check goes to the arrival node.
+    assert not a.of_type("stack.start")
+    check = pb.STACK_START_MODE_CHECK
+    assert not [op for op in b.of_type("stack.start") if op.stack_start.mode == check]
+    assert ("not_restarted", "rollback_blocked") in env.alerts.events
+    stack = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
+    assert str(stack.node_id) == origin.node_id
+    return body
+
+
+@pytest.mark.parametrize("read_error", [False, True])
+def test_portainer_deployment_never_settles_blocks_the_rollback(
+    portainer_env: tuple[Env, CreatingPortainer],
+    monkeypatch: pytest.MonkeyPatch,
+    read_error: bool,
+) -> None:
+    """Still deploying, or not answering, at the end of the wait: the outcome is unknown, so
+    the run is blocked (no rollback onto the origin) and a cancel is refused meanwhile."""
+    env, fake = portainer_env
+    fake.deploy_states = [3]
+    fake.read_error = read_error
+    _deploy_wait(monkeypatch, 3)
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        pump([a, b], lambda: fake.status_reads >= 1)
+        r = env.client.post(f"/api/v1/restores/{rid}/cancel")
+        assert r.status_code == 409 and r.json()["code"] == "not_cancellable", r.text
+        _blocked_on_both_nodes(env, a, b, rid, na)
+        assert fake.created and not b.of_type("stack.stop")
+
+
+def test_lost_portainer_create_waits_before_the_arrival_stop(
+    portainer_env: tuple[Env, CreatingPortainer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The create reached Portainer but its answer was an error: the rollback looks the stack
+    up by name before the arrival stop; still deploying at the end of the wait blocks it."""
+    env, fake = portainer_env
+    fake.deploy_states = [3]
+    fake.create_error = True
+    _deploy_wait(monkeypatch, 2)
+    na, nb = _portainer_nodes(env)
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        a, b = FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())
+        rid = _portainer_restore(env, a, b, nb, copy_id)
+        body = _blocked_on_both_nodes(env, a, b, rid, na)
+        steps = {st["name"]: st["state"] for st in body["steps"]}
+        assert steps["recreate"] == "failed", steps
+        assert not b.of_type("stack.stop")
 
 
 def test_portainer_refusal_and_outage(portainer_env: tuple[Env, CreatingPortainer]) -> None:

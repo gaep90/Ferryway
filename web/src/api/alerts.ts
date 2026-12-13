@@ -18,6 +18,7 @@ export type AlertEventId =
   | "unknown_copy"
   | "catalog_copy_failed"
   | "stack_running_on_left_node"
+  | "restore_data_failed"
   | "copy_incomplete"
   | "destination_almost_full"
   | "certificate_not_renewed"

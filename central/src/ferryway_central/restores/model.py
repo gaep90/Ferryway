@@ -70,8 +70,17 @@ QUEUE_DEADLINE = timedelta(hours=12)
 PORTAINER_RETRY = timedelta(minutes=2)
 PORTAINER_WAIT = timedelta(hours=24)
 PORTAINER_DEPLOY_WAIT = timedelta(minutes=5)
-"""How long the Portainer route waits for a created stack to leave Portainer's "deploying"
-state before the health check (Portainer 2.45 deploys after answering the create)."""
+"""Shortest wait of the Portainer route for a created stack to leave Portainer's "deploying"
+state (Portainer 2.45 deploys after answering the create); the stack's health timeout when
+longer. A deployment still running, or a status that cannot be read, at the end of the wait
+is an unknown outcome: the run is blocked, never rolled back onto the origin."""
+
+
+def portainer_deploy_wait(health_timeout_s: int) -> timedelta:
+    """How long a created Portainer stack may stay "deploying" (see above)."""
+    return max(PORTAINER_DEPLOY_WAIT, timedelta(seconds=health_timeout_s))
+
+
 HOLD_IDLE = timedelta(minutes=60)
 INVENTORY_FRESH = timedelta(minutes=3)
 START_ANYWAY_INVENTORY = timedelta(seconds=45)

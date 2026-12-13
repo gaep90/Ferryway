@@ -21,8 +21,12 @@ Events raised (severity from the specification's alert table, stage 7 design):
   (stage 6 rule). Stage 7's alert worker raises and closes it for every operation type, so its
   adapter does nothing here.
 - ``stack_running_on_left_node`` (high, one-shot, key ``stack:<id>``; added to stage 7 by the
-  integration, design point 31): a stack left on a node by a restore was found running there
-  and is being stopped again.
+  integration, design point 31): a stack left stopped on a node by a restore was found
+  running there and is being stopped again.
+- ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place
+  restore failed partway through the write and the stack was started again on partly restored
+  data. ``restore_data_complete`` closes it: a later in-place or full-stack restore of the
+  stack succeeded.
 """
 
 import logging
@@ -61,6 +65,14 @@ class RestoreAlerts(Protocol):
         """High: a remnant of a restored stack was found running and is stopped again."""
         ...
 
+    async def restore_data_failed(self, ref: StackRef) -> None:
+        """High: the stack runs again on partly restored data (in-place write failed)."""
+        ...
+
+    async def restore_data_complete(self, ref: StackRef) -> None:
+        """Closes an open ``restore_data_failed`` of the stack."""
+        ...
+
 
 def _name(ref: StackRef) -> str:
     return f"stack {ref.stack_name or ref.stack_id} on node {ref.node_name or ref.node_id}"
@@ -96,6 +108,16 @@ class LogRestoreAlerts:
             ref.restore_id,
             _name(ref),
         )
+
+    async def restore_data_failed(self, ref: StackRef) -> None:
+        log.error(
+            "restore %s: the write failed partway; %s runs on partly restored data",
+            ref.restore_id,
+            _name(ref),
+        )
+
+    async def restore_data_complete(self, ref: StackRef) -> None:
+        log.info("restore %s: %s was restored completely", ref.restore_id, _name(ref))
 
 
 __all__ = ["LogRestoreAlerts", "RestoreAlerts", "StackRef"]

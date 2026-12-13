@@ -1565,8 +1565,13 @@ const en = {
       },
       stack_running_on_left_node: {
         name: "Stack running on the node it left",
-        title: "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
-        resolved: "Stack {stack} was found running on node {node}, which a restore moved it away from: it is being stopped again",
+        title: "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
+        resolved: "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
+      },
+      restore_data_failed: {
+        name: "Restore failed partway through the write",
+        title: "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",
+        resolved: "Stack {stack} on {node} was restored completely",
       },
       catalog_copy_failed: {
         name: "Catalog copy failed",
@@ -2006,7 +2011,7 @@ const en = {
     settings: {
       title: "Round settings",
       maxParallel: "Nodes working at the same time in a round",
-      maxParallelHint: "From 1 to 16. Stacks of the same node always go one at a time.",
+      maxParallelHint: "1 or 2. Stacks of the same node always go one at a time.",
       queueWait: "Longest wait for a busy node (minutes)",
       queueWaitHint:
         "From 5 to 720. A round's backup that cannot start because its node is busy is skipped after this, so a stack is never stopped hours after the round time.",
@@ -2014,7 +2019,7 @@ const en = {
         "Each round keeps the time zone it was saved with; changing the installation time zone ({zone}) does not move existing rounds.",
       save: "Save settings",
       saved: "Settings saved.",
-      invalid: "Check the values: nodes from 1 to 16, wait from 5 to 720 minutes.",
+      invalid: "Check the values: nodes 1 or 2, wait from 5 to 720 minutes.",
     },
     stack: {
       title: "Rounds",

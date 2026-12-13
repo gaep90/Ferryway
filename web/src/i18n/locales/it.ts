@@ -1564,8 +1564,13 @@ const it: MessageSchema = {
       },
       stack_running_on_left_node: {
         name: "Stack in esecuzione sul nodo che ha lasciato",
-        title: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
-        resolved: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, da cui un ripristino lo aveva spostato: viene fermato di nuovo",
+        title: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
+        resolved: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
+      },
+      restore_data_failed: {
+        name: "Ripristino interrotto a metà scrittura",
+        title: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",
+        resolved: "Lo stack {stack} su {node} è stato ripristinato completamente",
       },
       catalog_copy_failed: {
         name: "Copia del catalogo non riuscita",
@@ -2005,7 +2010,7 @@ const it: MessageSchema = {
     settings: {
       title: "Impostazioni dei giri",
       maxParallel: "Nodi che lavorano insieme in un giro",
-      maxParallelHint: "Da 1 a 16. Gli stack dello stesso nodo vanno sempre uno alla volta.",
+      maxParallelHint: "1 o 2. Gli stack dello stesso nodo vanno sempre uno alla volta.",
       queueWait: "Attesa massima per un nodo occupato (minuti)",
       queueWaitHint:
         "Da 5 a 720. Un backup del giro che non può partire perché il nodo è occupato viene saltato dopo questo tempo, così uno stack non viene mai fermato ore dopo l'orario del giro.",
@@ -2013,7 +2018,7 @@ const it: MessageSchema = {
         "Ogni giro mantiene il fuso orario con cui è stato salvato; cambiare il fuso orario dell'installazione ({zone}) non sposta i giri esistenti.",
       save: "Salva le impostazioni",
       saved: "Impostazioni salvate.",
-      invalid: "Controlla i valori: nodi da 1 a 16, attesa da 5 a 720 minuti.",
+      invalid: "Controlla i valori: nodi 1 o 2, attesa da 5 a 720 minuti.",
     },
     stack: {
       title: "Giri",

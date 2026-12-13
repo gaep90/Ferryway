@@ -152,6 +152,19 @@ async def test_stack_running_on_the_node_it_left_is_a_one_shot_high_alert(world:
     assert "found running on node node-example" in msg.title
 
 
+async def test_partial_in_place_write_is_a_lasting_high_alert(world: World) -> None:
+    hooks = AlertRestoreHooks(world.sessions)
+    for _ in range(2):
+        await hooks.restore_data_failed(_ref(world))
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "open" and alert.severity == "high"
+    msg = service.build_message(alert, language="en", resolved=False, web_url=None, zone=ZONE)
+    assert "failed partway through the write" in msg.title
+    await hooks.restore_data_complete(_ref(world))
+    [alert] = await _alerts(world, EventId.RESTORE_DATA_FAILED)
+    assert alert.status == "closed"
+
+
 async def test_operation_unknown_is_left_to_the_alert_worker(world: World) -> None:
     await AlertRestoreHooks(world.sessions).operation_unknown(_ref(world), T0)
     assert await _alerts(world, EventId.OPERATION_UNKNOWN) == []
