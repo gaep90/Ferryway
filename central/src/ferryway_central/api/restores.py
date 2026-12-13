@@ -135,6 +135,7 @@ _RESULT_KEYS = (
     "created_objects",
     "recreate_failure",
     "portainer_error",
+    "portainer_create_sent",
     "undo_of",
 )
 

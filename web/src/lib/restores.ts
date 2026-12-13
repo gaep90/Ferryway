@@ -171,6 +171,21 @@ export function isLive(r: RestoreDetail | null): boolean {
   return !FINAL_STATES.includes(r.run_state ?? "");
 }
 
+/** The central still accepts a cancel (same rule as its `cancel`): not after the switch of
+ * mode 3, not once the stack is being started, and not once Portainer has the create, unless
+ * the run is waiting for Portainer. */
+export function canCancel(r: RestoreDetail): boolean {
+  if (!isLive(r) || r.state !== "started") return false;
+  if (r.switched_at || ["start", "origin_start", "close"].includes(r.step ?? "")) return false;
+  return !(r.result?.portainer_create_sent && r.phase !== "waiting_portainer");
+}
+
+/** "Recreate with Ferryway instead" while waiting for Portainer: refused once a create may
+ * have reached Portainer (it could still deploy the stack). */
+export function canSwitchRoute(r: RestoreDetail): boolean {
+  return r.phase === "waiting_portainer" && !r.result?.portainer_create_sent;
+}
+
 /** Check results older than 30 minutes must be run again before the start. */
 export function checksStale(r: RestoreDetail, now: number): boolean {
   if (!r.checked_at) return true;

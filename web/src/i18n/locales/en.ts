@@ -77,6 +77,8 @@ const en = {
     forbidden: "Your role does not allow this action. Ask an administrator if you need it.",
     notFound: "The item no longer exists. Reload the page to see the current list.",
     conflict: "Someone else changed this item in the meantime. Reload the page and try again.",
+    restoreNotCancellable: "Portainer already has the stack: the restore can no longer be cancelled. It either finishes, or rolls back by itself if the stack does not start.",
+    restorePortainerCreateSent: "Portainer may already have created the stack, so Ferryway cannot recreate it as well. Try Portainer again, or cancel the restore.",
     rateLimited: "Too many requests in a short time. Wait a minute, then try again.",
     sessionExpired: "Your session has ended. Sign in again to continue.",
     tooManySignIns: "Too many sign-in attempts right now. Wait a few minutes, then try again.",
@@ -2458,6 +2460,9 @@ const en = {
     routeReasons: {
       portainer_not_expressible: "Portainer cannot create this stack as it was",
       portainer_refused: "Portainer refused the stack name",
+      single_container: "The stack is a single container, which Portainer does not create as a stack",
+      portainer_additional_files: "The stack uses additional Compose files, which Portainer cannot receive in one stack file",
+      compose_files_incomplete: "The copy does not hold every Compose file of the stack, so it is recreated from its description",
     },
     portainerErrors: {
       deploy: "Portainer reported that the deployment failed.",

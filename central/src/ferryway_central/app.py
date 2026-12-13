@@ -268,6 +268,10 @@ def create_app(
         finally:
             agent_app.state.runtime = None
             agent_app.state.proxy_secret = None
+            # The monitor and notifier loops end at their next pause while the services below
+            # close: the whole shutdown stays within the container's stop grace period.
+            monitor.stop.set()
+            notifier.stop.set()
             # First: the tick in progress ends before the services it calls stop.
             await schedules.close()
             schedule_hooks.remove(forget_after_round)
@@ -278,9 +282,10 @@ def create_app(
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
-            await maintenance.close()
-            # Loops holding database sessions end between runs instead of being cancelled.
+            # Loops holding database sessions end between runs instead of being cancelled;
+            # a maintenance job in progress gets the same wait, at the same time.
             await asyncio.gather(
+                maintenance.close(),
                 loops.stop_task(monitor.stop, monitor_task),
                 loops.stop_task(notifier.stop, notifier_task),
             )

@@ -76,6 +76,8 @@ const it: MessageSchema = {
     forbidden: "Il tuo ruolo non permette questa azione. Se ti serve, chiedi a un amministratore.",
     notFound: "L'elemento non esiste più. Ricarica la pagina per vedere l'elenco aggiornato.",
     conflict: "Qualcun altro ha modificato questo elemento nel frattempo. Ricarica la pagina e riprova.",
+    restoreNotCancellable: "Portainer ha già lo stack: il ripristino non si può più annullare. Arriva alla fine, oppure torna indietro da solo se lo stack non parte.",
+    restorePortainerCreateSent: "Portainer potrebbe aver già creato lo stack, quindi Ferryway non può ricrearlo a sua volta. Riprova con Portainer, oppure annulla il ripristino.",
     rateLimited: "Troppe richieste in poco tempo. Aspetta un minuto, poi riprova.",
     sessionExpired: "La sessione è scaduta. Accedi di nuovo per continuare.",
     tooManySignIns: "Troppi tentativi di accesso in questo momento. Aspetta qualche minuto, poi riprova.",
@@ -2457,6 +2459,9 @@ const it: MessageSchema = {
     routeReasons: {
       portainer_not_expressible: "Portainer non può creare questo stack così com'era",
       portainer_refused: "Portainer ha rifiutato il nome dello stack",
+      single_container: "Lo stack è un singolo container, che Portainer non crea come stack",
+      portainer_additional_files: "Lo stack usa file Compose aggiuntivi, che Portainer non può ricevere in un solo file",
+      compose_files_incomplete: "La copia non contiene tutti i file Compose dello stack, quindi viene ricreato dalla sua descrizione",
     },
     portainerErrors: {
       deploy: "Portainer ha segnalato che il deploy non è riuscito.",

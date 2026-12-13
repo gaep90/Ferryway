@@ -1287,6 +1287,20 @@ def test_portainer_refusal_and_outage(portainer_env: tuple[Env, CreatingPortaine
         parent = env.restore(rid)["operation_id"]
         assert not [lk for lk in env.rows(select(ResourceLock)) if str(lk.operation_id) == parent]
         assert not a.of_type("stack.start"), "the origin stays held while waiting"
+        # A create whose answer was lost may still deploy: no switch to the agent then.
+        runtime = runtime_of(env.client)
+
+        async def create_sent(value: bool) -> None:
+            async with runtime.session_factory() as db:
+                r = await db.get(Restore, UUID(rid), with_for_update=True)
+                assert r is not None
+                r.result = {**(r.result or {}), "portainer_create_sent": value}
+                await db.commit()
+
+        call(env.client, create_sent, True)
+        r = env.client.post(f"/api/v1/restores/{rid}/route", json={"route": "agent"})
+        assert (r.status_code, r.json()["code"]) == (409, "portainer_create_sent"), r.text
+        call(env.client, create_sent, False)
         # Portainer answers again but refuses the name: the agent recreates the stack.
         fake.fake.down = False
         fake.conflict = True

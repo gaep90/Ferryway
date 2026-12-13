@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Component, defineComponent, h } from "vue";
 import enCatalog from "@/i18n/locales/en";
 import itCatalog from "@/i18n/locales/it";
-import { failureActions, needsStepUp, readiness, summaryLines, type RestoreDetail } from "@/lib/restores";
+import { canCancel, canSwitchRoute, failureActions, needsStepUp, readiness, summaryLines, type RestoreDetail } from "@/lib/restores";
+import { ApiError } from "@/api/client";
+import { errorKey } from "@/lib/errors";
 import { useAuthStore } from "@/stores/auth";
 import StackRestores from "@/components/restore/StackRestores.vue";
 import { typeKey } from "@/lib/activity";
@@ -241,6 +243,56 @@ describe("restore progress", () => {
     const other = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
     await flushPromises();
     expect(other.wrapper.get('[data-testid="portainer-error"]').text()).toContain("(http_500)");
+  });
+});
+
+describe("restore cancel and route", () => {
+  const live = { state: "started" as const, run_state: "running", mode: "full_stack" as const };
+
+  it("offers cancel only while the central accepts it", () => {
+    expect(canCancel(restore({ ...live, step: "data" }))).toBe(true);
+    expect(canCancel(restore({ ...live, step: "recreate", result: { portainer_create_sent: true } }))).toBe(false);
+    expect(canCancel(restore({ ...live, step: "recreate", phase: "waiting_portainer", result: { portainer_create_sent: true } }))).toBe(true);
+    expect(canCancel(restore({ ...live, step: "start" }))).toBe(false);
+    expect(canCancel(restore({ ...live, step: "close", switched_at: new Date().toISOString() }))).toBe(false);
+    expect(canCancel(restore({ state: "started", run_state: "failed" }))).toBe(false);
+  });
+
+  it("offers the agent route only when Portainer cannot have the stack", () => {
+    expect(canSwitchRoute(restore({ ...live, phase: "waiting_portainer" }))).toBe(true);
+    expect(canSwitchRoute(restore({ ...live, phase: "waiting_portainer", result: { portainer_create_sent: true } }))).toBe(false);
+    expect(canSwitchRoute(restore({ ...live, phase: null }))).toBe(false);
+  });
+
+  it("hides cancel and the agent route while Portainer deploys the stack", async () => {
+    const deploying = restore({ ...live, step: "recreate", result: { portainer_create_sent: true } });
+    mockApi({ [`GET /restores/${PLAN}`]: { body: deploying } });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="action-cancel"]').exists()).toBe(false);
+    wrapper.unmount();
+    mockApi({ [`GET /restores/${PLAN}`]: { body: { ...deploying, phase: "waiting_portainer" } } });
+    const waiting = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(waiting.wrapper.find('[data-testid="action-cancel"]').exists()).toBe(true);
+    expect(waiting.wrapper.find('[data-testid="switch-route"]').exists()).toBe(false);
+  });
+
+  it("explains a refused cancel or route instead of a generic conflict", () => {
+    expect(errorKey(new ApiError(409, "not_cancellable"), "restore")).toBe("errors.restoreNotCancellable");
+    expect(errorKey(new ApiError(409, "portainer_create_sent"), "restore")).toBe("errors.restorePortainerCreateSent");
+    // The same code from the Activity page keeps its own meaning there.
+    expect(errorKey(new ApiError(409, "not_cancellable"))).toBe("errors.conflict");
+    for (const cat of [enCatalog, itCatalog]) {
+      expect(cat.errors.restoreNotCancellable).toBeTruthy();
+      expect(cat.errors.restorePortainerCreateSent).toBeTruthy();
+    }
+  });
+
+  it("explains every route fallback reason of the central", () => {
+    for (const reason of ["portainer_not_expressible", "portainer_refused", "single_container", "portainer_additional_files", "compose_files_incomplete"]) {
+      expect(Object.keys(enCatalog.restore.routeReasons)).toContain(reason);
+    }
   });
 });
 

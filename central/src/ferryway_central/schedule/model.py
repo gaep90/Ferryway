@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from ferryway_central.notify import ping
 from ferryway_central.notify.ping import PingUrlError
@@ -45,10 +45,15 @@ PING_URL_MAX = 2048
 IDLE_POLL = timedelta(seconds=5)
 """Polling interval of :meth:`ScheduleService.wait_idle`."""
 
+PARALLEL_NODES_CAP = 2
+"""Owner decision of 10 Dec: at most 2 nodes work at the same time in one run."""
 MAX_PARALLEL_NODES = SettingDef[int](
-    "schedule.max_parallel_nodes", Annotated[int, Field(ge=1, le=2)], 2
+    "schedule.max_parallel_nodes",
+    Annotated[int, Field(ge=1), AfterValidator(lambda v: min(v, PARALLEL_NODES_CAP))],
+    2,
 )
-"""Nodes working at the same time in one run (owner decision of 10 Dec: at most 2)."""
+"""Nodes working at the same time in one run. A value stored before the cap (up to 16, also
+in a restored catalog) reads as the cap; the API refuses values above it."""
 QUEUE_WAIT_MINUTES = SettingDef[int](
     "schedule.queue_wait_minutes", Annotated[int, Field(ge=5, le=720)], 60
 )

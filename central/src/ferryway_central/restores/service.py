@@ -2584,6 +2584,14 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError(
                     "the restore is not waiting for Portainer", code="not_waiting"
                 )
+            if (r.result or {}).get("portainer_create_sent"):
+                # The create may have reached Portainer (its answer was lost): Portainer could
+                # still deploy the stack while the agent recreates it on the same node. Only
+                # a retry (it looks the stack up by name) or a cancel (the rollback settles
+                # first) is safe.
+                raise RestoreRefusedError(
+                    "Portainer may already have the stack", code="portainer_create_sent"
+                )
             r.recreate_route, r.route_reason = "agent_description", "chosen"
             r.result = {**(r.result or {}), "portainer_next": utcnow().isoformat()}
             await db.commit()

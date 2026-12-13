@@ -23,8 +23,9 @@ SQLAlchemy terminates a connection whose caller is cancelled (``AsyncAdapt_termi
 caller queues a stop (force close) while a shielded graceful close is still waiting behind a
 running statement; if that close is then cancelled too, it queues a second stop behind the
 first and awaits it forever, and the event loop never finishes shutting down. The connection
-class used here (:class:`_Connection`) queues one stop only: a later ``stop`` returns no
-future, so ``close`` does not wait.
+class used here (:class:`_Connection`) queues one stop only: a later ``stop`` returns the
+future of the first one, so ``close`` waits until the worker thread has ended and never on a
+stop the thread will not read.
 
 Statement parameters are never put into exception messages (``hide_parameters``): they can be
 password hashes, encrypted secrets or token hashes, and errors end up in logs.

@@ -13,7 +13,7 @@ import { ApiError } from "@/api/client";
 import { errorKey } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import { usePolling } from "@/lib/polling";
-import { failureActions, isLive, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
+import { canCancel, canSwitchRoute, failureActions, isLive, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
 const { t, te, locale } = useI18n();
@@ -62,7 +62,7 @@ async function act(fn: () => Promise<unknown>) {
     force = true;
     await refresh();
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   }
 }
 
@@ -113,7 +113,7 @@ async function forget(claim: StackClaim) {
       {{ t("restore.progress.waitingPortainer") }}
       <div v-if="auth.isAdmin" class="mt-2 flex gap-2">
         <UiButton size="sm" @click="act(() => restoresApi.portainerRetry(restore!.id))">{{ t("restore.progress.tryNow") }}</UiButton>
-        <UiButton size="sm" variant="secondary" @click="act(() => restoresApi.route(restore!.id))">{{ t("restore.wizard.switchRoute") }}</UiButton>
+        <UiButton v-if="canSwitchRoute(restore)" size="sm" variant="secondary" data-testid="switch-route" @click="act(() => restoresApi.route(restore!.id))">{{ t("restore.wizard.switchRoute") }}</UiButton>
       </div>
     </UiAlert>
     <p v-if="restore.downtime_ms !== null" class="text-sm">{{ t("restore.progress.downtime", { duration: formatDuration(restore.downtime_ms, locale) }) }}</p>
@@ -163,7 +163,7 @@ async function forget(claim: StackClaim) {
       </div>
     </section>
 
-    <section v-if="actions.length || (auth.isAdmin && isLive(restore) && restore.state === 'started')" class="space-y-2" data-testid="restore-actions">
+    <section v-if="actions.length || (auth.isAdmin && canCancel(restore))" class="space-y-2" data-testid="restore-actions">
       <UiInput v-if="actions.includes('startAnyway') || claims.length" v-model="typed" :label="t('restore.wizard.typeName')" autocomplete="off" />
       <UiAlert v-if="anywayRefused" variant="warning" data-testid="start-anyway-refused">{{ anywayRefused }}</UiAlert>
       <div class="flex flex-wrap gap-2">
@@ -178,7 +178,7 @@ async function forget(claim: StackClaim) {
         >
           {{ t("restore.actions.startAnyway") }}
         </UiButton>
-        <UiButton v-if="isLive(restore) && restore.state === 'started'" variant="secondary" @click="act(() => restoresApi.cancel(restore!.id))">
+        <UiButton v-if="canCancel(restore)" variant="secondary" data-testid="action-cancel" @click="act(() => restoresApi.cancel(restore!.id))">
           {{ t("restore.progress.cancel") }}
         </UiButton>
       </div>

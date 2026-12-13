@@ -17,7 +17,9 @@ export type ErrorContext =
   | "nodeOperation"
   | "portainer"
   | "deletePortainer"
-  | "portainerInstall";
+  | "portainerInstall"
+  // Stage 10
+  | "restore";
 
 /** Message key for each machine code the central sends in error bodies (`code`). */
 const CODE_KEYS: Record<string, string> = {
@@ -90,6 +92,11 @@ const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> =
   portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
   deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
   deleteStack: { name_mismatch: "errors.stackNameMismatch" },
+  // Codes of RestoreRefusedError (central/src/ferryway_central/restores/service.py).
+  restore: {
+    not_cancellable: "errors.restoreNotCancellable",
+    portainer_create_sent: "errors.restorePortainerCreateSent",
+  },
 };
 
 /** The message key for the machine code of `err`, or null when it has no known code. */

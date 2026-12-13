@@ -556,7 +556,8 @@ class RunEngine:
             for lane in lanes:
                 if lane.state != LaneState.WAITING.value or lane.id in blocked:
                     continue
-                if len(active) >= run.max_parallel_nodes:
+                # A run created before the cap may hold a larger value.
+                if len(active) >= min(run.max_parallel_nodes, sm.PARALLEL_NODES_CAP):
                     break
                 node = await db.get(Node, lane.node_id)
                 state = self.node_state(node, now)

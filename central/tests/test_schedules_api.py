@@ -329,6 +329,30 @@ def test_settings(env: Env) -> None:
     assert "schedule.settings_update" in [e.action for e in env.rows(select(AuditEntry))]
 
 
+def test_cap_stored_before_the_decision_reads_as_two(env: Env) -> None:
+    """A value stored before the cap of 2 (1 to 16 were allowed) still works."""
+    from ferryway_central.clock import utcnow
+    from ferryway_central.db.models import Setting
+
+    runtime = env.client.app.state.runtime  # type: ignore[attr-defined]
+
+    async def store_old() -> None:
+        async with runtime.session_factory() as db:
+            db.add(Setting(key="schedule.max_parallel_nodes", value=5, updated_at=utcnow()))
+            await db.commit()
+
+    assert env.client.portal is not None
+    env.client.portal.call(store_old)
+    r = env.call("GET", "/schedules/settings")
+    assert r.status_code == 200 and r.json()["max_parallel_nodes"] == 2, r.text
+    (a,) = env.add_stacks("app-example")
+    sid = env.create([a], enabled=False).json()["id"]
+    r = env.call("POST", f"/schedules/{sid}/run")
+    assert r.status_code == 202, r.text
+    [run] = env.rows(select(ScheduleRun))
+    assert run.max_parallel_nodes == 2
+
+
 def test_run_now_runs_cancel_and_stack_page(env: Env) -> None:
     (a,) = env.add_stacks("app-example")
     sid = env.create([a], enabled=False).json()["id"]
