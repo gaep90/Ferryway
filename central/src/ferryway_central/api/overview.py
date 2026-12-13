@@ -24,6 +24,8 @@ class LastRoundOut(BaseModel):
     id: UUID
     """The run (``/schedule-runs/{id}``)."""
     schedule_id: UUID
+    schedule_deleted: bool
+    """The round was removed since: its page is gone, the run's page stays."""
     name: str
     """The round's name."""
     status: str

@@ -299,6 +299,7 @@ const en = {
       none: "No round has run yet.",
       endedAt: "Ended {at}",
       plannedAt: "Planned for {at}, not run",
+      deleted: "Round deleted",
       counts: "Succeeded: {succeeded} · Failed: {failed} · Skipped: {skipped}",
       open: "Open this run",
       toRounds: "Go to the rounds",

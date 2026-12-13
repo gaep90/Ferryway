@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,6 +21,7 @@ from ferryway_central.db.models import Node, NodeStatus, Stack, StackStatus
 from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.db.models_maintenance import RepositoryCheckState
+from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.db.models_schedules import (
     RunStatus,
     RunTrigger,
@@ -27,6 +29,7 @@ from ferryway_central.db.models_schedules import (
     ScheduleItem,
     ScheduleRun,
 )
+from ferryway_central.schedule.model import STALL
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -202,18 +205,87 @@ async def test_latest_round_of_a_stack_counts(world: World) -> None:
     assert not (await _states(sessions, early))["app-example"].without_recent_copy
 
 
-async def test_round_not_run_yet(world: World) -> None:
-    """A round enabled after today's time has no planned run yet: an old copy is enough, a
-    stack never backed up is listed (conservative: "no copy yet")."""
+async def test_round_enabled_or_moved_since_its_last_time(world: World) -> None:
+    """A round enabled again, or whose time changed, after today's time has not run since:
+    its stacks are judged against the time before the newest one. A stale copy stays listed
+    (it is not hidden until the next run), the copy of the last run under the old time is
+    enough, and a stack never backed up is listed ("no copy yet")."""
     sessions = world.sessions
     fresh, _ = await add_stack(world, "fresh-example")
-    await _round(sessions, [world.stack_id, fresh], active_since=PLANNED + timedelta(hours=1))
-    await add_copy(world, PLANNED - timedelta(days=5), data_id=hexid(1))
+    today, _ = await add_stack(world, "today-example")
+    moved, _ = await add_stack(world, "moved-example")
+    # Disabled for three weeks, enabled again at 10:00.
+    rid = await _round(sessions, [world.stack_id, fresh, today], active_since=NOW)
+    await add_copy(world, PLANNED - timedelta(days=21), data_id=hexid(1))
+    await add_copy(world, PLANNED + timedelta(minutes=5), data_id=hexid(2), stack_id=today)
+    # Ran at 02:30 as usual, moved to 09:00 (08:00 UTC) at 10:00: today's 09:00 never ran.
+    await _round(sessions, [moved], name="moved-round-example", at="09:00", active_since=NOW)
+    await add_copy(world, PLANNED + timedelta(minutes=5), data_id=hexid(3), stack_id=moved)
     states = await _states(sessions)
-    assert states["app-example"].last_planned_run_at is None
+    assert states["app-example"].last_planned_run_at == PREVIOUS
+    assert states["moved-example"].last_planned_run_at == datetime(2027, 1, 12, 8, 0, tzinfo=UTC)
     doc = await _doc(sessions)
-    assert _names(doc["stacks_without_recent_copy"]) == ["fresh-example"]
+    assert _names(doc["stacks_without_recent_copy"]) == ["app-example", "fresh-example"]
     assert doc["stacks_unscheduled"] == []
+    # Once the round has run since, that run counts.
+    async with sessions() as db:
+        schedule = await db.get_one(Schedule, rid)
+    tomorrow = PLANNED + timedelta(days=1)
+    later = tomorrow + timedelta(hours=1)
+    assert ov.last_planned_run(schedule, later, set(), {tomorrow}) == tomorrow
+
+
+async def test_planned_time_without_a_run_row_yet(world: World) -> None:
+    """The scheduler creates the run at its next tick (at most ``STALL`` late): until then the
+    previous run is the one expected, unless a row for the time exists."""
+    sessions = world.sessions
+    sid = await _round(sessions, [world.stack_id])
+    await add_copy(world, PREVIOUS + timedelta(minutes=10), data_id=hexid(1))
+    early = PLANNED + timedelta(seconds=30)
+    assert (await _states(sessions, early))["app-example"].last_planned_run_at == PREVIOUS
+    assert (await _doc(sessions, now=early))["stacks_without_recent_copy"] == []
+    late = PLANNED + STALL
+    assert (await _states(sessions, late))["app-example"].without_recent_copy
+    # A run row for the time (here a skipped one) makes it count at once.
+    await _run(sessions, sid, PLANNED, RunStatus.SKIPPED.value, finished_at=PLANNED)
+    state = (await _states(sessions, early))["app-example"]
+    assert state.last_planned_run_at == PLANNED
+    assert state.without_recent_copy
+
+
+async def test_node_clock_does_not_decide(world: World) -> None:
+    """A copy's time is bounded by its backup operation on the central's clock (stage 9
+    retention rule) and by its arrival: a node clock far ahead does not hide a stack whose
+    backups stopped, one far behind does not flag a stack copied by the last run."""
+    sessions = world.sessions
+    ahead, _ = await add_stack(world, "ahead-example")
+    behind, _ = await add_stack(world, "behind-example")
+    orphan, _ = await add_stack(world, "orphan-example")
+    kept, _ = await add_stack(world, "kept-example")
+    await _round(sessions, [ahead, behind, orphan, kept])
+    old = PLANNED - timedelta(days=3)
+    future = NOW + timedelta(days=5)
+    await add_copy(world, old, data_id=hexid(1), stack_id=ahead, snapshot_time=future)
+    fresh = PLANNED + timedelta(minutes=5)
+    past = PLANNED - timedelta(days=4)
+    await add_copy(world, fresh, data_id=hexid(2), stack_id=behind, snapshot_time=past)
+    # The operation row expired: the copy's arrival bounds the node's time.
+    copy_id, _ = await add_copy(world, old, data_id=hexid(3), stack_id=orphan, snapshot_time=future)
+    # Stage 9 already fixed the copy's time: that one is used.
+    kept_id, _ = await add_copy(world, old, data_id=hexid(4), stack_id=kept, snapshot_time=future)
+    async with sessions() as db:
+        (await db.get_one(BackupCopy, copy_id)).operation_id = None
+        (await db.get_one(BackupCopy, kept_id)).retention_time = old - timedelta(minutes=1)
+        await db.commit()
+    doc = await _doc(sessions)
+    listed = {i["name"]: i["last_complete_copy_at"] for i in doc["stacks_without_recent_copy"]}
+    assert listed == {
+        "ahead-example": old - timedelta(seconds=50),  # the operation's start
+        "orphan-example": old + timedelta(minutes=2),  # the copy's arrival
+        "kept-example": old - timedelta(minutes=1),
+    }
+    states = await _states(sessions)
+    assert states["behind-example"].last_complete_copy_at == fresh - timedelta(seconds=50)
 
 
 async def test_unscheduled_missing_and_removed_stacks(world: World) -> None:
@@ -261,6 +333,13 @@ async def test_last_round_is_the_newest_finished_or_skipped(world: World) -> Non
     )
     last = (await _doc(sessions))["last_round"]
     assert (last["id"], last["status"], last["reason"]) == (skipped, "skipped", "central_off")
+    assert last["schedule_deleted"] is False
+    # The round is deleted since: the run is still the latest outcome, its round has no page.
+    async with sessions() as db:
+        (await db.get_one(Schedule, other)).deleted_at = NOW
+        await db.commit()
+    last = (await _doc(sessions))["last_round"]
+    assert (last["id"], last["schedule_deleted"]) == (skipped, True)
 
 
 async def test_nodes_destinations_alerts_and_maintenance(world: World) -> None:
@@ -396,3 +475,65 @@ def test_api_every_role_reads_it(client: tuple[TestClient, Any], c: Clock) -> No
         "prune_failed",
         "unknown_copies",
     }
+
+
+def test_api_full_document(client: tuple[TestClient, Any], c: Clock) -> None:
+    """A filled document goes through the response model: last round of a deleted round,
+    both stack lists, an unreachable node, destination space."""
+    http, _ = client
+    runtime = http.app.state.runtime  # type: ignore[attr-defined]
+    now = c.now
+    copied = now - timedelta(days=5)
+    ended = now - timedelta(hours=1)
+    # The round's next time is 12 hours away: the running scheduler starts nothing.
+    at = (now + timedelta(hours=12)).astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
+    ids: dict[str, UUID] = {}
+
+    async def _add() -> None:
+        sessions = runtime.session_factory
+        world = await make_world(sessions, stack_name="app-example")
+        await add_stack(world, "loose-example")
+        await _round(sessions, [world.stack_id], at=at, active_since=now - timedelta(days=30))
+        gone = await _round(sessions, [], name="gone-example", at=at, deleted=True)
+        ids["run"] = await _run(
+            sessions, gone, ended - timedelta(minutes=20), "succeeded", finished_at=ended
+        )
+        await add_copy(world, copied, data_id=hexid(1))
+        async with sessions() as db:
+            destination = await db.get_one(Destination, world.destination_id)
+            destination.space_used, destination.space_free = 5_000, None
+            destination.space_at = ended
+            await db.commit()
+        ids["stack"], ids["node"] = world.stack_id, world.node_id
+
+    assert http.portal is not None
+    http.portal.call(_add)
+    r = http.get("/api/v1/overview")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    round_ = body["last_round"]
+    assert (round_["id"], round_["name"]) == (str(ids["run"]), "gone-example")
+    assert (round_["status"], round_["schedule_deleted"], round_["succeeded"]) == (
+        "succeeded",
+        True,
+        1,
+    )
+    assert datetime.fromisoformat(round_["finished_at"]) == ended
+    [stale] = body["stacks_without_recent_copy"]
+    assert (stale["id"], stale["node_id"], stale["node"]) == (
+        str(ids["stack"]),
+        str(ids["node"]),
+        "node-example",
+    )
+    assert datetime.fromisoformat(stale["last_complete_copy_at"]) == copied
+    assert datetime.fromisoformat(stale["last_planned_run_at"]) < now
+    assert [s["name"] for s in body["stacks_unscheduled"]] == ["loose-example"]
+    assert body["stacks_total"] == 2
+    assert [n["name"] for n in body["nodes_unreachable"]] == ["node-example"]
+    [space] = body["destinations"]
+    assert (space["name"], space["used_bytes"], space["free_bytes"]) == (
+        "local-app-example",
+        5_000,
+        None,
+    )
+    assert datetime.fromisoformat(space["space_at"]) == ended

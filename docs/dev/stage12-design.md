@@ -414,7 +414,14 @@ catalog copy as before.
 "Recent copy" (Overview): a stack that belongs to an enabled round is listed when it has no
 complete copy newer than its last planned run minus one hour (planned runs from
 `schedule/times.py`); a stack in no enabled round is listed under `stacks_unscheduled`; a stack
-never backed up shows "no copy yet". Missing stacks (stage 4) are left out.
+never backed up shows "no copy yet". Missing stacks (stage 4) are left out. Refinements (review):
+a planned time whose run is still running, or less than the scheduler's `STALL` (120 s) old
+with no run row yet, is passed over; when a round has no planned time since its `active_since`
+(enabled again, or its timing changed, and not run since), its stacks are judged against the
+time before the newest one of its current times (lookback 15 days); a copy's time is stage 9's
+bounded time (`retention_time`, or the snapshot time inside the operation's window, else the
+operation's start), never later than the copy's arrival. `last_round` also carries
+`schedule_deleted` (the round was deleted: no link to its page).
 
 ## Security headers and CSP
 

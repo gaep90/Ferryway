@@ -7,6 +7,8 @@ export interface OverviewLastRound {
   /** The run (/schedule-runs/:id). */
   id: string;
   schedule_id: string;
+  /** The round was removed since: its page is gone, the run's page stays. */
+  schedule_deleted: boolean;
   /** The round's name. */
   name: string;
   status: RunStatus;

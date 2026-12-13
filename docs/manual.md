@@ -35,9 +35,12 @@ and shows what needs attention, each card with a link to the page that handles i
   failed, and unknown copies to review.
 - **Stacks without a recent copy**: a stack in an enabled round is listed when its newest complete
   copy is not newer than one hour before the round's last planned run (while a round runs, the
-  previous run counts). A stack never backed up shows "No copy yet". Stacks in no enabled round
-  are listed apart, collapsed: they are not backed up automatically. Stacks the node no longer
-  reports are left out.
+  previous run counts). After a round is enabled again or its time changes, and until it runs,
+  the time before its newest planned time counts. A stack never backed up shows "No copy yet".
+  Stacks in no enabled round are listed apart, collapsed: they are not backed up automatically.
+  Stacks the node no longer reports are left out. A copy's time is the node's, checked against
+  the central's clock: when the node's clock is far off, the time the backup started on the
+  central is shown instead.
 
 When a card has nothing to report it says what is fine ("Every node is reachable").
 

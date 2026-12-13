@@ -6,11 +6,24 @@ Every function takes ``now``; nothing here reads the clock.
 
 "Recent copy" rule: a stack that belongs to an enabled round is listed when it has no complete
 copy newer than its last planned run minus one hour. The last planned run is the newest run
-time of any of its enabled rounds that is not before the round's ``active_since`` and is not
-still running (a stack is judged against the previous run while its round runs). A stack that
-was never backed up is always listed ("no copy yet"), also before its round's first run. A
-stack in no enabled round is listed apart (``stacks_unscheduled``). Missing (stage 4) and
-removed stacks are left out, as are stacks of removed nodes.
+time of any of its enabled rounds (:func:`last_planned_run`):
+
+- a run time whose run is still running is passed over (the stack is judged against the
+  previous run while its round runs), and so is a run time less than ``STALL`` old that has no
+  run row yet (the scheduler creates it at its next tick);
+- times from the round's ``active_since`` on count as they are. When there is none yet (the
+  round was enabled or its timing changed and it has not run since), the stack is judged
+  against the time before the newest one of its current times: a stale copy is still listed,
+  and a round whose time just moved does not flag the copies of its last run.
+
+A stack that was never backed up is always listed ("no copy yet"), also before its round's
+first run. A stack in no enabled round is listed apart (``stacks_unscheduled``). Missing
+(stage 4) and removed stacks are left out, as are stacks of removed nodes.
+
+A copy's time is the node's snapshot time bounded by the central's clock, the stage 9
+retention rule (:func:`ferryway_central.maintenance.plan.bounded_time`): outside its backup
+operation's window it is the operation's start, and it is never later than the copy's arrival
+at the central. A node whose clock is wrong can thus neither hide a stack nor flag one.
 """
 
 from collections import defaultdict
@@ -19,10 +32,10 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import func, select, type_coerce
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central.db.models import Node, NodeStatus, Stack, StackStatus
+from ferryway_central.db.models import Node, NodeStatus, Operation, Stack, StackStatus
 from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyKind
@@ -33,16 +46,17 @@ from ferryway_central.db.models_schedules import (
     ScheduleItem,
     ScheduleRun,
 )
-from ferryway_central.db.types import UTCDateTime
 from ferryway_central.maintenance.overview import overview_counts
+from ferryway_central.maintenance.plan import OperationWindow, bounded_time
 from ferryway_central.notify.events import Severity
+from ferryway_central.schedule.model import STALL
 from ferryway_central.schedule.service import times_of
 from ferryway_central.schedule.times import runs_between
 
 RECENT_MARGIN = timedelta(hours=1)
 """A copy counts as recent when it is newer than the last planned run minus this margin."""
-LOOKBACK = timedelta(days=8)
-"""Rounds run at least once a week: the last planned run is within the last 8 days."""
+LOOKBACK = timedelta(days=15)
+"""Rounds run at least once a week: the two newest planned runs are within the last 15 days."""
 
 
 class Hub(Protocol):
@@ -63,7 +77,7 @@ class StackCopyState:
     scheduled: bool
     """The stack belongs to at least one enabled round."""
     last_planned_run_at: datetime | None
-    """None for a stack in no enabled round, or in rounds that have not run yet."""
+    """None for a stack in no enabled round, or in rounds with no planned run to judge by."""
 
     @property
     def without_recent_copy(self) -> bool:
@@ -78,35 +92,69 @@ class StackCopyState:
         return self.last_complete_copy_at <= self.last_planned_run_at - RECENT_MARGIN
 
 
-def last_planned_run(schedule: Schedule, now: datetime, running: set[datetime]) -> datetime | None:
-    """Newest planned run of ``schedule`` at or before ``now``, not before ``active_since`` and
-    not in ``running`` (planned times of its scheduled runs still running). None when the round
-    has no such run or its times are broken."""
-    start = max(schedule.active_since - timedelta(microseconds=1), now - LOOKBACK)
+def last_planned_run(
+    schedule: Schedule, now: datetime, running: set[datetime], recorded: set[datetime]
+) -> datetime | None:
+    """The planned run of ``schedule`` its stacks are judged against (module docstring).
+    ``running``: planned times of its scheduled runs still running; ``recorded``: planned
+    times that have a scheduled run row, whatever its status. None when there is no such run
+    or the round's times are broken."""
     try:
-        planned = runs_between(times_of(schedule), start, now)
+        planned = runs_between(times_of(schedule), now - LOOKBACK, now)
     except ValueError:
         return None
-    for at in reversed(planned):
-        if at not in running:
-            return at
-    return None
+    judged = [at for at in planned if at not in running and (at in recorded or now - at >= STALL)]
+    since = [at for at in judged if at >= schedule.active_since]
+    if since:
+        return since[-1]
+    return judged[-2] if len(judged) >= 2 else None
+
+
+def copy_time(
+    stamp: datetime | None,
+    arrived: datetime,
+    retention_time: datetime | None,
+    op: OperationWindow | None,
+) -> datetime:
+    """A copy's time on the central's clock (module docstring): its stored stage 9
+    ``retention_time``, else the node's time bounded by the operation's window; never later
+    than ``arrived``."""
+    if retention_time is not None:
+        at = retention_time
+    else:
+        at, _ = bounded_time(stamp or arrived, arrived, op)
+    return min(at, arrived)
 
 
 async def _last_copies(db: AsyncSession) -> dict[UUID, datetime]:
-    """Time of the newest complete, live copy of each stack (image copies left out)."""
-    at = type_coerce(func.coalesce(BackupCopy.snapshot_time, BackupCopy.created_at), UTCDateTime)
-    newest = type_coerce(func.max(at), UTCDateTime)
+    """Time of the newest complete, live copy of each stack (image copies left out), by
+    :func:`copy_time`."""
     rows = await db.execute(
-        select(BackupCopy.stack_id, newest)
+        select(
+            BackupCopy.stack_id,
+            BackupCopy.snapshot_time,
+            BackupCopy.created_at,
+            BackupCopy.retention_time,
+            Operation.id,
+            Operation.created_at,
+            Operation.sent_at,
+            Operation.started_at,
+            Operation.finished_at,
+        )
+        .outerjoin(Operation, Operation.id == BackupCopy.operation_id)
         .where(
             BackupCopy.complete.is_(True),
             BackupCopy.status.in_(LIVE_COPY_STATES),
             BackupCopy.kind != CopyKind.IMAGE.value,
         )
-        .group_by(BackupCopy.stack_id)
     )
-    return {stack_id: value for stack_id, value in rows if value is not None}
+    out: dict[UUID, datetime] = {}
+    for stack_id, stamp, arrived, kept, op_id, created, sent, started, finished in rows:
+        op = None if op_id is None else OperationWindow(created, sent, started, finished)
+        at = copy_time(stamp, arrived, kept, op)
+        if stack_id not in out or at > out[stack_id]:
+            out[stack_id] = at
+    return out
 
 
 async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopyState]:
@@ -138,14 +186,20 @@ async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopySt
         ):
             members[stack_id].append(schedule_id)
     running: dict[UUID, set[datetime]] = defaultdict(set)
-    for schedule_id, planned_at in await db.execute(
-        select(ScheduleRun.schedule_id, ScheduleRun.planned_at).where(
-            ScheduleRun.status == RunStatus.RUNNING.value,
+    recorded: dict[UUID, set[datetime]] = defaultdict(set)
+    for schedule_id, planned_at, status in await db.execute(
+        select(ScheduleRun.schedule_id, ScheduleRun.planned_at, ScheduleRun.status).where(
             ScheduleRun.trigger_kind == RunTrigger.SCHEDULED.value,
+            ScheduleRun.planned_at > now - LOOKBACK,
         )
     ):
-        running[schedule_id].add(planned_at)
-    planned = {sid: last_planned_run(s, now, running.get(sid, set())) for sid, s in rounds.items()}
+        recorded[schedule_id].add(planned_at)
+        if status == RunStatus.RUNNING.value:
+            running[schedule_id].add(planned_at)
+    planned = {
+        sid: last_planned_run(s, now, running.get(sid, set()), recorded.get(sid, set()))
+        for sid, s in rounds.items()
+    }
     copies = await _last_copies(db)
     out: list[StackCopyState] = []
     for stack_id, name, node_id, node_name in stacks:
@@ -170,7 +224,7 @@ async def last_round(db: AsyncSession) -> dict[str, Any] | None:
     ended = func.coalesce(ScheduleRun.finished_at, ScheduleRun.planned_at)
     row = (
         await db.execute(
-            select(ScheduleRun, Schedule.name)
+            select(ScheduleRun, Schedule.name, Schedule.deleted_at)
             .join(Schedule, Schedule.id == ScheduleRun.schedule_id)
             .where(ScheduleRun.status != RunStatus.RUNNING.value)
             .order_by(ended.desc(), ScheduleRun.created_at.desc(), ScheduleRun.id.desc())
@@ -179,10 +233,11 @@ async def last_round(db: AsyncSession) -> dict[str, Any] | None:
     ).first()
     if row is None:
         return None
-    run, name = row
+    run, name, deleted_at = row
     return {
         "id": run.id,
         "schedule_id": run.schedule_id,
+        "schedule_deleted": deleted_at is not None,
         "name": name,
         "status": run.status,
         "reason": run.reason,

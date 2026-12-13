@@ -298,6 +298,7 @@ const it: MessageSchema = {
       none: "Nessun giro è ancora stato eseguito.",
       endedAt: "Terminato {at}",
       plannedAt: "Previsto per {at}, non eseguito",
+      deleted: "Giro eliminato",
       counts: "Riusciti: {succeeded} · Falliti: {failed} · Saltati: {skipped}",
       open: "Apri questa esecuzione",
       toRounds: "Vai ai giri",

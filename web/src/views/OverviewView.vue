@@ -115,7 +115,12 @@ function spaceText(d: OverviewDestination): string {
         <OverviewCard id="round" :title="t('overview.round.title')" :icon="CalendarClock">
           <template v-if="round">
             <p class="flex flex-wrap items-center gap-2">
+              <span v-if="round.schedule_deleted" class="font-medium" data-testid="overview-round-name">{{ round.name }}</span>
+              <span v-if="round.schedule_deleted" class="text-xs text-muted-foreground" data-testid="overview-round-deleted">{{
+                t("overview.round.deleted")
+              }}</span>
               <RouterLink
+                v-else
                 :to="{ name: 'schedule', params: { id: round.schedule_id } }"
                 class="font-medium text-primary hover:underline"
                 data-testid="overview-round-name"

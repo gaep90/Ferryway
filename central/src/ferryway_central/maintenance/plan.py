@@ -77,16 +77,34 @@ async def stack_policy(db: AsyncSession, stack_id: UUID) -> tuple[PolicyCounts, 
     return await settings_store.get(db, RETENTION_DEFAULT), "default"
 
 
-def retention_time(copy: BackupCopy, op: Operation | None) -> tuple[datetime, bool]:
-    """The instant retention uses for ``copy`` and whether the node's time was replaced."""
-    stamp = copy.snapshot_time or copy.created_at
+@dataclass(frozen=True, slots=True)
+class OperationWindow:
+    """The central-clock times of a backup operation that bound its copy's time."""
+
+    created_at: datetime
+    sent_at: datetime | None
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+def bounded_time(
+    stamp: datetime, arrived: datetime, op: Operation | OperationWindow | None
+) -> tuple[datetime, bool]:
+    """``stamp`` (the node's time of a copy that reached the central at ``arrived``) when it
+    lies inside ``op``'s window on the central's clock, else the operation's start; and
+    whether it was replaced. Without the operation, ``stamp`` as is."""
     if op is None:
         return stamp, False
     opened = op.sent_at or op.started_at or op.created_at
-    closed = op.finished_at or copy.created_at
+    closed = op.finished_at or arrived
     if opened - TIME_TOLERANCE <= stamp <= closed + TIME_TOLERANCE:
         return stamp, False
     return op.started_at or op.sent_at or op.created_at, True
+
+
+def retention_time(copy: BackupCopy, op: Operation | None) -> tuple[datetime, bool]:
+    """The instant retention uses for ``copy`` and whether the node's time was replaced."""
+    return bounded_time(copy.snapshot_time or copy.created_at, copy.created_at, op)
 
 
 async def fill_retention_times(db: AsyncSession, copies: Iterable[BackupCopy]) -> int:

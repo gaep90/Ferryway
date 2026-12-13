@@ -33,6 +33,7 @@ const BUSY: Overview = {
   last_round: {
     id: RUN,
     schedule_id: ROUND,
+    schedule_deleted: false,
     name: "nightly-example",
     status: "partial",
     reason: null,
@@ -119,6 +120,37 @@ describe("OverviewView", () => {
     expect(unscheduled.text()).toContain("web-example");
 
     expect(wrapper.findAll('[data-testid="overview-fine"]')).toHaveLength(0);
+    wrapper.unmount();
+  });
+
+  it("shows a skipped last round with its reason, and a deleted round without a link", async () => {
+    const skipped: Overview = {
+      ...BUSY,
+      last_round: {
+        ...BUSY.last_round!,
+        schedule_deleted: true,
+        status: "skipped",
+        reason: "central_off",
+        started_at: null,
+        finished_at: "2027-01-13T09:00:00Z",
+        succeeded: 0,
+        failed: 0,
+      },
+    };
+    mockApi({ "GET /overview": { body: skipped } });
+    const { wrapper } = await mountApp(OverviewView);
+    const round = wrapper.get('[data-testid="overview-round"]').text();
+    expect(round).toContain("Planned for");
+    expect(round).toContain("not run");
+    expect(round).toContain("The central was off at the round time.");
+    expect(wrapper.find('[data-testid="overview-round-counts"]').exists()).toBe(false);
+    expect(wrapper.get('[data-testid="overview-round-status"]').text()).toBe("Skipped");
+    const name = wrapper.get('[data-testid="overview-round-name"]');
+    expect(name.element.tagName).toBe("SPAN");
+    expect(name.text()).toBe("nightly-example");
+    expect(wrapper.get('[data-testid="overview-round-deleted"]').text()).toBe("Round deleted");
+    // The run's own page stays.
+    expect(wrapper.get('[data-testid="overview-round-link"]').attributes("href")).toBe(`/schedule-runs/${RUN}`);
     wrapper.unmount();
   });
 
