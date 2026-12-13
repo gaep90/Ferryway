@@ -355,8 +355,10 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
   });
 
   // Every route of the router, with data behind the detail pages: a local destination, then
-  // the round run now (an operation, a copy, a round run and its summary alert).
+  // the round run now (an operation, a copy, a round run and its summary alert), and a restore
+// plan made from that copy (never started).
   const paths: string[] = [];
+  let restoreId = "";
   await test.step("seed data for the detail pages", async () => {
     const dest = await api(
       page,
@@ -379,7 +381,42 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
       })
       .not.toBeNull();
     const ops = (await api(page, "GET", "/operations?limit=1")).items as { id: string }[];
-    const alerts = (await api(page, "GET", "/alerts?state=open&limit=1")).items as { id: string }[];
+    expect(ops[0], "an operation for /activity/:id").toBeTruthy();
+    // The round's summary (one-shot: listed with the closed alerts), raised once the run ends.
+    let alertId = "";
+    await expect
+      .poll(
+        async () => {
+          for (const state of ["open", "closed"]) {
+            const items = (await api(page, "GET", `/alerts?state=${state}&limit=1`)).items as { id: string }[];
+            if (items[0]) return (alertId = items[0].id);
+          }
+          return "";
+        },
+        { message: "an alert for /alerts/:id", timeout: 60_000, intervals: [1_000] },
+      )
+      .not.toBe("");
+    // A restore plan (never started) from the round's copy, for /restores/:id; discarded after
+    // the walks.
+    // The copy is "ok" once the central's metadata step after the run is done.
+    let copyId = "";
+    await expect
+      .poll(
+        async () => {
+          const copies: { id: string; status: string }[] = await api(page, "GET", `/stacks/${app.id}/copies`);
+          return (copyId = copies.find((c) => c.status === "ok")?.id ?? "");
+        },
+        { message: "a copy of the round run for a restore plan", timeout: 2 * 60_000, intervals: [1_000] },
+      )
+      .not.toBe("");
+    const plan = await api(page, "POST", "/restores", { stack_id: app.id, copy_id: copyId, mode: "in_place" });
+    restoreId = plan.restore_id;
+    await expect
+      .poll(async () => (await api(page, "GET", `/restores/${restoreId}`)).checks_pending, {
+        timeout: 2 * 60_000,
+        intervals: [1_000],
+      })
+      .toBe(false);
     paths.push(
       "/",
       "/nodes",
@@ -396,10 +433,11 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
       `/schedules/${round.id}`,
       `/schedule-runs/${runId}`,
       "/restores",
+      `/restores/${restoreId}`,
+      `/activity/${ops[0]!.id}`,
+      `/alerts/${alertId}`,
       "/no-such-page",
     );
-    if (ops[0]) paths.push(`/activity/${ops[0].id}`);
-    if (alerts[0]) paths.push(`/alerts/${alerts[0].id}`);
   });
 
   await test.step("every screen in English (P18)", async () => {
@@ -425,6 +463,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
 
   await test.step("every screen in Italian (P18)", async () => {
     expect(await walk(page, "it", paths)).toEqual([]);
+    expect((await api(page, "POST", `/restores/${restoreId}/cancel`)).state).toBe("discarded");
     await page.goto("/nodes");
     await expect(page.getByRole("heading", { name: "Nodi", level: 1 })).toBeVisible();
   });

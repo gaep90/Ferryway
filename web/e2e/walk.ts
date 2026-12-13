@@ -1,7 +1,8 @@
 // P18 (every screen complete in English and Italian): a walk of every route of the router in
 // one language. On each screen: <html lang> is the language, and no text node or label
-// attribute (placeholder, title, aria-label, alt) is a catalog key (a missing message renders its
-// key) or, in a language other than English, an English catalog message whose translation
+// attribute (placeholder, title, aria-label, alt) is shaped like a catalog key (a missing message
+// renders its key: also a dynamic key such as `restore.failures.${code}` missing from every
+// catalog) or, in a language other than English, an English catalog message whose translation
 // differs (a hard-coded string, or a message missing from that catalog falling back to English).
 // Console errors and 5xx answers are caught by the caller's watcher. Used by ui.spec.ts.
 import { expect, type Page } from "@playwright/test";
@@ -23,6 +24,10 @@ const CATALOGS: Record<string, Map<string, string>> = {
   en: flatten(en as unknown as Catalog),
   it: flatten(it as unknown as Catalog),
 };
+
+/** A text shaped like a message key: a top-level namespace of the English catalog, then dotted
+ * names ("restore.failures.data_failed"), whether or not the key exists. */
+const KEY_SHAPE = new RegExp(`^(?:${Object.keys(en).join("|")})(?:\\.[A-Za-z0-9_-]+)+$`);
 
 /** English messages that must not appear in `lang`: translated differently there, and not
  * equal to any message of `lang` (product names, units). Messages with placeholders are matched
@@ -51,11 +56,12 @@ function englishOnly(lang: string): { exact: Set<string>; patterns: RegExp[] } {
   return { exact, patterns };
 }
 
-/** Visible-or-not text of the page: text nodes and label attributes, outside code, logs (log
- * lines are a technical record in English by design) and the audit table (actions are codes). */
+/** Visible-or-not text of the page: text nodes and label attributes, outside code, the lines of
+ * an operation's log (a technical record in English by design; the log's own labels are
+ * checked) and the audit table (actions are codes). */
 async function texts(page: Page): Promise<string[]> {
   return page.evaluate(() => {
-    const skip = "script, style, pre, code, kbd, [data-testid='audit-table'], [data-testid*='log']";
+    const skip = "script, style, pre, code, kbd, [data-testid='audit-table'], [data-testid='operation-log'] [data-level]";
     const out: string[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -80,10 +86,9 @@ export async function screenProblems(page: Page, lang: string): Promise<string[]
   const problems: string[] = [];
   const htmlLang = await page.evaluate(() => document.documentElement.lang);
   if (htmlLang !== lang) problems.push(`<html lang="${htmlLang}">`);
-  const keys = CATALOGS.en!;
   const english = lang === "en" ? null : englishOnly(lang);
   for (const t of await texts(page)) {
-    if (keys.has(t) && t.includes(".")) problems.push(`catalog key shown: "${t}"`);
+    if (KEY_SHAPE.test(t)) problems.push(`catalog key shown: "${t}"`);
     if (english && (english.exact.has(t) || english.patterns.some((p) => p.test(t)))) {
       problems.push(`English text: "${t}"`);
     }
