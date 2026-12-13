@@ -281,6 +281,40 @@ def test_in_place_with_safety_copy(env: Env) -> None:
         assert "restore.start" in actions and "restore.end" in actions
 
 
+def test_in_place_refused_when_the_safety_copy_holds_no_data(env: Env) -> None:
+    """Every volume and bind folder of the stack excluded since the copy: the safety copy is a
+    definition-only copy (owner decision of 11 Dec), which could not undo the write, so the
+    restore fails before stopping anything (it used to fail with nothing_to_copy)."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        stack = env.client.get(f"/api/v1/stacks/{env.stack_id()}").json()
+        for comp in stack["components"]:
+            if comp["kind"] in ("volume", "bind") and comp["choosable"]:
+                r = env.client.patch(
+                    f"/api/v1/stacks/{env.stack_id()}/components/{comp['id']}",
+                    json={"included": False},
+                )
+                assert r.status_code == 200, r.text
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a], rid)
+        assert (body["run_state"], body["failure_reason"]) == ("failed", "safety_copy_failed")
+        assert not a.of_type("backup")  # the central wrote the definition-only copy itself
+        assert not a.of_type("stack.stop") and not a.of_type("restore.data")
+        safety = env.rows(select(BackupCopy).where(BackupCopy.kind == "pre_restore"))
+        assert [c.definition_only for c in safety] == [True]
+        assert not env.rows(select(ResourceLock))
+
+
 def test_in_place_data_failure_restarts_the_stack(env: Env) -> None:
     node = add_node(env.client, env.agent, env.c, env.admin)
     with agent_session(env.agent, node) as (ws, _):

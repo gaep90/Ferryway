@@ -1686,11 +1686,18 @@ class RestoreService(ChildLifecycle):
                     )
                     r2 = await db.get(Restore, restore_id, with_for_update=True)
                     assert r2 is not None
+                    unsafe = copy is not None and copy.definition_only and self._data_items(r2)
                     if copy is not None:
                         copy.restore_id = restore_id
                         r2.safety_copy_id = copy.id
-                    await self._goto(db, r2, "volumes", done="safety_copy")
+                    if not unsafe:
+                        await self._goto(db, r2, "volumes", done="safety_copy")
                     await db.commit()
+                if unsafe:
+                    # Every volume and bind folder of the stack is excluded now: the safety
+                    # copy holds the definition only and could not undo the write (it used to
+                    # fail with nothing_to_copy). Nothing was written yet.
+                    await self._fail(restore_id, "safety_copy_failed", step_failed=True)
                 return
             reason = (
                 "cancelled"

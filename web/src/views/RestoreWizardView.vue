@@ -55,7 +55,10 @@ async function load() {
     stack.value = await request<StackSummary>("GET", `/stacks/${encodeURIComponent(stackId.value)}`);
     copies.value = await request<BackupCopy[]>("GET", `/stacks/${encodeURIComponent(stackId.value)}/copies`);
     const wanted = typeof route.query.copy === "string" ? route.query.copy : "";
-    const newest = copies.value.find((c) => c.complete && c.status === "ok") ?? copies.value[0];
+    const newest =
+      copies.value.find((c) => c.complete && c.status === "ok" && !c.definition_only) ??
+      copies.value.find((c) => c.complete && c.status === "ok") ??
+      copies.value[0];
     copyId.value = copies.value.some((c) => c.id === wanted) ? wanted : (newest?.id ?? "");
     for (const m of ["in_place", "new_volumes", "full_stack"] as RestoreMode[]) {
       targets.value[m] = await restoresApi.targets(stackId.value, m);

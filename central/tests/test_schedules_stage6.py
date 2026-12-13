@@ -4,8 +4,11 @@
 
 from collections.abc import Iterator
 from datetime import timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import clock
@@ -203,3 +206,51 @@ async def test_stale_lock_retry_keeps_the_original_queue_deadline(env: Env) -> N
         assert alerts.failed == ["preflight_locked"]
     finally:
         await service.close()
+
+
+async def test_definition_only_copy_succeeds_the_round(env: Env, tmp_path: Path) -> None:
+    """Owner decision of 11 Dec: a stack with nothing to copy gets a definition-only copy in
+    the round (written by the central, no frame to the node); the item succeeds with a
+    complete copy and the run calls the success address."""
+    from types import SimpleNamespace
+
+    from ferryway_central.backup.storage import RepositoryRef
+    from ferryway_central.db.models_operations import BackupCopy
+    from tests.schedules_fixtures import FAILURE_URL, SUCCESS_URL
+    from tests.stage6 import DEST_ID, EMPTY, REPO_ID, FakeStorage, RecordingAlerts, add_repository
+
+    node = await env.node()
+    stack = await env.stack(node, "app-example")
+    rid = await env.round([stack], success_url=SUCCESS_URL, failure_url=FAILURE_URL)
+    run_id = await env.svc.run_now(rid, "admin-example")
+    await env.tick()
+    (op,) = await env.ops()
+    rt: Any = env.rt
+    rt.backup_storage = FakeStorage(runtime=rt)
+    rt.backup_alerts = RecordingAlerts()
+    rt.settings = SimpleNamespace(metadata_dir=tmp_path / "ferryway")
+    await add_repository(rt, stack, REPO_ID)
+    async with env.sessions() as db:
+        stored = await db.get(Operation, op.id)
+        assert stored is not None
+        stored.repository_id = REPO_ID
+        await db.commit()
+    service = BackupService(rt)
+    try:
+        plan = {"stack_key": "compose:app-example", "volumes": [], "binds": []}
+        await service._definition_only(
+            op.id, RepositoryRef(REPO_ID, DEST_ID), {**plan, "definition_only": True}
+        )
+        await service.idle()
+    finally:
+        await service.close()
+    async with env.sessions() as db:
+        stored = await db.get(Operation, op.id)
+        assert stored is not None and stored.status == "succeeded"
+        copy = await db.scalar(select(BackupCopy).where(BackupCopy.operation_id == op.id))
+        assert copy is not None and copy.definition_only and copy.data_snapshot_id == EMPTY
+    await env.tick(env.advance(seconds=10))
+    (item,) = await env.items(run_id)
+    assert (item.state, item.complete) == ("succeeded", True)
+    assert (await env.run(run_id)).status == "succeeded"
+    assert env.pinger.calls == [(SUCCESS_URL, True)]
