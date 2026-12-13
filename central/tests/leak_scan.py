@@ -223,14 +223,14 @@ class Recorder:
         self.requests: list[tuple[str, str]] = []
         self.parts: list[tuple[str, str]] = []
 
-    def __call__(self, response: httpx.Response) -> None:
+    def __call__(self, response: httpx.Response, label: str = "") -> None:
         response.read()
         request = response.request
         target = request.url.raw_path.decode("latin-1")
         self.requests.append(
             (request.url.path, f'127.0.0.1:50000 - "{request.method} {target} HTTP/1.1"')
         )
-        where = f"{request.method} {request.url.path}"
+        where = f"{label}{request.method} {request.url.path}"
         status = f"{response.status_code} {response.reason_phrase}"
         self.responses.append((where, status))
         self.parts.append((f"{where} status", status))
@@ -238,9 +238,16 @@ class Recorder:
             self.parts.append((f"{where} header {name.lower()}", f"{name}: {value}"))
         self.parts.append((f"{where} body", response.content.decode("latin-1")))
 
-    def attach(self, client: Any) -> None:
+    def attach(self, client: Any, label: str = "") -> None:
+        """Record ``client``'s answers; ``label`` (a browser or client name) starts their
+        locations, so a rule can tell two clients' answers apart."""
+        prefix = f"{label} " if label else ""
+
+        def hook(response: httpx.Response) -> None:
+            self(response, prefix)
+
         hooks = client.event_hooks
-        hooks["response"] = [*hooks.get("response", []), self]
+        hooks["response"] = [*hooks.get("response", []), hook]
         client.event_hooks = hooks
 
     def into(self, scan: Scan) -> None:

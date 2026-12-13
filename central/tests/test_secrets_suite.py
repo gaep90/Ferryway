@@ -197,21 +197,26 @@ def rule(kind: str, collector: str, pattern: str) -> Allowed:
     return allowed
 
 
-# The stage 12 design's allowed appearances of account secrets (API answers only).
+# The stage 12 design's allowed appearances of account secrets (API answers only). The admin
+# enrols in the setup wizard; the observer at its first login, in its own browser (answers
+# located "observer ...").
 ACCOUNT_RULES = any_of(
     rule("totp_secret", "responses", r"POST /api/v1/setup/admin body"),
-    rule("totp_secret", "responses", r"POST /api/v1/auth/login body"),  # enrolment answer
     rule("recovery_code", "responses", r"POST /api/v1/setup/admin/totp body"),
-    rule("recovery_code", "responses", r"POST /api/v1/auth/mfa body"),  # enrolment answer
+    rule("observer_totp_secret", "responses", r"observer POST /api/v1/auth/login body"),
+    rule("observer_recovery_code", "responses", r"observer POST /api/v1/auth/mfa body"),
+    rule(
+        "observer_session_token", "responses", r"observer POST /api/v1/auth/mfa header set-cookie"
+    ),
     rule("master_key", "responses", r"POST /api/v1/setup/master-key body"),
     rule("session_token", "responses", r"POST /api/v1/auth/mfa header set-cookie"),
     rule("enrolment_token", "responses", r"POST /api/v1/nodes/enrollment body"),
 )
 
 
-def add_recovery_codes(canaries: Canaries, codes: list[str]) -> None:
+def add_recovery_codes(canaries: Canaries, codes: list[str], kind: str = "recovery_code") -> None:
     for code in codes:
-        canaries.add("recovery_code", code, code.replace("-", ""))
+        canaries.add(kind, code, code.replace("-", ""))
 
 
 def add_admin(canaries: Canaries, client: TestClient, admin: Admin) -> None:
@@ -237,13 +242,13 @@ def observer(
     ok(client.post("/api/v1/users", json=body, headers=step_up(c, admin.secret)), 201)
     canaries.add("user_password", OBSERVER_PASSWORD)
     with other_client(client, headers=dict(CSRF)) as obs:
-        rec.attach(obs)
+        rec.attach(obs, "observer")
         secret, codes = enrol_user(obs, c, OBSERVER, OBSERVER_PASSWORD)
-        canaries.add("totp_secret", secret)
-        add_recovery_codes(canaries, codes)
+        canaries.add("observer_totp_secret", secret)
+        add_recovery_codes(canaries, codes, "observer_recovery_code")
         session = obs.cookies.get(COOKIE_NAME)
         assert session, "no observer session cookie"
-        canaries.add("session_token", session)
+        canaries.add("observer_session_token", session)
         yield obs
 
 
@@ -266,12 +271,6 @@ def _harvest(body: Any, found: dict[str, list[str]]) -> None:
                 and str(value) not in found[key]
             ):
                 found[key].append(str(value))
-
-
-def served(route: str, status: int) -> bool:
-    """No server error. The monitor route answers 503 by design once a background task has
-    ended (the round flow closes the restore service before its crawl)."""
-    return status < 500 or (route, status) == ("/api/v1/health", 503)
 
 
 # Required query parameters of GET routes; ``{name}`` takes an id the crawl has seen.
@@ -332,7 +331,7 @@ def crawl(
         if not progressed:
             break
     unreached = set(routes) - set(urls)
-    assert [route for route, status in statuses.items() if not served(route, status)] == []
+    assert [route for route, status in statuses.items() if status >= 500] == []
     return urls, {**statuses, **dict.fromkeys(unreached, 0)}
 
 
@@ -344,7 +343,7 @@ def crawl_both(client: TestClient, obs: TestClient, *, unreached: set[str]) -> N
     reached = [route for route, status in statuses.items() if status]
     assert sum(statuses[route] == 200 for route in reached) >= len(reached) * 2 // 3, statuses
     for route, (url, query) in urls.items():
-        assert served(route, obs.get(url, params=query).status_code), route
+        assert obs.get(url, params=query).status_code < 500, route
 
 
 def closed_port() -> int:
@@ -519,7 +518,7 @@ def test_setup_login_enrolment_secrets(
         canaries.add("enrolment_token", enrolment["token"])
         ok(client.get("/api/v1/nodes"))
         with agent_client(client) as agent:
-            rec.attach(agent)
+            rec.attach(agent, "agent")
             canaries.add("proxy_secret", agent.headers[HEADER_PROXY_AUTH])
             key, csr = new_csr()
             canaries.add_binary(
@@ -558,19 +557,20 @@ def smb(password: str, name: str = "smb-example") -> dict[str, Any]:
     }
 
 
-def sftp_key() -> tuple[str, list[str]]:
-    """An invented OpenSSH private key and the lines of its body (the canaries)."""
-    pem = (
-        ed25519.Ed25519PrivateKey.generate()
-        .private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.OpenSSH,
-            serialization.NoEncryption(),
-        )
-        .decode()
+def sftp_key() -> tuple[str, list[str], bytes]:
+    """An invented OpenSSH private key, the lines of its body and its raw 32-byte seed (the
+    canaries: the text as written, the seed however the key is re-encoded)."""
+    key = ed25519.Ed25519PrivateKey.generate()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.OpenSSH,
+        serialization.NoEncryption(),
+    ).decode()
+    seed = key.private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
     )
     body = [line for line in pem.splitlines() if line and not line.startswith("-----")]
-    return pem, [line for line in body if len(line) >= 12]
+    return pem, [line for line in body if len(line) >= 12], seed
 
 
 @pytest.fixture
@@ -599,8 +599,9 @@ def test_destination_secrets(
     canaries.add("destination_password", fake_tools.WRONG_PASSWORD)
     canaries.add("s3_access_key_id", S3_KEY_ID)
     canaries.add("s3_secret_access_key", S3_SECRET)
-    pem, pem_lines = sftp_key()
+    pem, pem_lines, seed = sftp_key()
     canaries.add("sftp_private_key", *pem_lines)
+    canaries.add_binary("sftp_private_key", seed)
     add_admin(canaries, client, env.admin)
     rec = Recorder()
     rec.attach(client)
@@ -698,6 +699,7 @@ def test_destination_secrets(
     assert {"responses", "log", "db", "catalog"} <= scan.collectors()
     assert len(rec.responses) > 15
     assert caplog.handler.level == logging.getLogger().level == logging.DEBUG
+    assert logging.getLogger("ferryway_central").getEffectiveLevel() == logging.DEBUG
     scan.assert_clean()
 
 
@@ -967,7 +969,8 @@ def test_round_backup_restore_secrets(
         portainer_only = {sx.PORTAINER_ENV_SECRET, sx.PEM_SECRET}
         expected = [v for v in sx.ALL if v not in portainer_only]
         sent = b"".join(result.SerializeToString() for result in READS.values())
-        assert [v for v in expected if v.encode() not in sent] == []
+        absent = [sx.ALL.index(v) for v in expected if v.encode() not in sent]
+        assert absent == [], f"definition canaries not sent (positions in sx.ALL): {absent}"
         contents: list[str] = []
         for stack in env.stacks.values():
             base_url = f"/api/v1/stacks/{stack['id']}/definitions"
@@ -1086,11 +1089,11 @@ def test_round_backup_restore_secrets(
             ok(client.get(f"/api/v1/restores/{restore_id}"))
         for item in ok(client.get("/api/v1/alerts")).json()["items"]:
             ok(client.get(f"/api/v1/alerts/{item['id']}"))
+        with observer(client, env.c, env.admin, rec, canaries) as obs:
+            crawl_both(client, obs, unreached=ROUND_UNREACHED)
         assert runtime.restores is not None
         call(client, runtime.restores.close)
         received = received_parts(rx.requests, ping_label)
-        with observer(client, env.c, env.admin, rec, canaries) as obs:
-            crawl_both(client, obs, unreached=ROUND_UNREACHED)
 
     labels = [ping_label(req) for req in rx.requests]
     assert "ping-ok" in labels and "ping-ko" in labels and "other" not in labels
