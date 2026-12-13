@@ -169,6 +169,7 @@ async function backUpNow(item: RunItem) {
                 <td class="space-x-1 px-4 py-2.5">
                   <UiBadge :tone="itemLook(item.state).tone" :icon="itemLook(item.state).icon">{{ t(`schedules.run.itemStates.${item.state}`) }}</UiBadge>
                   <UiBadge v-if="item.complete === false" tone="warning" data-testid="item-incomplete">{{ t("schedules.run.incomplete") }}</UiBadge>
+                  <UiBadge v-else-if="item.state === 'succeeded' && item.complete === null" tone="danger" data-testid="item-no-copy">{{ t("schedules.run.noCopy") }}</UiBadge>
                   <UiBadge v-if="item.late" tone="info" data-testid="item-late">{{ t("schedules.run.late") }}</UiBadge>
                   <span v-if="retryShown(item)" class="block text-xs text-muted-foreground">{{ t("schedules.run.retried") }}</span>
                 </td>

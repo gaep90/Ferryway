@@ -121,7 +121,10 @@ owner decision).
     it `succeeded` (`complete=false`) and already raises the "copia incompleta" alert; the run
     item keeps that state with the "incomplete" badge, but the run counts it as failed (status
     `partial` or `failed`, `count_failed`, summary "failed" count, per-stack outcome
-    `incomplete`) and calls the failure URL, never the success URL.
+    `incomplete`) and calls the failure URL, never the success URL. The same holds for an item
+    whose backup succeeded with no copy recorded (`complete` null: the node reported a
+    malformed or another copy's snapshot id): counted as failed, per-stack outcome `failed`,
+    "No copy recorded" badge on the run page (review fix of 13 Dec).
 12. **"Run now" for a round** starts a `manual` run of the whole list with the same engine and
     rules, also for a disabled round (the disabled flag only stops the clock). Refused with 409
     `run_in_progress` while a run of that round is `running`. A manual run that succeeds sends the

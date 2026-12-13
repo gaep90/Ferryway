@@ -32,8 +32,10 @@ Rules (the specification, section on retention, and the owner decisions of 1 and
   - The last copy with data is never forgotten when the last successful copy holds the
     definition only (a stack whose volumes and bind folders are all excluded now, owner
     decision of 11 Dec): the newest complete regular copy that has data; when no regular one
-    has, the newest complete copy with data of any other kind (not a hot pre-copy). So empty
-    copies never push out the stack's only copy with data. Definition-only copies otherwise
+    has, the newest complete copy with data of any other kind (not a hot pre-copy); when no
+    copy with data is complete, the newest copy with data (regular first, then any other kind
+    but a hot pre-copy), even when incomplete. So empty copies never push out the stack's only
+    copy with data. Definition-only copies otherwise
     count like any other copy.
   - Pinned copies are kept until someone unpins them.
   - Copies made before a restore are kept for 14 days after their creation.
@@ -289,11 +291,12 @@ def plan_retention(
         )
         reasons[successful[-1].id].add(KeepReason(Rule.LAST_SUCCESSFUL))
         if successful[-1].definition_only:
-
-            def has_data(copy: CopyRecord) -> bool:
-                return copy.complete and not copy.definition_only
-
-            with_data = [c for c in regular if has_data(c)] or [c for c in not_hot if has_data(c)]
+            with_data = (
+                [c for c in regular if c.complete and not c.definition_only]
+                or [c for c in not_hot if c.complete and not c.definition_only]
+                or [c for c in regular if not c.definition_only]
+                or [c for c in not_hot if not c.definition_only]
+            )
             if with_data:
                 reasons[with_data[-1].id].add(KeepReason(Rule.LAST_WITH_DATA))
 

@@ -1937,6 +1937,7 @@ const en = {
       backupStarted: "Backup of {name} started.",
       openOperation: "Open the operation",
       incomplete: "Incomplete",
+      noCopy: "No copy recorded",
       late: "Result arrived after the end of the run",
       retried: "Retried once after a stale lock",
       columns: {

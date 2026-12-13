@@ -1936,6 +1936,7 @@ const it: MessageSchema = {
       backupStarted: "Backup di {name} avviato.",
       openOperation: "Apri l'operazione",
       incomplete: "Incompleta",
+      noCopy: "Nessuna copia registrata",
       late: "Esito arrivato dopo la fine dell'esecuzione",
       retried: "Ritentato una volta dopo un blocco rimasto appeso",
       columns: {

@@ -70,7 +70,7 @@ def check_invariants(copies: list[CopyRecord], result: RetentionPlan) -> None:
     complete = [c for c in copies if c.complete and not c.hot]
     if complete:
         assert any(c.id not in forget for c in complete), "a complete copy always survives"
-    with_data = [c for c in complete if not c.definition_only]
+    with_data = [c for c in copies if not c.definition_only and not c.hot]
     if with_data:
         assert any(c.id not in forget for c in with_data), "a copy with data always survives"
 
@@ -122,6 +122,8 @@ def oracle(
             for candidates in (
                 [c for c in regular if c.complete and not c.definition_only],
                 [c for c in not_hot if c.complete and not c.definition_only],
+                [c for c in regular if not c.definition_only],
+                [c for c in not_hot if not c.definition_only],
             ):
                 if candidates:
                     out[newest(candidates).id].add(Rule.LAST_WITH_DATA)
@@ -377,6 +379,16 @@ def test_daily_slots_of_empty_copies_keep_the_last_copy_with_data() -> None:
     result = plan(days, ONLY_DAILY)
     assert rules(result, "data-3") == {Rule.LAST_WITH_DATA}
     assert {"data-1", "data-2", "empty-4"} == set(result.forget)
+
+
+def test_an_incomplete_copy_with_data_outlives_empty_copies() -> None:
+    copies = [CopyRecord("partial", at(date(2026, 6, 1)), complete=False)]
+    copies += [
+        CopyRecord(f"empty-{d}", at(date(2026, 6, d)), definition_only=True) for d in range(2, 10)
+    ]
+    result = plan(copies, ONLY_DAILY)
+    assert result.reasons("partial") == (KeepReason(Rule.LAST_WITH_DATA),)
+    assert result.forget == ("empty-2",)
 
 
 def test_last_with_data_falls_back_to_another_kind() -> None:

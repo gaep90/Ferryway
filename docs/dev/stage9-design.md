@@ -79,8 +79,8 @@ Owner decisions applied as written. They are not reopened here.
    - the last copy with data, when the last successful copy holds the definition only (owner
      decision of 11 Dec: a stack with nothing to copy still gets a copy each round). The
      newest complete regular copy that has data is kept with the reason `last_with_data`
-     (else the newest complete copy with data of another kind), so empty copies never push
-     out the only copy with data. Otherwise a definition-only copy counts like any other;
+     (else the newest complete copy with data of another kind, else the newest copy with data
+     even when incomplete), so empty copies never push out the only copy with data. Otherwise a definition-only copy counts like any other;
    - pinned copies, until someone unpins them;
    - copies made before a restore, for 14 days (14 × 24 h from the snapshot time);
    - migration copies, until the migration is confirmed (phase 2).
