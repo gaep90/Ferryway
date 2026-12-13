@@ -43,9 +43,12 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
   detail; its copies wait for the next maintenance window. Before, the endpoint picked one
   repository, which with copies on two destinations could be either.
 - No step-up code: nothing is deleted, as for the first choice of a destination.
-- No repository lock: a backup in flight finishes in the old repository (its copy stays there,
-  like the others); a queued backup binds its repository when it starts, so it goes to the new
-  destination.
+- No repository lock: a backup past its preparation finishes in the old repository (its copy
+  stays there, like the others); a queued backup binds its repository when it starts, so it goes
+  to the new destination. A backup bound to the old repository whose preparation has not yet
+  checked it fails with `destination_changed` ("start the backup again"); nothing was stopped.
+  The other users of an existing copy (stage 6 metadata rewrite, stage 9, stage 10) use the
+  copy's own repository and are not affected.
 
 ### Move (`POST /stacks/{id}/destination/move`)
 
