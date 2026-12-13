@@ -503,7 +503,7 @@ class SettingsOut(BaseModel):
 
 
 class SettingsIn(Input):
-    max_parallel_nodes: Annotated[int | None, Field(ge=1, le=16)] = None
+    max_parallel_nodes: Annotated[int | None, Field(ge=1, le=2)] = None
     queue_wait_minutes: Annotated[int | None, Field(ge=5, le=720)] = None
 
 

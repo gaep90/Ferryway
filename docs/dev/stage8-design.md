@@ -564,7 +564,7 @@ audited; `detail` never contains a URL.
 | `GET /schedule-runs/{id}` | all | run, lanes, items with operation links |
 | `POST /schedule-runs/{id}/cancel` | admin | audit `schedule_run.cancel` |
 | `GET /stacks/{id}/schedules` | all | rounds containing the stack, with next run |
-| `GET /schedules/settings`, `PATCH /schedules/settings` | all / admin | `max_parallel_nodes` (1–16), `queue_wait_minutes` (5–720); audit `schedule.settings_update` |
+| `GET /schedules/settings`, `PATCH /schedules/settings` | all / admin | `max_parallel_nodes` (1–2, the 10 Dec cap), `queue_wait_minutes` (5–720); audit `schedule.settings_update` |
 
 Validation and error codes (422 unless stated): `name_taken` (409), `invalid_time` (not `HH:MM`,
 ASCII digits), `invalid_weekdays` (empty, duplicates, outside 0–6), `unknown_time_zone` (not in

@@ -140,20 +140,20 @@ describe("rounds list", () => {
     const mock = mockApi({
       "GET /schedules": { body: [] },
       "GET /schedules/settings": { body: SETTINGS },
-      "PATCH /schedules/settings": { body: { ...SETTINGS, max_parallel_nodes: 3 } },
+      "PATCH /schedules/settings": { body: { ...SETTINGS, max_parallel_nodes: 1 } },
     });
     const { wrapper: w } = await mountApp(SchedulesView, { path: "/schedules" });
     useAuthStore().setUser(ADMIN);
     await flushPromises();
     expect(w.find('[data-testid="schedules-empty"]').exists()).toBe(true);
-    await w.get('[data-testid="settings-nodes"] input, input[data-testid="settings-nodes"]').setValue("17");
+    await w.get('[data-testid="settings-nodes"] input, input[data-testid="settings-nodes"]').setValue("3");
     await w.get('[data-testid="settings-save"]').trigger("click");
     await flushPromises();
-    expect(w.get('[data-testid="settings-message"]').text()).toContain("nodes from 1 to 16");
-    await w.get('input[data-testid="settings-nodes"], [data-testid="settings-nodes"] input').setValue("3");
+    expect(w.get('[data-testid="settings-message"]').text()).toContain("nodes 1 or 2");
+    await w.get('input[data-testid="settings-nodes"], [data-testid="settings-nodes"] input').setValue("1");
     await w.get('[data-testid="settings-save"]').trigger("click");
     await flushPromises();
-    expect(mock.find("PATCH", "/schedules/settings")[0]!.body).toEqual({ max_parallel_nodes: 3, queue_wait_minutes: 60 });
+    expect(mock.find("PATCH", "/schedules/settings")[0]!.body).toEqual({ max_parallel_nodes: 1, queue_wait_minutes: 60 });
   });
 });
 

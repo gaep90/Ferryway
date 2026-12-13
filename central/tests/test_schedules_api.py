@@ -319,13 +319,13 @@ def test_settings(env: Env) -> None:
         "queue_wait_minutes": 60,
         "installation_time_zone": "Europe/Rome",
     }
-    r = env.call("PATCH", "/schedules/settings", json={"max_parallel_nodes": 17})
+    r = env.call("PATCH", "/schedules/settings", json={"max_parallel_nodes": 3})
     assert r.status_code == 422
     r = env.call("PATCH", "/schedules/settings", json={"queue_wait_minutes": 4})
     assert r.status_code == 422
-    body = {"max_parallel_nodes": 3, "queue_wait_minutes": 90}
+    body = {"max_parallel_nodes": 1, "queue_wait_minutes": 90}
     r = env.call("PATCH", "/schedules/settings", json=body)
-    assert (r.json()["max_parallel_nodes"], r.json()["queue_wait_minutes"]) == (3, 90)
+    assert (r.json()["max_parallel_nodes"], r.json()["queue_wait_minutes"]) == (1, 90)
     assert "schedule.settings_update" in [e.action for e in env.rows(select(AuditEntry))]
 
 

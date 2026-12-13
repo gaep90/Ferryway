@@ -35,7 +35,7 @@ function valid(value: string, min: number, max: number): number | null {
 
 async function save() {
   message.value = null;
-  const n = valid(nodes.value, 1, 16);
+  const n = valid(nodes.value, 1, 2);
   const w = valid(wait.value, 5, 720);
   if (n === null || w === null) {
     message.value = { ok: false, text: t("schedules.settings.invalid") };

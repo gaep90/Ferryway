@@ -46,9 +46,9 @@ IDLE_POLL = timedelta(seconds=5)
 """Polling interval of :meth:`ScheduleService.wait_idle`."""
 
 MAX_PARALLEL_NODES = SettingDef[int](
-    "schedule.max_parallel_nodes", Annotated[int, Field(ge=1, le=16)], 2
+    "schedule.max_parallel_nodes", Annotated[int, Field(ge=1, le=2)], 2
 )
-"""Nodes working at the same time in one run (owner decision of 10 Dec: 2)."""
+"""Nodes working at the same time in one run (owner decision of 10 Dec: at most 2)."""
 QUEUE_WAIT_MINUTES = SettingDef[int](
     "schedule.queue_wait_minutes", Annotated[int, Field(ge=5, le=720)], 60
 )
