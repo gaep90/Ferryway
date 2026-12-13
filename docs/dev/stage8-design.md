@@ -265,7 +265,7 @@ Settled in the review fixes:
     called. A run that closes while held (for example one interrupted at the first start
     after the catalog restore) sets no ping either. "Run now" answers 409 `recovery_hold`. Pending pings and after-run hooks at startup
     (`finisher.recover`) are not held: they belong to runs of before the outage. The same
-    hook suspends backups, forget/prune and catalog copies (stage 11 design, Resolved 22); a
+    hook suspends backups, forget/prune, checks and catalog copies (stage 11 design, Resolved 22); a
     round item whose backup the hold refuses ends `skipped` `recovery_hold`.
 34. **Stacks with a copy** (`FinishedRun.copied_stack_ids`): the stacks of the run's items
     whose operation (`operation_id` or, after a followed stale-lock retry,

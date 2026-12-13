@@ -115,8 +115,8 @@ class Runtime:
     (:func:`ferryway_central.notify.ping.round_ping`)."""
     recovery_hold: RecoveryHold = field(default_factory=SettingHold, repr=False)
     """Recovery hold (stage 11, :mod:`ferryway_central.recovery.hold`): after a restore from
-    the catalog, rounds, backups, forget/prune and catalog copies wait for an administrator's
-    confirmation that the old central is off."""
+    the catalog, rounds, backups, forget/prune, checks and catalog copies wait for an
+    administrator's confirmation that the old central is off."""
     maintenance: "MaintenanceService | None" = field(default=None, repr=False)
     """Retention, prune, integrity check, maintenance window (stage 9); set by the lifespan."""
     maintenance_access: "ResticAccess | None" = field(default=None, repr=False)
