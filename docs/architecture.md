@@ -6,15 +6,13 @@ to run Ferryway and for contributors who want to find their way around.
 
 For the threat model and the security boundaries, see [security.md](security.md).
 
-> **Status legend.** Ferryway is in early development. Each feature below carries one of these
+> **Status legend.** This page describes the first release. Each feature carries one of these
 > marks:
 >
-> - **Built**: implemented and tested (stage 2: central foundations).
-> - **In progress**: designed and being implemented (stage 3: agent channel, enrolment,
->   certificates; stage 4: inventory, stack definitions, Portainer).
-> - **Planned**: described in the specification, not implemented yet.
+> - **Built**: implemented and tested in the first release.
+> - **Planned**: described in the specification for a later version, not implemented yet.
 >
-> Anything not marked otherwise in a section follows the mark given in its heading.
+> Anything not marked otherwise is built.
 
 ## Overview
 
@@ -68,14 +66,15 @@ writes it out.
 | Piece | Role | Status |
 | --- | --- | --- |
 | Application (Python, FastAPI) | REST API under `/api/v1`, serves the Vue web UI, users, sessions, 2FA, roles, audit log, settings, master key and derived keys, private certificate authority | Built |
-| Agent endpoints of the application | Enrolment and the WebSocket command channel, on an internal port only | In progress |
-| Agent-port proxy (Caddy) | Terminates mutual TLS on the agent port, forwards the verified node identity to the application | In progress |
-| Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Built (stage 5) |
-| `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built (stage 5) |
-| Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | In progress |
-| Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built (stage 7) |
-| Restore | Restore plans checked before anything changes, three modes (in place with a safety copy, into new volumes, the whole stack on another node with rollback and a single node running it), stop and start of a stack as agent operations, wizard, progress page and a Restores section on the stack page (built, stage 10) | Built |
-| Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping (built, stage 8); retention by snapshot id after each round, weekly maintenance window with prune and a rotating integrity check, unknown copies (built, stage 9); secondary copies (planned) | In progress |
+| Agent endpoints of the application | Enrolment and the WebSocket command channel, on an internal port only | Built |
+| Agent-port proxy (Caddy) | Terminates mutual TLS on the agent port, forwards the verified node identity to the application | Built |
+| Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Built |
+| `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built |
+| Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | Built |
+| Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built |
+| Restore | Restore plans checked before anything changes, three modes (in place with a safety copy, into new volumes, the whole stack on another node with rollback and a single node running it), stop and start of a stack as agent operations, wizard, progress page and a Restores section on the stack page | Built |
+| Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping; retention by snapshot id after each round, weekly maintenance window with prune and a rotating integrity check, unknown copies; a copy of the catalog after each round (built). Secondary copies (planned) | Built |
+| Overview | One page with the last round, stacks without a recent copy, unreachable nodes, space per destination, open alerts and repository maintenance (`GET /api/v1/overview`) | Built |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is
@@ -86,20 +85,19 @@ expired rows, serve. A second central pointed at the same database refuses to st
 
 The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **built** for
 enrolment, channel, certificate renewal, Docker health, the two read operations (inventory, read a
-definition), the backup (stage 6), the restore operations and stop and start of a stack as
-operations of their own (stage 10); **planned** for image export and import and the
-pre-migration checks.
+definition), the backup, the restore operations and stop and start of a stack as operations of
+their own; **planned** for image export and import and the pre-migration checks (a later
+version).
 
 - It mounts the Docker socket and a small state volume (private key, certificate, CA
   certificate, operation journal).
 - It opens no listening port, does not use the host network and runs with a read-only root
   filesystem.
 - It executes only fixed, typed operations: inventory, read a definition, back up, restore,
-  create a volume or network, recreate a stack, change restart policy (built); stop and start a
-  stack, export and import an image,
-  pre-migration checks, change restart policy, cancel, status, recreate a stack. There is no
-  free-form Docker command, no shell, no free path and no image chosen by the central. Names in
-  parameters must belong to the node's inventory.
+  create a volume or network, check images, recreate a stack, change restart policy, stop and
+  start a stack, cancel (built); export and import an image, pre-migration checks (planned).
+  There is no free-form Docker command, no shell, no free path and no image chosen by the
+  central. Names in parameters must belong to the node's inventory.
 - One long operation at a time (a backup or a restore); the queue lives on the central
   (built).
 - A local journal written before a container is stopped and updated at each step, read back at
@@ -129,9 +127,12 @@ nor in `docker logs`, nor in `docker diff` (see
 
 ### Web UI
 
-Vue 3, served by the central, using the same public API as scripts. Built: setup wizard, login
-with TOTP, users, audit log, settings; English and Italian. In progress: nodes page, stacks and
-stack pages (components, include/exclude choices, definitions), Portainer settings.
+Vue 3, served by the central, using the same public API as scripts, in English and Italian.
+Built: setup wizard (new installation or restore of an existing one), sign-in with TOTP,
+Overview, Nodes, Stacks and stack pages (components, include/exclude choices, definitions,
+copies, rounds, retention, restores), Rounds, Activity, Restore wizard and progress, Destinations,
+Alerts and channels, Users, Audit log, Settings (Portainer included). Planned: the migration
+wizard (a later version).
 
 ## The three flows
 
@@ -140,8 +141,8 @@ Commands, data and definitions travel separately, each with its own protection.
 | Flow | Between | Carries | Protection | Status |
 | --- | --- | --- | --- | --- |
 | Commands | Agent opens the channel, central sends operations | Fixed operations, results, progress, numbered log lines, heartbeats | TLS with certificates on both sides (mutual TLS); CA fingerprint pinned at enrolment | Built (channel, reads, backup, restore) |
-| Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Built (stage 5) |
-| Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | In progress |
+| Data | Node to central, central to destination | Encrypted restic blobs | Node certificate, permission for every request, append-only towards nodes | Built |
+| Definitions | Central and Portainer; from the node for stacks created outside Portainer | Compose file, `.env`, container description | Portainer API key; encrypted in the database; never in logs or notifications | Built |
 
 ### Command channel
 
@@ -151,14 +152,17 @@ Protocol Buffers file ([`proto/ferryway/agent/v1/channel.proto`](../proto/ferryw
 from which Go and Python types are generated; one message per binary frame.
 
 - On connect the agent sends `Hello` (versions, node details); the central picks the highest
-  protocol version both sides know, or refuses with a clear message. The central accepts the
-  current and the previous protocol version, so it can be upgraded before the agents.
+  protocol version both sides know, or refuses with a message that says to update the agent.
+  Today there is one protocol version (1). Once there is a second one, the central will accept
+  the current and the previous version, so it can be upgraded before the agents. An agent build
+  older than the central, on the same protocol version, refuses operation types it does not
+  know: those operations fail (a restore says `agent_outdated`) until the agent is updated.
 - The agent sends a heartbeat every 30 seconds with Docker health. A node is unreachable after
   90 seconds without a frame; an alert follows after 10 minutes.
 - A new connection from the same node replaces the old one.
 - Reconnection uses exponential backoff from 1 to 60 seconds with jitter.
 
-Delivery rules for operations (built for backups), meant to never stop a stack twice:
+Delivery rules for operations, meant to never stop a stack twice:
 
 - Every operation has a unique id created by the central; the agent runs each id at most once.
 - Every operation has a deadline; a late operation is refused.
@@ -176,13 +180,13 @@ Delivery rules for operations (built for backups), meant to never stop a stack t
 | Port | Used by | How to publish | Status |
 | --- | --- | --- | --- |
 | 8080 | Browsers and scripts: web UI and API | Behind your own HTTPS reverse proxy; list its address in `FERRYWAY_TRUSTED_PROXIES` | Built |
-| 8443 | Agents: command channel and backup and restore data | Directly, with no proxy that terminates TLS in front: node certificates must reach the central | In progress |
-| 8081 | Agent endpoints of the application, behind the agent-port proxy | Never published; internal network of the central only | In progress |
+| 8443 | Agents: command channel and backup and restore data | Directly, with no proxy that terminates TLS in front: node certificates must reach the central | Built |
+| 8081 | Agent endpoints of the application, behind the agent-port proxy | Never published; internal network of the central only | Built |
 
 The application accepts the node identity forwarded by the proxy only on the internal port,
 never on 8080. Agent endpoints are not served on 8080 and the web API is not served on 8081.
 
-## Node enrolment (in progress)
+## Node enrolment
 
 ```mermaid
 sequenceDiagram
@@ -209,10 +213,10 @@ From then on the agent presents only its certificate; the token is ignored once 
 exists. Certificates last 90 days and are renewed automatically over the channel after two
 thirds of their lifetime, with a new key each time. Revoking a node closes its open channel at
 once and refuses its reconnections. On nodes managed by Portainer, the central can create the
-agent container through the Portainer API instead of showing a command (in progress; checked
-against Portainer 2.45.5 and 2.39.9 in stage 0, check E3, and stage 4).
+agent container through the Portainer API instead of showing a command (checked against
+Portainer 2.45.5 and 2.39.9).
 
-## Data path and encryption (built in stage 5; operations that use it come next)
+## Data path and encryption
 
 restic encrypts on the node and sends data through the central, which alone knows the
 destination credentials.
@@ -252,7 +256,7 @@ repository. Outside an operation a node can neither read nor write anything.
 
 There is one restic repository per stack. Repositories stay standard restic repositories.
 
-How it is built (stage 5):
+How it is built:
 
 - **Destinations.** Several can be registered (folder or NFS mount, SMB, SFTP, FTP/FTPS, S3);
   each stack uses exactly one, and its repository lives at `<root>/repos/<repository-id>` there
@@ -307,7 +311,7 @@ flowchart TD
   MK -- "HKDF-SHA256" --> DBK
   MK -- "HKDF-SHA256" --> RP
   MK -- "HKDF-SHA256" --> CK
-  DBK --> ENC["Encrypted columns:<br/>TOTP secrets, CA private key,<br/>later destination and Portainer credentials"]
+  DBK --> ENC["Encrypted columns:<br/>TOTP secrets, CA private key,<br/>destination and Portainer credentials,<br/>channel secrets, stack definitions"]
   RP --> REPO["restic repository of one stack"]
   CK --> CAT["Catalog backup repository"]
 ```
@@ -328,9 +332,9 @@ flowchart TD
 - **Offline recovery**: with the master key, a small offline tool
   ([`tools/recover`](../tools/recover/README.md)) gives the password of any repository, which can
   then be opened with plain restic, without Ferryway; it also gives the catalog password
-  ([recovery guide](recovery.md)).
+  ([recovery guide](manual/recovery.md)).
 
-## Backup flow (built)
+## Backup flow
 
 ```mermaid
 sequenceDiagram
@@ -359,7 +363,7 @@ The agent restarts the stack in every case: success, error, timeout, cancellatio
 connection, agent or node restart. Only containers that were running are restarted. If the stack
 does not become healthy within the time limit, the most severe alert is raised.
 
-## Losing the central (built)
+## Losing the central
 
 The central is protected by a copy of its own catalog (nodes, stacks, schedules, destinations,
 copies, definitions, users, settings and the certificate authority), stored in a dedicated
@@ -367,7 +371,7 @@ repository on every destination and encrypted with a key derived from the master
 master key and access to one destination, a new central can be rebuilt with "restore an existing
 installation"; agents reconnect on their own if the central keeps the same address. Without the
 central and without the catalog, the offline tool and restic still open every copy. Without the
-master key, copies cannot be read by anyone. Procedure: [recovery guide](recovery.md).
+master key, copies cannot be read by anyone. Procedure: [recovery guide](manual/recovery.md).
 
 ## What runs where
 
