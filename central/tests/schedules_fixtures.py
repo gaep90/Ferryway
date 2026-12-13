@@ -224,7 +224,8 @@ class FakeBackups:
                         operation_id=op_id,
                         node_id=None,
                         kind="scheduled",
-                        data_snapshot_id="a" * 64,
+                        # One copy per data snapshot in a repository (revision 0008).
+                        data_snapshot_id=op_id.hex * 2,
                         complete=complete,
                         unreadable_count=0 if complete else 2,
                         downtime_ms=downtime_ms,

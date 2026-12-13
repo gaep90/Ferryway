@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from pydantic import Field
 
+from ferryway_central.notify import ping
+from ferryway_central.notify.ping import PingUrlError
 from ferryway_central.settings_store import SettingDef
 
 TICK = timedelta(seconds=10)
@@ -115,26 +117,14 @@ LONG_STACK_TYPES = ("migration", "restore_test")
 """Long operations of later phases that make a stack busy for a round."""
 
 
-class PingUrlError(ValueError):
-    """A ping URL that is not ``http``/``https`` with a host (the message never repeats it)."""
-
-
 def validate_ping_url(url: str) -> str:
-    """Stage 7 rule (``notify.ping.validate_ping_url``, ``notify.channels.check_url``), kept
-    here until the merge: ``http`` or ``https``, a host, no fragment, at most 2048 characters,
-    no spaces or control characters. It accepts nothing stage 7 refuses, so a stored URL is
-    always one the ping sender calls."""
-    if not url or len(url) > PING_URL_MAX or any(c.isspace() or ord(c) < 32 for c in url):
+    """Stage 7's rule (:func:`ferryway_central.notify.ping.validate_ping_url`: ``http`` or
+    ``https``, a host, no fragment, at most 2048 characters, no spaces), plus no control
+    characters. A stored URL is always one the ping sender calls. Raises
+    :class:`~ferryway_central.notify.ping.PingUrlError` (the message never repeats the URL)."""
+    if len(url) > PING_URL_MAX or any(ord(c) < 32 or ord(c) == 127 for c in url):
         raise PingUrlError("the ping URL must be http or https with a host")
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        raise PingUrlError("the ping URL must be http or https with a host") from None
-    if parts.scheme.lower() not in ("http", "https") or not parts.hostname or parts.fragment:
-        raise PingUrlError("the ping URL must be http or https with a host")
-    del port
-    return url
+    return ping.validate_ping_url(url)
 
 
 def ping_hint(url: str) -> str:

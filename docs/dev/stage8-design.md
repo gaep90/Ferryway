@@ -743,6 +743,47 @@ work 2 at a time").
     URL called, no success ping. "Run now" on the round → a `manual` run with `copy_kind=manual`.
   - Acceptance tests closed: P4 (scheduled part), P10, P11.
 
+## Integration (13 Dec)
+
+Stage 8 was built on the wave B base and replayed onto `main` after stage 7 and the web UI
+track. Decisions taken there:
+
+1. **Migration:** `s8_0001` became `0009` (down revision `0008`, file
+   `0009_backup_rounds.py`); the Alembic line is 0001–0009. Resolved 21 is kept as history.
+2. **Alert hooks:** `notify/schedule_hooks.py` (`AlertScheduleHooks`, set as
+   `Runtime.schedule_alerts` by the application) maps each hook of the table in Resolved 23
+   to the stage 7 function of `ferryway_central.alerts`, `round_skipped` also for
+   `recovery_hold` and `start_failed`. The hooks run in the rounds' own transaction; each one
+   writes in a savepoint, so a failed alert write is logged (error type only) and never loses
+   the run state written before it. `backup_skipped` passes its reason through the stage 7
+   code filter (`[a-z0-9_]{1,64}`). The summary maps stage 8's `RoundStack` to stage 7's by
+   field name (both carry `outcome`; an incomplete copy is listed as failed).
+3. **Reason texts:** the `skipped_<code>` reasons of `ALERTED_SKIPS` have texts under
+   `activity.reasons` (en, it), where the alert page and the server messages look up a
+   `backup_failed` reason; `notify/catalog.json` regenerated with `./dev alerts-catalog`.
+4. **Heartbeat ping:** `Runtime.round_ping` is stage 7's `notify.ping.round_ping` (10 s
+   timeout, 12 s deadline, retries after 10, 30 and 90 s; no redirects). The default
+   `unwired_ping` stays for runtimes built without the application (it records `unavailable`).
+   `schedule.model.validate_ping_url` calls stage 7's `validate_ping_url` and also refuses
+   control characters; it raises stage 7's `PingUrlError`. `PingOutcome` is stage 7's
+   `PingResult`.
+5. **Health:** the scheduler loop (`ScheduleService.run`) is one of the lifespan's background
+   tasks, which the health endpoint watches (stage 7 integration item 10): if it ends, 503.
+   Shutdown closes the rounds first (Resolved 36), then the other services, then lets the node
+   monitor and the alert worker end their run.
+6. **Stage 6 hooks:** the two stage 8 hunks in `backup/service.py` (`_fail_unsent`,
+   `_stale_lock_retry`) call the async stage 6 alert interface of `main`.
+7. **Web:** "Rounds" ("Giri") is the second entry of the sidebar's Work group (`nav.schedules`;
+   the old `schedules.nav` key is gone). The stack page shows `StackSchedules` in its Backups
+   tab, below the copies. The stage 8 pages use the theme tokens (`muted-foreground`, `border`,
+   `card`, `input`, `primary`, `danger`, `warning-ink`) instead of fixed colours.
+8. **Still open:** stage 9 registers `retention.after_round` in the lifespan (`app.py`, before
+   `schedules.after_run(_catalog_after_round(catalog))`, with
+   `schedule.hooks.after_run(schedule.hooks.for_stacks(...))`, removed with `hooks.remove` at
+   shutdown) and sets `runtime.rounds_gate = runtime.schedules`. Stage 11 has no recovery hold
+   yet: `Runtime.rounds_hold` keeps its default (never held). E2E for P4 (scheduled part), P10
+   and P11 is not written yet.
+
 ## Open technical points
 
 1. The 120 s stall threshold and the 60-minute queue wait are choices; both are settings or

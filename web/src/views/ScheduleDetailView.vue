@@ -132,7 +132,7 @@ async function remove() {
 
 <template>
   <div class="space-y-6" data-testid="schedule-detail">
-    <RouterLink :to="{ name: 'schedules' }" class="inline-flex items-center gap-1 text-sm text-teal-800 hover:underline dark:text-teal-300">
+    <RouterLink :to="{ name: 'schedules' }" class="inline-flex items-center gap-1 text-sm text-primary hover:underline">
       <ArrowLeft class="size-4" aria-hidden="true" />
       {{ t("schedules.detail.back") }}
     </RouterLink>
@@ -141,18 +141,18 @@ async function remove() {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-if="!round && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-if="!round && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
 
     <template v-if="round">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 class="flex items-center gap-2 text-2xl font-semibold">
-            <CalendarClock class="size-6 text-zinc-500" aria-hidden="true" />
+            <CalendarClock class="size-6 text-muted-foreground" aria-hidden="true" />
             {{ round.name }}
             <UiBadge :tone="round.enabled ? 'success' : 'neutral'">{{ round.enabled ? t("schedules.on") : t("schedules.off") }}</UiBadge>
           </h1>
           <p class="mt-1 text-sm" data-testid="detail-when">{{ whenText }}</p>
-          <p class="text-sm text-zinc-600 dark:text-zinc-400">
+          <p class="text-sm text-muted-foreground">
             {{
               t("schedules.detail.ping", {
                 success: round.ping_success_set ? `${t("schedules.detail.pingSet")} (${round.ping_success_hint})` : t("schedules.detail.pingUnset"),
@@ -187,19 +187,19 @@ async function remove() {
       <div class="grid gap-6 lg:grid-cols-2">
         <section aria-labelledby="detail-items" class="space-y-2">
           <h2 id="detail-items" class="text-lg font-semibold">{{ t("schedules.detail.items") }}</h2>
-          <ol class="divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-900">
+          <ol class="divide-y divide-border rounded-xl border border-border bg-card">
             <li v-for="item in round.items" :key="item.stack_id" class="flex items-center gap-2 px-4 py-2 text-sm">
-              <span class="w-6 text-zinc-500">{{ item.position + 1 }}.</span>
-              <RouterLink :to="{ name: 'stack', params: { id: item.stack_id } }" class="font-medium text-teal-800 hover:underline dark:text-teal-300">
+              <span class="w-6 text-muted-foreground">{{ item.position + 1 }}.</span>
+              <RouterLink :to="{ name: 'stack', params: { id: item.stack_id } }" class="font-medium text-primary hover:underline">
                 {{ item.stack_name }}
               </RouterLink>
-              <span class="text-zinc-500">{{ t("schedules.editor.node", { node: item.node_name ?? "" }) }}</span>
+              <span class="text-muted-foreground">{{ t("schedules.editor.node", { node: item.node_name ?? "" }) }}</span>
             </li>
           </ol>
         </section>
         <section aria-labelledby="detail-next" class="space-y-2">
           <h2 id="detail-next" class="text-lg font-semibold">{{ t("schedules.detail.nextRuns") }}</h2>
-          <p v-if="!round.enabled" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.notScheduled") }}</p>
+          <p v-if="!round.enabled" class="text-sm text-muted-foreground">{{ t("schedules.notScheduled") }}</p>
           <ul class="space-y-1 text-sm" data-testid="detail-next-runs">
             <li v-for="run in round.next_runs" :key="run.at">{{ formatInZone(run.at, round.time_zone, locale) }}</li>
           </ul>
@@ -208,10 +208,10 @@ async function remove() {
 
       <section aria-labelledby="detail-history" class="space-y-2">
         <h2 id="detail-history" class="text-lg font-semibold">{{ t("schedules.detail.history") }}</h2>
-        <p v-if="runs && runs.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="detail-no-runs">{{ t("schedules.detail.noRuns") }}</p>
-        <div v-else-if="runs" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <p v-if="runs && runs.length === 0" class="text-sm text-muted-foreground" data-testid="detail-no-runs">{{ t("schedules.detail.noRuns") }}</p>
+        <div v-else-if="runs" class="overflow-x-auto rounded-xl border border-border bg-card">
           <table class="w-full min-w-[52rem] text-left text-sm" data-testid="detail-runs">
-            <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+            <thead class="border-b border-border text-xs text-muted-foreground uppercase">
               <tr>
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.detail.columns.planned") }}</th>
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.detail.columns.trigger") }}</th>
@@ -221,17 +221,17 @@ async function remove() {
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.detail.columns.ping") }}</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tbody class="divide-y divide-border">
               <tr v-for="r in runs" :key="r.id" :data-testid="`run-${r.id}`">
                 <td class="px-4 py-2.5 whitespace-nowrap">
-                  <RouterLink :to="{ name: 'schedule-run', params: { id: r.id } }" class="text-teal-800 hover:underline dark:text-teal-300">
+                  <RouterLink :to="{ name: 'schedule-run', params: { id: r.id } }" class="text-primary hover:underline">
                     {{ formatInZone(r.planned_at, r.time_zone, locale) }}
                   </RouterLink>
                 </td>
                 <td class="px-4 py-2.5">{{ triggerText(r) }}</td>
                 <td class="px-4 py-2.5">
                   <UiBadge :tone="runLook(r.status).tone" :icon="runLook(r.status).icon">{{ t(`schedules.status.${r.status}`) }}</UiBadge>
-                  <span v-if="r.status === 'skipped'" class="mt-1 block text-xs text-zinc-600 dark:text-zinc-400" data-testid="run-skipped-text">
+                  <span v-if="r.status === 'skipped'" class="mt-1 block text-xs text-muted-foreground" data-testid="run-skipped-text">
                     {{ skippedText(r) }}
                   </span>
                 </td>

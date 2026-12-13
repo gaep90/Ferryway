@@ -18,8 +18,9 @@ from ferryway_central import alerts
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Certificate, Node
 from ferryway_central.db.models_alerts import Alert, AlertChannel, AlertDelivery
-from ferryway_central.notify import channels
+from ferryway_central.notify import channels, ping
 from ferryway_central.notify.events import EventId
+from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from tests.fake_receiver import FakeReceiver, fake_receiver
 from tests.helpers import (
     ADMIN_NAME,
@@ -481,6 +482,12 @@ def test_health(
             assert (r.status_code, r.json()) == (503, {"status": "unavailable"})
         finally:
             runtime.lease.holder = holder
+        # Stage 8: the round scheduler is one of the background tasks the health check watches,
+        # and the rounds raise their alerts and pings through stage 7.
+        tasks = client.app.state.background_tasks  # type: ignore[attr-defined]
+        assert "ScheduleService.run" in [t.get_coro().__qualname__ for t in tasks]
+        assert isinstance(runtime.schedule_alerts, AlertScheduleHooks)
+        assert runtime.round_ping is ping.round_ping
 
 
 # --- wired hooks -------------------------------------------------------------------------------

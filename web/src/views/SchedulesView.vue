@@ -103,10 +103,10 @@ async function runNow() {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-2 text-2xl font-semibold">
-          <CalendarClock class="size-6 text-zinc-500" aria-hidden="true" />
+          <CalendarClock class="size-6 text-muted-foreground" aria-hidden="true" />
           {{ t("schedules.title") }}
         </h1>
-        <p class="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.intro") }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("schedules.intro") }}</p>
       </div>
       <UiButton v-if="admin" data-testid="schedule-add" @click="editorOpen = true">
         <Plus class="size-4" aria-hidden="true" />
@@ -120,13 +120,13 @@ async function runNow() {
     </UiAlert>
     <UiAlert v-if="actionError" variant="error" data-testid="schedules-error">{{ actionError }}</UiAlert>
 
-    <p v-if="rounds === null && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="rounds && rounds.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="schedules-empty">
+    <p v-if="rounds === null && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="rounds && rounds.length === 0" class="text-sm text-muted-foreground" data-testid="schedules-empty">
       {{ t("schedules.empty") }}
     </p>
-    <div v-else-if="rounds" class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+    <div v-else-if="rounds" class="overflow-x-auto rounded-xl border border-border bg-card">
       <table class="w-full min-w-[52rem] text-left text-sm" data-testid="schedules-table">
-        <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+        <thead class="border-b border-border text-xs text-muted-foreground uppercase">
           <tr>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.columns.name") }}</th>
             <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.columns.when") }}</th>
@@ -136,18 +136,18 @@ async function runNow() {
             <th v-if="admin" scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.columns.actions") }}</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+        <tbody class="divide-y divide-border">
           <tr v-for="r in rounds" :key="r.id" :data-testid="`schedule-${r.id}`">
             <td class="px-4 py-2.5">
-              <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-teal-800 hover:underline dark:text-teal-300">
+              <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-primary hover:underline">
                 {{ r.name }}
               </RouterLink>
-              <span class="block text-xs text-zinc-500">{{ t("schedules.stacksCount", { n: r.item_count }) }}</span>
+              <span class="block text-xs text-muted-foreground">{{ t("schedules.stacksCount", { n: r.item_count }) }}</span>
             </td>
             <td class="px-4 py-2.5" data-testid="schedule-when">{{ whenText(r) }}</td>
             <td class="px-4 py-2.5" data-testid="schedule-next">
               {{ nextText(r) }}
-              <span v-if="browserText(r)" class="block text-xs text-zinc-500">{{ browserText(r) }}</span>
+              <span v-if="browserText(r)" class="block text-xs text-muted-foreground">{{ browserText(r) }}</span>
             </td>
             <td class="px-4 py-2.5">
               <RouterLink v-if="r.last_run" :to="{ name: 'schedule-run', params: { id: r.last_run.id } }" data-testid="schedule-last">
@@ -155,7 +155,7 @@ async function runNow() {
                   {{ t(`schedules.status.${r.last_run.status}`) }}
                 </UiBadge>
               </RouterLink>
-              <span v-else class="text-zinc-500">{{ t("schedules.neverRun") }}</span>
+              <span v-else class="text-muted-foreground">{{ t("schedules.neverRun") }}</span>
             </td>
             <td class="px-4 py-2.5">
               <UiSwitch

@@ -57,10 +57,11 @@ describe("application shell", () => {
   it("shows the groups in order and only entries whose page exists", async () => {
     const { wrapper: w } = await mountShell(ADMIN);
     expect(w.findAll('[data-testid="sidebar-nav"]')).toHaveLength(1);
-    expect(navNames(w)).toEqual(["overview", "stacks", "activity", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
+    expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
     const headings = w.findAll('[role="group"]').map((g) => g.attributes("aria-labelledby"));
     expect(headings.map((id) => w.get(`[id="${id}"]`).text())).toEqual(["Work", "Infrastructure", "System"]);
     expect(w.get('[data-testid="nav-stacks"]').text()).toBe("Stacks");
+    expect(w.get('[data-testid="nav-schedules"]').text()).toBe("Rounds");
     w.unmount();
   });
 

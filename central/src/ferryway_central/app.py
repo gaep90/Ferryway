@@ -12,8 +12,8 @@ alert worker (deliveries and alert checks; stage 7) and the backup rounds (stage
 operations are recovered: interrupted runs, pending pings and hooks, missed runs). While setup
 is not completed a new setup code is generated and logged once at WARNING. Shutdown first
 closes the backup rounds (the tick in progress ends), then closes the agent channels, stops the
-operation and Portainer tasks, lets the node monitor and the alert worker finish their current run, cancels the background tasks and
-releases the lease.
+operation and Portainer tasks, lets the node monitor and the alert worker finish their current
+run, cancels the background tasks and releases the lease.
 
 The application serves the UI and ``/api/v1`` (port 8080). The agent endpoints are a separate
 application (:mod:`ferryway_central.agent_api`, port 8081) available as
@@ -57,7 +57,9 @@ from ferryway_central.destinations.backup_storage import DestinationStorage
 from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
+from ferryway_central.notify import ping
 from ferryway_central.notify.backup_hooks import AlertBackupHooks
+from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
@@ -188,6 +190,9 @@ def create_app(
         # their alerts through stage 7.
         runtime.backup_storage = DestinationStorage(runtime)
         runtime.backup_alerts = AlertBackupHooks(runtime.session_factory)
+        # Stage 8 rounds raise their alerts and send the heartbeat ping through stage 7.
+        runtime.schedule_alerts = AlertScheduleHooks()
+        runtime.round_ping = ping.round_ping
         # Stage 11: catalog copies and the recovery use the stage 5 destinations.
         recovery_link.install(settings)
         monitor = Monitor(runtime)

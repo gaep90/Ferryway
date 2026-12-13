@@ -286,12 +286,14 @@ async def catalog_copy_written(db: AsyncSession, target_key: str) -> bool:
     return await close_alert(db, EventId.CATALOG_COPY_FAILED, catalog_key(target_key))
 
 
-# --- rounds (scheduling stage calls these) -------------------------------------------------------
+# --- rounds (stage 8, wired through notify.schedule_hooks) -----------------------------------
 
 
 async def round_skipped(db: AsyncSession, round_name: str, planned_at: datetime) -> Alert:
-    """A round whose time came while the central was off. One alert lists every skipped round
-    while the problem lasts (stage 6 design, resolved item 4)."""
+    """A round run that did not start: its time came while the central was off or stalled,
+    while the rounds were held after a recovery, or it could not start (stage 8 design,
+    Resolved 23). One alert lists every skipped round while the problem lasts (stage 6
+    design, resolved item 4)."""
     entry = f"{round_name} ({_iso(planned_at)})"
     # Appended under the alert's row lock: parallel calls lose no round.
     return await raise_alert(db, EventId.ROUND_SKIPPED, ROUNDS_KEY, append={"rounds": [entry]})

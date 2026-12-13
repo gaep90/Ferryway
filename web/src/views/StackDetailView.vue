@@ -10,6 +10,7 @@ import BackupSettingsForm from "@/components/backup/BackupSettingsForm.vue";
 import StackBackups from "@/components/backup/StackBackups.vue";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
+import StackSchedules from "@/components/schedules/StackSchedules.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
 import DefinitionPanel from "@/components/stacks/DefinitionPanel.vue";
 import DriftExplanation from "@/components/stacks/DriftExplanation.vue";
@@ -205,7 +206,10 @@ async function onRemove(typed: string) {
         <div :id="`panel-${tab}`" role="tabpanel" :aria-labelledby="`tab-${tab}`" class="pt-5">
           <StackComponents v-if="tab === 'components'" :stack="stack" :admin="auth.isAdmin" @updated="onComponentUpdated" />
           <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
-          <StackBackups v-else-if="tab === 'backups'" :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
+          <div v-else-if="tab === 'backups'" class="space-y-5">
+            <StackBackups :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
+            <StackSchedules :stack-id="stack.id" />
+          </div>
           <div v-else-if="tab === 'settings'" class="space-y-5">
             <DatabaseSetting :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
             <BackupSettingsForm :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />

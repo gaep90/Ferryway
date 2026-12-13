@@ -96,9 +96,11 @@ class Runtime:
     schedules: "ScheduleService | None" = field(default=None, repr=False)
     """Backup rounds (stage 8): scheduler, runs; set by the application lifespan."""
     schedule_alerts: ScheduleAlerts = field(default_factory=LogScheduleAlerts, repr=False)
-    """Alert hooks of the rounds (stage 7 adapter goes here)."""
+    """Alert hooks of the rounds; the application sets the stage 7 adapter
+    (:class:`ferryway_central.notify.schedule_hooks.AlertScheduleHooks`)."""
     round_ping: RoundPinger = field(default=unwired_ping, repr=False)
-    """Heartbeat ping sender of the rounds (stage 7 ``notify.ping.round_ping`` goes here)."""
+    """Heartbeat ping sender of the rounds; the application sets the stage 7 sender
+    (:func:`ferryway_central.notify.ping.round_ping`)."""
     rounds_hold: RoundsHold = field(default_factory=NotHeld, repr=False)
     """Recovery hold of the rounds (stage 11 adapter goes here; default: never held)."""
 

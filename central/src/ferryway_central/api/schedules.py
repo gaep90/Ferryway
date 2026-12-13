@@ -32,6 +32,7 @@ from ferryway_central.db.models_schedules import (
     ScheduleRunLane,
 )
 from ferryway_central.deps import get_keys, get_runtime
+from ferryway_central.notify.ping import PingUrlError
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import model as sm
 from ferryway_central.schedule.service import ScheduleError, ScheduleService, next_run, times_of
@@ -106,7 +107,7 @@ async def _zone(db: AsyncSession, value: str | None) -> str:
 def _ping(value: str) -> str:
     try:
         return sm.validate_ping_url(value)
-    except sm.PingUrlError:
+    except PingUrlError:
         raise ScheduleError(
             "the ping URL must be http or https with a host", status=422, code="invalid_ping_url"
         ) from None

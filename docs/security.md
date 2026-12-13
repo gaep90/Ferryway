@@ -66,11 +66,11 @@ secrets.
 | Logs survive reconnections | Log lines are numbered and resent until the central acknowledges them | In progress (schema) / planned |
 | Secrets never reach logs by construction | No user hooks or scripts; only structured restic output and the agent's own messages are logged; definitions and environment values never appear in logs, alerts or API responses. An automated test searches logs, audit entries and API responses for passwords, codes, tokens and keys (built for stage 2). The only exception by design is the setup code, printed once in the central's log during first installation | Built / planned |
 | One versioned message schema | A single Protocol Buffers schema, with the protocol version negotiated when the channel opens; the central accepts the current and the previous version | In progress |
-| No silent gaps | A skipped scheduled run is recorded and alerted; an external monitor receives a heartbeat after each round | Planned |
+| No silent gaps | A skipped scheduled run is recorded and alerted; an external monitor receives a heartbeat after each round (its URLs are stored sealed and never shown, logged or returned) | Built (stage 8) |
 | Bounded storage | Operations, alerts, sessions and the audit log have expiry periods; expired rows are purged at startup and hourly | Built (sessions, audit, operations, closed alerts after 90 days) |
 | Least secrets on the wire | An operation carries only the password of the repository in use and a time-limited data permission; destination credentials never reach a node | Planned |
 | Continuous health checks | The agent checks Docker continuously and reports it in every heartbeat, not only at startup | In progress |
-| Re-check before acting | Schedule, stack and node are re-checked before every send; every operation has a deadline and is refused when late | Planned |
+| Re-check before acting | Schedule, stack and node are re-checked before every send; every operation has a deadline and is refused when late | Built (backups, stages 6 and 8) |
 | Close what you open | Live connections are closed at logout, at session expiry and at shutdown | Planned (live UI updates) |
 | Secure defaults | Mandatory TOTP for every user, `Secure` cookies, strict security headers with a restrictive content security policy, CSRF header check, no CORS | Built |
 

@@ -56,12 +56,12 @@ async function save() {
 
 <template>
   <section
-    class="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"
+    class="space-y-4 rounded-xl border border-border bg-card p-5"
     aria-labelledby="schedule-settings-title"
     data-testid="schedule-settings"
   >
     <h2 id="schedule-settings-title" class="flex items-center gap-2 text-lg font-semibold">
-      <Settings2 class="size-5 text-zinc-500" aria-hidden="true" />
+      <Settings2 class="size-5 text-muted-foreground" aria-hidden="true" />
       {{ t("schedules.settings.title") }}
     </h2>
     <form class="grid gap-4 sm:grid-cols-2" @submit.prevent="save">
@@ -85,7 +85,7 @@ async function save() {
         <UiButton type="submit" variant="secondary" :loading="saving" data-testid="settings-save">{{ t("schedules.settings.save") }}</UiButton>
       </div>
     </form>
-    <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.settings.zoneNote", { zone: settings.installation_time_zone }) }}</p>
+    <p class="text-sm text-muted-foreground">{{ t("schedules.settings.zoneNote", { zone: settings.installation_time_zone }) }}</p>
     <UiAlert v-if="message" :variant="message.ok ? 'success' : 'error'" data-testid="settings-message">{{ message.text }}</UiAlert>
   </section>
 </template>

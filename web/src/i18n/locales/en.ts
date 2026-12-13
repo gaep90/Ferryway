@@ -28,7 +28,7 @@ const en = {
     mainLabel: "Main navigation",
     activity: "Activity",
     destinations: "Destinations",
-    schedules: "Schedules",
+    schedules: "Rounds",
     restore: "Restore",
     alerts: "Alerts",
     groups: {
@@ -1292,6 +1292,17 @@ const en = {
       not_ready: "The stack's destination is not ready (its process is starting or stopped). Nothing was stopped; check the destination.",
       restic_failed: "The repository could not be prepared at the destination. Nothing was stopped; check the destination.",
       repository_locked: "The repository was locked at the destination. Nothing was stopped; try again later.",
+      skipped_stack_missing: "The round skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
+      skipped_stack_moved: "The round skipped this backup: the stack moved to another node. The next run backs it up there.",
+      skipped_node_revoked: "The round skipped this backup: the node is revoked or removed.",
+      skipped_restore_in_progress: "The round skipped this backup: a restore of the stack was in progress. Back it up after the restore.",
+      skipped_stack_busy: "The round skipped this backup: the previous backup of the stack was still queued or running. Run it now if needed.",
+      skipped_outcome_unknown:
+        "The round skipped this backup: the outcome of the previous backup of the stack is unknown. Wait for the node to report it, or close it on the Activity page.",
+      skipped_not_found: "The round skipped this backup: the stack or its node no longer exists.",
+      skipped_queue_expired: "The round skipped this backup: the node stayed busy with other work for too long. Run it now if needed.",
+      skipped_central_restarted: "The round skipped this backup: the central restarted before it could start. Run it now if needed.",
+      skipped_request_failed: "The round skipped this backup: it could not be queued. The central's log has the details.",
     },
     cancel: {
       button: "Cancel",
@@ -1742,7 +1753,6 @@ const en = {
     },
   },
   schedules: {
-    nav: "Rounds",
     title: "Backup rounds",
     intro:
       "A round backs up a list of stacks at a set time. Stacks of the same node go one after the other, in the order of the list; different nodes work in parallel.",

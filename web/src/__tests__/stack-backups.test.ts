@@ -58,6 +58,7 @@ function api(extra: Record<string, unknown> = {}, estimate: BackupEstimate = FIR
     [`GET ${BASE}/copies`]: { body: [] },
     [`GET ${BASE}/downtime`]: { body: [] },
     [`GET ${BASE}/estimate`]: { body: estimate },
+    [`GET ${BASE}/schedules`]: { body: [] },
     ...(extra as object),
   });
 }
@@ -165,6 +166,32 @@ describe("stack page: backups", () => {
     await w.get('[data-testid="tab-settings"]').trigger("click");
     await flushPromises();
     expect(w.get('[data-testid="backup-settings-readonly"]').text()).toBe("Limite di fermo: 30 min. Attesa della salute: 5 min.");
+    w.unmount();
+  });
+
+  it("lists the rounds holding the stack below its backups", async () => {
+    api({
+      [`GET ${BASE}/schedules`]: {
+        body: [
+          {
+            id: "0190a0b2-0000-7000-8000-0000000000c1",
+            name: "nightly-example",
+            enabled: true,
+            time: "02:30",
+            weekdays: [0, 1, 2, 3, 4, 5, 6],
+            time_zone: "UTC",
+            position: 1,
+            next_run_at: "2026-12-11T02:30:00Z",
+            next_run_local: "2026-12-11T02:30:00",
+          },
+        ],
+      },
+    });
+    const { wrapper: w } = await openBackups(OBSERVER);
+    const section = w.get('[data-testid="stack-schedules"]');
+    expect(section.text()).toContain("Rounds");
+    expect(section.text()).toContain("nightly-example");
+    expect(section.text()).toContain("position 2");
     w.unmount();
   });
 });

@@ -105,7 +105,7 @@ class FailedAlerts:
     def __init__(self) -> None:
         self.failed: list[str] = []
 
-    def backup_failed(self, op: object, reason: str, stack_touched: bool) -> None:
+    async def backup_failed(self, op: object, reason: str, stack_touched: bool) -> None:
         self.failed.append(reason)
 
 

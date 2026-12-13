@@ -86,7 +86,7 @@ async function backUpNow(item: RunItem) {
     <RouterLink
       v-if="run"
       :to="{ name: 'schedule', params: { id: run.schedule_id } }"
-      class="inline-flex items-center gap-1 text-sm text-teal-800 hover:underline dark:text-teal-300"
+      class="inline-flex items-center gap-1 text-sm text-primary hover:underline"
     >
       <ArrowLeft class="size-4" aria-hidden="true" />
       {{ run.schedule_name }}
@@ -96,7 +96,7 @@ async function backUpNow(item: RunItem) {
       <p>{{ loadError }}</p>
       <UiButton class="mt-3" variant="secondary" size="sm" @click="refresh">{{ t("common.retry") }}</UiButton>
     </UiAlert>
-    <p v-if="!run && !loadError" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
+    <p v-if="!run && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
 
     <template v-if="run">
       <div class="flex flex-wrap items-start justify-between gap-3">
@@ -109,7 +109,7 @@ async function backUpNow(item: RunItem) {
             <span>{{ t("schedules.run.planned", { at: formatInZone(run.planned_at, run.time_zone, locale) }) }}</span>
             <span v-if="run.duration_s !== null">· {{ shortDuration(run.duration_s) }}</span>
           </p>
-          <p v-if="run.reason" class="mt-1 text-sm text-zinc-600 dark:text-zinc-400" data-testid="run-reason">{{ reasonText(t, run.reason) }}</p>
+          <p v-if="run.reason" class="mt-1 text-sm text-muted-foreground" data-testid="run-reason">{{ reasonText(t, run.reason) }}</p>
         </div>
         <UiButton v-if="admin && run.status === 'running' && !run.cancel_requested_at" variant="danger" data-testid="run-cancel" @click="cancelOpen = true">
           <Ban class="size-4" aria-hidden="true" />
@@ -121,7 +121,7 @@ async function backUpNow(item: RunItem) {
       <UiAlert v-if="actionError" variant="error" data-testid="run-error">{{ actionError }}</UiAlert>
       <UiAlert v-if="notice" variant="info" data-testid="run-notice">
         <p>{{ notice.text }}</p>
-        <RouterLink v-if="notice.operation" :to="{ name: 'operation', params: { id: notice.operation } }" class="text-teal-800 underline dark:text-teal-300">
+        <RouterLink v-if="notice.operation" :to="{ name: 'operation', params: { id: notice.operation } }" class="text-primary underline">
           {{ t("schedules.run.openOperation") }}
         </RouterLink>
       </UiAlert>
@@ -132,9 +132,9 @@ async function backUpNow(item: RunItem) {
           <li
             v-for="lane in run.lanes"
             :key="lane.id"
-            class="flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-sm dark:border-zinc-800 dark:bg-zinc-900"
+            class="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-sm"
           >
-            <Server class="size-4 text-zinc-500" aria-hidden="true" />
+            <Server class="size-4 text-muted-foreground" aria-hidden="true" />
             {{ lane.node_name }}
             <UiBadge :tone="lane.state === 'skipped' ? 'warning' : lane.state === 'done' ? 'success' : 'neutral'">
               {{ t(`schedules.run.laneStates.${lane.state}`) }}
@@ -145,9 +145,9 @@ async function backUpNow(item: RunItem) {
 
       <section aria-labelledby="run-items" class="space-y-2">
         <h2 id="run-items" class="text-lg font-semibold">{{ t("schedules.run.items") }}</h2>
-        <div class="overflow-x-auto rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900">
+        <div class="overflow-x-auto rounded-xl border border-border bg-card">
           <table class="w-full min-w-[52rem] text-left text-sm" data-testid="run-items-table">
-            <thead class="border-b border-zinc-200 text-xs text-zinc-600 uppercase dark:border-zinc-800 dark:text-zinc-400">
+            <thead class="border-b border-border text-xs text-muted-foreground uppercase">
               <tr>
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.run.columns.stack") }}</th>
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.run.columns.state") }}</th>
@@ -157,29 +157,29 @@ async function backUpNow(item: RunItem) {
                 <th scope="col" class="px-4 py-2.5 font-medium">{{ t("schedules.run.columns.actions") }}</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <tbody class="divide-y divide-border">
               <tr v-for="item in run.items" :key="item.id" :data-testid="`run-item-${item.position}`">
                 <td class="px-4 py-2.5">
-                  <RouterLink v-if="item.stack_id" :to="{ name: 'stack', params: { id: item.stack_id } }" class="font-medium text-teal-800 hover:underline dark:text-teal-300">
+                  <RouterLink v-if="item.stack_id" :to="{ name: 'stack', params: { id: item.stack_id } }" class="font-medium text-primary hover:underline">
                     {{ item.stack_name }}
                   </RouterLink>
                   <span v-else class="font-medium">{{ item.stack_name }}</span>
-                  <span v-if="item.lane_id" class="block text-xs text-zinc-500">{{ laneName.get(item.lane_id) }}</span>
+                  <span v-if="item.lane_id" class="block text-xs text-muted-foreground">{{ laneName.get(item.lane_id) }}</span>
                 </td>
                 <td class="space-x-1 px-4 py-2.5">
                   <UiBadge :tone="itemLook(item.state).tone" :icon="itemLook(item.state).icon">{{ t(`schedules.run.itemStates.${item.state}`) }}</UiBadge>
                   <UiBadge v-if="item.complete === false" tone="warning" data-testid="item-incomplete">{{ t("schedules.run.incomplete") }}</UiBadge>
                   <UiBadge v-if="item.late" tone="info" data-testid="item-late">{{ t("schedules.run.late") }}</UiBadge>
-                  <span v-if="retryShown(item)" class="block text-xs text-zinc-500">{{ t("schedules.run.retried") }}</span>
+                  <span v-if="retryShown(item)" class="block text-xs text-muted-foreground">{{ t("schedules.run.retried") }}</span>
                 </td>
-                <td class="max-w-md px-4 py-2.5 text-zinc-700 dark:text-zinc-300" data-testid="item-reason">{{ reasonText(t, item.reason) }}</td>
+                <td class="max-w-md px-4 py-2.5 text-foreground-soft" data-testid="item-reason">{{ reasonText(t, item.reason) }}</td>
                 <td class="px-4 py-2.5 whitespace-nowrap">{{ shortDuration(item.duration_s) || "–" }}</td>
                 <td class="px-4 py-2.5 whitespace-nowrap">{{ shortDuration(item.downtime_s) || "–" }}</td>
                 <td class="space-y-1 px-4 py-2.5">
                   <RouterLink
                     v-if="item.operation_id"
                     :to="{ name: 'operation', params: { id: item.operation_id } }"
-                    class="block text-teal-800 hover:underline dark:text-teal-300"
+                    class="block text-primary hover:underline"
                     >{{ t("schedules.run.openOperation") }}</RouterLink
                   >
                   <UiButton

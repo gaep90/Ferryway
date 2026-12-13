@@ -1,10 +1,11 @@
 """Alert and heartbeat-ping hooks of the backup rounds (stage 8).
 
-The alerts stage (7) is built in parallel: the rounds call only these interfaces, and the
-integrator plugs the real alerts in as ``Runtime.schedule_alerts`` and the stage 7 ping sender
-as ``Runtime.round_ping``. The alert hooks have the shapes of the stage 7 functions in
-``ferryway_central.alerts`` (async, inside the caller's transaction), so the adapter is a thin
-wrapper. Events and severities (specification, "Notifiche e battito"):
+The rounds call only these interfaces. The application plugs in the stage 7 alerts as
+``Runtime.schedule_alerts`` (:class:`ferryway_central.notify.schedule_hooks.AlertScheduleHooks`)
+and the stage 7 ping sender (:func:`ferryway_central.notify.ping.round_ping`) as
+``Runtime.round_ping``. The alert hooks have the shapes of the stage 7 functions in
+``ferryway_central.alerts`` (async, inside the caller's transaction). Events and severities
+(specification, "Notifiche e battito"):
 
 =================================  ==========================================  ========
 Hook                               Stage 7 event (specification row)           Severity
@@ -17,7 +18,8 @@ Hook                               Stage 7 event (specification row)           S
 ``round_summary``                  ``round_summary`` (Riepilogo di fine giro)  info
 =================================  ==========================================  ========
 
-The defaults only log. Arguments are names, ids and fixed codes: never a ping URL.
+The defaults (tests, a runtime built without the application) only log and never call a
+URL. Arguments are names, ids and fixed codes: never a ping URL.
 """
 
 import logging
@@ -30,6 +32,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.db.models import Node, Stack
+from ferryway_central.notify.ping import PingResult
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +40,8 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class RoundStack:
     """One stack of a finished run for the summary. ``outcome``: ``succeeded``, ``incomplete``,
-    ``failed``, ``skipped``, ``cancelled`` or ``unknown`` (stage 7 needs this field)."""
+    ``failed``, ``skipped``, ``cancelled`` or ``unknown`` (a key of stage 7's
+    ``alerts.ROUND_OUTCOMES``; the adapter maps it to ``alerts.RoundStack`` by name)."""
 
     name: str
     outcome: str
@@ -88,7 +92,7 @@ class ScheduleAlerts(Protocol):
 
 
 class LogScheduleAlerts:
-    """Default hooks: a log line per alert (the integrator wires stage 7)."""
+    """Default hooks of a runtime built without the application: a log line per alert."""
 
     async def round_skipped(self, db: AsyncSession, round_name: str, planned_at: datetime) -> None:
         log.warning(
@@ -136,15 +140,10 @@ class LogScheduleAlerts:
         )
 
 
-@dataclass(frozen=True)
-class PingOutcome:
-    """Result of a heartbeat ping (stage 7 ``notify.ping.PingResult``). ``error`` is a fixed
-    code (``timeout``, ``unreachable``, ``tls``, ``redirect``, ``http_<status>``...)."""
-
-    called: bool
-    ok: bool
-    attempts: int = 0
-    error: str | None = None
+PingOutcome = PingResult
+"""Result of a heartbeat ping (stage 7 :class:`~ferryway_central.notify.ping.PingResult`).
+``error`` is a fixed code (``timeout``, ``unreachable``, ``tls``, ``redirect``,
+``http_<status>``...)."""
 
 
 class RoundPinger(Protocol):
@@ -159,8 +158,8 @@ class RoundPinger(Protocol):
 async def unwired_ping(
     success_url: str | None, failure_url: str | None, *, succeeded: bool
 ) -> PingOutcome:
-    """Default sender until stage 7 is wired: nothing is called and the run records the
-    failure code ``unavailable`` (never ``sent``)."""
+    """Default sender of a runtime built without the application: nothing is called and the
+    run records the failure code ``unavailable`` (never ``sent``)."""
     if not (success_url if succeeded else failure_url):
         return PingOutcome(called=False, ok=True)
     log.warning("heartbeat ping not sent: no ping sender is configured")

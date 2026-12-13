@@ -246,13 +246,13 @@ async function save() {
             type="search"
             :placeholder="t('schedules.editor.zoneSearch')"
             :aria-label="t('schedules.editor.zoneSearch')"
-            class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            class="w-full rounded-lg border border-input bg-card px-3 py-1.5 text-sm"
             data-testid="editor-zone-filter"
           />
           <select
             v-model="zone"
             :aria-label="t('schedules.editor.zone')"
-            class="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            class="w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
             data-testid="editor-zone"
           >
             <option v-for="z in zones" :key="z" :value="z">{{ zoneLabel(z) }}</option>
@@ -266,9 +266,9 @@ async function save() {
           <label
             v-for="day in ALL_DAYS"
             :key="day"
-            class="inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-2.5 py-1 text-sm dark:border-zinc-700"
+            class="inline-flex items-center gap-1.5 rounded-lg border border-input px-2.5 py-1 text-sm"
           >
-            <input type="checkbox" :checked="days.includes(day)" :data-testid="`editor-day-${day}`" @change="toggleDay(day)" />
+            <input type="checkbox" class="size-4 accent-primary" :checked="days.includes(day)" :data-testid="`editor-day-${day}`" @change="toggleDay(day)" />
             {{ dayName(day, locale, "long") }}
           </label>
         </div>
@@ -280,16 +280,16 @@ async function save() {
             {{ t("schedules.editor.workDays") }}
           </UiButton>
         </div>
-        <p v-if="daysError" class="text-sm text-red-700 dark:text-red-300" role="alert">{{ daysError }}</p>
+        <p v-if="daysError" class="text-sm text-danger" role="alert">{{ daysError }}</p>
       </fieldset>
 
       <section class="space-y-2" aria-labelledby="editor-preview-title">
         <h3 id="editor-preview-title" class="text-sm font-medium">{{ t("schedules.editor.preview") }}</h3>
-        <p v-if="!preview.length" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.editor.previewNone") }}</p>
+        <p v-if="!preview.length" class="text-sm text-muted-foreground">{{ t("schedules.editor.previewNone") }}</p>
         <ul v-else class="space-y-1 text-sm" data-testid="editor-preview">
           <li v-for="run in preview" :key="run.at">
             {{ formatInZone(run.at, zone, locale) }}
-            <span v-if="run.shifted || run.repeated" class="block text-amber-800 dark:text-amber-300" data-testid="editor-preview-note">
+            <span v-if="run.shifted || run.repeated" class="block text-warning-ink" data-testid="editor-preview-note">
               {{ previewNote(run) }}
             </span>
           </li>
@@ -298,15 +298,15 @@ async function save() {
 
       <section class="space-y-2" aria-labelledby="editor-stacks-title">
         <h3 id="editor-stacks-title" class="text-sm font-medium">{{ t("schedules.editor.stacks") }}</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.editor.stacksHint") }}</p>
-        <p v-if="!order.length" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="editor-no-stacks">
+        <p class="text-sm text-muted-foreground">{{ t("schedules.editor.stacksHint") }}</p>
+        <p v-if="!order.length" class="text-sm text-muted-foreground" data-testid="editor-no-stacks">
           {{ t("schedules.editor.noStacks") }}
         </p>
-        <ol v-else class="divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800" data-testid="editor-order">
+        <ol v-else class="divide-y divide-border rounded-lg border border-border" data-testid="editor-order">
           <li v-for="(id, index) in order" :key="id" class="flex items-center gap-2 px-3 py-1.5 text-sm" :data-testid="`editor-item-${index}`">
-            <span class="w-6 text-zinc-500">{{ index + 1 }}.</span>
+            <span class="w-6 text-muted-foreground">{{ index + 1 }}.</span>
             <span class="font-medium">{{ stackName(id) }}</span>
-            <span class="text-zinc-500">{{ t("schedules.editor.node", { node: nodeName(id) }) }}</span>
+            <span class="text-muted-foreground">{{ t("schedules.editor.node", { node: nodeName(id) }) }}</span>
             <span class="ml-auto flex gap-1">
               <UiButton size="sm" variant="ghost" :disabled="index === 0" :aria-label="t('schedules.editor.up', { name: stackName(id) })" @click="move(index, -1)">
                 <ArrowUp class="size-4" aria-hidden="true" />
@@ -331,7 +331,7 @@ async function save() {
           <select
             v-model="pick"
             :aria-label="t('schedules.editor.addStack')"
-            class="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm dark:border-zinc-700 dark:bg-zinc-950"
+            class="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-2 text-sm"
             data-testid="editor-pick"
           >
             <option value="">{{ t("schedules.editor.addStackPlaceholder") }}</option>
@@ -345,7 +345,7 @@ async function save() {
 
       <section class="space-y-3" aria-labelledby="editor-ping-title">
         <h3 id="editor-ping-title" class="text-sm font-medium">{{ t("schedules.editor.pingTitle") }}</h3>
-        <p class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("schedules.editor.pingHelp") }}</p>
+        <p class="text-sm text-muted-foreground">{{ t("schedules.editor.pingHelp") }}</p>
         <div v-for="kind in KINDS" :key="kind" class="space-y-1.5" :data-testid="`editor-ping-${kind}`">
           <template v-if="isSet(kind) && ping[kind].mode !== 'replace'">
             <p class="text-sm">
@@ -381,10 +381,10 @@ async function save() {
       </section>
 
       <label class="flex items-start gap-2 text-sm">
-        <input v-model="enabled" type="checkbox" class="mt-1" data-testid="editor-enabled" />
+        <input v-model="enabled" type="checkbox" class="mt-1 size-4 accent-primary" data-testid="editor-enabled" />
         <span>
           <span class="font-medium">{{ t("schedules.editor.enabled") }}</span>
-          <span class="block text-zinc-600 dark:text-zinc-400">{{ t("schedules.editor.enabledHint") }}</span>
+          <span class="block text-muted-foreground">{{ t("schedules.editor.enabledHint") }}</span>
         </span>
       </label>
 

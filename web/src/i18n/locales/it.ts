@@ -27,7 +27,7 @@ const it: MessageSchema = {
     mainLabel: "Navigazione principale",
     activity: "Attività",
     destinations: "Destinazioni",
-    schedules: "Pianificazioni",
+    schedules: "Giri",
     restore: "Ripristino",
     alerts: "Avvisi",
     groups: {
@@ -1291,6 +1291,17 @@ const it: MessageSchema = {
       not_ready: "La destinazione dello stack non è pronta (il suo processo si sta avviando o è fermo). Non è stato fermato nulla; controlla la destinazione.",
       restic_failed: "Non è stato possibile preparare il repository sulla destinazione. Non è stato fermato nulla; controlla la destinazione.",
       repository_locked: "Il repository era bloccato sulla destinazione. Non è stato fermato nulla; riprova più tardi.",
+      skipped_stack_missing: "Il giro ha saltato questo backup: lo stack non è più presente sul suo nodo. Aggiorna l'inventario del nodo.",
+      skipped_stack_moved: "Il giro ha saltato questo backup: lo stack è passato a un altro nodo. La prossima esecuzione ne fa il backup lì.",
+      skipped_node_revoked: "Il giro ha saltato questo backup: il nodo è revocato o rimosso.",
+      skipped_restore_in_progress: "Il giro ha saltato questo backup: era in corso un ripristino dello stack. Fai il backup dopo il ripristino.",
+      skipped_stack_busy: "Il giro ha saltato questo backup: il backup precedente dello stack era ancora in coda o in corso. Eseguilo adesso se serve.",
+      skipped_outcome_unknown:
+        "Il giro ha saltato questo backup: l'esito del backup precedente dello stack è sconosciuto. Attendi che il nodo lo comunichi, oppure chiudilo dalla pagina Attività.",
+      skipped_not_found: "Il giro ha saltato questo backup: lo stack o il suo nodo non esistono più.",
+      skipped_queue_expired: "Il giro ha saltato questo backup: il nodo è rimasto occupato con altro lavoro troppo a lungo. Eseguilo adesso se serve.",
+      skipped_central_restarted: "Il giro ha saltato questo backup: il centrale si è riavviato prima che partisse. Eseguilo adesso se serve.",
+      skipped_request_failed: "Il giro ha saltato questo backup: non è stato possibile metterlo in coda. I dettagli sono nel log del centrale.",
     },
     cancel: {
       button: "Annulla",
@@ -1741,7 +1752,6 @@ const it: MessageSchema = {
     },
   },
   schedules: {
-    nav: "Giri",
     title: "Giri di backup",
     intro:
       "Un giro fa il backup di un elenco di stack a un orario stabilito. Gli stack dello stesso nodo vanno uno dopo l'altro, nell'ordine dell'elenco; nodi diversi lavorano in parallelo.",

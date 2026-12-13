@@ -1,8 +1,8 @@
 """Backup rounds (stage 8): schedules, their stacks, runs, lanes and run items. New tables
 only; the stage 6 ``operations`` table is not changed (a run item points to its operation).
 
-Revision ID: s8_0001
-Revises: 0006
+Revision ID: 0009
+Revises: 0008
 Create Date: 2026-12-11
 """
 
@@ -14,8 +14,8 @@ from alembic import op
 
 from ferryway_central.db.types import UTCDateTime
 
-revision: str = "s8_0001"
-down_revision: str | None = "0006"
+revision: str = "0009"
+down_revision: str | None = "0008"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

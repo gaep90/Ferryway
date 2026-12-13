@@ -29,20 +29,20 @@ watch(() => props.stackId, load, { immediate: true });
 <template>
   <section class="space-y-2" aria-labelledby="stack-schedules-title" data-testid="stack-schedules">
     <h3 id="stack-schedules-title" class="flex items-center gap-2 text-lg font-semibold">
-      <CalendarClock class="size-5 text-zinc-500" aria-hidden="true" />
+      <CalendarClock class="size-5 text-muted-foreground" aria-hidden="true" />
       {{ t("schedules.stack.title") }}
     </h3>
-    <p v-if="error" class="text-sm text-red-700 dark:text-red-300" role="alert">{{ error }}</p>
-    <p v-else-if="rounds === null" role="status" class="text-sm text-zinc-600 dark:text-zinc-400">{{ t("common.loading") }}</p>
-    <p v-else-if="rounds.length === 0" class="text-sm text-zinc-600 dark:text-zinc-400" data-testid="stack-schedules-empty">
+    <p v-if="error" class="text-sm text-danger" role="alert">{{ error }}</p>
+    <p v-else-if="rounds === null" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <p v-else-if="rounds.length === 0" class="text-sm text-muted-foreground" data-testid="stack-schedules-empty">
       {{ t("schedules.stack.empty") }}
     </p>
     <ul v-else class="space-y-1 text-sm">
       <li v-for="r in rounds" :key="r.id" class="flex flex-wrap items-center gap-2" :data-testid="`stack-schedule-${r.id}`">
-        <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-teal-800 hover:underline dark:text-teal-300">
+        <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-primary hover:underline">
           {{ r.name }}
         </RouterLink>
-        <span class="text-zinc-600 dark:text-zinc-400">
+        <span class="text-muted-foreground">
           {{ t("schedules.when", { time: r.time, days: daysText(t, r.weekdays, locale), zone: r.time_zone }) }},
           {{ t("schedules.stack.position", { n: r.position + 1 }) }}
         </span>

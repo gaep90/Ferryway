@@ -1,10 +1,10 @@
 # Ferryway – status
 
-Last updated: 2026-12-12
+Last updated: 2026-12-13
 
 ## State
-Phase 1. Stages 0–4 done. Stages 5, 6, 7, 10 (agent side) and 11 built in parallel tracks and
-integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation and blue theme.
+Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 10 (agent side) and 11 built in parallel tracks
+and integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation and blue theme.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -74,6 +74,16 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
     `retry_after` validated, dead channels no longer block a run, round summary grouped by
     outcome (`RoundStack.outcome`, for stage 8), acknowledged unknown copies, race fixes.
 
+- Integration of stage 8 (13 Dec, `main`, Alembic line 0001–0009):
+  - Stage 8: backup rounds (ordered stacks, time, days, zone), scheduler with missed and
+    stalled runs recorded skipped, one lane per node and at most `max_parallel_nodes` lanes,
+    run now, cancel, end-of-run summary, heartbeat ping, after-run hooks (stage 11 catalog
+    copy); Rounds pages and a Rounds section on the stack page. `docs/dev/stage8-design.md`.
+  - Wired: stage 7 alerts through `notify/schedule_hooks.py` (savepoint per alert), the stage 7
+    ping sender and URL rule, the scheduler loop under the health check, `skipped_*` reason
+    texts. Revision `0009`: the round tables.
+  - Not run yet: E2E for P4 (scheduled part), P10 and P11.
+
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
   (web, Telegram, webhook, heartbeat ping); recovery tool end to end.
@@ -86,10 +96,11 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Stages 8 (schedules: call `alerts.round_skipped`, `round_summary` with `RoundStack(name,
-   duration_s, downtime_s, outcome)`, the ping sender and the
-   catalog copy's `notify_round_finished()`) and 9 (retention, integrity: one repository lock;
-   `integrity_check_failed`, `destination_almost_full`).
+1. Stage 9 (retention, integrity: one repository lock; `integrity_check_failed`,
+   `destination_almost_full`; register `retention.after_round` with
+   `schedule.hooks.after_run(schedule.hooks.for_stacks(...))` and set
+   `runtime.rounds_gate = runtime.schedules`, stage 8 design, integration item 8).
+   E2E for P4 (scheduled part), P10 and P11.
 2. Stage 10, central side (restore modes, stop/start operations, restore journal on the agent;
    `stack_not_restarted` / `stack_restarted` hooks).
 3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).
@@ -126,6 +137,8 @@ integrated on `main` (11–12 Dec, not pushed), with the new sidebar navigation 
   (agent-written definition).
 - A stack with nothing to copy gets no copy (`nothing_to_copy`); a definition-only copy is an
   owner question (stage 6 open question 3).
+- Stage 8 recovery hold: `Runtime.rounds_hold` is never held until stage 11 keeps a "rounds
+  suspended after a recovery" state (owner decision of 11 Dec).
 - Alert events without a row in the specification: `catalog_copy_failed` (severity high by
   default); destination down, repository missing and password mismatch only surface as
   `backup_failed` / `catalog_copy_failed` (owner questions).
