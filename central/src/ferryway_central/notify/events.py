@@ -48,6 +48,7 @@ class EventId(enum.StrEnum):
     UNKNOWN_COPY = "unknown_copy"
     STACK_RUNNING_ON_LEFT_NODE = "stack_running_on_left_node"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
+    RECOVERY_HOLD = "recovery_hold"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
     CERTIFICATE_NOT_RENEWED = "certificate_not_renewed"
@@ -81,6 +82,10 @@ _TABLE = (
     # Not in the specification's table (stage 11 catalog copy): severity chosen by the
     # integration, high like a failed backup (the catalog is what a recovery starts from).
     Event(EventId.CATALOG_COPY_FAILED, Severity.HIGH),
+    # Not in the specification's table (owner decision of 11 Dec, stage 11 Resolved 22): a
+    # central rebuilt from the catalog keeps rounds and clean-up suspended until an
+    # administrator confirms that the old central is off. High: nothing is backed up meanwhile.
+    Event(EventId.RECOVERY_HOLD, Severity.HIGH),
     # Not in the specification's table (stage 10, design point 31): a stack a restore moved
     # away was found running on the node it left and is being stopped again. High and one-shot
     # (an instant notice); the restore stops it and does not repeat the notice for an hour.

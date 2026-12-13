@@ -150,6 +150,8 @@ const it: MessageSchema = {
     portainerKeyFormat: "Questa non sembra una chiave API di Portainer. Copiala di nuovo da Portainer (My account, Access tokens).",
     portainerBadAnswer: "Portainer ha risposto qualcosa che Ferryway non capisce. Controlla che l'indirizzo porti a Portainer e che la versione sia 2.39 o 2.45.",
     environmentDown: "Questo ambiente è spento in Portainer. Avvialo o scegli un altro ambiente, poi riprova.",
+    recoveryHold:
+      "Questo centrale è stato ricostruito da una copia del catalogo: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento (avviso in cima alla pagina).",
     nodeNotPortainer: "Questo nodo non è collegato a un ambiente di Portainer, quindi il container dell'agente non si può rimuovere tramite Portainer. Eliminalo senza questa opzione.",
   },
   enrol: {
@@ -1431,6 +1433,14 @@ const it: MessageSchema = {
     doneText: "Accedi con il tuo solito nome utente, la password e il codice a due fattori: gli utenti sono tornati con il catalogo.",
     agents:
       "Gli agenti si ricollegano da soli se questo centrale ha lo stesso indirizzo di prima. Se l'indirizzo è cambiato, rilancia il comando di installazione su ogni nodo.",
+    held: "Giri, backup, pulizia delle copie vecchie e copie del catalogo restano sospesi finché un amministratore non conferma che il vecchio centrale è spento. Spegni prima il vecchio centrale, poi conferma dall'avviso che compare dopo l'accesso.",
+    hold: {
+      title: "Giri e pulizia sospesi dopo un recupero",
+      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia e nessuna copia vecchia viene tolta o liberata con il prune: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
+      confirm: "Il vecchio centrale è spento",
+      summary: "Confermi che il vecchio centrale è spento per sempre e non può ripartire. Giri, backup, pulizia e copie del catalogo ripartono; i giri previsti nel frattempo restano saltati.",
+      done: "Confermato: giri, backup e pulizia ripartono.",
+    },
     reportTitle: "Confronto tra catalogo e destinazioni",
     catalogNotChecked: "Questa versione non sa ancora confrontare ogni repository con il catalogo: è elencato solo ciò che contiene la destinazione.",
     destinationChecked: "{name}: {found} repository trovati, {readable} si aprono con la chiave madre.",
@@ -1571,6 +1581,11 @@ const it: MessageSchema = {
         name: "Copia del catalogo non riuscita",
         title: "La copia del catalogo sulla destinazione {destination} non è riuscita",
         resolved: "La copia del catalogo sulla destinazione {destination} è di nuovo scritta",
+      },
+      recovery_hold: {
+        name: "Centrale sospeso dopo un recupero",
+        title: "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
+        resolved: "Un amministratore ha confermato che il vecchio centrale è spento: giri, backup e pulizia ripartono",
       },
       copy_incomplete: {
         name: "Copia incompleta",

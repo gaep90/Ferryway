@@ -18,6 +18,7 @@ import { usePolling } from "@/lib/polling";
 import { ALERTS_BADGE_POLL_MS, useAlertsStore } from "@/stores/alerts";
 import BrandMark from "./BrandMark.vue";
 import CollapsedHint from "./CollapsedHint.vue";
+import RecoveryHoldBanner from "./RecoveryHoldBanner.vue";
 import SidebarNav from "./SidebarNav.vue";
 import UserMenu from "./UserMenu.vue";
 
@@ -167,6 +168,7 @@ watch(
 
       <main id="main" class="min-w-0 flex-1">
         <div class="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+          <RecoveryHoldBanner />
           <slot />
         </div>
       </main>

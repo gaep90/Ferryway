@@ -82,6 +82,7 @@ from ferryway_central.destinations.locks import LOCKS, RepositoryBusyError
 from ferryway_central.inventory import system_paths
 from ferryway_central.maintenance import unknown as unknown_snapshots
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.recovery import hold
 from ferryway_central.restic import ResticError
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
@@ -387,6 +388,11 @@ class BackupService:
                 raise BackupRefusedError("node not found", code="not_found", status=404)
             if node.status != NodeStatus.ACTIVE.value:
                 raise BackupRefusedError("the node is revoked", code="node_revoked")
+            # After a restore from the catalog nothing is stopped until an administrator
+            # confirms that the old central is off; a restore's safety copy runs under the
+            # restore's locks (stage 11, Resolved 22).
+            if parent_id is None and await self.runtime.recovery_hold.held(db):
+                raise BackupRefusedError(hold.MESSAGE, code=hold.REASON)
             if parent_id is None and await db.scalar(
                 select(Operation.id).where(
                     Operation.stack_id == stack_id,

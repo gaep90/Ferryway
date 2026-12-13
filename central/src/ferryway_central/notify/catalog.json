@@ -59,6 +59,11 @@
         "title": "The catalog copy to destination {destination} failed",
         "resolved": "The catalog copy to destination {destination} is written again"
       },
+      "recovery_hold": {
+        "name": "Central suspended after a recovery",
+        "title": "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
+        "resolved": "An administrator confirmed that the old central is off: rounds, backups and clean-up run again"
+      },
       "copy_incomplete": {
         "name": "Incomplete copy",
         "title": "Copy of {stack} on {node} is incomplete: some files could not be read",
@@ -259,6 +264,11 @@
         "name": "Copia del catalogo non riuscita",
         "title": "La copia del catalogo sulla destinazione {destination} non è riuscita",
         "resolved": "La copia del catalogo sulla destinazione {destination} è di nuovo scritta"
+      },
+      "recovery_hold": {
+        "name": "Centrale sospeso dopo un recupero",
+        "title": "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
+        "resolved": "Un amministratore ha confermato che il vecchio centrale è spento: giri, backup e pulizia ripartono"
       },
       "copy_incomplete": {
         "name": "Copia incompleta",

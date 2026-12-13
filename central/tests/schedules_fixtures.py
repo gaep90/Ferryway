@@ -236,7 +236,7 @@ class FakeBackups:
 
 @dataclass
 class FakeHold:
-    """Recovery hold of the rounds (stage 11 stand-in)."""
+    """Recovery hold (stage 11 stand-in)."""
 
     on: bool = False
 
@@ -253,7 +253,7 @@ class FakeRuntime:
         self.backups = FakeBackups(self)
         self.schedule_alerts = RecordingAlerts()
         self.round_ping = RecordingPinger()
-        self.rounds_hold = FakeHold()
+        self.recovery_hold = FakeHold()
         self.schedules: ScheduleService | None = None
 
 

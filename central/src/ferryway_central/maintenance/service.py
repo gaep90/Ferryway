@@ -20,6 +20,11 @@ queues one job per repository (never-checked first, then checked longest ago) an
 catalog repository. Between jobs, no new job starts while a round runs. A window missed while
 the central was off runs once, 10 minutes after startup, when it is less than 6 days old.
 
+After a restore from the catalog (stage 11 recovery hold, :mod:`ferryway_central.recovery.hold`)
+forget and prune are refused until an administrator confirms that the old central is off, an
+open pass waits for that confirmation as it waits for the rounds (its checks too), and a forget
+or prune job already queued is deferred. A check asked by hand still runs (read only).
+
 At startup, maintenance operations left running become ``failed`` (``interrupted``): the
 central knows its child process ended. Their locks are freed and the next command on their
 repository first removes restic's stale lock.
@@ -64,6 +69,7 @@ from ferryway_central.maintenance import settings as ms
 from ferryway_central.maintenance import state as st
 from ferryway_central.maintenance.hooks import TargetRef
 from ferryway_central.maintenance.locks import BusyError, hold
+from ferryway_central.recovery import hold as recovery_hold
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import ScheduleTimes, check_runs, next_run_after
 
@@ -300,6 +306,19 @@ class MaintenanceService:
 
     # --- requests ----------------------------------------------------------------------------
 
+    async def held(self) -> bool:
+        """True while the recovery hold lasts (stage 11)."""
+        async with self.runtime.session_factory() as db:
+            held = await self.runtime.recovery_hold.held(db)
+            await db.commit()
+        return held
+
+    async def refuse_if_held(self) -> None:
+        """:class:`MaintenanceError` ``recovery_hold`` while forget and prune are suspended
+        after a restore from the catalog (the API asks before it spends a step-up code)."""
+        if await self.held():
+            raise MaintenanceError(recovery_hold.MESSAGE, code=recovery_hold.REASON)
+
     async def request_forget(
         self,
         repository_id: UUID,
@@ -309,6 +328,7 @@ class MaintenanceService:
         unknown_ids: set[str] | None = None,
         reason: str = "apply",
     ) -> Job:
+        await self.refuse_if_held()
         info = await self._repository_info(repository_id)
         if info is None:
             raise MaintenanceError("repository not found", code="not_found", status=404)
@@ -341,6 +361,7 @@ class MaintenanceService:
         return job
 
     async def request_prune(self, repository_id: UUID, requested_by: str, *, force: bool) -> Job:
+        await self.refuse_if_held()
         info = await self._repository_info(repository_id)
         if info is None:
             raise MaintenanceError("repository not found", code="not_found", status=404)
@@ -429,6 +450,10 @@ class MaintenanceService:
     async def _run(self, job: Job) -> None:
         now = utcnow()
         try:
+            if job.kind in ("forget", "prune", "window") and await self.held():
+                # Queued before the hold (or a window job of a pass that started): deferred
+                # like a busy repository, never run while the old central may still prune.
+                raise BusyError(recovery_hold.REASON)
             if job.kind == "catalog":
                 await self._run_catalog(job, now)
             else:
@@ -719,6 +744,7 @@ class MaintenanceService:
             return row.id, True
 
     async def run_now(self, requested_by: str) -> UUID:
+        await self.refuse_if_held()
         pass_id, new = await self.open_pass(PassTrigger.MANUAL, None, requested_by=requested_by)
         if not new:
             raise MaintenanceError("a maintenance pass is already running", code="pass_running")
@@ -777,6 +803,11 @@ class MaintenanceService:
             return
         if row.state == PassState.WAITING_FOR_ROUNDS.value:
             if rounds_busy:
+                return
+            if await self.runtime.recovery_hold.held(db):
+                # After a restore from the catalog the pass (forget, prune and its checks)
+                # waits for the confirmation that the old central is off.
+                await db.commit()
                 return
             jobs = await self._start_pass(db, row, now)
             await db.commit()

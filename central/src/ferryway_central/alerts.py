@@ -383,6 +383,25 @@ async def catalog_copy_written(db: AsyncSession, target_key: str) -> bool:
     return await close_alert(db, EventId.CATALOG_COPY_FAILED, catalog_key(target_key))
 
 
+# --- recovery hold (stage 11, owner decision of 11 Dec) -------------------------------------
+
+
+RECOVERY_KEY = "recovery"
+
+
+async def recovery_hold(db: AsyncSession, since: str, *, reraise: bool = True) -> Alert | None:
+    """The central was rebuilt from a catalog copy and stays suspended until an administrator
+    confirms that the old central is off (``since``: ISO time of the restore). With
+    ``reraise=False`` an alert already open is left as it is (not counted again)."""
+    if not reraise and RECOVERY_KEY in await service.open_keys(db, EventId.RECOVERY_HOLD):
+        return None
+    return await raise_alert(db, EventId.RECOVERY_HOLD, RECOVERY_KEY, {"since": since or None})
+
+
+async def recovery_hold_released(db: AsyncSession) -> bool:
+    return await close_alert(db, EventId.RECOVERY_HOLD, RECOVERY_KEY)
+
+
 # --- rounds (stage 8, wired through notify.schedule_hooks) -----------------------------------
 
 

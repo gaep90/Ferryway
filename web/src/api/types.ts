@@ -651,6 +651,16 @@ export interface CatalogTargetState {
   code: string | null;
 }
 
+/** Stage 11: a central rebuilt from the catalog keeps rounds, backups and clean-up suspended
+ * until an administrator confirms that the old central is off. */
+export interface RecoveryHold {
+  held: boolean;
+  /** When the installation was restored (ISO 8601). */
+  since: string | null;
+  /** Date of the catalog copy it was restored from. */
+  catalog_created_at: string | null;
+}
+
 export interface CatalogCopyState {
   state: {
     last_attempt_at?: string;

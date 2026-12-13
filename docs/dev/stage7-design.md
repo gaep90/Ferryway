@@ -55,6 +55,7 @@ Out:
 | `operation_unknown` | Operazione con esito sconosciuto da più di un'ora | high | lasting | `operation:<id>` | the operation has any other state (reconciled every minute) |
 | `unknown_copy` | Copia sconosciuta trovata in un repository | high | lasting | `repository:<id>:snapshot:<id>` | an administrator closes it |
 | `catalog_copy_failed` | – (not in the specification; added at integration) | high | lasting | `catalog:<destination id>`, or `catalog` when the export failed | the next catalog copy to that destination is written (`catalog`: the next round that reaches its targets) |
+| `recovery_hold` | – (not in the specification; owner decision of 11 Dec, stage 11 design Resolved 22) | high | lasting | `recovery` | an administrator confirms that the old central is off (raised after a restore from the catalog and at every start while held) |
 | `stack_running_on_left_node` | – (not in the specification; added at the stage 10 integration, its design point 31) | high | one-shot | `stack:<id>` | – (the restore stops the stack again and does not repeat the notice for an hour after a failed stop) |
 | `copy_incomplete` | Copia incompleta | medium | lasting | `stack:<id>` | the next copy of the stack is complete |
 | `destination_almost_full` | Destinazione quasi piena | medium | lasting | `destination:<id>` | free space is above the threshold again |

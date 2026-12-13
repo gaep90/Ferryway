@@ -3,7 +3,8 @@
 Setup wizard ("restore an existing installation"; setup code required, wizard lock held):
 ``GET /setup/restore/kinds``, ``POST /setup/restore/inspect``, ``POST /setup/restore/apply``.
 Admin, after setup: ``GET /recovery/catalog``, ``POST /recovery/catalog/copy``,
-``GET /recovery/report``, ``POST /recovery/compare``.
+``GET /recovery/report``, ``POST /recovery/compare``, ``GET /recovery/hold`` and
+``POST /recovery/hold/confirm`` (step-up code: the old central is off, the recovery hold ends).
 
 The master key and destination secrets arrive in request bodies only; they never appear in
 answers, logs or audit entries. A refused wizard request is audited (``setup.restore_inspect``
@@ -21,9 +22,17 @@ from pydantic import BaseModel, Field
 from ferryway_central import agent_endpoint, audit, settings_store
 from ferryway_central.api.schemas import Input, Secret
 from ferryway_central.api.setup import RuntimeDep, SetupCode
-from ferryway_central.auth.deps import AdminUser, Db, client_ip, require_admin, require_ready
+from ferryway_central.auth.deps import (
+    AdminUser,
+    Db,
+    StepUpCode,
+    client_ip,
+    require_admin,
+    require_ready,
+    require_step_up,
+)
 from ferryway_central.db.models import Outcome
-from ferryway_central.recovery import compare, copier, locations, restore
+from ferryway_central.recovery import compare, copier, hold, locations, restore
 from ferryway_central.recovery.locations import DestinationAccess
 from ferryway_central.setup import wizard
 
@@ -219,6 +228,8 @@ async def catalog_copy(
         raise restore.RecoveryError(
             "the catalog copy is not running", status=503, code="catalog_unavailable"
         )
+    if await runtime.recovery_hold.held(db):
+        raise restore.RecoveryError(hold.MESSAGE, code=hold.REASON)
     await audit.record(
         db,
         action="catalog.copy_request",
@@ -258,6 +269,65 @@ async def run_compare(request: Request, runtime: RuntimeDep, user: AdminUser, db
     )
     await db.commit()
     return ReportOut(report=report)
+
+
+class HoldOut(BaseModel):
+    held: bool
+    since: str | None = None
+    """When the installation was restored from the catalog (ISO 8601)."""
+    catalog_created_at: str | None = None
+    """Date of the catalog copy it was restored from."""
+
+
+def _hold_out(value: dict[str, Any] | None) -> HoldOut:
+    if value is None:
+        return HoldOut(held=False)
+    return HoldOut(
+        held=True, since=value.get("since"), catalog_created_at=value.get("catalog_created_at")
+    )
+
+
+@admin.get("/hold")
+async def hold_state(db: Db) -> HoldOut:
+    """The recovery hold (stage 11, Resolved 22): shown to administrators on every page."""
+    value = await hold.state(db)
+    await db.commit()
+    return _hold_out(value)
+
+
+@admin.post("/hold/confirm", dependencies=[Depends(require_step_up)])
+async def confirm_old_central_off(
+    request: Request, runtime: RuntimeDep, user: AdminUser, step_up: StepUpCode, db: Db
+) -> HoldOut:
+    """An administrator confirms that the old central is off: rounds, backups, forget/prune
+    and catalog copies run again. Already released: answered as it is, the code is not
+    spent."""
+    if await hold.state(db) is None:
+        await db.commit()
+        return HoldOut(held=False)
+    await step_up.spend(db)
+    released = await hold.release(db)
+    if released is None:  # another administrator confirmed meanwhile
+        await db.commit()
+        return HoldOut(held=False)
+    await audit.record(
+        db,
+        action="recovery.hold_release",
+        actor=user.id,
+        actor_name=user.username,
+        ip=client_ip(request),
+        detail={
+            "since": released.get("since"),
+            "catalog_created_at": released.get("catalog_created_at"),
+        },
+    )
+    await db.commit()
+    log.warning("recovery hold released: the old central is confirmed off")
+    # The catalog copies resume at once; the scheduler and the maintenance pick the change
+    # up at their next tick (runs due meanwhile stay skipped: no grace).
+    if runtime.catalog is not None:
+        runtime.catalog.notify_round_finished()
+    return HoldOut(held=False)
 
 
 router.include_router(admin)

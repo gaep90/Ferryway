@@ -152,7 +152,8 @@ Technical points settled here (no owner decision needed).
     `catalog_invalid`, `kind_unsupported`, `master_key_invalid`, `master_key_exists`,
     `snapshot_gone`. Admin API: `GET /api/v1/recovery/catalog` (copy state),
     `POST /api/v1/recovery/catalog/copy` (copy now), `GET /api/v1/recovery/report`,
-    `POST /api/v1/recovery/compare`.
+    `POST /api/v1/recovery/compare`, `GET /api/v1/recovery/hold`,
+    `POST /api/v1/recovery/hold/confirm` (Resolved 22).
 16. **Offline tool.** `ferryway-recover repo-password --repository <uuid>` (stage 2) and
     `catalog-password` (new). No extraction command: plain `restic dump` gives the catalog JSON.
     `docs/recovery.md` documents the procedure with the catalog and without it (the folder names
@@ -185,6 +186,53 @@ Technical points settled here (no owner decision needed).
 21. **CI.** `.github/workflows/ci.yml` runs `./dev py-test-restic` after `./dev test`, so the
     restic tests are not skipped there; role tests live in `test_recovery_admin.py` (no
     restic).
+22. **Recovery hold** (owner decision of 11 Dec: a central rebuilt from the catalog keeps rounds
+    and clean-up suspended until an administrator confirms that the old central is off). One
+    mechanism, `recovery/hold.py`:
+    - **State.** The setting `recovery.hold` = `{since, snapshot (16 hex), catalog_created_at}`,
+      inserted by `_rebuild` in the same transaction as the restore (a crash right after the
+      restore still starts held; a failed restore sets nothing). Settings under `recovery.` are
+      not exported (Resolved 2), so a catalog copy never carries the hold, and releasing it is
+      not a configuration change (Resolved 10). No migration.
+    - **Hook.** Every part asks `Runtime.recovery_hold` (`RecoveryHold.held(db) -> bool`, read
+      in the caller's transaction). Default: `SettingHold` (reads the setting), so no wiring
+      step can leave a restored central unheld; tests substitute it. Stage 8's
+      `Runtime.rounds_hold` / `schedule/hold.py` became this hook.
+    - **Rounds (stage 8, Resolved 33 there).** Unchanged behaviour: runs that come due are
+      recorded `skipped` with reason `recovery_hold` (audited, `round_skipped` alert, no
+      heartbeat ping, never started late); "run now" answers 409 `recovery_hold`; a round item
+      whose backup request is refused by the hold ends `skipped` `recovery_hold`.
+    - **Backups (stage 6).** `BackupService.request` refuses every request with 409
+      `recovery_hold` ("back up now" included; nothing stops a stack meanwhile), except the
+      safety copy of a restore (`parent_id` set: it runs under the restore's locks).
+    - **Maintenance (stage 9).** `request_forget`, `request_prune` and `run_now` (manual pass)
+      refuse with 409 `recovery_hold`; the routes that spend a step-up code (delete a copy,
+      delete an unknown snapshot) ask first (`refuse_if_held`), so a refusal leaves the code
+      usable; the after-round forget is not queued. An open pass stays `waiting_for_rounds`
+      while held (its forget, prune and checks: a whole window job holds the repository lock
+      across the three, and nothing touches the repositories before the confirmation); windows
+      that come meanwhile merge into it, and it starts at the first tick after the
+      confirmation. A forget, prune or window job already queued is deferred like a busy
+      repository (reason `recovery_hold`) and skipped at its give-up time. A check asked by
+      hand still runs: it only reads.
+    - **Catalog copies (this stage).** None is written while held (nor are old versions
+      forgotten and pruned): the old central may still write and prune the same catalog
+      repository. Due copies are dropped; "copy now" answers 409 `recovery_hold`; the
+      confirmation asks for a copy at once.
+    - **Restores (stage 10)** are allowed: they are what a recovery is for, and each one is an
+      explicit administrator action (typed name and step-up where the stage asks for them).
+    - **Alert.** `recovery_hold` (stage 7, high, lasting, key `recovery`, param `since`):
+      raised after the restore and at every start while held (not counted again when open),
+      closed by the confirmation.
+    - **API.** `GET /api/v1/recovery/hold` (admin) → `{held, since, catalog_created_at}`;
+      `POST /api/v1/recovery/hold/confirm` (admin, step-up code) removes the setting, closes
+      the alert, audits `recovery.hold_release` (detail: `since`, `catalog_created_at`) and
+      triggers a catalog copy; when not held it answers `{held: false}` without spending the
+      code. The scheduler and the maintenance pick the change up at their next tick.
+    - **Web.** Every page of the shell shows administrators a warning notice (polled every
+      60 s, background requests) with "The old central is off", which opens the step-up
+      dialog; observers neither see nor ask for it. The restore wizard's last page says that
+      the central starts suspended. The error code `recovery_hold` has its own text everywhere.
 
 ## Verified (restic 0.20.0, `restic/restic:0.20.0`, local repository, 10 Dec)
 
@@ -206,6 +254,7 @@ Technical points settled here (no owner decision needed).
 | `copier.py` | `CatalogCopier`: copy to every target, retention, triggers, state, audit hook |
 | `restore.py` | find the newest catalog, rebuild the database, post-restore steps |
 | `compare.py` | differences, probe, expected-repository providers, stored report |
+| `hold.py` | recovery hold after a restore: state, `RecoveryHold` hook, alert, release (Resolved 22) |
 | `api/recovery.py` | wizard restore endpoints and admin recovery endpoints |
 
 Single-line edits outside the new modules: `api/__init__.py` (router), `app.py` (copier task),
@@ -220,12 +269,11 @@ Owner (defaults adopted, work continues):
 1. Should the audit log travel in the catalog? Default: yes (history kept after a loss).
 2. The 5-minute / 30-minute delays for configuration changes. Default as stated.
 
-3. A restored central is a full copy of the production one: once stage 5 gives it destinations
-   it writes catalog copies (and prunes old ones) there, and stage 8 runs rounds. Should it
-   pause catalog copies and scheduled work after a restore until an admin confirms "this
-   central replaces the old one"? Default now: no gate (it has no effect in this branch);
-   `docs/recovery.md` tells to test the restore from a copy of the `catalog/` folder, never
-   against the real destinations.
+3. ~~Should a restored central pause catalog copies and scheduled work until an admin confirms
+   that it replaces the old one?~~ Answered by the owner on 11 Dec: rounds and clean-up stay
+   suspended until an administrator confirms that the old central is off (Resolved 22).
+   Defaults adopted for what the decision does not name: backups by hand and catalog copies are
+   suspended too; restores and checks by hand are allowed.
 
 Technical: none blocking. Stage 5 must register its destination kinds and catalog targets;
 stage 6 the expected copies; stage 8 must call `notify_round_finished()`.

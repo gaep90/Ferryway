@@ -26,6 +26,7 @@ from ferryway_central.maintenance.hooks import (
     NoRounds,
     RoundsGate,
 )
+from ferryway_central.recovery.hold import RecoveryHold, SettingHold
 from ferryway_central.restores.alerting import LogRestoreAlerts, RestoreAlerts
 from ferryway_central.schedule.alerting import (
     LogScheduleAlerts,
@@ -33,7 +34,6 @@ from ferryway_central.schedule.alerting import (
     ScheduleAlerts,
     unwired_ping,
 )
-from ferryway_central.schedule.hold import NotHeld, RoundsHold
 from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
@@ -113,8 +113,10 @@ class Runtime:
     round_ping: RoundPinger = field(default=unwired_ping, repr=False)
     """Heartbeat ping sender of the rounds; the application sets the stage 7 sender
     (:func:`ferryway_central.notify.ping.round_ping`)."""
-    rounds_hold: RoundsHold = field(default_factory=NotHeld, repr=False)
-    """Recovery hold of the rounds (stage 11 adapter goes here; default: never held)."""
+    recovery_hold: RecoveryHold = field(default_factory=SettingHold, repr=False)
+    """Recovery hold (stage 11, :mod:`ferryway_central.recovery.hold`): after a restore from
+    the catalog, rounds, backups, forget/prune and catalog copies wait for an administrator's
+    confirmation that the old central is off."""
     maintenance: "MaintenanceService | None" = field(default=None, repr=False)
     """Retention, prune, integrity check, maintenance window (stage 9); set by the lifespan."""
     maintenance_access: "ResticAccess | None" = field(default=None, repr=False)

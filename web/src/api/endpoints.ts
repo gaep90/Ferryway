@@ -36,6 +36,7 @@ import type {
   PortainerInstanceInput,
   PortainerTestResult,
   RecoveryCodesResponse,
+  RecoveryHold,
   RecoveryReport,
   RestoreApplyResponse,
   RestoreCatalogInfo,
@@ -301,4 +302,10 @@ export const recoveryApi = {
   copy: (recreate?: string) =>
     request<{ results: CatalogCopyResult[] }>("POST", "/recovery/catalog/copy", recreate ? { body: { recreate } } : {}),
   compare: () => request<{ report: RecoveryReport | null }>("POST", "/recovery/compare"),
+  /** The recovery hold after a restore from the catalog (admin). `background`: an automatic
+   * refresh, which does not extend the session. */
+  hold: (opts: { background?: boolean } = {}) =>
+    request<RecoveryHold>("GET", "/recovery/hold", { background: opts.background }),
+  /** The old central is off: the hold ends (step-up code). */
+  confirmHold: (totp: string) => request<RecoveryHold>("POST", "/recovery/hold/confirm", { totp }),
 };

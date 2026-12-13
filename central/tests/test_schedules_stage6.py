@@ -203,3 +203,39 @@ async def test_stale_lock_retry_keeps_the_original_queue_deadline(env: Env) -> N
         assert alerts.failed == ["preflight_locked"]
     finally:
         await service.close()
+
+
+async def test_backups_are_refused_while_the_recovery_hold_lasts(env: Env) -> None:
+    """Owner decision of 11 Dec (stage 11, Resolved 22): after a restore from the catalog no
+    stack is stopped until an administrator confirms that the old central is off; the safety
+    copy of a restore (run under the restore's locks) still goes ahead."""
+    from ferryway_central.backup.service import BackupRefusedError
+
+    node = await env.node()
+    stack = await env.stack(node, "app-example")
+    service = BackupService(env.rt)  # type: ignore[arg-type]
+    env.rt.recovery_hold.on = True
+    try:
+        with pytest.raises(BackupRefusedError) as err:
+            await service.request(stack, "admin-example")
+        assert (err.value.code, err.value.status) == ("recovery_hold", 409)
+        async with env.sessions() as db:
+            parent = Operation(
+                type="restore",
+                node_id=node,
+                stack_id=stack,
+                status="running",
+                requested_by="admin-example",
+                deadline_at=NOW + timedelta(hours=1),
+            )
+            db.add(parent)
+            await db.commit()
+        safety, _ = await service.request(
+            stack, "system", kind=CopyKind.PRE_RESTORE, parent_id=parent.id
+        )
+        assert safety is not None
+        env.rt.recovery_hold.on = False
+        manual, _ = await service.request(await env.stack(node, "other-example"), "admin-example")
+        assert manual is not None
+    finally:
+        await service.close()

@@ -47,6 +47,8 @@ const CODE_KEYS: Record<string, string> = {
   host_invalid: "errors.hostFormat",
   port_invalid: "errors.portRange",
   timezone_invalid: "errors.timezoneInvalid",
+  // Stage 11: a central rebuilt from the catalog, held until the old one is confirmed off.
+  recovery_hold: "errors.recoveryHold",
   // Nodes (stage 3): codes of NodeError in central/src/ferryway_central/nodes and api/nodes.py
   // (not_found is shared, above).
   name_taken: "errors.nodeNameTaken",

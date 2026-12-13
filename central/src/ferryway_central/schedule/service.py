@@ -18,7 +18,7 @@ changes and stage 6 operation transitions. One tick:
 
 Only the process holding the instance lease runs this (specification: one process follows the
 times). Nothing runs in setup mode: the tick waits for the master key. While the rounds are held
-after a recovery (``Runtime.rounds_hold``, :mod:`ferryway_central.schedule.hold`), runs that
+after a recovery (``Runtime.recovery_hold``, :mod:`ferryway_central.recovery.hold`), runs that
 come due are recorded ``skipped`` (``recovery_hold``) and "run now" is refused.
 """
 
@@ -321,7 +321,7 @@ class ScheduleService:
                 return pings
             checked = await settings_store.get(db, sm.CHECKED_UNTIL)
             cap = await settings_store.get(db, sm.MAX_PARALLEL_NODES)
-            held = await self.runtime.rounds_hold.held(db)
+            held = await self.runtime.recovery_hold.held(db)
             started = False
             for schedule in rounds:
                 try:
@@ -469,7 +469,7 @@ class ScheduleService:
                     raise ScheduleError("round not found", status=404, code="not_found")
                 if schedule.deleted_at is not None:
                     raise ScheduleError("the round was deleted", code="schedule_deleted")
-                if await self.runtime.rounds_hold.held(db):
+                if await self.runtime.recovery_hold.held(db):
                     raise ScheduleError(
                         "rounds are suspended until an administrator confirms that the old "
                         "central is off",

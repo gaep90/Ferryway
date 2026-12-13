@@ -132,6 +132,7 @@ function differenceText(kindName: string): string {
     </p>
     <p class="text-sm text-foreground-soft">{{ t("recovery.doneText") }}</p>
     <p class="text-sm text-foreground-soft">{{ t("recovery.agents") }}</p>
+    <UiAlert variant="warning" data-testid="restore-held">{{ t("recovery.held") }}</UiAlert>
     <section class="space-y-2" aria-labelledby="restore-report">
       <h3 id="restore-report" class="text-base font-semibold">{{ t("recovery.reportTitle") }}</h3>
       <UiAlert v-if="!report.catalog_checked" variant="info">{{ t("recovery.catalogNotChecked") }}</UiAlert>

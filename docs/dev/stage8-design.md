@@ -253,17 +253,20 @@ Settled in the review fixes:
 
 33. **Recovery hold** (owner decision of 11 Dec: a central rebuilt from the catalog keeps the
     rounds and the maintenance suspended until an administrator confirms the old central is
-    off). Stage 11 owns the state and the confirmation; the rounds ask the runtime hook
-    `Runtime.rounds_hold` (`schedule/hold.py`, `RoundsHold.held(db) -> bool`, read inside the
-    fire transaction; default `NotHeld`: never held). While held, each run that comes due is
+    off). Stage 11 owns the state and the confirmation (stage 11 design, Resolved 22); the
+    rounds ask the runtime hook `Runtime.recovery_hold` (`recovery/hold.py`,
+    `RecoveryHold.held(db) -> bool`, read inside the fire transaction; default `SettingHold`,
+    which reads the setting `recovery.hold`; first named `Runtime.rounds_hold` in
+    `schedule/hold.py`). While held, each run that comes due is
     recorded `skipped` with reason `recovery_hold`, audited `schedule_run.skip`, with one
     `round_skipped` alert (specification: a round that does not run is recorded and alerted),
     never started late when the hold ends (no grace, as Resolved 3), and with no heartbeat
     ping (the old central may still be pinging the same monitor); `rounds_on_time` is not
     called. A run that closes while held (for example one interrupted at the first start
     after the catalog restore) sets no ping either. "Run now" answers 409 `recovery_hold`. Pending pings and after-run hooks at startup
-    (`finisher.recover`) are not held: they belong to runs of before the outage. Stage 9's
-    window must ask the same state for the maintenance.
+    (`finisher.recover`) are not held: they belong to runs of before the outage. The same
+    hook suspends backups, forget/prune and catalog copies (stage 11 design, Resolved 22); a
+    round item whose backup the hold refuses ends `skipped` `recovery_hold`.
 34. **Stacks with a copy** (`FinishedRun.copied_stack_ids`): the stacks of the run's items
     whose operation (`operation_id` or, after a followed stale-lock retry,
     `first_operation_id`) has a stage 6 `BackupCopy` row, whatever the item's outcome: stage 6
@@ -640,16 +643,16 @@ work 2 at a time").
   registered with `schedule.hooks.after_run(schedule.hooks.for_stacks(...))` (a hook receives
   a `FinishedRun`, stage 9's function takes the stack ids); its maintenance window waits on
   `ScheduleService.wait_idle()` (`runtime.rounds_gate = runtime.schedules`). Its window and
-  jobs must also honour the recovery hold (Resolved 33). The window itself may reuse `schedule/times.py` (Sunday 05:00 in
+  jobs honour the recovery hold (Resolved 33; done in stage 11's Resolved 22). The window itself may reuse `schedule/times.py` (Sunday 05:00 in
   the installation zone) but is not a user round.
 - **Stage 10:** a stack restored in full on another node keeps its rounds (items point to the
   stack id); a run in progress skips it as `stack_moved` if it moved mid-run. An open restore
   makes the round skip the stack with `restore_in_progress` (the code stage 10 uses for its 409
   and for a waiting backup it ends); the item counts as not succeeded, so no success ping.
 - **Stage 11:** `notify_round_finished()` after every closed run; add `schedule_run.` to
-  `NOT_CONFIG_PREFIXES`. **Needed:** the recovery hold state (set by a catalog restore, cleared
-  when an administrator confirms the old central is off) behind `Runtime.rounds_hold`
-  (`RoundsHold.held(db)`, Resolved 33); the default is "not held". The schedule tables and `schedule.checked_until` are exported (sealed
+  `NOT_CONFIG_PREFIXES`. Done (stage 11, Resolved 22): the recovery hold state (set by a
+  catalog restore, cleared when an administrator confirms the old central is off) behind
+  `Runtime.recovery_hold` (`RecoveryHold.held(db)`, Resolved 33). The schedule tables and `schedule.checked_until` are exported (sealed
   URLs stay sealed). After a catalog restore, the first start records the gap since the catalog
   copy as missed runs with one alert: those rounds did not run while the central was lost.
 - **Migrations:** one revision made with `./dev py-migration` (numeric id, `int(head) + 1`) on
@@ -781,8 +784,8 @@ track. Decisions taken there:
    stage 9 registers `retention.after_round` in the lifespan (`app.py`, before
    `schedules.after_run(_catalog_after_round(catalog))`, with
    `schedule.hooks.after_run(schedule.hooks.for_stacks(...))`, removed with `hooks.remove` at
-   shutdown) and sets `runtime.rounds_gate = runtime.schedules`. Stage 11 has no recovery hold
-   yet: `Runtime.rounds_hold` keeps its default (never held). E2E for P4 (scheduled part), P10
+   shutdown) and sets `runtime.rounds_gate = runtime.schedules`. The recovery hold is wired
+   (stage 11, Resolved 22: `Runtime.recovery_hold` reads the setting `recovery.hold`). E2E for P4 (scheduled part), P10
    and P11 is not written yet.
 
 ## Open technical points
