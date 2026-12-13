@@ -307,6 +307,11 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await editor.getByTestId("editor-enabled").uncheck();
     await editor.getByTestId("editor-save").click();
     await expect(editor).toBeHidden();
+    // A new round opens its page: the stack in order, the next runs listed.
+    const detail = page.getByTestId("schedule-detail");
+    await expect(detail.getByRole("heading", { level: 1 })).toContainText(ROUND);
+    await expect(detail).toContainText(APP);
+    await nav(page, "Rounds");
     await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
     await nav(page, "Restore");
     await expect(page.getByRole("heading", { name: "Restore", level: 1 })).toBeVisible();
@@ -329,6 +334,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
     await nav(page, "Ripristino");
     await expect(page.getByRole("heading", { name: "Ripristino", level: 1 })).toBeVisible();
+    await nav(page, "Nodi");
   });
 
   await test.step("revoke and delete the node (Italian interface)", async () => {
