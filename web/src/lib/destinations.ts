@@ -230,7 +230,6 @@ const CODES: Record<string, string> = {
   destination_has_stacks: "destinations.errors.hasStacks",
   name_mismatch: "destinations.errors.nameMismatch",
   stack_has_no_destination: "destinations.errors.stackHasNoDestination",
-  stack_has_repository: "destinations.errors.stackHasRepository",
   repository_busy: "destinations.errors.repositoryBusy",
   destination_disabled: "destinations.errors.disabled",
   secrets_required: "destinations.errors.secretsRequired",

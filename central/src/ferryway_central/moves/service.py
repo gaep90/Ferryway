@@ -584,10 +584,27 @@ class DestinationChangeService:
             log.error("destination change %s stopped unexpectedly", op_id)
         except Exception:
             log.exception("destination change %s failed", op_id)
-            with contextlib.suppress(Exception):
-                await self._end(op_id, OperationStatus.FAILED, "internal_error")
+            await self._give_up(op_id)
         finally:
             self._runners.pop(op_id, None)
+
+    async def _give_up(self, op_id: UUID) -> None:
+        """An unexpected error outside the steps' own handling: before the switch the new side
+        is undone and the operation fails; after it the copies have moved, so it succeeds with
+        a warning (the leftovers wait for stage 9). The locks are released either way."""
+        try:
+            source, target, _params = await self._ids(op_id)
+            async with self.runtime.session_factory() as db:
+                switched = await is_switched(db, op_id)
+            if switched:
+                await self._end(op_id, OperationStatus.SUCCEEDED, None, warnings=1)
+            else:
+                with contextlib.suppress(Exception):
+                    await self._undo_target(op_id, target)
+                await self._end(op_id, OperationStatus.FAILED, "internal_error")
+            await self._release(op_id, [source, target])
+        except Exception:
+            log.exception("destination change %s: could not close the operation", op_id)
 
     async def _ids(self, op_id: UUID) -> tuple[UUID, UUID, dict[str, Any]]:
         async with self.runtime.session_factory() as db:
@@ -612,14 +629,19 @@ class DestinationChangeService:
             # Every restic process of the previous run is gone and both layers are held: any
             # lock left on the two repositories is stale (stage 9, "Stale restic locks").
             for repository_id in (source, target):
-                async with self.access.repository(repository_id) as cmd:
-                    await st.unlock(
-                        self.runtime,
-                        cmd,
-                        st.repository_target(repository_id),
-                        op_id,
-                        reason="interrupted",
-                    )
+                try:
+                    async with self.access.repository(repository_id) as cmd:
+                        await st.unlock(
+                            self.runtime,
+                            cmd,
+                            st.repository_target(repository_id),
+                            op_id,
+                            reason="interrupted",
+                        )
+                except mr.AccessError as err:
+                    # The step that needs the repository reports it; a stale lock found then
+                    # is removed by run_with_unlock.
+                    log.warning("destination change %s: no unlock (%s)", op_id, err.code)
         async with self.runtime.session_factory() as db:
             await db.execute(
                 update(Operation)
@@ -1007,16 +1029,20 @@ class DestinationChangeService:
         retention), then prune. Returns the number of warnings."""
         await self._step(op_id, "cleanup", StepState.RUNNING)
         now = utcnow()
-        async with self.access.repository(source) as scmd:
-            forget = await forgets.forget_repository(
-                self.runtime, source, scmd, now=now, only=set(), operation_id=op_id
-            )
-            prune: st.StepResult | None = None
-            ref = await forgets.target_ref(self.runtime, source)
-            if forget.outcome == "done" and ref is not None:
-                prune = await prunes.prune_repository(
-                    self.runtime, ref, scmd, now=now, timeout=PRUNE_TIMEOUT, operation_id=op_id
+        prune: st.StepResult | None = None
+        try:
+            async with self.access.repository(source) as scmd:
+                forget = await forgets.forget_repository(
+                    self.runtime, source, scmd, now=now, only=set(), operation_id=op_id
                 )
+                ref = await forgets.target_ref(self.runtime, source)
+                if forget.outcome == "done" and ref is not None:
+                    prune = await prunes.prune_repository(
+                        self.runtime, ref, scmd, now=now, timeout=PRUNE_TIMEOUT, operation_id=op_id
+                    )
+        except mr.AccessError as err:
+            # The old destination cannot be used now: stage 9 forgets the leftovers later.
+            forget = st.StepResult("not_run", err.code)
         cleanup: dict[str, Any] = {
             "forget": forget.outcome,
             "forget_reason": forget.reason,

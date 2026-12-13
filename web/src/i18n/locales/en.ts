@@ -1145,7 +1145,6 @@ const en = {
       hasStacks: "Stacks use this destination. Choose another destination for them first.",
       nameMismatch: "The name does not match. Type the destination name exactly.",
       stackHasNoDestination: "Choose a destination for this stack first.",
-      stackHasRepository: "The copies of this stack are in a repository on its current destination, so it cannot move.",
       repositoryBusy: "The repository is busy with an operation or maintenance. Try again later.",
       secretsRequired: "The server or its encryption changed: enter the password or keys again.",
       pathReserved: "This folder overlaps the central's own data. Choose another path.",

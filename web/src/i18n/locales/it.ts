@@ -1144,7 +1144,6 @@ const it: MessageSchema = {
       hasStacks: "Alcuni stack usano questa destinazione. Prima scegli per loro un'altra destinazione.",
       nameMismatch: "Il nome non corrisponde. Scrivi esattamente il nome della destinazione.",
       stackHasNoDestination: "Prima scegli una destinazione per questo stack.",
-      stackHasRepository: "Le copie di questo stack sono in un repository sulla sua destinazione attuale, quindi non può spostarsi.",
       repositoryBusy: "Il repository è occupato da un'operazione o da una manutenzione. Riprova più tardi.",
       secretsRequired: "Il server o la sua cifratura sono cambiati: inserisci di nuovo la password o le chiavi.",
       pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
