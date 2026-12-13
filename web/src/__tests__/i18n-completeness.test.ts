@@ -1,10 +1,19 @@
 // i18n completeness (P18): both catalogs have the same keys and no empty text, and every key
 // the source refers to exists in both, whether written in full (t("a.b"), te("a.b"),
-// key: "a.b", label: "a.b", keypath="a.b") or built at run time from a fixed prefix
-// (t(`a.b.${code}`)), in which case the prefix must lead to text in both catalogs.
+// key: "a.b", label: "a.b", keypath="a.b", or any other string literal that starts with a
+// catalog namespace, such as a key returned by a helper or chosen in a ternary) or built at
+// run time from a fixed prefix (`a.b.${code}`, inside t() or not), in which case the prefix
+// must be a group of messages in both catalogs. The code lists the helpers translate
+// (operation types, reason and error codes, warnings, step names) are checked code by code.
 import { describe, expect, it } from "vitest";
+import { ApiError } from "@/api/client";
 import en from "@/i18n/locales/en";
 import it_ from "@/i18n/locales/it";
+import { KNOWN_REASONS, KNOWN_TYPES, STEP_MESSAGES, STEP_NAMES, typeKey } from "@/lib/activity";
+import { deliveryErrorKey } from "@/lib/alerts";
+import { COUNT_FIELDS, MAINTENANCE_TYPES, REASON_CODES, reasonCodeKey } from "@/lib/maintenance";
+import { NODE_WARNINGS } from "@/lib/nodes";
+import { PING_ERRORS, SCHEDULE_ERRORS, SCHEDULE_REASONS, scheduleErrorKey } from "@/lib/schedules";
 
 type Tree = { [key: string]: string | Tree };
 const catalogs: Record<string, Tree> = { en: en as unknown as Tree, it: it_ as unknown as Tree };
@@ -34,6 +43,26 @@ const FULL = [
 ];
 // The fixed start of a key built at run time: t(`a.b.${x}`) gives "a.b.".
 const BUILT = /(?:\$?\bt|\bte)\(\s*`([a-zA-Z0-9_.]+)\$\{/g;
+// Any string literal shaped like a key (not a Vue attribute value such as :id="stack.id",
+// which is an expression), and any template literal whose fixed start is shaped like a key
+// prefix; both are kept only when they start with a catalog namespace.
+const LITERAL = new RegExp(String.raw`(?<!=)["'\`](${KEY})["'\`]`, "g");
+const TEMPLATE = /`([a-z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)*\.)\$\{/g;
+const NAMESPACES = new Set(Object.keys(catalogs.en!));
+// Literals that start with a namespace but are not message keys: operation types of the
+// central (lib/activity.ts, RESTORE_CHILD_TYPES), whose keys are built from them. Each must
+// still occur in the source (checked below), so the list cannot go stale.
+const NOT_KEYS = new Set<string>([
+  "restore.volume.create",
+  "restore.network.create",
+  "restore.data",
+  "restore.data.check",
+  "restore.images.check",
+  "restore.stack.recreate",
+  "restore.stack.check",
+  "stack.stop",
+  "stack.start",
+]);
 
 function used(pattern: RegExp): Map<string, string> {
   const found = new Map<string, string>();
@@ -54,7 +83,7 @@ describe("i18n completeness", () => {
     expect(itKeys.filter((k) => !enSet.has(k))).toEqual([]);
   });
 
-  it("has no empty or untranslated placeholder text", () => {
+  it("has no empty text", () => {
     for (const [locale, tree] of Object.entries(catalogs)) {
       const empty = leaves(tree).filter((k) => String(lookup(tree, k)).trim() === "");
       expect(empty, locale).toEqual([]);
@@ -81,6 +110,52 @@ describe("i18n completeness", () => {
         if (under.length === 0) missing.push(`${locale}: ${prefix}… (${file})`);
       }
     }
+    expect(missing).toEqual([]);
+  });
+
+  it("defines every key-shaped literal that starts with a namespace, wherever it is written", () => {
+    const literals = [...used(LITERAL)].filter(([k]) => NAMESPACES.has(k.split(".")[0]!));
+    expect(literals.length).toBeGreaterThan(300);
+    const missing = literals
+      .filter(([k]) => !NOT_KEYS.has(k))
+      .filter(([k]) => Object.values(catalogs).some((tree) => lookup(tree, k) === undefined))
+      .map(([k, f]) => `${k} (${f})`);
+    expect(missing).toEqual([]);
+    const all = Object.values(sources).join("\n");
+    expect([...NOT_KEYS].filter((k) => !all.includes(`"${k}"`))).toEqual([]);
+  });
+
+  it("has a group of messages under every key prefix built at run time, in t() or not", () => {
+    const prefixes = [...used(TEMPLATE)].filter(([p]) => NAMESPACES.has(p.split(".")[0]!));
+    expect(prefixes.length).toBeGreaterThan(50);
+    const missing: string[] = [];
+    for (const [prefix, file] of prefixes) {
+      for (const [locale, tree] of Object.entries(catalogs)) {
+        const group = lookup(tree, prefix.slice(0, -1));
+        if (group === null || typeof group !== "object") missing.push(`${locale}: ${prefix}… (${file})`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("translates every code of the lists the helpers turn into messages", () => {
+    const keys: string[] = [
+      ...[...KNOWN_TYPES, ...MAINTENANCE_TYPES, ...NOT_KEYS].map((type) => typeKey(type)!),
+      ...REASON_CODES.map((code) => reasonCodeKey(code)!),
+      ...SCHEDULE_ERRORS.map((code) => scheduleErrorKey(new ApiError(409, code))),
+      ...SCHEDULE_REASONS.map((code) => `schedules.reasons.${code}`),
+      ...PING_ERRORS.map((code) => `schedules.ping.errors.${code}`),
+      ...STEP_NAMES.map((name) => `activity.steps.names.${name}`),
+      ...STEP_MESSAGES.map((code) => `activity.steps.messages.${code}`),
+      ...KNOWN_REASONS.map((code) => `activity.reasons.${code}`),
+      ...[...NODE_WARNINGS, "other"].map((code) => `nodes.details.warnings.${code}`),
+      ...COUNT_FIELDS.map((field) => `maintenance.retention.fields.${field}`),
+      ...["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed", "http_500", "x"].map(
+        (code) => deliveryErrorKey(code).key,
+      ),
+    ];
+    expect(keys.length).toBeGreaterThan(80);
+    const missing = keys.filter((k) => Object.values(catalogs).some((tree) => typeof lookup(tree, k) !== "string"));
     expect(missing).toEqual([]);
   });
 });
