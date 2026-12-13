@@ -483,12 +483,28 @@ async def test_incomplete_copy_makes_the_round_not_succeeded(env: Env) -> None:
     assert summary[1:4] == (1, 1, 0)
     assert summary[5][0].outcome == "incomplete"
     assert summary[5][0].downtime_s == 42
-    # Only incomplete copies: the run failed.
+    # Only incomplete copies: the run failed, and only the failure address is called.
     env.pinger.calls.clear()
-    rid2 = await env.round([await env.stack(a, "a3")], name="second-example")
+    rid2 = await env.round(
+        [await env.stack(a, "a3")],
+        name="second-example",
+        success_url=SUCCESS_URL,
+        failure_url=FAILURE_URL,
+    )
     run2 = await start(env, rid2)
     await finish(env, run2, "a3", complete=False)
-    assert (await env.run(run2)).status == "failed"
+    run = await env.run(run2)
+    assert (run.status, run.count_succeeded, run.count_failed) == ("failed", 0, 1)
+    assert env.pinger.calls == [(FAILURE_URL, False)]
+    # Without a failure address nothing is called: never the success address.
+    env.pinger.calls.clear()
+    rid3 = await env.round(
+        [await env.stack(a, "a4")], name="third-example", success_url=SUCCESS_URL
+    )
+    run3 = await start(env, rid3)
+    await finish(env, run3, "a4", complete=False)
+    assert (await env.run(run3)).status == "failed"
+    assert env.pinger.calls == []
 
 
 # --- cancel ---------------------------------------------------------------------------------

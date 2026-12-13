@@ -1843,8 +1843,8 @@ const en = {
       node: "Node {node}",
       pingTitle: "Heartbeat",
       pingHelp:
-        "At the end of a round Ferryway can call an address, for example a push monitor of Uptime Kuma. The success address is called only when every stack succeeded; if the call does not arrive, the monitor raises its own alarm. The addresses contain the monitor's token: they are stored encrypted and never shown again.",
-      pingSuccess: "Address when every stack succeeded",
+        "At the end of a round Ferryway can call an address, for example a push monitor of Uptime Kuma. The success address is called only when every stack succeeded with a complete copy (a copy with unreadable files counts as failed); if the call does not arrive, the monitor raises its own alarm. The addresses contain the monitor's token: they are stored encrypted and never shown again.",
+      pingSuccess: "Address when every stack succeeded with a complete copy",
       pingFailure: "Address when a stack did not succeed (optional)",
       pingPlaceholder: "https://monitor.example.test/api/push/…",
       pingSet: "Set ({hint})",

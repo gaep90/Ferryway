@@ -1842,8 +1842,8 @@ const it: MessageSchema = {
       node: "Nodo {node}",
       pingTitle: "Battito",
       pingHelp:
-        "Alla fine di un giro Ferryway può chiamare un indirizzo, per esempio un monitor push di Uptime Kuma. L'indirizzo di successo viene chiamato solo se tutti gli stack sono riusciti; se la chiamata non arriva, è il monitor a dare l'allarme. Gli indirizzi contengono il token del monitor: sono salvati cifrati e non vengono più mostrati.",
-      pingSuccess: "Indirizzo quando tutti gli stack sono riusciti",
+        "Alla fine di un giro Ferryway può chiamare un indirizzo, per esempio un monitor push di Uptime Kuma. L'indirizzo di successo viene chiamato solo se tutti gli stack sono riusciti con una copia completa (una copia con file illeggibili conta come fallita); se la chiamata non arriva, è il monitor a dare l'allarme. Gli indirizzi contengono il token del monitor: sono salvati cifrati e non vengono più mostrati.",
+      pingSuccess: "Indirizzo quando tutti gli stack sono riusciti con una copia completa",
       pingFailure: "Indirizzo quando uno stack non è riuscito (facoltativo)",
       pingPlaceholder: "https://monitor.example.test/api/push/…",
       pingSet: "Impostato ({hint})",
