@@ -17,6 +17,9 @@ Acceptance tests of phase 1 (the specification) closed here, with real container
 - P9: two nodes, each with a backup in progress: neither reaches the other's repository.
 - P3, data part: a revoked node can no longer read or write data.
 
+The rounds (``rounds.py``: P4 scheduled part, P10, P11) run on the same nodes right after P4,
+the restore (``restore.py``: P12, P13) last.
+
 Fixtures (invented names and values), in two node engines of their own (``bnode``, ``bnode2``):
 
 - ``bnode`` (node-example-c): Compose project ``fw-e2e-bapp`` (``db`` with a healthcheck and a
@@ -190,9 +193,9 @@ def parse_sums(text: str) -> dict[str, str]:
     return sums
 
 
-def fresh_data(engine: Engine, volume: str) -> None:
+def fresh_data(engine: Engine, volume: str, size: int = FRESH_BYTES) -> None:
     """New random bytes, so the next copy has something to upload (restic skips known data)."""
-    in_volume(engine, volume, f"head -c {FRESH_BYTES} /dev/urandom > /v/fresh.bin")
+    in_volume(engine, volume, f"head -c {size} /dev/urandom > /v/fresh.bin")
 
 
 def deploy(stack: Stack, c: Engine, d: Engine) -> None:
@@ -600,15 +603,16 @@ def check_p4(ctx: Ctx, c: Node) -> str:
     return op_id
 
 
-def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node, p4_op: str) -> None:
+def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
     """One window with both nodes copying (slowed): P8 and P9 through the agent port with the
     node certificates, P3 (revoke node D), then P5 on node C's copy (network cut)."""
     ckey, dkey = f"compose:{BAPP}", f"container:{DSINGLE}"
-    rc = ctx.repos[ckey]
+    rc = repository_of(ctx, ckey)
     dest = ctx.destination
+    # The newest live copy (the P4 copy may already be forgotten by the round's retention).
     p4_copy = next(
         cp for cp in ctx.api.call("GET", f"/stacks/{ctx.stacks[ckey]}/copies")
-        if cp["operation_id"] == p4_op
+        if cp["status"] == "ok"
     )  # fmt: skip
     fresh_data(c.engine, BAPP_VOLUME)
     fresh_data(d.engine, f"{DSINGLE}-data")
@@ -755,6 +759,26 @@ def check_p7(ctx: Ctx, c: Node) -> None:
         240,
         every=1,
     )
+    start_central(ctx)
+    op = wait_final(ctx, op_id, 240)
+    assert op["state"] == "failed" and (op["result"] or {}).get("stack_touched"), (
+        op["state"],
+        op["failure_reason"],
+    )
+
+    def complete_log() -> list[int] | None:
+        page = ctx.api.call("GET", f"/operations/{op_id}/logs?limit=1000")
+        seqs = [line["seq"] for line in page["lines"]]
+        return seqs if page["finished"] and seqs == list(range(1, len(seqs) + 1)) else None
+
+    seqs = wait_for("the complete operation log", complete_log, 60, every=1)
+    log(f"P7: outcome {op['failure_reason']} after the central came back, log 1..{len(seqs)}")
+    throttle(c.engine, on=False)
+
+
+def start_central(ctx: Ctx) -> None:
+    """Start the app and the proxy again (stopped by a test) and sign in again if the session
+    did not survive the restart."""
     ctx.stack.compose("start", "app", "caddy")
 
     def answers() -> bool:
@@ -771,20 +795,14 @@ def check_p7(ctx: Ctx, c: Node) -> None:
         raise
     except E2EError:
         ctx.relogin()  # the session did not survive the restart
-    op = wait_final(ctx, op_id, 240)
-    assert op["state"] == "failed" and (op["result"] or {}).get("stack_touched"), (
-        op["state"],
-        op["failure_reason"],
-    )
 
-    def complete_log() -> list[int] | None:
-        page = ctx.api.call("GET", f"/operations/{op_id}/logs?limit=1000")
-        seqs = [line["seq"] for line in page["lines"]]
-        return seqs if page["finished"] and seqs == list(range(1, len(seqs) + 1)) else None
 
-    seqs = wait_for("the complete operation log", complete_log, 60, every=1)
-    log(f"P7: outcome {op['failure_reason']} after the central came back, log 1..{len(seqs)}")
-    throttle(c.engine, on=False)
+def wait_nodes_connected(ctx: Ctx, nodes: list[Node], timeout: float = 120) -> None:
+    def probe() -> bool:
+        by_id = {n["id"]: n for n in ctx.api.call("GET", "/nodes")}
+        return all(by_id[n.id]["connected"] for n in nodes)
+
+    wait_for(f"{', '.join(n.name for n in nodes)} connected again", probe, timeout, every=1)
 
 
 def check_after_faults(ctx: Ctx, c: Node) -> None:
@@ -819,13 +837,25 @@ def check_after_faults(ctx: Ctx, c: Node) -> None:
 
 
 def check_leaks(ctx: Ctx) -> None:
-    """Repository passwords, node keys and the SFTP password never in an API answer or a log;
-    the master key and the one-time secrets of setup and enrolment never in a log."""
+    """Repository passwords, node keys, the SFTP password, the rounds' ping addresses and the
+    Portainer key never in an API answer or a log; the master key and the one-time secrets of
+    setup and enrolment never in a log."""
     values = [*ctx.hidden, *(repo_password(ctx.master_key, r) for r in ctx.repos.values())]
     ctx.api.call("GET", "/audit?limit=500")
     for stack_id in ctx.stacks.values():
         for op in ctx.api.call("GET", f"/operations?stack_id={stack_id}")["items"]:
             ctx.api.call("GET", f"/operations/{op['id']}/logs?limit=1000")
+        ctx.api.call("GET", f"/stacks/{stack_id}/schedules")
+        ctx.api.call("GET", f"/stacks/{stack_id}/claims")
+    for schedule in ctx.api.call("GET", "/schedules"):
+        ctx.api.call("GET", f"/schedules/{schedule['id']}")
+    for run in ctx.api.call("GET", "/schedule-runs?limit=200"):
+        ctx.api.call("GET", f"/schedule-runs/{run['id']}")
+    for restore in ctx.api.call("GET", "/restores?limit=200"):
+        ctx.api.call("GET", f"/restores/{restore['id']}")
+    for state in ("open", "closed"):
+        for alert in ctx.api.call("GET", f"/alerts?state={state}&limit=200")["items"]:
+            ctx.api.call("GET", f"/alerts/{alert['id']}")
     for where, text in ctx.api.answers:
         check_no_leak(f"the answer of {where}", text, values)
     values += [*ctx.secrets, ctx.master_key]
@@ -836,7 +866,7 @@ def check_leaks(ctx: Ctx) -> None:
     for name, text in texts.items():
         check_no_leak(f"the log of {name}", text, values)
     answers = len(ctx.api.answers)
-    log(f"backup: no repository password or key in {answers} answers, {len(texts)} logs")
+    log(f"backup: no password, key or ping address in {answers} answers, {len(texts)} logs")
 
 
 def test_backup(
@@ -847,6 +877,12 @@ def test_backup(
     relogin: Callable[[], None],
     extra: list[str],
 ) -> None:
+    """Backup, rounds and restore. ``FW_E2E_PART=rounds`` or ``restore`` (development only)
+    runs the setup and only that part."""
+    import restore  # here: restore and rounds import this module
+    import rounds
+
+    part = os.environ.get("FW_E2E_PART", "")
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
     # Stage 4 points the agent image at its Portainer registry; the shown commands of this part
@@ -868,9 +904,16 @@ def test_backup(
         ):
             assert key in found, sorted(found)
             prepare_stack(ctx, key, found[key]["id"], dest)
-        p4_op = check_p4(ctx, c)
-        check_p8_p9_p3_p5(ctx, c, d, p4_op)
-        check_p6(ctx, c)
-        check_p7(ctx, c)
-        check_after_faults(ctx, c)
+        if part != "restore":
+            check_p4(ctx, c)
+            # Both nodes still connected: P3 below revokes node D.
+            rounds.test_rounds(ctx, c, d)
+        if part not in ("rounds", "restore"):
+            check_p8_p9_p3_p5(ctx, c, d)
+            check_p6(ctx, c)
+            check_p7(ctx, c)
+            check_after_faults(ctx, c)
+        if part != "rounds":
+            # Last: mode 3 moves the Compose stack off node C.
+            restore.test_restore(ctx, c, Path(work))
         check_leaks(ctx)

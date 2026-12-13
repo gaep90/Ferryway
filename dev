@@ -191,7 +191,8 @@ cmd_images() {
 # and the test stacks run in Docker-in-Docker node engines on that network, never on this host's
 # engine. Every resource, the central and agent images included, is named fw-e2e-<id>-* and
 # removed at the end, also on failure or interrupt. FW_E2E_PART=stage4 skips the stage 3 checks,
-# FW_E2E_PART=backup skips stages 3 and 4 (development only).
+# FW_E2E_PART=backup skips stages 3 and 4, rounds and restore also run only that part of the
+# backup test (development only).
 e2e_cleanup() { # e2e_cleanup <project>
   local p=$1
   docker rm -f "$p-runner" >/dev/null 2>&1 || true

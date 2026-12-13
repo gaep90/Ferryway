@@ -7,9 +7,10 @@ repository mounted at its host path. Modes:
   central shows, token reuse, revocation, certificate renewal, proxy restart; then stage 4
   (``stage4.py``): inventory, definitions and drift, Portainer instance, environment matching,
   agent installation through Portainer, Portainer stack definition, leak checks; then the
-  backup (``backup.py``): acceptance tests P3 (data part), P4 (manual part), P5 to P9.
-  ``FW_E2E_PART=stage4`` skips the stage 3 checks, ``FW_E2E_PART=backup`` stages 3 and 4
-  (development only).
+  backup (``backup.py``): acceptance tests P3 (data part), P4 (manual part), P5 to P9; the
+  rounds (``rounds.py``): P4 (scheduled part), P10, P11; the restore (``restore.py``): P12,
+  P13. ``FW_E2E_PART=stage4`` skips the stage 3 checks, ``FW_E2E_PART=backup`` stages 3 and 4,
+  ``rounds`` and ``restore`` also run only that part of the backup test (development only).
 - ``ui``: the same stack with the stage 4 fixtures and a Portainer server, then the Playwright
   test in ``web/e2e`` drives the browser.
 
@@ -52,6 +53,7 @@ from fwe2e import (
 
 APP_URL = "http://central.example.test:8080"
 STEP_UP = "X-Ferryway-Totp"
+BACKUP_PARTS = ("backup", "rounds", "restore")  # FW_E2E_PART values that skip stages 3 and 4
 
 
 def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str, str]:
@@ -235,9 +237,9 @@ def test_api(stack: Stack) -> None:
         enrolment, _agent = enrol(stack, api, totp, "node-example-b", "agent-b")
         secrets.append(enrolment["token"])
         node_b = wait_for("the heartbeat", heartbeat_seen(api, "node-example-b"), 60)
-    elif part != "backup":
+    elif part not in BACKUP_PARTS:
         node_b = test_stage3(stack, api, totp, ca_fingerprint, secrets)
-    if part != "backup":
+    if part not in BACKUP_PARTS:
         t0 = time.monotonic()
         stage4.test_stage4(stack, api, totp, node_b, secrets)
         log(f"stage 4 checks took {time.monotonic() - t0:.0f}s")

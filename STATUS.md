@@ -82,7 +82,6 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
   - Wired: stage 7 alerts through `notify/schedule_hooks.py` (savepoint per alert), the stage 7
     ping sender and URL rule, the scheduler loop under the health check, `skipped_*` reason
     texts. Revision `0009`: the round tables.
-  - Not run yet: E2E for P4 (scheduled part), P10 and P11.
 
 - Integration of stage 9 (13 Dec, `main`, Alembic line 0001–0010):
   - Stage 9: per-stack retention with an installation default, forget by snapshot id after
@@ -113,7 +112,20 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
     (`copies_in_use`), the restore's repository locks taken under the repository row lock like
     maintenance's, restore sweep under the health check. Restores section on the stack page,
     "Restore" per copy, restore links on the Activity and operation pages. Revision `0011`.
-  - Not run yet: E2E for the restore (P12, P13).
+
+- End-to-end proofs of wave B (13 Dec, `./dev e2e`, `tests/e2e/rounds.py`, `restore.py`):
+  - Rounds: P4 (scheduled part), P11 (two stacks of a node never down together, Docker
+    events, with a parallel node as positive control), heartbeat (success address once, never
+    the failure address), stage 9 forget after the round (checked with restic), P10 (central
+    off at the round time: run `skipped` `central_off`, `round_skipped` alert, failure address
+    once, nothing started late).
+  - Restore: P12 (mode 1: type, mode, owner, time, SHA-256 and links of every file back to the
+    copy), mode 2 (new volumes, stack untouched), P13 by the agent's Compose route (new node,
+    no Portainer) and by the Portainer route (Portainer CE in the arrival engine).
+  - P14 (`-m slow`) passes on `main` (18.5 minutes).
+  - Fixed: the Portainer route sent its health check before Portainer had deployed the stack
+    (Portainer 2.45 answers the create first); a completed mode 3 rollback showed as failed.
+  - Browser test: a round made in the editor, Restore and Activity pages, Italian labels.
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -127,8 +139,10 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. E2E for the restore (P12, P13), P4 (scheduled part), P10 and P11;
-   `destination_almost_full` wiring.
+1. `destination_almost_full` wiring. Acceptance tests still without an end-to-end run: P15
+   (database rebuilt from key and destination, agents reconnect), P16 (partial: the backup
+   test derives the password as the offline tool does and restores with plain restic, the tool
+   itself is not run), P17 across every page (partial: leak checks in the API test), P18.
 2. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).
 3. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds (only folder destinations now).

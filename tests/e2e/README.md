@@ -5,10 +5,12 @@ containers started with the command the central shows or installed through Porta
 Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api   (about 15-16 minutes: stages 3-4 ~7, backup ~8)
+./dev e2e      # API test: tests/e2e/run.py api (stages 3-4, backup, rounds, restore)
 ./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 3 minutes)
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
-FW_E2E_PART=backup ./dev e2e   # development only: setup, then the backup checks (~8 minutes)
+FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
+FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
+FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
 ```
 
 ## How it runs
@@ -67,6 +69,11 @@ FW_E2E_PART=backup ./dev e2e   # development only: setup, then the backup checks
 11. The local destination of the backup test is the named volume `<project>_backup`, bound in
     the app at `/srv/fw-e2e-backup` (`compose.e2e.yaml`; a one-shot `backup-owner` container
     gives it to uid 10001 first, since the app runs as that user on a read-only file system).
+12. The rounds test runs a small HTTP listener in the runner (port 8099 on its address in the
+    test network) as the rounds' heartbeat addresses; the app reaches it there.
+13. The restore test starts a third node engine (`bnode3`, node-example-e) as the arrival node
+    of mode 3, and later a Portainer CE server inside it (local-socket environment), registered
+    in the central as a second instance.
 
 TOTP codes are computed in the tests (RFC 6238). The central accepts one step before and after
 the current one and never a step already used, so the helpers wait for a fresh step when needed.
@@ -164,6 +171,52 @@ a condition (operation state or step, container state), never a fixed sleep.
   the outcome arrives and the operation log is complete (seq 1..n without gaps).
 - After the faults: a normal copy succeeds, plain `restic check` passes; the standalone
   container's copy on the SFTP destination restores with plain restic, same hashes.
-- No operation ends with a step still running; repository passwords, node keys and the SFTP
-  password never appear in an API answer (operation logs and audit log included) or a log, the
-  master key and the one-time secrets never in a log.
+- No operation ends with a step still running; repository passwords, node keys, the SFTP
+  password, the rounds' heartbeat addresses and the second Portainer key never appear in an
+  API answer (operation logs, audit log, rounds, runs, restores and alerts included) or a log,
+  the master key and the one-time secrets never in a log.
+
+Rounds, API test (`rounds.py`, stage 8), run after P4 while nodes C and D are both connected.
+Each round is created for the next whole minute (UTC, every day of the week) with a success and
+a failure heartbeat address; waits on the wall clock are the only fixed waits.
+
+- P4 (scheduled part) and P11: a round of three stacks (`fw-e2e-bapp` then `fw-e2e-bsingle` on
+  node C, `fw-e2e-dsingle` on node D), copies slowed as above (12 MiB each): the run starts
+  within 30 s of its time and succeeds; every operation has copy kind `scheduled`, every step
+  done, downtime recorded on the operation, the copy and the run item, each stack running
+  again. From Docker events, each container is stopped and started once; node C's two stop-to-
+  start windows do not overlap and come in the round's order, while node D's overlaps node C's
+  first (the measurement can see an overlap).
+- Heartbeat: the success address is called once, the failure address never; one round summary
+  alert.
+- Stage 9: the retention forget after the round removes the older copy of the day (the P4
+  copy), status `forgotten` and gone from `restic snapshots`.
+- P10: a second round; the app and Caddy are stopped before its time and started 20 s after
+  it: the run is recorded `skipped` with reason `central_off`, the `round_skipped` alert is
+  open, the failure address is called once, the success address never, and no backup of the
+  round's stack is started late.
+
+Restore, API test (`restore.py`, stage 10), run last. The source is a fresh copy of
+`fw-e2e-bapp` taken after its definition was read (the copy carries the Compose files). File
+trees are compared entry by entry: type, mode, owner, group, modification time (busybox
+`stat`, links not followed), SHA-256 of each file and the target of each link.
+
+- P12 (mode 1, in place): files of the volume and of the bind folder edited, deleted and added,
+  a mode and a link changed; after the restore both trees equal the ones at copy time, the
+  safety copy (`pre_restore`) exists, the stack runs again (healthy) and the downtime is
+  recorded.
+- Mode 2 (new volumes, same node): the volume and the bind folder land in new volumes with the
+  same trees, labelled with the copy; the stack's containers keep their start times.
+- P13 without Portainer (mode 3, agent Compose route): the stack moves to node-example-e, runs
+  healthy there with the same volume and bind folder trees, the old node's containers stay
+  stopped, the stack belongs to the new node, a remnant claim is kept on the old one, and the
+  next backup runs on the new node into the same repository.
+- P13 with Portainer (mode 3, Portainer route): a second Compose project `fw-e2e-papp` (one file,
+  a named volume only) on node C, backed up; Portainer CE started in node E's engine and
+  registered (pinned certificate, step-up), its local environment linked to node E; the plan
+  takes the Portainer route, the stack is created in Portainer on that environment, runs
+  healthy with the same volume tree, and the Ferryway stack is linked to the Portainer stack.
+
+Browser test, stage 8 and 10 pages: a disabled round made in the round editor (time, every day,
+the Compose fixture) appears in the list in English and Italian; the Restore and Activity pages
+open without browser errors or 5xx answers.

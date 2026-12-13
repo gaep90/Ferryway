@@ -3,7 +3,8 @@
 // shows (run as a real agent container in the node engine), the node connected; stage 4: the
 // Stacks page with the fixtures tests/e2e/run.py deployed on that node (a Compose project and a
 // standalone container), include/exclude choices that persist, the definition shown in clear
-// only after the step-up code, the Portainer instance form; then the Italian interface.
+// only after the step-up code, the Portainer instance form; stage 8: a round made in the editor;
+// the Restore and Activity pages; then the Italian interface.
 //
 // Values are invented; the password is generated per run. Environment (set by tests/e2e/run.py):
 // FW_SETUP_CODE, FW_PROJECT, FW_AGENT_HOST, FW_AGENT_PORT, FW_APP_SECRET (planted in the
@@ -19,6 +20,7 @@ const NODE = "node-example-ui";
 const APP = "fw-e2e-app";
 const SINGLE = "fw-e2e-single";
 const INSTANCE = "portainer-example";
+const ROUND = "fw-e2e-ui-round";
 const AGENT_HOST = process.env.FW_AGENT_HOST ?? "agent.example.test";
 const AGENT_PORT = process.env.FW_AGENT_PORT ?? "8443";
 const RUN_AGENT = fileURLToPath(new URL("../../tests/e2e/fwe2e.py", import.meta.url));
@@ -290,6 +292,28 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     });
   });
 
+  await test.step("rounds: a round made in the editor; restore and activity pages", async () => {
+    await nav(page, "Rounds");
+    await expect(page.getByRole("heading", { name: "Backup rounds", level: 1 })).toBeVisible();
+    await page.getByTestId("schedule-add").click();
+    const editor = page.getByTestId("schedule-editor");
+    await editor.getByTestId("editor-name").fill(ROUND);
+    await editor.getByTestId("editor-time").fill("03:30");
+    await editor.getByTestId("editor-every-day").click();
+    await editor.getByTestId("editor-pick").selectOption({ label: APP });
+    await editor.getByTestId("editor-add").click();
+    await expect(editor.getByTestId("editor-item-0")).toContainText(APP);
+    // Disabled: the round must not fire while the test runs.
+    await editor.getByTestId("editor-enabled").uncheck();
+    await editor.getByTestId("editor-save").click();
+    await expect(editor).toBeHidden();
+    await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
+    await nav(page, "Restore");
+    await expect(page.getByRole("heading", { name: "Restore", level: 1 })).toBeVisible();
+    await nav(page, "Activity");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  });
+
   await test.step("Italian interface", async () => {
     await nav(page, "Settings");
     await page.getByRole("radio", { name: "Italiano" }).check();
@@ -300,6 +324,11 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(row).toContainText("Collegato");
     await expect(page.getByRole("columnheader", { name: "Stato" })).toBeVisible();
     await expect(page.getByTestId("node-add")).toContainText("Aggiungi nodo");
+    await nav(page, "Giri");
+    await expect(page.getByRole("heading", { name: "Giri di backup", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
+    await nav(page, "Ripristino");
+    await expect(page.getByRole("heading", { name: "Ripristino", level: 1 })).toBeVisible();
   });
 
   await test.step("revoke and delete the node (Italian interface)", async () => {
