@@ -4,7 +4,8 @@
 // Stacks page with the fixtures tests/e2e/run.py deployed on that node (a Compose project and a
 // standalone container), include/exclude choices that persist, the definition shown in clear
 // only after the step-up code, the Portainer instance form; stage 8: a round made in the editor;
-// the Restore and Activity pages; then the Italian interface.
+// the Restore and Activity pages; then every route in English and in Italian (P18, walk.ts),
+// with a local destination and a round run behind the detail pages.
 //
 // Values are invented; the password is generated per run. Environment (set by tests/e2e/run.py):
 // FW_SETUP_CODE, FW_PROJECT, FW_AGENT_HOST, FW_AGENT_PORT, FW_APP_SECRET (planted in the
@@ -13,6 +14,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { walk } from "./walk";
 
 const ADMIN = "admin-example";
 const PASSWORD = `e2e-${randomBytes(18).toString("base64url")}`;
@@ -94,6 +96,18 @@ function watchErrors(page: Page): string[] {
 
 async function nav(page: Page, name: string) {
   await page.getByTestId("sidebar-nav").getByRole("link", { name, exact: true }).click();
+}
+
+// JSON API calls with the browser's session (the CSRF header on writes, as the UI sends it).
+async function api(page: Page, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const resp = await page.request.fetch(`/api/v1${path}`, {
+    method,
+    data: body,
+    headers: method === "GET" ? headers : { "X-Requested-With": "ferryway", ...headers },
+  });
+  expect(resp.status(), `${method} ${path}`).toBeLessThan(300);
+  const text = await resp.text();
+  return text ? JSON.parse(text) : null;
 }
 
 async function stepUp(page: Page, totp: Totp, mentions: string) {
@@ -319,6 +333,58 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   });
 
+  // Every route of the router, with data behind the detail pages: a local destination, then
+  // the round run now (an operation, a copy, a round run and its summary alert).
+  const paths: string[] = [];
+  await test.step("seed data for the detail pages", async () => {
+    const dest = await api(
+      page,
+      "POST",
+      "/destinations",
+      { kind: "local", root: "ferryway", params: { path: "/srv/fw-e2e-backup" }, name: "local-example" },
+      { "X-Ferryway-Totp": await totp.next() },
+    );
+    const stacks: { id: string; name: string }[] = await api(page, "GET", "/stacks");
+    const app = stacks.find((s) => s.name === APP)!;
+    await api(page, "PUT", `/stacks/${app.id}/destination`, { destination_id: dest.id });
+    const rounds: { id: string; name: string }[] = await api(page, "GET", "/schedules");
+    const round = rounds.find((r) => r.name === ROUND)!;
+    const { run_id: runId } = await api(page, "POST", `/schedules/${round.id}/run`);
+    // Not asserted here: whatever its outcome, the run and its operation have pages.
+    await expect
+      .poll(async () => (await api(page, "GET", `/schedules/${round.id}/runs`))[0]?.finished_at ?? null, {
+        timeout: 5 * 60_000,
+        intervals: [2_000],
+      })
+      .not.toBeNull();
+    const ops = (await api(page, "GET", "/operations?limit=1")).items as { id: string }[];
+    const alerts = (await api(page, "GET", "/alerts?state=open&limit=1")).items as { id: string }[];
+    paths.push(
+      "/",
+      "/nodes",
+      "/stacks",
+      `/stacks/${app.id}`,
+      `/stacks/${app.id}/restore`,
+      "/destinations",
+      "/users",
+      "/audit",
+      "/settings",
+      "/activity",
+      "/alerts",
+      "/schedules",
+      `/schedules/${round.id}`,
+      `/schedule-runs/${runId}`,
+      "/restores",
+      "/no-such-page",
+    );
+    if (ops[0]) paths.push(`/activity/${ops[0].id}`);
+    if (alerts[0]) paths.push(`/alerts/${alerts[0].id}`);
+  });
+
+  await test.step("every screen in English (P18)", async () => {
+    expect(await walk(page, "en", paths)).toEqual([]);
+  });
+
   await test.step("Italian interface", async () => {
     await nav(page, "Settings");
     await page.getByRole("radio", { name: "Italiano" }).check();
@@ -334,7 +400,12 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
     await nav(page, "Ripristino");
     await expect(page.getByRole("heading", { name: "Ripristino", level: 1 })).toBeVisible();
-    await nav(page, "Nodi");
+  });
+
+  await test.step("every screen in Italian (P18)", async () => {
+    expect(await walk(page, "it", paths)).toEqual([]);
+    await page.goto("/nodes");
+    await expect(page.getByRole("heading", { name: "Nodi", level: 1 })).toBeVisible();
   });
 
   await test.step("revoke and delete the node (Italian interface)", async () => {
