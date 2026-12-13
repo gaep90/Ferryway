@@ -22,9 +22,24 @@ The menu has **Overview**, **Nodes**, **Stacks** (in progress), **Users**, **Aud
 and dark themes are available. States are always shown with text and an icon, never by colour
 alone.
 
-The **Overview** is a placeholder for now. It will show the result of the last backup round,
-stacks and containers without a recent copy, unreachable nodes, space used per destination and
-open alerts (planned).
+The **Overview** is the first page after sign-in, for every role. It refreshes every 30 seconds
+and shows what needs attention, each card with a link to the page that handles it:
+
+- **Last backup round**: the round, its outcome and when it ended (a round missed while the
+  central was off shows as skipped, with the reason). "No round has run yet" before the first.
+- **Unreachable nodes**: each node whose channel is closed or silent, and when it was last heard
+  from (or "Never connected").
+- **Open alerts**: the number of open alerts by severity.
+- **Space on the destinations**: used and free space as last measured, or "Space not reported".
+- **Repository maintenance**: repositories to verify, not checked for 14 days, whose last prune
+  failed, and unknown copies to review.
+- **Stacks without a recent copy**: a stack in an enabled round is listed when its newest complete
+  copy is not newer than one hour before the round's last planned run (while a round runs, the
+  previous run counts). A stack never backed up shows "No copy yet". Stacks in no enabled round
+  are listed apart, collapsed: they are not backed up automatically. Stacks the node no longer
+  reports are left out.
+
+When a card has nothing to report it says what is fine ("Every node is reachable").
 
 ## Signing in
 
