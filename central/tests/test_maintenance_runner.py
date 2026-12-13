@@ -432,13 +432,14 @@ async def _hold(world: World, on: bool) -> None:
 
 async def test_recovery_hold_suspends_forget_prune_and_the_window(world: World, clk: Clock) -> None:
     """Owner decision of 11 Dec (stage 11, Resolved 22): after a restore from the catalog,
-    forget and prune wait until an administrator confirms that the old central is off. A
-    forget queued before is deferred (skipped at its give-up time), an open pass waits (its
-    checks too), a check asked by hand runs (read only)."""
+    forget, prune and checks wait until an administrator confirms that the old central is off.
+    A forget or check queued before is deferred (skipped at its give-up time), an open pass
+    waits, a check asked by hand is refused (it may remove restic locks)."""
     await add_copy(world, clk.now - timedelta(days=1), data_id=hexid(1, "d"))
     svc = service(world)
     await svc.tick()
     queued = await svc.request_forget(world.repository_id, "system")
+    queued_check = await svc.request_check(world.repository_id, "admin-example", read_all=False)
     await _hold(world, True)
     with pytest.raises(MaintenanceError) as err:
         await svc.request_forget(world.repository_id, "admin-example", reason="apply")
@@ -449,12 +450,15 @@ async def test_recovery_hold_suspends_forget_prune_and_the_window(world: World, 
     with pytest.raises(MaintenanceError) as err:
         await svc.run_now("admin-example")
     assert err.value.code == "recovery_hold"
-    await svc.request_check(world.repository_id, "admin-example", read_all=False)
+    with pytest.raises(MaintenanceError) as err:
+        await svc.request_check(world.repository_id, "admin-example", read_all=False)
+    assert err.value.code == "recovery_hold"
     await drain(svc)
     (forget_op,) = await ops(world, "forget")
     assert (forget_op.id, forget_op.status) == (queued.operation_id, "pending")
     assert forget_op.detail == "waiting: recovery_hold"
-    assert [o.status for o in await ops(world, "check")] == ["succeeded"]
+    (check_op,) = await ops(world, "check")
+    assert (check_op.id, check_op.status) == (queued_check.operation_id, "pending")
 
     clk.now = datetime(2026, 11, 29, 4, 0, 30, tzinfo=UTC)  # the window
     await svc.tick()
@@ -465,6 +469,8 @@ async def test_recovery_hold_suspends_forget_prune_and_the_window(world: World, 
     assert row.state == "waiting_for_rounds" and await ops(world, "maintenance") == []
     (forget_op,) = await ops(world, "forget")
     assert (forget_op.status, forget_op.failure_reason) == ("skipped", "recovery_hold")
+    (check_op,) = await ops(world, "check")
+    assert (check_op.status, check_op.failure_reason) == ("skipped", "recovery_hold")
 
     await _hold(world, False)
     await svc.tick()

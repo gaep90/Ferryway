@@ -21,9 +21,11 @@ catalog repository. Between jobs, no new job starts while a round runs. A window
 the central was off runs once, 10 minutes after startup, when it is less than 6 days old.
 
 After a restore from the catalog (stage 11 recovery hold, :mod:`ferryway_central.recovery.hold`)
-forget and prune are refused until an administrator confirms that the old central is off, an
-open pass waits for that confirmation as it waits for the rounds (its checks too), and a forget
-or prune job already queued is deferred. A check asked by hand still runs (read only).
+forget, prune and checks are refused until an administrator confirms that the old central is
+off, an open pass waits for that confirmation as it waits for the rounds, and a job already
+queued is deferred. A check is not read-only for the repository: it takes restic's lock and,
+on a lock it finds, runs ``unlock --remove-all``, which could remove a live lock of the old
+central or of its nodes.
 
 At startup, maintenance operations left running become ``failed`` (``interrupted``): the
 central knows its child process ended. Their locks are freed and the next command on their
@@ -386,6 +388,7 @@ class MaintenanceService:
         return job
 
     async def request_check(self, repository_id: UUID, requested_by: str, *, read_all: bool) -> Job:
+        await self.refuse_if_held()
         info = await self._repository_info(repository_id)
         if info is None:
             raise MaintenanceError("repository not found", code="not_found", status=404)
@@ -453,9 +456,10 @@ class MaintenanceService:
     async def _run(self, job: Job) -> None:
         now = utcnow()
         try:
-            if job.kind in ("forget", "prune", "window") and await self.held():
-                # Queued before the hold (or a window job of a pass that started): deferred
-                # like a busy repository, never run while the old central may still prune.
+            if await self.held():
+                # Queued before the hold (or a job of a pass that started): deferred like a
+                # busy repository, never run while the old central may still use the
+                # repository (a check too: it may remove restic locks it finds).
                 raise BusyError(recovery_hold.REASON)
             if job.kind == "catalog":
                 await self._run_catalog(job, now)
@@ -493,9 +497,12 @@ class MaintenanceService:
             if job.lane == "quick":
                 minutes = await settings_store.get(db, ms.FORGET_RETRY_MINUTES)
                 retry = timedelta(minutes=minutes)
-            await st.log_line(
-                db, job.operation_id, "info", f"repository in use ({reason}); retry later"
+            line = (
+                "suspended until an administrator confirms that the old central is off; retry later"
+                if reason == recovery_hold.REASON
+                else f"repository in use ({reason}); retry later"
             )
+            await st.log_line(db, job.operation_id, "info", line)
             op = await db.get(Operation, job.operation_id)
             if op is not None:
                 op.detail = f"waiting: {reason}"

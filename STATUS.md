@@ -180,7 +180,7 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
 - A stack with nothing to copy gets no copy (`nothing_to_copy`); a definition-only copy is an
   owner question (stage 6 open question 3).
 - Recovery hold (owner decision of 11 Dec) done: a central rebuilt from the catalog keeps
-  rounds, backups, forget/prune and catalog copies suspended until an administrator confirms
+  rounds, backups, forget/prune, checks and catalog copies suspended until an administrator confirms
   that the old central is off (stage 11 design, Resolved 22; `Runtime.recovery_hold`).
 - Alert events without a row in the specification: `catalog_copy_failed` and
   `recovery_hold` (severity high by default); destination down, repository missing and password mismatch only surface as

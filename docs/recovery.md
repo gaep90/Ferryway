@@ -107,14 +107,15 @@ contain sign-in sessions or one-time enrolment tokens.
 9. **Confirm that the old central is off.** A rebuilt central starts **suspended**: until an
    administrator confirms that the old central is off, no round runs (each run that comes due is
    recorded as skipped, with the reason "suspended after a recovery", and is not started late),
-   no backup starts ("back up now" included), no old copy is forgotten or pruned (the weekly
-   maintenance pass waits, its integrity checks too) and no catalog copy is written. This keeps
-   two centrals from stopping the same stacks at the same hour or deleting each other's copies.
-   Restores are possible, and so is an integrity check started by hand (it only reads). Every
+   no backup starts ("back up now" included), no old copy is forgotten or pruned, no integrity
+   check runs (the weekly maintenance pass waits; a check by hand is refused, because a check
+   may remove restic locks the old central still holds) and no catalog copy is written. This
+   keeps two centrals from stopping the same stacks at the same hour or deleting each other's
+   copies. Restores are possible. Every
    page shows administrators a notice with the button **The old central is off**, which asks
    for a fresh two-factor code; the high alert "Central suspended after a recovery" stays open
    until then. Switch the old central off for good first (stop its containers, or keep its
-   machine off), then confirm: rounds, backups, clean-up and catalog copies resume at once.
+   machine off), then confirm: rounds, backups, clean-up, checks and catalog copies resume.
 
 The restore is only offered while the new central is in setup mode. If the wizard already
 generated a new master key on this machine, Ferryway refuses to restore with a different one:

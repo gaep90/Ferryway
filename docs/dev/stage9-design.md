@@ -675,13 +675,15 @@ The rotation stays on the failing subset until it passes.
     the repository lock across the three, and nothing touches the repositories before the
     confirmation); windows that come meanwhile merge into it, and it starts at the first tick
     after the confirmation;
-  - "Run maintenance now", "Apply now", a prune by hand, deleting a copy and deleting an
-    unknown snapshot answer 409 `recovery_hold` (the routes with a step-up code ask before
-    spending it); the after-round forget is not queued;
-  - a forget, prune or window job already queued is deferred (reason `recovery_hold`, every
-    retry interval) and ends `skipped` `recovery_hold` at its give-up time;
-  - a check asked by hand runs: it only reads (conservative default; owner question in the
-    stage 11 design).
+  - "Run maintenance now", "Apply now", a prune by hand, a check by hand, deleting a copy and
+    deleting an unknown snapshot answer 409 `recovery_hold` (the routes with a step-up code ask
+    before spending it); the after-round forget is not queued;
+  - any job already queued (forget, prune, check, window, catalog) is deferred (reason
+    `recovery_hold`, every retry interval) and ends `skipped` `recovery_hold` at its give-up
+    time;
+  - checks are suspended too (conservative default; owner question in the stage 11 design):
+    `restic check` takes the repository lock and, on a lock it finds, the stale-lock procedure
+    runs `unlock --remove-all`, which could remove a live lock of the old central.
 
 ## After a round (quick lane)
 

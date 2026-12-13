@@ -1573,6 +1573,12 @@ class BackupService:
             if op is None or op.repository_id is None:
                 return None
             repository_id, node_id = op.repository_id, op.node_id
+            if await self.runtime.recovery_hold.held(db):
+                # After a restore from the catalog the lock may be the old central's (or one
+                # of its nodes'), live: kept until the old central is confirmed off.
+                await db.commit()
+                log.info("stale lock on repository %s kept: recovery hold", repository_id)
+                return None
             await self._lock_repository_row(db, repository_id)
             if not await self._repository_free(db, repository_id, op.id):
                 log.info("stale lock on repository %s kept: it is in use", repository_id)

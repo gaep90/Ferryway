@@ -1433,12 +1433,12 @@ const it: MessageSchema = {
     doneText: "Accedi con il tuo solito nome utente, la password e il codice a due fattori: gli utenti sono tornati con il catalogo.",
     agents:
       "Gli agenti si ricollegano da soli se questo centrale ha lo stesso indirizzo di prima. Se l'indirizzo è cambiato, rilancia il comando di installazione su ogni nodo.",
-    held: "Giri, backup, pulizia delle copie vecchie e copie del catalogo restano sospesi finché un amministratore non conferma che il vecchio centrale è spento. Spegni prima il vecchio centrale, poi conferma dall'avviso che compare dopo l'accesso.",
+    held: "Giri, backup, pulizia delle copie vecchie, controlli dei repository e copie del catalogo restano sospesi finché un amministratore non conferma che il vecchio centrale è spento. Spegni prima il vecchio centrale, poi conferma dall'avviso che compare dopo l'accesso.",
     hold: {
       title: "Giri e pulizia sospesi dopo un recupero",
-      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia e nessuna copia vecchia viene tolta o liberata con il prune: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
+      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia, nessuna copia vecchia viene tolta o liberata con il prune e nessun repository viene controllato: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
       confirm: "Il vecchio centrale è spento",
-      summary: "Confermi che il vecchio centrale è spento per sempre e non può ripartire. Giri, backup, pulizia e copie del catalogo ripartono; i giri previsti nel frattempo restano saltati.",
+      summary: "Confermi che il vecchio centrale è spento per sempre e non può ripartire. Giri, backup, pulizia, controlli e copie del catalogo ripartono; i giri previsti nel frattempo restano saltati.",
       done: "Confermato: giri, backup e pulizia ripartono.",
     },
     reportTitle: "Confronto tra catalogo e destinazioni",
@@ -2222,6 +2222,7 @@ const it: MessageSchema = {
       missing: "repository assente",
       prune_failed: "prune non riuscito",
       interrupted: "interrotto da un riavvio",
+      recovery_hold: "sospeso finché un amministratore non conferma che il vecchio centrale è spento",
     },
     settings: {
       title: "Manutenzione",

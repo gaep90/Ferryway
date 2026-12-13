@@ -10,12 +10,14 @@ restore still starts held), and while it is set:
   ``recovery_hold`` (audited, ``round_skipped`` alert, no heartbeat ping) and "run now" is
   refused; nothing is started late after the confirmation;
 - the backups (stage 6): every request is refused with ``recovery_hold`` (409), "back up now"
-  too; only the safety copy of a restore (run under the restore's locks) goes ahead;
-- the maintenance (stage 9): forget and prune are refused when asked ("apply now", delete a
-  copy, delete an unknown snapshot, prune, a maintenance pass by hand); an open window pass
-  waits for the confirmation as it waits for the rounds (its integrity checks too), and a
-  forget or prune job already queued is deferred. A check asked by hand still runs: it only
-  reads the repository;
+  too; only the safety copy of a restore (run under the restore's locks) goes ahead, and a
+  restic lock it finds is not removed (it may be a live one of the old central);
+- the maintenance (stage 9): forget, prune and checks are refused when asked ("apply now",
+  delete a copy, delete an unknown snapshot, prune, check, a maintenance pass by hand); an open
+  window pass waits for the confirmation as it waits for the rounds, and a job already queued
+  is deferred. A check is not read-only for the repository: it takes restic's lock and, on a
+  lock it finds, runs ``unlock --remove-all``, which could remove a live lock of the old
+  central or of its nodes;
 - the catalog copies (stage 11): none is written (nor are old versions forgotten and pruned);
   the confirmation asks for one at once.
 

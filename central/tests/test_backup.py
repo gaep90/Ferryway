@@ -674,6 +674,38 @@ def test_stale_lock_kept_while_the_central_writes(env: Env, node: EnrolledNode) 
         assert env.rows(select(ResourceLock)) == []
 
 
+class _Held:
+    async def held(self, db: object) -> bool:
+        return True
+
+
+def test_stale_lock_kept_while_the_recovery_hold_lasts(env: Env, node: EnrolledNode) -> None:
+    """After a restore from the catalog (stage 11, Resolved 22) a restic lock may be a live one
+    of the old central or of its nodes: it is not removed, and the backup (a restore's safety
+    copy is the only one allowed then) fails as locked."""
+    locked = {
+        "outcome": pb.OPERATION_OUTCOME_FAILED,
+        "failure": pb.BACKUP_FAILURE_PREFLIGHT_LOCKED,
+        "snapshot": "",
+        "touched": False,
+    }
+    runtime = runtime_of(env.client)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        before = runtime.recovery_hold
+        runtime.recovery_hold = _Held()
+        try:
+            send(ws, pb.Frame(operation_result=backup_result(op_id, **locked)))
+            env.wait_state(op_id, "failed")
+            wait_until(lambda: env.alerts.events == [("failed", "preflight_locked")])
+        finally:
+            runtime.recovery_hold = before
+        assert [c for c in env.storage.restic_.calls if c[0] == "unlock"] == []
+        assert env.rows(select(ResourceLock)) == []
+
+
 def test_cancel_waiting_and_running(env: Env, node: EnrolledNode) -> None:
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)

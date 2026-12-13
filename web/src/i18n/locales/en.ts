@@ -1434,12 +1434,12 @@ const en = {
     doneText: "Sign in with your usual user name, password and two-factor code: users came back with the catalog.",
     agents:
       "Agents reconnect by themselves if this central has the same address as before. If the address changed, run the installation command again on each node.",
-    held: "Rounds, backups, the clean-up of old copies and catalog copies stay suspended until an administrator confirms that the old central is off. Switch the old central off first, then confirm on the notice shown after sign-in.",
+    held: "Rounds, backups, the clean-up of old copies, repository checks and catalog copies stay suspended until an administrator confirms that the old central is off. Switch the old central off first, then confirm on the notice shown after sign-in.",
     hold: {
       title: "Rounds and clean-up suspended after a recovery",
-      text: "This central was rebuilt on {since} from the catalog copy of {catalog}. Until an administrator confirms that the old central is off, no round runs, no backup starts and no old copy is forgotten or pruned: the two centrals must never stop the same stacks or delete each other's copies. Restores remain possible.",
+      text: "This central was rebuilt on {since} from the catalog copy of {catalog}. Until an administrator confirms that the old central is off, no round runs, no backup starts, no old copy is forgotten or pruned and no repository is checked: the two centrals must never stop the same stacks or delete each other's copies. Restores remain possible.",
       confirm: "The old central is off",
-      summary: "You confirm that the old central is switched off for good and cannot start again. Rounds, backups, clean-up and catalog copies resume; rounds due meanwhile stay skipped.",
+      summary: "You confirm that the old central is switched off for good and cannot start again. Rounds, backups, clean-up, checks and catalog copies resume; rounds due meanwhile stay skipped.",
       done: "Confirmed: rounds, backups and clean-up run again.",
     },
     reportTitle: "Catalog and destinations compared",
@@ -2223,6 +2223,7 @@ const en = {
       missing: "repository missing",
       prune_failed: "prune failed",
       interrupted: "interrupted by a restart",
+      recovery_hold: "suspended until an administrator confirms that the old central is off",
     },
     settings: {
       title: "Maintenance",

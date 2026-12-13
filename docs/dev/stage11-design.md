@@ -204,17 +204,22 @@ Technical points settled here (no owner decision needed).
       whose backup request is refused by the hold ends `skipped` `recovery_hold`.
     - **Backups (stage 6).** `BackupService.request` refuses every request with 409
       `recovery_hold` ("back up now" included; nothing stops a stack meanwhile), except the
-      safety copy of a restore (`parent_id` set: it runs under the restore's locks).
-    - **Maintenance (stage 9).** `request_forget`, `request_prune` and `run_now` (manual pass)
-      refuse with 409 `recovery_hold`; the routes that spend a step-up code (delete a copy,
-      delete an unknown snapshot) ask first (`refuse_if_held`), so a refusal leaves the code
-      usable; the after-round forget is not queued. An open pass stays `waiting_for_rounds`
-      while held (its forget, prune and checks: a whole window job holds the repository lock
-      across the three, and nothing touches the repositories before the confirmation); windows
-      that come meanwhile merge into it, and it starts at the first tick after the
-      confirmation. A forget, prune or window job already queued is deferred like a busy
-      repository (reason `recovery_hold`) and skipped at its give-up time. A check asked by
-      hand still runs: it only reads.
+      safety copy of a restore (`parent_id` set: it runs under the restore's locks). A restic
+      lock a backup finds (exit 11) is not removed while held (`_unlock`): it may be a live
+      lock of the old central or of one of its nodes; the backup fails as locked.
+    - **Maintenance (stage 9).** `request_forget`, `request_prune`, `request_check` and
+      `run_now` (manual pass) refuse with 409 `recovery_hold`; the routes that spend a step-up
+      code (delete a copy, delete an unknown snapshot) ask first (`refuse_if_held`), so a
+      refusal leaves the code usable; the after-round forget is not queued. An open pass stays
+      `waiting_for_rounds` while held (its forget, prune and checks: a whole window job holds
+      the repository lock across the three, and nothing touches the repositories before the
+      confirmation); windows that come meanwhile merge into it, and it starts at the first tick
+      after the confirmation. Any job already queued (forget, prune, check, window, catalog) is
+      deferred like a busy repository (reason `recovery_hold`) and skipped at its give-up time.
+      Checks are suspended too although the decision names only clean-up: `restic check` takes
+      the repository lock, and on a lock it finds (exit 11) the stale-lock procedure runs
+      `unlock --remove-all`, which could remove a live lock of the old central (a prune in
+      progress) or of one of its nodes.
     - **Catalog copies (this stage).** None is written while held (nor are old versions
       forgotten and pruned): the old central may still write and prune the same catalog
       repository. Due copies are dropped; "copy now" answers 409 `recovery_hold`; the
@@ -272,8 +277,9 @@ Owner (defaults adopted, work continues):
 3. ~~Should a restored central pause catalog copies and scheduled work until an admin confirms
    that it replaces the old one?~~ Answered by the owner on 11 Dec: rounds and clean-up stay
    suspended until an administrator confirms that the old central is off (Resolved 22).
-   Defaults adopted for what the decision does not name: backups by hand and catalog copies are
-   suspended too; restores and checks by hand are allowed.
+   Defaults adopted for what the decision does not name: backups by hand, integrity checks
+   (by hand too: they may remove restic locks) and catalog copies are suspended too; restores
+   are allowed.
 
 Technical: none blocking. Stage 5 must register its destination kinds and catalog targets;
 stage 6 the expected copies; stage 8 must call `notify_round_finished()`.
