@@ -1207,6 +1207,7 @@ const en = {
         definition_read_failed: "The definition could not be read again; version {value} is used.",
         metadata_retry: "The metadata could not be written; it is tried again every 10 minutes.",
         data_snapshot_mismatch: "The node reported a copy that is not its own for this backup: it was not kept.",
+        definition_only: "The stack has no volume or bind folder to copy (it has none, or all are excluded): only its definition was saved, the stack was not stopped.",
       },
     },
     progress: {
@@ -1241,6 +1242,7 @@ const en = {
       moreUnreadable: "{n} more not listed.",
       warnings: "Warnings",
       noCopy: "No copy was made.",
+      definitionOnly: "Definition only",
     },
     reasons: {
       no_destination: "No destination is set up for this stack. Add a destination, then start the backup again.",
@@ -1255,7 +1257,7 @@ const en = {
       grant_mismatch: "The repository could not be opened for this node, so the stack was not stopped. Refresh the inventory and try again.",
       inventory_failed: "The node did not send a fresh inventory. Check that its agent is running.",
       definition_missing: "The stack definition could not be read. Open the stack page and read it again.",
-      nothing_to_copy: "The stack has no volume or bind folder to copy (it has none, or all are excluded). Its definition stays saved in the catalogue.",
+      nothing_to_copy: "An earlier version made no copy because the stack had no volume or bind folder to copy. Such a stack now gets a copy of its definition only.",
       unsafe_path:
         "A bind folder or volume of the stack is a system folder or holds the data of Docker. Exclude it from the backup in the stack settings; the details name it.",
       stack_missing: "The stack is no longer on the node.",
@@ -1364,6 +1366,8 @@ const en = {
       incomplete: "Incomplete: {n} files not read",
       metaPending: "Metadata pending",
       metaPendingHint: "The data is saved; the stack description is written again every 10 minutes.",
+      definitionOnly: "Definition only",
+      definitionOnlyHint: "The stack had no volume or bind folder to copy: this copy holds its definition only. It recreates the stack on another node, without data.",
     },
     downtime: {
       title: "Downtime history",
@@ -2337,6 +2341,7 @@ const en = {
     modeDisabled: {
       in_place: "Not available: the stack's node is not connected.",
       full_stack: "Not available: no other node is connected.",
+      definition_only: "Not available: this copy holds the stack's definition only, with no data.",
     },
     states: {
       draft: "Draft",
@@ -2363,6 +2368,8 @@ const en = {
       items: "What to restore",
       create: "Create it (missing on the node)",
       newName: "New volume name",
+      definitionOnly: "Definition only",
+      definitionOnlyItems: "This copy holds the definition only: the stack is recreated with empty volumes.",
       node: "Node",
       portainer: "Portainer",
       origin: "Origin",
@@ -2492,6 +2499,7 @@ const en = {
       agent_outdated: "The agent on node {node} is too old for this restore.",
       items_ok: "{count} items selected.",
       nothing_selected: "Nothing is selected.",
+      definition_only: "The copy holds the definition only: no data is written.",
       volumes_created: "These volumes are missing on the node and will be created: {volumes}.",
       safety_copy_ok: "A safety copy can be made.",
       safety_copy_impossible: "No safety copy can be made of this stack: start only by skipping it.",

@@ -473,6 +473,54 @@ def test_full_stack_switch_and_claims(env: Env) -> None:
         assert r.status_code == 200 and r.json()["claims"][0]["kind"] == "remnant"
 
 
+def test_definition_only_copy_recreates_the_stack(env: Env) -> None:
+    """Owner decision of 11 Dec: a definition-only copy restores the whole stack on another
+    node with no data step; the other modes are refused."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        copy_id = add_copy(env.client, definition_only=True)
+        for mode in ("in_place", "new_volumes"):
+            r = env.client.post(
+                "/api/v1/restores",
+                json={
+                    "stack_id": env.stack_id(),
+                    "copy_id": str(copy_id),
+                    "mode": mode,
+                    "target_node_id": na.node_id,
+                },
+            )
+            assert r.status_code == 422 and r.json()["code"] == "definition_only_copy", r.text
+        a = FakeAgent(wa)
+        b = FakeAgent(wb, inventory=empty_inventory())
+        rid = plan(
+            env,
+            [a, b],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        body = env.restore(rid)
+        assert levels(body)["items"] == "green", body["checks"]
+        assert "restore.checks.definition_only" in [c["key"] for c in body["checks"]]
+        assert "red" not in levels(body).values(), body["checks"]
+        yellow = [c["id"] for c in body["checks"] if c["level"] == "yellow"]
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "accept_warnings": yellow},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", (body["failure_reason"], body["steps"])
+        assert not a.of_type("restore.data") and not b.of_type("restore.data")
+        assert b.of_type("restore.stack.recreate")
+        steps = {s["name"]: s["state"] for s in body["steps"]}
+        assert steps["data"] == "done" and steps["recreate"] == "done", steps
+
+
 def test_full_stack_rollback_gate(env: Env) -> None:
     na, nb = two_nodes(env)
     with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):

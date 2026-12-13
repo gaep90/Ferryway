@@ -145,6 +145,7 @@ export const STEP_MESSAGES = [
   "definition_read_failed",
   "metadata_retry",
   "data_snapshot_mismatch",
+  "definition_only",
 ] as const;
 export type StepMessage = (typeof STEP_MESSAGES)[number];
 

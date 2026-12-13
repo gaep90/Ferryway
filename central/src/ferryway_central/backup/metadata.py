@@ -157,6 +157,35 @@ def _tag_value(tags: Any, key: str) -> str | None:
     return None
 
 
+async def write_empty_data(
+    runtime: Runtime, repository_id: UUID, *, host: str, stack_id: UUID, op_tag: str
+) -> dict[str, Any]:
+    """The data snapshot of a definition-only copy (owner decision of 11 Dec): an empty tree,
+    tagged and hosted as the agent tags its own (``fw-stack``, ``fw-op``, ``fw-kind=data``,
+    the node's id), so retention, the orphan scan, the check and a recovery see an ordinary
+    copy. One already written for the operation (a crash before its result was stored) is
+    reused. Returns restic's summary with ``snapshot_id``; raises ``ResticError``,
+    ``StorageError`` or ``OSError``."""
+    restic = runtime.backup_storage.restic(repository_id)
+    stack_tag = f"fw-stack={stack_id}"
+    for snap in await restic.snapshots([f"fw-op={op_tag}", "fw-kind=data"]):
+        if str(snap.get("hostname", "")) == host and stack_tag in (snap.get("tags") or []):
+            return {"snapshot_id": str(snap.get("id", "")), "reused": True}
+    root = runtime.settings.metadata_dir
+    async with _tree_lock:
+        await asyncio.to_thread(_empty_tree, root)
+        return dict(
+            await restic.backup(
+                root, host=host, tags=[stack_tag, f"fw-op={op_tag}", "fw-kind=data"], parent=None
+            )
+        )
+
+
+def _empty_tree(root: Path) -> None:
+    _clear(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
 async def write(runtime: Runtime, copy_id: UUID) -> str:
     """Write (or adopt) the metadata snapshot of a copy; returns its id. The copy row is
     updated (``ok`` with the id, or the error and one more attempt). Raises

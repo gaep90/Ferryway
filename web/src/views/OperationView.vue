@@ -402,6 +402,9 @@ async function onClosed() {
                 <UiBadge :tone="op.copy.complete ? 'success' : 'warning'" data-testid="result-complete">
                   {{ op.copy.complete ? t("activity.result.complete") : t("activity.result.incomplete") }}
                 </UiBadge>
+                <UiBadge v-if="op.copy.definition_only" tone="info" class="ml-1" data-testid="result-definition-only">
+                  {{ t("activity.result.definitionOnly") }}
+                </UiBadge>
               </dd>
             </div>
           </dl>

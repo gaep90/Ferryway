@@ -714,7 +714,10 @@ class BackupService:
         except PrepareFailedError as err:
             await self._fail_unsent(op_id, err.code, str(err), err.subject)
             return True
-        await self._send(op_id, repo, plan)
+        if plan.get("definition_only"):
+            await self._definition_only(op_id, repo, plan)
+        else:
+            await self._send(op_id, repo, plan)
         return True
 
     async def _wait_final(self, op_id: UUID, timeout: timedelta) -> str | None:
@@ -801,6 +804,7 @@ class BackupService:
                     BackupCopy.stack_id == stack_id,
                     BackupCopy.repository_id == repo.id,
                     BackupCopy.status.in_(LIVE_COPY_STATES),  # stage 9: never a forgotten one
+                    BackupCopy.definition_only.is_(False),  # an empty tree is no parent
                 )
                 .order_by(BackupCopy.created_at.desc())
                 .limit(1)
@@ -816,18 +820,9 @@ class BackupService:
                 "definition_version_id": str(version.id),
                 "definition_version": version.version,
             }
-        if not volumes and not binds:
-            # Stage 6 design, nothing to copy: no data copy is made (the definition stays in
-            # the catalogue and its copies). The message tells the two cases apart.
-            has_data = any(
-                c.kind in (ComponentKind.VOLUME.value, ComponentKind.BIND.value) for c in comps
-            )
-            raise PrepareFailedError(
-                "nothing to copy: every volume and bind folder of the stack is excluded"
-                if has_data
-                else "nothing to copy: the stack has no volume and no bind folder",
-                code="nothing_to_copy",
-            )
+        # Owner decision of 11 Dec: a stack with nothing to copy (no volume or bind folder, or
+        # all excluded) still gets a copy, with its definition only (_definition_only).
+        plan["definition_only"] = not volumes and not binds
         if not containers:
             raise PrepareFailedError("the stack has no container", code="stack_missing")
         storage = self.runtime.backup_storage
@@ -959,6 +954,107 @@ class BackupService:
             await self._to_unknown([op_id], "node_disconnected")
         del frame
         log.info("backup %s sent to node %s", op_id, node_id)
+
+    async def _definition_only(
+        self, op_id: UUID, repo: RepositoryRef, plan: dict[str, Any]
+    ) -> None:
+        """A copy of a stack with nothing to copy (owner decision of 11 Dec; stage 6 design,
+        "Definition-only copy"). No frame goes to the node and the stack is never stopped: the
+        central writes an empty data snapshot with the agent's tags and host
+        (:func:`metadata.write_empty_data`), then applies the result as an agent's, so the copy
+        row, the alerts, the round and the metadata snapshot (the definition) follow the usual
+        path. The operation stays ``pending`` (its locks held) until the result is applied: a
+        crash in between leaves it queued, and the next run reuses the snapshot."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id, with_for_update=True, populate_existing=True)
+            if op is None or op.status != OperationStatus.PENDING.value:
+                await locks.release(db, op_id)  # finalized meanwhile (cancel, expiry)
+                await db.commit()
+                return
+            if op.cancel_requested_at is not None:
+                await self._finalize(db, op, OperationStatus.CANCELLED, "cancelled", now=now)
+                await db.commit()
+                return
+            problem = await self._recheck(db, op)
+            if problem is not None:
+                await self._finalize(
+                    db, op, OperationStatus.SKIPPED, problem[0], detail=problem[1], now=now
+                )
+                await self._audit_end(db, op)
+                await db.commit()
+                return
+            notes = plan.pop("notes", [])
+            op.params = {**(op.params or {}), **plan, "retry_at": None}
+            if notes:
+                await self._set_step(db, op.id, "prepare", StepState.RUNNING, "; ".join(notes))
+            node_id, stack_id = op.node_id, op.stack_id
+            assert stack_id is not None
+            await db.commit()
+        started = utcnow()
+        try:
+            async with LOCKS.central_writer(repo.id):
+                summary = await metadata.write_empty_data(
+                    self.runtime, repo.id, host=str(node_id), stack_id=stack_id, op_tag=str(op_id)
+                )
+        except RepositoryBusyError:
+            await self._fail_unsent(op_id, "repository_busy", "the repository is being maintained")
+            return
+        except (ResticError, StorageError, OSError) as err:
+            code = getattr(err, "code", "") or "restic_failed"
+            if isinstance(err, ResticError):
+                code = "repository_locked" if code == "locked" else "restic_failed"
+            message = "the definition could not be written to the destination"
+            log.warning("backup %s: %s (%s)", op_id, message, code)
+            await self._fail_unsent(op_id, code, message)
+            return
+        snapshot = str(summary.get("snapshot_id") or "")
+        if not m.snapshot_id_ok(snapshot):
+            await self._fail_unsent(op_id, "restic_failed", "restic reported no snapshot id")
+            return
+        at = _ms(utcnow())
+        steps = [
+            pb.BackupStepEvent(operation_id=str(op_id), step=name, state=state, at_unix_ms=at)
+            for name, state in (
+                ("prepare", "done"),
+                ("stop", "skipped"),
+                ("copy", "done"),
+                ("start", "skipped"),
+                ("health", "skipped"),
+            )
+        ]
+        steps[2].detail = "definition_only"
+
+        def number(key: str) -> int:
+            value = summary.get(key)
+            return value if isinstance(value, int) and value > 0 else 0
+
+        duration = summary.get("total_duration")
+        br = pb.BackupResult(
+            snapshot_id=snapshot,
+            complete=True,
+            stack_touched=False,
+            restic_exit_code=0,
+            steps=steps,
+            summary=pb.BackupResticSummary(
+                total_files_processed=number("total_files_processed"),
+                total_bytes_processed=number("total_bytes_processed"),
+                data_added=number("data_added"),
+                data_added_packed=number("data_added_packed"),
+                total_duration_s=float(duration) if isinstance(duration, int | float) else 0.0,
+                backup_start=str(summary.get("backup_start") or ""),
+                backup_end=str(summary.get("backup_end") or ""),
+            ),
+        )
+        await self._apply_result(
+            node_id,
+            op_id,
+            pb.OPERATION_OUTCOME_SUCCEEDED,
+            "",
+            br,
+            definition_only=True,
+            sent_at=started,
+        )
 
     async def _repository_url(self, repo: RepositoryRef) -> str:
         """``https://<agent endpoint>/repo/<destination>/<repository>/``: the same host and
@@ -1173,8 +1269,13 @@ class BackupService:
         outcome: int,
         detail: str,
         br: pb.BackupResult | None,
+        *,
+        definition_only: bool = False,
+        sent_at: datetime | None = None,
     ) -> bool:
-        """Store a result once; True when the agent may forget it (stored now or before)."""
+        """Store a result once; True when the agent may forget it (stored now or before).
+        ``definition_only``: the central's own result of a definition-only copy, whose write
+        began at ``sent_at``."""
         now = utcnow()
         copy_id: UUID | None = None
         alerts: list[tuple[str, Any]] = []
@@ -1188,6 +1289,11 @@ class BackupService:
                 return True
             summary = m.result_summary(outcome, detail, br)
             summary["from_agent"] = True
+            if definition_only:
+                if op.status != OperationStatus.PENDING.value:
+                    return True  # finalized while the snapshot was written (cancel, expiry)
+                summary["definition_only"] = True
+                op.sent_at = sent_at or now
             late = op.status in m.FINAL
             state = OperationStatus(m.outcome_state(outcome))
             failure = summary.get("failure")
@@ -1255,6 +1361,7 @@ class BackupService:
                     existing_copy.definition_version_id = (
                         existing_copy.definition_version_id or version_id
                     )
+                    existing_copy.definition_only = existing_copy.definition_only or definition_only
                 if existing is None and br is not None:
                     copy = BackupCopy(
                         stack_id=op.stack_id,
@@ -1275,6 +1382,7 @@ class BackupService:
                         status=CopyStatus.META_PENDING.value,
                         created_at=now,
                         restore_id=op.restore_id,
+                        definition_only=definition_only,
                     )
                     try:
                         async with db.begin_nested():
@@ -2122,6 +2230,7 @@ class BackupService:
                 downtime_ms=downtime if isinstance(downtime, int) else None,
                 status=CopyStatus.META_PENDING.value,
                 created_at=now,
+                definition_only=bool(params.get("definition_only")),
             )
             try:
                 async with db.begin_nested():

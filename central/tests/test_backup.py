@@ -45,6 +45,7 @@ from tests.helpers import (
 from tests.stage4 import answer_reads
 from tests.stage6 import (
     DEST_ID,
+    EMPTY,
     META,
     READS,
     REPO_ID,
@@ -560,6 +561,151 @@ def test_destination_unreachable_fails_before_stop(env: Env, node: EnrolledNode)
         assert steps["prepare"] == "failed" and steps["stop"] == "skipped"
         assert env.alerts.events == [("failed", "destination_unreachable")]
         assert env.rows(select(ResourceLock)) == []
+
+
+def exclude_all_data(env: Env, key: str) -> None:
+    """Exclude every choosable volume and bind folder of a stack."""
+    stack = env.client.get(f"/api/v1/stacks/{env.stacks[key]['id']}").json()
+    for comp in stack["components"]:
+        if comp["kind"] in ("volume", "bind") and comp["choosable"]:
+            r = env.client.patch(
+                f"/api/v1/stacks/{stack['id']}/components/{comp['id']}", json={"included": False}
+            )
+            assert r.status_code == 200, r.text
+
+
+def serve_reads_until(env: Env, ws: WebSocketTestSession, op_id: str, state: str) -> dict[str, Any]:
+    """Answer the preparation reads until the operation reaches ``state``; no backup operation
+    may reach the node (a definition-only copy is written by the central)."""
+    for _ in range(100):
+        with pytest.raises(TimeoutError):  # a backup frame would fail here
+            serve_until_backup(ws, timeout=0.2)
+        body = env.op(op_id)
+        if body["state"] == state:
+            return body
+    raise AssertionError(f"operation not {state}: {env.op(op_id)['state']}")
+
+
+def test_definition_only_copy(env: Env, node: EnrolledNode) -> None:
+    """Owner decision of 11 Dec: a stack with nothing to copy (here its only volume excluded,
+    the other bind a system path) still gets a copy: the central writes an empty data snapshot
+    with the agent's tags, then the metadata snapshot with the definition. No frame reaches
+    the node and the stack is never stopped."""
+    key = "container:tool-example"
+    stack_id = None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        stack_id = env.stacks[key]["id"]
+        exclude_all_data(env, key)
+        op_id = env.start(key)["operation_id"]
+        serve_reads_until(env, ws, op_id, "succeeded")
+
+        def meta_done() -> bool:
+            b = env.op(op_id)
+            return bool(b["copy"] and b["copy"]["status"] == "ok")
+
+        wait_until(meta_done)
+        body = env.op(op_id)
+        assert body["failure_reason"] is None and body["downtime_ms"] is None
+        assert body["result"]["stack_touched"] is False
+        assert body["result"]["definition_only"] is True
+        assert body["copy"]["definition_only"] is True
+        assert body["copy"]["data_snapshot_id"] == EMPTY
+        assert body["copy"]["meta_snapshot_id"] == META
+        assert {s["name"]: s["state"] for s in body["steps"]} == {
+            "prepare": "done",
+            "stop": "skipped",
+            "copy": "done",
+            "start": "skipped",
+            "health": "skipped",
+            "metadata": "done",
+            "close": "done",
+        }
+        assert {s["name"]: s["message"] for s in body["steps"]}["copy"] == "definition_only"
+        backups = [c[1] for c in env.storage.restic_.calls if c[0] == "backup"]
+        assert [b["tags"] for b in backups] == [
+            [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data"],
+            [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=meta"],
+        ]
+        assert {b["host"] for b in backups} == {node.node_id}
+        manifest = manifest_of(env.storage.restic_.trees[0])
+        assert manifest["data_snapshot_id"] == EMPTY and manifest["items"] == []
+        bundle = json.loads(env.storage.restic_.trees[0]["definition/bundle.json"])
+        assert "docker" in bundle
+        assert env.rows(select(ResourceLock)) == []
+        assert env.rows(select(DataGrant)) == []  # the node never had access
+        copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
+        assert [(c["definition_only"], c["status"]) for c in copies] == [(True, "ok")]
+        # The next copy writes again (no parent from an empty tree) and is a second copy.
+        env.storage.restic_.snapshots_result.clear()
+        op2_id = env.start(key)["operation_id"]
+        serve_reads_until(env, ws, op2_id, "succeeded")
+    assert env.alerts.events == []
+    assert env.alerts.resolved == ["succeeded", "complete", "succeeded", "complete"]
+
+
+def test_definition_only_copy_is_never_a_parent(env: Env, node: EnrolledNode) -> None:
+    """A data copy after a definition-only one takes the last data copy as parent."""
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        op = serve_until_backup(ws)
+        accept(ws, op)
+        send(ws, pb.Frame(operation_result=backup_result(op_id)))
+        env.wait_state(op_id, "succeeded")
+        stack = env.client.get(f"/api/v1/stacks/{env.stacks['compose:example']['id']}").json()
+        included = [
+            c for c in stack["components"] if c["kind"] in ("volume", "bind") and c["choosable"]
+        ]
+        exclude_all_data(env, "compose:example")
+        op2_id = env.start()["operation_id"]
+        serve_reads_until(env, ws, op2_id, "succeeded")
+        for comp in included:
+            env.client.patch(
+                f"/api/v1/stacks/{stack['id']}/components/{comp['id']}", json={"included": None}
+            )
+        env.start()
+        op3 = serve_until_backup(ws)
+        assert op3.backup.parent_snapshot_id == SNAP_1
+
+
+def test_definition_only_copy_write_fails(env: Env, node: EnrolledNode) -> None:
+    """The empty data snapshot cannot be written: failed before any copy, stack untouched."""
+    env.storage.restic_.fail_backup = "the destination does not answer"
+    key = "container:tool-example"
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        exclude_all_data(env, key)
+        op_id = env.start(key)["operation_id"]
+        body = serve_reads_until(env, ws, op_id, "failed")
+        assert body["failure_reason"] == "restic_failed"
+        assert body["result"]["stack_touched"] is False and body["copy"] is None
+        assert "does not answer" not in json.dumps(body)
+        assert env.alerts.events == [("failed", "restic_failed")]
+        assert env.rows(select(ResourceLock)) == []
+        assert env.rows(select(BackupCopy)) == []
+
+
+def test_definition_only_copy_reuses_its_snapshot(env: Env, node: EnrolledNode) -> None:
+    """A crash after the empty data snapshot was written leaves the operation queued; the
+    next run finds the snapshot by its tags and records it instead of writing another."""
+    key = "container:tool-example"
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        exclude_all_data(env, key)
+        stack_id = env.stacks[key]["id"]
+        op_id = env.start(key)["operation_id"]
+        env.storage.restic_.snapshots_result.append(
+            {
+                "id": EMPTY,
+                "hostname": node.node_id,
+                "tags": [f"fw-stack={stack_id}", f"fw-op={op_id}", "fw-kind=data"],
+            }
+        )
+        body = serve_reads_until(env, ws, op_id, "succeeded")
+        assert body["copy"]["data_snapshot_id"] == EMPTY
+        tags = [c[1]["tags"] for c in env.storage.restic_.calls if c[0] == "backup"]
+        assert all("fw-kind=data" not in t for t in tags)
 
 
 def test_no_destination_by_default(env: Env, node: EnrolledNode) -> None:

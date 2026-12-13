@@ -290,8 +290,11 @@ destinations; nodes never see their credentials.
 Each stack (or standalone container) gets its own encrypted restic repository. A backup stops the
 stack in reverse dependency order, copies the included volumes and bind folders, and restarts the
 containers that were running, in every case, then checks that they are healthy. The most severe
-alert is raised if a stack does not come back. Retention, pruning, integrity checks and secondary
-copies run on the central. Copies can also be started by hand.
+alert is raised if a stack does not come back. A stack with nothing to copy (no volume or bind
+folder, or all of them excluded) is not stopped: its copy holds the definition only, and it can
+recreate the stack on another node. A copy with unreadable files is marked incomplete and makes
+its round count as failed, so the success heartbeat is not sent. Retention, pruning, integrity
+checks and secondary copies run on the central. Copies can also be started by hand.
 
 ### Schedules (planned)
 

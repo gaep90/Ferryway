@@ -765,11 +765,26 @@ Integrator notes are marked **(integrator)**.
     The check above runs under the repository lock; since the stage 7 integration the
     database also refuses it (revision `0008`, unique index on `(repository_id,
     data_snapshot_id)`).
-31. **(fixer, 11 Dec) Nothing to copy.** A stack with no volume and no bind folder, or with
-    all of them excluded, fails the preparation with `nothing_to_copy` (stack untouched), and
-    the agent refuses the same case. The message tells the two cases apart. Its definition is
-    still saved: every version lives in the catalogue, which is copied to every destination.
-    Owner question 3 (a definition-only copy in the stack's repository).
+31. **Definition-only copy** (owner decision of 11 Dec, replacing the earlier `nothing_to_copy`
+    failure). A stack with no volume and no bind folder, or with all of them excluded, still
+    gets a copy in every round and on a manual backup. The preparation runs as usual
+    (inventory, definition read, repository, free space); then no frame goes to the node and
+    the stack is never stopped. The central writes an empty data snapshot itself
+    (`metadata.write_empty_data`: the emptied metadata tree, tags `fw-stack`, `fw-op`,
+    `fw-kind=data`, host = the node id, exactly as the agent tags its own), then applies a
+    synthesized result through the normal result handler: copy row with `definition_only =
+    true` (track-local revision `dec_decA_0001`), `succeeded`, steps prepare done, stop/start/
+    health skipped, copy done with message `definition_only`, no downtime, no grant, the usual
+    alerts resolved, then the metadata snapshot with the definition and a manifest with no data
+    item. Because a data snapshot exists, retention, the orphan scan, the check and a recovery
+    from the repositories treat the copy like any other. The operation stays `pending` (locks
+    held) until the result is stored: a crash leaves it queued and the next run reuses the
+    snapshot found by its `fw-op` tag. A definition-only copy is never the parent of a data
+    copy. A failed write fails the backup before any copy (`restic_failed`,
+    `repository_locked`, a storage code or `repository_busy`). The agent still refuses a frame
+    with nothing to copy (`INVALID`): the central never sends one. Restore: only mode 3 (the
+    whole stack on another node); modes 1 and 2 are refused (`definition_only_copy`), the
+    items check is green (`restore.checks.definition_only`) and the `data` step is skipped.
 32. **(fixer, 11 Dec) Metadata errors.** Any error of a metadata attempt (not only restic,
     storage or file errors) counts as a failed attempt: the step ends `failed`, the copy keeps
     `meta_pending` with a fixed message (only the error type is logged), and one copy's error
@@ -868,11 +883,8 @@ from the review and have a default in the code):
 2. A bind-backed local volume (`type=none,o=bind,device=<dir>`) is copied like a bind when its
    directory is not a system path. Alternative: treat it as "recreate only" like a network volume.
    Default: copy.
-3. A stack with nothing to copy (no volume or bind folder, or all excluded) gets no copy
-   (`nothing_to_copy`); its definition is kept in the catalogue and its copies. Alternative: a
-   definition-only copy written by the central into the stack's repository, so the stack can be
-   recreated on another node from the repository alone (needs a copy with no data snapshot in
-   the schema and the restore). Default: no copy.
+3. ~~A stack with nothing to copy gets no copy~~: settled by the owner (11 Dec), it gets a
+   definition-only copy (item 31).
 
 Technical:
 1. The 5-minute repository-unreachable grace is a proposal. restic was still retrying 90 s after the repository went away (B3 §12) and, in a manual probe with no kept log, still after 373 s; when it gives up on its own is not measured.

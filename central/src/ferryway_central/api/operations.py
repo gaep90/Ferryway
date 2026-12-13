@@ -104,6 +104,7 @@ class CopyRef(BaseModel):
     complete: bool
     size_bytes: int | None
     data_added_bytes: int | None
+    definition_only: bool = False
 
 
 class OperationDetailOut(OperationOut):
@@ -276,6 +277,7 @@ async def get_operation(
             complete=copy.complete,
             size_bytes=copy.size_bytes,
             data_added_bytes=copy.data_added_bytes,
+            definition_only=copy.definition_only,
         )
         if copy is not None
         else None,

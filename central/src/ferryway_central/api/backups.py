@@ -92,6 +92,9 @@ class CopyOut(BaseModel):
     """End of the 14 days of a copy made before a restore."""
     warnings: list[str] = []
     forgotten_at: datetime | None = None
+    definition_only: bool = False
+    """The stack had nothing to copy: the copy holds its definition only (owner decision of
+    11 Dec); restored as a whole stack only."""
 
 
 @router.get("/stacks/{stack_id}/copies")
@@ -138,6 +141,7 @@ async def list_copies(
                 duration_s=c.duration_s,
                 complete=c.complete,
                 unreadable_count=c.unreadable_count,
+                definition_only=c.definition_only,
                 downtime_ms=c.downtime_ms,
                 status=c.status,
                 created_at=c.created_at,

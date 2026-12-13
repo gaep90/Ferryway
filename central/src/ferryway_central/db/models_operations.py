@@ -183,6 +183,10 @@ class BackupCopy(Entity):
     """Stage 9 warning codes: ``copy_time_mismatch``, ``meta_missing``."""
     restore_id: Mapped[UUID | None]
     """The restore whose safety copy this is (``pre_restore``; stage 10)."""
+    definition_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    """A stack with nothing to copy (owner decision of 11 Dec): the data snapshot is an empty
+    one the central wrote itself, the metadata snapshot holds the definition. Never a parent
+    of a data copy; restored as a whole stack only."""
 
 
 Index(

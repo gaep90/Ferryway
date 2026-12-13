@@ -1341,3 +1341,17 @@ and are fixed:
 2. **A completed rollback showed as failed.** After a rollback whose origin start was healthy,
    the parent closed with `done="origin_start"`, which is not a step name, so the `rollback`
    step was still running at the close and was marked `failed`. It is now marked `done`.
+
+## Definition-only copies (owner decision of 11 Dec)
+
+A stack with nothing to copy gets a copy that holds its definition only (stage 6 design item
+31): `backup_copies.definition_only`, an empty data snapshot written by the central and the
+usual metadata snapshot. Such a copy recreates the stack on another node (mode 3) and nothing
+else:
+
+- `create_plan` refuses modes 1 and 2 with `definition_only_copy` (422); the wizard marks the
+  copy "Definition only" and disables those two modes with the reason.
+- The items check is green with `restore.checks.definition_only` instead of the red
+  `nothing_selected`; network volumes still come as recreate-only items.
+- The `data` step finds no data item, writes nothing and goes on to `recreate` (no
+  `restore.data` child); the recreated stack starts with empty volumes.

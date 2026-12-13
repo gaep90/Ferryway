@@ -1206,6 +1206,7 @@ const it: MessageSchema = {
         definition_read_failed: "Non è stato possibile rileggere la definizione; si usa la versione {value}.",
         metadata_retry: "Non è stato possibile scrivere i metadati; si riprova ogni 10 minuti.",
         data_snapshot_mismatch: "Il nodo ha indicato una copia che non è sua per questo backup: non è stata tenuta.",
+        definition_only: "Lo stack non ha volumi né cartelle in bind da copiare (non ne ha, o sono tutti esclusi): è stata salvata solo la sua definizione, lo stack non è stato fermato.",
       },
     },
     progress: {
@@ -1240,6 +1241,7 @@ const it: MessageSchema = {
       moreUnreadable: "Altri {n} non elencati.",
       warnings: "Avvisi",
       noCopy: "Nessuna copia è stata fatta.",
+      definitionOnly: "Solo definizione",
     },
     reasons: {
       no_destination: "Per questo stack non c'è una destinazione. Aggiungi una destinazione, poi avvia di nuovo il backup.",
@@ -1254,7 +1256,7 @@ const it: MessageSchema = {
       grant_mismatch: "Non è stato possibile aprire il repository per questo nodo, quindi lo stack non è stato fermato. Aggiorna l'inventario e riprova.",
       inventory_failed: "Il nodo non ha inviato un inventario aggiornato. Controlla che il suo agente sia in esecuzione.",
       definition_missing: "Non è stato possibile leggere la definizione dello stack. Apri la pagina dello stack e leggila di nuovo.",
-      nothing_to_copy: "Lo stack non ha volumi né cartelle in bind da copiare (non ne ha, o sono tutti esclusi). La sua definizione resta salvata nel catalogo.",
+      nothing_to_copy: "Una versione precedente non ha fatto la copia perché lo stack non aveva volumi né cartelle in bind da copiare. Ora uno stack così riceve una copia con la sola definizione.",
       unsafe_path:
         "Una cartella bind o un volume dello stack è una cartella di sistema o contiene i dati di Docker. Escludilo dal backup nelle impostazioni dello stack; i dettagli indicano quale.",
       stack_missing: "Lo stack non è più sul nodo.",
@@ -1363,6 +1365,8 @@ const it: MessageSchema = {
       incomplete: "Incompleta: {n} file non letti",
       metaPending: "Metadati in attesa",
       metaPendingHint: "I dati sono salvati; la descrizione dello stack viene riscritta ogni 10 minuti.",
+      definitionOnly: "Solo definizione",
+      definitionOnlyHint: "Lo stack non aveva volumi né cartelle in bind da copiare: questa copia contiene solo la sua definizione. Ricrea lo stack su un altro nodo, senza dati.",
     },
     downtime: {
       title: "Storico dei fermi",
@@ -2336,6 +2340,7 @@ const it: MessageSchema = {
     modeDisabled: {
       in_place: "Non disponibile: il nodo dello stack non è collegato.",
       full_stack: "Non disponibile: nessun altro nodo è collegato.",
+      definition_only: "Non disponibile: questa copia contiene solo la definizione dello stack, senza dati.",
     },
     states: {
       draft: "Bozza",
@@ -2362,6 +2367,8 @@ const it: MessageSchema = {
       items: "Cosa ripristinare",
       create: "Crealo (manca sul nodo)",
       newName: "Nome del nuovo volume",
+      definitionOnly: "Solo definizione",
+      definitionOnlyItems: "Questa copia contiene solo la definizione: lo stack viene ricreato con volumi vuoti.",
       node: "Nodo",
       portainer: "Portainer",
       origin: "Origine",
@@ -2491,6 +2498,7 @@ const it: MessageSchema = {
       agent_outdated: "L'agente sul nodo {node} è troppo vecchio per questo ripristino.",
       items_ok: "{count} elementi scelti.",
       nothing_selected: "Non è scelto niente.",
+      definition_only: "La copia contiene solo la definizione: non vengono scritti dati.",
       volumes_created: "Questi volumi mancano sul nodo e verranno creati: {volumes}.",
       safety_copy_ok: "Si può fare una copia di sicurezza.",
       safety_copy_impossible: "Di questo stack non si può fare una copia di sicurezza: si può avviare solo saltandola.",
