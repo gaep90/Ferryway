@@ -41,7 +41,6 @@ class Delivery:
     headers: dict[str, str]  # names in lower case
     body: bytes
     at: float  # time.monotonic() at arrival
-    test: bool = False  # arrived during a channel test
 
     @property
     def event(self) -> str | None:
@@ -67,6 +66,8 @@ class AlertSink:
         self.bot_token = "123456789:" + secrets.token_urlsafe(30)
         self.channel_ids: dict[str, str] = {}
         self.restored_at: float | None = None  # set by mark_restore
+        # time.monotonic() of each channel test asked (each sends one message per channel).
+        self.tests: list[float] = []
         lock = threading.Lock()
         deliveries = self.deliveries
 
@@ -138,18 +139,17 @@ class AlertSink:
         """Each channel's test message, received with its secrets: the webhook's header value
         and HMAC signature, the bot token in the Bot API path."""
         first = len(self.deliveries)
+        self.tests.append(time.monotonic())
         for kind, channel_id in self.channel_ids.items():
             result = ctx.api.call("POST", f"/alerts/channels/{channel_id}/test")
             assert result["ok"] is True, (kind, result)
         new = self.deliveries[first:]
-        for d in new:
-            d.test = True
-        got = {d.channel for d in new}
-        assert got == {"webhook", "telegram"}, got
-        hook = next(d for d in new if d.channel == "webhook")
+        hook = next((d for d in new if d.event == "test"), None)
+        assert hook is not None, "the webhook test did not arrive"
         assert hook.headers.get("x-e2e-token") == self.hook_header, "custom header not sent"
         assert hook.headers.get("x-ferryway-signature", "").startswith("sha256="), hook.headers
-        tg = next(d for d in new if d.channel == "telegram")
+        tg = next((d for d in new if d.channel == "telegram"), None)
+        assert tg is not None, "the Telegram test did not arrive"
         assert tg.path == f"/tg/bot{self.bot_token}/sendMessage", "unexpected Bot API path"
         assert json.loads(tg.body)["chat_id"] == CHAT_ID
 
@@ -164,16 +164,24 @@ class AlertSink:
         self.test_channels(ctx)
         log("alert channels: both tested again after the restore from the catalog")
 
+    def real(self, channel: str, since: float = 0.0) -> int:
+        """Deliveries on ``channel`` since ``since`` that are not channel tests: told apart by
+        the event on the webhook (JSON), by count on Telegram (plain text; each test asked
+        since then sent one message)."""
+        got = [d for d in self.deliveries if d.channel == channel and d.at >= since]
+        if channel == "webhook":
+            return sum(1 for d in got if d.event != "test")
+        return len(got) - sum(1 for t in self.tests if t >= since)
+
     def wait_real(self, event: str, timeout: float = 120) -> None:
         """A real alert after the restore on both channels: ``event`` on the webhook (its JSON
-        names the event), and any alert other than a test on Telegram (plain text)."""
+        names the event), and one more message than the tests on Telegram."""
         assert self.restored_at is not None, "mark_restore first"
         since = self.restored_at
 
         def arrived() -> bool:
-            real = [d for d in self.deliveries if d.at >= since and not d.test]
-            hook = any(d.event == event for d in real)
-            return hook and any(d.channel == "telegram" for d in real)
+            hook = any(d.event == event for d in self.deliveries if d.at >= since)
+            return hook and self.real("telegram", since) > 0
 
         wait_for(f"the {event} alert on both channels", arrived, timeout, every=1)
 
@@ -181,9 +189,8 @@ class AlertSink:
         kinds = ("webhook", "telegram")
         by_channel = {k: [d for d in self.deliveries if d.channel == k] for k in kinds}
         if full_run:
-            for kind, items in by_channel.items():
-                real = [d for d in items if not d.test]
-                assert real, f"no alert delivered to the {kind} channel besides its tests"
+            for kind in kinds:
+                assert self.real(kind) > 0, f"no alert to the {kind} channel besides its tests"
         if self.restored_at is not None:
             since = self.restored_at
             for kind, items in by_channel.items():

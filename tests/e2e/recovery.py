@@ -62,6 +62,7 @@ from backup import (
     Ctx,
     NodeFiles,
     back_up,
+    data_request,
     repository_of,
     wait_final,
 )
@@ -382,6 +383,20 @@ def check_revoked(ctx: Ctx, before: dict[str, Any], full_run: bool) -> int:
         assert state["status"] == "revoked" and not state["connected"], state
         code, reason = channel_refusal(node.pem)
         assert code == CLOSE_REFUSED and "revoked" in reason, (node.name, code, reason)
+        # The data path on the node's own repositories, as in P3. Without a backup in progress
+        # any node is refused there (no grant): the channel's "revoked" above is what tells.
+        own = [
+            r
+            for key, sid in ctx.stacks.items()
+            if key in ctx.repos
+            for r in ctx.api.call("GET", f"/repositories?stack_id={sid}")
+            if r["node_name"] == node.name
+        ]
+        if full_run:
+            assert own, f"no repository of revoked node {node.name} to try"
+        for r in own:
+            path = f"/repo/{r['destination_id']}/{r['id']}/config"
+            assert data_request(node.pem, "GET", path) == 403, (node.name, path)
     return len(revoked)
 
 
