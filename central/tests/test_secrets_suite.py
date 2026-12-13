@@ -65,7 +65,7 @@ from tests.leak_scan import (
 )
 from tests.recovery_fixtures import needs_restic, registry_reset
 from tests.restore_fixtures import FakeAgent, add_copy, default_answer, pump
-from tests.stage6 import agent_session, backup_result, call, runtime_of, serve_until_backup
+from tests.stage6 import READS, agent_session, backup_result, call, runtime_of, serve_until_backup
 from tests.test_backup import Env as BackupEnv
 from tests.test_backup import accept, env, node, password, setup_node
 
@@ -486,6 +486,19 @@ def test_round_backup_restore_secrets(
     with fake_receiver() as rx, agent_session(env.agent, node) as (ws, _welcome):
         setup_node(env, ws)
         stack_id = env.stacks["compose:example"]["id"]
+        # The definitions the agent sent carry the definition canaries (all but the Portainer
+        # ones), and central kept them.
+        sent = b"".join(result.SerializeToString() for result in READS.values())
+        portainer_only = {sx.PORTAINER_ENV_SECRET, sx.PEM_SECRET}
+        absent = [
+            i for i, v in enumerate(sx.ALL) if v not in portainer_only and v.encode() not in sent
+        ]
+        assert absent == [], f"definition canaries not sent (positions in sx.ALL): {absent}"
+        for stack in env.stacks.values():
+            versions = client.get(f"/api/v1/stacks/{stack['id']}/definitions").json()
+            assert versions, stack["key"]
+            for v in versions:
+                client.get(f"/api/v1/stacks/{stack['id']}/definitions/{v['version']}")
         host = rx.url.removeprefix("http://")
         ok_url = f"{rx.url}/api/push/{PING_OK_TOKEN}?status=up&msg=OK"
         ko_url = f"http://monitor:{PING_KO_PASSWORD}@{host}/api/push/{PING_KO_TOKEN}?status=down"
