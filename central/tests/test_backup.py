@@ -130,8 +130,19 @@ def env(
         storage, alerts = FakeStorage(runtime=runtime), RecordingAlerts()
         runtime.backup_storage = storage
         runtime.backup_alerts = alerts
+        call(client, _no_startup_round, runtime, c)
         with agent_client(client) as agent:
             yield Env(client, agent, admin, c, storage, alerts)
+
+
+async def _no_startup_round(runtime: Any, c: Clock) -> None:
+    """The first sweep, 5 s after the start, runs a metadata round and an orphan scan of its own.
+    On a loaded machine it lands in the middle of a test and counts one more attempt, scan or
+    copy. A round already started ends here; the next one waits for the clock to move 10
+    minutes (or for ``recover``), as the tests that call ``_meta_round`` themselves expect."""
+    assert runtime.backups is not None
+    runtime.backups._last_meta_retry = c()
+    await runtime.backups.idle()
 
 
 def setup_node(env: Env, ws: WebSocketTestSession) -> None:

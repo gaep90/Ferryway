@@ -736,14 +736,18 @@ async def test_refusals(setup: Setup) -> None:
         )
         await db.delete(await db.get(Operation, backup_op.id))
         await db.commit()
-    # Maintenance runs on the new repository (in-memory mark).
-    target = await s.target()
-    assert target is not None
+    # The refused request took the new repository row it created with it.
+    assert await s.target() is None
+    # Maintenance runs on the new repository (in-memory mark): a row that was there before the
+    # request, so it stays after the refusal.
+    target = await repositories.repository_row(s.runtime, s.stack_id, s.new_dest)  # type: ignore[arg-type]
     LOCKS.mark(target.id)
     try:
         assert await code() == "repository_busy"
     finally:
         LOCKS.release(target.id)
+    kept = await s.target()
+    assert kept is not None and kept.id == target.id
     # A round runs.
     rounds = Rounds()
     rounds.running = True

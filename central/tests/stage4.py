@@ -167,7 +167,14 @@ def wait_operation(client: TestClient, op_id: str, status: str = "succeeded") ->
         body = r.json()
         return bool(body["status"] == status)
 
-    wait_until(done)
+    try:
+        wait_until(done)
+    except AssertionError:
+        # Say where it stopped: a slow machine leaves it open, a bug usually fails it.
+        raise AssertionError(
+            f"operation not {status} in time: status {body.get('status')!r},"
+            f" detail {body.get('detail')!r}"
+        ) from None
     return body
 
 
