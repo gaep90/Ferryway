@@ -337,7 +337,7 @@ describe("stack destination change with copies", () => {
     });
     // A plain save is not offered: the copies need a choice.
     expect(w.find('[data-testid="stack-destination-save"]').exists()).toBe(false);
-    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("What happens to the 3 copies on nas-example?");
+    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("Copies on nas-example: 3. What happens to them?");
     // Nothing is chosen beforehand: the apply button waits for the administrator's choice.
     expect((w.get('[data-testid="choice-move"]').element as HTMLInputElement).checked).toBe(false);
     expect((w.get('[data-testid="choice-keep"]').element as HTMLInputElement).checked).toBe(false);
@@ -393,6 +393,84 @@ describe("stack destination change with copies", () => {
     );
     expect(w.get('[data-testid="stack-destination-change-running"]').text()).toContain("in progress");
     expect(w.find('[data-testid="stack-destination-select"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  const THIRD: Destination = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d4", name: "nas-third" };
+  const unchosen = (w: VueWrapper) => {
+    expect((w.get('[data-testid="choice-move"]').element as HTMLInputElement).checked).toBe(false);
+    expect((w.get('[data-testid="choice-keep"]').element as HTMLInputElement).checked).toBe(false);
+    expect(w.get('[data-testid="stack-destination-apply"]').attributes("disabled")).toBeDefined();
+  };
+
+  it("asks again when another destination is picked: no earlier move choice or typed name is kept", async () => {
+    const { w } = await mountChange({
+      "GET /destinations": { body: [NAS, OTHER, THIRD] },
+      [`GET /stacks/${stackId}/destination`]: { body: linked },
+    });
+    await w.get('[data-testid="choice-move"]').setValue(true);
+    await w.get('[data-testid="choice-name"]').setValue("exemple");
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("The name does not match example.");
+    await w.get('[data-testid="stack-destination-select"]').setValue(THIRD.id);
+    unchosen(w);
+    expect(w.find('[data-testid="choice-name"]').exists()).toBe(false);
+    await w.get('[data-testid="choice-move"]').setValue(true);
+    expect((w.get('[data-testid="choice-name"]').element as HTMLInputElement).value).toBe("");
+    expect(w.text()).not.toContain("The name does not match");
+    w.unmount();
+  });
+
+  it("asks again after a keep: the next change starts with nothing chosen", async () => {
+    // After the keep, the stack has new copies on OTHER: the next change needs the choice again.
+    const onOther = { ...linked, destination_id: OTHER.id, destination_name: OTHER.name, copies: 2 };
+    const { api, w } = await mountChange({
+      "GET /destinations": { body: [NAS, OTHER, THIRD] },
+      [`GET /stacks/${stackId}/destination`]: [{ body: linked }, { body: onOther }],
+      [`PUT /stacks/${stackId}/destination`]: { body: {} },
+    });
+    await w.get('[data-testid="choice-keep"]').setValue(true);
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    expect(api.find("PUT", `/stacks/${stackId}/destination`)).toHaveLength(1);
+    await w.get('[data-testid="stack-destination-select"]').setValue(THIRD.id);
+    expect(w.find('[data-testid="stack-destination-choice"]').exists()).toBe(true);
+    unchosen(w);
+    w.unmount();
+  });
+
+  it("reads the copies again when a plain save is refused because copies appeared", async () => {
+    const empty = { ...linked, copies: 0 };
+    const { api, w } = await mountChange({
+      [`GET /stacks/${stackId}/destination`]: [{ body: empty }, { body: linked }],
+      [`PUT /stacks/${stackId}/destination`]: { status: 409, body: { detail: "copies", code: "stack_has_copies" } },
+    });
+    expect(w.find('[data-testid="stack-destination-choice"]').exists()).toBe(false);
+    await w.get('[data-testid="stack-destination-save"]').trigger("click");
+    await flushPromises();
+    expect(api.find("PUT", `/stacks/${stackId}/destination`)[0]!.body).toEqual({ destination_id: OTHER.id });
+    expect(w.text()).toContain("Choose whether to move them or keep them there.");
+    // The pick stays and the choice now shows, with nothing chosen.
+    expect((w.get('[data-testid="stack-destination-select"]').element as HTMLSelectElement).value).toBe(OTHER.id);
+    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("nas-example");
+    unchosen(w);
+    w.unmount();
+  });
+
+  it("names the stack when the server refuses the typed name of a move", async () => {
+    const { w } = await mountChange({
+      [`GET /stacks/${stackId}/destination`]: { body: linked },
+      [`POST /stacks/${stackId}/destination/move`]: { status: 422, body: { detail: "name", code: "name_mismatch" } },
+    });
+    await w.get('[data-testid="choice-move"]').setValue(true);
+    await w.get('[data-testid="choice-name"]').setValue("example");
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect(w.text()).toContain("The name does not match example.");
+    expect(w.text()).not.toContain("Type the destination name exactly");
     w.unmount();
   });
 });

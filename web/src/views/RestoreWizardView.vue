@@ -35,6 +35,9 @@ const step = ref(1);
 const stack = ref<StackSummary | null>(null);
 const copies = ref<BackupCopy[]>([]);
 const copyId = ref<string>("");
+/** After a destination change that kept the copies, they sit on several destinations: each
+ * copy then names its own (as on the stack's copy list). */
+const manyPlaces = computed(() => new Set(copies.value.map((c) => c.destination_id ?? "")).size > 1);
 const mode = ref<RestoreMode | "">("");
 const targets = ref<Record<RestoreMode, RestoreTarget[]>>({ in_place: [], new_volumes: [], full_stack: [] });
 const targetId = ref("");
@@ -255,6 +258,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
         <input v-model="copyId" type="radio" name="copy" :value="c.id" :data-testid="`copy-${c.id}`" />
         <span class="font-medium">{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
         <UiBadge>{{ t(`restore.wizard.copyKinds.${c.kind}`) }}</UiBadge>
+        <span v-if="manyPlaces && c.destination_name" class="text-muted-foreground" :data-testid="`copy-destination-${c.id}`">{{ c.destination_name }}</span>
         <UiBadge v-if="!c.complete" tone="warning">{{ t("restore.wizard.incomplete") }}</UiBadge>
         <UiBadge v-if="c.definition_only" tone="info" :data-testid="`copy-definition-only-${c.id}`">{{ t("restore.wizard.definitionOnly") }}</UiBadge>
         <UiBadge v-if="c.status !== 'ok'" tone="info">{{ t("restore.wizard.metaPending") }}</UiBadge>

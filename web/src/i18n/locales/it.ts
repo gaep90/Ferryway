@@ -73,6 +73,7 @@ const it: MessageSchema = {
     server: "Ferryway ha avuto un errore interno e non ha completato la richiesta. Riprova; se succede ancora, guarda il log del servizio.",
     unknown: "È successo qualcosa di imprevisto e la richiesta non è stata completata. Ricarica la pagina e riprova.",
     destinationChangeRunning: "Le copie dello stack si stanno spostando su un'altra destinazione. Riprova quando lo spostamento è finito.",
+    definitionOnlyCopy: "Questa copia contiene solo la definizione dello stack, senza dati: da essa si ripristina lo stack intero.",
     invalidInput: "Ferryway non ha accettato i dati inviati. Controlla i campi e riprova.",
     forbidden: "Il tuo ruolo non permette questa azione. Se ti serve, chiedi a un amministratore.",
     notFound: "L'elemento non esiste più. Ricarica la pagina per vedere l'elenco aggiornato.",
@@ -1114,7 +1115,7 @@ const it: MessageSchema = {
     delete: {
       title: "Elimina {name}",
       intro:
-        "Toglie la destinazione da Ferryway. I dati già presenti non vengono cancellati. Una destinazione che contiene repository non si può eliminare.",
+        "Toglie la destinazione da Ferryway. I dati già presenti non vengono cancellati. Si può eliminare quando nessuno stack la usa, non vi resta nessuna copia e non c'è lavoro in corso su di essa; i suoi repository vuoti se ne vanno con lei.",
       label: "Scrivi {name} per confermare",
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Eliminare la destinazione {name}.",
@@ -1159,7 +1160,7 @@ const it: MessageSchema = {
       kept: "Copie tenute su {name}: {n}. Restano nell'elenco e si possono ripristinare da lì.",
     },
     change: {
-      choiceTitle: "Cosa fare delle {n} copie su {from}?",
+      choiceTitle: "Copie su {from}: {n}. Cosa farne?",
       move: "Spostarle su {to}",
       moveHint: "Ferryway le copia con restic, verifica ogni snapshot copiato e poi le toglie da {from}. I backup di questo stack aspettano la fine.",
       keep: "Lasciarle su {from}",
@@ -1270,6 +1271,7 @@ const it: MessageSchema = {
       downtime: "Fermo reale",
       waiting: "In attesa del suo turno: il nodo esegue un'operazione lunga alla volta, oppure non è collegato.",
       cancelRequested: "Annullamento richiesto. Il nodo riavvia lo stack e comunica l'esito.",
+      moveCancelRequested: "Annullamento richiesto. Le copie fatte finora sulla nuova destinazione vengono tolte; la vecchia destinazione non cambia.",
       unknown: "Il nodo non dà notizie da {time}. Lo stack potrebbe essere ancora fermo o già ripartito: Ferryway non avvia un altro backup di questo stack finché il nodo non comunica l'esito reale.",
       reason: "Cosa è successo",
     },
@@ -1351,7 +1353,7 @@ const it: MessageSchema = {
       destination_unreachable: "La destinazione non era raggiungibile prima dell'arresto, quindi lo stack non è stato fermato. Controlla la destinazione e riprova.",
       destination_full: "La destinazione è quasi piena. Libera spazio o scegli un'altra destinazione.",
       destination_disabled: "La destinazione dello stack è disattivata, quindi lo stack non è stato fermato. Attiva la destinazione nella pagina Destinazioni, poi riprova.",
-      destination_changed: "La destinazione dello stack è cambiata durante la preparazione del backup. Non è stato fermato niente; avvia di nuovo il backup.",
+      destination_changed: "La destinazione dello stack è cambiata durante la preparazione della copia. Non è stato fermato niente; avvia di nuovo il backup (per la copia di sicurezza di un ripristino, avvia di nuovo il ripristino).",
       repository_missing: "Il repository dello stack non è stato trovato sulla destinazione e non viene creato di nuovo, quindi lo stack non è stato fermato. Controlla il montaggio, la cartella e il server della destinazione.",
       repository_password: "Il repository dello stack non si apre con la password derivata dalla chiave madre, quindi lo stack non è stato fermato. Controlla che la destinazione contenga il repository di questa installazione.",
       repository_busy: "Ferryway stava eseguendo la manutenzione del repository, quindi lo stack non è stato fermato. Riprova al termine della manutenzione.",
@@ -1435,6 +1437,7 @@ const it: MessageSchema = {
       button: "Annulla",
       title: "Annullare questa operazione?",
       text: "Se lo stack è fermo, il nodo interrompe la copia e riavvia lo stack. Una copia non finita non viene conservata.",
+      moveText: "Lo spostamento si ferma. Le copie fatte finora sulla nuova destinazione vengono tolte; lo stack, la sua destinazione e le sue copie sulla vecchia destinazione restano come erano. Quando le copie sono già state spostate resta solo da togliere quelle vecchie e lo spostamento non si può più annullare.",
       confirm: "Annulla l'operazione",
       keep: "Lasciala proseguire",
       done: "Annullamento richiesto.",
@@ -1565,7 +1568,7 @@ const it: MessageSchema = {
     held: "Giri, backup, pulizia delle copie vecchie, controlli dei repository e copie del catalogo restano sospesi finché un amministratore non conferma che il vecchio centrale è spento. Spegni prima il vecchio centrale, poi conferma dall'avviso che compare dopo l'accesso.",
     hold: {
       title: "Giri e pulizia sospesi dopo un recupero",
-      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia, nessuna copia vecchia viene tolta o liberata con il prune e nessun repository viene controllato: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
+      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia, nessuna copia vecchia viene tolta o liberata con il prune, nessuna copia viene spostata su un'altra destinazione e nessun repository viene controllato: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
       confirm: "Il vecchio centrale è spento",
       summary: "Confermi che il vecchio centrale è spento per sempre e non può ripartire. Giri, backup, pulizia, controlli e copie del catalogo ripartono; i giri previsti nel frattempo restano saltati.",
       done: "Confermato: giri, backup e pulizia ripartono.",
@@ -2086,6 +2089,8 @@ const it: MessageSchema = {
       openOperation: "Apri l'operazione",
       incomplete: "Incompleta",
       noCopy: "Nessuna copia registrata",
+      incompleteReason: "Il backup è finito ma alcuni file non si sono potuti leggere, quindi la copia è incompleta. Il giro lo conta come fallito.",
+      noCopyReason: "Il backup è finito senza registrare una copia. Il giro lo conta come fallito.",
       late: "Esito arrivato dopo la fine dell'esecuzione",
       retried: "Ritentato una volta dopo un blocco rimasto appeso",
       columns: {

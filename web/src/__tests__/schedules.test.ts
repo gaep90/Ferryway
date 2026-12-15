@@ -322,7 +322,15 @@ describe("round page and runs", () => {
     expect(w.get('[data-testid="run-item-1"] [data-testid="item-reason"]').text()).toBe(
       "The previous backup of this stack was still queued or running. Run it now if needed.",
     );
-    expect(w.find('[data-testid="item-backup-0"]').exists()).toBe(false);
+    // A copy that is incomplete or missing makes the item failed, as the round counts it
+    // (owner decision of 11 Dec): the failed look, the cause as the reason, and a new backup.
+    for (const pos of [0, 2]) {
+      expect(w.get(`[data-testid="run-item-${pos}"] [data-testid="item-state"]`).text()).toBe("Failed");
+      expect(w.find(`[data-testid="item-backup-${pos}"]`).exists()).toBe(true);
+    }
+    expect(w.get('[data-testid="run-item-0"] [data-testid="item-reason"]').text()).toContain("some files could not be read");
+    expect(w.get('[data-testid="run-item-2"] [data-testid="item-reason"]').text()).toContain("without recording a copy");
+    expect(w.text()).not.toContain("Succeeded");
     await w.get('[data-testid="item-backup-1"]').trigger("click");
     await flushPromises();
     expect(mock.find("POST", `/stacks/${STACK_B}/backup`)).toHaveLength(1);

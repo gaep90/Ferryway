@@ -25,6 +25,7 @@ import {
   stateLook,
   STEP_NAMES,
 } from "@/lib/activity";
+import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
@@ -197,7 +198,9 @@ const levelModel = computed({
   set: (v: string) => (level.value = v as LogLevel),
 });
 
-// Cancel (admin).
+// Cancel (admin). A destination change has its own words and refusals (too late once the
+// copies have moved).
+const isMove = computed(() => op.value?.type === "destination.change");
 const cancelOpen = ref(false);
 const cancelling = ref(false);
 async function onCancel() {
@@ -209,7 +212,7 @@ async function onCancel() {
     notice.value = { ok: true, text: t("activity.cancel.done") };
   } catch (err) {
     cancelOpen.value = false;
-    notice.value = { ok: false, text: t(backupErrorKey(err)) };
+    notice.value = { ok: false, text: t(isMove.value ? destinationErrorKey(err) : backupErrorKey(err)) };
   } finally {
     cancelling.value = false;
   }
@@ -273,7 +276,9 @@ async function onClosed() {
         {{ t("activity.detail.unknown", { time: formatDateTime(op.unknown_since, locale) }) }}
       </UiAlert>
       <UiAlert v-else-if="op.state === 'waiting'" variant="info" data-testid="operation-waiting">{{ t("activity.detail.waiting") }}</UiAlert>
-      <UiAlert v-if="op.cancel_requested && active" variant="info">{{ t("activity.detail.cancelRequested") }}</UiAlert>
+      <UiAlert v-if="op.cancel_requested && active" variant="info">
+        {{ t(isMove ? "activity.detail.moveCancelRequested" : "activity.detail.cancelRequested") }}
+      </UiAlert>
       <UiAlert v-if="reason" :variant="op.state === 'failed' ? 'error' : 'info'" :title="t('activity.detail.reason')" data-testid="operation-reason">
         {{ reason }}
       </UiAlert>
@@ -459,7 +464,7 @@ async function onClosed() {
         </div>
       </section>
 
-      <UiDialog v-model:open="cancelOpen" :title="t('activity.cancel.title')" :description="t('activity.cancel.text')">
+      <UiDialog v-model:open="cancelOpen" :title="t('activity.cancel.title')" :description="t(isMove ? 'activity.cancel.moveText' : 'activity.cancel.text')">
         <div class="flex flex-wrap justify-end gap-2">
           <UiButton variant="secondary" @click="cancelOpen = false">{{ t("activity.cancel.keep") }}</UiButton>
           <UiButton variant="danger" :loading="cancelling" data-testid="cancel-confirm" @click="onCancel">

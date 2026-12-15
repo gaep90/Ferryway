@@ -227,6 +227,42 @@ describe("restore wizard, definition-only copy", () => {
     }
     expect(wrapper.get('[data-testid="mode-full_stack"]').attributes("disabled")).toBeUndefined();
   });
+
+  it("has a text for the central's refusal of a partial restore from such a copy", () => {
+    expect(errorKey(new ApiError(422, "definition_only_copy"))).toBe("errors.definitionOnlyCopy");
+  });
+});
+
+describe("restore wizard, copies kept on another destination", () => {
+  const copy = (id: string, destination_id: string, destination_name: string) => ({
+    id, operation_id: null, repository_id: id, kind: "scheduled", data_snapshot_id: "a".repeat(64), meta_snapshot_id: "b".repeat(64),
+    snapshot_time: "2026-12-09T05:12:00Z", size_bytes: 10, data_added_bytes: 1, file_count: 2, duration_s: 1, complete: true,
+    unreadable_count: 0, downtime_ms: null, status: "ok", created_at: "2026-12-09T05:12:00Z", destination_id, destination_name,
+  });
+  const OLD = "0190a0b2-0000-7000-8000-0000000000d7";
+  const NEW = "0190a0b2-0000-7000-8000-0000000000d8";
+  const COPY2 = "0190a0b2-0000-7000-8000-0000000000d2";
+
+  it("names the destination of each copy once they sit on more than one", async () => {
+    const stack = { id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "present" };
+    mockApi({
+      [`GET /stacks/${STACK}`]: { body: stack },
+      [`GET /stacks/${STACK}/copies`]: { body: [copy(COPY, NEW, "nas-new"), copy(COPY2, OLD, "nas-old")] },
+      "GET /restores/targets": () => ({ body: [target("any", true)] }),
+    });
+    const { wrapper } = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore`);
+    expect(wrapper.get(`[data-testid="copy-destination-${COPY}"]`).text()).toBe("nas-new");
+    expect(wrapper.get(`[data-testid="copy-destination-${COPY2}"]`).text()).toBe("nas-old");
+    wrapper.unmount();
+
+    mockApi({
+      [`GET /stacks/${STACK}`]: { body: stack },
+      [`GET /stacks/${STACK}/copies`]: { body: [copy(COPY, NEW, "nas-new"), copy(COPY2, NEW, "nas-new")] },
+      "GET /restores/targets": () => ({ body: [target("any", true)] }),
+    });
+    const one = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore`);
+    expect(one.wrapper.find(`[data-testid="copy-destination-${COPY}"]`).exists()).toBe(false);
+  });
 });
 
 describe("restore progress", () => {

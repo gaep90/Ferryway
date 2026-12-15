@@ -74,6 +74,7 @@ const en = {
     server: "Ferryway hit an internal error and did not complete the request. Try again; if it keeps happening, check the service log.",
     unknown: "Something unexpected happened and the request did not complete. Reload the page and try again.",
     destinationChangeRunning: "The stack's copies are moving to another destination. Try again when the move has finished.",
+    definitionOnlyCopy: "This copy holds only the stack's definition, no data: restore the whole stack from it.",
     invalidInput: "Ferryway did not accept the data sent. Check the fields and try again.",
     forbidden: "Your role does not allow this action. Ask an administrator if you need it.",
     notFound: "The item no longer exists. Reload the page to see the current list.",
@@ -1115,7 +1116,7 @@ const en = {
     delete: {
       title: "Delete {name}",
       intro:
-        "Removes the destination from Ferryway. Data already on it is not deleted. A destination that holds repositories cannot be removed.",
+        "Removes the destination from Ferryway. Data already on it is not deleted. It can be removed when no stack uses it, no copy is left on it and no work is running on it; its empty repositories go with it.",
       label: "Type {name} to confirm",
       mismatch: "The name does not match {name}.",
       summary: "Delete the destination {name}.",
@@ -1160,7 +1161,7 @@ const en = {
       kept: "Copies kept on {name}: {n}. They stay listed and can be restored from there.",
     },
     change: {
-      choiceTitle: "What happens to the {n} copies on {from}?",
+      choiceTitle: "Copies on {from}: {n}. What happens to them?",
       move: "Move them to {to}",
       moveHint: "Ferryway copies them with restic, checks every copied snapshot, then removes them from {from}. Backups of this stack wait until it ends.",
       keep: "Keep them on {from}",
@@ -1271,6 +1272,7 @@ const en = {
       downtime: "Real downtime",
       waiting: "Waiting for its turn: the node runs one long operation at a time, or it is not connected.",
       cancelRequested: "Cancel requested. The node restarts the stack and reports the outcome.",
+      moveCancelRequested: "Cancel requested. The copies made so far on the new destination are removed; the old destination does not change.",
       unknown: "The node has not reported since {time}. The stack may still be stopped or already running again: Ferryway does not start another backup of this stack until the node reports the real outcome.",
       reason: "What happened",
     },
@@ -1352,7 +1354,7 @@ const en = {
       destination_unreachable: "The destination could not be reached before the stop, so the stack was not stopped. Check the destination and try again.",
       destination_full: "The destination is almost full. Free some space or choose another destination.",
       destination_disabled: "The stack's destination is disabled, so the stack was not stopped. Enable the destination on the Destinations page, then try again.",
-      destination_changed: "The stack's destination changed while the backup was being prepared. Nothing was stopped; start the backup again.",
+      destination_changed: "The stack's destination changed while the copy was being prepared. Nothing was stopped; start the backup again (for the safety copy of a restore, start the restore again).",
       repository_missing: "The stack's repository was not found at its destination and is not created again, so the stack was not stopped. Check the destination's mount, folder and server.",
       repository_password: "The stack's repository does not open with the password derived from the master key, so the stack was not stopped. Check that the destination holds this installation's repository.",
       repository_busy: "Ferryway was maintaining the repository, so the stack was not stopped. Try again after the maintenance.",
@@ -1436,6 +1438,7 @@ const en = {
       button: "Cancel",
       title: "Cancel this operation?",
       text: "If the stack is stopped, the node stops the copy and starts the stack again. A copy that is not finished is not kept.",
+      moveText: "The move stops. The copies made so far on the new destination are removed; the stack, its destination and its copies on the old destination stay as they were. Once the copies have moved, only the removal of the old ones is left and the move can no longer be cancelled.",
       confirm: "Cancel the operation",
       keep: "Keep it running",
       done: "Cancel requested.",
@@ -1566,7 +1569,7 @@ const en = {
     held: "Rounds, backups, the clean-up of old copies, repository checks and catalog copies stay suspended until an administrator confirms that the old central is off. Switch the old central off first, then confirm on the notice shown after sign-in.",
     hold: {
       title: "Rounds and clean-up suspended after a recovery",
-      text: "This central was rebuilt on {since} from the catalog copy of {catalog}. Until an administrator confirms that the old central is off, no round runs, no backup starts, no old copy is forgotten or pruned and no repository is checked: the two centrals must never stop the same stacks or delete each other's copies. Restores remain possible.",
+      text: "This central was rebuilt on {since} from the catalog copy of {catalog}. Until an administrator confirms that the old central is off, no round runs, no backup starts, no old copy is forgotten or pruned, no copy is moved to another destination and no repository is checked: the two centrals must never stop the same stacks or delete each other's copies. Restores remain possible.",
       confirm: "The old central is off",
       summary: "You confirm that the old central is switched off for good and cannot start again. Rounds, backups, clean-up, checks and catalog copies resume; rounds due meanwhile stay skipped.",
       done: "Confirmed: rounds, backups and clean-up run again.",
@@ -2087,6 +2090,8 @@ const en = {
       openOperation: "Open the operation",
       incomplete: "Incomplete",
       noCopy: "No copy recorded",
+      incompleteReason: "The backup ended but some files could not be read, so the copy is incomplete. The round counts it as failed.",
+      noCopyReason: "The backup ended without recording a copy. The round counts it as failed.",
       late: "Result arrived after the end of the run",
       retried: "Retried once after a stale lock",
       columns: {
