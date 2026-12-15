@@ -70,8 +70,10 @@ deleting and removing from the catalog also ask you to type the destination name
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
 held copies that were moved away or removed: its empty repositories are removed from Ferryway
 with it. While it still holds copies (also copies to be forgotten, missing ones, or unknown
-snapshots not deleted yet) the delete is refused; **Disable** it instead, or, when it can no
-longer be reached, remove it from the catalog (below). While work still uses it (a move from or
+snapshots not deleted yet) the delete is refused; **Disable** it instead, delete the copies a
+destination change left there (see
+[Delete the copies kept on an old destination](#delete-the-copies-kept-on-an-old-destination)),
+or, when it can no longer be reached, remove it from the catalog (below). While work still uses it (a move from or
 to it, a backup, a restore, maintenance) the delete is refused too: try again when it has
 finished. Deleting a destination never deletes the data on it; the history of its removed
 copies goes with it, the audit log keeps the delete.
