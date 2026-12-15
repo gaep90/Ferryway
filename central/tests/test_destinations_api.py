@@ -780,6 +780,7 @@ def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) 
     from sqlalchemy import delete, update
 
     from ferryway_central.db.models import Operation
+    from ferryway_central.db.models_alerts import Alert
     from ferryway_central.db.models_destinations import Repository
     from ferryway_central.db.models_maintenance import UnknownSnapshot
     from ferryway_central.db.models_operations import BackupCopy, ResourceLock
@@ -818,6 +819,14 @@ def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) 
                     kind="manual",
                     data_snapshot_id="a" * 64,
                     status="forget_pending",
+                )
+            )
+            # The new repository of a failed move is left "to verify" with its alert open.
+            db.add(
+                Alert(
+                    event="integrity_check_failed",
+                    severity="high",
+                    key=f"repository:{repo_id}",
                 )
             )
             await db.commit()
@@ -896,6 +905,8 @@ def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) 
     assert rows(env, select(Repository).where(Repository.id == repo_id)) == []
     assert rows(env, select(BackupCopy).where(BackupCopy.id == copy_id)) == []
     assert rows(env, select(UnknownSnapshot)) == []
+    (alert,) = rows(env, select(Alert).where(Alert.key == f"repository:{repo_id}"))
+    assert alert.status == "closed" and alert.closed_by == "gone"
     backup = rows(env, select(Operation).where(Operation.id == backup_id))[0]
     assert backup.status == "succeeded" and backup.repository_id is None
     audit = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.delete"))

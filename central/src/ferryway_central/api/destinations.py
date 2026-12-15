@@ -20,9 +20,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 
-from ferryway_central import audit
+from ferryway_central import alerts, audit
 from ferryway_central.api.schemas import Input
 from ferryway_central.auth.deps import (
     AdminUser,
@@ -36,6 +36,7 @@ from ferryway_central.auth.deps import (
 )
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Operation, OperationStatus, Outcome, Role, Stack, User
+from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.db.models_destinations import (
     Destination,
     DestinationKind,
@@ -57,6 +58,7 @@ from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.destinations.supervisor import RcloneSupervisor, set_space
 from ferryway_central.moves import service as moves
+from ferryway_central.notify import service as notify
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -625,11 +627,20 @@ async def _not_busy(db: Db, destination_id: UUID, repo_ids: list[UUID]) -> None:
 
 
 async def _remove_repositories(db: Db, repo_ids: list[UUID]) -> None:
-    """Remove emptied repositories (checked by :func:`_copies_left`): the history rows of their
-    removed copies, then the rows themselves. Operations keep their row without the link;
-    grants, maintenance state and unknown-snapshot rows go by their ``ON DELETE CASCADE``."""
+    """Remove emptied repositories (checked by :func:`_copies_left`): their open alerts are
+    closed as gone (integrity check, unknown copies), the history rows of their removed copies
+    deleted, then the rows themselves. Operations keep their row without the link; grants,
+    maintenance state and unknown-snapshot rows go by their ``ON DELETE CASCADE``."""
     if not repo_ids:
         return
+    keys = [alerts.repository_key(r) for r in repo_ids]
+    for alert in await db.scalars(
+        select(Alert).where(
+            Alert.status == AlertStatus.OPEN.value,
+            or_(Alert.key.in_(keys), *(Alert.key.startswith(k + ":") for k in keys)),
+        )
+    ):
+        await notify.close(db, alert, by=notify.GONE)
     await db.execute(
         update(Operation)
         .where(Operation.repository_id.in_(repo_ids))
@@ -657,8 +668,15 @@ async def delete_destination(
             raise DestinationError(
                 "type the destination name exactly to confirm", code="name_mismatch", status=422
             )
+        # Row locks (PostgreSQL), as every repository lock taker does: a backup, restore or
+        # maintenance that takes one of them meanwhile is seen by the checks below.
         repo_ids = list(
-            await db.scalars(select(Repository.id).where(Repository.destination_id == row.id))
+            await db.scalars(
+                select(Repository.id)
+                .where(Repository.destination_id == row.id)
+                .order_by(Repository.id)
+                .with_for_update()
+            )
         )
         left = await _copies_left(db, repo_ids)
         if left:

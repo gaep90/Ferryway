@@ -265,7 +265,10 @@ repositories. Refusals, in this order:
 | `destination_has_stacks` | a stack in the catalogue is linked to it |
 | `destination_in_use` | a destination change from or to it is open; a `resource_locks` row, an unfinished or unknown operation, or a grant in force on its repositories; the central maintains one of them or writes to it |
 
-Then, in one transaction: the operations bound to its repositories keep their row with
+The repository rows are read `FOR UPDATE` (PostgreSQL), as every repository lock taker does,
+so work that takes one of them meanwhile is seen. Then, in one transaction: open alerts of
+those repositories (integrity check, unknown copies) are closed as gone; the operations bound
+to its repositories keep their row with
 `repository_id` set to null; the `forgotten` copy rows of those repositories (history only)
 are deleted; the repository rows are deleted (grants, maintenance state and unknown-snapshot
 rows go by `ON DELETE CASCADE`); links of stacks removed from the catalogue; the destination.
