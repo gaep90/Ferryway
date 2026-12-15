@@ -1,9 +1,12 @@
 """Shared fixtures. Database tests run on SQLite by default, or on PostgreSQL when
 ``FERRYWAY_TEST_DATABASE_URL`` is set (``./dev py-test-pg``): each test gets a fresh database."""
 
+import gc
 import os
+import resource
+import time
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Generator, Iterator
 from datetime import timedelta
 from pathlib import Path
 
@@ -21,6 +24,71 @@ from ferryway_central.security import passwords
 
 PG_URL = os.environ.get("FERRYWAY_TEST_DATABASE_URL")
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# "gw<n>" in a parallel run (pytest-xdist, ./dev runs FW_TEST_WORKERS processes), else "main".
+WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
+
+
+class GcProbe:
+    """Probe for the open stall in STATUS.md: with ``FW_TEST_GC_PROBE=<file>`` (relative to the
+    repository root) every full (generation 2) collection longer than :attr:`LIMIT` seconds is
+    appended to that file with the test it happened in and the heap size; every
+    :attr:`EVERY` tests a heap line is added too. Off by default; never a warning (warnings
+    fail the tests)."""
+
+    LIMIT = 1.0
+    EVERY = 100
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.started = 0.0
+        self.pauses: list[float] = []
+        self.longest = 0.0
+        self.tests = 0
+        gc.callbacks.append(self.callback)
+
+    def callback(self, phase: str, info: dict[str, int]) -> None:
+        if info["generation"] != 2:
+            return
+        if phase == "start":
+            self.started = time.perf_counter()
+            return
+        pause = time.perf_counter() - self.started
+        self.longest = max(self.longest, pause)
+        if pause > self.LIMIT:
+            self.pauses.append(pause)
+
+    def after(self, nodeid: str) -> None:
+        self.tests += 1
+        if not self.pauses and self.tests % self.EVERY:
+            return
+        pauses = " ".join(f"{p:.2f}s" for p in self.pauses) or "-"
+        line = (
+            f"{time.strftime('%H:%M:%S')} {WORKER} test={self.tests} {nodeid} "
+            f"gen2_pauses_over_1s={pauses} longest_gen2={self.longest:.3f}s "
+            f"objects={len(gc.get_objects())} maxrss_kb="
+            f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}\n"
+        )
+        self.pauses.clear()
+        with self.path.open("a") as f:
+            f.write(line)
+
+
+_gc_probe_file = os.environ.get("FW_TEST_GC_PROBE")
+GC_PROBE = GcProbe(REPO_ROOT / _gc_probe_file) if _gc_probe_file else None
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Generator[None, object, object]:
+    if GC_PROBE is not None:
+        GC_PROBE.pauses.clear()
+    try:
+        return (yield)
+    finally:
+        if GC_PROBE is not None:
+            GC_PROBE.after(item.nodeid)
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +115,7 @@ def database_url(tmp_path: Path) -> Iterator[str]:
     if not PG_URL:
         yield f"sqlite+aiosqlite:///{tmp_path / 'test.sqlite'}"
         return
-    name = f"t_{uuid.uuid4().hex[:20]}"
+    name = f"t_{WORKER}_{uuid.uuid4().hex[:20]}"
     with psycopg.connect(_libpq(PG_URL), autocommit=True) as conn:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     try:

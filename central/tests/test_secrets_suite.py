@@ -22,7 +22,6 @@ import base64
 import functools
 import logging
 import re
-import socket
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -93,6 +92,7 @@ from tests.leak_scan import (
     log_texts,
     sqlite_files,
 )
+from tests.ports import free_port
 from tests.recovery_fixtures import needs_restic, registry_reset
 from tests.restore_fixtures import FakeAgent, add_copy, default_answer, pump
 from tests.stage6 import READS, agent_session, backup_result, call, runtime_of, serve_until_backup
@@ -348,9 +348,7 @@ def crawl_both(client: TestClient, obs: TestClient, *, unreached: set[str]) -> N
 
 def closed_port() -> int:
     """A local port nothing listens on (a refused connection)."""
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    return free_port()
 
 
 def received_parts(

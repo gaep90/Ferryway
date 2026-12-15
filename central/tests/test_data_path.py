@@ -55,6 +55,7 @@ from tests.destinations_fixtures import (
     start_operation,
 )
 from tests.helpers import Clock, install_clock, step_up
+from tests.ports import free_port
 
 BIN = os.environ.get("FERRYWAY_TEST_BIN_DIR")
 pytestmark = pytest.mark.skipif(
@@ -75,12 +76,6 @@ async def finish(runtime: Any, op_id: UUID, status: OperationStatus) -> None:
 def _bin(name: str) -> Path:
     assert BIN is not None
     return Path(BIN) / name
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 def test_obscure_matches_real_rclone() -> None:
@@ -200,7 +195,7 @@ def caddy_route(env: Env) -> Iterator[Route]:
         await agent_endpoint.refresh(runtime)
 
     env.call(use_local_host)
-    agent_port = _free_port()
+    agent_port = free_port()
     server = _AgentServer(
         __import__("uvicorn").Config(
             env.client.app.state.agent_app,  # type: ignore[attr-defined]
@@ -220,7 +215,7 @@ def caddy_route(env: Env) -> Iterator[Route]:
     text = re.sub(r"admin unix//\S+", "admin off", text)
     text = text.replace("/etc/ferryway/agent-endpoint", str(pki_dir))
     text = text.replace("/run/ferryway/rclone", str(env.settings.rclone_socket_dir))
-    port = _free_port()
+    port = free_port()
     assert ":8443 {" in text
     text = text.replace(":8443 {", f":{port} {{")
     caddy_dir = env.work / "caddy"
