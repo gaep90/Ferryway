@@ -84,10 +84,17 @@ class Dispatcher:
         """Requested inventories applied, by operation id (until their result arrives)."""
         self._read_create = asyncio.Lock()
         """Serialises "is a read open for this stack? else create one" (at most one per stack)."""
+        self._closing = False
+        """Set by :meth:`close`: nothing new starts (see :meth:`spawn`)."""
 
     # --- tasks ----------------------------------------------------------------------------
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        if self._closing:
+            # The central is stopping: a task started after close() would outlive the
+            # database engine (see BackupService.spawn). The next start recovers.
+            coro.close()
+            return asyncio.ensure_future(asyncio.sleep(0))
         wrapped = self._guard(coro)
         task = asyncio.ensure_future(wrapped)
         self._tasks.add(task)
@@ -116,6 +123,7 @@ class Dispatcher:
             await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
+        self._closing = True
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):

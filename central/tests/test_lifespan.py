@@ -12,6 +12,8 @@ from sqlalchemy.engine import make_url
 from ferryway_central import app as app_module
 from ferryway_central import settings_store
 from ferryway_central.app import StartupError, create_app
+from ferryway_central.backup.service import BackupService
+from ferryway_central.clock import utcnow
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory
 from ferryway_central.db.models import InstanceLease
@@ -146,3 +148,33 @@ def test_serves_the_web_interface(settings: Settings, tmp_path: Path) -> None:
 def test_missing_web_interface_is_fatal(settings: Settings, tmp_path: Path) -> None:
     with pytest.raises(StartupError, match="web interface"):
         create_app(settings.model_copy(update={"web_dir": tmp_path / "missing"}))
+
+
+def test_sweep_after_backup_close_starts_nothing(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At shutdown the backup sweep loop is cancelled only after the backup service is closed.
+    A sweep due in between started a metadata round that nothing waited for: it could still
+    hold a database connection when the engine was disposed, and that connection, returned to
+    the disposed pool, stayed open (a ResourceWarning in a later test on PostgreSQL)."""
+    close, meta_round = BackupService.close, BackupService._meta_round
+    started: list[str] = []
+
+    async def close_then_sweep(self: BackupService) -> None:
+        await close(self)
+        started.clear()  # a round of the real loop before the body ran does not count
+        self._last_meta_retry = None  # the sweep due now starts a metadata round
+        await self.sweep()
+
+    async def spy(self: BackupService) -> None:
+        started.append("metadata round")
+        await meta_round(self)
+
+    monkeypatch.setattr(BackupService, "close", close_then_sweep)
+    monkeypatch.setattr(BackupService, "_meta_round", spy)
+    with TestClient(create_app(settings, on_lease_lost=_never)) as client:
+        runtime: Runtime = client.app.state.runtime  # type: ignore[attr-defined]
+        assert runtime.backups is not None
+        runtime.backups._last_meta_retry = utcnow()  # no round of its own while running
+    assert started == []
+    assert runtime.backups._tasks == set()
