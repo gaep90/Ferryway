@@ -175,6 +175,7 @@ Full runs on 34fbf19 in separate worktrees, one suite at a time; `main` then too
 | web-build | built; one warning: the main chunk is 990 kB (over Vite's 500 kB) |
 | images, e2e | images built; full `./dev e2e` passed (33 min): P3–P13 (P13 with and without Portainer), SFTP, P15, P16, P17 stores and deliveries (34fbf19) |
 | e2e-ui | passed: the browser test with every route in English and Italian (P18 walk) (34fbf19) |
+| parallel runs (15 Dec, branch `t15-pyfast`, 4 workers, load average 5–7) | py-test on e512f35: 1269 passed, 41 skipped, 1 failed and 1 error (11 min 26 s; the error was the subprocess leak; the failure is open, above); on 60c0577: py-test-pg-prefixed 1272 passed, 42 skipped (12 min 33 s); py-test-restic 1307 passed, 7 skipped (15 min 35 s); py-test-data 4 passed (1 min) |
 | merged `main` | py-lint clean; `test_backup.py`, `test_destination_change.py`, `test_maintenance_restic.py` with real restic: 91 passed, 1 skipped (13 min) |
 
 Failures in the first runs:
@@ -199,8 +200,16 @@ Failures in the first runs:
   Investigated about 55 min: only a freeze of the whole event-loop thread (GIL held, GC pause, or
   the process not scheduled) reproduces the signature; no lock, missed wake-up, connection or DNS
   wait in the code path (pg_locks and pg_stat_activity clean over about 60 instrumented runs).
-  Not reproduced. Next probe: heap size and gen-2 GC time late in the full suite (a growing heap
-  would make GC pauses of seconds).
+  Not reproduced. Probe (15 Dec, `FW_TEST_GC_PROBE`, parallel runs with 4 workers, load
+  average 5–9, wall-clock times): the heap of each worker process grows during the run (0.25 to
+  1.27 million objects; not in step with the number of tests) and full collections late in a
+  worker took 1–2 s, at most 3.4 s (PostgreSQL run); 35–39 tests per suite had one over 1 s.
+  A single-process run was not measured. Next: measure it there and find what each test leaves
+  alive.
+- **Open:** `test_backup.py::test_orphan_scan_after_purge` (parallel SQLite run, 15 Dec): the
+  second agent session waited 5 s for the backup frame; the backup was accepted (202) but its
+  log has no "sent to node" line. A 1.39 s full collection happened in that test. Cause
+  unknown; 12 runs alone under CPU stress passed.
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -214,8 +223,9 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. The open PostgreSQL stall above: measure heap and GC pauses late in the full suite.
-   Make the Python suites run in parallel (one process today; a full run takes about 50 min).
+1. The open PostgreSQL stall above: find what each test leaves alive (heap growth across
+   tests, see the probe). The Python suites run in parallel since 15 Dec (4 workers: SQLite
+   11.5 min, PostgreSQL 12.5 min, real restic 15.5 min, instead of about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
@@ -298,8 +308,11 @@ Failures in the first runs:
   destinations not measured; the one-sided CA list was not run against a TLS destination with
   rclone 1.76.1.
 - Test suites (15 Dec): the PostgreSQL unclosed `AsyncConnection` and the 5 s stall in
-  `test_stacks_api.py` ("Final test results"); a subprocess garbage-collected while running in
-  `test_destinations_api.py` (seen once in the merge runs, possibly the same kind of leak);
+  `test_stacks_api.py` ("Final test results"). Likely fixed (15 Dec): a subprocess
+  garbage-collected while running (seen in `test_destinations_api.py` and in the first parallel
+  run, the leaking test not identified): a cancelled restic call left restic running and a
+  cancelled `rclone.run` did not wait for rclone; the same warnings come from both without the
+  fix, and the later PostgreSQL and restic runs had none;
   `./dev go-it-restore` skips the Compose recreate check unless `FW_IT_COMPOSE` is set.
 - Web: one 990 kB JavaScript chunk (code splitting later); npm warns that the indirect
   dependency `glob@13.0.7` is deprecated.
