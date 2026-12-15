@@ -684,8 +684,9 @@ async def delete_destination(
             # and restorable from it (owner decision of 11 Dec); copies chosen for removal,
             # missing ones and snapshots the catalog does not know are not settled yet.
             raise DestinationError(
-                f"{left} copies or snapshots are linked to this destination; move them or let "
-                "retention remove them first",
+                f"{left} copies or snapshots are linked to this destination; move them to "
+                "another destination first (copies kept here by a destination change: switch "
+                "the stack back to this destination keeping its copies, then move them)",
                 code="destination_has_copies",
             )
         stacks = await db.scalar(

@@ -612,8 +612,10 @@ Integrator notes are marked **(integrator)**.
    and follow `0003`; renumber them after the merge. *Integrated:* `s6c1` is `0005` (after
    stage 5's `0004`), `s6c2` is gone (see 6), `s6c3` is `0006`. `operations.repository_id` and
    `backup_copies.repository_id` now refer to `repositories.id` (the first without `ON DELETE`:
-   repositories are never deleted, and SQLite does not reflect the option of a key added inline
-   by `ADD COLUMN`, which keeps `operations` from being rebuilt; the second `RESTRICT`).
+   repositories were never deleted then, and SQLite does not reflect the option of a key added inline
+   by `ADD COLUMN`, which keeps `operations` from being rebuilt; the second `RESTRICT`). Since
+   the owner decision of 11 Dec an emptied destination can be deleted with its repositories:
+   the delete sets `operations.repository_id` to null itself (`api/destinations.py`).
 2. **Routes:** `GET /operations/{id}` moved from `api/stacks.py` to `api/operations.py` (same
    fields plus the stage 6 ones); backups are in `api/backups.py`. One registration line each.
 3. **Locks:** a node lock (exclusive) and a repository lock (backup and restore shared, prune

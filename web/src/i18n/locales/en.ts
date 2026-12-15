@@ -1211,7 +1211,7 @@ const en = {
       pathReserved: "This folder overlaps the central's own data. Choose another path.",
       repositoriesNotFound: "The repositories of this destination are not found with the new settings, so nothing was saved. Check the server, port and user.",
       disabled: "The destination of this stack is disabled. Enable it first.",
-      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination or let retention remove them first.",
+      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination first. Copies kept here by a destination change: switch the stack back to this destination keeping its copies, then move them to the new one.",
     },
   },
   // Stage 6: the Activity page (long operations) and backups.

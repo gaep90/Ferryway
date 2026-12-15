@@ -516,6 +516,20 @@ Points settled while building; none changes an owner decision.
     A failure code of the checks (`m.DATA_CHECK_CODES`) is `data_refused` only while no item
     was begun. The alert's variant follows the stack: started again and healthy (default
     title), started again but not healthy (`unhealthy`), or not running before (`stopped`).
+    One exception: a restore that came with a catalog copy and is closed by the recovery hold
+    (`RestoreService._close_inherited`, stage 11 Resolved 22). When the node had accepted its
+    in-place write (`step == "data"`, `data_written`), every target counts as possibly partly
+    written and `restore_data_failed` is raised with variant `stopped`: no start follows,
+    because the old central may still be running that restore. The restore page offers "start
+    anyway", undo and retry. (Owner question: the decision of 11 Dec restarts the stack after
+    a partial write; the default adopted keeps it stopped in this case.)
+68. **Safety copy of a kept copy.** After a "keep" destination change the copy's repository is
+    not the stack's current one, while the safety copy (stage 6, `parent_id` set) writes to
+    `backup_storage.repository_for(stack)`, the current one, and goes ahead only under locks
+    its parent holds. So `_begin` of an in-place restore with the safety copy also takes a
+    SHARED lock on the current repository when it differs from `Restore.repository_id`; the
+    current repository row is created then if missing. This also keeps a move from the current
+    destination from starting during the restore.
 64. **Portainer route test is conservative.** Without a YAML parser, any value starting with
     `./`, `../` or `~/` (short or long volume syntax, quoted or not) and any `env_file`, `extends`,
     `include` or `build` key, also as the first key of a list item, sends the copy to the agent

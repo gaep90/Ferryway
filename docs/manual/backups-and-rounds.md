@@ -185,8 +185,10 @@ The central's own health can also be watched from outside: see
 ## After a recovery of the central
 
 A central rebuilt from its catalog copy keeps rounds, backups (also by hand), the removal of old
-copies, integrity checks and the catalog copies suspended until an administrator confirms that
-the old central is off, so that two centrals never work on the same repositories. While suspended, each run that
+copies, integrity checks, moves of copies, the metadata retry, the scan for unknown snapshots
+and the catalog copies suspended until an administrator confirms that the old central is off,
+so that two centrals never work on the same repositories. While suspended, each run that
 comes due is recorded **Skipped** with that reason, it is not started later, and no heartbeat
-address is called. Restores remain possible. See
+address is called. Backups queued in the catalog end **Skipped**; restores and moves open in the
+catalog end **Failed** with no further step. Restores you start remain possible. See
 [After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended).

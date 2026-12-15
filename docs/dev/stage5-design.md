@@ -59,8 +59,12 @@ Technical points settled while building stage 5; the sections below are updated 
    chooses each time to keep them on the old destination (`keep_copies`) or to move them
    (`POST /stacks/{id}/destination/move`, an operation). The code `stack_has_repository` is
    gone; `stack_has_copies` asks for the choice.
-8. **Delete** is refused while repositories (409 `destination_has_repositories`) or stacks
-   (409 `destination_has_stacks`) use the destination. **The root folder** (and every
+8. **Delete** (owner decision of 11 Dec, `destination-change-design.md`) is refused while a
+   copy or an unknown snapshot is still linked to one of its repositories (409
+   `destination_has_copies`), while stacks use it (409 `destination_has_stacks`), or while work
+   uses it (`_not_busy`: a move from or to it, a backup, a restore, maintenance). Its emptied
+   repositories are removed with it. `destination_has_repositories` is still the refusal of a
+   folder or connection edit while repositories live under it. **The root folder** (and every
    parameter that is part of the repositories' path, point 21) cannot change while
    repositories live under it. The kind never changes (delete and add again).
 9. **Permission check without a cache.** Every request reads certificate, node, destination and
@@ -278,8 +282,9 @@ Module `destinations/supervisor.py`, one `RcloneProcess` per enabled destination
   leftover packs show as "additional files", removed by prune). So a `PATCH` or
   disable on a destination with active data grants is refused with 409 `destination_in_use`
   (the UI says which operations), and an rclone crash during a backup makes that backup fail
-  (the agent restarts the stack as usual). Delete: only without repositories
-  (409 `destination_has_repositories`), admin + step-up + typed name.
+  (the agent restarts the stack as usual). Delete: only when no copy is linked
+  to its repositories (409 `destination_has_copies`, emptied repositories go with it), no stack
+  uses it and no work uses it (point 8), admin + step-up + typed name.
 - Shutdown: SIGTERM to every rclone, wait 10 s, then SIGKILL.
 
 ## Caddy route (deploy/central/Caddyfile)

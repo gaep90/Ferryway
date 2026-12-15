@@ -1210,7 +1210,7 @@ const it: MessageSchema = {
       pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
       repositoriesNotFound: "Con le nuove impostazioni i repository di questa destinazione non si trovano, quindi non è stato salvato nulla. Controlla server, porta e utente.",
       disabled: "La destinazione di questo stack è disattivata. Prima attivala.",
-      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione o lascia che la conservazione le tolga.",
+      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione. Copie lasciate qui da un cambio di destinazione: riporta lo stack su questa destinazione tenendo le copie, poi spostale sulla nuova.",
     },
   },
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.

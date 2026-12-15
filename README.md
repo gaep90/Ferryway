@@ -61,7 +61,8 @@ from one node to another while it keeps running (migration) comes in a later ver
 - **The data path.** restic runs on the node, encrypts the data there and sends it through the
   agent port to `rclone serve restic` on the central, which writes it to the destination.
   rclone runs in append-only mode for the nodes: a node can add data but cannot delete or
-  overwrite a copy. Each stack has its own restic repository on its destination.
+  overwrite a copy. Each stack has its own restic repository on its destination (one per
+  destination it has used, when its copies were kept on an older one after a change).
 - **Keys.** A master key, created at the first installation and shown once, protects every
   stored secret and every repository. Without it nobody can read the backups.
 

@@ -33,7 +33,10 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
   (with their destination name), are kept or forgotten by retention on that repository
   (stage 9 handles every repository, not only the stack's current one) and restore from there
   (stage 10 uses the copy's own repository; the API test plans a restore of a kept copy and
-  checks its repository).
+  checks its repository). An in-place restore of a kept copy makes its safety copy in the
+  stack's current repository: the restore takes a SHARED lock on it next to the copy's own
+  (stage 10 point 68), which also keeps a move from the current destination from starting
+  during the restore.
 - Recorded as a `destination.change` operation that is final at once (`succeeded`, one step
   `switch`, message `copies_kept:<n>`), so the change shows in Activity and in the audit log
   (`stack.destination`, detail `copies: kept`).
@@ -386,7 +389,13 @@ Sources:
 2. Copies kept on the old destination follow the stack's retention policy on that repository,
    which never gets new copies: "keep the last N" there keeps the last N old copies forever.
    Default: retention applies unchanged per repository; the administrator deletes old copies
-   by hand when wanted.
+   by hand when wanted. The most recent and the last successful copy there (and the last copy
+   with data) stay protected, so neither retention nor a delete by hand ever empties that
+   repository, and its destination cannot be deleted (`destination_has_copies`). The way out,
+   given in the refusal and the manual: switch the stack back to that destination with "keep",
+   then move its copies to the newer one (a move accepts a target repository that already
+   holds copies). Alternative left to the owner: allow deleting by hand (step-up, typed name)
+   the protected copies of a repository that is not the stack's current one.
 3. A destination whose repositories were emptied by moves can be deleted (Delete rule). Its
    repository rows go with it, and so do the `forgotten` copy rows of those repositories
    (the 180-day history of copies that no longer exist); keeping them would need the

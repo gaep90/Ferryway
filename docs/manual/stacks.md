@@ -62,8 +62,9 @@ Some components are locked out, with the reason shown next to them:
 its backups. Restoring it is limited, because the folder also holds the image content that every
 other container of the node uses: a restore never overwrites `/var/lib/containerd` itself. Its
 copy can be restored **Into new volumes**; an **In place** restore of it, and a **Full stack on
-another node** restore of a container that binds it, are refused. A folder below it is restored
-like any other folder.
+another node** restore of a container that binds it, are refused. The same holds for a bind of a
+folder below `/var/lib/containerd` or of a folder that contains it: its copy can only be
+restored **Into new volumes**.
 
 A bind folder that contains Docker's data directory (for example a bind of `/var/lib`) is
 refused when the backup is prepared, before the stack is stopped: exclude it on the Components
@@ -79,12 +80,14 @@ is still part of its rounds: each backup of it is a copy that holds only its def
   node**), and the stack is recreated **with empty volumes**. **In place** and **Into new
   volumes** are not available for it (see
   [Definition-only copies](restore.md#definition-only-copies)).
-- Retention counts definition-only copies like any other copy. If you exclude every volume and
-  folder of a stack that had data copies, the new definition-only copies push the older data
-  copies out as retention ages them. Pin a data copy you want to keep (see
+- Retention counts definition-only copies like any other copy, with one exception: while the
+  newest successful copy is definition-only, the newest copy that holds data is kept too (keep
+  reason **last copy with data**) and cannot be deleted by hand. Older data copies are removed
+  as retention ages them: pin one you want to keep (see
   [Retention and integrity checks](retention-and-checks.md)).
-- An **In place** restore of such a stack cannot make a useful safety copy: it fails at the
-  safety copy unless you untick it (see [In place](restore.md#in-place)).
+- An **In place** restore of such a stack cannot make a useful safety copy: the plan shows the
+  safety copy check in red and the restore can only start with the safety copy unticked (see
+  [In place](restore.md#in-place)).
 
 ## Definitions
 

@@ -235,6 +235,7 @@ class Setup:
         self.new_dest: UUID
         self.source: UUID
         self.copies: list[UUID] = []
+        self.world: Any = None
 
     @property
     def sessions(self) -> async_sessionmaker[AsyncSession]:
@@ -251,6 +252,7 @@ async def make_setup(
     access = TwoPasswordAccess(tmp_path)
     world = await make_world(sessions, access)
     s = Setup(world.runtime, access)
+    s.world = world
     s.stack_id, s.node_id = world.stack_id, world.node_id
     s.old_dest, s.source = world.destination_id, world.repository_id
     async with sessions() as db:
@@ -434,6 +436,51 @@ async def test_a_second_move_follows_the_first_original(setup: Setup) -> None:
     assert len(live) == 2 and all(c.repository_id == s.source for c in live)
     assert all(c.data_snapshot_id in back for c in live)
     assert s.access.snapshots(target.id) == []
+
+
+@needs_restic
+async def test_kept_copies_join_the_copies_already_on_the_newer_destination(
+    setup: Setup,
+) -> None:
+    """The way to empty a destination that kept copies (manual, Destinations): with the stack
+    switched back to it ("keep"), a move to the newer destination adds its copies to the ones
+    already there; the old repository is left empty."""
+    s = setup
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    assert (await moved(s, svc)).status == "succeeded"
+    target = await s.target()
+    assert target is not None
+    already = {c.id for c in await copies_of(s) if c.status == "ok"}
+    assert len(already) == 2
+    # Switched back with "keep", then one more backup on the old destination.
+    async with s.sessions() as db:
+        link = await db.get(StackDestination, s.stack_id)
+        assert link is not None
+        link.destination_id = s.old_dest
+        await db.commit()
+    at = T0 + timedelta(days=5)
+    copy_id, op_id = await add_copy(s.world, at, data_id=f"{9:064x}", repository_id=s.source)
+    tags = [f"fw-stack={s.stack_id}", f"fw-op={op_id}"]
+    data = backup(s.access, s.source, at, os.urandom(3000), [*tags, "fw-kind=data"], s.node_id)
+    meta = backup(s.access, s.source, at, os.urandom(80), [*tags, "fw-kind=meta"], s.node_id)
+    async with s.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None
+        copy.data_snapshot_id, copy.meta_snapshot_id = data, meta
+        await db.commit()
+    op_id = await svc.request_move(s.stack_id, s.new_dest, requested_by="test")
+    await asyncio.wait_for(svc.wait(op_id), 120)
+    op = await op_of(s, op_id)
+    assert op.status == "succeeded", (op.failure_reason, op.result)
+    assert await link_of(s) == s.new_dest
+    live = [c for c in await copies_of(s) if c.status == "ok"]
+    assert {c.id for c in live} == already | {copy_id}
+    assert all(c.repository_id == target.id for c in live)
+    on_target = {x["id"] for x in s.access.snapshots(target.id)}
+    assert len(on_target) == 6
+    assert all({c.data_snapshot_id, c.meta_snapshot_id} <= on_target for c in live)
+    assert s.access.snapshots(s.source) == []
+    assert await locks_left(s) == 0
 
 
 class Gate:

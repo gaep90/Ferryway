@@ -47,14 +47,19 @@ saving, Ferryway lists the stacks that use the default and how many copies each 
 ### Copies and why they are kept
 
 The **Retention** tab lists every copy with the reason it is kept (**last copies**, **daily**,
-**weekly**, **monthly**, **yearly**, **most recent**, **last successful**, **pinned**, **kept
-before a restore until**, **in use by a restore**) or **Removed at the next cleanup**.
+**weekly**, **monthly**, **yearly**, **most recent**, **last successful**, **last copy with
+data**, **pinned**, **kept before a restore until**, **in use by a restore**) or **Removed at
+the next cleanup**. **Last copy with data** marks the newest copy that holds data while the
+newest successful copy is definition-only (see
+[Stacks with nothing to copy](stacks.md#stacks-with-nothing-to-copy)).
 
 - **Pin** (with an optional note, up to 200 characters, no passwords) keeps a copy until someone
   unpins it.
 - **Delete** removes one copy at once (typed stack name and a fresh code). The most recent copy,
-  the last successful copy, pinned copies and copies in use by a restore cannot be deleted. The
-  space is freed at the next prune.
+  the last successful copy, the last copy with data, pinned copies and copies in use by a
+  restore cannot be deleted. The space is freed at the next prune. These rules apply on each
+  destination that holds copies of the stack, also one whose copies were kept there by a
+  destination change.
 - **Show removed copies** shows the copies removed in the last 180 days.
 
 ## When copies are removed

@@ -243,7 +243,11 @@ Technical points settled here (no owner decision needed).
         remnant stop, "start anyway", a plan's checks) end `failed` `central_restarted`
         unsent (`_child_problem` guards the dispatch too); a child the old central had sent
         stays unknown until its node reports it, and the closed restore takes no step from
-        it. Its stack may be left stopped: "start anyway" is offered;
+        it. Its stack may be left stopped: "start anyway" is offered. When the node had
+        accepted its in-place write (`step == "data"`, `data_written`), every target is
+        recorded in `partial_write` and the alert `restore_data_failed` is raised with
+        variant `stopped` (stage 10 point 67): no start follows, the old central may still be
+        running that restore;
       - a remnant found running on the node a restore moved it from is alerted (variant
         `held`) but not stopped (stage 10 point 31);
       - the periodic metadata retry and orphan scan (stage 6) wait: they write to and lock

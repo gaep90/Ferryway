@@ -113,11 +113,25 @@ is off:
   waits, and a check, a prune or **Run maintenance now** asked by hand is refused. A check can
   remove restic locks that the old central or its nodes may still hold;
 - no catalog copy is written;
+- no move of copies to another destination starts, and a move that was open in the catalog
+  ends **Failed** (reason: suspended after a recovery) without touching either destination;
+- the periodic retry of copy metadata and the scan for unknown snapshots wait;
 - the high-severity alert **Central suspended after a recovery** stays open, and every page
   shows administrators a notice with the button **The old central is off**.
 
-Restores remain possible. This keeps two centrals from stopping the same stacks at the same hour
-or deleting each other's copies.
+Restores remain possible. Work that came with the catalog is not run, because the old central
+asked for it and may still be running it:
+
+- a backup queued in the catalog (by hand or of a round) is not sent: it ends **Skipped**;
+- a restore open in the catalog ends **Failed** with no further step on the nodes. Its stack may
+  be left stopped (also after a write the node had accepted, which then opens **Restore failed
+  partway through the write**): the restore page offers **Start the stack as it is**, **Restore
+  the safety copy** and **Retry**. Check the stack before using them;
+- a stack found still running on the node a restore moved it from is reported by the alert,
+  not stopped.
+
+This keeps two centrals from stopping the same stacks at the same hour or deleting each
+other's copies.
 
 Switch the old central off for good first (stop its containers, or keep its machine off), then
 click **The old central is off** and give a fresh code from your authenticator app. Rounds,

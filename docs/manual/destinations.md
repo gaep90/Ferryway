@@ -115,12 +115,22 @@ the old one (neither option is chosen beforehand):
   copies**.
 - **Keep them on** the old destination, then **Change destination**: they stay in the stack's
   list of copies, with their destination, and can still be restored from there. Retention
-  still applies to them on that destination. No code is asked: nothing is deleted.
+  still applies to them on that destination, but it always keeps the most recent and the last
+  successful copy there, so it never empties that destination. No code is asked: nothing is
+  deleted. An **In place** restore of a kept copy makes its safety copy on the stack's current
+  destination.
 
-While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is refused while a backup round runs,
-while a restore uses one of the copies, or while another operation holds one of the two
-repositories. Only the copies on the stack's current destination move; copies kept earlier on
+While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is
+refused while a backup round runs, while a backup of the stack is still queued for its current
+destination, while a restore uses one of the copies, while another operation holds one of the
+two repositories, and while the central waits for the confirmation after a recovery (see
+[Catalog copy and recovery](recovery.md)). Only the copies on the stack's current destination move; copies kept earlier on
 another destination stay where they are.
+
+To empty an old destination later (for example to delete it), move its kept copies: change the
+stack's destination back to the old one choosing **Keep them on** (the copies on the newer
+destination stay there), then change it again to the newer destination choosing **Move them
+to**. The copies join the ones already there and the old destination is left empty.
 
 A move can be cancelled until the **Switch** step: a cancel (or a failure) before that point
 removes what was already copied to the new destination and changes nothing on the old one.

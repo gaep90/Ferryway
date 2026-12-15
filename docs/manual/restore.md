@@ -71,7 +71,9 @@ volumes, not host folders) and copy what you need by hand.
 1. **Safety copy**: a normal backup of the current data, kept for 14 days (kind **Before a
    restore**). It is on by default. To skip it, untick **Make a safety copy of the current data
    first** and tick **I understand the current data cannot be recovered after the restore**.
-   If the safety copy fails, the restore stops before anything is written.
+   If the safety copy fails, the restore stops before anything is written. The safety copy
+   goes to the stack's current destination, also when the restored copy was kept on an older
+   one by a destination change.
 2. **Stop**: the stack is stopped and its restart policy is set to "no", so that a node reboot
    cannot start containers on half-written data.
 3. **Data**: the volumes and folders are overwritten with the copy (see also
@@ -91,8 +93,10 @@ was written (for example the node was not connected), no alert opens. If the sta
 healthy after a restore, the critical alert **Stack not running after an operation** opens.
 
 If every volume and bind folder of the stack is now excluded from backups, the safety copy
-would hold the definition only and could not undo the write: the restore fails at the safety
-copy before anything is stopped. Untick the safety copy to restore anyway.
+would hold the definition only and could not undo the write: the plan shows the safety copy
+check in red and the restore cannot start with it. Untick the safety copy to restore anyway.
+(If the components change after the plan was made, the restore still fails at the safety copy
+before anything is stopped.)
 
 ## Into new volumes
 
@@ -173,7 +177,9 @@ A stack with nothing to copy gets copies that hold its definition only (see
 - **Full stack on another node** recreates the stack from the definition, **with empty
   volumes**: the **Data** step writes nothing.
 
-To get data back, choose an older copy that holds data, if retention still keeps one.
+To get data back, choose an older copy that holds data. Retention always keeps the newest copy
+with data of the stack (keep reason **last copy with data**); older ones only as long as the
+retention rules keep them or they are pinned.
 
 ## Progress and actions
 
