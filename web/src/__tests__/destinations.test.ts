@@ -337,7 +337,7 @@ describe("stack destination change with copies", () => {
     });
     // A plain save is not offered: the copies need a choice.
     expect(w.find('[data-testid="stack-destination-save"]').exists()).toBe(false);
-    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("Copies on nas-example: 3. What happens to them?");
+    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("What happens to the 3 copies on nas-example?");
     // Nothing is chosen beforehand: the apply button waits for the administrator's choice.
     expect((w.get('[data-testid="choice-move"]').element as HTMLInputElement).checked).toBe(false);
     expect((w.get('[data-testid="choice-keep"]').element as HTMLInputElement).checked).toBe(false);

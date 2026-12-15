@@ -1161,7 +1161,7 @@ const en = {
       kept: "Copies kept on {name}: {n}. They stay listed and can be restored from there.",
     },
     change: {
-      choiceTitle: "Copies on {from}: {n}. What happens to them?",
+      choiceTitle: "What happens to the {n} copies on {from}?",
       move: "Move them to {to}",
       moveHint: "Ferryway copies them with restic, checks every copied snapshot, then removes them from {from}. Backups of this stack wait until it ends.",
       keep: "Keep them on {from}",

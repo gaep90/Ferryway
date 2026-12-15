@@ -1115,7 +1115,7 @@ const it: MessageSchema = {
     delete: {
       title: "Elimina {name}",
       intro:
-        "Toglie la destinazione da Ferryway. I dati già presenti non vengono cancellati. Si può eliminare quando nessuno stack la usa, non vi resta nessuna copia e non c'è lavoro in corso su di essa; i suoi repository vuoti se ne vanno con lei.",
+        "Toglie la destinazione da Ferryway. I dati già presenti non vengono cancellati. Si può eliminare quando nessuno stack la usa, non vi resta nessuna copia e non c'è lavoro in corso su di essa; i suoi repository vuoti vengono eliminati con essa.",
       label: "Scrivi {name} per confermare",
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Eliminare la destinazione {name}.",
@@ -1160,7 +1160,7 @@ const it: MessageSchema = {
       kept: "Copie tenute su {name}: {n}. Restano nell'elenco e si possono ripristinare da lì.",
     },
     change: {
-      choiceTitle: "Copie su {from}: {n}. Cosa farne?",
+      choiceTitle: "Cosa fare delle {n} copie su {from}?",
       move: "Spostarle su {to}",
       moveHint: "Ferryway le copia con restic, verifica ogni snapshot copiato e poi le toglie da {from}. I backup di questo stack aspettano la fine.",
       keep: "Lasciarle su {from}",
