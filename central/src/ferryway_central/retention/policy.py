@@ -29,6 +29,14 @@ Rules (the specification, section on retention, and the owner decisions of 1 and
     regular copy is complete, the newest complete copy of any other kind (not a hot pre-copy);
     when no copy is complete, the most recent copy. So the stack never loses its only complete
     copy, nor every copy it has.
+  - The last copy with data is never forgotten when the last successful copy holds the
+    definition only (a stack whose volumes and bind folders are all excluded now, owner
+    decision of 11 Dec): the newest complete regular copy that has data; when no regular one
+    has, the newest complete copy with data of any other kind (not a hot pre-copy); when no
+    copy with data is complete, the newest copy with data (regular first, then any other kind
+    but a hot pre-copy), even when incomplete. So empty copies never push out the stack's only
+    copy with data. Definition-only copies otherwise
+    count like any other copy.
   - Pinned copies are kept until someone unpins them.
   - Copies made before a restore are kept for 14 days after their creation.
   - Migration copies are kept while their migration waits for confirmation.
@@ -77,6 +85,7 @@ class Rule(StrEnum):
     YEARLY = "yearly"
     MOST_RECENT = "most_recent"
     LAST_SUCCESSFUL = "last_successful"
+    LAST_WITH_DATA = "last_with_data"
     PINNED = "pinned"
     PRE_RESTORE = "pre_restore"
     MIGRATION_PENDING = "migration_pending"
@@ -88,7 +97,8 @@ class CopyRecord:
 
     ``hot`` marks a hot pre-copy of a migration (only valid with kind ``migration``).
     ``migration_pending`` is True while the migration that made the copy waits for the user's
-    confirmation; the caller resolves it from the migration state.
+    confirmation; the caller resolves it from the migration state. ``definition_only`` marks a
+    copy whose data snapshot is empty (the stack had nothing to copy).
     """
 
     id: str
@@ -98,6 +108,7 @@ class CopyRecord:
     pinned: bool = False
     hot: bool = False
     migration_pending: bool = False
+    definition_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -279,6 +290,15 @@ def plan_retention(
             or pool
         )
         reasons[successful[-1].id].add(KeepReason(Rule.LAST_SUCCESSFUL))
+        if successful[-1].definition_only:
+            with_data = (
+                [c for c in regular if c.complete and not c.definition_only]
+                or [c for c in not_hot if c.complete and not c.definition_only]
+                or [c for c in regular if not c.definition_only]
+                or [c for c in not_hot if not c.definition_only]
+            )
+            if with_data:
+                reasons[with_data[-1].id].add(KeepReason(Rule.LAST_WITH_DATA))
 
     for copy in items:
         if copy.pinned:

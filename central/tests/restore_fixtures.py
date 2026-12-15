@@ -32,10 +32,15 @@ Answer = Callable[[pb.Operation], pb.OperationResult | None]
 
 
 def add_copy(
-    client: TestClient, stack_key: str = "compose:example", repo_id: UUID = REPO_ID
+    client: TestClient,
+    stack_key: str = "compose:example",
+    repo_id: UUID = REPO_ID,
+    *,
+    definition_only: bool = False,
 ) -> UUID:
     """A copy of the stack (status ok, manifest with a volume and a bind folder) in the
-    stack's repository (``REPO_ID`` unless given)."""
+    stack's repository (``REPO_ID`` unless given). ``definition_only``: a copy of a stack
+    with nothing to copy (empty data snapshot, manifest with no item)."""
     runtime = runtime_of(client)
 
     async def go() -> UUID:
@@ -62,7 +67,10 @@ def add_copy(
                 status=CopyStatus.OK.value,
                 complete=True,
                 definition_version_id=version,
-                manifest={
+                definition_only=definition_only,
+                manifest={"items": []}
+                if definition_only
+                else {
                     "items": [
                         {
                             "kind": "volume",

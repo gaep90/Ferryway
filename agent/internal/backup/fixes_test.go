@@ -189,7 +189,7 @@ func TestNetworkVolumeRejected(t *testing.T) {
 func TestBindHoldingDockerDataRefused(t *testing.T) {
 	for _, c := range []struct{ bind, root string }{
 		{"/var", "/var/lib/docker"}, {"/var/lib", "/var/lib/docker"}, {"/var/lib", ""},
-		{"/data", "/data/docker"}, {"/var/lib", "/data/docker"}, // containerd's root
+		{"/data", "/data/docker"},
 	} {
 		e := newFakeStack()
 		e.ctrs["id-app"].mounts = append(e.ctrs["id-app"].mounts, container.MountPoint{Type: mount.TypeBind, Source: c.bind})
@@ -202,6 +202,27 @@ func TestBindHoldingDockerDataRefused(t *testing.T) {
 	}
 	if holdsDockerData("/var/lib/dockerx", "/var/lib/docker") || holdsDockerData("/srv", "") {
 		t.Fatal("sibling or unrelated path refused")
+	}
+}
+
+// containerd's data directory is not a system folder (owner decision of 11 Dec): a
+// bind on it, below it, or holding it (Docker's root elsewhere) is copied.
+func TestBindOnContainerdDataAccepted(t *testing.T) {
+	for _, c := range []struct{ bind, root string }{
+		{"/var/lib/containerd", ""},
+		{"/var/lib/containerd/io.containerd.content.v1.content", "/var/lib/docker"},
+		{"/var/lib", "/srv/fw-docker"},
+	} {
+		e := newFakeStack()
+		e.ctrs["id-app"].mounts = append(e.ctrs["id-app"].mounts, container.MountPoint{Type: mount.TypeBind, Source: c.bind})
+		scan, _ := e.Scan(context.Background())
+		plan, err := BuildPlan(scan, params(func(p *agentv1.BackupParams) { p.Binds = []string{c.bind} }), c.root)
+		if err != nil {
+			t.Fatalf("bind %s root %q: %v", c.bind, c.root, err)
+		}
+		if !slices.ContainsFunc(plan.Mounts, func(m Mount) bool { return m.Source == c.bind && !m.Volume }) {
+			t.Errorf("bind %s not in the plan", c.bind)
+		}
 	}
 }
 

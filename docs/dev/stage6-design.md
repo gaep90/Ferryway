@@ -407,7 +407,7 @@ Technical points settled while implementing (none changes an owner decision):
    The delivery deadline is an admission check only; the backup is never cut by it.
 2. **INVALID vs STACK_CHANGED:** malformed parameters, an unknown stack key, a volume not mounted
    by the stack, a bind that is not a bind source of the stack or is on the system list, a bind
-   that contains the Docker or containerd data directory (item 19) and a volume that is not a plain
+   that contains the Docker data directory (item 19) and a volume that is not a plain
    local one (item 18) are rejected `INVALID` (nothing journaled). A container list that differs from the live one is
    accepted and ends `FAILED` with `STACK_CHANGED`, stack untouched. Docker unreachable during
    admission: accepted, `FAILED` with `PREFLIGHT_FAILED` (`docker_unreachable`).
@@ -485,9 +485,11 @@ Technical points settled while implementing (none changes an owner decision):
     when its directory (`Options.device`) passes the bind tests (system list, item 19); its driver
     options are never logged (a CIFS password is readable there). A volume gone ends `STACK_CHANGED`.
 19. **Binds that contain Docker's data:** a bind that is an ancestor of the Docker root directory
-    (`DockerRootDir`) or of `/var/lib/containerd` (for example `/var` or `/var/lib`) is refused
-    `INVALID`: copying it would take in every other stack's volumes and the images. The stage 4
-    system list (shared with the inventory) is unchanged; the test lives in the backup package.
+    (`DockerRootDir`, for example `/var` or `/var/lib`) is refused `INVALID`: copying it would
+    take in every other stack's volumes. The stage 4 system list (shared with the inventory) is
+    unchanged; the test lives in the backup package. containerd's data directory
+    (`/var/lib/containerd`) is not a system folder (owner decision of 11 Dec): a bind on it,
+    below it or holding it (Docker's root elsewhere) is copied like any other.
 20. **Cancel during admission:** a cancel that arrives while the operation is admitted (the Docker
     scan, up to 60 s) is kept and applied when the run starts: `CANCELLED`, no probe, no stop.
 21. **Text in frames is valid UTF-8:** proto3 refuses a string that is not, so every text that
@@ -719,8 +721,9 @@ Integrator notes are marked **(integrator)**.
     repository lock exclusively while `unlock --remove-all` runs.
 24. **Unsafe folders:** the preparation fails (`unsafe_path`, stack untouched) when an
     included bind folder or bind-backed volume is a system path or contains the data
-    directory of Docker (the node's `DockerRootDir`) or containerd, with the folder to exclude
-    in the message; the agent refuses the same paths (agent items 18–19).
+    directory of Docker (the node's `DockerRootDir`), with the folder to exclude in the
+    message; the agent refuses the same paths (agent items 18–19). containerd's data directory
+    is an ordinary folder (owner decision of 11 Dec).
 25. **Close as failed:** the step-up code is spent and `operation.close` audited in the
     transaction that closes the operation; a close refused because a result arrived spends and
     records nothing.
@@ -762,11 +765,36 @@ Integrator notes are marked **(integrator)**.
     The check above runs under the repository lock; since the stage 7 integration the
     database also refuses it (revision `0008`, unique index on `(repository_id,
     data_snapshot_id)`).
-31. **(fixer, 11 Dec) Nothing to copy.** A stack with no volume and no bind folder, or with
-    all of them excluded, fails the preparation with `nothing_to_copy` (stack untouched), and
-    the agent refuses the same case. The message tells the two cases apart. Its definition is
-    still saved: every version lives in the catalogue, which is copied to every destination.
-    Owner question 3 (a definition-only copy in the stack's repository).
+31. **Definition-only copy** (owner decision of 11 Dec, replacing the earlier `nothing_to_copy`
+    failure). A stack with no volume and no bind folder, or with all of them excluded, still
+    gets a copy in every round and on a manual backup. The preparation runs as usual
+    (inventory, definition read, repository, free space); then no frame goes to the node and
+    the stack is never stopped. The central writes an empty data snapshot itself
+    (`metadata.write_empty_data`: the emptied metadata tree, not the agent's `/data`; tags
+    `fw-stack`, `fw-op`, `fw-kind=data` and `fw-node`, host = the node id, as the agent tags
+    its own), then applies a
+    synthesized result through the normal result handler: copy row with `definition_only =
+    true` (revision `0012`), `succeeded`, steps prepare done, stop/start/
+    health skipped, copy done with message `definition_only`, no downtime, no grant, the usual
+    alerts resolved, then the metadata snapshot with the definition and a manifest with no data
+    item. Because a data snapshot exists, retention, the orphan scan, the check and a recovery
+    from the repositories treat the copy like any other. The operation stays `pending` (locks
+    held) until the result is stored: a crash leaves it queued and the next run reuses the
+    snapshot found by its `fw-op` tag. A definition-only copy is never the parent of a data
+    copy. A failed write fails the backup before any copy (`restic_failed`,
+    `repository_locked`, a storage code or `repository_busy`). The agent still refuses a frame
+    with nothing to copy (`INVALID`): the central never sends one. Restore: only mode 3 (the
+    whole stack on another node); modes 1 and 2 are refused (`definition_only_copy`), the
+    items check is green (`restore.checks.definition_only`) and the `data` step is skipped.
+    As for every copy, the operation (and its round item) succeeds before the metadata snapshot
+    is written. While that write keeps failing, the copy stays `meta_pending` and holds only the
+    empty tree: a restore from it is refused (`restore.checks.copy_meta_pending`, red), but the
+    round has already counted it as succeeded and sent its heartbeat (owner question).
+    A cancel that arrives while the empty snapshot is written ends the operation `cancelled`;
+    the orphan scan then records the snapshot as a definition-only copy (from the operation's
+    `definition_only` parameter), as it does for an agent's snapshot written before a cancel.
+    Retention never lets these copies push out the newest copy with data (stage 9 design,
+    rule `last_with_data`).
 32. **(fixer, 11 Dec) Metadata errors.** Any error of a metadata attempt (not only restic,
     storage or file errors) counts as a failed attempt: the step ends `failed`, the copy keeps
     `meta_pending` with a fixed message (only the error type is logged), and one copy's error
@@ -865,11 +893,8 @@ from the review and have a default in the code):
 2. A bind-backed local volume (`type=none,o=bind,device=<dir>`) is copied like a bind when its
    directory is not a system path. Alternative: treat it as "recreate only" like a network volume.
    Default: copy.
-3. A stack with nothing to copy (no volume or bind folder, or all excluded) gets no copy
-   (`nothing_to_copy`); its definition is kept in the catalogue and its copies. Alternative: a
-   definition-only copy written by the central into the stack's repository, so the stack can be
-   recreated on another node from the repository alone (needs a copy with no data snapshot in
-   the schema and the restore). Default: no copy.
+3. ~~A stack with nothing to copy gets no copy~~: settled by the owner (11 Dec), it gets a
+   definition-only copy (item 31).
 
 Technical:
 1. The 5-minute repository-unreachable grace is a proposal. restic was still retrying 90 s after the repository went away (B3 §12) and, in a manual probe with no kept log, still after 373 s; when it gives up on its own is not measured.

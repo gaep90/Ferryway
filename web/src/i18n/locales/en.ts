@@ -1263,6 +1263,7 @@ const en = {
         definition_read_failed: "The definition could not be read again; version {value} is used.",
         metadata_retry: "The metadata could not be written; it is tried again every 10 minutes.",
         data_snapshot_mismatch: "The node reported a copy that is not its own for this backup: it was not kept.",
+        definition_only: "The stack has no volume or bind folder to copy (it has none, or all are excluded): only its definition was saved, the stack was not stopped.",
       },
     },
     progress: {
@@ -1297,6 +1298,7 @@ const en = {
       moreUnreadable: "{n} more not listed.",
       warnings: "Warnings",
       noCopy: "No copy was made.",
+      definitionOnly: "Definition only",
     },
     reasons: {
       no_destination: "No destination is set up for this stack. Add a destination, then start the backup again.",
@@ -1311,7 +1313,7 @@ const en = {
       grant_mismatch: "The repository could not be opened for this node, so the stack was not stopped. Refresh the inventory and try again.",
       inventory_failed: "The node did not send a fresh inventory. Check that its agent is running.",
       definition_missing: "The stack definition could not be read. Open the stack page and read it again.",
-      nothing_to_copy: "The stack has no volume or bind folder to copy (it has none, or all are excluded). Its definition stays saved in the catalogue.",
+      nothing_to_copy: "An earlier version made no copy because the stack had no volume or bind folder to copy. Such a stack now gets a copy of its definition only.",
       unsafe_path:
         "A bind folder or volume of the stack is a system folder or holds the data of Docker. Exclude it from the backup in the stack settings; the details name it.",
       stack_missing: "The stack is no longer on the node.",
@@ -1420,6 +1422,8 @@ const en = {
       incomplete: "Incomplete: {n} files not read",
       metaPending: "Metadata pending",
       metaPendingHint: "The data is saved; the stack description is written again every 10 minutes.",
+      definitionOnly: "Definition only",
+      definitionOnlyHint: "The stack had no volume or bind folder to copy: this copy holds its definition only. It recreates the stack on another node, without data.",
     },
     downtime: {
       title: "Downtime history",
@@ -1906,8 +1910,8 @@ const en = {
       node: "Node {node}",
       pingTitle: "Heartbeat",
       pingHelp:
-        "At the end of a round Ferryway can call an address, for example a push monitor of Uptime Kuma. The success address is called only when every stack succeeded; if the call does not arrive, the monitor raises its own alarm. The addresses contain the monitor's token: they are stored encrypted and never shown again.",
-      pingSuccess: "Address when every stack succeeded",
+        "At the end of a round Ferryway can call an address, for example a push monitor of Uptime Kuma. The success address is called only when every stack succeeded with a complete copy (a copy with unreadable files counts as failed); if the call does not arrive, the monitor raises its own alarm. The addresses contain the monitor's token: they are stored encrypted and never shown again.",
+      pingSuccess: "Address when every stack succeeded with a complete copy",
       pingFailure: "Address when a stack did not succeed (optional)",
       pingPlaceholder: "https://monitor.example.test/api/push/…",
       pingSet: "Set ({hint})",
@@ -1996,6 +2000,7 @@ const en = {
       backupStarted: "Backup of {name} started.",
       openOperation: "Open the operation",
       incomplete: "Incomplete",
+      noCopy: "No copy recorded",
       late: "Result arrived after the end of the run",
       retried: "Retried once after a stale lock",
       columns: {
@@ -2170,6 +2175,7 @@ const en = {
       yearly: "yearly {period}",
       mostRecent: "most recent",
       lastSuccessful: "last successful",
+      lastWithData: "last copy with data",
       pinned: "pinned",
       preRestore: "kept before a restore until {until}",
       migrationPending: "waits for a migration",
@@ -2343,7 +2349,7 @@ const en = {
       typedNameRequired: "Type the stack name to confirm.",
       nameMismatch: "The name does not match.",
       copyPinned: "The copy is pinned: unpin it first.",
-      copyProtected: "This is the most recent or the last successful copy of the stack: it cannot be deleted.",
+      copyProtected: "This is the most recent copy, the last successful copy or the last copy with data of the stack: it cannot be deleted.",
       copyInUse: "A restore is using this copy.",
       copyGone: "The copy no longer exists.",
       copyMetaPending: "The metadata of this copy is still being written. Try again later.",
@@ -2400,6 +2406,7 @@ const en = {
     modeDisabled: {
       in_place: "Not available: the stack's node is not connected.",
       full_stack: "Not available: no other node is connected.",
+      definition_only: "Not available: this copy holds the stack's definition only, with no data.",
     },
     states: {
       draft: "Draft",
@@ -2426,6 +2433,8 @@ const en = {
       items: "What to restore",
       create: "Create it (missing on the node)",
       newName: "New volume name",
+      definitionOnly: "Definition only",
+      definitionOnlyItems: "This copy holds the definition only: the stack is recreated with empty volumes.",
       node: "Node",
       portainer: "Portainer",
       origin: "Origin",
@@ -2567,6 +2576,7 @@ const en = {
       agent_outdated: "The agent on node {node} is too old for this restore.",
       items_ok: "{count} items selected.",
       nothing_selected: "Nothing is selected.",
+      definition_only: "The copy holds the definition only: no data is written.",
       volumes_created: "These volumes are missing on the node and will be created: {volumes}.",
       safety_copy_ok: "A safety copy can be made.",
       safety_copy_impossible: "No safety copy can be made of this stack: start only by skipping it.",

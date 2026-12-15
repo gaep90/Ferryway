@@ -48,7 +48,7 @@ CLOCK_GUARD = timedelta(minutes=10)
 TIME_MISMATCH = "copy_time_mismatch"
 META_MISSING = "meta_missing"
 IN_USE = "in_use"
-PROTECTED_RULES = frozenset({Rule.MOST_RECENT, Rule.LAST_SUCCESSFUL})
+PROTECTED_RULES = frozenset({Rule.MOST_RECENT, Rule.LAST_SUCCESSFUL, Rule.LAST_WITH_DATA})
 _PLAN_KINDS = {k.value: k for k in PlanKind}
 
 
@@ -151,6 +151,7 @@ def record_of(copy: BackupCopy, in_use: bool) -> CopyRecord | None:
         pinned=copy.pinned or in_use,
         hot=False,
         migration_pending=False,  # phase 2: migrations
+        definition_only=bool(copy.definition_only),
     )
 
 
@@ -218,7 +219,8 @@ def build_plan(
 
 def protected_reason(view: PlanView, copy: BackupCopy) -> str | None:
     """Why a copy may not be deleted by hand: ``copy_pinned``, ``copy_in_use`` or
-    ``copy_protected`` (kept as the most recent or the last successful copy)."""
+    ``copy_protected`` (kept as the most recent copy, the last successful copy or the last
+    copy with data)."""
     if copy.pinned:
         return "copy_pinned"
     if copy.id in view.in_use:

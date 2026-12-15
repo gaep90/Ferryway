@@ -184,6 +184,9 @@ function outcomeLabel(state: string): string {
                 <UiBadge v-else tone="warning" :icon="TriangleAlert" data-testid="copy-incomplete">
                   {{ t("backup.copies.incomplete", { n: formatNumber(c.unreadable_count, locale) }) }}
                 </UiBadge>
+                <UiBadge v-if="c.definition_only" tone="info" :title="t('backup.copies.definitionOnlyHint')" data-testid="copy-definition-only">
+                  {{ t("backup.copies.definitionOnly") }}
+                </UiBadge>
                 <UiBadge v-if="c.status === 'meta_pending'" tone="info" :title="t('backup.copies.metaPendingHint')" data-testid="copy-meta-pending">
                   {{ t("backup.copies.metaPending") }}
                 </UiBadge>

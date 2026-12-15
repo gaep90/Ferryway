@@ -82,3 +82,58 @@ def test_run_now_backs_up_through_stage_6(env: Env, node: EnrolledNode) -> None:
 
     (row,) = env.rows(select(Operation).where(Operation.type == "backup"))
     assert (str(row.schedule_id), row.copy_kind) == (sid, "manual")
+
+
+def test_round_with_nothing_to_copy_succeeds_through_stage_6(env: Env, node: EnrolledNode) -> None:
+    """Owner decision of 11 Dec, end to end: a round whose stack has nothing to copy goes
+    through the stage 6 start and preparation, gets a definition-only copy written by the
+    central (no backup frame reaches the node), succeeds and sends the success heartbeat."""
+    from sqlalchemy import select
+
+    from ferryway_central.db.models_operations import BackupCopy
+    from tests.test_backup import exclude_all_data, serve_reads_until
+
+    pinger = Pinger()
+    runtime_of(env.client).round_ping = pinger
+    key = "container:tool-example"
+    with agent_session(env.agent, node) as (ws, _welcome):
+        setup_node(env, ws)
+        exclude_all_data(env, key)
+        r = env.client.post(
+            "/api/v1/schedules",
+            json={
+                "name": "nightly-example",
+                "time": "02:30",
+                "weekdays": [0],
+                "stack_ids": [env.stacks[key]["id"]],
+                "ping_success_url": SUCCESS,
+            },
+        )
+        assert r.status_code == 201, r.text
+        sid = r.json()["id"]
+        r = env.client.post(f"/api/v1/schedules/{sid}/run")
+        assert r.status_code == 202, r.text
+        run_id = r.json()["run_id"]
+
+        def op_id() -> str | None:
+            run = env.client.get(f"/api/v1/schedule-runs/{run_id}").json()
+            return run["items"][0]["operation_id"] if run["items"] else None
+
+        wait_until(lambda: op_id() is not None, 15.0)
+        oid = op_id()
+        assert oid is not None
+        serve_reads_until(env, ws, oid, "succeeded")
+        run: dict[str, Any] = {}
+
+        def finished() -> bool:
+            nonlocal run
+            run = env.client.get(f"/api/v1/schedule-runs/{run_id}").json()
+            return bool(run["status"] != "running" and run["ping_status"] != "pending")
+
+        wait_until(finished, 20.0)
+    assert run["status"] == "succeeded"
+    (item,) = run["items"]
+    assert item["state"] == "succeeded"
+    assert pinger.calls == [(SUCCESS, True)]
+    (copy,) = env.rows(select(BackupCopy))
+    assert copy.definition_only is True and str(copy.operation_id) == oid

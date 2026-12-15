@@ -55,7 +55,10 @@ async function load() {
     stack.value = await request<StackSummary>("GET", `/stacks/${encodeURIComponent(stackId.value)}`);
     copies.value = await request<BackupCopy[]>("GET", `/stacks/${encodeURIComponent(stackId.value)}/copies`);
     const wanted = typeof route.query.copy === "string" ? route.query.copy : "";
-    const newest = copies.value.find((c) => c.complete && c.status === "ok") ?? copies.value[0];
+    const newest =
+      copies.value.find((c) => c.complete && c.status === "ok" && !c.definition_only) ??
+      copies.value.find((c) => c.complete && c.status === "ok") ??
+      copies.value[0];
     copyId.value = copies.value.some((c) => c.id === wanted) ? wanted : (newest?.id ?? "");
     for (const m of ["in_place", "new_volumes", "full_stack"] as RestoreMode[]) {
       targets.value[m] = await restoresApi.targets(stackId.value, m);
@@ -78,11 +81,24 @@ async function load() {
 void load();
 onBeforeUnmount(() => clearTimeout(timer));
 
+// A copy of a stack with nothing to copy holds its definition only: whole-stack restore only.
+const definitionOnly = computed(() => Boolean(copies.value.find((c) => c.id === copyId.value)?.definition_only));
 const modeDisabled = computed<Record<RestoreMode, string>>(() => ({
-  in_place: targets.value.in_place.some((x) => x.eligible) ? "" : t("restore.modeDisabled.in_place"),
-  new_volumes: targets.value.new_volumes.some((x) => x.eligible) ? "" : t("restore.modeDisabled.in_place"),
+  in_place: definitionOnly.value
+    ? t("restore.modeDisabled.definition_only")
+    : targets.value.in_place.some((x) => x.eligible)
+      ? ""
+      : t("restore.modeDisabled.in_place"),
+  new_volumes: definitionOnly.value
+    ? t("restore.modeDisabled.definition_only")
+    : targets.value.new_volumes.some((x) => x.eligible)
+      ? ""
+      : t("restore.modeDisabled.in_place"),
   full_stack: targets.value.full_stack.some((x) => x.eligible) ? "" : t("restore.modeDisabled.full_stack"),
 }));
+watch(definitionOnly, (only) => {
+  if (only && mode.value && mode.value !== "full_stack") mode.value = "";
+});
 const nodeChoices = computed(() => (mode.value ? targets.value[mode.value] : []));
 
 async function poll() {
@@ -240,6 +256,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
         <span class="font-medium">{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
         <UiBadge>{{ t(`restore.wizard.copyKinds.${c.kind}`) }}</UiBadge>
         <UiBadge v-if="!c.complete" tone="warning">{{ t("restore.wizard.incomplete") }}</UiBadge>
+        <UiBadge v-if="c.definition_only" tone="info" :data-testid="`copy-definition-only-${c.id}`">{{ t("restore.wizard.definitionOnly") }}</UiBadge>
         <UiBadge v-if="c.status !== 'ok'" tone="info">{{ t("restore.wizard.metaPending") }}</UiBadge>
       </label>
       <UiButton :disabled="!copyId" data-testid="next-copy" @click="step = 2">{{ t("restore.wizard.next") }}</UiButton>
@@ -289,6 +306,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
     <!-- 4. items and checks -->
     <section v-else-if="step === 4 && plan" class="space-y-4" data-testid="step-checks">
       <h2 class="text-lg font-semibold">{{ t("restore.wizard.items") }}</h2>
+      <p v-if="definitionOnly" class="text-sm" data-testid="definition-only-items">{{ t("restore.wizard.definitionOnlyItems") }}</p>
       <ul class="space-y-2 text-sm">
         <li v-for="item in plan.items" :key="`${item.kind}:${item.source}`" class="flex flex-wrap items-center gap-3">
           <label class="flex items-center gap-2">

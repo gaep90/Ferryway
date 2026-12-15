@@ -507,6 +507,8 @@ export interface ActivityCopyRef {
   complete: boolean;
   size_bytes: number | null;
   data_added_bytes: number | null;
+  /** The stack had nothing to copy: the copy holds its definition only. */
+  definition_only?: boolean;
 }
 
 export interface ActivityDetail extends ActivityOperation {
@@ -561,6 +563,8 @@ export interface BackupCopy {
   /** `ok` or `meta_pending`. */
   status: string;
   created_at: string;
+  /** The stack had nothing to copy: the copy holds its definition only (whole-stack restore only). */
+  definition_only?: boolean;
 }
 
 export interface BackupDowntime {

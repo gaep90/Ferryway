@@ -204,6 +204,26 @@ describe("restore wizard", () => {
   });
 });
 
+describe("restore wizard, definition-only copy", () => {
+  it("marks the copy and offers the whole-stack restore only", async () => {
+    mockApi({
+      [`GET /stacks/${STACK}`]: { body: { id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "present" } },
+      [`GET /stacks/${STACK}/copies`]: {
+        body: [{ id: COPY, operation_id: null, repository_id: COPY, kind: "scheduled", data_snapshot_id: "a".repeat(64), meta_snapshot_id: "b".repeat(64), snapshot_time: "2026-12-09T05:12:00Z", size_bytes: 0, data_added_bytes: 0, file_count: 0, duration_s: 1, complete: true, unreadable_count: 0, downtime_ms: null, status: "ok", created_at: "2026-12-09T05:12:00Z", definition_only: true }],
+      },
+      "GET /restores/targets": () => ({ body: [target("any", true)] }),
+    });
+    const { wrapper } = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore`, "it");
+    expect(wrapper.get(`[data-testid="copy-definition-only-${COPY}"]`).text()).toBe("Solo definizione");
+    await wrapper.get('[data-testid="next-copy"]').trigger("click");
+    for (const m of ["in_place", "new_volumes"]) {
+      expect(wrapper.get(`[data-testid="mode-${m}"]`).attributes("disabled")).toBeDefined();
+      expect(wrapper.get(`[data-testid="mode-disabled-${m}"]`).text()).toContain("solo la definizione");
+    }
+    expect(wrapper.get('[data-testid="mode-full_stack"]').attributes("disabled")).toBeUndefined();
+  });
+});
+
 describe("restore progress", () => {
   it("shows the failure, the safety copy undo and retry; observers get no buttons", async () => {
     const failed = restore({ state: "started", run_state: "failed", failure_reason: "data_failed", data_written: true, safety_copy_id: COPY,

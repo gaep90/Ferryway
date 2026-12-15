@@ -298,6 +298,13 @@ class RestoreService(ChildLifecycle):
             copy = await db.get(BackupCopy, copy_id)
             if copy is None or copy.stack_id != stack_id or not _live(copy):
                 raise RestoreRefusedError("copy not found", code="copy_gone", status=404)
+            if copy.definition_only and mode != RestoreMode.FULL_STACK.value:
+                # Owner decision of 11 Dec: such a copy recreates the stack, it has no data.
+                raise RestoreRefusedError(
+                    "this copy holds the definition only: restore the whole stack",
+                    code="definition_only_copy",
+                    status=422,
+                )
             if mode == RestoreMode.IN_PLACE.value:
                 target_node_id = stack.node_id
             if target_node_id is None:
@@ -761,7 +768,10 @@ class RestoreService(ChildLifecycle):
             add("target_node", "green", "restore.checks.node_ok", node=target.name)
         # items
         selected = [it for it in r.items if it.get("selected", True)]
-        if not selected:
+        if copy is not None and copy.definition_only and not self._data_items(r):
+            # Owner decision of 11 Dec: the stack is recreated from its definition, no data.
+            add("items", "green", "restore.checks.definition_only")
+        elif not selected:
             add("items", "red", "restore.checks.nothing_selected")
         else:
             missing = [it["source"] for it in selected if mode == "in_place" and it.get("create")]
@@ -806,6 +816,11 @@ class RestoreService(ChildLifecycle):
                 containers = s.get("containers") or []
         if stack is None or stack.status != StackStatus.PRESENT.value or not containers:
             add("safety_copy", "red", "restore.checks.safety_copy_impossible")
+        elif self._data_items(r) and not any(await self._stack_data(db, stack.id)):
+            # Every volume and bind folder of the stack is excluded now: the safety copy would
+            # hold the definition only and could not undo the write (owner decision of 11 Dec).
+            # The user may skip it on purpose; the run-time guard stays as a backstop.
+            add("safety_copy", "red", "restore.checks.safety_copy_impossible")
         else:
             add("safety_copy", "green", "restore.checks.safety_copy_ok")
         # A target used by a container outside the stack (specification).
@@ -825,6 +840,16 @@ class RestoreService(ChildLifecycle):
             )
         else:
             add("outside_users", "green", "restore.checks.not_used_outside")
+
+    @staticmethod
+    async def _stack_data(db: AsyncSession, stack_id: UUID) -> tuple[list[str], list[str]]:
+        """The volumes and bind folders a backup of the stack would copy now."""
+        from ferryway_central.backup.service import included_data
+
+        comps = await db.scalars(
+            select(Component).where(Component.stack_id == stack_id, Component.present.is_(True))
+        )
+        return included_data(list(comps))
 
     async def _check_full(
         self,
@@ -1560,6 +1585,10 @@ class RestoreService(ChildLifecycle):
             return False
         if step == "data":
             items = self._data_items(r)
+            if not items:
+                # A definition-only copy (owner decision of 11 Dec): nothing to write.
+                nxt = {"in_place": "start", "new_volumes": "close", "full_stack": "recreate"}[mode]
+                return await self._go(restore_id, nxt, done="data")
             await self._new_child(
                 restore_id,
                 m.TYPE_DATA,
@@ -1698,11 +1727,18 @@ class RestoreService(ChildLifecycle):
                     )
                     r2 = await db.get(Restore, restore_id, with_for_update=True)
                     assert r2 is not None
+                    unsafe = copy is not None and copy.definition_only and self._data_items(r2)
                     if copy is not None:
                         copy.restore_id = restore_id
                         r2.safety_copy_id = copy.id
-                    await self._goto(db, r2, "volumes", done="safety_copy")
+                    if not unsafe:
+                        await self._goto(db, r2, "volumes", done="safety_copy")
                     await db.commit()
+                if unsafe:
+                    # Every volume and bind folder of the stack is excluded now: the safety
+                    # copy holds the definition only and could not undo the write (it used to
+                    # fail with nothing_to_copy). Nothing was written yet.
+                    await self._fail(restore_id, "safety_copy_failed", step_failed=True)
                 return
             reason = (
                 "cancelled"

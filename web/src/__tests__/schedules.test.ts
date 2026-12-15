@@ -301,6 +301,7 @@ describe("round page and runs", () => {
       items: [
         { id: "i1", lane_id: "l1", position: 0, stack_id: STACK_A, stack_name: "app-example", state: "succeeded", reason: null, operation_id: "op-1", first_operation_id: "op-0", handed_over_at: null, started_at: null, finished_at: null, duration_s: 75, downtime_s: 42, complete: false, late: false },
         { id: "i2", lane_id: "l1", position: 1, stack_id: STACK_B, stack_name: "db-example", state: "skipped", reason: "stack_busy", operation_id: null, first_operation_id: null, handed_over_at: null, started_at: null, finished_at: null, duration_s: null, downtime_s: null, complete: null, late: false },
+        { id: "i3", lane_id: "l1", position: 2, stack_id: STACK_A, stack_name: "tool-example", state: "succeeded", reason: null, operation_id: "op-3", first_operation_id: null, handed_over_at: null, started_at: null, finished_at: null, duration_s: 5, downtime_s: null, complete: null, late: false },
       ],
     };
     const mock = mockApi({
@@ -313,6 +314,8 @@ describe("round page and runs", () => {
     await flushPromises();
     expect(w.get('[data-testid="run-lanes-list"]').text()).toContain("node-example");
     expect(w.get('[data-testid="item-incomplete"]').text()).toBe("Incomplete");
+    expect(w.get('[data-testid="run-item-2"] [data-testid="item-no-copy"]').text()).toBe("No copy recorded");
+    expect(w.findAll('[data-testid="item-no-copy"]')).toHaveLength(1);
     expect(w.get('[data-testid="run-item-0"]').text()).toContain("1 min 15 s");
     expect(w.get('[data-testid="run-item-0"]').text()).toContain("42 s");
     expect(w.get('[data-testid="run-item-0"]').text()).toContain("Retried once after a stale lock");

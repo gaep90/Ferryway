@@ -9,8 +9,9 @@ copy).
 
 Ping rule (owner decision of 10 Dec): the success URL only when every stack succeeded with a
 complete copy (owner decision of 11 Dec: an incomplete copy makes the round not succeeded,
-Resolved 11); a ``partial`` or ``failed`` run calls the failure URL when set; a cancelled run,
-or a run whose round was deleted, calls nothing. A missed run calls the failure URL once per
+Resolved 11; a backup that succeeded with no copy recorded counts as failed too); a
+``partial`` or ``failed`` run calls the failure URL when set; a cancelled run, or a run whose
+round was deleted, calls nothing. A missed run calls the failure URL once per
 round and check (Resolved 17). Nothing is called while the rounds are held after a recovery
 (Resolved 33).
 """
@@ -68,8 +69,10 @@ AfterRunHook = Callable[[FinishedRun], Awaitable[None]]
 
 def good(item: ScheduleRunItem) -> bool:
     """Succeeded with a complete copy. Owner decision of 11 Dec: an incomplete copy
-    (unreadable files) makes the round not succeeded, so it counts as failed."""
-    return item.state == ItemState.SUCCEEDED.value and item.complete is not False
+    (unreadable files) makes the round not succeeded, so it counts as failed. A backup that
+    succeeded with no copy recorded (a malformed or reused snapshot id) counts as failed too:
+    the success heartbeat never goes out without a copy."""
+    return item.state == ItemState.SUCCEEDED.value and item.complete is True
 
 
 def run_status(items: list[ScheduleRunItem], cancelled: bool) -> RunStatus:
@@ -88,6 +91,8 @@ def run_status(items: list[ScheduleRunItem], cancelled: bool) -> RunStatus:
 def _outcome(item: ScheduleRunItem) -> str:
     if item.state == ItemState.SUCCEEDED.value and item.complete is False:
         return "incomplete"
+    if item.state == ItemState.SUCCEEDED.value and item.complete is None:
+        return ItemState.FAILED.value  # no copy recorded
     return item.state
 
 

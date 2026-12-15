@@ -3,7 +3,7 @@ alert hooks, and a fake agent that answers the preparation reads and backup oper
 the channel. Every value is invented."""
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -35,6 +35,8 @@ DEST_ID = UUID("01930000-0000-7000-8000-00000000dd01")
 SNAP_1 = "1" * 64
 SNAP_2 = "2" * 64
 META = "e" * 64
+EMPTY = "d" * 64
+"""The empty data snapshot the central writes for a definition-only copy."""
 
 
 def ls_nodes() -> list[dict[str, Any]]:
@@ -68,6 +70,10 @@ class FakeRestic:
     """The node wrote the data snapshot it reported: a query by ``fw-op`` and
     ``fw-kind=data`` with no listed match answers that copy's snapshot as the agent tags it."""
     runtime: Runtime | None = None
+    empty_ids: list[str] = field(default_factory=list)
+    """Empty data snapshots written so far (definition-only copies): ``EMPTY``, then others."""
+    on_backup: Callable[[], Awaitable[None]] | None = None
+    """Awaited when a backup starts (e.g. to cancel the operation while it writes)."""
 
     async def snapshots(self, tags: Any) -> list[dict[str, Any]]:
         self.calls.append(("snapshots", list(tags)))
@@ -104,12 +110,23 @@ class FakeRestic:
 
     async def ls(self, snapshot_id: str) -> list[dict[str, Any]]:
         self.calls.append(("ls", snapshot_id))
+        if snapshot_id == EMPTY or snapshot_id in self.empty_ids:
+            return [{"struct_type": "node", "path": "/ferryway", "type": "dir"}]
         return ls_nodes()
 
     async def backup(self, root: Path, *, host: str, tags: Any, parent: str | None) -> Any:
         self.calls.append(("backup", {"host": host, "tags": list(tags), "parent": parent}))
+        if self.on_backup is not None:
+            await self.on_backup()
         if self.fail_backup:
             raise ResticError(self.fail_backup, code="failed", exit_code=1)
+        if "fw-kind=data" in tags:
+            # The central's empty data snapshot of a definition-only copy: listed from now on.
+            assert not any(root.iterdir()), "the data tree of a definition-only copy is empty"
+            new_id = EMPTY if not self.empty_ids else f"{len(self.empty_ids):x}".rjust(64, "c")
+            self.empty_ids.append(new_id)
+            self.snapshots_result.append({"id": new_id, "hostname": host, "tags": list(tags)})
+            return {"message_type": "summary", "snapshot_id": new_id, "total_duration": 0.5}
         files = {
             str(p.relative_to(root)): p.read_text(encoding="utf-8")
             for p in sorted(root.rglob("*"))
