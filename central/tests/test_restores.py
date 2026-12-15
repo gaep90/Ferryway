@@ -300,44 +300,12 @@ def test_in_place_of_a_kept_copy_takes_its_safety_copy_on_the_current_destinatio
     """A copy kept on the stack's older destination after a "keep" destination change (owner
     decision of 11 Dec) is restored in place: the safety copy goes to the stack's current
     repository, which the restore locks with the old one, and the restore runs to the end."""
-    from ferryway_central.db.models_destinations import (
-        Destination,
-        DestinationKind,
-        Repository,
-        RepositoryStatus,
-    )
     from ferryway_central.db.models_operations import LockResource
-    from ferryway_central.ids import uuid7
 
     node = add_node(env.client, env.agent, env.c, env.admin)
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
-        runtime = runtime_of(env.client)
-        stack_id = UUID(env.stack_id())
-        kept_repo = uuid7()
-
-        async def old_destination() -> None:
-            async with runtime.session_factory() as db:
-                dest = Destination(
-                    id=uuid7(),
-                    name="nas-old-example",
-                    kind=DestinationKind.LOCAL.value,
-                    params={"path": "/srv/backups-old-example"},
-                )
-                db.add(dest)
-                await db.flush()
-                db.add(
-                    Repository(
-                        id=kept_repo,
-                        stack_id=stack_id,
-                        destination_id=dest.id,
-                        path=f"repos/{kept_repo}",
-                        status=RepositoryStatus.READY.value,
-                    )
-                )
-                await db.commit()
-
-        call(env.client, old_destination)
+        kept_repo = call(env.client, _other_destination, env, UUID(env.stack_id()))
         copy_id = add_copy(env.client, repo_id=kept_repo)
         a = FakeAgent(ws)
         rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
@@ -362,6 +330,85 @@ def test_in_place_of_a_kept_copy_takes_its_safety_copy_on_the_current_destinatio
         safety = env.rows(select(BackupCopy).where(BackupCopy.kind == "pre_restore"))
         assert len(safety) == 1 and safety[0].repository_id == REPO_ID
         assert a.of_type("restore.data") and not env.rows(select(ResourceLock))
+
+
+async def _other_destination(env: Env, stack_id: UUID) -> UUID:
+    """A second destination with a ready repository of the stack on it: its id."""
+    from ferryway_central.db.models_destinations import (
+        Destination,
+        DestinationKind,
+        Repository,
+        RepositoryStatus,
+    )
+    from ferryway_central.ids import uuid7
+
+    repo_id = uuid7()
+    async with runtime_of(env.client).session_factory() as db:
+        dest = Destination(
+            id=uuid7(),
+            name=f"nas-{str(repo_id)[-6:]}",
+            kind=DestinationKind.LOCAL.value,
+            params={"path": f"/srv/backups-{str(repo_id)[-6:]}"},
+        )
+        db.add(dest)
+        await db.flush()
+        db.add(
+            Repository(
+                id=repo_id,
+                stack_id=stack_id,
+                destination_id=dest.id,
+                path=f"repos/{repo_id}",
+                status=RepositoryStatus.READY.value,
+            )
+        )
+        await db.commit()
+    return repo_id
+
+
+def test_safety_copy_fails_at_once_when_the_destination_changed_after_the_start(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stack's destination changed between the start of the restore and its safety copy:
+    the parent does not hold the new repository, and nothing would ever free it for the child.
+    The safety copy fails at once (``destination_changed``) instead of holding the node until
+    its queue deadline, and the restore stops before the stack."""
+    from ferryway_central.restores.service import RestoreService
+
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        runtime = runtime_of(env.client)
+        storage = runtime.backup_storage
+        assert isinstance(storage, FakeStorage)
+        stack_id = UUID(env.stack_id())
+        storage.repos[stack_id] = REPO_ID
+        newer = call(env.client, _other_destination, env, stack_id)
+
+        async def seen_at_begin(self: RestoreService, restore_id: UUID) -> UUID:
+            storage.repos[stack_id] = newer  # changed right after the restore's locks
+            return REPO_ID
+
+        monkeypatch.setattr(RestoreService, "_safety_copy_repository", seen_at_begin)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        body = run_to_end(env, [a], rid, timeout=20.0)
+        assert body["run_state"] == "failed", body
+        assert body["failure_reason"] == "safety_copy_failed", body
+        safety = env.rows(
+            select(Operation).where(Operation.type == "backup", Operation.parent_id.is_not(None))
+        )
+        assert [(o.status, o.failure_reason) for o in safety] == [
+            ("failed", "destination_changed")
+        ]
+        assert not a.of_type("stack.stop") and not a.of_type("restore.data")
+        assert not env.rows(select(ResourceLock))
 
 
 def _exclude_data(env: Env) -> None:

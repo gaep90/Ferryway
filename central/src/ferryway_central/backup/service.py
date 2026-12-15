@@ -731,6 +731,17 @@ class BackupService:
                         (LockResource.REPOSITORY, repo.id, LockMode.SHARED),
                     ],
                 )
+            if not taken and op.parent_id is not None:
+                # The parent took its locks when it began and nothing frees them for this
+                # child: waiting would hold the node until the queue deadline. The stack's
+                # destination changed after the restore began (or its locks are gone).
+                await db.rollback()
+                await self._fail_unsent(
+                    op_id,
+                    "destination_changed",
+                    "the stack's destination changed during the restore; start it again",
+                )
+                return True
             if not taken:
                 await db.rollback()
                 return False  # prune or check on the repository: woken when it ends

@@ -529,7 +529,11 @@ Points settled while building; none changes an owner decision.
     its parent holds. So `_begin` of an in-place restore with the safety copy also takes a
     SHARED lock on the current repository when it differs from `Restore.repository_id`; the
     current repository row is created then if missing. This also keeps a move from the current
-    destination from starting during the restore.
+    destination from starting during the restore. A plain destination change of the stack is
+    not refused while a restore runs, so the current repository can still change after
+    `_begin`: a safety copy whose parent does not hold the repository it resolves then fails
+    at once (`destination_changed`, the restore ends `safety_copy_failed` before the stack is
+    stopped) instead of waiting, since nothing would ever free that lock for it.
 64. **Portainer route test is conservative.** Without a YAML parser, any value starting with
     `./`, `../` or `~/` (short or long volume syntax, quoted or not) and any `env_file`, `extends`,
     `include` or `build` key, also as the first key of a list item, sends the copy to the agent
