@@ -9,8 +9,10 @@ tests that prove each one, its status and what is still missing. The stage 12 de
 Status as of `main` on 15 Dec: the wave B integration, the stage 12 checks, the owner
 decisions of 11 Dec (containerd binds, definition-only copies, an incomplete copy fails the
 round, destination change with move or keep, the recovery hold) and the fixes after their
-review. Every suite ran in full on 34fbf19 (15 Dec) and passed, after three test-only fixes in
-the Python suites (`STATUS.md`, "Final test results").
+review. Final runs (15 Dec): py-test (SQLite), Go, web, images, `./dev e2e` and `./dev e2e-ui`
+passed on 34fbf19; py-test-pg and py-test-restic passed in full on 7cdb07b after test-only
+fixes. Two first-run PostgreSQL failures have no fix and no known cause, and `./dev
+py-test-data` was not run in this pass (`STATUS.md`, "Final test results").
 
 - **Proven**: automated tests cover the whole statement and passed in the last recorded run.
 - **Partial**: automated tests cover part of the statement; the rest is listed under "Gaps".

@@ -6,10 +6,12 @@ Last updated: 2026-12-15
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12
 closing in part (shared leak suite, i18n checks, browser walk of every screen, e2e recovery
-proofs). The owner decisions of 11 Dec are merged and reviewed (15 Dec). Every suite passed in
-full on 34fbf19 (15 Dec); three test-only fixes from those runs are merged.
-**Not pushed** (15 Dec): the first PostgreSQL run had a failure whose cause is not found (see
-"Final test results"); `main` is pushed once the owner accepts it or it is fixed.
+proofs). The five owner decisions of 11 Dec that change code are merged and reviewed (15 Dec).
+Final runs: SQLite, Go, web, images, e2e and e2e-ui passed on 34fbf19; PostgreSQL and real
+restic passed in full on 7cdb07b after three test-only fixes, now merged.
+**Not pushed** (15 Dec): two failures of the first PostgreSQL run have no fix and no known
+cause (an unclosed connection in `test_backup.py`, a 5 s stall in `test_stacks_api.py`; see
+"Final test results"); `main` is pushed once the owner accepts them or they are fixed.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -132,10 +134,10 @@ full on 34fbf19 (15 Dec); three test-only fixes from those runs are merged.
     (Portainer 2.45 answers the create first); a completed mode 3 rollback showed as failed.
   - Browser test: a round made in the editor, Restore and Activity pages, Italian labels.
 
-- Owner decisions of 11 Dec merged (14–15 Dec, from `track-decA`, `track-decB`, `track-decC`,
+- Owner decisions of 11 Dec merged (15 Dec, from `track-decA`, `track-decB`, `track-decC`,
   then the review fixes `fin-code`, `fin-web`, `fin-bugs`, `fin-docs`; Alembic line 0001–0012):
   - A container's bind on `/var/lib/containerd` (or below it) can be backed up; a restore never
-    writes into or above it, and such a bind is restored into a new volume.
+    writes into it, below it or above it, and such a bind is restored into a new volume.
   - A stack with nothing to copy gets a definition-only copy in its round; retention always
     keeps the newest copy with data. Migration `0012` adds `definition_only` in place.
   - An incomplete copy (unreadable files) fails the round: the heartbeat ping is not sent; the
@@ -165,7 +167,7 @@ Full runs on 34fbf19 in separate worktrees, one suite at a time; `main` then too
 | py-test (SQLite) | 1270 passed, 41 skipped (34fbf19) |
 | py-test-pg | first run 3 failed (below); rerun on 7cdb07b: 1269 passed, 42 skipped, 0 failed |
 | py-test-restic | first run stopped at about 55% by a usage limit, 2 failed (below); rerun on 7cdb07b: 1304 passed, 7 skipped, 0 failed |
-| py-test-pg-restic | not run |
+| not run in this pass | `py-test-pg-restic`, `py-test-data`, `go-it`, `go-integration-backup`, `go-test-race`, P14 (`py-test-restic -m slow`) |
 | go-lint | clean (34fbf19) |
 | go-test | 293 passed (34fbf19) |
 | go-it-restore | 78 tests and 142 subtests passed; once more with `FW_IT_COMPOSE` set: 143 subtests, `recreate_with_Compose` included (34fbf19) |
@@ -189,8 +191,8 @@ Failures in the first runs:
   the SQLite case `db/engine.py` already shields. Probe: cancel a task while the pool opens a
   connection on PostgreSQL, then `gc.collect()`. A fix in `db/engine.py` means rerunning the
   three long Python suites.
-- Open, probably load: `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files`
-  on PostgreSQL: `wait_operation` timed out after 5 s with a single `GET /operations/...` in
+- **Open, cause not found (also holds the push):** `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files`
+  on PostgreSQL, possibly machine load (not proven): `wait_operation` timed out after 5 s with a single `GET /operations/...` in
   the log (one request or the event loop stalled about 5 s); passed alone (2.2 s) and in the
   rerun. What stalled is unknown.
 
@@ -206,17 +208,17 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. The PostgreSQL unclosed-connection failure above: find the cause (probe above), or the
-   owner accepts it; then `git push origin main`.
-2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, not raised
-   yet. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
+1. The two open PostgreSQL failures above: find their cause (probe above), or the owner
+   accepts them; then `git push origin main`.
+2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
+   yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
 3. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).
 4. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds: out of v0 by owner decision of
    11 Dec (folder form only; other kinds mounted on the central).
-5. Stage 12 closing (`master_key_check_due`, `py-test-pg-restic` and P14 `-m slow` before a
-   release, final images).
+5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
+   e2e scenarios on the final images.
 
 ## Owner questions (defaults adopted, 14–15 Dec)
 1. A restore inherited from the catalog, in place, whose data write the node had accepted,
