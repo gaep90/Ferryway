@@ -349,7 +349,9 @@ repository lock (`maintenance.locks.hold`), with two steps:
 
 A busy repository or the recovery hold when the job starts fails the operation (`busy`,
 `outcome_unknown`, `recovery_hold`) instead of deferring it like other maintenance jobs: the
-request was refused while busy, so it does not run hours later. A central restart fails a
+request was refused while busy, so it is never retried later. It may still wait for a free
+heavy lane behind a long check or prune of another repository; the checks under the lock
+(current destination, busy, hold) then apply at its real start. A central restart fails a
 running one (`interrupted`) and skips a queued one (`central_restarted`), as every forget.
 Audit `stack.old_copies.delete` (success: destination, repository, copy count, operation),
 then stage 9's own `maintenance.forget` and `maintenance.prune` entries.
@@ -504,6 +506,10 @@ Sources:
    clears them yet. Default: blocks.
 10. Deleting the copies on an old destination refuses pinned copies (unpin first) rather than
     deleting them with the others. Default: refuse; the pin is an explicit choice to keep.
+11. That deletion leaves unknown snapshots on the repository alone (they have their own delete
+    by hand), so they still block deleting the destination. Default: untouched.
+12. It runs in a heavy maintenance lane and may wait there behind a long check or prune of
+    another repository. Default: accepted (the rechecks under the lock make a late start safe).
 
 ## Open technical points
 

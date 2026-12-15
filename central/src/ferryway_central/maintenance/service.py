@@ -524,7 +524,8 @@ class MaintenanceService:
                 await self._run_repository(job, now)
         except BusyError as err:
             if job.kind == OLD_COPIES:
-                # Asked while the repository was free: it is not run hours later.
+                # Asked while the repository was free: a deletion is never deferred to a later
+                # retry (it may still wait for a free heavy lane behind other maintenance).
                 async with self.runtime.session_factory() as db:
                     await st.log_line(
                         db, job.operation_id, "error", f"repository in use ({err.reason})"

@@ -444,6 +444,7 @@ failed read keeps the last values (point 27). Stored on the destination; `null` 
 | `POST /repositories` | admin; `ensure_repository` |
 | `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination, its live copies there, copies kept elsewhere, the change in progress; `PUT` admin, 409 `stack_has_copies` without `keep_copies`, 409 `restore_in_progress` while a restore of the stack is open (destination change design) |
 | `POST /stacks/{id}/destination/move` | admin + step-up + stack name: move the stack and its copies (destination change design) |
+| `POST /stacks/{id}/old-copies/delete` | admin + step-up + stack name: delete every copy of the stack on an old destination (destination change design, owner decision of 15 Dec) |
 | `GET /destinations/tools` | rclone and restic versions |
 
 Audit: `destination.create|update|delete|test`, `repository.create`, `stack.destination`,
