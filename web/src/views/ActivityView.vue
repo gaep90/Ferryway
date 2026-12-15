@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { activityApi } from "@/api/endpoints";
 import type { ActivityFilters, ActivityOperation } from "@/api/types";
+import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -148,9 +149,11 @@ function requester(op: ActivityOperation): string {
     </UiAlert>
     <UiAlert v-if="stale" variant="warning">{{ t("activity.stale") }}</UiAlert>
     <p v-if="!loaded && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-    <p v-else-if="loaded && shown.length === 0" class="text-sm text-muted-foreground" data-testid="activity-empty">
-      {{ t("activity.empty") }}
-    </p>
+    <EmptyState v-else-if="loaded && shown.length === 0" name="no-results">
+      <p class="text-sm text-muted-foreground" data-testid="activity-empty">
+        {{ t("activity.empty") }}
+      </p>
+    </EmptyState>
 
     <div v-if="shown.length > 0" class="overflow-x-auto rounded-xl border border-border bg-card">
       <table class="w-full min-w-[56rem] text-left text-sm" data-testid="activity-table">

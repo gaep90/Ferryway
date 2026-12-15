@@ -146,6 +146,7 @@ describe("rounds list", () => {
     useAuthStore().setUser(ADMIN);
     await flushPromises();
     expect(w.find('[data-testid="schedules-empty"]').exists()).toBe(true);
+    expect(w.find('[data-illustration="no-schedules"]').exists()).toBe(true);
     await w.get('[data-testid="settings-nodes"] input, input[data-testid="settings-nodes"]').setValue("3");
     await w.get('[data-testid="settings-save"]').trigger("click");
     await flushPromises();

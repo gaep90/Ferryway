@@ -78,11 +78,10 @@ watch(
         <CollapsedHint :label="t('app.name')" :enabled="collapsed">
           <RouterLink
             to="/"
-            :class="['flex items-center gap-2.5 px-4 pt-4 pb-2 font-semibold', collapsed ? 'justify-center px-2' : '']"
+            :class="['flex items-center px-4 pt-4 pb-2', collapsed ? 'justify-center px-2' : '']"
             :aria-label="collapsed ? t('app.name') : undefined"
           >
-            <BrandMark />
-            <span v-if="!collapsed" class="text-lg">{{ t("app.name") }}</span>
+            <BrandMark :symbol="collapsed" />
           </RouterLink>
         </CollapsedHint>
         <div class="min-h-0 flex-1 overflow-y-auto">
@@ -129,9 +128,8 @@ watch(
               />
             </button>
           </DialogTrigger>
-          <RouterLink to="/" class="flex items-center gap-2 font-semibold">
+          <RouterLink to="/" class="flex items-center">
             <BrandMark />
-            <span class="text-lg">{{ t("app.name") }}</span>
           </RouterLink>
         </header>
         <DialogPortal>
@@ -143,9 +141,8 @@ watch(
           >
             <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
               <DialogTitle class="flex items-center gap-2.5 text-lg font-semibold" data-testid="drawer-title">
-                <BrandMark />
-                <!-- One text node for the accessible name ("Ferryway menu"): no reliance on whitespace between spans. -->
-                <span aria-hidden="true">{{ t("app.name") }}</span>
+                <!-- One text node for the accessible name ("Ferryway menu"): the wordmark is decorative here. -->
+                <BrandMark decorative />
                 <span class="sr-only">{{ t("nav.menuTitle", { app: t("app.name") }) }}</span>
               </DialogTitle>
               <DialogClose

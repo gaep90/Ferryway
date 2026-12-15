@@ -2,6 +2,7 @@
 import { History, KeyRound } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
@@ -39,6 +40,8 @@ function restore() {
 
 <template>
   <div class="space-y-5">
+    <!-- Not on phones: the code field stays in view. -->
+    <BrandIllustration name="setup-welcome" class="mx-auto hidden w-72 sm:block" />
     <p class="text-sm text-foreground-soft">{{ t("setup.code.intro") }}</p>
     <UiAlert v-if="rejected" variant="error" :title="t('setup.code.rejectedTitle')">
       {{ t("errors.setupCodeRejected") }}

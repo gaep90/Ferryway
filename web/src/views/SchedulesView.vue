@@ -4,6 +4,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { type ScheduleDetail, type ScheduleSettings, type ScheduleSummary, schedulesApi } from "@/api/schedules";
+import EmptyState from "@/components/EmptyState.vue";
 import ScheduleEditor from "@/components/schedules/ScheduleEditor.vue";
 import ScheduleSettingsCard from "@/components/schedules/ScheduleSettingsCard.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -121,9 +122,11 @@ async function runNow() {
     <UiAlert v-if="actionError" variant="error" data-testid="schedules-error">{{ actionError }}</UiAlert>
 
     <p v-if="rounds === null && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-    <p v-else-if="rounds && rounds.length === 0" class="text-sm text-muted-foreground" data-testid="schedules-empty">
-      {{ t("schedules.empty") }}
-    </p>
+    <EmptyState v-else-if="rounds && rounds.length === 0" name="no-schedules">
+      <p class="text-sm text-muted-foreground" data-testid="schedules-empty">
+        {{ t("schedules.empty") }}
+      </p>
+    </EmptyState>
     <div v-else-if="rounds" class="overflow-x-auto rounded-xl border border-border bg-card">
       <table class="w-full min-w-[52rem] text-left text-sm" data-testid="schedules-table">
         <thead class="border-b border-border text-xs text-muted-foreground uppercase">

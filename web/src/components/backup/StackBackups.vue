@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backupApi } from "@/api/endpoints";
 import type { BackupCopy, BackupDowntime, BackupEstimate, StackDetail } from "@/api/types";
+import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -151,9 +152,11 @@ function outcomeLabel(state: string): string {
         {{ t("backup.copies.title") }}
       </h3>
       <p v-if="copies === null && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-      <p v-else-if="copies && copies.length === 0" class="text-sm text-muted-foreground" data-testid="copies-empty">
-        {{ t("backup.copies.empty") }}
-      </p>
+      <EmptyState v-else-if="copies && copies.length === 0" name="no-backups" small>
+        <p class="text-sm text-muted-foreground" data-testid="copies-empty">
+          {{ t("backup.copies.empty") }}
+        </p>
+      </EmptyState>
       <div v-else-if="copies" class="overflow-x-auto rounded-xl border border-border bg-card">
         <table class="w-full min-w-[44rem] text-left text-sm" data-testid="copies-table">
           <thead class="border-b border-border text-xs text-muted-foreground uppercase">

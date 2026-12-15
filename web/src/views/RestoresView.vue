@@ -6,6 +6,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { request } from "@/api/client";
 import type { StackSummary } from "@/api/types";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import { formatDateTime } from "@/lib/format";
@@ -42,7 +43,11 @@ const tone = (s: string) =>
       <p class="text-sm text-muted-foreground">{{ t("restore.intro") }}</p>
     </header>
     <UiAlert v-if="error" variant="error">{{ t("restore.loadError") }}</UiAlert>
-    <UiAlert v-if="!auth.isAdmin" variant="info">{{ t("restore.observerNote") }}</UiAlert>
+    <!-- Observers cannot restore: the access-denied picture beside the note, not on phones. -->
+    <div v-if="!auth.isAdmin" class="flex items-center gap-4">
+      <BrandIllustration name="access-denied" class="hidden w-40 shrink-0 sm:block" />
+      <UiAlert variant="info" class="flex-1">{{ t("restore.observerNote") }}</UiAlert>
+    </div>
 
     <section v-if="auth.isAdmin" class="space-y-2">
       <h2 class="text-lg font-semibold">{{ t("restore.pickStack") }}</h2>

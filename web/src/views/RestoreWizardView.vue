@@ -7,6 +7,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { request } from "@/api/client";
 import type { BackupCopy, StackSummary } from "@/api/types";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import CheckList from "@/components/restore/CheckList.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -236,18 +237,21 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
 
 <template>
   <section class="mx-auto max-w-4xl space-y-6">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold" data-testid="wizard-title">{{ t("restore.title") }}: {{ stack?.name }}</h1>
-      <ol class="flex flex-wrap gap-2 text-sm">
-        <li
-          v-for="(name, i) in stepNames"
-          :key="name"
-          :class="['rounded-full px-3 py-1', step === i + 1 ? 'bg-primary text-primary-foreground' : 'bg-muted']"
-          :aria-current="step === i + 1 ? 'step' : undefined"
-        >
-          {{ i + 1 }}. {{ t(`restore.wizard.steps.${name}`) }}
-        </li>
-      </ol>
+    <header class="flex items-center gap-6">
+      <div class="min-w-0 flex-1 space-y-1">
+        <h1 class="text-2xl font-semibold" data-testid="wizard-title">{{ t("restore.title") }}: {{ stack?.name }}</h1>
+        <ol class="flex flex-wrap gap-2 text-sm">
+          <li
+            v-for="(name, i) in stepNames"
+            :key="name"
+            :class="['rounded-full px-3 py-1', step === i + 1 ? 'bg-primary text-primary-foreground' : 'bg-muted']"
+            :aria-current="step === i + 1 ? 'step' : undefined"
+          >
+            {{ i + 1 }}. {{ t(`restore.wizard.steps.${name}`) }}
+          </li>
+        </ol>
+      </div>
+      <BrandIllustration name="restore" class="hidden w-48 shrink-0 md:block" />
     </header>
     <UiAlert v-if="error" variant="error" data-testid="wizard-error">{{ error }}</UiAlert>
 

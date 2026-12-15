@@ -7,6 +7,7 @@ import { ApiError } from "@/api/client";
 import { authApi } from "@/api/endpoints";
 import type { LoginResponse, User } from "@/api/types";
 import BareLayout from "@/components/BareLayout.vue";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import CodeField from "@/components/CodeField.vue";
 import RecoveryCodesPanel from "@/components/RecoveryCodesPanel.vue";
 import TotpEnrolment from "@/components/TotpEnrolment.vue";
@@ -204,5 +205,9 @@ function toggleRecovery() {
         </template>
       </div>
     </section>
+    <!-- Large screens only; the central not answering gets its own picture. -->
+    <template v-if="phase === 'password' || phase === 'code'" #aside>
+      <BrandIllustration :name="setup.failed ? 'server-error' : 'login'" class="max-h-[75vh] w-auto" />
+    </template>
   </BareLayout>
 </template>

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Database, Layers, RefreshCw, Server, TriangleAlert } from "@lucide/vue";
+import { Database, RefreshCw, Server, TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { nodesApi, stacksApi } from "@/api/endpoints";
 import type { NodeInfo, StackSummary } from "@/api/types";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import DriftBadge from "@/components/stacks/DriftBadge.vue";
 import HealthLabel from "@/components/stacks/HealthLabel.vue";
 import StackKindLabel from "@/components/stacks/StackKindLabel.vue";
@@ -150,7 +151,7 @@ async function requestInventory(group: Group) {
       class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-input bg-card px-6 py-12 text-center"
       data-testid="stacks-empty"
     >
-      <Layers class="size-10 text-primary" aria-hidden="true" />
+      <BrandIllustration name="no-stacks" class="w-48 sm:w-64" />
       <p class="font-medium">{{ t("stacks.empty") }}</p>
       <p class="max-w-md text-sm text-muted-foreground">
         {{ nodes.length === 0 ? t("stacks.noNodes") : t("stacks.emptyHint") }}

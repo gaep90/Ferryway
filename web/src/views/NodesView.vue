@@ -4,6 +4,7 @@ import { computed, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { nodesApi, portainerApi } from "@/api/endpoints";
 import type { NodeDeleteResult, NodeEnrollment, NodeInfo, PortainerEnvironment, PortainerInstance } from "@/api/types";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import CommandBlock from "@/components/CommandBlock.vue";
 import EnrollmentPanel from "@/components/nodes/EnrollmentPanel.vue";
 import NodeInventoryDetails from "@/components/nodes/NodeInventoryDetails.vue";
@@ -373,7 +374,7 @@ function onTyped(typedName: string) {
       class="flex flex-col items-center gap-3 rounded-xl border border-dashed border-input bg-card px-6 py-12 text-center"
       data-testid="nodes-empty"
     >
-      <Server class="size-10 text-primary" aria-hidden="true" />
+      <BrandIllustration name="no-nodes" class="w-48 sm:w-64" />
       <p class="font-medium">{{ t("nodes.empty") }}</p>
       <p class="max-w-md text-sm text-muted-foreground">
         {{ auth.isAdmin ? t("nodes.emptyAdmin") : t("nodes.emptyObserver") }}
