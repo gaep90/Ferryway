@@ -479,4 +479,23 @@ describe("destination change operations (owner decision of 11 Dec)", () => {
     expect(w.get('[data-testid="operation-reason"]').text()).toContain("The agent or the node restarted");
     w.unmount();
   });
+
+  it("cancels a move with its own words and explains a refusal once the copies have moved", async () => {
+    const move = detail({ type: "destination.change", copy_kind: null, progress: null, steps: [] });
+    const api = mockApi({
+      [`GET /operations/${OP}`]: { body: move },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: false } },
+      [`POST /operations/${OP}/cancel`]: { status: 409, body: { detail: "too late", code: "too_late" } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, ADMIN, `/activity/${OP}`);
+    await w.get('[data-testid="operation-cancel"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("The move stops.");
+    expect(w.text()).not.toContain("the node stops the copy");
+    await w.get('[data-testid="cancel-confirm"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", `/operations/${OP}/cancel`)).toHaveLength(1);
+    expect(w.get('[data-testid="operation-notice"]').text()).toContain("The copies have already moved");
+    w.unmount();
+  });
 });

@@ -31,6 +31,8 @@ const CODE_KEYS: Record<string, string> = {
   not_found: "errors.notFound",
   // A restore cannot start while the stack's copies move (owner decision of 11 Dec).
   destination_change_running: "errors.destinationChangeRunning",
+  // A copy with the definition only restores the whole stack (owner decision of 11 Dec).
+  definition_only_copy: "errors.definitionOnlyCopy",
   login_failed: "errors.badCredentials",
   code_rejected: "errors.codeRejected",
   challenge_gone: "errors.challengeExpired",

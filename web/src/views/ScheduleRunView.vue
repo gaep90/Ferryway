@@ -40,9 +40,24 @@ const { refresh } = usePolling(load, SCHEDULES_POLL_MS);
 watch(id, () => void refresh());
 
 const laneName = computed(() => new Map((run.value?.lanes ?? []).map((l) => [l.id, l.node_name])));
-function itemLook(state: string) {
+/** A backup that succeeded without a complete copy (some files unreadable, or no copy
+ * recorded) does not count as a success: the round counts it as failed (owner decision of
+ * 11 Dec), and so does this page. */
+function copyFailed(item: RunItem): boolean {
+  return item.state === "succeeded" && item.complete !== true;
+}
+function shownState(item: RunItem): string {
+  return copyFailed(item) ? "failed" : item.state;
+}
+function itemLook(item: RunItem) {
+  const state = shownState(item);
   if (state === "queued" || state === "handing_over" || state === "pending") return stateLook("waiting");
   return stateLook(state);
+}
+function itemReason(item: RunItem): string {
+  if (item.reason) return reasonText(t, item.reason);
+  if (copyFailed(item)) return t(item.complete === false ? "schedules.run.incompleteReason" : "schedules.run.noCopyReason");
+  return "";
 }
 function retryShown(item: RunItem): boolean {
   return !!item.first_operation_id && item.first_operation_id !== item.operation_id;
@@ -167,13 +182,13 @@ async function backUpNow(item: RunItem) {
                   <span v-if="item.lane_id" class="block text-xs text-muted-foreground">{{ laneName.get(item.lane_id) }}</span>
                 </td>
                 <td class="space-x-1 px-4 py-2.5">
-                  <UiBadge :tone="itemLook(item.state).tone" :icon="itemLook(item.state).icon">{{ t(`schedules.run.itemStates.${item.state}`) }}</UiBadge>
+                  <UiBadge :tone="itemLook(item).tone" :icon="itemLook(item).icon" data-testid="item-state">{{ t(`schedules.run.itemStates.${shownState(item)}`) }}</UiBadge>
                   <UiBadge v-if="item.complete === false" tone="warning" data-testid="item-incomplete">{{ t("schedules.run.incomplete") }}</UiBadge>
                   <UiBadge v-else-if="item.state === 'succeeded' && item.complete === null" tone="danger" data-testid="item-no-copy">{{ t("schedules.run.noCopy") }}</UiBadge>
                   <UiBadge v-if="item.late" tone="info" data-testid="item-late">{{ t("schedules.run.late") }}</UiBadge>
                   <span v-if="retryShown(item)" class="block text-xs text-muted-foreground">{{ t("schedules.run.retried") }}</span>
                 </td>
-                <td class="max-w-md px-4 py-2.5 text-foreground-soft" data-testid="item-reason">{{ reasonText(t, item.reason) }}</td>
+                <td class="max-w-md px-4 py-2.5 text-foreground-soft" data-testid="item-reason">{{ itemReason(item) }}</td>
                 <td class="px-4 py-2.5 whitespace-nowrap">{{ shortDuration(item.duration_s) || "–" }}</td>
                 <td class="px-4 py-2.5 whitespace-nowrap">{{ shortDuration(item.downtime_s) || "–" }}</td>
                 <td class="space-y-1 px-4 py-2.5">
@@ -184,7 +199,7 @@ async function backUpNow(item: RunItem) {
                     >{{ t("schedules.run.openOperation") }}</RouterLink
                   >
                   <UiButton
-                    v-if="admin && item.stack_id && ['failed', 'skipped', 'cancelled', 'unknown'].includes(item.state)"
+                    v-if="admin && item.stack_id && ['failed', 'skipped', 'cancelled', 'unknown'].includes(shownState(item))"
                     size="sm"
                     variant="secondary"
                     :loading="starting === item.id"

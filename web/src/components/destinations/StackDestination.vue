@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { HardDrive } from "@lucide/vue";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
-import { StepUpError } from "@/api/client";
+import { ApiError, StepUpError } from "@/api/client";
 import { type Destination, destinationsApi, type KeptElsewhere, type Repository } from "@/api/destinations";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -38,6 +38,12 @@ const choice = ref<"move" | "keep" | null>(null);
 const typedName = ref("");
 const nameError = ref("");
 const stepUpOpen = ref(false);
+// A new destination pick starts the choice again: an earlier move or keep is never carried over.
+watch(chosen, () => {
+  choice.value = null;
+  typedName.value = "";
+  nameError.value = "";
+});
 
 async function load() {
   try {
@@ -96,6 +102,13 @@ async function save() {
     await load();
   } catch (err) {
     message.value = { ok: false, text: t(destinationErrorKey(err)) };
+    // The copy count of the page is out of date (a backup ended or is running meanwhile):
+    // read it again and keep the pick, so the move or keep choice shows when copies exist.
+    if (err instanceof ApiError && (err.code === "stack_has_copies" || err.code === "backup_in_progress")) {
+      const wanted = chosen.value;
+      await load();
+      if (destinations.value.some((d) => d.id === wanted)) chosen.value = wanted;
+    }
   } finally {
     busy.value = false;
   }
@@ -109,7 +122,11 @@ async function move(code: string) {
   } catch (err) {
     // A refused code is shown in the dialog; any other refusal here.
     if (err instanceof StepUpError) throw err;
-    message.value = { ok: false, text: t(destinationErrorKey(err)) };
+    // Here the typed name is the stack's (the shared code means the destination's elsewhere).
+    message.value =
+      err instanceof ApiError && err.code === "name_mismatch"
+        ? { ok: false, text: t("destinations.change.nameMismatch", { name: props.stackName }) }
+        : { ok: false, text: t(destinationErrorKey(err)) };
   }
 }
 
