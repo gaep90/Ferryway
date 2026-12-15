@@ -282,6 +282,13 @@ async def test_removed_pack_is_found_by_the_structure(world: World) -> None:
     assert (res.outcome, res.reason) == ("errors", "check_errors")
 
 
+def _written_locks(world: World) -> list[str]:
+    """The lock files restic has finished writing. It writes ``<id>-tmp-<n>`` first and renames
+    it to ``<id>``: a command killed before the rename leaves only the temporary file, which
+    restic ignores (no lock to refuse, no unlock)."""
+    return [p.name for p in (repo_path(world) / "locks").iterdir() if "-tmp-" not in p.name]
+
+
 async def _stale_lock(world: World) -> None:
     """A restic command killed while it holds its lock (as a central restart would)."""
     assert RESTIC is not None
@@ -293,15 +300,15 @@ async def _stale_lock(world: World) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    for _ in range(100):
-        if any((repo_path(world) / "locks").iterdir()):
+    for _ in range(200):
+        if _written_locks(world):
             break
         await asyncio.sleep(0.05)
     proc.send_signal(signal.SIGKILL)
     proc.wait()
     assert proc.stdin is not None
     proc.stdin.close()
-    assert any((repo_path(world) / "locks").iterdir())
+    assert _written_locks(world)
 
 
 async def test_stale_lock_is_removed_and_the_command_retried(world: World) -> None:
