@@ -423,7 +423,7 @@ Sources:
 - Timings on remote destinations (SMB, SFTP, FTP, S3) are not measured; the 24 h limits are
   first values.
 - Moves of very large repositories read every copied pack once more for the verification.
-- `destination.change` operations are not purged after 180 days (stage 9 purges its own types,
-  stage 6 backups): to add with the next purge change.
+- `destination.change` operations that ended over 180 days ago are purged with their steps and
+  logs by the stage 9 hourly purge (`maintenance.purge_history`), like its own types.
 - The CA list for a destination with its own CA and one with public certificates follows
   rclone's source (`fs/fshttp`); it has not been run against a TLS destination with 1.76.1.

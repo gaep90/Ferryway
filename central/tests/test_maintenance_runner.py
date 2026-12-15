@@ -550,6 +550,44 @@ async def test_history_expires_after_180_days(world: World, clk: Clock) -> None:
     assert counts["copies"] == 1
 
 
+async def test_destination_changes_expire_after_180_days(world: World, clk: Clock) -> None:
+    """Like the other central operations: ended over 180 days ago, with its steps and logs;
+    a recent or still open change stays."""
+    from ferryway_central.db.models_operations import OperationLog, OperationStep
+    from ferryway_central.moves.service import TYPE_CHANGE
+
+    def change(status: str, ended_days_ago: int | None) -> Operation:
+        return Operation(
+            type=TYPE_CHANGE,
+            node_id=None,
+            stack_id=world.stack_id,
+            status=status,
+            requested_by="test",
+            params={"mode": "move"},
+            deadline_at=clk.now,
+            repository_id=world.repository_id,
+            created_at=clk.now - timedelta(days=200),
+            finished_at=(
+                None if ended_days_ago is None else clk.now - timedelta(days=ended_days_ago)
+            ),
+        )
+
+    old, recent, running = change("succeeded", 181), change("failed", 179), change("running", None)
+    async with world.sessions() as db:
+        db.add_all([old, recent, running])
+        await db.flush()
+        db.add(OperationStep(operation_id=old.id, name="copy", position=1, state="done"))
+        db.add(OperationLog(operation_id=old.id, seq=1, at=clk.now, level="info", text="copied"))
+        await db.commit()
+    counts = await service(world).purge()
+    assert counts["operations"] == 1
+    assert {o.id for o in await ops(world, TYPE_CHANGE)} == {recent.id, running.id}
+    async with world.sessions() as db:
+        step = select(OperationStep).where(OperationStep.operation_id == old.id)
+        line = select(OperationLog).where(OperationLog.operation_id == old.id)
+        assert not list(await db.scalars(step)) and not list(await db.scalars(line))
+
+
 async def test_pass_with_lanes_running_and_several_repositories(world: World, clk: Clock) -> None:
     """The jobs of a pass reach the lanes only after their operations are committed."""
     for name in ("second", "third"):
