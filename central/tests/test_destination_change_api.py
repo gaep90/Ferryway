@@ -162,6 +162,42 @@ def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
     assert r.status_code == 200 and r.json()["copies"] == 1
 
 
+async def _finish(runtime: Any, op_id: UUID) -> None:
+    async with runtime.session_factory() as db:
+        op = await db.get(Operation, op_id)
+        assert op is not None
+        op.status = "failed"
+        op.finished_at = utcnow()
+        await db.commit()
+
+
+def test_no_change_while_a_restore_of_the_stack_is_open(env: Env) -> None:
+    """An in-place restore may still take its safety copy on the current destination: the
+    change (keep or not) waits for it instead of failing it."""
+    old = create_destination(env, local_form(env.work / "nas"))
+    new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    repo_id = ready_repository(env, stack_id, old["id"])
+    a_copy(env, stack_id, repo_id, "a" * 64, "b" * 64)
+    restore = Operation(
+        type="restore",
+        node_id=None,
+        stack_id=stack_id,
+        status="pending",
+        requested_by="admin-example",
+        deadline_at=utcnow() + timedelta(hours=12),
+    )
+    env.call(_add, env.runtime, restore)
+    url = f"/api/v1/stacks/{stack_id}/destination"
+    r = env.client.put(url, json={"destination_id": new["id"], "keep_copies": True})
+    assert r.status_code == 409 and r.json()["code"] == "restore_in_progress"
+    assert env.client.get(url).json()["destination_name"] == "nas-example"
+    env.call(_finish, env.runtime, restore.id)
+    r = env.client.put(url, json={"destination_id": new["id"], "keep_copies": True})
+    assert r.status_code == 200 and r.json()["destination_name"] == "nas-2"
+
+
 def test_move_needs_step_up_and_the_stack_name(env: Env) -> None:
     old = create_destination(env, local_form(env.work / "nas"))
     new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))

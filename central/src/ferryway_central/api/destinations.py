@@ -59,6 +59,7 @@ from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.destinations.supervisor import RcloneSupervisor, set_space
 from ferryway_central.moves import service as moves
 from ferryway_central.notify import service as notify
+from ferryway_central.restores.model import TYPE_RESTORE
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -969,6 +970,20 @@ async def set_stack_destination(
                 raise DestinationError(
                     "a destination change of this stack is in progress",
                     code="destination_change_running",
+                )
+            if await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == stack_id,
+                    Operation.type == TYPE_RESTORE,
+                    Operation.status.in_(UNFINISHED),
+                )
+            ):
+                # A restore of the stack may still take its safety copy on the current
+                # destination: changing it now would fail that restore (``destination_changed``).
+                raise DestinationError(
+                    "a restore of this stack is in progress; change the destination when it has "
+                    "finished",
+                    code="restore_in_progress",
                 )
             source = await moves.repository_of(db, stack_id, link.destination_id)
             kept = len(await moves.live_copies(db, source.id)) if source is not None else 0
