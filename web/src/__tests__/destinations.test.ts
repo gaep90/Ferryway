@@ -431,6 +431,82 @@ describe("stack destination change with copies", () => {
     w.unmount();
   });
 
+  it("deletes the copies left on an old destination after the typed name and a step-up code", async () => {
+    const opId = "0190a0b2-0000-7000-8000-0000000000e3";
+    const moved = {
+      ...linked,
+      destination_id: OTHER.id,
+      destination_name: OTHER.name,
+      copies: 0,
+      kept_elsewhere: [{ destination_id: NAS.id, destination_name: NAS.name, copies: 2, missing: 1 }],
+    };
+    const { api, w, router } = await mountChange(
+      {
+        [`GET /stacks/${stackId}/destination`]: { body: moved },
+        [`POST /stacks/${stackId}/old-copies/delete`]: [
+          { status: 409, body: { detail: "busy", code: "repository_busy" } },
+          { status: 202, body: { operation_id: opId } },
+        ],
+      },
+      false,
+    );
+    const kept = w.get('[data-testid="stack-destination-kept"]').text();
+    expect(kept).toContain("Copies kept on nas-example: 2");
+    expect(kept).toContain("Missing copies on nas-example: 1");
+    await w.get('[data-testid="old-copies-delete"]').trigger("click");
+    expect(w.get('[data-testid="old-copies-confirm"]').text()).toContain("the most recent too");
+    await w.get('[data-testid="old-copies-name"]').setValue("exemple");
+    await w.get('[data-testid="old-copies-apply"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("The name does not match example.");
+    expect(api.find("POST", `/stacks/${stackId}/old-copies/delete`)).toHaveLength(0);
+    await w.get('[data-testid="old-copies-name"]').setValue("example");
+    await w.get('[data-testid="old-copies-apply"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    // Refused while the repository is in use: the text of this action, the form stays.
+    expect(w.text()).toContain("is in use (a restore, maintenance or another removal)");
+    await w.get('[data-testid="old-copies-apply"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="totp-input"]').setValue("654321");
+    await submit(w, "stepup-submit");
+    const calls = api.find("POST", `/stacks/${stackId}/old-copies/delete`);
+    expect(calls[1]!.body).toEqual({ destination_id: NAS.id, name: "example" });
+    expect(calls[1]!.headers["x-ferryway-totp"]).toBe("654321");
+    expect(router.currentRoute.value.name).toBe("operation");
+    expect(router.currentRoute.value.params.id).toBe(opId);
+    w.unmount();
+  });
+
+  it("offers no deletion of old copies to an observer", async () => {
+    const api = mockApi({
+      "GET /destinations": { body: [NAS, OTHER] },
+      "GET /repositories": { body: [] },
+      [`GET /stacks/${stackId}/destination`]: {
+        body: {
+          ...linked,
+          destination_id: OTHER.id,
+          destination_name: OTHER.name,
+          copies: 0,
+          kept_elsewhere: [{ destination_id: NAS.id, destination_name: NAS.name, copies: 2 }],
+        },
+      },
+    });
+    setActivePinia(createPinia());
+    const router = createRouter({ history: createMemoryHistory(), routes });
+    await router.push("/");
+    const w = mount(StackDestination, {
+      props: { stackId, admin: false, stackName: "example" },
+      global: { plugins: [createAppI18n("en"), router], stubs: { teleport: InlineTeleport } },
+    });
+    await flushPromises();
+    expect(w.get('[data-testid="stack-destination-kept"]').text()).toContain("Copies kept on nas-example: 2");
+    expect(w.find('[data-testid="old-copies-delete"]').exists()).toBe(false);
+    expect(api.calls.length).toBeGreaterThan(0);
+    w.unmount();
+  });
+
   it("shows a change in progress instead of the form", async () => {
     const { w } = await mountChange(
       { [`GET /stacks/${stackId}/destination`]: { body: { ...linked, change_operation_id: "0190a0b2-0000-7000-8000-0000000000e2" } } },

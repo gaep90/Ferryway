@@ -1,10 +1,15 @@
 """Stage 5 units: rclone's obscuring, destination validation and environment per kind, safe
 error messages, the data path shape and the method table. All values are invented."""
 
+import asyncio
+import gc
+from pathlib import Path
+
 import pytest
 
 from ferryway_central.destinations import authz, kinds, obscure, rclone
 from ferryway_central.destinations.errors import DestinationError
+from ferryway_central.restic import ResticProcess
 from tests import fake_tools
 
 # Produced by `rclone obscure` 1.76.1 (rclone/rclone:1.76.1) for the value below.
@@ -351,3 +356,37 @@ def test_ca_is_written_for_s3_and_ftps(tmp_path: object) -> None:
         ca = Path(r.env["RCLONE_CA_CERT"])
         assert ca.read_text().startswith(CA_PEM_HEADER)
     assert not ca.exists()
+
+
+def test_a_cancelled_run_reaps_its_child() -> None:
+    """A run cancelled at shutdown (a free-space read, a repository command) kills its child
+    and waits for it: no process is left running and no pipe open (ResourceWarning)."""
+
+    async def go() -> None:
+        task = asyncio.create_task(
+            rclone.run(Path("/bin/sleep"), ["30"], {"PATH": "/usr/bin:/bin"}, timeout=60)
+        )
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    gc.collect()
+
+
+def test_a_cancelled_restic_command_reaps_its_child(tmp_path: Path) -> None:
+    program = tmp_path / "restic"
+    program.write_text("#!/bin/sh\nexec sleep 30\n")
+    program.chmod(0o755)
+    restic = ResticProcess("local:/nowhere", {"RESTIC_PASSWORD": "x"}, program=str(program))
+
+    async def go() -> None:
+        task = asyncio.create_task(restic.snapshots([]))
+        await asyncio.sleep(0.3)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(go())
+    gc.collect()

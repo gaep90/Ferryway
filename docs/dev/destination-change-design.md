@@ -8,7 +8,9 @@ has backups may change. At each change the administrator chooses:
 - **keep** them on the old destination, where they stay listed and restorable.
 
 A second decision of the same day keeps a destination with linked stacks from being deleted;
-this design extends that rule to copies left on it (see Delete rule).
+this design extends that rule to copies left on it (see Delete rule). A decision of 15 Dec adds
+a way to delete by hand the copies a "keep" left on an old destination (see Deleting the copies
+left on an old destination).
 
 Before this change, `PUT /stacks/{id}/destination` refused any change while the stack had a
 repository on its current destination (stage 5 point 7, 409 `stack_has_repository`).
@@ -18,6 +20,8 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
 - Central: `ferryway_central/moves/service.py` (operation type `destination.change`), the
   two-repository restic command (`maintenance/restic.py`, `pair_command`), API changes in
   `api/destinations.py`, `api/operations.py` and `api/backups.py`, startup wiring in `app.py`.
+  Deleting the copies left on an old destination: `api/maintenance.py` and the stage 9 forget
+  (`maintenance/forget.py`, `maintenance/service.py`).
 - Web: the choice in the stack's Destination section, the operation in Activity, en and it
   texts.
 - No agent change. Nodes never take part: both repositories are reached by the central only.
@@ -46,6 +50,9 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
   detail; its copies wait for the next maintenance window. Before, the endpoint picked one
   repository, which with copies on two destinations could be either.
 - No step-up code: nothing is deleted, as for the first choice of a destination.
+- `GET /stacks/{id}/destination` lists, in `kept_elsewhere`, every other destination holding
+  live or `missing` copies of the stack (`{destination_id, destination_name, copies,
+  missing}`).
 - No repository lock: a backup past its preparation finishes in the old repository (its copy
   stays there, like the others); a queued backup binds its repository when it starts, so it goes
   to the new destination. A backup bound to the old repository whose preparation has not yet
@@ -328,6 +335,62 @@ or rclone command runs. The answer carries the counts. Web: the button shows onl
 administrators and only while the destination is disabled or not `ok`; typed name, then
 step-up.
 
+## Deleting the copies left on an old destination
+
+Owner decision of 15 Dec: copies kept on an old destination are protected by retention there
+(its newest copy, the last successful one and the last one with data stay), so they never
+disappear by themselves and the destination can never be deleted. An administrator deletes
+them by hand.
+
+`POST /stacks/{id}/old-copies/delete` with `{destination_id, name}`: admin role, the stack name
+typed again, step-up code (`X-Ferryway-Totp`). Answer `202` with the operation id; the web page
+opens the operation. Only the stack's repository on that destination is touched, never the
+current one. Refused (409 unless noted), each refusal in the audit log
+(`stack.old_copies.delete`, failure, the code):
+
+| Code | Condition |
+| --- | --- |
+| `name_mismatch` (422) | typed name differs |
+| `current_destination` | the destination is the stack's current one (its copies follow retention) |
+| `no_old_copies` | no live or `missing` copy of the stack there |
+| `copy_pinned` | a copy there is pinned: unpin it first |
+| `copy_in_use` | a started restore uses one of them (stage 10 `open_copies`) |
+| `copy_meta_pending` | a copy's metadata snapshot may still be written (as for a delete by hand) |
+| `destination_change_running` | a change of this stack is open |
+| `repository_busy`, `outcome_unknown` | the repository is in use: in-memory mark or central writer, a grant, a `resource_locks` row, an unfinished operation on it (a queued forget too) or one with an unknown outcome |
+| `recovery_hold` | the central was rebuilt from the catalog and the hold is set |
+
+All checks run before the code is spent; the code is spent in the transaction that creates the
+operation, so a refusal leaves it usable and a replayed code creates nothing.
+
+The operation is a stage 9 `forget` (`node_id` null, `repository_id` the old repository,
+params `{trigger: "old_copies", destination_id}`), run in a heavy lane under the unified
+repository lock (`maintenance.locks.hold`), with two steps:
+
+1. **forget**: `forget_repository(everything=True)`. Under the lock it first checks the stack's
+   link again: if the repository's destination is the current one again (a `PUT` back since
+   the request), it stops with `current_destination` before anything is marked. Otherwise the
+   usual listing and reconcile, then every live copy is chosen, also the ones retention protects;
+   pinned copies, copies in use and `meta_pending` copies are left (`refused` in the detail,
+   step message `old_copies_refused:<n>`, a warning). `missing` copies (not in the listing taken
+   under the lock) become `forgotten` at once. Forget and the second listing are stage 9's, so a
+   crash leaves `forget_pending` rows the next forget completes. Step message
+   `old_copies_deleted:<n>`.
+2. **prune**: stage 9's prune (not forced). Skipped or failed, it leaves the space to the next
+   maintenance (step `skipped`, message `old_copies_space_later`, a warning); the operation
+   still succeeds.
+
+A busy repository or the recovery hold when the job starts fails the operation (`busy`,
+`outcome_unknown`, `recovery_hold`) instead of deferring it like other maintenance jobs: the
+request was refused while busy, so it is never retried later. It may still wait for a free
+heavy lane behind a long check or prune of another repository; the checks under the lock
+(current destination, busy, hold) then apply at its real start. A central restart fails a
+running one (`interrupted`) and skips a queued one (`central_restarted`), as every forget.
+Audit `stack.old_copies.delete` (success: destination, repository, copy count, operation),
+then stage 9's own `maintenance.forget` and `maintenance.prune` entries.
+
+The old destination can then be deleted under the Delete rule once nothing else is on it.
+
 ## Two repositories in one restic command
 
 `maintenance.restic.pair_command(target, source)`:
@@ -382,6 +445,11 @@ Sources:
 
 ## Web
 
+- Stack page, Destination section, copies kept on other destinations: one line per destination
+  with its live and missing counts and, for an administrator, **Delete these copies**: a
+  confirmation that says the newest copy goes too and the copies can no longer be restored,
+  the stack name, then the step-up code, then the operation page. Refusals have texts of their
+  own (`oldCopiesErrorKey`).
 - Stack page, Destination section: choosing another destination for a stack with copies shows
   "What happens to the N copies on <old>?" with the two options and their consequences. Neither
   is chosen beforehand; the apply button stays disabled until one is. Move
@@ -421,9 +489,19 @@ Sources:
   step-up code unspent, and with real rclone and restic a move end to end through the
   central's own rclone remotes and derived passwords, with no password in logs or answers,
   after which the emptied old destination is removed.
+- `tests/test_destination_change_api.py`, copies left on an old destination: the refusals
+  (`current_destination` before and after the change, no step-up code, `name_mismatch`,
+  `copy_pinned`, `copy_meta_pending`, `repository_busy` twice with the same code and no
+  operation created, `no_old_copies`, each refusal audited); with real rclone and restic, two
+  copies kept on the old destination and one on the new: the operation (`forget`, steps
+  forget and prune done, `old_copies_deleted:2`) leaves the old repository with no snapshot,
+  the newest (protected) copy included, the old rows `forgotten`, the new copy `ok`, an audit
+  entry, then the old destination is deleted.
 - `./dev py-test-restic` now also provides rclone 1.76.1 (`FERRYWAY_TEST_RCLONE`).
 - Web: `destinations.test.ts` (keep with no preset choice, move with name and step-up, change
-  in progress, the new refusal codes), `activity.test.ts` (a move's own reasons).
+  in progress, the new refusal codes; deleting the copies on an old destination with the
+  name and step-up, a busy refusal, nothing offered to an observer), `activity.test.ts` (a
+  move's own reasons).
 
 ## Owner questions (defaults adopted)
 
@@ -432,14 +510,11 @@ Sources:
    action.
 2. Copies kept on the old destination follow the stack's retention policy on that repository,
    which never gets new copies: "keep the last N" there keeps the last N old copies forever.
-   Default: retention applies unchanged per repository; the administrator deletes old copies
-   by hand when wanted. The most recent and the last successful copy there (and the last copy
-   with data) stay protected, so neither retention nor a delete by hand ever empties that
-   repository, and its destination cannot be deleted (`destination_has_copies`). The way out,
-   given in the refusal and the manual: switch the stack back to that destination with "keep",
-   then move its copies to the newer one (a move accepts a target repository that already
-   holds copies). Alternative left to the owner: allow deleting by hand (step-up, typed name)
-   the protected copies of a repository that is not the stack's current one.
+   Retention applies unchanged per repository, and the most recent and the last successful
+   copy there (and the last copy with data) stay protected. Decided 15 Dec: an administrator
+   deletes all of them by hand (stack name, step-up code; see Deleting the copies left on an
+   old destination), after which the destination can be deleted. The refusal
+   `destination_has_copies` and the manual point there.
 3. A destination whose repositories were emptied by moves can be deleted (Delete rule). Its
    repository rows go with it, and so do the `forgotten` copy rows of those repositories
    (the 180-day history of copies that no longer exist); keeping them would need the
@@ -458,8 +533,16 @@ Sources:
    backup round; only the request is refused while a round runs. The old repository gets no
    new backups after the switch, so the overlap is harmless. Default: accepted.
 9. A `missing` copy row (the repository no longer lists it) blocks the delete of its
-   destination, since a later listing may find it again (stage 9 treats it so). Nothing else
-   clears such a row yet (deleting a copy by hand is planned). Default: blocks.
+   destination, since a later listing may find it again (stage 9 treats it so). On an old
+   destination, deleting its copies clears such rows (`forgotten`; a snapshot listed again
+   later is one of our leftovers and is forgotten again). On a current destination nothing
+   clears them yet. Default: blocks.
+10. Deleting the copies on an old destination refuses pinned copies (unpin first) rather than
+    deleting them with the others. Default: refuse; the pin is an explicit choice to keep.
+11. That deletion leaves unknown snapshots on the repository alone (they have their own delete
+    by hand), so they still block deleting the destination. Default: untouched.
+12. It runs in a heavy maintenance lane and may wait there behind a long check or prune of
+    another repository. Default: accepted (the rechecks under the lock make a late start safe).
 
 ## Open technical points
 

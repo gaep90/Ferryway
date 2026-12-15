@@ -91,6 +91,8 @@ export interface KeptElsewhere {
   destination_id: string;
   destination_name: string;
   copies: number;
+  /** Copies the repository there no longer lists. */
+  missing?: number;
 }
 
 export interface StackDestination {
@@ -145,6 +147,14 @@ export const destinationsApi = {
    * a step-up code and the stack name typed again. Returns the operation. */
   moveStack: (stackId: string, destinationId: string, name: string, totp: string) =>
     request<{ operation_id: string }>("POST", `/stacks/${encodeURIComponent(stackId)}/destination/move`, {
+      body: { destination_id: destinationId, name },
+      totp,
+    }),
+  /** Delete every copy of the stack on an old destination (left there by a change that kept
+   * them; owner decision of 15 Dec): the stack name typed again and a step-up code. Returns
+   * the operation. */
+  deleteOldCopies: (stackId: string, destinationId: string, name: string, totp: string) =>
+    request<{ operation_id: string }>("POST", `/stacks/${encodeURIComponent(stackId)}/old-copies/delete`, {
       body: { destination_id: destinationId, name },
       totp,
     }),

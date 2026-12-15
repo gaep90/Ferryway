@@ -359,6 +359,13 @@ def test_roles(env: Env) -> None:
         for url in (f"/api/v1/copies/{copy_id}", f"/api/v1/unknown-snapshots/{copy_id}"):
             r = obs.request("DELETE", url, json={"name": "example"}, headers=step_up(c, secret))
             assert r.status_code == 403, url
+        # Deleting the copies left on an old destination: administrators only, even with a code.
+        r = obs.post(
+            f"/api/v1/stacks/{env.stack}/old-copies/delete",
+            json={"destination_id": str(env.repo), "name": "example"},
+            headers=step_up(c, secret),
+        )
+        assert r.status_code == 403, r.text
 
 
 def test_no_secret_in_answers(env: Env) -> None:

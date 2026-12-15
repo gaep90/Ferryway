@@ -8,6 +8,7 @@ restic error line with any line holding the password dropped.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -154,9 +155,10 @@ class ResticProcess:
             ) from None
         except BaseException:
             # Cancelled (shutdown, a stopped operation): restic is stopped and reaped, never
-            # left running on its own.
+            # left running on its own, nor its pipes left open.
             if proc.returncode is None:
-                proc.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
                 await proc.wait()
             raise
         code = proc.returncode or 0

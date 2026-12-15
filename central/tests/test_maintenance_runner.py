@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import settings_store
@@ -609,3 +609,56 @@ async def test_pass_with_lanes_running_and_several_repositories(world: World, cl
     (row,) = await passes(world)
     assert row.id == pass_id and (row.state, row.total, row.done) == ("done", 3, 3)
     assert {o.status for o in await ops(world)} == {"succeeded"}
+
+
+async def test_old_copies_job_fails_instead_of_waiting(world: World, clk: Clock) -> None:
+    """Deleting the copies on an old destination (owner decision of 15 Dec) is asked while the
+    repository is free: a repository busy, or the recovery hold set, when the job starts ends
+    it ``failed`` with nothing deleted and nothing queued again."""
+    copy_id, _ = await add_copy(world, clk.now - timedelta(days=1), data_id=hexid(1, "d"))
+    svc = service(world)
+    job = await svc.request_old_copies(world.repository_id, "admin-example")
+    async with world.sessions() as db:
+        backup = Operation(
+            type="backup",
+            node_id=world.node_id,
+            stack_id=world.stack_id,
+            status="running",
+            requested_by="system",
+            deadline_at=clk.now + timedelta(hours=1),
+            repository_id=world.repository_id,
+        )
+        db.add(backup)
+        await db.flush()
+        lock = ResourceLock(
+            resource_type="repository",
+            resource_id=world.repository_id,
+            operation_id=backup.id,
+            mode="shared",
+        )
+        db.add(lock)
+        await db.commit()
+        backup_id = backup.id
+    assert await drain(svc) == 1
+    assert await drain(svc) == 0  # not deferred
+    (op,) = await ops(world, "forget")
+    assert (op.id, op.status, op.failure_reason) == (job.operation_id, "failed", "busy")
+    assert op.params["trigger"] == "old_copies"
+    async with world.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None and copy.status == "ok"
+        # The backup ends: the repository is free, then the hold is set before the job runs.
+        await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == backup_id))
+        finished = await db.get(Operation, backup_id)
+        assert finished is not None
+        finished.status = "succeeded"
+        await db.commit()
+    second = await svc.request_old_copies(world.repository_id, "admin-example")
+    await _hold(world, True)
+    assert await drain(svc) == 1
+    assert await drain(svc) == 0
+    ops_now = {o.id: o for o in await ops(world, "forget")}
+    assert (ops_now[second.operation_id].status, ops_now[second.operation_id].failure_reason) == (
+        "failed",
+        "recovery_hold",
+    )

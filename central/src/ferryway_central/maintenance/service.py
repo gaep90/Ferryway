@@ -35,7 +35,7 @@ repository first removes restic's stale lock.
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -87,6 +87,9 @@ PURGED_TYPES = (*CENTRAL_TYPES, TYPE_CHANGE)
 """Central operations the hourly purge removes 180 days after they ended: the maintenance
 ones and the destination changes (owner decision of 11 Dec), which no other purge covers."""
 CHILD_STEPS = ((TYPE_FORGET, 1), (TYPE_PRUNE, 2), (TYPE_CHECK, 3))
+OLD_COPIES = "old_copies"
+"""Job kind and ``forget`` trigger of the removal of the copies a destination change left on
+an old destination (owner decision of 15 Dec)."""
 
 TICK = timedelta(seconds=30)
 BUSY_RETRY = timedelta(minutes=10)
@@ -383,6 +386,42 @@ class MaintenanceService:
         self._queue(job)
         return job
 
+    async def request_old_copies(
+        self,
+        repository_id: UUID,
+        requested_by: str,
+        *,
+        on_created: Callable[[AsyncSession], Awaitable[None]] | None = None,
+    ) -> Job:
+        """Delete the copies a destination change left on ``repository_id`` (owner decision of
+        15 Dec): a ``forget`` operation (trigger ``old_copies``) that forgets every copy there
+        and then prunes, under one hold of the repository. Never deferred: a busy repository
+        when it runs fails it (``busy``), as the request was refused while busy. The caller
+        checks that the repository is not the stack's current one; the forget step checks it
+        again under the lock. ``on_created`` runs in the transaction that creates the
+        operation (the API spends the step-up code there)."""
+        await self.refuse_if_held()
+        info = await self._repository_info(repository_id)
+        if info is None:
+            raise MaintenanceError("repository not found", code="not_found", status=404)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            op = await self._new_op(
+                db,
+                TYPE_FORGET,
+                requested_by=requested_by,
+                deadline=now + HEAVY_GIVE_UP,
+                repository_id=repository_id,
+                stack_id=info[0],
+                params={"trigger": OLD_COPIES, "destination_id": str(info[1])},
+            )
+            if on_created is not None:
+                await on_created(db)
+            await db.commit()
+        job = Job(OLD_COPIES, "heavy", op.id, now + HEAVY_GIVE_UP, repository_id=repository_id)
+        self._queue(job)
+        return job
+
     async def request_prune(self, repository_id: UUID, requested_by: str, *, force: bool) -> Job:
         await self.refuse_if_held()
         info = await self._repository_info(repository_id)
@@ -484,6 +523,18 @@ class MaintenanceService:
             else:
                 await self._run_repository(job, now)
         except BusyError as err:
+            if job.kind == OLD_COPIES:
+                # Asked while the repository was free: a deletion is never deferred to a later
+                # retry (it may still wait for a free heavy lane behind other maintenance).
+                async with self.runtime.session_factory() as db:
+                    await st.log_line(
+                        db, job.operation_id, "error", f"repository in use ({err.reason})"
+                    )
+                    await self._finish_job(db, job, OperationStatus.FAILED, err.reason)
+                    await db.commit()
+                job.finished = True
+                job.settled.set()
+                return
             await self._defer(job, err.reason)
             return
         except mr.AccessError as err:
@@ -604,8 +655,86 @@ class MaintenanceService:
                     operation_id=job.operation_id,
                 )
                 await self._record(job.operation_id, result)
+            elif job.kind == OLD_COPIES:
+                await self._old_copies_job(job, ref, cmd, prune_timeout)
             else:
                 await self._window_job(job, ref, cmd, check_timeout, prune_timeout)
+
+    async def _old_copies_job(
+        self, job: Job, ref: TargetRef, cmd: mr.Command, prune_timeout: float
+    ) -> None:
+        """Steps ``forget`` (every copy of the repository) and ``prune``. A prune that is
+        skipped or fails leaves the space to the next maintenance: a warning, the copies are
+        gone all the same."""
+        assert job.repository_id is not None
+        op_id = job.operation_id
+        async with self.runtime.session_factory() as db:
+            await st.set_step(db, op_id, TYPE_FORGET, 1, StepState.RUNNING)
+            await st.set_step(db, op_id, TYPE_PRUNE, 2, StepState.PENDING)
+            await db.commit()
+        forgot = await forgets.forget_repository(
+            self.runtime, job.repository_id, cmd, now=utcnow(), operation_id=op_id, everything=True
+        )
+        forgot_ok = forgot.outcome == "done"
+        pruned: st.StepResult | None = None
+        refused = len(forgot.detail.get("refused") or {})
+        removed = int(forgot.detail.get("forgotten", 0)) + int(
+            forgot.detail.get("missing_cleared", 0)
+        )
+        # Step messages are codes the web translates (never restic text).
+        message = f"old_copies_deleted:{removed}" if forgot_ok else None
+        if forgot_ok and refused:
+            message = f"{message}; old_copies_refused:{refused}"
+        async with self.runtime.session_factory() as db:
+            await st.set_step(
+                db,
+                op_id,
+                TYPE_FORGET,
+                1,
+                StepState.DONE if forgot_ok else StepState.FAILED,
+                message,
+            )
+            if forgot_ok:
+                await st.set_step(db, op_id, TYPE_PRUNE, 2, StepState.RUNNING)
+            else:
+                await st.set_step(db, op_id, TYPE_PRUNE, 2, StepState.SKIPPED)
+            await db.commit()
+        if forgot_ok:
+            pruned = await prunes.prune_repository(
+                self.runtime, ref, cmd, now=utcnow(), timeout=prune_timeout, operation_id=op_id
+            )
+            async with self.runtime.session_factory() as db:
+                await st.set_step(
+                    db,
+                    op_id,
+                    TYPE_PRUNE,
+                    2,
+                    StepState.DONE if pruned.outcome == "done" else StepState.SKIPPED,
+                    None if pruned.outcome == "done" else "old_copies_space_later",
+                )
+                await db.commit()
+        result: dict[str, Any] = {
+            "trigger": OLD_COPIES,
+            "outcome": forgot.outcome,
+            "reason": forgot.reason,
+            "forgotten": forgot.detail.get("forgotten", 0),
+            "missing_cleared": forgot.detail.get("missing_cleared", 0),
+            "refused": refused,
+            "prune": pruned.outcome if pruned is not None else None,
+        }
+        warnings = int(refused > 0) + int(pruned is not None and pruned.outcome != "done")
+        async with self.runtime.session_factory() as db:
+            await self._finish_op(
+                db,
+                op_id,
+                OperationStatus.SUCCEEDED if forgot_ok else OperationStatus.FAILED,
+                reason=None if forgot_ok else (forgot.reason or "failed"),
+                result=result,
+            )
+            op = await db.get(Operation, op_id)
+            if op is not None and warnings:
+                op.warnings = (op.warnings or 0) + warnings
+            await db.commit()
 
     async def _window_job(
         self,

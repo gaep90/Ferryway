@@ -59,7 +59,9 @@ newest successful copy is definition-only (see
   the last successful copy, the last copy with data, pinned copies and copies in use by a
   restore cannot be deleted. The space is freed at the next prune. These rules apply on each
   destination that holds copies of the stack, also one whose copies were kept there by a
-  destination change.
+  destination change; all the copies kept on such an old destination, the most recent too, can
+  be deleted together (see
+  [Delete the copies kept on an old destination](destinations.md#delete-the-copies-kept-on-an-old-destination)).
 - **Show removed copies** shows the copies removed in the last 180 days.
 
 ## When copies are removed

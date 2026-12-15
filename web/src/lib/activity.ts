@@ -193,6 +193,10 @@ export const STEP_MESSAGES = [
   "old_copies_removed",
   "old_copies_forgotten",
   "old_copies_left",
+  // Copies left on an old destination, deleted by hand (owner decision of 15 Dec).
+  "old_copies_deleted",
+  "old_copies_refused",
+  "old_copies_space_later",
 ] as const;
 export type StepMessage = (typeof STEP_MESSAGES)[number];
 

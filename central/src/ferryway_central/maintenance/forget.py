@@ -36,7 +36,12 @@ from uuid import UUID
 from sqlalchemy import select
 
 from ferryway_central.db.models import Operation
-from ferryway_central.db.models_destinations import Destination, Repository, RepositoryStatus
+from ferryway_central.db.models_destinations import (
+    Destination,
+    Repository,
+    RepositoryStatus,
+    StackDestination,
+)
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
 from ferryway_central.maintenance import plan as plans
@@ -110,10 +115,17 @@ async def forget_repository(
     only: set[UUID] | None = None,
     unknown_ids: set[str] | None = None,
     operation_id: UUID | None = None,
+    everything: bool = False,
 ) -> st.StepResult:
     """The forget step (see the module doc). ``only``: a delete by hand of these copies (the
     plan only refuses protected ones). ``unknown_ids``: unknown snapshots an administrator
-    deletes. The result detail holds counts and copy ids, never a path or restic text."""
+    deletes. ``everything``: the copies a destination change left on a repository that is not
+    the stack's current one (owner decision of 15 Dec): every copy is forgotten, also the ones
+    retention protects there; pinned copies, copies a restore uses and copies whose metadata is
+    still being written are refused, and ``missing`` copies (not listed under the lock) become
+    ``forgotten``. Refused as a whole (``current_destination``) when the repository is the
+    stack's current one again. The result detail holds counts and copy ids, never a path or
+    restic text."""
     target = st.repository_target(repository_id)
     ref = await target_ref(runtime, repository_id)
     if ref is None:
@@ -250,7 +262,32 @@ async def forget_repository(
             copy.retention_at = now
         refused: dict[str, str] = {}
         chosen: list[BackupCopy] = []
-        if unknown_ids is not None and only is None:
+        stop: str | None = None
+        cleared_missing = 0
+        if everything:
+            # Checked under the lock: a change back to this destination since the request
+            # makes these the stack's current copies, never removed by this action.
+            link = await db.get(StackDestination, stack_id)
+            if link is not None and link.destination_id == ref.destination_id:
+                stop = "current_destination"
+            else:
+                for copy in sorted(live, key=lambda c: str(c.id)):
+                    if copy.pinned:
+                        refused[str(copy.id)] = "copy_pinned"
+                    elif copy.id in view.in_use:
+                        refused[str(copy.id)] = "copy_in_use"
+                    elif copy.status != CopyStatus.OK.value:
+                        refused[str(copy.id)] = "copy_meta_pending"
+                    else:
+                        chosen.append(copy)
+                for copy in copies:
+                    if copy.status == CopyStatus.MISSING.value:
+                        # Not in the listing taken under the lock: nothing left to forget.
+                        copy.status = CopyStatus.FORGOTTEN.value
+                        copy.forgotten_at = now
+                        copy.forget_operation_id = operation_id
+                        cleared_missing += 1
+        elif unknown_ids is not None and only is None:
             pass  # a delete of unknown snapshots forgets only them (and our own leftovers)
         elif only is not None:
             for copy_id in sorted(only):
@@ -300,8 +337,12 @@ async def forget_repository(
         }
         if refused:
             detail["refused"] = refused
+        if cleared_missing:
+            detail["missing_cleared"] = cleared_missing
         chosen_ids = [c.id for c in chosen]
         await db.commit()
+    if stop is not None:
+        return st.StepResult("refused", stop, detail)
 
     to_forget = sorted(
         {i for c in chosen for i in _ids(c) if i in listed} | leftovers | removable_unknown
@@ -392,7 +433,7 @@ async def forget_repository(
         },
         ok=failed_calls == 0,
     )
-    if only is not None and refused and not chosen_ids:
+    if (only is not None or everything) and refused and not chosen_ids:
         return st.StepResult("refused", next(iter(refused.values())), detail)
     if failed_calls:
         return st.StepResult("failed", "forget_failed", detail)

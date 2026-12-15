@@ -256,6 +256,26 @@ const CODES: Record<string, string> = {
 };
 
 /** Message key of an error in the destination flows. */
+/** Refusals of "delete the copies on an old destination", with texts of their own. */
+const OLD_COPIES_CODES: Record<string, string> = {
+  current_destination: "destinations.oldCopies.errors.currentDestination",
+  no_old_copies: "destinations.oldCopies.errors.noOldCopies",
+  copy_pinned: "destinations.oldCopies.errors.copyPinned",
+  copy_in_use: "destinations.oldCopies.errors.copyInUse",
+  copy_meta_pending: "destinations.oldCopies.errors.copyMetaPending",
+  destination_change_running: "destinations.oldCopies.errors.running",
+  repository_busy: "destinations.oldCopies.errors.repositoryBusy",
+  outcome_unknown: "destinations.oldCopies.errors.outcomeUnknown",
+  recovery_hold: "destinations.oldCopies.errors.recoveryHold",
+};
+
+export function oldCopiesErrorKey(err: unknown): string {
+  if (err instanceof ApiError && err.status !== 403 && err.code && OLD_COPIES_CODES[err.code]) {
+    return OLD_COPIES_CODES[err.code]!;
+  }
+  return destinationErrorKey(err);
+}
+
 export function destinationErrorKey(err: unknown, context: ErrorContext = "generic"): string {
   if (err instanceof ApiError && !(err.status === 403) && err.code && CODES[err.code]) return CODES[err.code]!;
   return errorKey(err, context);

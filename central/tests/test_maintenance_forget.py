@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central.backup.service import BackupService
 from ferryway_central.db.models import AuditEntry, Operation
-from ferryway_central.db.models_destinations import Repository
+from ferryway_central.db.models_destinations import Destination, Repository, StackDestination
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_operations import BackupCopy, OperationLog
 from ferryway_central.maintenance import forget, plan
@@ -456,6 +456,56 @@ async def test_delete_by_hand_refuses_protected_copies(world: World) -> None:
     result = await run_forget(world, T0 + timedelta(days=4), only={ids[1]})
     assert result.outcome == "done"
     assert (await copies(world))[ids[1]].status == "forgotten"
+
+
+async def _link(world: World, *, here: bool) -> None:
+    """Link the stack to this repository's destination, or to another one (the repository is
+    then a copy left on an old destination)."""
+    async with world.sessions() as db:
+        destination_id = world.destination_id
+        if not here:
+            other = Destination(name="local-newer", kind="local", params={"path": "/srv/newer"})
+            db.add(other)
+            await db.flush()
+            destination_id = other.id
+        db.add(StackDestination(stack_id=world.stack_id, destination_id=destination_id))
+        await db.commit()
+
+
+async def test_old_destination_copies_all_go_the_protected_ones_too(world: World) -> None:
+    """Owner decision of 15 Dec: every copy left on an old destination is deleted, the newest
+    (protected by retention) too; a pinned copy stays, a missing one is cleared."""
+    ids = await daily_copies(world, 4)
+    await _link(world, here=False)
+    async with world.sessions() as db:
+        pinned = await db.get(BackupCopy, ids[1])
+        assert pinned is not None
+        pinned.pinned = True
+        await db.commit()
+    fake = access(world)
+    state = fake.state(world.repository_id)
+    gone = (hexid(1, "d"), hexid(1, "e"))
+    state["snapshots"] = [s for s in state["snapshots"] if s["id"] not in gone]
+    fake.write(world.repository_id, state)
+    result = await run_forget(world, T0 + timedelta(days=5), everything=True)
+    assert result.outcome == "done", result
+    assert result.detail["refused"] == {str(ids[1]): "copy_pinned"}
+    assert result.detail["missing_cleared"] == 1 and result.detail["forgotten"] == 2
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["forgotten", "ok", "forgotten", "forgotten"]
+    remaining = {s["id"] for s in fake.state(world.repository_id)["snapshots"]}
+    assert remaining == {hexid(2, "d"), hexid(2, "e")}
+
+
+async def test_old_destination_copies_stay_once_it_is_current_again(world: World) -> None:
+    """A change back to this destination after the request: nothing is marked or forgotten."""
+    ids = await daily_copies(world, 2)
+    await _link(world, here=True)
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("refused", "current_destination")
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["ok", "ok"]
+    assert len(access(world).state(world.repository_id)["snapshots"]) == 4
 
 
 async def test_unknown_snapshot_deleted_by_hand(world: World) -> None:

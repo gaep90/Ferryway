@@ -142,7 +142,8 @@ the old one (neither option is chosen beforehand):
   still applies to them on that destination, but it always keeps the most recent and the last
   successful copy there, so it never empties that destination. No code is asked: nothing is
   deleted. An **In place** restore of a kept copy makes its safety copy on the stack's current
-  destination.
+  destination. The section then lists the copies kept on each old destination, with a
+  **Delete these copies** button (see below).
 
 While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is
 refused while a backup round runs, while a backup of the stack is still queued for its current
@@ -156,11 +157,6 @@ While a restore of the stack is in progress, **Change destination** (keeping the
 **Save destination** (a stack with no copies) are refused: change the destination when the
 restore has finished.
 
-To empty an old destination later (for example to delete it), move its kept copies: change the
-stack's destination back to the old one choosing **Keep them on** (the copies on the newer
-destination stay there), then change it again to the newer destination choosing **Move them
-to**. The copies join the ones already there and the old destination is left empty.
-
 A move can be cancelled until the **Switch** step: a cancel (or a failure) before that point
 removes what was already copied to the new destination and changes nothing on the old one.
 Once the switch is done the move can no longer be cancelled: only the removal of the old copies
@@ -170,3 +166,30 @@ the next maintenance of that destination removes them.
 New backups go to the new destination from then on. Once no copy is left on the old
 destination and no stack uses it, it can be deleted (see
 [The destination list](#the-destination-list)).
+
+### Delete the copies kept on an old destination
+
+Retention never empties an old destination: it keeps the most recent copy there. To remove the
+copies kept there (for example to delete the destination), an administrator uses **Delete
+these copies** next to that destination in the stack's **Destination** section, types the
+stack name and confirms with a step-up code. Every copy of the stack on that destination is
+removed, the most recent one too, and can no longer be restored; copies the repository there no
+longer lists (missing) are cleared from the list as well. Copies on the stack's current
+destination are never touched.
+
+It runs as an operation of type **Cleanup** on the **Activity** page, with the steps
+**Cleanup** (the copies are removed) and **Prune** (their space is freed; when the prune cannot
+run now, the next maintenance frees it). It is recorded in the audit log.
+
+It is refused while a copy there is pinned (unpin it first), while a restore uses one of them,
+while the details of one of them are still being written, while a destination change of the
+stack is in progress, while anything else uses the stack's repository on that destination (a
+backup, a restore, maintenance, an operation with an unknown outcome) and while the central
+waits for the confirmation after a recovery. A refused request leaves the step-up code unused.
+
+When nothing else is left on the old destination and no stack uses it, it can be deleted (see
+[The destination list](#the-destination-list)). An old destination that can no longer be
+reached cannot be cleaned this way: remove it from the catalog instead (see
+[Remove an unreachable destination from the catalog](#remove-an-unreachable-destination-from-the-catalog)).
+If you would rather keep the copies, move them instead: change the stack's destination back to the old one choosing **Keep them on**, then
+change it again to the newer destination choosing **Move them to**.

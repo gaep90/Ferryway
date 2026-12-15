@@ -148,7 +148,10 @@ The stack page explains each note; the most common are:
 - **Backup**: the **Downtime limit** (minutes the stack may stay stopped during a backup, 1 to
   1440, default 30) and the **Health wait** (minutes to wait for the containers to become healthy
   after the restart, 1 to 60, default 5). See [Backups and rounds](backups-and-rounds.md).
-- **Destination**: see [Destinations](destinations.md#choose-the-destination-of-a-stack).
+- **Destination**: see [Destinations](destinations.md#choose-the-destination-of-a-stack). After a
+  destination change that kept the copies, the section lists the copies left on each old
+  destination; an administrator can delete them there with **Delete these copies** (see
+  [Delete the copies kept on an old destination](destinations.md#delete-the-copies-kept-on-an-old-destination)).
 - **Contains a database**: Ferryway sets this flag when an image looks like a known database
   (PostgreSQL, MySQL, MariaDB, MongoDB, Redis and others) and, when unsure, assumes yes. You can
   force it on or off; **Reset to automatic** goes back to the detected value. Backups always stop

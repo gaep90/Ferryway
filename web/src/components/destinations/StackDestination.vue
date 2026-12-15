@@ -11,12 +11,14 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
-import { destinationErrorKey } from "@/lib/destinations";
+import { destinationErrorKey, oldCopiesErrorKey } from "@/lib/destinations";
 
 /** The one destination of a stack (owner decision: several destinations, one per stack), and
  * the state of its repository there. When the stack has copies, a change asks each time
  * (owner decision of 11 Dec): move them (step-up code and the stack name; an operation) or
- * keep them on the old destination, where they stay listed and restorable. */
+ * keep them on the old destination, where they stay listed and restorable. Copies kept there
+ * may later be deleted by hand (owner decision of 15 Dec): the stack name, then a step-up
+ * code; an operation. */
 const props = withDefaults(defineProps<{ stackId: string; admin: boolean; stackName?: string }>(), {
   stackName: "",
 });
@@ -38,6 +40,12 @@ const choice = ref<"move" | "keep" | null>(null);
 const typedName = ref("");
 const nameError = ref("");
 const stepUpOpen = ref(false);
+// Deleting the copies left on an old destination: which one, and the stack name typed again.
+const oldTarget = ref<KeptElsewhere | null>(null);
+const oldName = ref("");
+const oldNameError = ref("");
+const oldStepUpOpen = ref(false);
+const oldNames = computed(() => ({ name: props.stackName, from: oldTarget.value?.destination_name ?? "" }));
 // A new destination pick starts the choice again: an earlier move or keep is never carried over.
 watch(chosen, () => {
   choice.value = null;
@@ -130,6 +138,40 @@ async function move(code: string) {
   }
 }
 
+function askOldCopies(k: KeptElsewhere) {
+  oldTarget.value = k;
+  oldName.value = "";
+  oldNameError.value = "";
+  message.value = null;
+}
+
+function confirmOldCopies() {
+  if (oldName.value !== props.stackName) {
+    oldNameError.value = t("destinations.change.nameMismatch", { name: props.stackName });
+    return;
+  }
+  oldNameError.value = "";
+  oldStepUpOpen.value = true;
+}
+
+async function deleteOldCopies(code: string) {
+  const target = oldTarget.value;
+  if (!target) return;
+  try {
+    const out = await destinationsApi.deleteOldCopies(props.stackId, target.destination_id, oldName.value, code);
+    message.value = { ok: true, text: t("destinations.oldCopies.started") };
+    oldTarget.value = null;
+    await router.push({ name: "operation", params: { id: out.operation_id } });
+  } catch (err) {
+    // A refused code is shown in the dialog; any other refusal here.
+    if (err instanceof StepUpError) throw err;
+    message.value =
+      err instanceof ApiError && err.code === "name_mismatch"
+        ? { ok: false, text: t("destinations.change.nameMismatch", { name: props.stackName }) }
+        : { ok: false, text: t(oldCopiesErrorKey(err)) };
+  }
+}
+
 async function createRepository() {
   busy.value = true;
   message.value = null;
@@ -212,11 +254,46 @@ async function createRepository() {
           </UiButton>
         </fieldset>
       </div>
-      <ul v-if="keptElsewhere.length" class="space-y-1 text-sm text-muted-foreground" data-testid="stack-destination-kept">
-        <li v-for="k in keptElsewhere" :key="k.destination_id">
-          {{ t("destinations.stack.kept", { name: k.destination_name, n: k.copies }) }}
+      <ul v-if="keptElsewhere.length" class="space-y-2 text-sm text-muted-foreground" data-testid="stack-destination-kept">
+        <li v-for="k in keptElsewhere" :key="k.destination_id" class="flex flex-wrap items-center gap-2">
+          <span>
+            <template v-if="k.copies">{{ t("destinations.stack.kept", { name: k.destination_name, n: k.copies }) }}</template>
+            <template v-if="k.missing">{{ " " }}{{ t("destinations.stack.keptMissing", { name: k.destination_name, n: k.missing }) }}</template>
+          </span>
+          <UiButton
+            v-if="admin && !changeOperation && oldTarget?.destination_id !== k.destination_id"
+            variant="secondary"
+            size="sm"
+            data-testid="old-copies-delete"
+            @click="askOldCopies(k)"
+          >
+            {{ t("destinations.oldCopies.button") }}
+          </UiButton>
         </li>
       </ul>
+      <fieldset
+        v-if="admin && oldTarget && !changeOperation"
+        class="space-y-3 rounded-xl border border-border bg-card p-4"
+        data-testid="old-copies-confirm"
+      >
+        <legend class="px-1 text-sm font-medium">{{ t("destinations.oldCopies.confirm", oldNames) }}</legend>
+        <p class="text-sm text-muted-foreground">{{ t("destinations.oldCopies.hint", oldNames) }}</p>
+        <UiInput
+          v-model="oldName"
+          :label="t('destinations.oldCopies.nameLabel', oldNames)"
+          :error="oldNameError"
+          autocomplete="off"
+          data-testid="old-copies-name"
+        />
+        <div class="flex flex-wrap gap-2">
+          <UiButton variant="danger" data-testid="old-copies-apply" @click="confirmOldCopies">
+            {{ t("destinations.oldCopies.confirm", oldNames) }}
+          </UiButton>
+          <UiButton variant="secondary" data-testid="old-copies-cancel" @click="oldTarget = null">
+            {{ t("destinations.oldCopies.cancel") }}
+          </UiButton>
+        </div>
+      </fieldset>
       <p v-if="repository" class="flex items-center gap-2 text-sm" data-testid="stack-repository">
         <UiBadge :tone="repoTone[repository.status]">
           {{ t("destinations.stack.repository", { status: t(`destinations.repositories.statuses.${repository.status}`) }) }}
@@ -235,6 +312,13 @@ async function createRepository() {
       :summary="t('destinations.change.stepUpSummary', names)"
       :action="move"
       :confirm-label="t('destinations.change.moveButton')"
+      danger
+    />
+    <StepUpDialog
+      v-model:open="oldStepUpOpen"
+      :summary="t('destinations.oldCopies.stepUpSummary', oldNames)"
+      :action="deleteOldCopies"
+      :confirm-label="t('destinations.oldCopies.confirm', oldNames)"
       danger
     />
   </section>
