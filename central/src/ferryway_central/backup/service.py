@@ -210,10 +210,20 @@ class BackupService:
         ends."""
         self._unlock_holds: set[UUID] = set()
         """Final operations holding the repository lock exclusively for ``unlock``."""
+        self._closing = False
+        """Set by :meth:`close`: nothing new starts (see :meth:`spawn`)."""
 
     # --- tasks ------------------------------------------------------------------------------
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        if self._closing:
+            # The central is stopping. The sweep loop runs until the lifespan cancels it, after
+            # this service is closed: a task it started now would still be using the database
+            # when the engine is disposed, and its connection would go back to the disposed
+            # pool, never closed. The next start resumes the work (recover, first sweep).
+            coro.close()
+            return asyncio.ensure_future(asyncio.sleep(0))
+
         async def guard() -> None:
             try:
                 await coro
@@ -242,6 +252,7 @@ class BackupService:
             await asyncio.wait(set(self._tasks), timeout=0.05)
 
     async def close(self) -> None:
+        self._closing = True
         for task in list(self._tasks):
             task.cancel()
         for task in list(self._tasks):
