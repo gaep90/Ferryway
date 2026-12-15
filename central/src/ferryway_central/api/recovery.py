@@ -23,6 +23,7 @@ from ferryway_central.api.schemas import Input, Secret
 from ferryway_central.api.setup import RuntimeDep, SetupCode
 from ferryway_central.auth.deps import AdminUser, Db, client_ip, require_admin, require_ready
 from ferryway_central.db.models import Outcome
+from ferryway_central.moves import service as moves
 from ferryway_central.recovery import compare, copier, locations, restore
 from ferryway_central.recovery.locations import DestinationAccess
 from ferryway_central.setup import wizard
@@ -126,6 +127,13 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
     )
     # From here on the installation is restored and the setup code no longer works: a failure
     # below is logged and reported, never answered as an error.
+    try:  # destination changes open in the catalog are the old central's (owner decision of
+        # 11 Dec, recovery hold): closed with no step on the repositories, never resumed
+        closed, _ = await moves.close_inherited(runtime.session_factory)
+        if closed:
+            log.warning("%d destination changes of the catalog were open: closed", closed)
+    except Exception:
+        log.exception("could not close the restored open destination changes")
     try:  # the agent port gets a certificate from the restored CA: agents reconnect
         await agent_endpoint.refresh(runtime)
     except Exception:

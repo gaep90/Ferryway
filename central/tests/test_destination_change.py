@@ -11,6 +11,7 @@ import os
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central.db.models import AuditEntry, Operation
@@ -34,6 +36,7 @@ from ferryway_central.db.models_operations import (
     ResourceLock,
 )
 from ferryway_central.db.models_restore import Restore
+from ferryway_central.destinations import repositories
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.maintenance import restic as mr
@@ -89,6 +92,48 @@ def test_pair_command_gives_each_repository_its_own_remote() -> None:
     assert set(pair.hidden) >= {"test-only-target-pass", "test-only-source-pass"}
     # No secret on the command line.
     assert not any("test-only" in a for a in pair.prefix)
+
+
+def _cmd(location: str, ca: str | None) -> mr.Command:
+    env = {"PATH": "/bin", "RESTIC_PASSWORD": "test-only-pass", "RCLONE_CONFIG_DEST_TYPE": "s3"}
+    if ca:
+        env["RCLONE_CA_CERT"] = ca
+    return mr.Command("/usr/bin/restic", ["-r", location], env, ["test-only-pass"])
+
+
+@pytest.mark.parametrize(
+    ("target_ca", "source_ca", "expected"),
+    [
+        # A CA given to rclone replaces the system roots (rclone 1.76.1, checked): the side
+        # with public certificates needs the system bundle listed too.
+        ("/run/ca-target.pem", None, "/run/ca-target.pem,/etc/example-bundle.pem"),
+        (None, "/run/ca-source.pem", "/run/ca-source.pem,/etc/example-bundle.pem"),
+        ("/run/ca-target.pem", "/run/ca-source.pem", "/run/ca-target.pem,/run/ca-source.pem"),
+        ("/run/ca-same.pem", "/run/ca-same.pem", "/run/ca-same.pem"),
+        (None, None, None),
+    ],
+)
+def test_pair_command_trusts_what_each_side_needs(
+    monkeypatch: pytest.MonkeyPatch,
+    target_ca: str | None,
+    source_ca: str | None,
+    expected: str | None,
+) -> None:
+    monkeypatch.setattr(mr, "system_ca_bundle", lambda env=None: "/etc/example-bundle.pem")
+    pair = mr.pair_command(
+        _cmd("rclone:DEST:b/repos/t", target_ca), _cmd("rclone:DEST:a/repos/s", source_ca)
+    )
+    assert pair.env.get("RCLONE_CA_CERT") == expected
+
+
+def test_system_ca_bundle_prefers_the_commands_own(tmp_path: Path) -> None:
+    bundle = tmp_path / "bundle.pem"
+    bundle.write_text("not a real bundle\n")
+    assert mr.system_ca_bundle({"SSL_CERT_FILE": str(bundle)}) == str(bundle)
+    # A missing file is skipped (the next candidate, or none).
+    assert mr.system_ca_bundle({"SSL_CERT_FILE": str(tmp_path / "none.pem")}) != str(
+        tmp_path / "none.pem"
+    )
 
 
 def _snap(sid: str, tree: str, original: str | None = None) -> dict[str, Any]:
@@ -382,7 +427,8 @@ async def test_a_second_move_follows_the_first_original(setup: Setup) -> None:
 
 
 class Gate:
-    """Stops the operation after a chosen restic command (wraps ``run_with_unlock``)."""
+    """Stops the operation after a chosen restic command has ended (wraps
+    ``run_with_unlock``); :class:`HangingRestic` stops one while it runs."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, after: str) -> None:
         self.after = after
@@ -401,7 +447,7 @@ class Gate:
 
 
 @needs_restic
-async def test_cancel_during_the_copy_undoes_the_new_side(
+async def test_cancel_after_the_copy_undoes_the_new_side(
     setup: Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     s = setup
@@ -483,6 +529,8 @@ async def test_a_failed_check_of_the_copies_keeps_the_old_side(
 async def test_a_restart_continues_before_and_after_the_switch(
     setup: Setup, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Stopped after the copy ended (before the switch) and after the switch; a stop while a
+    copy runs: :func:`test_a_restart_during_a_running_copy_resumes_it`."""
     s = setup
     for stop_after in ("copy", "forget"):
         gate = Gate(monkeypatch, stop_after)
@@ -617,3 +665,502 @@ async def test_restore_drafts_follow_their_copy(setup: Setup) -> None:
             copy.meta_snapshot_id,
         )
         assert r.repository_id != s.source
+
+
+# --- recovery hold, lock leaks, races (no restic needed) ------------------------------------
+
+
+class Held:
+    """The recovery hold hook of a central rebuilt from the catalog."""
+
+    def __init__(self, on: bool = True) -> None:
+        self.on = on
+
+    async def held(self, db: AsyncSession) -> bool:
+        return self.on
+
+
+class NoRestic:
+    """Any restic command fails the test: the code under test must not touch a repository."""
+
+    @asynccontextmanager
+    async def repository(self, repository_id: UUID) -> AsyncIterator[mr.Command]:
+        raise AssertionError("no restic command expected")
+        yield  # pragma: no cover
+
+    @asynccontextmanager
+    async def catalog(self, destination_id: UUID) -> AsyncIterator[mr.Command]:
+        raise AssertionError("no restic command expected")
+        yield  # pragma: no cover
+
+    @asynccontextmanager
+    async def pair(self, source: UUID, target: UUID) -> AsyncIterator[mr.Command]:
+        raise AssertionError("no restic command expected")
+        yield  # pragma: no cover
+
+
+@dataclass
+class Open:
+    runtime: MRuntime
+    stack_id: UUID
+    source: UUID
+    target: UUID
+    old_dest: UUID
+    new_dest: UUID
+    copy_id: UUID
+
+
+async def open_world(sessions: async_sessionmaker[AsyncSession]) -> Open:
+    """A stack with one copy on its destination, a second destination with an empty repository
+    row, and no restic behind them."""
+    world = await make_world(sessions, NoRestic())
+    copy_id, _ = await add_copy(world, T0, data_id="a" * 64, meta_id="b" * 64)
+    async with sessions() as db:
+        new = Destination(name="nas-new", kind="local", params={"path": "/srv/example-new"})
+        db.add(new)
+        db.add(StackDestination(stack_id=world.stack_id, destination_id=world.destination_id))
+        await db.flush()
+        target = Repository(stack_id=world.stack_id, destination_id=new.id, status="ready")
+        target.path = f"repos/{target.id}"
+        db.add(target)
+        await db.commit()
+        return Open(
+            world.runtime, world.stack_id, world.repository_id, target.id,
+            world.destination_id, new.id, copy_id,
+        )  # fmt: skip
+
+
+async def open_change_row(w: Open, status: str = "running", rows: int = 2) -> UUID:
+    """A destination change as a previous run (or the old central) left it."""
+    async with w.runtime.session_factory() as db:
+        op = Operation(
+            type=moves.TYPE_CHANGE,
+            node_id=None,
+            stack_id=w.stack_id,
+            status=status,
+            requested_by="test",
+            params={
+                "mode": "move",
+                "from_destination_id": str(w.old_dest),
+                "to_destination_id": str(w.new_dest),
+                "source_repository_id": str(w.source),
+                "target_repository_id": str(w.target),
+            },
+            deadline_at=T0 + timedelta(days=7),
+            repository_id=w.source,
+            created_at=T0,
+        )
+        db.add(op)
+        await db.flush()
+        for name, position in moves.STEPS:
+            db.add(
+                OperationStep(
+                    operation_id=op.id,
+                    name=name,
+                    position=position,
+                    state="done" if name == "prepare" else "pending",
+                )
+            )
+        for repository_id in [w.source, w.target][:rows]:
+            db.add(
+                ResourceLock(
+                    resource_type=LockResource.REPOSITORY.value,
+                    resource_id=repository_id,
+                    operation_id=op.id,
+                    mode=LockMode.EXCLUSIVE.value,
+                )
+            )
+        await db.commit()
+        return op.id
+
+
+async def _op(w: Open, op_id: UUID) -> Operation:
+    async with w.runtime.session_factory() as db:
+        op = await db.get(Operation, op_id)
+        assert op is not None
+        return op
+
+
+async def _rows(w: Open) -> int:
+    async with w.runtime.session_factory() as db:
+        return len(list(await db.scalars(select(ResourceLock))))
+
+
+@pytest.fixture
+async def w(session_factory: async_sessionmaker[AsyncSession]) -> AsyncIterator[Open]:
+    world = await open_world(session_factory)
+    yield world
+    for repository_id in (world.source, world.target):
+        LOCKS.release(repository_id)
+
+
+async def test_a_held_central_closes_the_catalogs_changes_and_never_resumes_them(
+    w: Open,
+) -> None:
+    """Owner decision of 11 Dec (recovery hold): a change open in the restored catalog is the old
+    central's. It ends failed ``recovery_hold`` with no restic command on either side (the old
+    central may have finished it: undoing the new side would forget the only copies left),
+    and its lock rows go."""
+    op_id = await open_change_row(w)
+    w.runtime.rounds_hold = Held()
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    assert await svc.recover() == 0
+    await svc.start()
+    op = await _op(w, op_id)
+    assert op.status == "failed" and op.failure_reason == "recovery_hold"
+    assert op.finished_at is not None
+    assert await _rows(w) == 0
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
+    async with w.runtime.session_factory() as db:
+        steps = {
+            r.name: r.state
+            for r in await db.scalars(
+                select(OperationStep).where(OperationStep.operation_id == op_id)
+            )
+        }
+        actions = [a.action for a in await db.scalars(select(AuditEntry))]
+    assert steps["prepare"] == "done" and steps["copy"] == "skipped"
+    assert "stack.destination.change" in actions
+    # A new move is refused while held (before any operation or lock is created).
+    with pytest.raises(DestinationError) as err:
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
+    assert err.value.code == "recovery_hold"
+    assert await _rows(w) == 0
+
+
+async def test_the_catalog_restore_closes_open_changes_at_once(w: Open) -> None:
+    """Right after a restore from the catalog (no restart): the service of the running central
+    never marked these repositories, so only the rows go."""
+    op_id = await open_change_row(w)
+    done = await open_change_row(w, status="succeeded", rows=0)
+    closed, freed = await moves.close_inherited(w.runtime.session_factory)
+    assert closed == 1 and freed == {w.source, w.target}
+    assert (await _op(w, op_id)).failure_reason == "recovery_hold"
+    assert (await _op(w, done)).status == "succeeded"
+    assert await _rows(w) == 0
+
+
+async def test_a_hold_set_before_the_runners_start_closes_the_change(w: Open) -> None:
+    op_id = await open_change_row(w)
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    assert await svc.recover() == 1
+    assert LOCKS.in_maintenance(w.source) and LOCKS.in_maintenance(w.target)
+    w.runtime.rounds_hold = Held()
+    await svc.start()
+    assert (await _op(w, op_id)).failure_reason == "recovery_hold"
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
+    assert await _rows(w) == 0
+
+
+async def test_recover_fails_cut_short_requests_and_frees_rows_of_finished_changes(
+    w: Open,
+) -> None:
+    # Both rows taken, the step-up code never spent (stopped before on_created): not resumed.
+    pending = await open_change_row(w, status="pending")
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    assert await svc.recover() == 0
+    op = await _op(w, pending)
+    assert op.status == "failed" and op.failure_reason == "interrupted"
+    assert await _rows(w) == 0
+    assert not LOCKS.in_maintenance(w.source)
+    # Stopped between the final state and the release: the rows of a finished change go.
+    done = await open_change_row(w, status="succeeded")
+    assert await _rows(w) == 2
+    assert await DestinationChangeService(w.runtime).recover() == 0  # type: ignore[arg-type]
+    assert await _rows(w) == 0
+    assert (await _op(w, done)).status == "succeeded"
+
+
+async def test_an_error_while_taking_the_locks_leaves_nothing_held(
+    w: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not only "busy": a database error on the second repository gives back the first one and
+    removes the operation; the step-up code is never spent."""
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    real = svc._take_row
+    second = sorted([w.source, w.target], key=str)[1]
+
+    async def flaky(op_id: UUID, repository_id: UUID) -> None:
+        if repository_id == second:
+            raise OperationalError("SELECT 1", {}, Exception("lock timeout"))
+        await real(op_id, repository_id)
+
+    monkeypatch.setattr(svc, "_take_row", flaky)
+    spent: list[bool] = []
+
+    async def spend(db: AsyncSession) -> None:
+        spent.append(True)
+
+    with pytest.raises(OperationalError):
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test", on_created=spend)
+    assert spent == []
+    assert await _rows(w) == 0
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
+    async with w.runtime.session_factory() as db:
+        assert await moves.open_change(db, w.stack_id) is None
+        assert not list(await db.scalars(select(OperationStep)))
+
+
+async def test_busy_refusal_keeps_the_code_and_a_refused_code_frees_the_locks(
+    w: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    spent: list[bool] = []
+
+    async def spend(db: AsyncSession) -> None:
+        spent.append(True)
+
+    LOCKS.mark(w.target)  # maintenance runs on the new repository
+    try:
+        with pytest.raises(DestinationError) as err:
+            await svc.request_move(w.stack_id, w.new_dest, requested_by="test", on_created=spend)
+        assert err.value.code == "repository_busy"
+    finally:
+        LOCKS.release(w.target)
+    assert spent == []  # the code is still valid for the next attempt
+    assert await _rows(w) == 0
+
+    class CodeRejected(Exception):
+        pass
+
+    async def rejected(db: AsyncSession) -> None:
+        raise CodeRejected
+
+    monkeypatch.setattr(svc, "_spawn", lambda op_id, resumed=False: None)
+    with pytest.raises(CodeRejected):
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test", on_created=rejected)
+    assert await _rows(w) == 0
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
+    async with w.runtime.session_factory() as db:
+        assert await moves.open_change(db, w.stack_id) is None
+
+
+async def test_the_final_state_removes_the_lock_rows(w: Open) -> None:
+    """The rows go in the transaction of the final state, not in a later one."""
+    op_id = await open_change_row(w)
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    await svc._end(op_id, moves.OperationStatus.FAILED, "copy_failed")
+    assert await _rows(w) == 0
+    assert (await _op(w, op_id)).status == "failed"
+
+
+async def test_a_backup_in_flight_is_seen(w: Open) -> None:
+    async with w.runtime.session_factory() as db:
+        assert not await moves.backup_in_flight(db, w.stack_id, w.source)
+        db.add(
+            Operation(
+                type="backup",
+                node_id=None,
+                stack_id=w.stack_id,
+                status="sent",
+                requested_by="system",
+                deadline_at=T0,
+                repository_id=w.source,
+            )
+        )
+        await db.commit()
+        assert await moves.backup_in_flight(db, w.stack_id, w.source)
+        assert not await moves.backup_in_flight(db, w.stack_id, w.target)
+
+
+# --- with real restic: a racing link change, unusable destinations, a running copy stopped --
+
+
+@needs_restic
+async def test_a_link_changed_meanwhile_is_never_overwritten(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A "keep" change that raced the move's request (both checked before either was
+    visible): the switch finds the link no longer on the old destination and gives up."""
+    s = setup
+    gate = Gate(monkeypatch, "check")
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    op_id = await svc.request_move(s.stack_id, s.new_dest, requested_by="test")
+    await asyncio.wait_for(gate.reached.wait(), 60)
+    async with s.sessions() as db:
+        third = Destination(name="nas-third", kind="local", params={"path": "/srv/example-3"})
+        db.add(third)
+        await db.flush()
+        link = await db.get(StackDestination, s.stack_id)
+        assert link is not None
+        link.destination_id = third.id
+        await db.commit()
+        third_id = third.id
+    gate.release.set()
+    await asyncio.wait_for(svc.wait(op_id), 60)
+    op = await op_of(s, op_id)
+    assert op.status == "failed" and op.failure_reason == "link_changed"
+    assert (await steps_of(s, op_id))["switch"] == "failed"
+    assert await link_of(s) == third_id
+    assert all(c.repository_id == s.source for c in await copies_of(s))
+    target = await s.target()
+    assert target is not None and s.access.snapshots(target.id) == []
+    assert await locks_left(s) == 0
+
+
+class Unusable(TwoPasswordAccess):
+    """One repository cannot be opened (its destination disabled, its rclone process down)."""
+
+    def __init__(self, root: Path, broken: UUID) -> None:
+        super().__init__(root)
+        self.broken = broken
+
+    @asynccontextmanager
+    async def repository(self, repository_id: UUID) -> AsyncIterator[mr.Command]:
+        if repository_id == self.broken:
+            raise mr.AccessError("the destination is disabled", code="destination_disabled")
+        yield self.command(repository_id)
+
+    @asynccontextmanager
+    async def pair(self, source: UUID, target: UUID) -> AsyncIterator[mr.Command]:
+        if self.broken in (source, target):
+            raise mr.AccessError("the destination is disabled", code="destination_disabled")
+        yield mr.pair_command(self.command(target), self.command(source))
+
+
+@needs_restic
+@pytest.mark.parametrize("side", ["source", "target"])
+async def test_an_unusable_destination_names_its_side(setup: Setup, side: str) -> None:
+    s = setup
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    if side == "target":
+        row = await repositories.repository_row(s.runtime, s.stack_id, s.new_dest)  # type: ignore[arg-type]
+        broken = row.id
+    else:
+        broken = s.source
+    s.runtime.maintenance_access = Unusable(s.access.root, broken)
+    op = await moved(s, svc)
+    assert op.status == "failed" and op.failure_reason == f"{side}_unreachable", op.failure_reason
+    # Prepare creates the new repository with the old one's parameters: a command on both.
+    assert (await steps_of(s, op.id))["prepare"] == "failed"
+    assert await link_of(s) == s.old_dest
+    assert await locks_left(s) == 0
+
+
+HANGING_RESTIC = """#!/bin/sh
+# restic, except that the {hang_at}th "copy" hangs until killed (no file "nohang").
+for a in "$@"; do
+  if [ "$a" = copy ]; then
+    n=$(cat "{dir}/count" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" > "{dir}/count"
+    if [ "$n" = "{hang_at}" ] && [ ! -f "{dir}/nohang" ]; then
+      echo $$ > "{dir}/pid"
+      exec sleep 600
+    fi
+  fi
+done
+exec "{restic}" "$@"
+"""
+
+
+class HangingRestic(TwoPasswordAccess):
+    """Real restic, one snapshot per ``copy`` call (``COPY_BATCH`` 1), the second call hangs
+    while it runs: a cancel or a stop must kill it, and what was copied before stays."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root)
+        self.dir = root / "hang"
+        self.dir.mkdir()
+        script = root / "restic-hang.sh"
+        script.write_text(
+            HANGING_RESTIC.format(hang_at=2, dir=self.dir, restic=RESTIC), encoding="utf-8"
+        )
+        script.chmod(0o755)
+        self.script = str(script)
+
+    def command(self, repository_id: UUID) -> mr.Command:
+        cmd = super().command(repository_id)
+        return mr.Command(self.script, cmd.prefix, cmd.env, cmd.hidden)
+
+    async def hanging(self) -> int:
+        pid_file = self.dir / "pid"
+        while not pid_file.exists() or not pid_file.read_text().strip():
+            await asyncio.sleep(0.05)
+        return int(pid_file.read_text())
+
+    def stop_hanging(self) -> None:
+        (self.dir / "nohang").touch()
+
+
+def gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    # A zombie not reaped yet counts as gone.
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z"
+    except OSError:
+        return True
+
+
+async def _gone(pid: int) -> bool:
+    for _ in range(100):
+        if gone(pid):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+@needs_restic
+async def test_cancel_during_a_running_copy_kills_it_and_undoes_the_new_side(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = setup
+    monkeypatch.setattr(moves, "COPY_BATCH", 1)
+    access = HangingRestic(s.access.root)
+    s.runtime.maintenance_access = access
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    before = {(c.id, c.data_snapshot_id) for c in await copies_of(s)}
+    op_id = await svc.request_move(s.stack_id, s.new_dest, requested_by="test")
+    pid = await asyncio.wait_for(access.hanging(), 60)
+    target = await s.target()
+    assert target is not None and len(s.access.snapshots(target.id)) == 1  # the first call's
+    assert await svc.cancel(op_id) == "running"
+    await asyncio.wait_for(svc.wait(op_id), 60)
+    assert await _gone(pid), "the running copy was not killed"
+    op = await op_of(s, op_id)
+    assert op.status == "cancelled"
+    assert {(c.id, c.data_snapshot_id) for c in await copies_of(s)} == before
+    assert await link_of(s) == s.old_dest
+    assert len(s.access.snapshots(s.source)) == 4
+    assert s.access.snapshots(target.id) == []
+    assert await locks_left(s) == 0
+
+
+@needs_restic
+async def test_a_restart_during_a_running_copy_resumes_it(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s = setup
+    monkeypatch.setattr(moves, "COPY_BATCH", 1)
+    access = HangingRestic(s.access.root)
+    s.runtime.maintenance_access = access
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    op_id = await svc.request_move(s.stack_id, s.new_dest, requested_by="test")
+    pid = await asyncio.wait_for(access.hanging(), 60)
+    target = await s.target()
+    assert target is not None
+    await svc.close()  # the central stops while restic copies
+    assert await _gone(pid), "the running copy was not killed"
+    assert (await op_of(s, op_id)).status == "running"
+    assert await locks_left(s) == 2
+    assert len(s.access.snapshots(target.id)) == 1
+    for repo in (s.source, target.id):
+        LOCKS.release(repo)  # a new process: no in-memory mark
+    access.stop_hanging()
+    again = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    assert await again.recover() == 1
+    await again.start()
+    await asyncio.wait_for(again.wait(op_id), 120)
+    op = await op_of(s, op_id)
+    assert op.status == "succeeded", (op.failure_reason, op.result)
+    # The snapshot copied before the stop was not copied twice: one copy each, all mapped.
+    copied = s.access.snapshots(target.id)
+    assert len(copied) == 4 and len({x["original"] for x in copied}) == 4
+    live = [c for c in await copies_of(s) if c.status == "ok"]
+    assert len(live) == 2 and all(c.repository_id == target.id for c in live)
+    assert {c.data_snapshot_id for c in live} <= {x["id"] for x in copied}
+    assert s.access.snapshots(s.source) == []
+    assert await locks_left(s) == 0

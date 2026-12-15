@@ -20,6 +20,7 @@ from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.maintenance import restic as mr
 from ferryway_central.maintenance.hooks import NoCopiesInUse, NoRounds, TargetRef
+from ferryway_central.schedule.hold import NotHeld
 
 RESTIC = os.environ.get("FERRYWAY_TEST_RESTIC")
 FAKE_PROGRAM = str(Path(__file__).with_name("fake_restic_program.py"))
@@ -145,6 +146,7 @@ class MRuntime:
     maintenance_access: Any = None
     maintenance_alerts: RecordingAlerts = field(default_factory=RecordingAlerts)
     rounds_gate: Any = field(default_factory=NoRounds)
+    rounds_hold: Any = field(default_factory=NotHeld)
     copies_in_use: Any = field(default_factory=NoCopiesInUse)
     backups: Any = None
     catalog: Any = None

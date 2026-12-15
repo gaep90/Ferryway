@@ -866,7 +866,8 @@ async def set_stack_destination(
         dest = await _get(db, body.destination_id)
         if dest.role != DestinationRole.PRIMARY.value:
             raise DestinationError("not a primary destination", code="role_not_supported")
-        link = await db.get(StackDestination, stack_id)
+        # Locked (PostgreSQL): a move's switch locks it too before it re-points the stack.
+        link = await db.get(StackDestination, stack_id, with_for_update=True)
         if link is not None and link.destination_id != dest.id:
             if await moves.open_change(db, stack_id) is not None:
                 raise DestinationError(
@@ -880,6 +881,18 @@ async def set_stack_destination(
                     "the stack has copies on its current destination; choose whether to move "
                     "them or keep them there",
                     code="stack_has_copies",
+                )
+            if (
+                not body.keep_copies
+                and source is not None
+                and await moves.backup_in_flight(db, stack_id, source.id)
+            ):
+                # Its copy would land on the old destination after the change, with no choice
+                # made for it (owner decision of 11 Dec: the administrator chooses each time).
+                raise DestinationError(
+                    "a backup of this stack is writing to its current destination; change the "
+                    "destination when it has finished",
+                    code="backup_in_progress",
                 )
     except DestinationError as err:
         await _refused(db, request, admin, "stack.destination", target, err.code)

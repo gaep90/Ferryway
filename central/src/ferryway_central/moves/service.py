@@ -35,6 +35,12 @@ Two paths, chosen by the administrator at each change of a stack that has copies
   restart the operation keeps its lock rows, takes the in-memory marks again before any other
   service starts, removes restic's stale locks on both repositories and continues from its
   last finished step.
+
+A central rebuilt from the catalog (recovery hold, owner decision of 11 Dec) never continues a
+change that came with the catalog: the old central may still run it, or may have finished it
+after the catalog was written (then the copies the stale catalog does not know are the only
+ones left). :func:`close_inherited` ends such a change ``failed`` ``recovery_hold`` with no
+restic command on either side and removes its lock rows; a new move is refused while held.
 """
 
 import asyncio
@@ -101,6 +107,7 @@ FINAL = (
     OperationStatus.CANCELLED.value,
     OperationStatus.SKIPPED.value,
 )
+BACKUP_UNFINISHED = (*OPEN, OperationStatus.SENT.value, OperationStatus.UNKNOWN.value)
 COPY_BATCH = 50
 """Snapshot ids per ``restic copy`` call (data and metadata ids, 64 characters each)."""
 FORGET_BATCH = 100
@@ -157,6 +164,22 @@ async def live_copies(db: AsyncSession, repository_id: UUID) -> list[BackupCopy]
     )
 
 
+async def backup_in_flight(db: AsyncSession, stack_id: UUID, repository_id: UUID) -> bool:
+    """A backup of the stack bound to ``repository_id`` (past its preparation) that has not
+    finished, or whose outcome is unknown: its copy may still appear there."""
+    found = await db.scalar(
+        select(Operation.id)
+        .where(
+            Operation.type == "backup",
+            Operation.stack_id == stack_id,
+            Operation.repository_id == repository_id,
+            Operation.status.in_(BACKUP_UNFINISHED),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 async def is_switched(db: AsyncSession, operation_id: UUID) -> bool:
     state = await db.scalar(
         select(OperationStep.state).where(
@@ -204,6 +227,75 @@ async def record_keep(
         db, op.id, "switch", POSITION["switch"], StepState.DONE, f"copies_kept:{copies}"
     )
     return op
+
+
+RECOVERY_HOLD = "recovery_hold"
+
+
+async def held(runtime: Runtime, db: AsyncSession) -> bool:
+    """The recovery hold of a central rebuilt from the catalog (owner decision of 11 Dec), read
+    in the caller's transaction. Read through the runtime's hold hook."""
+    return await runtime.rounds_hold.held(db)
+
+
+async def close_inherited(
+    session_factory: Callable[[], Any], only: Iterable[UUID] | None = None
+) -> tuple[int, set[UUID]]:
+    """End every open destination change (or those in ``only``) as ``failed``
+    ``recovery_hold``: after a restore from the catalog they belong to the old central. No undo
+    and no restic command on either repository (the stale catalog does not know what the old
+    central copied or switched since); their lock rows are removed. Returns the number closed
+    and the repositories whose rows were removed (the caller releases any in-memory mark it
+    took for them)."""
+    now = utcnow()
+    repositories_freed: set[UUID] = set()
+    closed = 0
+    async with session_factory() as db:
+        query = select(Operation).where(Operation.type == TYPE_CHANGE, Operation.status.in_(OPEN))
+        if only is not None:
+            query = query.where(Operation.id.in_(list(only) or [UUID(int=0)]))
+        for op in list(await db.scalars(query)):
+            repositories_freed |= set(
+                await db.scalars(
+                    select(ResourceLock.resource_id).where(ResourceLock.operation_id == op.id)
+                )
+            )
+            await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op.id))
+            await _close_steps(db, op.id, StepState.SKIPPED)
+            op.status = OperationStatus.FAILED.value
+            op.failure_reason = RECOVERY_HOLD
+            op.finished_at = now
+            op.detail = None
+            await st.log_line(
+                db,
+                op.id,
+                "warn",
+                "this change was open in the catalog the central was rebuilt from: it was closed "
+                "without any step on the repositories; check both destinations and start a new "
+                "move if needed",
+            )
+            await audit.record(
+                db,
+                action="stack.destination.change",
+                outcome="failure",
+                target=f"stack:{op.stack_id}",
+                detail={"operation": str(op.id), "state": op.status, "reason": RECOVERY_HOLD},
+            )
+            closed += 1
+        await db.commit()
+    return closed, repositories_freed
+
+
+async def _close_steps(db: AsyncSession, op_id: UUID, state: StepState) -> None:
+    now = utcnow()
+    await db.execute(
+        update(OperationStep)
+        .where(
+            OperationStep.operation_id == op_id,
+            OperationStep.state.in_((StepState.PENDING.value, StepState.RUNNING.value)),
+        )
+        .values(state=state.value, finished_at=now)
+    )
 
 
 # --- mapping ----------------------------------------------------------------------------------
@@ -284,8 +376,33 @@ class DestinationChangeService:
     async def recover(self) -> int:
         """Startup, before any service that touches a repository starts: an open change keeps
         its lock rows and takes the in-memory marks again (no grant and no central writer may
-        slip in); one that never took its locks is failed. Runners start in :meth:`start`."""
+        slip in); one that never took both locks, or never left ``pending`` (the request was
+        cut short before its step-up code was spent), is failed. Lock rows a finished change
+        left behind (a stop between its end and its release) are removed. While the recovery
+        hold is set every open change came with the catalog: it is closed, never resumed
+        (:func:`close_inherited`). Runners start in :meth:`start`."""
         now = utcnow()
+        async with self.runtime.session_factory() as db:
+            await db.execute(
+                delete(ResourceLock).where(
+                    ResourceLock.operation_id.in_(
+                        select(Operation.id).where(
+                            Operation.type == TYPE_CHANGE, Operation.status.notin_(OPEN)
+                        )
+                    )
+                )
+            )
+            on_hold = await held(self.runtime, db)
+            await db.commit()
+        if on_hold:
+            closed, _ = await close_inherited(self.runtime.session_factory)
+            if closed:
+                log.warning(
+                    "%d destination changes of the restored catalog were open: closed, not "
+                    "resumed (recovery hold)",
+                    closed,
+                )
+            return 0
         async with self.runtime.session_factory() as db:
             ops = list(
                 await db.scalars(
@@ -295,7 +412,7 @@ class DestinationChangeService:
                 )
             )
             for op in ops:
-                held = list(
+                rows = list(
                     await db.scalars(
                         select(ResourceLock.resource_id).where(
                             ResourceLock.operation_id == op.id,
@@ -303,23 +420,32 @@ class DestinationChangeService:
                         )
                     )
                 )
-                if len(held) < 2:
+                if len(rows) < 2 or op.status == OperationStatus.PENDING.value:
                     await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op.id))
-                    await self._close_steps(db, op.id, StepState.SKIPPED)
+                    await _close_steps(db, op.id, StepState.SKIPPED)
                     op.status = OperationStatus.FAILED.value
                     op.failure_reason = "interrupted"
                     op.finished_at = now
                     continue
-                for repository_id in held:
+                for repository_id in rows:
                     LOCKS.mark(repository_id)
                 self._resume.append(op.id)
             await db.commit()
         return len(self._resume)
 
     async def start(self) -> None:
-        for op_id in self._resume:
+        resume, self._resume = self._resume, []
+        if not resume:
+            return
+        async with self.runtime.session_factory() as db:
+            on_hold = await held(self.runtime, db)
+        if on_hold:  # set since recover(): the changes are the old central's
+            _, freed = await close_inherited(self.runtime.session_factory, resume)
+            for repository_id in freed:
+                LOCKS.release(repository_id)
+            return
+        for op_id in resume:
             self._spawn(op_id, resumed=True)
-        self._resume = []
 
     async def close(self) -> None:
         """Shutdown: runners stop where they are; their operations continue at the next start."""
@@ -351,15 +477,22 @@ class DestinationChangeService:
         requested_by: str,
         on_created: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> UUID:
-        """Check, create the operation (``on_created`` runs in its transaction: the API spends
-        the step-up code there), take both repository locks and start. Refusals are
-        :class:`DestinationError`."""
+        """Check, create the operation, take both repository locks, then run ``on_created``
+        in a transaction of its own (the API spends the step-up code there: a refusal before it
+        leaves the code unspent) and start. Refusals are :class:`DestinationError`; on any
+        failure the operation and the locks taken so far are removed again."""
         if await self.runtime.rounds_gate.busy():
             raise DestinationError(
                 "a backup round is running; move the copies when it has finished",
                 code="rounds_running",
             )
         async with self.runtime.session_factory() as db:
+            if await held(self.runtime, db):
+                raise DestinationError(
+                    "this central was rebuilt from a catalog copy: copies are not moved until "
+                    "an administrator confirms that the old central is off",
+                    code=RECOVERY_HOLD,
+                )
             stack = await db.get(Stack, stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise DestinationError("stack not found", code="not_found", status=404)
@@ -438,24 +571,44 @@ class DestinationChangeService:
             await db.flush()
             for name, position in STEPS:
                 await st.set_step(db, op.id, name, position, StepState.PENDING)
-            if on_created is not None:
-                await on_created(db)
             op_id = op.id
             await db.commit()
+        repository_ids = [source_id, target.id]
         try:
-            await self._take(op_id, [source_id, target.id])
-        except BusyError as err:
+            await self._take(op_id, repository_ids)
+        except BaseException as err:
+            await self._withdraw(op_id)
+            if isinstance(err, BusyError):
+                raise DestinationError(
+                    "a backup, restore or maintenance is using one of the two repositories; "
+                    "try again when it has finished",
+                    code="repository_busy" if err.reason == "busy" else "outcome_unknown",
+                ) from None
+            raise
+        if on_created is not None:
+            try:
+                async with self.runtime.session_factory() as db:
+                    await on_created(db)
+                    await db.commit()
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    await self._release(op_id, repository_ids)
+                await self._withdraw(op_id)
+                raise
+        self._spawn(op_id)
+        return op_id
+
+    async def _withdraw(self, op_id: UUID) -> None:
+        """Remove a request that did not start (its lock rows, steps and operation). A failure
+        here is logged: the next start fails the operation, which never left ``pending``."""
+        try:
             async with self.runtime.session_factory() as db:
+                await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op_id))
                 await db.execute(delete(OperationStep).where(OperationStep.operation_id == op_id))
                 await db.execute(delete(Operation).where(Operation.id == op_id))
                 await db.commit()
-            raise DestinationError(
-                "a backup, restore or maintenance is using one of the two repositories; "
-                "try again when it has finished",
-                code="repository_busy" if err.reason == "busy" else "outcome_unknown",
-            ) from None
-        self._spawn(op_id)
-        return op_id
+        except Exception:
+            log.exception("destination change %s: the refused request could not be removed", op_id)
 
     # --- cancel -------------------------------------------------------------------------------
 
@@ -515,8 +668,11 @@ class DestinationChangeService:
                             raise
                     LOCKS.mark(repository_id)
                 taken.append(repository_id)
-        except BusyError:
-            await self._release(op_id, taken)
+        except BaseException:
+            # Any failure (busy, a lost database connection, a lock timeout): give back what
+            # was taken, so no repository stays held by an operation without a runner.
+            with contextlib.suppress(Exception):
+                await self._release(op_id, taken)
             raise
 
     async def _holds(self, op_id: UUID, repository_id: UUID) -> bool:
@@ -702,7 +858,10 @@ class DestinationChangeService:
         if await self._cancel_requested(op_id):
             return "cancelled"
         await self._step(op_id, "prepare", StepState.RUNNING)
-        problem = await self._prepare_target(op_id, source, target)
+        try:
+            problem = await self._prepare_target(op_id, source, target)
+        except mr.AccessError as err:
+            problem = await self._unusable(op_id, err, source=source)
         if problem is not None:
             return await self._fail_step(op_id, "prepare", problem)
         plan = await self._plan(op_id, source)
@@ -712,8 +871,13 @@ class DestinationChangeService:
         if await self._cancel_requested(op_id):
             return "cancelled"
         await self._step(op_id, "copy", StepState.RUNNING)
-        async with self.access.repository(source) as scmd:
-            listing, problem = await forgets.list_snapshots(scmd)
+        try:
+            async with self.access.repository(source) as scmd:
+                listing, problem = await forgets.list_snapshots(scmd)
+        except mr.AccessError as err:
+            return await self._fail_step(
+                op_id, "copy", await self._unusable(op_id, err, side="source")
+            )
         if listing is None:
             return await self._fail_step(op_id, "copy", side_reason("source", problem))
         source_snaps = {str(s.get("id", "")): s for s in listing.snapshots}
@@ -725,51 +889,64 @@ class DestinationChangeService:
             )
             return await self._fail_step(op_id, "copy", "source_snapshot_missing")
         await self._store_keys(op_id, {i: snapshot_key(source_snaps[i]) for i in ids})
-        async with self.access.pair(source, target) as pcmd:
-            for at in range(0, len(ids), COPY_BATCH):
-                batch = ids[at : at + COPY_BATCH]
-                result = await st.run_with_unlock(
-                    self.runtime,
-                    pcmd,
-                    st.repository_target(target),
-                    "copy",
-                    *batch,
-                    timeout=COPY_TIMEOUT,
-                    operation_id=op_id,
-                )
-                if result.code != 0 or result.timed_out:
-                    await self._log(op_id, "error", "copy: " + mr.safe_line(result, pcmd.hidden))
-                    reason = "copy_timeout" if result.timed_out else "copy_failed"
-                    return await self._fail_step(op_id, "copy", reason)
+        try:
+            async with self.access.pair(source, target) as pcmd:
+                for at in range(0, len(ids), COPY_BATCH):
+                    batch = ids[at : at + COPY_BATCH]
+                    result = await st.run_with_unlock(
+                        self.runtime,
+                        pcmd,
+                        st.repository_target(target),
+                        "copy",
+                        *batch,
+                        timeout=COPY_TIMEOUT,
+                        operation_id=op_id,
+                    )
+                    if result.code != 0 or result.timed_out:
+                        line = mr.safe_line(result, pcmd.hidden)
+                        await self._log(op_id, "error", "copy: " + line)
+                        reason = "copy_timeout" if result.timed_out else "copy_failed"
+                        return await self._fail_step(op_id, "copy", reason)
+        except mr.AccessError as err:
+            return await self._fail_step(
+                op_id, "copy", await self._unusable(op_id, err, source=source)
+            )
         await self._step(op_id, "copy", StepState.DONE, f"snapshots_copied:{len(ids)}")
 
         # 3. verify
         if await self._cancel_requested(op_id):
             return "cancelled"
         await self._step(op_id, "verify", StepState.RUNNING)
-        async with self.access.repository(target) as tcmd:
-            after, problem = await forgets.list_snapshots(tcmd)
-            if after is None:
-                return await self._fail_step(op_id, "verify", side_reason("target", problem))
-            mapping, missing = build_mapping(source_snaps, after.snapshots, ids)
-            if missing:
-                await self._log(
-                    op_id, "error", f"{len(missing)} snapshots have no copy in the new repository"
+        try:
+            async with self.access.repository(target) as tcmd:
+                after, problem = await forgets.list_snapshots(tcmd)
+                if after is None:
+                    return await self._fail_step(op_id, "verify", side_reason("target", problem))
+                mapping, missing = build_mapping(source_snaps, after.snapshots, ids)
+                if missing:
+                    await self._log(
+                        op_id,
+                        "error",
+                        f"{len(missing)} snapshots have no copy in the new repository",
+                    )
+                    return await self._fail_step(op_id, "verify", "mapping_incomplete")
+                new_ids = sorted(set(mapping.values()))
+                result = await st.run_with_unlock(
+                    self.runtime,
+                    tcmd,
+                    st.repository_target(target),
+                    "check",
+                    "--json",
+                    "--read-data",
+                    *new_ids,
+                    timeout=VERIFY_TIMEOUT,
+                    operation_id=op_id,
                 )
-                return await self._fail_step(op_id, "verify", "mapping_incomplete")
-            new_ids = sorted(set(mapping.values()))
-            result = await st.run_with_unlock(
-                self.runtime,
-                tcmd,
-                st.repository_target(target),
-                "check",
-                "--json",
-                "--read-data",
-                *new_ids,
-                timeout=VERIFY_TIMEOUT,
-                operation_id=op_id,
+                verdict = checks.classify(result, tcmd.hidden)
+        except mr.AccessError as err:
+            return await self._fail_step(
+                op_id, "verify", await self._unusable(op_id, err, side="target")
             )
-            verdict = checks.classify(result, tcmd.hidden)
         if verdict.outcome.value != "passed":
             await self._log(
                 op_id,
@@ -786,6 +963,31 @@ class DestinationChangeService:
 
         # 4. switch
         return await self._switch(op_id, source, target, plan, mapping)
+
+    async def _unusable(
+        self,
+        op_id: UUID,
+        err: mr.AccessError,
+        *,
+        side: str | None = None,
+        source: UUID | None = None,
+    ) -> str:
+        """``source_unreachable`` / ``target_unreachable`` for a repository the central could
+        not open (its destination disabled or removed, its rclone process down). For a command
+        on both repositories the side is the one that does not open alone."""
+        if side is None:
+            side = "target"
+            if source is not None:
+                try:
+                    async with self.access.repository(source):
+                        pass
+                except mr.AccessError:
+                    side = "source"
+        old_new = "old" if side == "source" else "new"
+        await self._log(
+            op_id, "error", f"the {old_new} destination cannot be used now ({err.code})"
+        )
+        return side_reason(side, None)
 
     async def _prepare_target(self, op_id: UUID, source: UUID, target: UUID) -> str | None:
         """Open the new repository; initialise it with the old one's chunker parameters when
@@ -887,6 +1089,15 @@ class DestinationChangeService:
             assert op is not None and op.stack_id is not None
             params = op.params or {}
             to_destination = UUID(params["to_destination_id"])
+            # The stack's destination may have been changed by a request that raced this move's
+            # own (both checked before either was visible): never overwrite it.
+            link = await db.get(StackDestination, op.stack_id, with_for_update=True)
+            if link is None or str(link.destination_id) != params.get("from_destination_id"):
+                await db.rollback()
+                await self._log(
+                    op_id, "error", "the stack's destination was changed while the copies moved"
+                )
+                return await self._fail_step(op_id, "switch", "link_changed")
             new_ids = set(mapping.values())
             # Rows of our own on the new repository that name these snapshots: leftovers of an
             # earlier move away from it that were not forgotten yet (restic copy then found
@@ -992,11 +1203,7 @@ class DestinationChangeService:
                     r.repository_id = follows.repository_id
                     r.data_snapshot_id = follows.data_snapshot_id
                     r.meta_snapshot_id = follows.meta_snapshot_id
-            link = await db.get(StackDestination, op.stack_id)
-            if link is None:
-                db.add(StackDestination(stack_id=op.stack_id, destination_id=to_destination))
-            else:
-                link.destination_id = to_destination
+            link.destination_id = to_destination
             op.result = {
                 "mode": MODE_MOVE,
                 "moved": len(moved),
@@ -1132,17 +1339,6 @@ class DestinationChangeService:
                 else "copied snapshots could not all be removed from the new destination",
             )
 
-    async def _close_steps(self, db: AsyncSession, op_id: UUID, state: StepState) -> None:
-        now = utcnow()
-        await db.execute(
-            update(OperationStep)
-            .where(
-                OperationStep.operation_id == op_id,
-                OperationStep.state.in_((StepState.PENDING.value, StepState.RUNNING.value)),
-            )
-            .values(state=state.value, finished_at=now)
-        )
-
     async def _end(
         self,
         op_id: UUID,
@@ -1156,13 +1352,16 @@ class DestinationChangeService:
             op = await db.get(Operation, op_id)
             if op is None or op.status in FINAL:
                 return
-            await self._close_steps(db, op_id, StepState.SKIPPED)
+            await _close_steps(db, op_id, StepState.SKIPPED)
             op.status = status.value
             op.finished_at = now
             op.started_at = op.started_at or now
             op.failure_reason = reason
             op.warnings = warnings or None
             op.detail = None
+            # The lock rows go with the final state: a stop before the release cannot leave
+            # the two repositories held by a finished operation.
+            await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op_id))
             await audit.record(
                 db,
                 action="stack.destination.change",
