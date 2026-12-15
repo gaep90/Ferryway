@@ -1410,8 +1410,10 @@ class DestinationChangeService:
 
 
 async def _remove_unused_repository(db: AsyncSession, repository_id: UUID) -> None:
-    """Delete a repository row that nothing uses: never initialised, no copy, no lock row and
-    no operation (row-locked first on PostgreSQL, as every repository lock taker does)."""
+    """Delete a repository row that nothing uses: never initialised, no copy, no lock row, no
+    operation and no open destination change of its stack (a concurrent request may have taken
+    the same row as its target before it locks it). Row-locked first on PostgreSQL, as every
+    repository lock taker does."""
     row = await db.scalar(
         select(Repository).where(Repository.id == repository_id).with_for_update()
     )
@@ -1420,6 +1422,7 @@ async def _remove_unused_repository(db: AsyncSession, repository_id: UUID) -> No
         or row.restic_id is not None
         or LOCKS.has_writers(repository_id)
         or LOCKS.in_maintenance(repository_id)
+        or await open_change(db, row.stack_id) is not None
     ):
         return
     for model, column in (
@@ -1427,7 +1430,9 @@ async def _remove_unused_repository(db: AsyncSession, repository_id: UUID) -> No
         (ResourceLock, ResourceLock.resource_id),
         (Operation, Operation.repository_id),
     ):
-        used = await db.scalar(select(func.count()).select_from(model).where(column == repository_id))
+        used = await db.scalar(
+            select(func.count()).select_from(model).where(column == repository_id)
+        )
         if used:
             return
     await db.delete(row)

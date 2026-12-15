@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import delete, select
@@ -1041,6 +1041,27 @@ async def test_a_refused_move_removes_the_target_repository_row_it_created(
         await svc.request_move(w.stack_id, w.new_dest, requested_by="test", on_created=rejected)
     assert await targets() == []
     assert await _rows(w) == 0
+
+
+async def test_a_withdrawn_request_leaves_the_row_of_another_open_change(w: Open) -> None:
+    """Two requests may both create (or find) the same new row before either locks it: the
+    refused one never removes the row another open change uses as its target."""
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    other = await open_change_row(w, status="pending", rows=0)
+
+    async def present() -> bool:
+        async with w.runtime.session_factory() as db:
+            return await db.get(Repository, w.target) is not None
+
+    await svc._withdraw(uuid4(), w.target)
+    assert await present()
+    async with w.runtime.session_factory() as db:
+        op = await db.get(Operation, other)
+        assert op is not None
+        op.status = "failed"  # that change has ended
+        await db.commit()
+    await svc._withdraw(uuid4(), w.target)
+    assert not await present()
 
 
 async def test_the_final_state_removes_the_lock_rows(w: Open) -> None:
