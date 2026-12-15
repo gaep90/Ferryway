@@ -11,7 +11,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ferryway_central.db import migrate
-from tests.test_maintenance_migration import NODE, NOW, STACK, _counts, _id, _populate, _time
+from tests.test_maintenance_migration import (
+    COPY,
+    NODE,
+    NOW,
+    STACK,
+    _counts,
+    _id,
+    _populate,
+    _time,
+)
 
 RESTORE_OP = UUID("01930000-0000-7000-8000-0000000000e6")
 SECOND_OP = UUID("01930000-0000-7000-8000-0000000000e7")
@@ -95,3 +104,62 @@ async def test_from_0008_to_head_and_back(engine: AsyncEngine) -> None:
     assert (await _schema(engine))["tables"] >= STAGE10_TABLES  # type: ignore[operator]
     await migrate.run_command(engine, "downgrade", "0008")
     assert await _schema(engine) == at_0008
+
+
+RESTORE = UUID("01930000-0000-7000-8000-0000000000e8")
+
+
+async def _restore_copy_id(engine: AsyncEngine) -> object:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                text("SELECT copy_id FROM restores WHERE id = :id"), {"id": _id(RESTORE, engine)}
+            )
+        ).scalar_one()
+
+
+async def test_0012_keeps_the_copy_link_of_restores(engine: AsyncEngine) -> None:
+    """Revision 0012 adds ``backup_copies.definition_only`` in place: a rebuild of the table
+    would clear ``restores.copy_id`` on SQLite (``ON DELETE SET NULL`` with foreign keys on)."""
+    await migrate.run_command(engine, "upgrade", "0011")
+    await _populate(engine)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO restores (id, created_at, state, mode, stack_id, copy_id, "
+                "data_snapshot_id, target_node_id, created_by, expires_at, items, "
+                "confirm_overwrite_files, skip_safety_copy, accepted_warnings, data_written) "
+                "VALUES (:id, :t, 'ready', 'in_place', :s, :c, :snap, :n, 'admin-example', :t, "
+                "'[]', false, false, '[]', false)"
+            ),
+            {
+                "id": _id(RESTORE, engine),
+                "t": _time(NOW, engine),
+                "s": _id(STACK, engine),
+                "c": _id(COPY, engine),
+                "snap": "1" * 64,
+                "n": _id(NODE, engine),
+            },
+        )
+    linked = await _restore_copy_id(engine)
+    assert linked is not None
+    before = await _counts(engine)
+
+    await migrate.run_command(engine, "upgrade", "0012")
+    assert await _restore_copy_id(engine) == linked
+    assert await _counts(engine) == before
+    async with engine.connect() as conn:
+        flag = (
+            await conn.execute(
+                text("SELECT definition_only FROM backup_copies WHERE id = :id"),
+                {"id": _id(COPY, engine)},
+            )
+        ).scalar_one()
+    assert not flag
+
+    await migrate.run_command(engine, "downgrade", "0011")
+    assert await _restore_copy_id(engine) == linked
+    assert await _counts(engine) == before
+    assert "definition_only" not in (await _schema(engine))["copies"]  # type: ignore[operator]
+    await migrate.run_command(engine, "upgrade", "head")
+    assert await _restore_copy_id(engine) == linked

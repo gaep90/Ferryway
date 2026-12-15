@@ -3,6 +3,10 @@
 Owner decision of 11 Dec: a stack with nothing to copy (no volume or bind folder, or all
 excluded) still gets a copy holding its definition only. Existing copies all hold data.
 
+Plain ``ADD COLUMN`` / ``DROP COLUMN`` on both databases, never a batch rebuild: on SQLite a
+rebuild drops ``backup_copies`` while foreign keys are on, and that runs ``ON DELETE SET NULL``
+on ``restores.copy_id`` (see revision 0010). SQLite 3.35 or later drops the column in place.
+
 Revision ID: 0012
 Revises: 0011
 Create Date: 2026-12-13
@@ -20,12 +24,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    with op.batch_alter_table("backup_copies") as batch:
-        batch.add_column(
-            sa.Column("definition_only", sa.Boolean(), nullable=False, server_default=sa.false())
-        )
+    op.add_column(
+        "backup_copies",
+        sa.Column("definition_only", sa.Boolean(), nullable=False, server_default=sa.false()),
+    )
 
 
 def downgrade() -> None:
-    with op.batch_alter_table("backup_copies") as batch:
-        batch.drop_column("definition_only")
+    op.drop_column("backup_copies", "definition_only")

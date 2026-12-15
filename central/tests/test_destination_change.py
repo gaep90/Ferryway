@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -993,6 +993,75 @@ async def test_busy_refusal_keeps_the_code_and_a_refused_code_frees_the_locks(
     assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
     async with w.runtime.session_factory() as db:
         assert await moves.open_change(db, w.stack_id) is None
+
+
+async def test_a_refused_move_removes_the_target_repository_row_it_created(
+    w: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row the request created goes with the refusal (it would block edits of the new
+    destination's folder); a row that was there before stays."""
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+
+    async def targets() -> list[UUID]:
+        async with w.runtime.session_factory() as db:
+            return list(
+                await db.scalars(
+                    select(Repository.id).where(
+                        Repository.stack_id == w.stack_id, Repository.destination_id == w.new_dest
+                    )
+                )
+            )
+
+    async def refused_busy() -> None:
+        LOCKS.mark(w.source)  # maintenance runs on the old repository
+        try:
+            with pytest.raises(DestinationError) as err:
+                await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
+            assert err.value.code == "repository_busy"
+        finally:
+            LOCKS.release(w.source)
+
+    await refused_busy()
+    assert await targets() == [w.target]
+
+    async with w.runtime.session_factory() as db:
+        await db.execute(delete(Repository).where(Repository.id == w.target))
+        await db.commit()
+    await refused_busy()
+    assert await targets() == []
+
+    class CodeRejected(Exception):
+        pass
+
+    async def rejected(db: AsyncSession) -> None:
+        raise CodeRejected
+
+    monkeypatch.setattr(svc, "_spawn", lambda op_id, resumed=False: None)
+    with pytest.raises(CodeRejected):
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test", on_created=rejected)
+    assert await targets() == []
+    assert await _rows(w) == 0
+
+
+async def test_a_withdrawn_request_leaves_the_row_of_another_open_change(w: Open) -> None:
+    """Two requests may both create (or find) the same new row before either locks it: the
+    refused one never removes the row another open change uses as its target."""
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    other = await open_change_row(w, status="pending", rows=0)
+
+    async def present() -> bool:
+        async with w.runtime.session_factory() as db:
+            return await db.get(Repository, w.target) is not None
+
+    await svc._withdraw(uuid4(), w.target)
+    assert await present()
+    async with w.runtime.session_factory() as db:
+        op = await db.get(Operation, other)
+        assert op is not None
+        op.status = "failed"  # that change has ended
+        await db.commit()
+    await svc._withdraw(uuid4(), w.target)
+    assert not await present()
 
 
 async def test_the_final_state_removes_the_lock_rows(w: Open) -> None:
