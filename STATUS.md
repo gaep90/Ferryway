@@ -183,18 +183,20 @@ Failures in the first runs:
   (expected the target row a refused move now removes; 7cdb07b);
   `test_maintenance_restic.py::test_stale_lock_is_removed_and_the_command_retried` (killed restic
   before it renamed its temporary lock file: 4 of 20 runs, then 15 of 15 passed; 0f9f9bb).
-- **Open, cause not found (blocks the push):** `test_backup.py::test_running_entry_in_resync_and_pending_cancel`
-  on PostgreSQL: a psycopg `AsyncConnection` garbage-collected while open (`ResourceWarning`,
-  an error under `filterwarnings=error`). Not reproduced: the file alone twice, the nine files
-  up to it, the full rerun with a probe for unclosed connections. Hypothesis (unproven): a task
-  cancelled after psycopg built a connection but before the pool took it, the PostgreSQL twin of
-  the SQLite case `db/engine.py` already shields. Probe: cancel a task while the pool opens a
-  connection on PostgreSQL, then `gc.collect()`. A fix in `db/engine.py` means rerunning the
-  three long Python suites.
-- **Open, cause not found (also holds the push):** `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files`
-  on PostgreSQL, possibly machine load (not proven): `wait_operation` timed out after 5 s with a single `GET /operations/...` in
-  the log (one request or the event loop stalled about 5 s); passed alone (2.2 s) and in the
-  rerun. What stalled is unknown.
+- **Fixed (product):** `test_backup.py::test_running_entry_in_resync_and_pending_cancel` on
+  PostgreSQL (a psycopg `AsyncConnection` garbage-collected while open). Cause: during shutdown
+  the backup sweep loop is cancelled after `BackupService.close()`, so a sweep in that window
+  could spawn a metadata round that outlived the engine; its connection went back to the disposed
+  pool and was never closed. Observed under CPU stress (2 of 24 runs). `BackupService.spawn` and
+  `Dispatcher.spawn` now start nothing once `close()` has begun; regression test
+  `test_lifespan.py::test_sweep_after_backup_close_starts_nothing` fails without the fix (6571c05).
+- **Open:** `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files` on
+  PostgreSQL: `wait_operation` timed out after 5 s with a single `GET /operations/...` in the log.
+  Investigated about 55 min: only a freeze of the whole event-loop thread (GIL held, GC pause, or
+  the process not scheduled) reproduces the signature; no lock, missed wake-up, connection or DNS
+  wait in the code path (pg_locks and pg_stat_activity clean over about 60 instrumented runs).
+  Not reproduced. Next probe: heap size and gen-2 GC time late in the full suite (a growing heap
+  would make GC pauses of seconds).
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -208,8 +210,8 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. The two open PostgreSQL failures above: find their cause (probe above), or the owner
-   accepts them; then `git push origin main`.
+1. The open PostgreSQL stall above: measure heap and GC pauses late in the full suite.
+   Make the Python suites run in parallel (one process today; a full run takes about 50 min).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
