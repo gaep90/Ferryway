@@ -152,6 +152,13 @@ class ResticProcess:
             raise ResticError(
                 f"restic {args[0]} did not finish within {self.timeout:.0f} s", code="timeout"
             ) from None
+        except BaseException:
+            # Cancelled (shutdown, a stopped operation): restic is stopped and reaped, never
+            # left running on its own.
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            raise
         code = proc.returncode or 0
         if code not in ok:
             message = safe_error(stderr, secrets) or f"restic {args[0]} failed"
