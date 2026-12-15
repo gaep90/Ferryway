@@ -979,6 +979,11 @@ const it: MessageSchema = {
     text: "L'indirizzo non corrisponde a nessuna pagina. Forse è scritto male o non è più valido.",
     home: "Vai alla panoramica",
   },
+  forbidden: {
+    title: "Solo per amministratori",
+    text: "Il tuo account è un osservatore: vede stato, copie, attività e avvisi, ma non questa pagina. Un amministratore può cambiare il tuo ruolo nella pagina Utenti.",
+    home: "Vai alla panoramica",
+  },
   destinations: {
     title: "Destinazioni",
     intro:

@@ -9,6 +9,7 @@ import { createAppI18n } from "@/i18n";
 import { ILLUSTRATIONS, illustrationUrl } from "@/lib/illustrations";
 import { setTheme } from "@/lib/theme";
 import { useAuthStore } from "@/stores/auth";
+import ForbiddenView from "@/views/ForbiddenView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import { ADMIN, mockApi, mountApp } from "./helpers";
 
@@ -93,6 +94,21 @@ describe("illustrations", () => {
     setTheme("dark");
     await flushPromises();
     expect(img.attributes("src")).toContain("no-nodes-dark.svg");
+  });
+
+  it("show on the access-denied page, in English and in Italian", async () => {
+    const en = await mountApp(ForbiddenView, { path: "/forbidden" });
+    expect(en.wrapper.find('[data-illustration="access-denied"]').exists()).toBe(true);
+    expect(en.wrapper.get("h1").text()).toBe("Administrators only");
+    expect(en.wrapper.text()).toContain("Your account is an observer");
+    expect(en.wrapper.get('[data-testid="forbidden-home"]').attributes("href")).toBe("/");
+    en.wrapper.unmount();
+
+    const it_ = await mountApp(ForbiddenView, { path: "/forbidden", locale: "it" });
+    expect(it_.wrapper.get("h1").text()).toBe("Solo per amministratori");
+    expect(it_.wrapper.text()).toContain("Il tuo account è un osservatore");
+    expect(it_.wrapper.get('[data-testid="forbidden-home"]').text()).toBe("Vai alla panoramica");
+    it_.wrapper.unmount();
   });
 
   it("show on the page-not-found screen", async () => {

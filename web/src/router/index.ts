@@ -5,6 +5,7 @@ import ActivityView from "@/views/ActivityView.vue";
 import AlertsView from "@/views/AlertsView.vue";
 import AuditView from "@/views/AuditView.vue";
 import DestinationsView from "@/views/DestinationsView.vue";
+import ForbiddenView from "@/views/ForbiddenView.vue";
 import LoginView from "@/views/LoginView.vue";
 import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
@@ -55,6 +56,8 @@ export const routes: RouteRecordRaw[] = [
   { path: "/restores", name: "restore", component: RestoresView },
   { path: "/stacks/:id/restore", name: "restore-wizard", component: RestoreWizardView, meta: { admin: true } },
   { path: "/restores/:id", name: "restore-run", component: RestoreProgressView },
+  // Where an observer lands on an administrators-only page.
+  { path: "/forbidden", name: "forbidden", component: ForbiddenView },
   { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },
 ];
 
@@ -73,7 +76,10 @@ export function installGuards(router: Router): void {
     }
     if (!auth.checked) await auth.fetchMe();
     if (!auth.user) return { name: "login", query: to.fullPath === "/" ? {} : { redirect: to.fullPath } };
-    if (to.meta.admin && auth.user.role !== "admin") return { name: "overview" };
+    // An observer is told why the page is closed (with a way back), not moved silently.
+    if (to.meta.admin && auth.user.role !== "admin") return { name: "forbidden" };
+    // The explanation is for observers only.
+    if (to.name === "forbidden" && auth.user.role === "admin") return { name: "overview" };
     return true;
   });
 }

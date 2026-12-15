@@ -36,9 +36,15 @@ describe("router guards", () => {
     expect((await navigate("/audit")).name).toBe("audit");
   });
 
-  it("keeps observers out of the audit log", async () => {
+  it("shows observers why the administrators' pages are closed", async () => {
     mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: OBSERVER } });
-    expect((await navigate("/audit")).name).toBe("overview");
+    expect((await navigate("/audit")).name).toBe("forbidden");
+    expect((await navigate("/stacks/0190a0b2-0000-7000-8000-0000000000c1/restore")).name).toBe("forbidden");
+  });
+
+  it("does not show the observer explanation to administrators", async () => {
+    mockApi({ "GET /setup/status": { body: { mode: "ready" } }, "GET /auth/me": { body: ADMIN } });
+    expect((await navigate("/forbidden")).name).toBe("overview");
   });
 
   it("lets observers read the nodes page", async () => {
