@@ -1030,6 +1030,7 @@ const en = {
       delete: "Delete",
       enable: "Enable",
       disable: "Disable",
+      forget: "Remove from catalog",
       repositories: "Repositories",
       hideRepositories: "Hide repositories",
     },
@@ -1121,6 +1122,16 @@ const en = {
       mismatch: "The name does not match {name}.",
       summary: "Delete the destination {name}.",
       done: "Destination {name} deleted.",
+    },
+    // Owner decision of 15 Dec: a destination that can no longer be reached.
+    forget: {
+      title: "Remove {name} from the catalog",
+      intro:
+        "For a destination that can no longer be reached, for example a NAS taken out of service. Ferryway forgets every copy it lists there (the copies of {n} stacks, also the ones kept forever), the unknown snapshots and the repositories, then removes the destination. The files on it are not touched, but those copies can no longer be restored from Ferryway. This cannot be undone. No stack may use the destination and no work may be running on it.",
+      label: "Type {name} to confirm",
+      mismatch: "The name does not match {name}.",
+      summary: "Remove {name} and every copy listed on it from the catalog. The files on it are not touched.",
+      done: "Destination {name} removed from the catalog: {copies} copies forgotten.",
     },
     toggle: {
       disableSummary: "Disable {name}. Its data service stops and no backup can reach it.",
@@ -1214,7 +1225,8 @@ const en = {
       pathReserved: "This folder overlaps the central's own data. Choose another path.",
       repositoriesNotFound: "The repositories of this destination are not found with the new settings, so nothing was saved. Check the server, port and user.",
       disabled: "The destination of this stack is disabled. Enable it first.",
-      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination first. Copies kept here by a destination change: switch the stack back to this destination keeping its copies, then move them to the new one.",
+      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination first. Copies kept here by a destination change: switch the stack back to this destination keeping its copies, then move them to the new one. A destination that can no longer be reached can be removed from the catalog instead.",
+      reachable: "This destination can be reached: move its copies or let retention remove them. To remove it from the catalog anyway, disable it first.",
     },
   },
   // Stage 6: the Activity page (long operations) and backups.

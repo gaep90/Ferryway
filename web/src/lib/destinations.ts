@@ -239,6 +239,7 @@ const CODES: Record<string, string> = {
   stack_has_copies: "destinations.change.errors.stackHasCopies",
   destination_change_running: "destinations.change.errors.running",
   destination_has_copies: "destinations.errors.hasCopies",
+  destination_reachable: "destinations.errors.reachable",
   no_copies: "destinations.change.errors.noCopies",
   same_destination: "destinations.change.errors.sameDestination",
   source_disabled: "destinations.change.errors.sourceDisabled",

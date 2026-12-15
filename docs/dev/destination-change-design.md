@@ -293,7 +293,40 @@ to its repositories keep their row with
 are deleted; the repository rows are deleted (grants, maintenance state and unknown-snapshot
 rows go by `ON DELETE CASCADE`); links of stacks removed from the catalogue; the destination.
 The files on the destination are not touched. A folder or connection change of a destination
-that holds repository rows is still refused with `destination_has_repositories`.
+that holds repository rows is still refused with `destination_has_repositories`. The common end
+(`_remove_destination`) also closes as gone the open alerts keyed by the destination itself
+(`destination:<id>` almost full, `catalog:<id>` catalog copy and catalog check).
+
+## Removal from the catalog
+
+`POST /destinations/{id}/forget` (owner decision of 15 Dec) is the way out for a destination
+that will not come back, whose copies can neither be moved nor forgotten with restic. Body
+`{name}` (typed again), admin role, step-up code (`X-Ferryway-Totp`), audit action
+`destination.forget` (failures with `{reason}`, success with `{name, repositories, copies,
+unknown_snapshots}`; it is a configuration change, so the catalog copy is rewritten).
+
+One step, not "forget the copies, then delete": the destination goes in the same transaction.
+Keeping an empty unreachable destination has no use (a stack linked to it could not back up),
+its own alerts would stay open, and two typed names and two codes back to back for one intent
+are not clearer. Refusals, in this order:
+
+| Code | Condition |
+| --- | --- |
+| `name_mismatch` (422) | typed name differs |
+| `destination_reachable` | enabled and its last state is `ok` (stored state, no new test): a reachable destination is emptied by moves or retention, which remove the files too; disabling it first is the administrator's explicit choice |
+| `destination_has_stacks` | a stack in the catalogue is linked to it |
+| `destination_in_use` | as for the delete (`_not_busy`), plus a started restore (parent operation unfinished or unknown) of one of its copies, also while it waits with its locks released and its operation names no repository |
+
+There is no `destination_has_copies` check: that is the point. Then the same end as the delete
+(repository rows `FOR UPDATE` first): open alerts of its repositories and of the destination
+closed as gone; operations keep their row without `repository_id`; every copy row of those
+repositories deleted, in any state (`ok`, `meta_pending`, pinned, `forget_pending`, `missing`,
+`forgotten`); restores keep their row with `copy_id` null (`ON DELETE SET NULL`); repository
+rows deleted (unknown snapshots, grants and maintenance state by cascade); links of stacks
+removed from the catalogue; the destination; then the supervisor stops its rclone. No restic
+or rclone command runs. The answer carries the counts. Web: the button shows only for
+administrators and only while the destination is disabled or not `ok`; typed name, then
+step-up.
 
 ## Two repositories in one restic command
 

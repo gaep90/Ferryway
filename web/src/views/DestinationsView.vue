@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ArchiveX,
   Cable,
   ChevronDown,
   ChevronRight,
@@ -30,7 +31,9 @@ import { useAuthStore } from "@/stores/auth";
 import RepositoryMaintenance from "@/components/maintenance/RepositoryMaintenance.vue";
 
 /** Destinations page: list, connection test, space, repositories; admins add, edit, disable and
- * delete (step-up for each change, typed name for delete). Observers see everything but forms. */
+ * delete (step-up for each change, typed name for delete), and remove an unreachable or disabled
+ * destination from the catalog with its copies (owner decision of 15 Dec: typed name and
+ * step-up). Observers see everything but forms. */
 const { t } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();
@@ -181,6 +184,36 @@ function onDeleteTyped(typed: string) {
   });
 }
 
+// Remove from the catalog: only offered while the destination cannot be reached or is disabled
+// (the central refuses it otherwise).
+const forgetting = ref<Destination | null>(null);
+const forgetOpen = ref(false);
+function canForget(d: Destination): boolean {
+  return !d.enabled || d.status !== "ok";
+}
+function askForget(d: Destination) {
+  success.value = "";
+  forgetting.value = d;
+  forgetOpen.value = true;
+}
+function onForgetTyped(typed: string) {
+  const d = forgetting.value;
+  if (!d) return;
+  let copies = 0;
+  Object.assign(stepUp, {
+    open: true,
+    danger: true,
+    confirmLabel: t("destinations.actions.forget"),
+    summary: t("destinations.forget.summary", { name: d.name }),
+    after: () => {
+      success.value = t("destinations.forget.done", { name: d.name, copies });
+    },
+  });
+  stepUp.action = guarded(async (code) => {
+    copies = (await destinationsApi.forget(d.id, typed, code)).copies;
+  });
+}
+
 async function onStepUpDone() {
   stepUp.after();
   await load();
@@ -269,6 +302,16 @@ async function onStepUpDone() {
                 <Trash2 class="size-4" aria-hidden="true" />
                 {{ t("destinations.actions.delete") }}
               </UiButton>
+              <UiButton
+                v-if="canForget(d)"
+                variant="secondary"
+                size="sm"
+                :data-testid="`destination-forget-${d.name}`"
+                @click="askForget(d)"
+              >
+                <ArchiveX class="size-4" aria-hidden="true" />
+                {{ t("destinations.actions.forget") }}
+              </UiButton>
             </template>
             <UiButton
               variant="secondary"
@@ -335,6 +378,17 @@ async function onStepUpDone() {
       :mismatch-text="t('destinations.delete.mismatch', { name: deleting?.name ?? '' })"
       :confirm-label="t('common.continue')"
       @confirm="onDeleteTyped"
+    />
+
+    <TypedNameDialog
+      v-model:open="forgetOpen"
+      :name="forgetting?.name ?? ''"
+      :title="t('destinations.forget.title', { name: forgetting?.name ?? '' })"
+      :description="t('destinations.forget.intro', { n: forgetting?.repository_count ?? 0 })"
+      :typed-label="t('destinations.forget.label', { name: forgetting?.name ?? '' })"
+      :mismatch-text="t('destinations.forget.mismatch', { name: forgetting?.name ?? '' })"
+      :confirm-label="t('common.continue')"
+      @confirm="onForgetTyped"
     />
 
     <StepUpDialog
