@@ -4,9 +4,12 @@
    it (date, versions, row counts, compatibility). Nothing local changes.
 2. :func:`apply` fetches that catalog and checks it completely, then, in one database
    transaction: drops every table, creates the schema at the catalog's revision, inserts the
-   running central's lease row, loads the rows, marks setup completed, upgrades to head and marks
-   the nodes disconnected. A failure rolls everything back. Then it writes the master key file,
-   loads the keys, leaves setup mode and audits ``catalog.restore`` in the restored database.
+   running central's lease row, loads the rows, marks setup completed, sets the recovery hold
+   (:mod:`.hold`: rounds, backups, forget/prune and catalog copies wait until an administrator
+   confirms that the old central is off), upgrades to head and marks the nodes disconnected.
+   A failure rolls everything back. Then it writes the master key file, loads the keys, leaves
+   setup mode, audits ``catalog.restore`` in the restored database and raises the
+   ``recovery_hold`` alert.
    The caller (API) then writes the agent-port certificate from the restored CA, so agents
    reconnect when the central's address is unchanged, marks open operations ``unknown`` and runs
    the comparison with the repositories.
@@ -30,7 +33,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ferryway_central import audit, clock, settings_store
 from ferryway_central.db.migrate import alembic_config
 from ferryway_central.db.models import Base
-from ferryway_central.recovery import catalog_format, copier, locations
+from ferryway_central.recovery import catalog_format, copier, hold, locations
 from ferryway_central.recovery.catalog_format import Catalog, CatalogError
 from ferryway_central.recovery.locations import DestinationAccess, LocationError
 from ferryway_central.recovery.restic import (
@@ -179,7 +182,7 @@ async def inspect_catalog(
 # --- rebuild -------------------------------------------------------------------------------
 
 
-def _rebuild(conn: Connection, catalog: Catalog, holder: Any) -> None:
+def _rebuild(conn: Connection, catalog: Catalog, holder: Any, snapshot_id: str) -> None:
     now = clock.utcnow()
     existing = MetaData()
     existing.reflect(conn)
@@ -201,6 +204,11 @@ def _rebuild(conn: Connection, catalog: Catalog, holder: Any) -> None:
     conn.execute(
         insert(settings).values(key=completed.key, value=completed.dump(True), updated_at=now)
     )
+    # In the same transaction: a central that stops right after the restore starts held.
+    held = hold.initial_value(
+        snapshot_id=snapshot_id, catalog_created_at=catalog.created_at, now=now
+    )
+    conn.execute(insert(settings).values(key=hold.HOLD.key, value=held, updated_at=now))
     command.upgrade(cfg, "head")
     if inspect(conn).has_table("nodes"):
         conn.execute(update(Base.metadata.tables["nodes"]).values(connected=False))
@@ -257,7 +265,7 @@ async def apply(
         created_key = True
     try:
         async with runtime.engine.begin() as conn:
-            await conn.run_sync(_rebuild, catalog, runtime.lease.holder)
+            await conn.run_sync(_rebuild, catalog, runtime.lease.holder, snapshot.id)
     except (SQLAlchemyError, CatalogError, CommandError) as err:
         if created_key:
             key_file.unlink(missing_ok=True)
@@ -307,6 +315,12 @@ async def apply(
             await session.commit()
     except Exception:
         log.exception("the restore could not be written to the audit log")
+    try:
+        async with runtime.session_factory() as session:
+            await hold.ensure_alert(session)
+            await session.commit()
+    except Exception:  # raised again at the next start while the hold lasts
+        log.exception("the recovery hold alert could not be raised")
     log.info(
         "installation restored from the catalog of %s (schema %s)",
         catalog.created_at.isoformat(),

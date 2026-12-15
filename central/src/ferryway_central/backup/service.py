@@ -82,6 +82,7 @@ from ferryway_central.destinations.locks import LOCKS, RepositoryBusyError
 from ferryway_central.inventory import system_paths
 from ferryway_central.maintenance import unknown as unknown_snapshots
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.recovery import hold
 from ferryway_central.restic import ResticError
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
@@ -394,6 +395,11 @@ class BackupService:
                 raise BackupRefusedError("node not found", code="not_found", status=404)
             if node.status != NodeStatus.ACTIVE.value:
                 raise BackupRefusedError("the node is revoked", code="node_revoked")
+            # After a restore from the catalog nothing is stopped until an administrator
+            # confirms that the old central is off; a restore's safety copy runs under the
+            # restore's locks (stage 11, Resolved 22).
+            if parent_id is None and await self.runtime.recovery_hold.held(db):
+                raise BackupRefusedError(hold.MESSAGE, code=hold.REASON)
             if parent_id is None and await db.scalar(
                 select(Operation.id).where(
                     Operation.stack_id == stack_id,
@@ -630,6 +636,15 @@ class BackupService:
     async def _recheck(self, db: AsyncSession, op: Operation) -> tuple[str, str] | None:
         """Specification, delivery of operations: before sending, the round is active, the
         stack exists (on that node) and the node is not revoked."""
+        # Stage 11 (Resolved 22): a backup queued in the restored catalog (manual or of a
+        # round) is not sent while the central is held; it ends skipped. A restore's safety
+        # copy (``parent_id``) runs under the restore's locks, unless its restore came with
+        # the catalog too (that restore is closed without any step on the nodes).
+        if op.parent_id is None:
+            if await self.runtime.recovery_hold.held(db):
+                return hold.REASON, hold.MESSAGE
+        elif await hold.inherited(self.runtime.recovery_hold, db, op.created_at):
+            return hold.REASON, hold.MESSAGE
         stack = await db.get(Stack, op.stack_id) if op.stack_id else None
         if stack is None or stack.deleted_at is not None:
             return "stack_deleted", "the stack was removed"
@@ -1683,6 +1698,12 @@ class BackupService:
             if op is None or op.repository_id is None:
                 return None
             repository_id, node_id = op.repository_id, op.node_id
+            if await self.runtime.recovery_hold.held(db):
+                # After a restore from the catalog the lock may be the old central's (or one
+                # of its nodes'), live: kept until the old central is confirmed off.
+                await db.commit()
+                log.info("stale lock on repository %s kept: recovery hold", repository_id)
+                return None
             await self._lock_repository_row(db, repository_id)
             if not await self._repository_free(db, repository_id, op.id):
                 log.info("stale lock on repository %s kept: it is in use", repository_id)
@@ -2002,6 +2023,24 @@ class BackupService:
                 op.unknown_alerted_at = now
                 assert op.unknown_since is not None
                 alerts.append((await self._ref(db, op), op.unknown_since))
+            if await self.runtime.recovery_hold.held(db):
+                # Stage 11 (Resolved 22): a backup queued in the restored catalog whose node
+                # stays away is not left to go out after the confirmation, up to 12 h late.
+                for op in await db.scalars(
+                    select(Operation)
+                    .where(
+                        Operation.type == m.TYPE_BACKUP,
+                        Operation.status == OperationStatus.PENDING.value,
+                        Operation.parent_id.is_(None),
+                    )
+                    .with_for_update()
+                ):
+                    if await locks.held_by(db, op.id):
+                        continue  # being prepared: the re-check before sending skips it
+                    await self._finalize(
+                        db, op, OperationStatus.SKIPPED, hold.REASON, detail=hold.MESSAGE, now=now
+                    )
+                    await self._audit_end(db, op)
             for op in await db.scalars(
                 select(Operation)
                 .where(
@@ -2036,7 +2075,16 @@ class BackupService:
             await self.purge(now)
 
     async def _meta_round(self) -> None:
-        """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan."""
+        """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan.
+        Both wait while the central is held after a recovery (stage 11, Resolved 22): they
+        write to and lock the repositories the old central may still be pruning."""
+        try:
+            async with self.runtime.session_factory() as db:
+                if await self.runtime.recovery_hold.held(db):
+                    return
+        except Exception as err:
+            log.error("metadata retry round: hold not readable: %s", type(err).__name__)
+            return
         try:
             await self.retry_metadata()
         except Exception as err:  # never on cancellation: the central is stopping

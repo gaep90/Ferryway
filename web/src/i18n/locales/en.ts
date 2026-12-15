@@ -153,6 +153,8 @@ const en = {
     portainerKeyFormat: "This does not look like a Portainer API key. Copy it again from Portainer (My account, Access tokens).",
     portainerBadAnswer: "Portainer answered something Ferryway does not understand. Check that the address points to Portainer and that its version is 2.39 or 2.45.",
     environmentDown: "This environment is down in Portainer. Start it or choose another environment, then try again.",
+    recoveryHold:
+      "This central was rebuilt from a catalog copy: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off (notice at the top of the page).",
     nodeNotPortainer: "This node is not linked to a Portainer environment, so its agent container cannot be removed through Portainer. Delete it without that option.",
   },
   enrol: {
@@ -1342,6 +1344,7 @@ const en = {
       stack_deleted: "The stack was removed before the backup started. Nothing was stopped.",
       stack_moved: "The stack is now on another node. Nothing was stopped; start the backup there.",
       round_inactive: "The round of this backup is no longer active. Nothing was stopped.",
+      recovery_hold: "This backup was queued before the central was rebuilt from a catalog copy. Nothing was stopped; back it up again after an administrator confirms that the old central is off.",
       node_not_connected: "The node disconnected while the backup was being prepared. Nothing was stopped; check that its agent runs.",
       timed_out: "The operation did not end in time on the node.",
       failed: "The operation failed on the node.",
@@ -1492,6 +1495,14 @@ const en = {
     doneText: "Sign in with your usual user name, password and two-factor code: users came back with the catalog.",
     agents:
       "Agents reconnect by themselves; this central must answer at the same address and agent port as before. Do not run the installation command again on the nodes.",
+    held: "Rounds, backups, the clean-up of old copies, repository checks and catalog copies stay suspended until an administrator confirms that the old central is off. Switch the old central off first, then confirm on the notice shown after sign-in.",
+    hold: {
+      title: "Rounds and clean-up suspended after a recovery",
+      text: "This central was rebuilt on {since} from the catalog copy of {catalog}. Until an administrator confirms that the old central is off, no round runs, no backup starts, no old copy is forgotten or pruned and no repository is checked: the two centrals must never stop the same stacks or delete each other's copies. Restores remain possible.",
+      confirm: "The old central is off",
+      summary: "You confirm that the old central is switched off for good and cannot start again. Rounds, backups, clean-up, checks and catalog copies resume; rounds due meanwhile stay skipped.",
+      done: "Confirmed: rounds, backups and clean-up run again.",
+    },
     reportTitle: "Catalog and destinations compared",
     catalogNotChecked: "This version cannot yet compare each repository with the catalog: only what the destination holds is listed.",
     destinationChecked: "{name}: {found} repositories found, {readable} open with the master key.",
@@ -1627,6 +1638,8 @@ const en = {
         name: "Stack running on the node it left",
         title: "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
         resolved: "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
+        titleHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
+        resolvedHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
       },
       restore_data_failed: {
         name: "Restore failed partway through the write",
@@ -1639,6 +1652,11 @@ const en = {
         name: "Catalog copy failed",
         title: "The catalog copy to destination {destination} failed",
         resolved: "The catalog copy to destination {destination} is written again",
+      },
+      recovery_hold: {
+        name: "Central suspended after a recovery",
+        title: "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
+        resolved: "An administrator confirmed that the old central is off: rounds, backups and clean-up run again",
       },
       copy_incomplete: {
         name: "Incomplete copy",
@@ -2277,6 +2295,7 @@ const en = {
       missing: "repository missing",
       prune_failed: "prune failed",
       interrupted: "interrupted by a restart",
+      recovery_hold: "suspended until an administrator confirms that the old central is off",
     },
     settings: {
       title: "Maintenance",
@@ -2552,6 +2571,7 @@ const en = {
       rollback_blocked: "The stop on the target node could not be confirmed: the stack stays down on both nodes.",
       portainer_unavailable: "Portainer did not answer for 24 hours; the original was started again.",
       central_restarted: "The central restarted during the restore; it took the safe way back.",
+      recovery_hold: "This restore was in progress in the catalog copy this central was rebuilt from. It was closed without any step on the nodes: check the stack, which may be stopped.",
       cancelled: "Cancelled.",
       outcome_unknown: "A backup of this stack has an unknown outcome.",
       queue_expired: "The nodes were not available in time.",

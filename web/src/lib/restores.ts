@@ -279,7 +279,7 @@ export function failureActions(r: RestoreDetail): ("undo" | "retry" | "startAnyw
   // switch of mode 3, where the stack already lives on the arrival node.
   const result = r.result ?? {};
   const leftDown =
-    ["rollback_blocked", "hold_lost", "not_healthy"].includes(reason) ||
+    ["rollback_blocked", "hold_lost", "not_healthy", "recovery_hold"].includes(reason) ||
     result.healthy === false ||
     Boolean(result.origin_not_healthy) ||
     Boolean(result.stop_unknown);

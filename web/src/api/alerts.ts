@@ -17,6 +17,7 @@ export type AlertEventId =
   | "operation_unknown"
   | "unknown_copy"
   | "catalog_copy_failed"
+  | "recovery_hold"
   | "stack_running_on_left_node"
   | "restore_data_failed"
   | "copy_incomplete"

@@ -33,6 +33,7 @@ from tests.conftest import PG_URL
 from tests.recovery_fixtures import API_KEY, DEFINITION, TOTP_SECRET, keyset, populate, rows
 
 HOLDER = UUID("01890a5d-ac96-774b-bcce-b302099a8057")
+SNAPSHOT = "ab" * 32
 
 
 @pytest.fixture
@@ -66,7 +67,7 @@ async def target(tmp_path: Path, database_url: str) -> AsyncIterator[AsyncEngine
 
 async def rebuild(engine: AsyncEngine, catalog: Catalog) -> None:
     async with engine.begin() as conn:
-        await conn.run_sync(restore._rebuild, catalog, HOLDER)
+        await conn.run_sync(restore._rebuild, catalog, HOLDER, SNAPSHOT)
 
 
 def roundtrip(catalog: Catalog) -> Catalog:
@@ -143,7 +144,7 @@ async def test_rebuild_restores_rows_and_secrets_open_with_the_master_key(
         if table.name == "settings":
             skip = ("setup.", "catalog.", "recovery.")
             before = [r for r in before if not r["key"].startswith(skip)]
-            after = [r for r in after if r["key"] != "setup.completed"]
+            after = [r for r in after if r["key"] not in ("setup.completed", "recovery.hold")]
             for r in before + after:
                 r.pop("updated_at")
         if table.name == "nodes":
@@ -172,6 +173,12 @@ async def test_rebuild_restores_rows_and_secrets_open_with_the_master_key(
             assert count == 0, name
     settings = {s.key: s.value for s in await rows(sessions, Setting)}
     assert settings["setup.completed"] is True
+    # Owner decision of 11 Dec: the rebuilt central starts held (same transaction).
+    assert settings["recovery.hold"] == {
+        "since": settings["recovery.hold"]["since"],
+        "snapshot": SNAPSHOT[:16],
+        "catalog_created_at": catalog.created_at.isoformat(timespec="seconds"),
+    }
     assert "setup.step" not in settings and "catalog.state" not in settings
     assert all(not n.connected for n in await rows(sessions, Node))
     user = (await rows(sessions, User))[0]
@@ -214,6 +221,7 @@ async def test_failed_rebuild_changes_nothing(
         await rebuild(target, catalog)
     async with create_session_factory(target)() as s:
         assert (await s.get(Setting, "setup.step")) is not None
+        assert (await s.get(Setting, "recovery.hold")) is None
     assert await migrate.current_revision(target) == migrate.head_revision()
 
 

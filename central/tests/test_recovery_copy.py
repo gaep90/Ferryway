@@ -14,12 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ferryway_central import audit, settings_store
 from ferryway_central.db.models import AuditEntry, Outcome
-from ferryway_central.recovery import catalog_format, compare, copier, locations, restic
+from ferryway_central.recovery import catalog_format, compare, copier, hold, locations, restic
 from ferryway_central.recovery.compare import (
     DestinationProbe,
     ExpectedRepository,
     FoundRepository,
 )
+from ferryway_central.recovery.hold import SettingHold
 from ferryway_central.recovery.restic import (
     RepositoryLocation,
     RepositoryNotFoundError,
@@ -46,6 +47,7 @@ class FakeRuntime:
         self.session_factory = sessions
         self.keys: keys.KeySet | None = keyset()
         self.setup_completed = True
+        self.recovery_hold = SettingHold()
 
 
 def snap(i: int) -> Snapshot:
@@ -308,6 +310,54 @@ async def test_triggers_debounce_and_run(
         cp.notify_round_finished()
         await until(lambda: calls == ["config_change", "round"])
         assert not cp.pending
+    finally:
+        await cp.close()
+        await asyncio.wait_for(task, 2)
+
+
+async def test_no_copy_while_the_recovery_hold_lasts(
+    session_factory: async_sessionmaker[AsyncSession], migrated: AsyncEngine
+) -> None:
+    """Owner decision of 11 Dec (stage 11, Resolved 22): a central rebuilt from the catalog
+    writes (and prunes) no catalog copy until an administrator confirms that the old central
+    is off; due copies are dropped, the confirmation asks for one."""
+    cp = copier.CatalogCopier(FakeRuntime(migrated, session_factory))  # type: ignore[arg-type]
+    calls: list[str] = []
+
+    async def fake_copy(reason: str = "manual") -> list[Any]:
+        calls.append(reason)
+        return []
+
+    cp.copy_now = fake_copy  # type: ignore[method-assign]
+    checked: list[bool] = []
+    real_held = cp.held
+
+    async def held() -> bool:
+        checked.append(await real_held())
+        return checked[-1]
+
+    cp.held = held  # type: ignore[method-assign]
+    async with session_factory() as db:
+        value = hold.initial_value(snapshot_id="ab" * 32, catalog_created_at=datetime.now(UTC))
+        await settings_store.set_value(db, hold.HOLD, value)
+        await db.commit()
+    task = asyncio.create_task(cp.run())
+    try:
+        cp.notify_round_finished()
+        for _ in range(100):
+            if checked:
+                break
+            await asyncio.sleep(0.02)
+        assert checked == [True] and not cp.pending and calls == []
+        async with session_factory() as db:
+            assert await hold.release(db) is not None
+            await db.commit()
+        cp.notify_round_finished()
+        for _ in range(100):
+            if calls:
+                break
+            await asyncio.sleep(0.02)
+        assert calls == ["round"] and checked == [True, False]
     finally:
         await cp.close()
         await asyncio.wait_for(task, 2)

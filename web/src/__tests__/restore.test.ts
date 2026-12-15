@@ -145,6 +145,11 @@ describe("restore helpers", () => {
     expect(
       failureActions(restore({ state: "started", run_state: "failed", failure_reason: "origin_stop_failed", mode: "full_stack", result: { stop_unknown: COPY } })),
     ).toEqual(["retry", "startAnyway"]);
+    // A restore of a restored catalog closed with no step on the nodes (recovery hold).
+    expect(failureActions(restore({ state: "started", run_state: "failed", failure_reason: "recovery_hold" }))).toEqual([
+      "retry",
+      "startAnyway",
+    ]);
     // A cancelled run whose restart was not healthy leaves the stack down too.
     expect(failureActions(restore({ state: "started", run_state: "cancelled", failure_reason: "cancelled", result: { healthy: false } }))).toEqual([
       "retry",

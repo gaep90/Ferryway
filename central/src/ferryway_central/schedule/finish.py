@@ -173,7 +173,7 @@ class Finisher:
                 schedule is not None
                 and schedule.deleted_at is None
                 and schedule.ping_failure_url is not None
-                and not await self.runtime.rounds_hold.held(db)
+                and not await self.runtime.recovery_hold.held(db)
             )
             if ping:
                 run.ping_kind = PingKind.FAILURE.value
@@ -210,7 +210,7 @@ class Finisher:
         set_url = None
         # No ping while the rounds are held after a recovery (the old central may still be
         # pinging the same monitor), nor for a deleted round.
-        if kind is not None and await self.runtime.rounds_hold.held(db):
+        if kind is not None and await self.runtime.recovery_hold.held(db):
             kind = None
         if schedule is not None and schedule.deleted_at is None and kind is not None:
             set_url = (

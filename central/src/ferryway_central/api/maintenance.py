@@ -484,6 +484,10 @@ async def delete_copy(
         }
         raise StackError(messages[reason], code=reason)
     repository_id = copy.repository_id
+    try:  # asked before the code is spent: a refusal leaves it usable
+        await service.refuse_if_held(db)
+    except MaintenanceError as err:
+        raise _refused(err) from None
     # The code is spent before anything is queued: a replayed code queues nothing.
     await step_up.spend(db)
     await db.commit()
@@ -879,6 +883,10 @@ async def delete_unknown(
     if row.removed_at is not None or row.gone_at is not None:
         raise StackError("the snapshot is already gone", code="snapshot_gone")
     repository_id, snapshot_id = row.repository_id, row.snapshot_id
+    try:  # asked before the code is spent: a refusal leaves it usable
+        await service.refuse_if_held(db)
+    except MaintenanceError as err:
+        raise _refused(err) from None
     # The code is spent before anything is queued: a replayed code queues nothing.
     await step_up.spend(db)
     await db.commit()

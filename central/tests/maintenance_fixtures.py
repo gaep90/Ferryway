@@ -20,6 +20,7 @@ from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.maintenance import restic as mr
 from ferryway_central.maintenance.hooks import NoCopiesInUse, NoRounds, TargetRef
+from ferryway_central.recovery.hold import SettingHold
 
 RESTIC = os.environ.get("FERRYWAY_TEST_RESTIC")
 FAKE_PROGRAM = str(Path(__file__).with_name("fake_restic_program.py"))
@@ -151,6 +152,7 @@ class MRuntime:
     destinations: Any = None
     keys: Any = None
     maintenance: Any = None
+    recovery_hold: Any = field(default_factory=SettingHold)
 
 
 @dataclass

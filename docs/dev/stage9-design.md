@@ -674,6 +674,21 @@ The rotation stays on the failing subset until it passes.
   - Audit `maintenance.pass` with the counters.
 - **Changing the window** (`PUT /maintenance/window`) recomputes the next time and starts
   nothing. "Run maintenance now" creates a `manual` pass (409 `pass_running` when one runs).
+- **Recovery hold** (owner decision of 11 Dec; stage 11 design, Resolved 22). After a restore
+  from the catalog, until an administrator confirms that the old central is off:
+  - a pass stays `waiting_for_rounds` (forget, prune and its checks all wait: a window job holds
+    the repository lock across the three, and nothing touches the repositories before the
+    confirmation); windows that come meanwhile merge into it, and it starts at the first tick
+    after the confirmation;
+  - "Run maintenance now", "Apply now", a prune by hand, a check by hand, deleting a copy and
+    deleting an unknown snapshot answer 409 `recovery_hold` (the routes with a step-up code ask
+    before spending it); the after-round forget is not queued;
+  - any job already queued (forget, prune, check, window, catalog) is deferred (reason
+    `recovery_hold`, every retry interval) and ends `skipped` `recovery_hold` at its give-up
+    time;
+  - checks are suspended too (conservative default; owner question in the stage 11 design):
+    `restic check` takes the repository lock and, on a lock it finds, the stale-lock procedure
+    runs `unlock --remove-all`, which could remove a live lock of the old central.
 
 ## After a round (quick lane)
 
@@ -841,6 +856,8 @@ environment values.
   - The weekly check includes the catalog targets and shares a per-target lock with the
     copier.
   - The `maintenance.*` audit prefix is already excluded from its configuration-change trigger.
+  - The recovery hold (`Runtime.recovery_hold`, stage 11 Resolved 22) suspends forget and prune;
+    see "Maintenance window and passes".
 
 ## Tests
 

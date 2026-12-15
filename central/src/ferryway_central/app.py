@@ -66,6 +66,7 @@ from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
 from ferryway_central.portainer.sync import PortainerSync
+from ferryway_central.recovery import hold as recovery_hold
 from ferryway_central.recovery.copier import CatalogCopier
 from ferryway_central.restores.service import OpenRestoreCopies, RestoreService
 from ferryway_central.runtime import Runtime
@@ -142,6 +143,24 @@ def _catalog_after_round(catalog: CatalogCopier) -> Callable[[FinishedRun], Awai
     return hook
 
 
+async def _recovery_hold_at_startup(runtime: Runtime) -> None:
+    """Stage 11: a central held after a restore from the catalog says so in its log and keeps
+    the ``recovery_hold`` alert open (raised again if it was closed by hand)."""
+    try:
+        async with runtime.session_factory() as session:
+            held = await recovery_hold.ensure_alert(session)
+            await session.commit()
+    except Exception:
+        log.exception("the recovery hold could not be read at startup")
+        return
+    if held:
+        log.warning(
+            "this central was rebuilt from a catalog copy: rounds, backups and clean-up stay "
+            "suspended until an administrator confirms in the web interface that the old "
+            "central is off"
+        )
+
+
 def _load_keys(settings: Settings, *, completed: bool) -> KeySet | None:
     if settings.key_file.exists():
         return load_keys(settings.key_file)
@@ -216,6 +235,10 @@ def create_app(
         await maintenance.recover()
         restores = runtime.restores = RestoreService(runtime)
         await restores.recover()
+        try:  # stage 11: restores open in a restored catalog, while held (Resolved 22)
+            await restores.close_inherited()
+        except Exception:
+            log.exception("the restores of the restored catalog could not be closed")
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -239,6 +262,7 @@ def create_app(
         except BaseException:
             schedule_hooks.remove(forget_after_round)
             raise
+        await _recovery_hold_at_startup(runtime)
         app.state.runtime = runtime
         app.state.monitor = monitor
         app.state.notifier = notifier

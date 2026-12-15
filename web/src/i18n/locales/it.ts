@@ -152,6 +152,8 @@ const it: MessageSchema = {
     portainerKeyFormat: "Questa non sembra una chiave API di Portainer. Copiala di nuovo da Portainer (My account, Access tokens).",
     portainerBadAnswer: "Portainer ha risposto qualcosa che Ferryway non capisce. Controlla che l'indirizzo porti a Portainer e che la versione sia 2.39 o 2.45.",
     environmentDown: "Questo ambiente è spento in Portainer. Avvialo o scegli un altro ambiente, poi riprova.",
+    recoveryHold:
+      "Questo centrale è stato ricostruito da una copia del catalogo: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento (avviso in cima alla pagina).",
     nodeNotPortainer: "Questo nodo non è collegato a un ambiente di Portainer, quindi il container dell'agente non si può rimuovere tramite Portainer. Eliminalo senza questa opzione.",
   },
   enrol: {
@@ -1341,6 +1343,7 @@ const it: MessageSchema = {
       stack_deleted: "Lo stack è stato rimosso prima che il backup partisse. Non è stato fermato nulla.",
       stack_moved: "Lo stack ora è su un altro nodo. Non è stato fermato nulla; avvia il backup da lì.",
       round_inactive: "Il giro di questo backup non è più attivo. Non è stato fermato nulla.",
+      recovery_hold: "Questo backup era in coda prima che il centrale fosse ricostruito da una copia del catalogo. Non è stato fermato nulla; rifallo dopo che un amministratore ha confermato che il vecchio centrale è spento.",
       node_not_connected: "Il nodo si è scollegato durante la preparazione del backup. Non è stato fermato nulla; controlla che il suo agente sia avviato.",
       timed_out: "L'operazione non si è conclusa in tempo sul nodo.",
       failed: "L'operazione non è riuscita sul nodo.",
@@ -1491,6 +1494,14 @@ const it: MessageSchema = {
     doneText: "Accedi con il tuo solito nome utente, la password e il codice a due fattori: gli utenti sono tornati con il catalogo.",
     agents:
       "Gli agenti si ricollegano da soli; questo centrale deve rispondere allo stesso indirizzo e sulla stessa porta per gli agenti di prima. Non rilanciare il comando di installazione sui nodi.",
+    held: "Giri, backup, pulizia delle copie vecchie, controlli dei repository e copie del catalogo restano sospesi finché un amministratore non conferma che il vecchio centrale è spento. Spegni prima il vecchio centrale, poi conferma dall'avviso che compare dopo l'accesso.",
+    hold: {
+      title: "Giri e pulizia sospesi dopo un recupero",
+      text: "Questo centrale è stato ricostruito il {since} dalla copia del catalogo del {catalog}. Finché un amministratore non conferma che il vecchio centrale è spento, nessun giro parte, nessun backup si avvia, nessuna copia vecchia viene tolta o liberata con il prune e nessun repository viene controllato: i due centrali non devono mai fermare gli stessi stack né cancellare le copie l'uno dell'altro. I ripristini restano possibili.",
+      confirm: "Il vecchio centrale è spento",
+      summary: "Confermi che il vecchio centrale è spento per sempre e non può ripartire. Giri, backup, pulizia, controlli e copie del catalogo ripartono; i giri previsti nel frattempo restano saltati.",
+      done: "Confermato: giri, backup e pulizia ripartono.",
+    },
     reportTitle: "Confronto tra catalogo e destinazioni",
     catalogNotChecked: "Questa versione non sa ancora confrontare ogni repository con il catalogo: è elencato solo ciò che contiene la destinazione.",
     destinationChecked: "{name}: {found} repository trovati, {readable} si aprono con la chiave madre.",
@@ -1626,6 +1637,8 @@ const it: MessageSchema = {
         name: "Stack in esecuzione sul nodo che ha lasciato",
         title: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
         resolved: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
+        titleHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
+        resolvedHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
       },
       restore_data_failed: {
         name: "Ripristino interrotto a metà scrittura",
@@ -1638,6 +1651,11 @@ const it: MessageSchema = {
         name: "Copia del catalogo non riuscita",
         title: "La copia del catalogo sulla destinazione {destination} non è riuscita",
         resolved: "La copia del catalogo sulla destinazione {destination} è di nuovo scritta",
+      },
+      recovery_hold: {
+        name: "Centrale sospeso dopo un recupero",
+        title: "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
+        resolved: "Un amministratore ha confermato che il vecchio centrale è spento: giri, backup e pulizia ripartono",
       },
       copy_incomplete: {
         name: "Copia incompleta",
@@ -2276,6 +2294,7 @@ const it: MessageSchema = {
       missing: "repository assente",
       prune_failed: "prune non riuscito",
       interrupted: "interrotto da un riavvio",
+      recovery_hold: "sospeso finché un amministratore non conferma che il vecchio centrale è spento",
     },
     settings: {
       title: "Manutenzione",
@@ -2551,6 +2570,7 @@ const it: MessageSchema = {
       rollback_blocked: "Non è stato possibile confermare l'arresto sul nodo di destinazione: lo stack resta fermo su entrambi i nodi.",
       portainer_unavailable: "Portainer non ha risposto per 24 ore; l'originale è stato riavviato.",
       central_restarted: "Il centrale è ripartito durante il ripristino; ha preso la strada sicura per tornare indietro.",
+      recovery_hold: "Questo ripristino era in corso nella copia del catalogo da cui il centrale è stato ricostruito. È stato chiuso senza alcun passo sui nodi: controlla lo stack, che potrebbe essere fermo.",
       cancelled: "Annullato.",
       outcome_unknown: "Un backup di questo stack ha esito sconosciuto.",
       queue_expired: "I nodi non erano disponibili in tempo.",

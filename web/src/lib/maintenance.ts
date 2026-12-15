@@ -105,6 +105,7 @@ export const REASON_CODES = [
   "missing",
   "prune_failed",
   "interrupted",
+  "recovery_hold",
 ] as const;
 
 export function reasonCodeKey(code: string | null | undefined): string | null {

@@ -84,7 +84,7 @@ NOT_FOUND = "not_found"
 REQUEST_FAILED = "request_failed"
 OPERATION_MISSING = "operation_missing"
 RECOVERY_HOLD = "recovery_hold"
-"""Run due while the rounds are held after a recovery (:mod:`ferryway_central.schedule.hold`)."""
+"""Run due while the rounds are held after a recovery (:mod:`ferryway_central.recovery.hold`)."""
 START_FAILED = "start_failed"
 """Run that kept failing to start for :data:`START_GIVE_UP` (an error of the central)."""
 
@@ -113,6 +113,7 @@ REFUSAL_REASONS = {
     "stack_missing": STACK_MISSING,
     "node_revoked": NODE_REVOKED,
     "not_found": NOT_FOUND,
+    "recovery_hold": RECOVERY_HOLD,
 }
 """Stage 6 refusal codes of ``BackupService.request`` and the item reason they give."""
 

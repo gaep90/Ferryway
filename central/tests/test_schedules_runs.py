@@ -1163,7 +1163,7 @@ async def test_no_ping_for_a_run_closed_while_held(env: Env) -> None:
     """A run interrupted at the first start after a catalog restore closes while the rounds
     are held: no heartbeat (the old central may still be pinging the same monitor)."""
     _, run_id, _ = await _set_urls(env, success=True, failure=True)
-    env.rt.rounds_hold.on = True
+    env.rt.recovery_hold.on = True
     await finish(env, run_id, "a1", "failed", reason="x")
     await finish(env, run_id, "a2")
     run = await env.run(run_id)

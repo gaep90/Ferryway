@@ -319,7 +319,7 @@ async def test_recovery_hold_records_due_runs_and_refuses_run_now(env: Env) -> N
     from ferryway_central.schedule.service import ScheduleError
 
     rid = await env.round(await _stacks(env), success_url=SUCCESS_URL, failure_url=FAILURE_URL)
-    env.rt.rounds_hold.on = True
+    env.rt.recovery_hold.on = True
     await env.tick(DUE - timedelta(seconds=5))
     await env.tick(DUE + timedelta(seconds=5))
     runs = await env.runs(rid)
@@ -334,7 +334,7 @@ async def test_recovery_hold_records_due_runs_and_refuses_run_now(env: Env) -> N
         await env.svc.run_now(rid, "system")
     assert (err.value.code, err.value.status) == (sm.RECOVERY_HOLD, 409)
     # Confirmed: the held run is not recovered late; "run now" works again.
-    env.rt.rounds_hold.on = False
+    env.rt.recovery_hold.on = False
     await env.tick(DUE + timedelta(seconds=15))
     assert len(await env.runs(rid)) == 1
     await env.svc.run_now(rid, "system")

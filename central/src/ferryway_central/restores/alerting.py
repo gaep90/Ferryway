@@ -21,8 +21,9 @@ Events raised (severity from the specification's alert table, stage 7 design):
   (stage 6 rule). Stage 7's alert worker raises and closes it for every operation type, so its
   adapter does nothing here.
 - ``stack_running_on_left_node`` (high, one-shot, key ``stack:<id>``; added to stage 7 by the
-  integration, design point 31): a stack left stopped on a node by a restore was found
-  running there and is being stopped again.
+  integration, design point 31): a stack left stopped on a node by a restore was found running
+  and is being stopped again; while the central is held after a recovery (stage 11) it is left
+  running and the alert says so (variant ``held``).
 - ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place
   restore failed partway through a write the agent had begun (also when a cancel or a central
   restart ended it), and the stack was started again on partly restored data (``state``
@@ -68,8 +69,9 @@ class RestoreAlerts(Protocol):
         """Warning: a child's outcome is unknown for an hour."""
         ...
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
-        """High: a remnant of a restored stack was found running and is stopped again."""
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
+        """High: a remnant of a restored stack was found running and is stopped again
+        (``stopped=False``: left running, the central is held after a recovery)."""
         ...
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
@@ -113,11 +115,12 @@ class LogRestoreAlerts:
             since.isoformat(timespec="seconds"),
         )
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
         log.error(
-            "restore %s: %s was left there by a restore and is running: stopping it",
+            "restore %s: %s was left there by a restore and is running: %s",
             ref.restore_id,
             _name(ref),
+            "stopping it" if stopped else "left running while the central is held",
         )
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:

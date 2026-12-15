@@ -19,6 +19,7 @@ from sqlalchemy.engine import make_url
 
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Certificate, Node, User
+from ferryway_central.db.models_alerts import Alert
 from ferryway_central.recovery import copier, locations
 from ferryway_central.recovery.restic import Restic
 from ferryway_central.security import keys
@@ -33,6 +34,7 @@ from tests.helpers import (
     running,
     sc,
     session_of,
+    step_up,
     wizard_admin,
     wizard_key,
 )
@@ -229,13 +231,38 @@ def test_restore_an_existing_installation(
             welcome = connect(ws)
             assert welcome.node_id == original.node.node_id
 
+        # Owner decision of 11 Dec: the rebuilt central is held, with a high alert, until an
+        # administrator confirms that the old central is off.
+        hold = client.get("/api/v1/recovery/hold").json()
+        assert hold["held"] is True and hold["since"] and hold["catalog_created_at"]
+        r = client.post("/api/v1/recovery/catalog/copy")
+        assert (r.status_code, r.json()["code"]) == (409, "recovery_hold")
+        with session_of(client) as db:
+            held = db(select(Alert).where(Alert.event == "recovery_hold"))
+        assert [(a.status, a.severity, a.occurrences) for a in held] == [("open", "high", 1)]
+
     key_file = settings.key_file
     assert keys.read_master_key_file(key_file) == keys.parse_master_key(key)
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
-    # A restart finds a completed installation.
+    # A restart finds a completed installation, still held; the alert is not counted again.
     with running(settings, caplog) as (client, code):
         assert code is None
         login(client, c, original.admin.username, original.admin.password, original.admin.secret)
+        assert client.get("/api/v1/recovery/hold").json()["held"] is True
+        r = client.post("/api/v1/recovery/hold/confirm")
+        assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
+        r = client.post("/api/v1/recovery/hold/confirm", headers=step_up(c, original.admin.secret))
+        assert r.status_code == 200 and r.json()["held"] is False
+        assert client.get("/api/v1/recovery/hold").json() == {
+            "held": False,
+            "since": None,
+            "catalog_created_at": None,
+        }
+        with session_of(client) as db:
+            held = db(select(Alert).where(Alert.event == "recovery_hold"))
+            released = db(select(AuditEntry).where(AuditEntry.action == "recovery.hold_release"))
+        assert [(a.status, a.occurrences) for a in held] == [("closed", 1)]
+        assert len(released) == 1 and released[0].actor_name == original.admin.username
 
     # No secret in the logs or answers.
     ks = keys.KeySet(keys.parse_master_key(key))
@@ -384,8 +411,18 @@ def test_restore_starts_the_destinations_and_recovers_backups(
         seen.append(("backups", self.runtime.keys is not None))
         await recover(self)
 
+    from ferryway_central.restores.service import RestoreService
+
+    closed: list[bool] = []
+    close_inherited = RestoreService.close_inherited
+
+    async def spy_close(self: RestoreService) -> int:
+        closed.append(self.runtime.keys is not None)
+        return await close_inherited(self)
+
     monkeypatch.setattr(RcloneSupervisor, "start", spy_start)
     monkeypatch.setattr(BackupService, "recover", spy_recover)
+    monkeypatch.setattr(RestoreService, "close_inherited", spy_close)
     with running(settings, caplog) as (client, code):
         assert seen == [("rclone", False), ("backups", False)]  # setup mode: nothing to do
         info = inspect(client, code, original.admin.master_key, dest).json()
@@ -400,3 +437,6 @@ def test_restore_starts_the_destinations_and_recovers_backups(
         )
         assert r.status_code == 200, r.text
         assert seen[2:] == [("rclone", True), ("backups", True)]
+        # Stage 11: the restores open in the catalog are closed right after the restore.
+        assert closed and closed[-1] is True
+        assert "could not close the restored open" not in caplog.text

@@ -52,7 +52,9 @@
       "stack_running_on_left_node": {
         "name": "Stack running on the node it left",
         "title": "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
-        "resolved": "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again"
+        "resolved": "Stack {stack} was found running on node {node}, where a restore left it stopped: it is being stopped again",
+        "titleHeld": "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
+        "resolvedHeld": "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off"
       },
       "restore_data_failed": {
         "name": "Restore failed partway through the write",
@@ -65,6 +67,11 @@
         "name": "Catalog copy failed",
         "title": "The catalog copy to destination {destination} failed",
         "resolved": "The catalog copy to destination {destination} is written again"
+      },
+      "recovery_hold": {
+        "name": "Central suspended after a recovery",
+        "title": "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
+        "resolved": "An administrator confirmed that the old central is off: rounds, backups and clean-up run again"
       },
       "copy_incomplete": {
         "name": "Incomplete copy",
@@ -160,6 +167,7 @@
         "stack_deleted": "The stack was removed before the backup started. Nothing was stopped.",
         "stack_moved": "The stack is now on another node. Nothing was stopped; start the backup there.",
         "round_inactive": "The round of this backup is no longer active. Nothing was stopped.",
+        "recovery_hold": "This backup was queued before the central was rebuilt from a catalog copy. Nothing was stopped; back it up again after an administrator confirms that the old central is off.",
         "node_not_connected": "The node disconnected while the backup was being prepared. Nothing was stopped; check that its agent runs.",
         "timed_out": "The operation did not end in time on the node.",
         "failed": "The operation failed on the node.",
@@ -260,7 +268,9 @@
       "stack_running_on_left_node": {
         "name": "Stack in esecuzione sul nodo che ha lasciato",
         "title": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
-        "resolved": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo"
+        "resolved": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: viene fermato di nuovo",
+        "titleHeld": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
+        "resolvedHeld": "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento"
       },
       "restore_data_failed": {
         "name": "Ripristino interrotto a metà scrittura",
@@ -273,6 +283,11 @@
         "name": "Copia del catalogo non riuscita",
         "title": "La copia del catalogo sulla destinazione {destination} non è riuscita",
         "resolved": "La copia del catalogo sulla destinazione {destination} è di nuovo scritta"
+      },
+      "recovery_hold": {
+        "name": "Centrale sospeso dopo un recupero",
+        "title": "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
+        "resolved": "Un amministratore ha confermato che il vecchio centrale è spento: giri, backup e pulizia ripartono"
       },
       "copy_incomplete": {
         "name": "Copia incompleta",
@@ -368,6 +383,7 @@
         "stack_deleted": "Lo stack è stato rimosso prima che il backup partisse. Non è stato fermato nulla.",
         "stack_moved": "Lo stack ora è su un altro nodo. Non è stato fermato nulla; avvia il backup da lì.",
         "round_inactive": "Il giro di questo backup non è più attivo. Non è stato fermato nulla.",
+        "recovery_hold": "Questo backup era in coda prima che il centrale fosse ricostruito da una copia del catalogo. Non è stato fermato nulla; rifallo dopo che un amministratore ha confermato che il vecchio centrale è spento.",
         "node_not_connected": "Il nodo si è scollegato durante la preparazione del backup. Non è stato fermato nulla; controlla che il suo agente sia avviato.",
         "timed_out": "L'operazione non si è conclusa in tempo sul nodo.",
         "failed": "L'operazione non è riuscita sul nodo.",

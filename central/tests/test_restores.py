@@ -73,8 +73,8 @@ class RecordingRestoreAlerts:
     async def operation_unknown(self, ref: StackRef, since: datetime) -> None:
         self.events.append(("unknown", str(ref.operation_id)))
 
-    async def stack_running_on_left_node(self, ref: StackRef) -> None:
-        self.events.append(("running_left", str(ref.node_id)))
+    async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
+        self.events.append(("running_left" if stopped else "running_left_held", str(ref.node_id)))
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         self.events.append(("data_failed", str(ref.node_id)))
@@ -2441,6 +2441,177 @@ def test_restart_never_sends_a_pending_forward_child(env: Env) -> None:
         assert op.status == "failed" and op.failure_reason == "central_restarted"
         assert len(a.of_type("restore.data")) == 1, "never sent again"
         assert a.of_type("stack.start"), "the failure path starts the stack"
+
+
+# --- recovery hold (stage 11, Resolved 22) -----------------------------------------------------
+
+
+def _hold_from(env: Env, since: datetime) -> None:
+    """The setting a restore from the catalog writes (rows created before ``since`` came with
+    the catalog)."""
+    from ferryway_central import settings_store
+    from ferryway_central.recovery import hold
+
+    runtime = runtime_of(env.client)
+
+    async def put() -> None:
+        async with runtime.session_factory() as db:
+            value = hold.initial_value(
+                snapshot_id="0" * 16, catalog_created_at=since - timedelta(minutes=5), now=since
+            )
+            await settings_store.set_value(db, hold.HOLD, value)
+            await db.commit()
+
+    call(env.client, put)
+
+
+def _release_hold(env: Env) -> None:
+    from ferryway_central.recovery import hold
+
+    runtime = runtime_of(env.client)
+
+    async def release() -> None:
+        async with runtime.session_factory() as db:
+            assert await hold.release(db) is not None
+            await db.commit()
+
+    call(env.client, release)
+
+
+def test_recovery_hold_closes_a_restore_open_in_the_catalog(env: Env) -> None:
+    """A restore open in the restored catalog was asked of the old central: it ends failed
+    ``recovery_hold`` with no forward or rollback step on the node, as does a standalone child
+    queued in the catalog; "start anyway", asked of this central, still goes out."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        held: list[pb.Operation] = []
+
+        def wait(op: pb.Operation) -> pb.OperationResult | None:
+            held.append(op)
+            return None
+
+        a = FakeAgent(ws, answers={"restore.data": wait})
+        rid = _start_in_place(env, a, copy_id)
+        pump([a], lambda: bool(held))
+        runtime = runtime_of(env.client)
+        assert runtime.restores is not None
+        restores = runtime.restores
+
+        async def queue_standalone_stop() -> UUID:
+            async with runtime.session_factory() as db:
+                op = Operation(
+                    type="stack.stop",
+                    node_id=UUID(node.node_id),
+                    stack_id=UUID(env.stack_id()),
+                    status="pending",
+                    requested_by="system",
+                    deadline_at=env.c.now + timedelta(hours=1),
+                    params={"retry_at": "2999-01-01T00:00:00+00:00"},
+                )
+                db.add(op)
+                await db.commit()
+                return op.id
+
+        stop_id = call(env.client, queue_standalone_stop)
+        _hold_from(env, env.c.now + timedelta(minutes=1))
+        call(env.client, restores.recover)  # as the restore from the catalog does
+        # Closed here, or already by the restore sweep (every 2 s), whose advance closes it.
+        assert call(env.client, restores.close_inherited) in (0, 1)
+        ends = env.rows(select(AuditEntry).where(AuditEntry.action == "restore.end"))
+        assert [e.detail["reason"] for e in ends if e.detail["restore"] == rid] == ["recovery_hold"]
+        body = env.restore(rid)
+        assert (body["run_state"], body["failure_reason"]) == ("failed", "recovery_hold"), body
+        stop = env.rows(select(Operation).where(Operation.id == stop_id))[0]
+        assert (stop.status, stop.failure_reason) == ("failed", "central_restarted")
+        parent = env.rows(select(Restore).where(Restore.id == UUID(rid)))[0].operation_id
+        assert env.rows(select(ResourceLock).where(ResourceLock.operation_id == parent)) == []
+        # The node had accepted the write (decision of 11 Dec, partial write): this central
+        # cannot tell how far it got, so the stack, left stopped, is alerted on every target.
+        assert env.alerts.kinds().count("data_failed") == 1
+        ((targets, state),) = env.alerts.data_failed
+        assert targets and state == "stopped"
+        # The write ends on the node (Resync): the closed restore takes no step from it.
+        send(
+            ws,
+            pb.Frame(
+                resync=pb.Resync(
+                    entries=[
+                        pb.JournalEntry(
+                            operation_id=held[0].operation_id,
+                            type="restore.data",
+                            state="finished",
+                            outcome=pb.OPERATION_OUTCOME_SUCCEEDED,
+                            restore_result=ok(
+                                held[0],
+                                restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_NONE),
+                            ),
+                        )
+                    ]
+                )
+            ),
+        )
+        call(env.client, restores.sweep)
+        for _ in range(40):
+            a.step(0.05)
+        assert not a.of_type("stack.start"), "no rollback start of a restore of the catalog"
+        assert env.restore(rid)["failure_reason"] == "recovery_hold"
+        # "Start anyway" is asked of this central (after the hold began): it goes out.
+        env.c.advance(minutes=2)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start-anyway",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        pump([a], lambda: bool(a.of_type("stack.start")))
+        assert str(stop_id) not in [op.operation_id for op in a.of_type("stack.stop")]
+
+
+def test_recovery_hold_alerts_a_remnant_without_stopping_it(env: Env) -> None:
+    """While held, a remnant found running is alerted (variant "left running"), once an hour,
+    and not stopped: the old central may have closed that claim after the catalog copy."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _):
+        setup_node(env, wa)
+    runtime = runtime_of(env.client)
+    assert runtime.restores is not None
+    restores = runtime.restores
+
+    async def claim() -> UUID:
+        async with runtime.session_factory() as db:
+            row = StackKeyClaim(
+                node_id=UUID(nb.node_id),
+                key="compose:example",
+                stack_id=UUID(env.stack_id()),
+                kind="remnant",
+            )
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    claim_id = call(env.client, claim)
+    _hold_from(env, env.c.now - timedelta(minutes=1))
+
+    def stops() -> list[Any]:
+        return env.rows(select(Operation).where(Operation.type == "stack.stop"))
+
+    call(env.client, restores.stop_remnant, claim_id)
+    call(env.client, restores.stop_remnant, claim_id)
+    assert stops() == []
+    assert env.alerts.kinds() == ["running_left_held"]
+    left = env.rows(select(StackKeyClaim).where(StackKeyClaim.id == claim_id))[0]
+    assert left.stopped_at is None
+    env.c.advance(seconds=3700)
+    call(env.client, restores.stop_remnant, claim_id)
+    assert env.alerts.kinds() == ["running_left_held"] * 2
+    assert "restore.remnant_stopped" not in [e.action for e in env.rows(select(AuditEntry))]
+    # Confirmed: the remnant is stopped as in stage 10.
+    _release_hold(env)
+    call(env.client, restores.stop_remnant, claim_id)
+    assert len(stops()) == 1
+    assert env.alerts.kinds()[-1] == "running_left"
 
 
 OBSERVER_PASSWORD = "test-only-user-pass-1"  # noqa: S105 - fake test value

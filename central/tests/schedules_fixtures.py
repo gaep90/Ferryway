@@ -236,12 +236,15 @@ class FakeBackups:
 
 @dataclass
 class FakeHold:
-    """Recovery hold of the rounds (stage 11 stand-in)."""
+    """Recovery hold (stage 11 stand-in)."""
 
     on: bool = False
 
     async def held(self, db: AsyncSession) -> bool:
         return self.on
+
+    async def cutoff(self, db: AsyncSession) -> datetime | None:
+        return datetime.max.replace(tzinfo=UTC) if self.on else None
 
 
 class FakeRuntime:
@@ -253,7 +256,7 @@ class FakeRuntime:
         self.backups = FakeBackups(self)
         self.schedule_alerts = RecordingAlerts()
         self.round_ping = RecordingPinger()
-        self.rounds_hold = FakeHold()
+        self.recovery_hold = FakeHold()
         self.schedules: ScheduleService | None = None
 
 

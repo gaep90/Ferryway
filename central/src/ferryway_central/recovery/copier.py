@@ -21,6 +21,11 @@ repository disappears (an unmounted folder, a replaced bucket) the copy fails wi
 ask for a new one on that target (``copy_now(recreate=<key>)``). A target whose location
 changed since its last successful copy starts a new repository.
 
+While the central is held after a restore from the catalog (:mod:`.hold`) no copy is written:
+the old central may still write and prune the same catalog repository. Due copies are dropped;
+the confirmation that the old central is off asks for one at once (:meth:`notify_round_finished`)
+and "copy now" is refused meanwhile.
+
 State lives in the setting ``catalog.state`` (not exported). Successful copies write no audit
 entry; a failure does (``catalog.copy``, outcome ``failure``) when the target was not already
 failing with the same reason, so a lasting failure is recorded once, not every retry.
@@ -287,12 +292,31 @@ class CatalogCopier:
             )
             self._change_due = self._first_change = self._soon_due = None
             try:
+                held = await self.held()
+            except Exception:
+                log.exception("the recovery hold could not be read: catalog copy retried later")
+                self._schedule(time.monotonic() + self._retry_delay, "retry")
+                continue
+            if held:
+                log.info("catalog copy (%s) not written: held after a recovery", reason)
+                continue
+            try:
                 results = await self.copy_now(reason)
             except Exception:
                 log.exception("catalog copy failed")
                 results = [TargetResult("", "", ok=False)]
             if any(not r.ok for r in results):
                 self._schedule(time.monotonic() + self._retry_delay, "retry")
+
+    async def held(self) -> bool:
+        """True while the recovery hold lasts (no copy is written)."""
+        runtime = self._runtime
+        if runtime.keys is None or not runtime.setup_completed:
+            return False
+        async with runtime.session_factory() as session:
+            held = await runtime.recovery_hold.held(session)
+            await session.commit()
+        return held
 
     async def close(self) -> None:
         self._closed = True

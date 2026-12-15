@@ -5,7 +5,7 @@ Resync, rejections, cancel and close, error table of the specification, roles.""
 import json
 import logging
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -857,6 +857,122 @@ def test_stale_lock_kept_while_the_central_writes(env: Env, node: EnrolledNode) 
         assert env.rows(select(ResourceLock)) == []
 
 
+class _Held:
+    async def held(self, db: object) -> bool:
+        return True
+
+    async def cutoff(self, db: object) -> datetime | None:
+        return datetime.max.replace(tzinfo=UTC)
+
+
+def test_stale_lock_kept_while_the_recovery_hold_lasts(env: Env, node: EnrolledNode) -> None:
+    """After a restore from the catalog (stage 11, Resolved 22) a restic lock may be a live one
+    of the old central or of its nodes: it is not removed, and the backup (a restore's safety
+    copy is the only one allowed then) fails as locked."""
+    locked = {
+        "outcome": pb.OPERATION_OUTCOME_FAILED,
+        "failure": pb.BACKUP_FAILURE_PREFLIGHT_LOCKED,
+        "snapshot": "",
+        "touched": False,
+    }
+    runtime = runtime_of(env.client)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        before = runtime.recovery_hold
+        runtime.recovery_hold = _Held()
+        try:
+            send(ws, pb.Frame(operation_result=backup_result(op_id, **locked)))
+            env.wait_state(op_id, "failed")
+            wait_until(lambda: env.alerts.events == [("failed", "preflight_locked")])
+        finally:
+            runtime.recovery_hold = before
+        assert [c for c in env.storage.restic_.calls if c[0] == "unlock"] == []
+        assert env.rows(select(ResourceLock)) == []
+
+
+def test_queued_backup_is_not_sent_while_the_recovery_hold_lasts(
+    env: Env, node: EnrolledNode
+) -> None:
+    """A backup queued in a restored catalog (stage 11, Resolved 22) is not sent when its node
+    connects while the central is held: it ends skipped ``recovery_hold``, nothing stopped."""
+    runtime = runtime_of(env.client)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+    op_id = env.start()["operation_id"]  # the node is away: it waits in the queue
+    assert env.op(op_id)["state"] == "waiting"
+    before = runtime.recovery_hold
+    runtime.recovery_hold = _Held()
+    try:
+        with agent_session(env.agent, node) as (ws, _):
+            body = env.wait_state(op_id, "skipped")
+            assert body["failure_reason"] == "recovery_hold"
+            sent: list[str] = []
+            with pytest.raises(TimeoutError):
+                while True:
+                    frame = expect_body(ws, "operation", timeout=0.5)
+                    sent.append(frame.operation.type)
+            assert "backup" not in sent
+    finally:
+        runtime.recovery_hold = before
+    assert env.rows(select(ResourceLock)) == []
+    ends = [
+        e.detail for e in env.rows(select(AuditEntry).where(AuditEntry.action == "backup.finish"))
+    ]
+    assert ends and ends[-1]["reason"] == "recovery_hold"
+
+
+def test_queued_backup_of_an_absent_node_ends_while_the_recovery_hold_lasts(
+    env: Env, node: EnrolledNode
+) -> None:
+    """A backup queued in a restored catalog whose node stays away is closed by the sweep
+    while held: it never goes out after the confirmation."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+    op_id = env.start()["operation_id"]
+    before = runtime.recovery_hold
+    runtime.recovery_hold = _Held()
+    try:
+        call(env.client, runtime.backups.sweep)
+    finally:
+        runtime.recovery_hold = before
+    body = env.op(op_id)
+    assert (body["state"], body["failure_reason"]) == ("skipped", "recovery_hold")
+    with agent_session(env.agent, node) as (ws, _), pytest.raises(TimeoutError):
+        while True:
+            assert expect_body(ws, "operation", timeout=0.5).operation.type != "backup"
+
+
+def test_definition_only_copy_is_not_written_while_the_recovery_hold_lasts(
+    env: Env, node: EnrolledNode
+) -> None:
+    """A backup of a stack with nothing to copy, queued in a restored catalog, is not written
+    by the central while it is held (stage 11, Resolved 22): it ends skipped
+    ``recovery_hold``, with no restic write to the repository and no copy."""
+    key = "container:tool-example"
+    runtime = runtime_of(env.client)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        exclude_all_data(env, key)
+    op_id = env.start(key)["operation_id"]  # the node is away: it waits in the queue
+    assert env.op(op_id)["state"] == "waiting"
+    calls = len(env.storage.restic_.calls)
+    before = runtime.recovery_hold
+    runtime.recovery_hold = _Held()
+    try:
+        with agent_session(env.agent, node):
+            body = env.wait_state(op_id, "skipped")
+            assert body["failure_reason"] == "recovery_hold"
+    finally:
+        runtime.recovery_hold = before
+    assert [c for c in env.storage.restic_.calls[calls:] if c[0] == "backup"] == []
+    assert env.op(op_id)["copy"] is None
+    assert env.rows(select(ResourceLock)) == []
+
+
 def test_cancel_waiting_and_running(env: Env, node: EnrolledNode) -> None:
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
@@ -1014,6 +1130,16 @@ def test_metadata_retry(env: Env, node: EnrolledNode) -> None:
         assert env.op(op_id)["copy"]["status"] == "meta_pending"
         assert env.rows(select(ResourceLock)) == []
         env.storage.restic_.fail_backup = None
+        # While held after a recovery (stage 11) the periodic retry and scan wait: they write
+        # to and lock repositories the old central may still be pruning.
+        before, runtime.recovery_hold = runtime.recovery_hold, _Held()
+        try:
+            calls = len(env.storage.restic_.calls)
+            call(env.client, runtime.backups._meta_round)
+            assert env.op(op_id)["copy"]["status"] == "meta_pending"
+            assert len(env.storage.restic_.calls) == calls
+        finally:
+            runtime.recovery_hold = before
         assert call(env.client, runtime.backups.retry_metadata) == 1
         assert env.op(op_id)["copy"]["status"] == "ok"
         # An existing metadata snapshot is adopted, never written twice.

@@ -332,13 +332,19 @@ owner decides otherwise.
     are the record. This operation is not a child, and the stage 6 re-check ("stack not on that
     node") would skip it, so it has its own re-check: an open `remnant` claim exists for that node
     and key, and the node is active and connected. It takes the node lock like any operation. The
-    alternative (only alert, leave the remnant running) is left to the owner.
+    alternative (only alert, leave the remnant running) is left to the owner. While the central
+    is held after a restore from the catalog (stage 11, Resolved 22) nothing is stopped: the
+    claim may be one the old central closed after the catalog copy. The alert is raised with the
+    variant `held` ("left running until an administrator confirms that the old central is off"),
+    at most once an hour per claim; no audit row, `stopped_at` stays empty.
 32. **Central restart.** At start, a `restore` parent left `running` waits until its current child
     has a final outcome (Resync or admin close), then takes the failure path of that step with
     reason `central_restarted`. It never moves forward on its own after a restart. The failure path
     of each step (tables below) is safe whatever the child did. Holds on the agents keep the stacks
     in a known state meanwhile: an in-place hold restarts by itself after its idle timeout, and a
-    relocate hold stays down.
+    relocate hold stays down. A restore that came with a restored catalog is not this central's:
+    while the central is held (stage 11, Resolved 22) it ends `failed` `recovery_hold` with no
+    forward or rollback step (see there); "start anyway" is offered for it.
 33. **Step-up and typed name.**
     - Modes 1 and 3 ask for the typed stack name and the step-up code. Mode 1 is in the
       specification's list. Mode 3 stops a stack, moves it and may overwrite non-empty targets,
