@@ -1,7 +1,6 @@
 """The two listening ports with real uvicorn servers: the public app and the agent endpoints."""
 
 import asyncio
-import socket
 from pathlib import Path
 
 import httpx2 as httpx
@@ -12,17 +11,11 @@ from websockets.exceptions import InvalidStatus
 from ferryway_central.__main__ import build_servers, serve
 from ferryway_central.agent_api import HEADER_PROXY_AUTH
 from ferryway_central.config import Settings
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port: int = s.getsockname()[1]
-        return port
+from tests.ports import free_port
 
 
 async def test_two_ports(tmp_path: Path, database_url: str) -> None:
-    public, internal = _free_port(), _free_port()
+    public, internal = free_port(), free_port()
     settings = Settings(
         data_dir=tmp_path / "data",
         database_url=database_url,

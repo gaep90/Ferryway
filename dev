@@ -23,7 +23,7 @@ run() { docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$ROOT":/src -w /
 
 PY_ARGS=() # extra docker run arguments for py()
 py() { # py <shell command run in central/ with uv available as "uv">
-  run "${PY_ARGS[@]}" -e UV_CACHE_DIR=/src/.cache/uv -e UV_PROJECT_ENVIRONMENT=/src/central/.venv \
+  run "${PY_ARGS[@]}" -e FW_TEST_WORKERS -e FW_TEST_GC_PROBE -e UV_CACHE_DIR=/src/.cache/uv -e UV_PROJECT_ENVIRONMENT=/src/central/.venv \
       -e PIP_CACHE_DIR=/src/.cache/pip -e PYTHONPATH=/src/.cache/uv-bin "$PY_IMG" sh -c "
     set -e
     test -d /src/.cache/uv-bin/uv || pip install -q --disable-pip-version-check --target /src/.cache/uv-bin uv==$UV_VERSION
@@ -38,7 +38,17 @@ GO_MODULES="agent tools/recover"
 
 cmd_py_lock() { py "uv lock"; }
 cmd_py_sync() { py "uv sync --frozen --extra dev"; }
-cmd_py_test() { py "uv sync --frozen --extra dev -q && uv run --frozen pytest -q ${*:-}"; }
+# The Python tests run in parallel worker processes (pytest-xdist): FW_TEST_WORKERS of them, by
+# default two thirds of the CPUs seen in the container, at least 1 and at most 4. Each worker has
+# its own temporary directories, SQLite files, PostgreSQL databases and ports (tests/ports.py).
+# FW_TEST_WORKERS=1 runs them in one process as before (for -s, --pdb or a timing check).
+# FW_TEST_GC_PROBE=<file under the repository> logs full GC pauses over 1 s (tests/conftest.py).
+PY_WORKERS='w=${FW_TEST_WORKERS:-}
+if [ -z "$w" ]; then w=$(( $(nproc) * 2 / 3 )); if [ "$w" -gt 4 ]; then w=4; fi; fi
+if [ "$w" -lt 1 ]; then w=1; fi
+if [ "$w" -gt 1 ]; then xdist="-n $w --dist worksteal"; else xdist="-p no:xdist"; fi
+echo "pytest workers: $w" >&2'
+cmd_py_test() { py "uv sync --frozen --extra dev -q && $PY_WORKERS && uv run --frozen pytest -q \$xdist ${*:-}"; }
 cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e && uv run --frozen ruff format --check src tests ../tests/e2e && uv run --frozen mypy src"; }
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {
@@ -48,7 +58,7 @@ cmd_py_test_pg() {
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
   docker network create "$net" >/dev/null
   docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
-    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" -c max_connections=300 >/dev/null
   local i
   for i in $(seq 1 60); do
     docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
@@ -68,7 +78,7 @@ cmd_py_test_pg_prefixed() {
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
   docker network create "$net" >/dev/null
   docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
-    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" -c max_connections=300 >/dev/null
   local i
   for i in $(seq 1 60); do
     docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
@@ -357,7 +367,7 @@ cmd_py_test_pg_restic() {
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
   docker network create "$net" >/dev/null
   docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
-    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" -c max_connections=300 >/dev/null
   for i in $(seq 1 60); do
     docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
     [ "$i" = 60 ] && { echo "postgres did not start" >&2; docker logs "$pg" >&2; return 1; }
@@ -388,7 +398,7 @@ cmd_py_test_pg_named() {
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
   docker network create "$net" >/dev/null
   docker run -d --name "$pg" --network "$net" --network-alias pg -e POSTGRES_USER=ferryway \
-    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" >/dev/null
+    -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=ferryway --tmpfs /var/lib/postgresql "$PG_IMG" -c max_connections=300 >/dev/null
   for i in $(seq 1 60); do
     docker exec "$pg" pg_isready -q -U ferryway -d ferryway -h 127.0.0.1 && break
     [ "$i" = 60 ] && { echo "postgres did not start" >&2; docker logs "$pg" >&2; return 1; }

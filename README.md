@@ -121,6 +121,17 @@ Only Docker and bash are needed on the host; the toolchains run in pinned contai
 ./dev e2e-ui      # the same stack driven by a browser
 ```
 
+The Python suites (`./dev py-test`, on PostgreSQL `./dev py-test-pg`, with real restic
+`./dev py-test-restic`, and their variants) run in parallel worker processes (pytest-xdist).
+Each worker has its own temporary directories, SQLite files, PostgreSQL databases (one
+throwaway server, a database per test) and local ports.
+
+| Variable | Effect |
+| --- | --- |
+| `FW_TEST_WORKERS` | Number of worker processes; default two thirds of the CPUs, at least 1 and at most 4. `FW_TEST_WORKERS=1` runs the tests in one process, as needed for `-s` or `--pdb`. |
+| `FW_TEST_GC_PROBE` | A file path under the repository (for example `.cache/gc.log`): every full garbage collection longer than 1 s is logged there with its test, the heap size and the worker; every 100 tests of a worker a heap line is added. Off by default. |
+| `FW_TEST_PREFIX`, `FW_TEST_NAME_PREFIX` | Prefix of the throwaway containers and networks of `py-test-pg-prefixed` and the restic commands, for jobs sharing one Docker Engine. |
+
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License

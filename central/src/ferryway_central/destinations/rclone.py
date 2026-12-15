@@ -138,8 +138,10 @@ async def run(
         await proc.wait()
         return Result(-1, b"", "", timed_out=True)
     except asyncio.CancelledError:
+        # Reaped before the cancellation goes on: a child left unwaited outlives its pipes.
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
+        await proc.wait()
         raise
     assert proc.returncode is not None
     return Result(proc.returncode, out, err.decode("utf-8", "replace"))
