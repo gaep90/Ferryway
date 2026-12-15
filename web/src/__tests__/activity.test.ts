@@ -445,3 +445,38 @@ describe("restore operations (stage 10)", () => {
     w.unmount();
   });
 });
+
+describe("destination change operations (owner decision of 11 Dec)", () => {
+  for (const [code, en, it_] of [
+    ["interrupted", "before the move could start", "prima che lo spostamento potesse partire"],
+    ["link_changed", "changed by another request", "cambiata da un'altra richiesta"],
+    ["recovery_hold", "closed without touching either destination", "chiuso senza toccare"],
+  ] as const) {
+    it(`explains the reason ${code} of a move in both languages`, async () => {
+      const failed = detail({ type: "destination.change", copy_kind: null, progress: null, state: "failed", failure_reason: code });
+      for (const [lang, text] of [
+        ["en", en],
+        ["it", it_],
+      ] as const) {
+        mockApi({
+          [`GET /operations/${OP}`]: { body: failed },
+          [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+        });
+        const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`, lang);
+        expect(w.get('[data-testid="operation-reason"]').text()).toContain(text);
+        expect(w.get('[data-testid="operation-reason"]').text()).not.toContain("agent or the node");
+        w.unmount();
+      }
+    });
+  }
+
+  it("keeps the shared text of interrupted for a backup", async () => {
+    mockApi({
+      [`GET /operations/${OP}`]: { body: detail({ state: "failed", failure_reason: "interrupted" }) },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
+    expect(w.get('[data-testid="operation-reason"]').text()).toContain("The agent or the node restarted");
+    w.unmount();
+  });
+});

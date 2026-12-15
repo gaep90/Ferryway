@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.maintenance.restic import ResticAccess
     from ferryway_central.maintenance.service import MaintenanceService
+    from ferryway_central.moves.service import DestinationChangeService
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
@@ -131,6 +132,9 @@ class Runtime:
     """Restores (stage 10); set by the application lifespan."""
     restore_alerts: RestoreAlerts = field(default_factory=LogRestoreAlerts, repr=False)
     """Alert hooks of the restore (stage 7 adapter goes here)."""
+    destination_changes: "DestinationChangeService | None" = field(default=None, repr=False)
+    """Destination changes of stacks with copies (owner decision of 11 Dec); set by the
+    lifespan."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

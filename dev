@@ -331,15 +331,27 @@ restic_for_tests() {
   docker run --rm --name "${FW_TEST_NAME_PREFIX:-fw-test}-restic-$$" -u "$(id -u):$(id -g)" \
     -v "$ROOT/$out":/out --entrypoint cp "$img" /usr/bin/restic /out/restic
 }
+# rclone for the tests that reach repositories through rclone remotes like the central does
+# (destination change), copied like restic above.
+rclone_for_tests() {
+  local img=rclone/rclone:1.76.1 out=.cache/rclone-1.76.1
+  [ -x "$out/rclone" ] && return 0
+  mkdir -p "$out"
+  docker run --rm --name "${FW_TEST_NAME_PREFIX:-fw-test}-rclone-$$" -u "$(id -u):$(id -g)" \
+    -v "$ROOT/$out":/out --entrypoint cp "$img" /usr/local/bin/rclone /out/rclone
+}
 cmd_py_test_restic() {
   restic_for_tests
-  PY_ARGS=(-e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic)
+  rclone_for_tests
+  PY_ARGS=(-e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic
+    -e FERRYWAY_TEST_RCLONE=/src/.cache/rclone-1.76.1/rclone)
   cmd_py_test "$@"
 }
 # Same as py-test-restic against a throwaway PostgreSQL (removed afterwards).
 cmd_py_test_pg_restic() {
   local id net pg pw i
   restic_for_tests
+  rclone_for_tests
   id="${FW_TEST_NAME_PREFIX:-fw-test}-$$-$RANDOM"; net="$id"; pg="$id-pg"; pw="test-only-$RANDOM$RANDOM"
   # shellcheck disable=SC2064
   trap "docker rm -f $pg >/dev/null 2>&1 || true; docker network rm $net >/dev/null 2>&1 || true" EXIT
@@ -352,7 +364,8 @@ cmd_py_test_pg_restic() {
     sleep 1
   done
   PY_ARGS=(--network "$net" -e "FERRYWAY_TEST_DATABASE_URL=postgresql+psycopg://ferryway:$pw@pg:5432/ferryway"
-    -e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic)
+    -e FERRYWAY_TEST_RESTIC=/src/.cache/restic-0.20.0/restic
+    -e FERRYWAY_TEST_RCLONE=/src/.cache/rclone-1.76.1/rclone)
   cmd_py_test "$@"
 }
 

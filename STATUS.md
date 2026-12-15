@@ -189,6 +189,12 @@ integrated on `main` (11–13 Dec, not pushed), with the new sidebar navigation 
   open in the restored catalog is not resumed while held: queued backups end skipped, open
   restores end failed with no step on the nodes, remnants are alerted but not stopped, the
   metadata retry and orphan scan wait.
+- Destination change of a stack with copies (owner decision of 11 Dec) done: move (restic copy,
+  read-back, switch, removal of the old copies) or keep, chosen every time
+  (`docs/dev/destination-change-design.md`). A change open in the restored catalog ends failed
+  `recovery_hold` with no restic command, and no move starts while held. An emptied destination
+  can be deleted, its repository rows with it. Open: `destination.change` operations are not
+  purged after 180 days; copy speeds on remote destinations not measured.
 - Alert events without a row in the specification: `catalog_copy_failed` and
   `recovery_hold` (severity high by default); destination down, repository missing and password mismatch only surface as
   `backup_failed` / `catalog_copy_failed` (owner questions).

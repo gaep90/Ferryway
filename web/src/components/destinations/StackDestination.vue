@@ -2,25 +2,42 @@
 import { HardDrive } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { type Destination, destinationsApi, type Repository } from "@/api/destinations";
+import { useRouter } from "vue-router";
+import { StepUpError } from "@/api/client";
+import { type Destination, destinationsApi, type KeptElsewhere, type Repository } from "@/api/destinations";
+import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
+import UiInput from "@/components/ui/UiInput.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { destinationErrorKey } from "@/lib/destinations";
 
 /** The one destination of a stack (owner decision: several destinations, one per stack), and
- * the state of its repository there. */
-const props = defineProps<{ stackId: string; admin: boolean }>();
+ * the state of its repository there. When the stack has copies, a change asks each time
+ * (owner decision of 11 Dec): move them (step-up code and the stack name; an operation) or
+ * keep them on the old destination, where they stay listed and restorable. */
+const props = withDefaults(defineProps<{ stackId: string; admin: boolean; stackName?: string }>(), {
+  stackName: "",
+});
 const { t } = useI18n();
+const router = useRouter();
 
 const destinations = ref<Destination[]>([]);
 const current = ref<string | null>(null);
 const chosen = ref("");
 const repository = ref<Repository | null>(null);
+const copies = ref(0);
+const changeOperation = ref<string | null>(null);
+const keptElsewhere = ref<KeptElsewhere[]>([]);
 const loaded = ref(false);
 const busy = ref(false);
 const message = ref<{ ok: boolean; text: string } | null>(null);
+// Nothing chosen beforehand: the administrator chooses each time (owner decision of 11 Dec).
+const choice = ref<"move" | "keep" | null>(null);
+const typedName = ref("");
+const nameError = ref("");
+const stepUpOpen = ref(false);
 
 async function load() {
   try {
@@ -32,6 +49,9 @@ async function load() {
     destinations.value = list.filter((d) => d.role === "primary");
     current.value = link.destination_id;
     chosen.value = link.destination_id ?? "";
+    copies.value = link.copies ?? 0;
+    changeOperation.value = link.change_operation_id ?? null;
+    keptElsewhere.value = link.kept_elsewhere ?? [];
     repository.value = repos.find((r) => r.destination_id === link.destination_id) ?? null;
     loaded.value = true;
   } catch (err) {
@@ -44,21 +64,52 @@ const options = computed(() => [
   ...(current.value ? [] : [{ value: "", label: t("destinations.stack.placeholder") }]),
   ...destinations.value.map((d) => ({ value: d.id, label: d.name })),
 ]);
-const currentName = computed(() => destinations.value.find((d) => d.id === current.value)?.name ?? "");
+const nameOf = (id: string | null) => destinations.value.find((d) => d.id === id)?.name ?? "";
+const currentName = computed(() => nameOf(current.value));
+const chosenName = computed(() => nameOf(chosen.value));
 const repoTone = { ready: "success", missing: "warning", password_mismatch: "danger", unreachable: "danger", check_failed: "danger" } as const;
+/** A change of a stack with copies on its current destination needs the choice. */
+const needsChoice = computed(() => !!current.value && !!chosen.value && chosen.value !== current.value && copies.value > 0);
+const names = computed(() => ({ n: copies.value, from: currentName.value, to: chosenName.value, name: props.stackName }));
 
 async function save() {
   if (!chosen.value || chosen.value === current.value) return;
-  busy.value = true;
+  if (needsChoice.value && choice.value === null) return;
   message.value = null;
+  if (needsChoice.value && choice.value === "move") {
+    if (typedName.value !== props.stackName) {
+      nameError.value = t("destinations.change.nameMismatch", { name: props.stackName });
+      return;
+    }
+    nameError.value = "";
+    stepUpOpen.value = true;
+    return;
+  }
+  busy.value = true;
+  const from = currentName.value;
   try {
-    await destinationsApi.setStackDestination(props.stackId, chosen.value);
-    message.value = { ok: true, text: t("destinations.stack.saved") };
+    await destinationsApi.setStackDestination(props.stackId, chosen.value, needsChoice.value);
+    message.value = {
+      ok: true,
+      text: needsChoice.value ? t("destinations.change.kept", { from }) : t("destinations.stack.saved"),
+    };
     await load();
   } catch (err) {
     message.value = { ok: false, text: t(destinationErrorKey(err)) };
   } finally {
     busy.value = false;
+  }
+}
+
+async function move(code: string) {
+  try {
+    const out = await destinationsApi.moveStack(props.stackId, chosen.value, typedName.value, code);
+    message.value = { ok: true, text: t("destinations.change.started") };
+    await router.push({ name: "operation", params: { id: out.operation_id } });
+  } catch (err) {
+    // A refused code is shown in the dialog; any other refusal here.
+    if (err instanceof StepUpError) throw err;
+    message.value = { ok: false, text: t(destinationErrorKey(err)) };
   }
 }
 
@@ -87,15 +138,68 @@ async function createRepository() {
     <template v-if="loaded">
       <UiAlert v-if="!current" variant="warning" data-testid="stack-destination-none">{{ t("destinations.stack.none") }}</UiAlert>
       <p v-else class="text-sm" data-testid="stack-destination-current">{{ currentName }}</p>
+      <UiAlert v-if="changeOperation" variant="info" data-testid="stack-destination-change-running">
+        {{ t("destinations.change.inProgress") }}
+        <RouterLink :to="{ name: 'operation', params: { id: changeOperation } }" class="ml-1 text-primary hover:underline">
+          {{ t("destinations.change.openOperation") }}
+        </RouterLink>
+      </UiAlert>
       <p v-if="admin && destinations.length === 0" class="text-sm text-muted-foreground">{{ t("destinations.stack.noDestinations") }}</p>
-      <div v-else-if="admin" class="flex flex-wrap items-end gap-2">
-        <div class="min-w-[14rem]">
-          <UiSelect v-model="chosen" :label="t('destinations.stack.choose')" :options="options" data-testid="stack-destination-select" />
+      <div v-else-if="admin && !changeOperation" class="space-y-3">
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="min-w-[14rem]">
+            <UiSelect v-model="chosen" :label="t('destinations.stack.choose')" :options="options" data-testid="stack-destination-select" />
+          </div>
+          <UiButton
+            v-if="!needsChoice"
+            :loading="busy"
+            :disabled="!chosen || chosen === current"
+            data-testid="stack-destination-save"
+            @click="save"
+          >
+            {{ t("destinations.stack.save") }}
+          </UiButton>
         </div>
-        <UiButton :loading="busy" :disabled="!chosen || chosen === current" data-testid="stack-destination-save" @click="save">
-          {{ t("destinations.stack.save") }}
-        </UiButton>
+        <fieldset v-if="needsChoice" class="space-y-3 rounded-xl border border-border bg-card p-4" data-testid="stack-destination-choice">
+          <legend class="px-1 text-sm font-medium">{{ t("destinations.change.choiceTitle", names) }}</legend>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="choice" type="radio" name="copies-choice" value="move" class="mt-0.5 size-4 accent-primary" data-testid="choice-move" />
+            <span>
+              <span class="font-medium">{{ t("destinations.change.move", names) }}</span>
+              <span class="block text-muted-foreground">{{ t("destinations.change.moveHint", names) }}</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="choice" type="radio" name="copies-choice" value="keep" class="mt-0.5 size-4 accent-primary" data-testid="choice-keep" />
+            <span>
+              <span class="font-medium">{{ t("destinations.change.keep", names) }}</span>
+              <span class="block text-muted-foreground">{{ t("destinations.change.keepHint", names) }}</span>
+            </span>
+          </label>
+          <UiInput
+            v-if="choice === 'move'"
+            v-model="typedName"
+            :label="t('destinations.change.nameLabel', names)"
+            :error="nameError"
+            autocomplete="off"
+            data-testid="choice-name"
+          />
+          <UiButton
+            :loading="busy"
+            :disabled="choice === null"
+            :variant="choice === 'move' ? 'danger' : 'primary'"
+            data-testid="stack-destination-apply"
+            @click="save"
+          >
+            {{ choice === "move" ? t("destinations.change.moveButton") : t("destinations.change.keepButton") }}
+          </UiButton>
+        </fieldset>
       </div>
+      <ul v-if="keptElsewhere.length" class="space-y-1 text-sm text-muted-foreground" data-testid="stack-destination-kept">
+        <li v-for="k in keptElsewhere" :key="k.destination_id">
+          {{ t("destinations.stack.kept", { name: k.destination_name, n: k.copies }) }}
+        </li>
+      </ul>
       <p v-if="repository" class="flex items-center gap-2 text-sm" data-testid="stack-repository">
         <UiBadge :tone="repoTone[repository.status]">
           {{ t("destinations.stack.repository", { status: t(`destinations.repositories.statuses.${repository.status}`) }) }}
@@ -109,5 +213,12 @@ async function createRepository() {
       </div>
     </template>
     <UiAlert v-if="message" :variant="message.ok ? 'success' : 'error'">{{ message.text }}</UiAlert>
+    <StepUpDialog
+      v-model:open="stepUpOpen"
+      :summary="t('destinations.change.stepUpSummary', names)"
+      :action="move"
+      :confirm-label="t('destinations.change.moveButton')"
+      danger
+    />
   </section>
 </template>

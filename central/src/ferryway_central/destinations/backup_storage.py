@@ -88,8 +88,8 @@ class DestinationStorage:
         except DestinationError as err:
             raise _storage_error(err) from None
         if ensured.repository.id != repository_id:
-            # The stack's destination changed between the dispatch and now (stage 5 refuses
-            # that once a repository exists, so only before the first copy).
+            # The stack's destination changed between the dispatch and now (a plain change, or
+            # a "keep" destination change: owner decision of 11 Dec).
             raise StorageError(
                 "the stack's destination changed; start the backup again",
                 code="destination_changed",

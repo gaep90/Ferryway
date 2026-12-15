@@ -58,6 +58,7 @@ from ferryway_central.destinations.supervisor import RcloneSupervisor
 from ferryway_central.instance import Lease
 from ferryway_central.maintenance import purge_expired, purge_loop
 from ferryway_central.maintenance.service import MaintenanceService
+from ferryway_central.moves.service import DestinationChangeService
 from ferryway_central.notify import ping
 from ferryway_central.notify.backup_hooks import AlertBackupHooks
 from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
@@ -233,6 +234,10 @@ def create_app(
         catalog = runtime.catalog = CatalogCopier(runtime)
         maintenance = runtime.maintenance = MaintenanceService(runtime)  # stage 9
         await maintenance.recover()
+        # Destination changes in progress take their repository marks again before anything
+        # else can reach those repositories (they keep their lock rows across the restart).
+        changes = runtime.destination_changes = DestinationChangeService(runtime)
+        await changes.recover()
         restores = runtime.restores = RestoreService(runtime)
         await restores.recover()
         try:  # stage 11: restores open in a restored catalog, while held (Resolved 22)
@@ -284,6 +289,7 @@ def create_app(
             asyncio.create_task(restores.run()),
         ]
         await maintenance.start()
+        await changes.start()
         # Watched by the health check (any of them ended means a stuck service).
         app.state.background_tasks = [*tasks, *maintenance.tasks]
         portainer.trigger()
@@ -306,6 +312,7 @@ def create_app(
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()
+            await changes.close()
             # Loops holding database sessions end between runs instead of being cancelled;
             # a maintenance job in progress gets the same wait, at the same time.
             await asyncio.gather(

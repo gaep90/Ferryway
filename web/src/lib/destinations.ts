@@ -230,12 +230,26 @@ const CODES: Record<string, string> = {
   destination_has_stacks: "destinations.errors.hasStacks",
   name_mismatch: "destinations.errors.nameMismatch",
   stack_has_no_destination: "destinations.errors.stackHasNoDestination",
-  stack_has_repository: "destinations.errors.stackHasRepository",
   repository_busy: "destinations.errors.repositoryBusy",
   destination_disabled: "destinations.errors.disabled",
   secrets_required: "destinations.errors.secretsRequired",
   path_reserved: "destinations.errors.pathReserved",
   repositories_not_found: "destinations.errors.repositoriesNotFound",
+  // Destination change of a stack with copies (owner decision of 11 Dec).
+  stack_has_copies: "destinations.change.errors.stackHasCopies",
+  destination_change_running: "destinations.change.errors.running",
+  destination_has_copies: "destinations.errors.hasCopies",
+  no_copies: "destinations.change.errors.noCopies",
+  same_destination: "destinations.change.errors.sameDestination",
+  source_disabled: "destinations.change.errors.sourceDisabled",
+  source_not_ready: "destinations.change.errors.sourceNotReady",
+  target_not_ready: "destinations.change.errors.targetNotReady",
+  rounds_running: "destinations.change.errors.roundsRunning",
+  copy_in_use: "destinations.change.errors.copyInUse",
+  outcome_unknown: "destinations.change.errors.outcomeUnknown",
+  too_late: "destinations.change.errors.tooLate",
+  backup_in_progress: "destinations.change.errors.backupInProgress",
+  recovery_hold: "destinations.change.errors.recoveryHold",
 };
 
 /** Message key of an error in the destination flows. */

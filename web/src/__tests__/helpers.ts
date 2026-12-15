@@ -57,7 +57,7 @@ export function mockApi(table: Record<string, Handler | Handler[]>) {
 }
 
 /** Renders teleported content (dialogs) in place, so the wrapper can find it. */
-const InlineTeleport = defineComponent({
+export const InlineTeleport = defineComponent({
   name: "InlineTeleport",
   setup(_, { slots }) {
     return () => h("div", { "data-teleport": "" }, slots.default?.());

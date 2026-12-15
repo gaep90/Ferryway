@@ -54,6 +54,11 @@ Technical points settled while building stage 5; the sections below are updated 
    key): adding a foreign key to `stacks` would rebuild that table on SQLite (see 0003).
 7. **A stack with a repository does not change destination** (409 `stack_has_repository`): its
    copies live there. Moving copies between destinations is phase 3 (`restic copy`).
+   *Replaced by the owner decision of 11 Dec* (`destination-change-design.md`): a stack whose
+   repository holds no live copy changes with a plain `PUT`; with copies the administrator
+   chooses each time to keep them on the old destination (`keep_copies`) or to move them
+   (`POST /stacks/{id}/destination/move`, an operation). The code `stack_has_repository` is
+   gone; `stack_has_copies` asks for the choice.
 8. **Delete** is refused while repositories (409 `destination_has_repositories`) or stacks
    (409 `destination_has_stacks`) use the destination. **The root folder** (and every
    parameter that is part of the repositories' path, point 21) cannot change while
@@ -430,7 +435,8 @@ failed read keeps the last values (point 27). Stored on the destination; `null` 
 | `POST /destinations/{id}/test` | admin |
 | `GET /repositories?destination_id=&stack_id=` | status, last check |
 | `POST /repositories` | admin; `ensure_repository` |
-| `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination; `PUT` admin, 409 `stack_has_repository` |
+| `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination, its live copies there, copies kept elsewhere, the change in progress; `PUT` admin, 409 `stack_has_copies` without `keep_copies` (destination change design) |
+| `POST /stacks/{id}/destination/move` | admin + step-up + stack name: move the stack and its copies (destination change design) |
 | `GET /destinations/tools` | rclone and restic versions |
 
 Audit: `destination.create|update|delete|test`, `repository.create`, `stack.destination`,

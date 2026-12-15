@@ -1101,6 +1101,16 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError(
                     "the copy was removed since the plan was made", code="copy_gone"
                 )
+            # A destination change moves the stack's copies and then forgets them on the old
+            # destination: a restore started meanwhile would read snapshots about to go.
+            from ferryway_central.moves.service import open_change
+
+            if await open_change(db, r.stack_id) is not None:
+                raise RestoreRefusedError(
+                    "the stack's copies are moving to another destination; start the restore "
+                    "when the move has finished",
+                    code="destination_change_running",
+                )
             # An undo plan restores the safety copy itself: its own safety copy stays skipped.
             undo_of = (r.result or {}).get("undo_of")
             checks = self._check_index(r)
@@ -1419,6 +1429,14 @@ class RestoreService(ChildLifecycle):
             copy = await db.get(BackupCopy, r.copy_id) if r.copy_id else None
             if copy is None or not _live(copy):
                 return "copy_gone"
+            if (
+                copy.repository_id != r.repository_id
+                or copy.data_snapshot_id != r.data_snapshot_id
+                or (r.meta_snapshot_id is not None and copy.meta_snapshot_id != r.meta_snapshot_id)
+            ):
+                # The copy moved to another destination since the plan (a destination change
+                # that raced the start): the plan's snapshots are gone or about to go.
+                return "preflight_stale"
             repo = await db.get(Repository, r.repository_id) if r.repository_id else None
             if repo is None or repo.status not in (
                 RepositoryStatus.READY.value,

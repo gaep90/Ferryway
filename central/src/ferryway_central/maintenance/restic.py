@@ -19,9 +19,11 @@ audit entry or an API answer.
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import re
 import signal
+import ssl
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
@@ -30,6 +32,8 @@ from uuid import UUID
 
 if TYPE_CHECKING:
     from ferryway_central.runtime import Runtime
+
+log = logging.getLogger(__name__)
 
 EXIT_MISSING = 10
 EXIT_LOCKED = 11
@@ -169,6 +173,13 @@ class ResticAccess(Protocol):
         """restic on the catalog repository of a destination (stage 11)."""
         ...
 
+    def pair(
+        self, source_repository_id: UUID, target_repository_id: UUID
+    ) -> AbstractAsyncContextManager[Command]:
+        """restic on ``target_repository_id`` with ``source_repository_id`` as the source of
+        ``copy`` and ``init --copy-chunker-params`` (:func:`pair_command`)."""
+        ...
+
 
 class DestinationAccess:
     """The default access: stage 5 destinations and stage 11 catalog locations."""
@@ -199,6 +210,16 @@ class DestinationAccess:
             raise AccessError(str(err), code=err.code) from None
 
     @asynccontextmanager
+    async def pair(
+        self, source_repository_id: UUID, target_repository_id: UUID
+    ) -> AsyncIterator[Command]:
+        async with (
+            self.repository(target_repository_id) as target,
+            self.repository(source_repository_id) as source,
+        ):
+            yield pair_command(target, source)
+
+    @asynccontextmanager
     async def catalog(self, destination_id: UUID) -> AsyncIterator[Command]:
         from ferryway_central.recovery import locations
         from ferryway_central.recovery.restic import default_binary
@@ -225,6 +246,86 @@ class DestinationAccess:
             env,
             [password, *location.hidden],
         )
+
+
+RCLONE_TARGET = "DEST"
+RCLONE_SOURCE = "SRC"
+_RCLONE_CONFIG = "RCLONE_CONFIG_"
+_CA_CERT = "RCLONE_CA_CERT"
+
+
+def _repository_of(cmd: Command) -> str:
+    """The ``-r`` value of a command."""
+    return cmd.prefix[cmd.prefix.index("-r") + 1]
+
+
+SYSTEM_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",  # Debian (the central image), Ubuntu, Alpine
+    "/etc/pki/tls/certs/ca-bundle.crt",  # Fedora, RHEL
+    "/etc/ssl/cert.pem",
+)
+
+
+def system_ca_bundle(env: Mapping[str, str] | None = None) -> str | None:
+    """The system's CA bundle file: ``SSL_CERT_FILE`` of the command or of the central, the
+    one Python's OpenSSL uses, or a usual location. None when there is none."""
+    candidates = [
+        (env or {}).get("SSL_CERT_FILE"),
+        os.environ.get("SSL_CERT_FILE"),
+        ssl.get_default_verify_paths().cafile,
+        *SYSTEM_CA_BUNDLES,
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def pair_command(target: Command, source: Command) -> Command:
+    """One restic command on ``target`` that reads ``source`` too (``restic copy``, ``init
+    --copy-chunker-params``). restic 0.20.0 takes the source from ``RESTIC_FROM_REPOSITORY`` and
+    its password from ``RESTIC_FROM_PASSWORD`` (environment only, never the command line;
+    https://restic.readthedocs.io/en/v0.20.0/075_scripting.html#environment-variables).
+
+    Both stage 5 repositories are rclone remotes named ``DEST`` in their own environment; the
+    source's ``RCLONE_CONFIG_DEST_*`` variables become ``RCLONE_CONFIG_SRC_*`` and its location
+    ``rclone:SRC:...``, so the two ``rclone serve restic --stdio`` children restic starts (one
+    per repository, both inheriting the same environment) each find their own remote. The
+    global ``-o rclone.program`` applies to both.
+
+    rclone has one CA setting for the process (``RCLONE_CA_CERT``, a list read as CSV from the
+    environment), and a CA given there replaces the system's roots instead of adding to them
+    (rclone ``fs/fshttp``: ``--ca-cert`` builds a new pool). So the setting lists every CA the
+    two sides need: both files when both destinations have their own CA; when only one has,
+    its file and the system's bundle (:func:`system_ca_bundle`), or the side with public
+    certificates would trust nothing."""
+    source_location = _repository_of(source)
+    env = dict(target.env)
+    rename = source_location.startswith(f"rclone:{RCLONE_TARGET}:")
+    for key, value in source.env.items():
+        if key.startswith(_RCLONE_CONFIG + RCLONE_TARGET + "_") and rename:
+            env[_RCLONE_CONFIG + RCLONE_SOURCE + key[len(_RCLONE_CONFIG + RCLONE_TARGET) :]] = value
+        elif key != _CA_CERT and key not in env:
+            env[key] = value
+    target_ca, source_ca = target.env.get(_CA_CERT), source.env.get(_CA_CERT)
+    cas = [ca for ca in (target_ca, source_ca) if ca]
+    if cas and not (target_ca and source_ca):
+        bundle = system_ca_bundle(env)
+        if bundle is None:
+            log.warning(
+                "no system CA bundle found: the destination without its own CA certificate "
+                "cannot be reached by this command"
+            )
+        else:
+            cas.append(bundle)
+    if cas:
+        env[_CA_CERT] = ",".join(dict.fromkeys(cas))
+    if rename:
+        source_location = f"rclone:{RCLONE_SOURCE}:" + source_location[len("rclone:DEST:") :]
+    env["RESTIC_FROM_REPOSITORY"] = source_location
+    env["RESTIC_FROM_PASSWORD"] = source.env.get("RESTIC_PASSWORD", "")
+    hidden = [*target.hidden, *source.hidden]
+    return Command(target.program, list(target.prefix), env, hidden)
 
 
 def environment_secrets(env: Mapping[str, str]) -> list[str]:

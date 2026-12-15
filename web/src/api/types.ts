@@ -565,6 +565,10 @@ export interface BackupCopy {
   created_at: string;
   /** The stack had nothing to copy: the copy holds its definition only (whole-stack restore only). */
   definition_only?: boolean;
+  /** Where the copy lives: after a destination change that kept the copies, a stack has
+   * copies on several destinations. */
+  destination_id?: string | null;
+  destination_name?: string | null;
 }
 
 export interface BackupDowntime {

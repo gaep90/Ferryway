@@ -218,7 +218,7 @@ async function onRemove(typed: string) {
           <div v-else-if="tab === 'settings'" class="space-y-5">
             <DatabaseSetting :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
             <BackupSettingsForm :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
-            <StackDestination :stack-id="stack.id" :admin="auth.isAdmin" />
+            <StackDestination :stack-id="stack.id" :admin="auth.isAdmin" :stack-name="stack.name" />
           </div>
         </div>
       </div>

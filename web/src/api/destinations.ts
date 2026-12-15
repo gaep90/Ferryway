@@ -87,10 +87,22 @@ export interface Repository {
   created_at: string;
 }
 
+export interface KeptElsewhere {
+  destination_id: string;
+  destination_name: string;
+  copies: number;
+}
+
 export interface StackDestination {
   stack_id: string;
   destination_id: string | null;
   destination_name: string | null;
+  /** Live copies on the current destination: a change then needs a choice (move or keep). */
+  copies?: number;
+  /** The destination change in progress (an operation), if any. */
+  change_operation_id?: string | null;
+  /** Copies left on other destinations by earlier changes (listed and restorable there). */
+  kept_elsewhere?: KeptElsewhere[];
 }
 
 const path = (id: string) => `/destinations/${encodeURIComponent(id)}`;
@@ -112,8 +124,15 @@ export const destinationsApi = {
     }),
   stackDestination: (stackId: string) =>
     request<StackDestination>("GET", `/stacks/${encodeURIComponent(stackId)}/destination`),
-  setStackDestination: (stackId: string, destinationId: string) =>
+  setStackDestination: (stackId: string, destinationId: string, keepCopies = false) =>
     request<StackDestination>("PUT", `/stacks/${encodeURIComponent(stackId)}/destination`, {
-      body: { destination_id: destinationId },
+      body: keepCopies ? { destination_id: destinationId, keep_copies: true } : { destination_id: destinationId },
+    }),
+  /** Move the stack and its copies (copied, verified, then removed from the old destination):
+   * a step-up code and the stack name typed again. Returns the operation. */
+  moveStack: (stackId: string, destinationId: string, name: string, totp: string) =>
+    request<{ operation_id: string }>("POST", `/stacks/${encodeURIComponent(stackId)}/destination/move`, {
+      body: { destination_id: destinationId, name },
+      totp,
     }),
 };

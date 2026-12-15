@@ -20,6 +20,7 @@ from ferryway_central.auth.deps import AdminUser, CurrentUser, Db, client_ip, re
 from ferryway_central.backup import model as m
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, Stack
+from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.stacks.errors import StackError
@@ -95,6 +96,10 @@ class CopyOut(BaseModel):
     definition_only: bool = False
     """The stack had nothing to copy: the copy holds its definition only (owner decision of
     11 Dec); restored as a whole stack only."""
+    destination_id: UUID | None = None
+    destination_name: str | None = None
+    """Where the copy lives: a stack's copies may sit on several destinations after a change
+    that kept them (owner decision of 11 Dec)."""
 
 
 @router.get("/stacks/{stack_id}/copies")
@@ -118,6 +123,18 @@ async def list_copies(
         # being removed stay visible.
         query = query.where(BackupCopy.status != CopyStatus.FORGOTTEN.value)
     rows = list(await db.scalars(query))
+    if not include_forgotten:
+        # The old snapshot ids of a moved copy wait for their removal on the old destination:
+        # the copy itself is listed once, on its new destination.
+        rows = [c for c in rows if "moved" not in (c.warnings or [])]
+    places: dict[UUID, tuple[UUID, str]] = {
+        repo_id: (dest_id, dest_name)
+        for repo_id, dest_id, dest_name in await db.execute(
+            select(Repository.id, Destination.id, Destination.name)
+            .join(Destination, Destination.id == Repository.destination_id)
+            .where(Repository.stack_id == stack_id)
+        )
+    }
     # Stage 9: why each live copy is kept, from the current plan (catalog only, not stored).
     views = await plans.stack_views(db, stack_id, now=utcnow(), in_use_of=runtime.copies_in_use)
     retention = {c: (v, v.reasons.get(c, [])) for v in views for c in v.copies}
@@ -153,6 +170,8 @@ async def list_copies(
                 keep_until=datetime.fromisoformat(until) if isinstance(until, str) else None,
                 warnings=list(c.warnings or []),
                 forgotten_at=c.forgotten_at,
+                destination_id=places.get(c.repository_id, (None, None))[0],
+                destination_name=places.get(c.repository_id, (None, None))[1],
             )
         )
     return out

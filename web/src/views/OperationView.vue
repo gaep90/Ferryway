@@ -178,6 +178,10 @@ const percent = computed(() => {
 const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
+  // A destination change has its own text for some shared codes (and codes of its own).
+  if (op.value?.type === "destination.change" && te(`activity.changeReasons.${code}`)) {
+    return t(`activity.changeReasons.${code}`);
+  }
   const maintenanceKey = reasonCodeKey(code);
   if (maintenanceKey && !isKnownReason(code)) return t(maintenanceKey);
   return isKnownReason(code) ? t(`activity.reasons.${code}`) : code;

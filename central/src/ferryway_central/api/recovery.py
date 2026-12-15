@@ -32,6 +32,7 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.db.models import Outcome
+from ferryway_central.moves import service as moves
 from ferryway_central.recovery import compare, copier, hold, locations, restore
 from ferryway_central.recovery.locations import DestinationAccess
 from ferryway_central.setup import wizard
@@ -147,6 +148,13 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
             await runtime.maintenance.recover()
     except Exception:
         log.exception("could not close the restored open restores and maintenance")
+    try:  # destination changes open in the catalog are the old central's (owner decision of
+        # 11 Dec, recovery hold): closed with no step on the repositories, never resumed
+        closed, _ = await moves.close_inherited(runtime.session_factory)
+        if closed:
+            log.warning("%d destination changes of the catalog were open: closed", closed)
+    except Exception:
+        log.exception("could not close the restored open destination changes")
     try:  # the agent port gets a certificate from the restored CA: agents reconnect
         await agent_endpoint.refresh(runtime)
     except Exception:

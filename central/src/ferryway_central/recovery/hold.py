@@ -19,7 +19,10 @@ restore still starts held), and while it is set:
   lock it finds, runs ``unlock --remove-all``, which could remove a live lock of the old
   central or of its nodes;
 - the catalog copies (stage 11): none is written (nor are old versions forgotten and pruned);
-  the confirmation asks for one at once.
+  the confirmation asks for one at once;
+- the destination changes (owner decision of 11 Dec): no move starts, and one open in the
+  catalog ends ``failed`` ``recovery_hold`` with no restic command on either repository
+  (:func:`ferryway_central.moves.service.close_inherited`).
 
 Restores (stage 10) are allowed: they are what a recovery is for, and every one this central
 starts is an explicit administrator action. Work that came with the catalog is not: the old

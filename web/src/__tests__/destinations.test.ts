@@ -6,9 +6,12 @@ import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
 import { ApiError } from "@/api/client";
 import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { errorKey } from "@/lib/errors";
+import { routes } from "@/router";
 import { useAuthStore } from "@/stores/auth";
+import { createMemoryHistory, createRouter } from "vue-router";
 import DestinationsView from "@/views/DestinationsView.vue";
-import { ADMIN, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
+import { ADMIN, InlineTeleport, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -285,6 +288,115 @@ describe("stack destination", () => {
   });
 });
 
+describe("stack destination change with copies", () => {
+  const stackId = "0190a0b2-0000-7000-8000-0000000000c2";
+  const OTHER: Destination = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d3", name: "nas-new" };
+  const linked = {
+    stack_id: stackId,
+    destination_id: NAS.id,
+    destination_name: NAS.name,
+    copies: 3,
+    change_operation_id: null,
+    kept_elsewhere: [],
+  };
+
+  async function mountChange(table: Record<string, unknown>, choose = true) {
+    const api = mockApi({
+      "GET /destinations": { body: [NAS, OTHER] },
+      "GET /repositories": { body: [] },
+      ...(table as Record<string, never>),
+    });
+    setActivePinia(createPinia());
+    const router = createRouter({ history: createMemoryHistory(), routes });
+    await router.push("/");
+    const w = mount(StackDestination, {
+      props: { stackId, admin: true, stackName: "example" },
+      attachTo: document.body,
+      global: { plugins: [createAppI18n("en"), router], stubs: { teleport: InlineTeleport } },
+    });
+    await flushPromises();
+    if (choose) await w.get('[data-testid="stack-destination-select"]').setValue(OTHER.id);
+    return { api, w, router };
+  }
+
+  it("keeps the copies on the old destination", async () => {
+    const { api, w } = await mountChange({
+      [`GET /stacks/${stackId}/destination`]: [
+        { body: linked },
+        {
+          body: {
+            ...linked,
+            destination_id: OTHER.id,
+            destination_name: OTHER.name,
+            copies: 0,
+            kept_elsewhere: [{ destination_id: NAS.id, destination_name: NAS.name, copies: 3 }],
+          },
+        },
+      ],
+      [`PUT /stacks/${stackId}/destination`]: { body: {} },
+    });
+    // A plain save is not offered: the copies need a choice.
+    expect(w.find('[data-testid="stack-destination-save"]').exists()).toBe(false);
+    expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("What happens to the 3 copies on nas-example?");
+    // Nothing is chosen beforehand: the apply button waits for the administrator's choice.
+    expect((w.get('[data-testid="choice-move"]').element as HTMLInputElement).checked).toBe(false);
+    expect((w.get('[data-testid="choice-keep"]').element as HTMLInputElement).checked).toBe(false);
+    expect(w.get('[data-testid="stack-destination-apply"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-testid="choice-name"]').exists()).toBe(false);
+    await w.get('[data-testid="choice-keep"]').setValue(true);
+    expect(w.get('[data-testid="stack-destination-apply"]').attributes("disabled")).toBeUndefined();
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    expect(api.find("PUT", `/stacks/${stackId}/destination`)[0]!.body).toEqual({ destination_id: OTHER.id, keep_copies: true });
+    expect(w.text()).toContain("The copies stay on nas-example.");
+    expect(w.get('[data-testid="stack-destination-kept"]').text()).toContain("Copies kept on nas-example: 3");
+    w.unmount();
+  });
+
+  it("moves the stack and its copies after the typed name and a step-up code", async () => {
+    const opId = "0190a0b2-0000-7000-8000-0000000000e1";
+    const { api, w, router } = await mountChange({
+      [`GET /stacks/${stackId}/destination`]: { body: linked },
+      [`POST /stacks/${stackId}/destination/move`]: [
+        { status: 409, body: { detail: "busy", code: "repository_busy" } },
+        { status: 202, body: { operation_id: opId } },
+      ],
+    });
+    await w.get('[data-testid="choice-move"]').setValue(true);
+    await w.get('[data-testid="choice-name"]').setValue("exemple");
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("The name does not match example.");
+    expect(api.find("POST", `/stacks/${stackId}/destination/move`)).toHaveLength(0);
+    await w.get('[data-testid="choice-name"]').setValue("example");
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect(w.text()).toContain("The repository is busy");
+    await w.get('[data-testid="stack-destination-apply"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="totp-input"]').setValue("654321");
+    await submit(w, "stepup-submit");
+    const calls = api.find("POST", `/stacks/${stackId}/destination/move`);
+    expect(calls[1]!.body).toEqual({ destination_id: OTHER.id, name: "example" });
+    expect(calls[1]!.headers["x-ferryway-totp"]).toBe("654321");
+    expect(router.currentRoute.value.name).toBe("operation");
+    expect(router.currentRoute.value.params.id).toBe(opId);
+    w.unmount();
+  });
+
+  it("shows a change in progress instead of the form", async () => {
+    const { w } = await mountChange(
+      { [`GET /stacks/${stackId}/destination`]: { body: { ...linked, change_operation_id: "0190a0b2-0000-7000-8000-0000000000e2" } } },
+      false,
+    );
+    expect(w.get('[data-testid="stack-destination-change-running"]').text()).toContain("in progress");
+    expect(w.find('[data-testid="stack-destination-select"]').exists()).toBe(false);
+    w.unmount();
+  });
+});
+
 describe("destination helpers", () => {
   it("sends only the fields of the kind and only the typed secrets", () => {
     const f = { ...emptyForm("s3"), bucket: "bucket-a", accessKeyId: "AKexample", host: "ignored", password: "ignored" };
@@ -310,5 +422,10 @@ describe("destination helpers", () => {
     expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
       "destinations.errors.repositoriesNotFound",
     );
+    expect(destinationErrorKey(new ApiError(409, "backup_in_progress"))).toBe("destinations.change.errors.backupInProgress");
+    expect(destinationErrorKey(new ApiError(409, "recovery_hold"))).toBe("destinations.change.errors.recoveryHold");
+    expect(destinationErrorKey(new ApiError(409, "destination_change_running"))).toBe("destinations.change.errors.running");
+    // A restore start refused while the copies move (generic error table).
+    expect(errorKey(new ApiError(409, "destination_change_running"))).toBe("errors.destinationChangeRunning");
   });
 });

@@ -66,11 +66,12 @@ Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test ag
 **Repositories**, **Delete**. Changing, disabling and deleting ask for a fresh code; deleting also
 asks you to type the destination name.
 
-A destination cannot be deleted while it holds copies of any stack, while it has ever held a
-repository (also when every copy was later moved away or removed: the repository and its
-history stay in the catalog), or while stacks use it. In practice, a destination that has
-received a backup cannot be deleted in this version: **Disable** it instead. Deleting a
-destination never deletes the data on it.
+A destination can be deleted when no stack uses it and no copy is left on it, also when it once
+held copies that were moved away or removed: its empty repositories are removed from Ferryway
+with it. While it still holds copies (also copies to be forgotten, missing ones, or unknown
+snapshots not deleted yet) the delete is refused; **Disable** it instead. While work still uses
+it (a move from or to it, a backup, a restore, maintenance) the delete is refused too: try again
+when it has finished. Deleting a destination never deletes the data on it.
 
 ## Repositories
 
@@ -104,7 +105,7 @@ created with the first backup, or at once with **Create the repository now**.
 
 You can move a stack to another destination even when it already has copies on its current
 one. Choose the new destination and Ferryway asks, every time, what happens to the copies on
-the old one:
+the old one (neither option is chosen beforehand):
 
 - **Move them to** the new destination: Ferryway copies them there with restic, reads back
   every copied snapshot, and only then removes them from the old destination. Click **Move
@@ -116,7 +117,7 @@ the old one:
   list of copies, with their destination, and can still be restored from there. Retention
   still applies to them on that destination. No code is asked: nothing is deleted.
 
-While a move runs, backups of the stack wait. A move is refused while a backup round runs,
+While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is refused while a backup round runs,
 while a restore uses one of the copies, or while another operation holds one of the two
 repositories. Only the copies on the stack's current destination move; copies kept earlier on
 another destination stay where they are.
@@ -127,5 +128,6 @@ Once the switch is done the move can no longer be cancelled: only the removal of
 is left. If the old copies cannot be removed at once (for example the old destination is down),
 the next maintenance of that destination removes them.
 
-New backups go to the new destination from then on. The old destination still cannot be
-deleted afterwards (see [The destination list](#the-destination-list)).
+New backups go to the new destination from then on. Once no copy is left on the old
+destination and no stack uses it, it can be deleted (see
+[The destination list](#the-destination-list)).
