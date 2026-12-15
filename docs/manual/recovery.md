@@ -135,8 +135,8 @@ other's copies.
 
 Switch the old central off for good first (stop its containers, or keep its machine off), then
 click **The old central is off** and give a fresh code from your authenticator app. Rounds,
-backups, clean-up, checks and catalog copies resume; rounds that came due before the
-confirmation stay skipped.
+backups, clean-up, checks, moves, the metadata retry, the scan for unknown snapshots and
+catalog copies resume; rounds that came due before the confirmation stay skipped.
 
 The restore is offered only while the new central is in setup mode. If the wizard already
 created a new master key on this machine, Ferryway refuses to restore with a different one:
