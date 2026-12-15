@@ -268,7 +268,9 @@ Module `destinations/supervisor.py`, one `RcloneProcess` per enabled destination
   `<id>.sock` if it exists: after a SIGKILL or a crash the file stays and the new rclone exits
   with "bind: address already in use" (D2). A graceful stop (SIGTERM) removes it.
 - Ready when an HTTP request over the socket gets any answer (`HEAD /<random>/config` answers 404;
-  D2).
+  D2). Readiness sets the status `ok` and clears `last_error`, unless a test result was stored
+  since the probe started (`POST /destinations/{id}/test` stores it under the supervisor's state
+  lock and counts it): a readiness never erases a newer test result.
   No answer within 30 s: killed and counted as down (point 27).
   Restart on exit with backoff 1 s → 60 s (full jitter), reset after 60 s up; status
   `failing` and the alert hook (stage 7 TODO) after 5 minutes down.
