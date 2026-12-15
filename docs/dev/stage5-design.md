@@ -442,7 +442,7 @@ failed read keeps the last values (point 27). Stored on the destination; `null` 
 | `POST /destinations/{id}/test` | admin |
 | `GET /repositories?destination_id=&stack_id=` | status, last check |
 | `POST /repositories` | admin; `ensure_repository` |
-| `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination, its live copies there, copies kept elsewhere, the change in progress; `PUT` admin, 409 `stack_has_copies` without `keep_copies` (destination change design) |
+| `GET /stacks/{id}/destination`, `PUT /stacks/{id}/destination` | the stack's one destination, its live copies there, copies kept elsewhere, the change in progress; `PUT` admin, 409 `stack_has_copies` without `keep_copies`, 409 `restore_in_progress` while a restore of the stack is open (destination change design) |
 | `POST /stacks/{id}/destination/move` | admin + step-up + stack name: move the stack and its copies (destination change design) |
 | `GET /destinations/tools` | rclone and restic versions |
 

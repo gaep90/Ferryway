@@ -146,8 +146,11 @@ node** (5 to 720 minutes, default 60).
 A stack whose copy is incomplete does not count as succeeded: a round with an incomplete copy is
 never **Succeeded** and does not call the success heartbeat address.
 
-The round page shows the next runs and the **Run history**. Each run's page shows the nodes, the
-stacks with their state, reason, duration and downtime, and a **Back up now** button per stack.
+The round page shows the next runs and the **Run history**. Each run's page shows the nodes and
+the stacks with their state, reason, duration and downtime. A stack whose copy is incomplete, or
+whose backup recorded no copy, shows **Failed** with that reason. Each stack that did not
+succeed (failed, skipped, cancelled or with an unknown outcome) has a **Back up now** button
+(administrators).
 
 - **Run now** starts the round at once.
 - **Cancel run**: stacks not started yet are cancelled. Backups already sent to a node go on; each

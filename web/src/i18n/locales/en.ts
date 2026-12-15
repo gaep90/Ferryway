@@ -1190,6 +1190,7 @@ const en = {
         backupInProgress: "A backup of this stack is writing to its current destination. Change the destination when it has finished.",
         recoveryHold: "This central was rebuilt from a catalog copy: copies are not moved until an administrator confirms that the old central is off.",
         destinationRemoved: "The new destination was deleted meanwhile. Choose another one.",
+        restoreInProgress: "A restore of this stack is in progress. Change the destination when it has finished.",
       },
     },
     warnings: {

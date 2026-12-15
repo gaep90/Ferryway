@@ -1189,6 +1189,7 @@ const it: MessageSchema = {
         backupInProgress: "Un backup di questo stack sta scrivendo sulla destinazione attuale. Cambia destinazione quando è finito.",
         recoveryHold: "Questo centrale è stato ricostruito da una copia del catalogo: le copie non si spostano finché un amministratore non conferma che il vecchio centrale è spento.",
         destinationRemoved: "La nuova destinazione è stata eliminata nel frattempo. Scegline un'altra.",
+        restoreInProgress: "È in corso un ripristino di questo stack. Cambia destinazione quando è finito.",
       },
     },
     warnings: {

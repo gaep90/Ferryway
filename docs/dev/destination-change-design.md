@@ -56,6 +56,10 @@ repository on its current destination (stage 5 point 7, 409 `stack_has_repositor
   `backup_in_progress` while a backup of the stack bound to the current repository has not
   finished or has an unknown outcome: its copy would land on the old destination after the
   change with no choice made for it. With `keep_copies` that copy simply joins the kept ones.
+- Any `PUT` (with or without `keep_copies`) is refused with 409 `restore_in_progress` while a
+  restore operation of the stack is open or has an unknown outcome: an in-place restore waiting
+  for its safety copy would otherwise fail `destination_changed`. A move is already refused
+  through the repository lock (`copy_in_use`, `repository_busy`).
 
 ### Move (`POST /stacks/{id}/destination/move`)
 
@@ -82,6 +86,12 @@ Refused (409 unless noted) when:
 | `repository_busy`, `outcome_unknown` | either repository lock is not free (see Locks) |
 | `recovery_hold` | the central was rebuilt from the catalog and the hold is set (see Recovery hold) |
 | `destination_removed` | the new destination was deleted after the checks and before the operation existed (a delete is refused once it exists); nothing is left behind |
+
+A request refused once its operation exists (`repository_busy`, `outcome_unknown`,
+`destination_removed`, a rejected step-up code) withdraws its lock rows, steps and operation,
+and deletes the target repository row if this request created it and nothing uses it (never
+initialised, no copy, no lock row, no operation, no other open change of the stack): an empty
+row would block edits of the destination's folder (`destination_has_repositories`).
 
 `PUT` without `keep_copies` on a stack with live copies on its current destination answers 409
 `stack_has_copies`: the choice is never implicit. A stack whose current repository holds no live

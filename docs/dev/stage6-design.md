@@ -776,7 +776,8 @@ Integrator notes are marked **(integrator)**.
     `fw-stack`, `fw-op`, `fw-kind=data` and `fw-node`, host = the node id, as the agent tags
     its own), then applies a
     synthesized result through the normal result handler: copy row with `definition_only =
-    true` (revision `0012`), `succeeded`, steps prepare done, stop/start/
+    true` (revision `0012`, a plain `ADD COLUMN`: a batch rebuild of `backup_copies` on SQLite
+    would clear `restores.copy_id` through its `ON DELETE SET NULL`), `succeeded`, steps prepare done, stop/start/
     health skipped, copy done with message `definition_only`, no downtime, no grant, the usual
     alerts resolved, then the metadata snapshot with the definition and a manifest with no data
     item. Because a data snapshot exists, retention, the orphan scan, the check and a recovery

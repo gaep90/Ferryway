@@ -125,7 +125,12 @@ refused while a backup round runs, while a backup of the stack is still queued f
 destination, while a restore uses one of the copies, while another operation holds one of the
 two repositories, and while the central waits for the confirmation after a recovery (see
 [Catalog copy and recovery](recovery.md)). Only the copies on the stack's current destination move; copies kept earlier on
-another destination stay where they are.
+another destination stay where they are. A refused move leaves nothing behind on the new
+destination.
+
+While a restore of the stack is in progress, **Change destination** (keeping the copies) and
+**Save destination** (a stack with no copies) are refused: change the destination when the
+restore has finished.
 
 To empty an old destination later (for example to delete it), move its kept copies: change the
 stack's destination back to the old one choosing **Keep them on** (the copies on the newer

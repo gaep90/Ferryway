@@ -502,6 +502,7 @@ describe("destination helpers", () => {
     );
     expect(destinationErrorKey(new ApiError(409, "backup_in_progress"))).toBe("destinations.change.errors.backupInProgress");
     expect(destinationErrorKey(new ApiError(409, "recovery_hold"))).toBe("destinations.change.errors.recoveryHold");
+    expect(destinationErrorKey(new ApiError(409, "restore_in_progress"))).toBe("destinations.change.errors.restoreInProgress");
     expect(destinationErrorKey(new ApiError(409, "destination_change_running"))).toBe("destinations.change.errors.running");
     // A restore start refused while the copies move (generic error table).
     expect(errorKey(new ApiError(409, "destination_change_running"))).toBe("errors.destinationChangeRunning");

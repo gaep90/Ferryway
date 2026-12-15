@@ -251,6 +251,7 @@ const CODES: Record<string, string> = {
   backup_in_progress: "destinations.change.errors.backupInProgress",
   recovery_hold: "destinations.change.errors.recoveryHold",
   destination_removed: "destinations.change.errors.destinationRemoved",
+  restore_in_progress: "destinations.change.errors.restoreInProgress",
 };
 
 /** Message key of an error in the destination flows. */

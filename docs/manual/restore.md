@@ -73,9 +73,10 @@ volumes, not host folders) and copy what you need by hand.
    first** and tick **I understand the current data cannot be recovered after the restore**.
    If the safety copy fails, the restore stops before anything is written. The safety copy
    goes to the stack's current destination, also when the restored copy was kept on an older
-   one by a destination change. If the stack's destination is changed after the restore began
-   and before its safety copy starts, the safety copy fails at once and the stack is not
-   stopped: start the restore again.
+   one by a destination change. While a restore of the stack is in progress, its destination
+   cannot be changed (**Save destination** and **Change destination** are refused). Should the
+   destination change anyway before the safety copy starts, the safety copy fails at once and
+   the stack is not stopped: start the restore again.
 2. **Stop**: the stack is stopped and its restart policy is set to "no", so that a node reboot
    cannot start containers on half-written data.
 3. **Data**: the volumes and folders are overwritten with the copy (see also
