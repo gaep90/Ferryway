@@ -1049,6 +1049,43 @@ async def test_a_move_waits_for_a_backup_bound_to_the_old_repository(w: Open) ->
         assert await moves.open_change(db, w.stack_id) is None
 
 
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_a_move_racing_the_delete_of_its_destination_is_refused(
+    w: Open, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The new destination is deleted (with its empty repository row) after the request's
+    checks and before its operation exists: before the target row is looked up (the insert
+    hits the foreign key) or right after. A 409 refusal, nothing left behind."""
+    real = repositories.repository_row
+
+    async def delete_destination() -> None:
+        async with w.runtime.session_factory() as db:
+            await db.delete(await db.get(Repository, w.target))
+            await db.flush()
+            await db.delete(await db.get(Destination, w.new_dest))
+            await db.commit()
+
+    async def racing(runtime: Any, stack_id: UUID, destination_id: UUID) -> Repository:
+        if when == "before":
+            await delete_destination()
+        row = await real(runtime, stack_id, destination_id)
+        if when == "after":
+            await delete_destination()
+        return row
+
+    monkeypatch.setattr(repositories, "repository_row", racing)
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    with pytest.raises(DestinationError) as err:
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
+    assert err.value.code == "destination_removed" and err.value.status == 409
+    assert await _rows(w) == 0
+    async with w.runtime.session_factory() as db:
+        assert await moves.open_change(db, w.stack_id) is None
+        changes = await db.scalars(select(Operation).where(Operation.type == moves.TYPE_CHANGE))
+        assert list(changes) == []
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
+
+
 # --- with real restic: a racing link change, unusable destinations, a running copy stopped --
 
 

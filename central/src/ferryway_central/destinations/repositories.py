@@ -145,8 +145,13 @@ async def stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, De
         return stack, destination
 
 
+DESTINATION_REMOVED = "destination_removed"
+"""Refusal code (409): the destination was deleted while the request was being handled."""
+
+
 async def repository_row(runtime: Runtime, stack_id: UUID, destination_id: UUID) -> Repository:
-    """The repository row of (stack, destination), created when missing."""
+    """The repository row of (stack, destination), created when missing; a destination (or
+    stack) deleted meanwhile is a :class:`DestinationError` ``destination_removed``."""
     async with runtime.session_factory() as db:
         row = await db.scalar(
             select(Repository).where(
@@ -171,7 +176,10 @@ async def repository_row(runtime: Runtime, stack_id: UUID, destination_id: UUID)
                     Repository.stack_id == stack_id, Repository.destination_id == destination_id
                 )
             )
-            assert row is not None
+            if row is None:  # not a concurrent insert: the destination (or stack) is gone
+                raise DestinationError(
+                    "the destination was removed meanwhile", code=DESTINATION_REMOVED
+                ) from None
         return row
 
 
