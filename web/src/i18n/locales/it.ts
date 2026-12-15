@@ -1029,6 +1029,7 @@ const it: MessageSchema = {
       delete: "Elimina",
       enable: "Attiva",
       disable: "Disattiva",
+      forget: "Togli dal catalogo",
       repositories: "Repository",
       hideRepositories: "Nascondi i repository",
     },
@@ -1120,6 +1121,16 @@ const it: MessageSchema = {
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Eliminare la destinazione {name}.",
       done: "Destinazione {name} eliminata.",
+    },
+    // Owner decision of 15 Dec: a destination that can no longer be reached.
+    forget: {
+      title: "Togli {name} dal catalogo",
+      intro:
+        "Per una destinazione non più raggiungibile, per esempio un NAS dismesso. Ferryway dimentica tutte le copie che elenca lì (anche quelle da conservare per sempre; stack con copie lì: {n}), gli snapshot sconosciuti e i repository, poi elimina la destinazione. I file su di essa non vengono toccati, ma quelle copie non si possono più ripristinare da Ferryway. Non si può annullare. Nessuno stack deve usare la destinazione e non deve esserci lavoro in corso su di essa.",
+      label: "Scrivi {name} per confermare",
+      mismatch: "Il nome non corrisponde a {name}.",
+      summary: "Togliere dal catalogo {name} e tutte le copie elencate su di essa. I file su di essa non vengono toccati.",
+      done: "Destinazione {name} tolta dal catalogo: {copies} copie dimenticate.",
     },
     toggle: {
       disableSummary: "Disattivare {name}. Il suo servizio dati si ferma e nessun backup può raggiungerla.",
@@ -1213,7 +1224,8 @@ const it: MessageSchema = {
       pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
       repositoriesNotFound: "Con le nuove impostazioni i repository di questa destinazione non si trovano, quindi non è stato salvato nulla. Controlla server, porta e utente.",
       disabled: "La destinazione di questo stack è disattivata. Prima attivala.",
-      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione. Copie lasciate qui da un cambio di destinazione: riporta lo stack su questa destinazione tenendo le copie, poi spostale sulla nuova.",
+      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione. Copie lasciate qui da un cambio di destinazione: riporta lo stack su questa destinazione tenendo le copie, poi spostale sulla nuova. Una destinazione non più raggiungibile si può invece togliere dal catalogo.",
+      reachable: "Questa destinazione è raggiungibile: sposta le sue copie o lascia che la conservazione le rimuova. Per toglierla comunque dal catalogo, prima disattivala.",
     },
   },
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.

@@ -975,3 +975,259 @@ def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) 
         "destination_in_use",
         "destination_in_use",
     ]
+
+
+def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> None:
+    """Owner decision of 15 Dec: an unreachable (or disabled) destination leaves the catalog
+    with every copy row of its repositories (any state), its unknown snapshots and its
+    repositories, then goes itself. Nothing on it is read or written. Admins only, typed name,
+    step-up code, audited; refused while a stack is linked to it or work uses it."""
+    from datetime import timedelta
+
+    from sqlalchemy import delete, update
+
+    from ferryway_central.db.models import Operation
+    from ferryway_central.db.models_alerts import Alert
+    from ferryway_central.db.models_destinations import Repository, StackDestination
+    from ferryway_central.db.models_maintenance import UnknownSnapshot
+    from ferryway_central.db.models_operations import BackupCopy, ResourceLock
+    from ferryway_central.db.models_restore import Restore
+
+    nas = env.work / "nas"
+    dest = create_destination(env, local_form(nas))
+    other = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    repo_id = uuid.UUID(_ensure(env, stack_id)["repository"]["id"])
+    copies = {s: uuid.uuid4() for s in ("ok", "forget_pending", "missing", "forgotten")}
+    backup_id, restore_op_id = uuid.uuid4(), uuid.uuid4()
+    url = f"/api/v1/destinations/{dest['id']}/forget"
+
+    async def seed() -> None:
+        async with env.runtime.session_factory() as db:
+            db.add(
+                Operation(
+                    id=backup_id,
+                    type="backup",
+                    node_id=uuid.UUID(node.node_id),
+                    stack_id=stack_id,
+                    status="running",
+                    requested_by="system",
+                    deadline_at=env.c.now + timedelta(hours=1),
+                    repository_id=repo_id,
+                )
+            )
+            for n, (status, copy_id) in enumerate(copies.items()):
+                db.add(
+                    BackupCopy(
+                        id=copy_id,
+                        stack_id=stack_id,
+                        repository_id=repo_id,
+                        kind="manual",
+                        data_snapshot_id=str(n) * 64,
+                        status=status,
+                        pinned=status == "ok",
+                    )
+                )
+            db.add(UnknownSnapshot(repository_id=repo_id, snapshot_id="e" * 64))
+            for key, event in (
+                (f"repository:{repo_id}", "integrity_check_failed"),
+                (f"repository:{repo_id}:snapshot:{'e' * 64}", "unknown_copy"),
+                (f"destination:{dest['id']}", "destination_almost_full"),
+                (f"catalog:{dest['id']}", "catalog_copy_failed"),
+                (f"destination:{other['id']}", "destination_almost_full"),
+            ):
+                db.add(Alert(event=event, severity="high", key=key))
+            await db.commit()
+
+    async def seed_restore() -> None:
+        async with env.runtime.session_factory() as db:
+            # A started restore of a copy there, waiting with its locks released: its parent
+            # operation names no repository.
+            db.add(
+                Operation(
+                    id=restore_op_id,
+                    type="restore",
+                    stack_id=stack_id,
+                    status="running",
+                    requested_by="test",
+                    deadline_at=env.c.now + timedelta(hours=1),
+                )
+            )
+            await db.flush()
+            db.add(
+                Restore(
+                    state="started",
+                    mode="new_volumes",
+                    stack_id=stack_id,
+                    copy_id=copies["ok"],
+                    repository_id=repo_id,
+                    data_snapshot_id="0" * 64,
+                    target_node_id=uuid.UUID(node.node_id),
+                    operation_id=restore_op_id,
+                    created_by="test",
+                    expires_at=env.c.now + timedelta(hours=1),
+                )
+            )
+            await db.commit()
+
+    async def change(statement: Any) -> None:
+        async with env.runtime.session_factory() as db:
+            await db.execute(statement)
+            await db.commit()
+
+    def forget(name: str = "nas-example", code: bool = True) -> Any:
+        headers = step_up(env.c, env.admin.secret) if code else {}
+        return env.client.post(url, json={"name": name}, headers=headers)
+
+    def refused(code: str, status: int = 409) -> None:
+        r = forget()
+        assert r.status_code == status and r.json()["code"] == code, r.text
+
+    env.call(seed)
+    tree = sorted(str(p.relative_to(nas)) for p in nas.rglob("*"))
+    restic_calls = len([e for e in calls(env) if e["tool"] == "restic"])
+
+    # Step-up, typed name, admins only.
+    r = forget(code=False)
+    assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
+    r = forget(name="nas-examplE")
+    assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
+    r = env.client.post(
+        "/api/v1/users",
+        json={
+            "username": "observer-example",
+            "password": "observer-pass-12345",
+            "role": "observer",
+        },
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 201, r.text
+    with other_client(env.client, headers={"X-Requested-With": "ferryway"}) as obs:
+        secret, _ = enrol_user(obs, env.c, "observer-example", "observer-pass-12345")
+        r = obs.post(url, json={"name": "nas-example"}, headers=step_up(env.c, secret))
+        assert r.status_code == 403
+    # A reachable destination is emptied by moves or retention, which remove the files too.
+    refused("destination_reachable")
+    env.call(
+        change,
+        update(Destination)
+        .where(Destination.id == uuid.UUID(dest["id"]))
+        .values(status="failing", last_error="unreachable"),
+    )
+    refused("destination_has_stacks")
+    # The stack moves on keeping its copies on the unreachable destination: nothing is read
+    # there, the copies are forgotten with it.
+    r = env.client.put(
+        f"/api/v1/stacks/{stack_id}/destination",
+        json={"destination_id": other["id"], "keep_copies": True},
+    )
+    assert r.status_code == 200, r.text
+    (link,) = rows(env, select(StackDestination).where(StackDestination.stack_id == stack_id))
+    assert str(link.destination_id) == other["id"]
+    # Work that may still use it: a backup bound to the repository, a started restore of one
+    # of its copies, a lock row, a destination change from it.
+    refused("destination_in_use")
+    env.call(change, update(Operation).where(Operation.id == backup_id).values(status="failed"))
+    env.call(seed_restore)
+    refused("destination_in_use")
+    env.call(change, update(Operation).where(Operation.id == restore_op_id).values(status="failed"))
+
+    async def lock_and_move() -> uuid.UUID:
+        async with env.runtime.session_factory() as db:
+            move = Operation(
+                type="destination.change",
+                stack_id=stack_id,
+                status="running",
+                requested_by="test",
+                deadline_at=env.c.now + timedelta(hours=1),
+                params={"from_destination_id": dest["id"], "to_destination_id": other["id"]},
+            )
+            db.add(move)
+            await db.flush()
+            db.add(
+                ResourceLock(
+                    resource_type="repository",
+                    resource_id=repo_id,
+                    operation_id=move.id,
+                    mode="exclusive",
+                )
+            )
+            await db.commit()
+            return move.id
+
+    move_id = env.call(lock_and_move)
+    refused("destination_in_use")
+    env.call(change, delete(ResourceLock))
+    refused("destination_in_use")  # the change still names it
+    env.call(change, update(Operation).where(Operation.id == move_id).values(status="failed"))
+    # Everything refused so far left the catalog as it was.
+    assert len(rows(env, select(BackupCopy))) == 4
+
+    r = forget()
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "id": dest["id"],
+        "name": "nas-example",
+        "repositories": 1,
+        "copies": 4,
+        "unknown_snapshots": 1,
+    }
+    assert rows(env, select(Destination).where(Destination.id == uuid.UUID(dest["id"]))) == []
+    assert rows(env, select(Repository).where(Repository.id == repo_id)) == []
+    assert rows(env, select(BackupCopy)) == []
+    assert rows(env, select(UnknownSnapshot)) == []
+    # Operations and restores stay as history, without their link.
+    backup = rows(env, select(Operation).where(Operation.id == backup_id))[0]
+    assert backup.status == "failed" and backup.repository_id is None
+    (restore,) = rows(env, select(Restore))
+    assert restore.copy_id is None
+    # Its open alerts close as gone; another destination's stay open.
+    for alert in rows(env, select(Alert)):
+        if alert.key == f"destination:{other['id']}":
+            assert alert.status == "open"
+        else:
+            assert (alert.status, alert.closed_by) == ("closed", "gone"), alert.key
+    # The destination was neither read nor written.
+    assert sorted(str(p.relative_to(nas)) for p in nas.rglob("*")) == tree
+    assert len([e for e in calls(env) if e["tool"] == "restic"]) == restic_calls
+    audit = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.forget"))
+    assert audit[-1].outcome == "success"
+    assert audit[-1].detail == {
+        "name": "nas-example",
+        "repositories": 1,
+        "copies": 4,
+        "unknown_snapshots": 1,
+    }
+    assert [e.detail.get("reason") for e in audit][:-1] == [
+        "name_mismatch",
+        "destination_reachable",
+        "destination_has_stacks",
+        "destination_in_use",
+        "destination_in_use",
+        "destination_in_use",
+        "destination_in_use",
+    ]
+    assert forget().status_code == 404
+
+
+def test_a_disabled_destination_without_repositories_is_removed_from_the_catalog(
+    env: Env,
+) -> None:
+    """A disabled destination may be reachable: it is the administrator's choice to retire it."""
+    dest = create_destination(env, local_form(env.work / "nas"))
+    r = env.client.patch(
+        f"/api/v1/destinations/{dest['id']}",
+        json={"enabled": False},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
+    r = env.client.post(
+        f"/api/v1/destinations/{dest['id']}/forget",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["repositories"] == 0 and r.json()["copies"] == 0
+    assert env.client.get("/api/v1/destinations").json() == []

@@ -246,6 +246,51 @@ describe("destinations page", () => {
     expect(w.get('[data-testid="destination-error"]').text()).toContain("holds repositories");
     w.unmount();
   });
+
+  it("removes an unreachable or disabled destination from the catalog, admins only", async () => {
+    const LOST: Destination = { ...FTP, repository_count: 3 };
+    const OFF: Destination = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d4", name: "nas-off", enabled: false, status: "disabled" };
+    const api = mockApi({
+      "GET /destinations": [{ body: [NAS, LOST, OFF] }, { body: [NAS, OFF] }],
+      [`POST /destinations/${LOST.id}/forget`]: {
+        body: { id: LOST.id, name: LOST.name, repositories: 3, copies: 12, unknown_snapshots: 1 },
+      },
+      [`POST /destinations/${OFF.id}/forget`]: { status: 409, body: { detail: "x", code: "destination_in_use" } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    // Only while it cannot be reached or is disabled.
+    expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-nas-off"]').exists()).toBe(true);
+    await w.get('[data-testid="destination-forget-ftp-plain"]').trigger("click");
+    expect(w.text()).toContain("stacks with copies there: 3");
+    expect(w.text()).toContain("The files on it are not touched");
+    await w.get('[data-testid="typed-name"]').setValue("ftp-plain");
+    await submit(w, "typed-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    const call = api.find("POST", `/destinations/${LOST.id}/forget`)[0]!;
+    expect(call.body).toEqual({ name: "ftp-plain" });
+    expect(call.headers["x-ferryway-totp"]).toBe("123456");
+    expect(w.get('[data-testid="destination-success"]').text()).toBe(
+      "Destination ftp-plain removed from the catalog: 12 copies forgotten.",
+    );
+    expect(w.find('[data-testid="destination-ftp-plain"]').exists()).toBe(false);
+    // A refusal is explained.
+    await w.get('[data-testid="destination-forget-nas-off"]').trigger("click");
+    await w.get('[data-testid="typed-name"]').setValue("nas-off");
+    await submit(w, "typed-submit");
+    await w.get('[data-testid="totp-input"]').setValue("654321");
+    await submit(w, "stepup-submit");
+    expect(w.get('[data-testid="destination-error"]').text()).toContain("Wait for them to finish");
+    w.unmount();
+  });
+
+  it("offers no removal from the catalog to observers", async () => {
+    mockApi({ "GET /destinations": { body: [FTP] } });
+    const { wrapper: w } = await mountAs(OBSERVER);
+    expect(w.find('[data-testid="destination-forget-ftp-plain"]').exists()).toBe(false);
+    w.unmount();
+  });
 });
 
 describe("stack destination", () => {
@@ -497,6 +542,7 @@ describe("destination helpers", () => {
   it("maps the refusals of a destination change to messages", () => {
     expect(destinationErrorKey(new ApiError(422, "secrets_required"))).toBe("destinations.errors.secretsRequired");
     expect(destinationErrorKey(new ApiError(422, "path_reserved"))).toBe("destinations.errors.pathReserved");
+    expect(destinationErrorKey(new ApiError(409, "destination_reachable"))).toBe("destinations.errors.reachable");
     expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
       "destinations.errors.repositoriesNotFound",
     );

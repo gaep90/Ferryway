@@ -63,15 +63,39 @@ it.
 before the stack is stopped when the destination has less than 1 GiB free.
 
 Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test again),
-**Repositories**, **Delete**. Changing, disabling and deleting ask for a fresh code; deleting also
-asks you to type the destination name.
+**Repositories**, **Delete**, and **Remove from catalog** while the destination cannot be reached
+or is disabled. Changing, disabling, deleting and removing from the catalog ask for a fresh code;
+deleting and removing from the catalog also ask you to type the destination name.
 
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
 held copies that were moved away or removed: its empty repositories are removed from Ferryway
 with it. While it still holds copies (also copies to be forgotten, missing ones, or unknown
-snapshots not deleted yet) the delete is refused; **Disable** it instead. While work still uses
-it (a move from or to it, a backup, a restore, maintenance) the delete is refused too: try again
-when it has finished. Deleting a destination never deletes the data on it.
+snapshots not deleted yet) the delete is refused; **Disable** it instead, or, when it can no
+longer be reached, remove it from the catalog (below). While work still uses it (a move from or
+to it, a backup, a restore, maintenance) the delete is refused too: try again when it has
+finished. Deleting a destination never deletes the data on it; the history of its removed
+copies goes with it, the audit log keeps the delete.
+
+### Remove an unreachable destination from the catalog
+
+For a destination that will not come back, for example a NAS taken out of service, **Remove
+from catalog** makes Ferryway forget it in one step: every copy it lists there (also copies kept
+forever, copies chosen for removal and missing ones), the snapshots it found there without
+knowing them, its repositories, and then the destination itself. Nothing on the destination is
+read or deleted: the files stay where they are, but those copies can no longer be restored from
+Ferryway. This cannot be undone. Its open alerts (integrity check, unknown copies, almost full,
+catalog copy) close as gone, and the audit log records who removed it and how many copies were
+forgotten.
+
+- Only administrators see the button, and only while the destination is **Failing** or
+  **Disabled**. A destination that works is emptied by moving its copies or by retention,
+  which also deletes the files; to remove it from the catalog anyway, **Disable** it first.
+- Type the destination name, then a fresh code.
+- No stack may still use the destination: choose another destination for those stacks first
+  (with copies, choose **Keep them on**: the copies stay on the old destination and are
+  forgotten with it).
+- No work may use it: a destination change from or to it, a backup, a restore, maintenance.
+  A backup whose outcome is unknown counts as work: close it from its operation page first.
 
 ## Repositories
 
