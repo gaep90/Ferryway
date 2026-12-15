@@ -612,8 +612,11 @@ def test_definition_only_copy(env: Env, node: EnrolledNode) -> None:
         serve_reads_until(env, ws, op_id, "succeeded")
 
         def meta_done() -> bool:
+            # The copy turns ok when the metadata snapshot is written; the operation's
+            # metadata and close steps are set right after, in a transaction of their own.
             b = env.op(op_id)
-            return bool(b["copy"] and b["copy"]["status"] == "ok")
+            steps = {s["name"]: s["state"] for s in b["steps"]}
+            return bool(b["copy"] and b["copy"]["status"] == "ok" and steps["close"] == "done")
 
         wait_until(meta_done)
         body = env.op(op_id)

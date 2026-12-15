@@ -190,6 +190,10 @@ Failures in the first runs:
   pool and was never closed. Observed under CPU stress (2 of 24 runs). `BackupService.spawn` and
   `Dispatcher.spawn` now start nothing once `close()` has begun; regression test
   `test_lifespan.py::test_sweep_after_backup_close_starts_nothing` fails without the fix (6571c05).
+- **Fixed (test only):** `test_backup.py::test_definition_only_copy` (SQLite, after the merge):
+  it waited for the copy to turn ok, but the operation's metadata and close steps are set right
+  after in their own transaction; it now waits for the close step too, as the data-copy test
+  already did.
 - **Open:** `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files` on
   PostgreSQL: `wait_operation` timed out after 5 s with a single `GET /operations/...` in the log.
   Investigated about 55 min: only a freeze of the whole event-loop thread (GIL held, GC pause, or
