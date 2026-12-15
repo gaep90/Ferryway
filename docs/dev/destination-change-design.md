@@ -75,6 +75,7 @@ Refused (409 unless noted) when:
 | `destination_change_running` | another change of this stack is open |
 | `rounds_running` | a backup round runs (stage 8 `busy()`) |
 | `copy_in_use` | a started restore uses one of the copies (stage 10 `open_copies`) |
+| `backup_in_progress` | a backup of the stack already bound to the old repository is still `pending` (sent, running and unknown ones hold the locks): a definition-only copy is written by the central while its operation stays `pending`, so after a restart its snapshot may be in the old repository with no copy row yet, and the plan would leave it behind |
 | `repository_busy`, `outcome_unknown` | either repository lock is not free (see Locks) |
 | `recovery_hold` | the central was rebuilt from the catalog and the hold is set (see Recovery hold) |
 

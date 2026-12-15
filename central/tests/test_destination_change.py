@@ -976,6 +976,32 @@ async def test_a_backup_in_flight_is_seen(w: Open) -> None:
         assert not await moves.backup_in_flight(db, w.stack_id, w.target)
 
 
+async def test_a_move_waits_for_a_backup_bound_to_the_old_repository(w: Open) -> None:
+    """A definition-only copy (owner decision of 11 Dec) is written by the central while its
+    operation stays pending; after a restart it stays pending with its snapshot already in the
+    old repository. A move then would leave that snapshot behind with no copy row."""
+    async with w.runtime.session_factory() as db:
+        db.add(
+            Operation(
+                type="backup",
+                node_id=None,
+                stack_id=w.stack_id,
+                status="pending",
+                requested_by="system",
+                deadline_at=T0,
+                repository_id=w.source,
+            )
+        )
+        await db.commit()
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    with pytest.raises(DestinationError) as err:
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
+    assert err.value.code == "backup_in_progress"
+    assert await _rows(w) == 0
+    async with w.runtime.session_factory() as db:
+        assert await moves.open_change(db, w.stack_id) is None
+
+
 # --- with real restic: a racing link change, unusable destinations, a running copy stopped --
 
 

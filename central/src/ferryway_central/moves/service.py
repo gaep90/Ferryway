@@ -180,6 +180,22 @@ async def backup_in_flight(db: AsyncSession, stack_id: UUID, repository_id: UUID
     return found is not None
 
 
+async def backup_bound_pending(db: AsyncSession, stack_id: UUID, repository_id: UUID) -> bool:
+    """A backup of the stack still ``pending`` that has already been bound to
+    ``repository_id`` (its start claimed it): it may have written there already."""
+    found = await db.scalar(
+        select(Operation.id)
+        .where(
+            Operation.type == "backup",
+            Operation.stack_id == stack_id,
+            Operation.repository_id == repository_id,
+            Operation.status == OperationStatus.PENDING.value,
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
 async def is_switched(db: AsyncSession, operation_id: UUID) -> bool:
     state = await db.scalar(
         select(OperationStep.state).where(
@@ -546,6 +562,17 @@ class DestinationChangeService:
             if in_use & {c.id for c in copies}:
                 raise DestinationError(
                     "a restore in progress uses a copy of this stack", code="copy_in_use"
+                )
+            if await backup_bound_pending(db, stack_id, source.id):
+                # Bound to the old repository and still pending: its snapshot may be there
+                # already with no copy row (a definition-only copy is written by the central
+                # while its operation stays pending; after a restart it gives its locks back),
+                # so the plan would leave it behind. Sent, running and unknown backups are
+                # refused by the lock layer (see Locks).
+                raise DestinationError(
+                    "a backup of this stack is writing to its current destination; move the "
+                    "copies when it has finished",
+                    code="backup_in_progress",
                 )
             from_id, source_id = link.destination_id, source.id
         target = await repositories.repository_row(self.runtime, stack_id, destination_id)
