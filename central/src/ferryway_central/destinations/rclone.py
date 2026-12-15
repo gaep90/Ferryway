@@ -140,6 +140,9 @@ async def run(
     except asyncio.CancelledError:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
+        # Reaped too (a shutdown cancels a free-space read): no child left running and no
+        # pipe left open.
+        await proc.wait()
         raise
     assert proc.returncode is not None
     return Result(proc.returncode, out, err.decode("utf-8", "replace"))

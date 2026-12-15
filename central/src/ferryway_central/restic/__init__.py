@@ -8,6 +8,7 @@ restic error line with any line holding the password dropped.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -152,6 +153,13 @@ class ResticProcess:
             raise ResticError(
                 f"restic {args[0]} did not finish within {self.timeout:.0f} s", code="timeout"
             ) from None
+        except BaseException:
+            # Cancelled (a shutdown): never leave restic running, nor its pipes open.
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+            raise
         code = proc.returncode or 0
         if code not in ok:
             message = safe_error(stderr, secrets) or f"restic {args[0]} failed"
