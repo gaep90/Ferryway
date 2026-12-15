@@ -20,7 +20,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 
 from ferryway_central import audit
 from ferryway_central.api.schemas import Input
@@ -35,7 +35,7 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Node, Outcome, Role, Stack, User
+from ferryway_central.db.models import Node, Operation, OperationStatus, Outcome, Role, Stack, User
 from ferryway_central.db.models_destinations import (
     Destination,
     DestinationKind,
@@ -44,10 +44,17 @@ from ferryway_central.db.models_destinations import (
     Repository,
     StackDestination,
 )
-from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
+from ferryway_central.db.models_maintenance import UnknownSnapshot
+from ferryway_central.db.models_operations import (
+    LIVE_COPY_STATES,
+    BackupCopy,
+    CopyStatus,
+    ResourceLock,
+)
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.destinations import grants, kinds, probe, rclone, repositories, store
 from ferryway_central.destinations.errors import DestinationError
+from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.destinations.supervisor import RcloneSupervisor, set_space
 from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
@@ -555,6 +562,84 @@ class ConfirmIn(Input):
     """The destination name, typed again."""
 
 
+COPIES_GONE = (CopyStatus.FORGOTTEN.value,)
+"""Copy states that no longer stand for anything on the destination: such rows are only
+history and go with an emptied repository. Every other state blocks the delete: live copies,
+``forget_pending`` (the forget may not have run) and ``missing`` (the repository may answer
+again)."""
+
+UNFINISHED = tuple(s.value for s in (*OperationStatus.open(), OperationStatus.UNKNOWN))
+
+
+async def _copies_left(db: Db, repo_ids: list[UUID]) -> int:
+    """Copies and catalog-unknown snapshots (neither removed nor gone, acknowledged or not)
+    that may still be on these repositories."""
+    if not repo_ids:
+        return 0
+    copies = await db.scalar(
+        select(func.count())
+        .select_from(BackupCopy)
+        .where(BackupCopy.repository_id.in_(repo_ids), BackupCopy.status.notin_(COPIES_GONE))
+    )
+    unknown = await db.scalar(
+        select(func.count())
+        .select_from(UnknownSnapshot)
+        .where(
+            UnknownSnapshot.repository_id.in_(repo_ids),
+            UnknownSnapshot.removed_at.is_(None),
+            UnknownSnapshot.gone_at.is_(None),
+        )
+    )
+    return int(copies or 0) + int(unknown or 0)
+
+
+async def _not_busy(db: Db, destination_id: UUID, repo_ids: list[UUID]) -> None:
+    """Refuse while anything may still write to the destination: a destination change from or
+    to it, a lock row, a grant or an unfinished operation on its repositories, or the central's
+    own maintenance of one of them."""
+    busy = "work in progress uses this destination; wait for it to finish"
+    for op in await db.scalars(
+        select(Operation).where(
+            Operation.type == moves.TYPE_CHANGE, Operation.status.in_(moves.OPEN)
+        )
+    ):
+        params = op.params or {}
+        ends = {params.get("from_destination_id"), params.get("to_destination_id")}
+        if str(destination_id) in ends:
+            raise DestinationError(busy, code="destination_in_use")
+    if not repo_ids:
+        return
+    if any(LOCKS.in_maintenance(r) or LOCKS.has_writers(r) for r in repo_ids):
+        raise DestinationError(busy, code="destination_in_use")
+    locked = await db.scalar(
+        select(func.count()).select_from(ResourceLock).where(ResourceLock.resource_id.in_(repo_ids))
+    )
+    running = await db.scalar(
+        select(func.count())
+        .select_from(Operation)
+        .where(Operation.repository_id.in_(repo_ids), Operation.status.in_(UNFINISHED))
+    )
+    if locked or running:
+        raise DestinationError(busy, code="destination_in_use")
+    await _in_use(db, destination_id)
+
+
+async def _remove_repositories(db: Db, repo_ids: list[UUID]) -> None:
+    """Remove emptied repositories (checked by :func:`_copies_left`): the history rows of their
+    removed copies, then the rows themselves. Operations keep their row without the link;
+    grants, maintenance state and unknown-snapshot rows go by their ``ON DELETE CASCADE``."""
+    if not repo_ids:
+        return
+    await db.execute(
+        update(Operation)
+        .where(Operation.repository_id.in_(repo_ids))
+        .values(repository_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    await db.execute(delete(BackupCopy).where(BackupCopy.repository_id.in_(repo_ids)))
+    await db.execute(delete(Repository).where(Repository.id.in_(repo_ids)))
+
+
 @router.delete("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP)
 async def delete_destination(
     destination_id: UUID,
@@ -572,30 +657,18 @@ async def delete_destination(
             raise DestinationError(
                 "type the destination name exactly to confirm", code="name_mismatch", status=422
             )
-        copies = await db.scalar(
-            select(func.count())
-            .select_from(BackupCopy)
-            .join(Repository, Repository.id == BackupCopy.repository_id)
-            .where(
-                Repository.destination_id == row.id,
-                BackupCopy.status.in_(LIVE_COPY_STATES),
-            )
+        repo_ids = list(
+            await db.scalars(select(Repository.id).where(Repository.destination_id == row.id))
         )
-        if copies:
+        left = await _copies_left(db, repo_ids)
+        if left:
             # Copies left there by a destination change (or of stacks still on it) stay listed
-            # and restorable from it (owner decision of 11 Dec).
+            # and restorable from it (owner decision of 11 Dec); copies chosen for removal,
+            # missing ones and snapshots the catalog does not know are not settled yet.
             raise DestinationError(
-                f"{copies} copies are linked to this destination; move them or let retention "
-                "remove them first",
+                f"{left} copies or snapshots are linked to this destination; move them or let "
+                "retention remove them first",
                 code="destination_has_copies",
-            )
-        repos = await db.scalar(
-            select(func.count()).select_from(Repository).where(Repository.destination_id == row.id)
-        )
-        if repos:
-            raise DestinationError(
-                "the destination holds repositories; it cannot be removed",
-                code="destination_has_repositories",
             )
         stacks = await db.scalar(
             select(func.count())
@@ -608,11 +681,15 @@ async def delete_destination(
                 "stacks use this destination; choose another one for them first",
                 code="destination_has_stacks",
             )
+        await _not_busy(db, row.id, repo_ids)
     except DestinationError as err:
         await _refused(db, request, admin, "destination.delete", target, err.code)
         raise
     name = row.name
-    # Links of stacks removed from the catalogue (no repository: checked above).
+    # Repositories emptied by moves (or whose copies retention removed) go with it, and with
+    # them the history rows of copies that no longer exist; operations keep their row.
+    await _remove_repositories(db, repo_ids)
+    # Links of stacks removed from the catalogue.
     await db.execute(delete(StackDestination).where(StackDestination.destination_id == row.id))
     await db.delete(row)
     await step_up.spend(db)

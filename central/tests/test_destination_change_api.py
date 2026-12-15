@@ -21,7 +21,7 @@ from ferryway_central.api.maintenance import _stack_repositories as stack_reposi
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation
 from ferryway_central.db.models_destinations import Repository, RepositoryStatus
-from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.db.models_restore import Restore
 from tests.agents import add_node
 from tests.destinations_fixtures import (
@@ -186,6 +186,50 @@ def test_move_needs_step_up_and_the_stack_name(env: Env) -> None:
         assert not db(select(Operation).where(Operation.type == "destination.change"))
 
 
+async def _opened(runtime: Any, repository_id: UUID) -> None:
+    async with runtime.session_factory() as db:
+        repo = await db.get(Repository, repository_id)
+        assert repo is not None
+        repo.restic_id = "c" * 64  # opened once by restic
+        await db.commit()
+
+
+def test_a_busy_refusal_leaves_the_step_up_code_unspent(env: Env) -> None:
+    old = create_destination(env, local_form(env.work / "nas"))
+    new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    repo_id = ready_repository(env, stack_id, old["id"])
+    a_copy(env, stack_id, repo_id, "a" * 64, "b" * 64)
+    env.call(_opened, env.runtime, repo_id)
+    # A backup holds a shared row on the old repository.
+    backup = Operation(
+        type="backup",
+        node_id=None,
+        stack_id=stack_id,
+        status="running",
+        requested_by="system",
+        deadline_at=utcnow() + timedelta(hours=1),
+        repository_id=repo_id,
+    )
+    row = ResourceLock(
+        resource_type="repository", resource_id=repo_id, operation_id=backup.id, mode="shared"
+    )
+    env.call(_add, env.runtime, backup)
+    env.call(_add, env.runtime, row)
+    url = f"/api/v1/stacks/{stack_id}/destination/move"
+    body = {"destination_id": new["id"], "name": "example"}
+    code = step_up(env.c, env.admin.secret)
+    r = env.client.post(url, json=body, headers=code)
+    assert r.status_code == 409 and r.json()["code"] == "repository_busy", r.text
+    # The same code again: not spent, so the refusal is again the busy repository.
+    r = env.client.post(url, json=body, headers=code)
+    assert r.status_code == 409 and r.json()["code"] == "repository_busy", r.text
+    with session_of(env.client) as db:
+        assert not db(select(Operation).where(Operation.type == "destination.change"))
+        assert [lk.operation_id for lk in db(select(ResourceLock))] == [backup.id]
+
+
 def _restic(repo: Path, password: str, *args: str, stdin: bytes | None = None) -> str:
     assert RESTIC is not None
     env = {"PATH": "/usr/bin:/bin", "HOME": "/tmp", "RESTIC_PASSWORD": password}  # noqa: S108
@@ -284,3 +328,16 @@ def test_move_end_to_end_through_rclone(
         text = json.dumps(logs) + json.dumps(detail) + caplog.text
         assert source_password not in text
         assert keys.repository_password(target.id) not in text
+        # The old destination, emptied by the move and linked to no stack, can be removed:
+        # its repository row and the history of the moved-away copies go with it.
+        r = env.client.request(
+            "DELETE",
+            f"/api/v1/destinations/{old['id']}",
+            json={"name": old["name"]},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 200, r.text
+        with session_of(env.client) as db:
+            assert db(select(Repository).where(Repository.id == source_id)) == []
+            assert db(select(BackupCopy).where(BackupCopy.repository_id == source_id)) == []
+        assert len(env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()) == 2

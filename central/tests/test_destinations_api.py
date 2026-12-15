@@ -286,14 +286,7 @@ def test_repository_creation_and_stack_destination(env: Env) -> None:
         f"/api/v1/stacks/{stack_id}/destination", json={"destination_id": other["id"]}
     )
     assert r.status_code == 200 and r.json()["destination_name"] == "nas-2"
-    # A destination with repositories (or stacks) cannot be removed or re-rooted.
-    r = env.client.request(
-        "DELETE",
-        f"/api/v1/destinations/{dest['id']}",
-        json={"name": "nas-example"},
-        headers=step_up(env.c, env.admin.secret),
-    )
-    assert r.status_code == 409 and r.json()["code"] == "destination_has_repositories"
+    # A destination with repositories cannot be re-rooted.
     r = env.client.patch(
         f"/api/v1/destinations/{dest['id']}",
         json={"root": "elsewhere"},
@@ -303,6 +296,15 @@ def test_repository_creation_and_stack_destination(env: Env) -> None:
     listed = env.client.get(f"/api/v1/repositories?destination_id={dest['id']}").json()
     assert [x["id"] for x in listed] == [repo["id"]] and listed[0]["stack_name"] == "example"
     assert env.client.get(f"/api/v1/destinations/{dest['id']}").json()["repository_count"] == 1
+    # With no stack linked and no copy left it can be removed, its empty repository too.
+    r = env.client.request(
+        "DELETE",
+        f"/api/v1/destinations/{dest['id']}",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
+    assert env.client.get(f"/api/v1/repositories?stack_id={stack_id}").json() == []
 
 
 def test_password_mismatch_is_never_reinitialised(env: Env) -> None:
@@ -768,3 +770,141 @@ def test_pump_survives_an_over_long_log_line(env: Env) -> None:
         return await proc._pump(reader, [])
 
     assert env.call(go) == ["after the long line"]
+
+
+def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) -> None:
+    """Owner decision of 11 Dec, read conservatively: no linked stack and no copy left (live or
+    not settled yet), even when it once held a repository; nothing may still write to it."""
+    from datetime import timedelta
+
+    from sqlalchemy import delete, update
+
+    from ferryway_central.db.models import Operation
+    from ferryway_central.db.models_destinations import Repository
+    from ferryway_central.db.models_maintenance import UnknownSnapshot
+    from ferryway_central.db.models_operations import BackupCopy, ResourceLock
+
+    dest = create_destination(env, local_form(env.work / "nas"))
+    other = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    link_stack(env, stack_id, dest["id"])
+    repo_id = uuid.UUID(_ensure(env, stack_id)["repository"]["id"])
+    r = env.client.put(
+        f"/api/v1/stacks/{stack_id}/destination", json={"destination_id": other["id"]}
+    )
+    assert r.status_code == 200, r.text
+    copy_id, backup_id = uuid.uuid4(), uuid.uuid4()
+
+    async def seed() -> None:
+        async with env.runtime.session_factory() as db:
+            db.add(
+                Operation(
+                    id=backup_id,
+                    type="backup",
+                    node_id=uuid.UUID(node.node_id),
+                    stack_id=stack_id,
+                    status="running",
+                    requested_by="system",
+                    deadline_at=env.c.now + timedelta(hours=1),
+                    repository_id=repo_id,
+                )
+            )
+            db.add(
+                BackupCopy(
+                    id=copy_id,
+                    stack_id=stack_id,
+                    repository_id=repo_id,
+                    kind="manual",
+                    data_snapshot_id="a" * 64,
+                    status="forget_pending",
+                )
+            )
+            await db.commit()
+
+    async def change(statement: Any) -> None:
+        async with env.runtime.session_factory() as db:
+            await db.execute(statement)
+            await db.commit()
+
+    def delete_it() -> Any:
+        return env.client.request(
+            "DELETE",
+            f"/api/v1/destinations/{dest['id']}",
+            json={"name": "nas-example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+
+    def refused(code: str) -> None:
+        r = delete_it()
+        assert r.status_code == 409 and r.json()["code"] == code, r.text
+
+    env.call(seed)
+    # A copy chosen for removal (the forget may not have run) or missing (the repository may
+    # list it again) is not settled.
+    refused("destination_has_copies")
+    env.call(change, update(BackupCopy).values(status="missing"))
+    refused("destination_has_copies")
+    env.call(change, update(BackupCopy).values(status="forgotten"))
+    # A snapshot the catalog does not know, acknowledged or not, is still there.
+
+    async def unknown() -> None:
+        async with env.runtime.session_factory() as db:
+            db.add(UnknownSnapshot(repository_id=repo_id, snapshot_id="b" * 64))
+            await db.commit()
+
+    env.call(unknown)
+    refused("destination_has_copies")
+    env.call(change, update(UnknownSnapshot).values(gone_at=env.c.now))
+    # Work that may still write there: a backup bound to the repository, a lock row on it,
+    # a destination change towards it.
+    refused("destination_in_use")
+    env.call(change, update(Operation).where(Operation.id == backup_id).values(status="succeeded"))
+
+    async def lock_and_move() -> uuid.UUID:
+        async with env.runtime.session_factory() as db:
+            move = Operation(
+                type="destination.change",
+                stack_id=stack_id,
+                status="running",
+                requested_by="test",
+                deadline_at=env.c.now + timedelta(hours=1),
+                params={"from_destination_id": other["id"], "to_destination_id": dest["id"]},
+            )
+            db.add(move)
+            await db.flush()
+            db.add(
+                ResourceLock(
+                    resource_type="repository",
+                    resource_id=repo_id,
+                    operation_id=move.id,
+                    mode="exclusive",
+                )
+            )
+            await db.commit()
+            return move.id
+
+    move_id = env.call(lock_and_move)
+    refused("destination_in_use")
+    env.call(change, delete(ResourceLock))
+    refused("destination_in_use")  # the change still names it
+    env.call(change, update(Operation).where(Operation.id == move_id).values(status="failed"))
+
+    r = delete_it()
+    assert r.status_code == 200, r.text
+    # The repository row and the history of its removed copies go with it; the operations stay.
+    assert rows(env, select(Repository).where(Repository.id == repo_id)) == []
+    assert rows(env, select(BackupCopy).where(BackupCopy.id == copy_id)) == []
+    assert rows(env, select(UnknownSnapshot)) == []
+    backup = rows(env, select(Operation).where(Operation.id == backup_id))[0]
+    assert backup.status == "succeeded" and backup.repository_id is None
+    audit = rows(env, select(AuditEntry).where(AuditEntry.action == "destination.delete"))
+    assert [e.outcome for e in audit][-1] == "success"
+    assert [e.detail.get("reason") for e in audit][:-1] == [
+        "destination_has_copies",
+        "destination_has_copies",
+        "destination_has_copies",
+        "destination_in_use",
+        "destination_in_use",
+        "destination_in_use",
+    ]

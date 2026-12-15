@@ -497,9 +497,9 @@ class Operation(Entity):
     retry_of: Mapped[UUID | None]
     schedule_id: Mapped[UUID | None]
     repository_id: Mapped[UUID | None] = mapped_column(ForeignKey("repositories.id"))
-    """The stack's repository (stage 5) once a long operation is dispatched. No ``ON DELETE``:
-    repositories are never deleted, and SQLite cannot reflect the option of a key added by
-    ``ADD COLUMN`` (revision 0005)."""
+    """The stack's repository (stage 5) once a long operation is dispatched. No ``ON DELETE``
+    (SQLite cannot reflect the option of a key added by ``ADD COLUMN``, revision 0005): the
+    only delete of a repository, with its emptied destination, sets it to null first."""
     copy_kind: Mapped[str | None] = mapped_column(String(16))
     sent_at: Mapped[datetime | None]
     unknown_since: Mapped[datetime | None]
