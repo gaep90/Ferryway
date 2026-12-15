@@ -693,8 +693,8 @@ async def delete_destination(
             # missing ones and snapshots the catalog does not know are not settled yet.
             raise DestinationError(
                 f"{left} copies or snapshots are linked to this destination; move them to "
-                "another destination first (copies kept here by a destination change: switch "
-                "the stack back to this destination keeping its copies, then move them)",
+                "another destination first (copies kept here by a destination change: delete "
+                "them from the stack's page, Destination section)",
                 code="destination_has_copies",
             )
         stacks = await db.scalar(
@@ -891,8 +891,10 @@ class StackDestinationOut(BaseModel):
     change_operation_id: UUID | None = None
     """The destination change in progress, if any."""
     kept_elsewhere: list[dict[str, Any]] = []
-    """``{destination_id, destination_name, copies}`` of the stack's live copies left on other
-    destinations (still listed and restorable from there)."""
+    """``{destination_id, destination_name, copies, missing}`` of the stack's copies left on
+    other destinations: live ones (still listed and restorable from there) and missing ones.
+    An administrator may delete them (``POST /stacks/{id}/old-copies/delete``, owner decision
+    of 15 Dec)."""
 
 
 class StackDestinationIn(Input):
@@ -915,20 +917,21 @@ class MoveOut(BaseModel):
 async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
     link = await db.get(StackDestination, stack_id)
     dest = await db.get(Destination, link.destination_id) if link else None
-    counts: dict[UUID, int] = {
-        repo_dest: int(n)
-        for repo_dest, n in await db.execute(
-            select(Repository.destination_id, func.count(BackupCopy.id))
-            .join(BackupCopy, BackupCopy.repository_id == Repository.id)
-            .where(
-                Repository.stack_id == stack_id,
-                BackupCopy.status.in_(LIVE_COPY_STATES),
-            )
-            .group_by(Repository.destination_id)
+    counts: dict[UUID, int] = {}
+    missing: dict[UUID, int] = {}
+    for repo_dest, copy_status, n in await db.execute(
+        select(Repository.destination_id, BackupCopy.status, func.count(BackupCopy.id))
+        .join(BackupCopy, BackupCopy.repository_id == Repository.id)
+        .where(
+            Repository.stack_id == stack_id,
+            BackupCopy.status.in_((*LIVE_COPY_STATES, CopyStatus.MISSING.value)),
         )
-    }
+        .group_by(Repository.destination_id, BackupCopy.status)
+    ):
+        into = missing if copy_status == CopyStatus.MISSING.value else counts
+        into[repo_dest] = into.get(repo_dest, 0) + int(n)
     elsewhere = []
-    for other_id, n in sorted(counts.items(), key=lambda kv: str(kv[0])):
+    for other_id in sorted(set(counts) | set(missing), key=str):
         if dest is not None and other_id == dest.id:
             continue
         other = await db.get(Destination, other_id)
@@ -936,7 +939,8 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
             {
                 "destination_id": str(other_id),
                 "destination_name": other.name if other else "",
-                "copies": n,
+                "copies": counts.get(other_id, 0),
+                "missing": missing.get(other_id, 0),
             }
         )
     change = await moves.open_change(db, stack_id)

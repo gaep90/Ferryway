@@ -30,7 +30,7 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Stack, User
+from ferryway_central.db.models import Operation, OperationStatus, Outcome, Stack, User
 from ferryway_central.db.models_destinations import (
     Destination,
     Repository,
@@ -44,9 +44,12 @@ from ferryway_central.db.models_maintenance import (
     RetentionPolicyRow,
     UnknownSnapshot,
 )
-from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy
+from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
 from ferryway_central.deps import get_runtime
+from ferryway_central.destinations import grants
+from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.maintenance import check as checks
+from ferryway_central.maintenance import locks as maintenance_locks
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.maintenance import settings as ms
 from ferryway_central.maintenance import state as st
@@ -54,10 +57,12 @@ from ferryway_central.maintenance import unknown as unknowns
 from ferryway_central.maintenance.hooks import TargetRef
 from ferryway_central.maintenance.prune import NOT_PRUNED
 from ferryway_central.maintenance.service import MaintenanceError, MaintenanceService
+from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
 
 router = APIRouter(tags=["maintenance"], dependencies=[Depends(require_ready)])
+UNFINISHED = tuple(s.value for s in (*OperationStatus.open(), OperationStatus.UNKNOWN))
 RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
 
 
@@ -549,6 +554,170 @@ async def delete_copy(
         "copy.delete",
         f"copy:{copy_id}",
         {"stack": str(stack.id), "operation": str(job.operation_id)},
+    )
+    await db.commit()
+    return OperationStarted(operation_id=job.operation_id)
+
+
+# --- copies left on an old destination -------------------------------------------------------
+
+
+class OldCopiesIn(Input):
+    destination_id: UUID
+    """The old destination: not the stack's current one."""
+    name: Annotated[str, Field(min_length=1, max_length=255)]
+    """The stack name, typed again."""
+
+
+async def _repository_busy(db: AsyncSession, repository_id: UUID) -> str | None:
+    """``busy`` or ``outcome_unknown`` while anything holds or waits for the repository: the
+    central's own work on it (maintenance, a writer), a grant, a lock row, an operation on it
+    not finished (a queued forget included) or with an unknown outcome."""
+    if LOCKS.in_maintenance(repository_id) or LOCKS.has_writers(repository_id):
+        return "busy"
+    if await grants.held_on_repository(db, repository_id):
+        return "busy"
+    problem = await maintenance_locks.repository_problem(db, repository_id, UUID(int=0))
+    if problem is not None:
+        return problem
+    statuses = set(
+        await db.scalars(
+            select(Operation.status).where(
+                Operation.repository_id == repository_id,
+                Operation.status.in_(UNFINISHED),
+            )
+        )
+    )
+    if OperationStatus.UNKNOWN.value in statuses:
+        return "outcome_unknown"
+    return "busy" if statuses else None
+
+
+async def _audit_refused(
+    db: AsyncSession, request: Request, user: User, target: str, code: str
+) -> None:
+    actor, name = user.id, user.username
+    await db.rollback()
+    await audit.record(
+        db,
+        action=OLD_COPIES_ACTION,
+        outcome=Outcome.FAILURE,
+        actor=actor,
+        actor_name=name,
+        target=target,
+        ip=client_ip(request),
+        detail={"reason": code},
+    )
+    await db.commit()
+
+
+OLD_COPIES_ACTION = "stack.old_copies.delete"
+
+
+@router.post(
+    "/stacks/{stack_id}/old-copies/delete",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_admin), Depends(require_step_up)],
+)
+async def delete_old_copies(
+    stack_id: UUID,
+    body: OldCopiesIn,
+    request: Request,
+    admin: AdminUser,
+    step_up: StepUpCode,
+    db: Db,
+    runtime: RuntimeDep,
+    service: Service,
+) -> OperationStarted:
+    """Delete the copies a destination change left on an old destination (owner decision of
+    15 Dec): retention keeps the newest of them there, so they never go by themselves. Every
+    copy of the stack on that destination is forgotten, the protected ones too, then the
+    repository is pruned; the destination can then be deleted once nothing else is on it.
+    Admin role, the stack name typed again and a step-up code; refused while the repository is
+    in use. Runs as a ``forget`` operation (trigger ``old_copies``)."""
+    target = f"stack:{stack_id}"
+    actor = admin.id
+    try:
+        stack = await _stack(db, stack_id)
+        if stack.deleted_at is not None:
+            raise StackError("stack not found", status=404, code="not_found")
+        _typed(body.name, stack)
+        link = await db.get(StackDestination, stack_id)
+        if link is not None and link.destination_id == body.destination_id:
+            raise StackError(
+                "this is the stack's current destination: its copies there follow retention",
+                code="current_destination",
+            )
+        repo = await moves.repository_of(db, stack_id, body.destination_id)
+        rows = (
+            list(
+                await db.scalars(
+                    select(BackupCopy).where(
+                        BackupCopy.repository_id == repo.id,
+                        BackupCopy.status.in_((*LIVE_COPY_STATES, CopyStatus.MISSING.value)),
+                    )
+                )
+            )
+            if repo is not None
+            else []
+        )
+        if repo is None or not rows:
+            raise StackError("the stack has no copies on this destination", code="no_old_copies")
+        pinned = sum(1 for c in rows if c.pinned and c.status in LIVE_COPY_STATES)
+        if pinned:
+            raise StackError(
+                f"{pinned} copies on this destination are pinned: unpin them first",
+                code="copy_pinned",
+            )
+        in_use = await runtime.copies_in_use.open_copies(db, repo.id)
+        if any(c.id in in_use for c in rows):
+            raise StackError("a restore is using a copy on this destination", code="copy_in_use")
+        if any(c.status == CopyStatus.META_PENDING.value for c in rows):
+            raise StackError(
+                "the metadata of a copy on this destination is still being written; try "
+                "again later",
+                code="copy_meta_pending",
+            )
+        if await moves.open_change(db, stack_id) is not None:
+            raise StackError(
+                "a destination change of this stack is in progress",
+                code="destination_change_running",
+            )
+        problem = await _repository_busy(db, repo.id)
+        if problem is not None:
+            raise StackError(
+                "the repository on this destination is in use; try again when the work on it "
+                "has finished",
+                code="repository_busy" if problem == "busy" else problem,
+            )
+        try:  # asked before the code is spent: a refusal leaves it usable
+            await service.refuse_if_held(db)
+        except MaintenanceError as err:
+            raise _refused(err) from None
+        repository_id, count = repo.id, len(rows)
+        await db.commit()
+        try:
+            # The code is spent in the transaction that creates the operation.
+            job = await service.request_old_copies(
+                repository_id, str(actor), on_created=step_up.spend
+            )
+        except MaintenanceError as err:
+            raise _refused(err) from None
+    except StackError as err:
+        await _audit_refused(db, request, admin, target, err.code)
+        raise
+    await _audit(
+        db,
+        request,
+        admin,
+        OLD_COPIES_ACTION,
+        target,
+        {
+            "destination": str(body.destination_id),
+            "repository": str(repository_id),
+            "copies": count,
+            "operation": str(job.operation_id),
+        },
     )
     await db.commit()
     return OperationStarted(operation_id=job.operation_id)

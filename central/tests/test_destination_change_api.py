@@ -2,7 +2,9 @@
 needs a choice; "keep" leaves the copies listed and restorable on the old destination and
 blocks its removal; "move" needs the admin role, a step-up code and the stack name. With real
 rclone and restic (``./dev py-test-restic``) a move runs end to end through the central's own
-rclone remotes: two local destinations, two derived passwords."""
+rclone remotes: two local destinations, two derived passwords. The copies a "keep" left
+behind are deleted by hand (owner decision of 15 Dec), the protected newest one too, after
+which the old destination can be removed."""
 
 import json
 import os
@@ -19,7 +21,7 @@ from sqlalchemy import select
 
 from ferryway_central.api.maintenance import _stack_repositories as stack_repositories
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Operation
+from ferryway_central.db.models import AuditEntry, Operation
 from ferryway_central.db.models_destinations import Repository, RepositoryStatus
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.db.models_restore import Restore
@@ -114,7 +116,7 @@ def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
     out = r.json()
     assert out["destination_name"] == "nas-2" and out["copies"] == 0
     assert out["kept_elsewhere"] == [
-        {"destination_id": old["id"], "destination_name": "nas-example", "copies": 1}
+        {"destination_id": old["id"], "destination_name": "nas-example", "copies": 1, "missing": 0}
     ]
     # The copy keeps its repository, is still listed with its destination and restorable.
     copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
@@ -377,3 +379,186 @@ def test_move_end_to_end_through_rclone(
             assert db(select(Repository).where(Repository.id == source_id)) == []
             assert db(select(BackupCopy).where(BackupCopy.repository_id == source_id)) == []
         assert len(env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()) == 2
+
+
+async def _set_copy(runtime: Any, copy_id: UUID, values: dict[str, Any]) -> None:
+    async with runtime.session_factory() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None
+        for key, value in values.items():
+            setattr(copy, key, value)
+        await db.commit()
+
+
+def test_old_copies_delete_refusals(env: Env) -> None:
+    old = create_destination(env, local_form(env.work / "nas"))
+    new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    stack_id = add_stack(env, node.node_id)
+    repo_id = ready_repository(env, stack_id, old["id"])
+    copy_id = a_copy(env, stack_id, repo_id, "a" * 64, "b" * 64)
+    url = f"/api/v1/stacks/{stack_id}/old-copies/delete"
+    body = {"destination_id": old["id"], "name": "example"}
+
+    def ask(payload: dict[str, Any]) -> Any:
+        return env.client.post(url, json=payload, headers=step_up(env.c, env.admin.secret))
+
+    # Still the current destination: its copies follow retention.
+    r = ask(body)
+    assert r.status_code == 409 and r.json()["code"] == "current_destination", r.text
+    r = env.client.put(
+        f"/api/v1/stacks/{stack_id}/destination",
+        json={"destination_id": new["id"], "keep_copies": True},
+    )
+    assert r.status_code == 200, r.text
+    # A step-up code and the stack name typed again.
+    r = env.client.post(url, json=body)
+    assert r.status_code in (401, 403), r.text
+    r = ask({**body, "name": "other"})
+    assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
+    r = ask({**body, "destination_id": new["id"]})
+    assert r.status_code == 409 and r.json()["code"] == "current_destination"
+    # A pinned copy is unpinned first; one whose metadata is being written waits.
+    env.call(_set_copy, env.runtime, copy_id, {"pinned": True})
+    r = ask(body)
+    assert r.status_code == 409 and r.json()["code"] == "copy_pinned"
+    env.call(_set_copy, env.runtime, copy_id, {"pinned": False, "status": "meta_pending"})
+    r = ask(body)
+    assert r.status_code == 409 and r.json()["code"] == "copy_meta_pending"
+    env.call(_set_copy, env.runtime, copy_id, {"status": "ok"})
+    # Busy: a backup holds a shared row; the code stays unspent and nothing is queued.
+    backup = Operation(
+        type="backup",
+        node_id=None,
+        stack_id=stack_id,
+        status="running",
+        requested_by="system",
+        deadline_at=utcnow() + timedelta(hours=1),
+        repository_id=repo_id,
+    )
+    row = ResourceLock(
+        resource_type="repository", resource_id=repo_id, operation_id=backup.id, mode="shared"
+    )
+    env.call(_add, env.runtime, backup)
+    env.call(_add, env.runtime, row)
+    code = step_up(env.c, env.admin.secret)
+    for _ in range(2):
+        r = env.client.post(url, json=body, headers=code)
+        assert r.status_code == 409 and r.json()["code"] == "repository_busy", r.text
+    with session_of(env.client) as db:
+        assert not db(select(Operation).where(Operation.type == "forget"))
+        refusals = db(
+            select(AuditEntry).where(
+                AuditEntry.action == "stack.old_copies.delete", AuditEntry.outcome == "failure"
+            )
+        )
+        assert {e.detail["reason"] for e in refusals} >= {
+            "current_destination",
+            "name_mismatch",
+            "copy_pinned",
+            "repository_busy",
+        }
+    # Nothing left there: nothing to delete.
+    env.call(_set_copy, env.runtime, copy_id, {"status": "forgotten"})
+    r = ask(body)
+    assert r.status_code == 409 and r.json()["code"] == "no_old_copies"
+
+
+@pytest.mark.skipif(
+    not (RESTIC and RCLONE), reason="restic and rclone not available (./dev py-test-restic)"
+)
+def test_old_copies_deleted_then_the_old_destination_removed(
+    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+) -> None:
+    assert RESTIC is not None and RCLONE is not None
+    with central(
+        tmp_path, database_url, caplog, c, rclone=Path(RCLONE), restic=Path(RESTIC)
+    ) as env:
+        old = create_destination(env, local_form(env.work / "nas"))
+        new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
+        node = add_node(env.client, env.agent, env.c, env.admin)
+        stack_id = add_stack(env, node.node_id)
+        link_stack(env, stack_id, old["id"])
+        r = env.client.post("/api/v1/repositories", json={"stack_id": str(stack_id)})
+        assert r.status_code == 200 and r.json()["repository"]["status"] == "ready", r.text
+        source_id = UUID(r.json()["repository"]["id"])
+        source_path = env.work / "nas" / "ferryway" / "repos" / str(source_id)
+        source_password = env.runtime.keys.repository_password(source_id)
+        old_copies = []
+        for n in range(2):
+            out = _restic(
+                source_path,
+                source_password,
+                "backup",
+                "--stdin",
+                "--stdin-filename",
+                "data",
+                "--json",
+                "--host",
+                node.node_id,
+                "--tag",
+                f"fw-stack={stack_id}",
+                stdin=os.urandom(4000 + n),
+            )
+            sid = next(
+                json.loads(line)["snapshot_id"] for line in out.splitlines() if '"summary"' in line
+            )
+            old_copies.append(a_copy(env, stack_id, source_id, sid, None))
+        url = f"/api/v1/stacks/{stack_id}/destination"
+        r = env.client.put(url, json={"destination_id": new["id"], "keep_copies": True})
+        assert r.status_code == 200, r.text
+        # A copy on the new destination (catalog row only): never touched.
+        new_repo = Repository(
+            stack_id=stack_id, destination_id=UUID(new["id"]), status=RepositoryStatus.READY.value
+        )
+        new_repo.path = f"repos/{new_repo.id}"
+        env.call(_add, env.runtime, new_repo)
+        current = a_copy(env, stack_id, new_repo.id, "c" * 64, "d" * 64)
+        # The newest old copy is protected by retention: a delete by hand refuses it.
+        copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
+        newest = next(x for x in copies if x["id"] == str(old_copies[-1]))
+        assert newest["retention_state"] == "kept"
+        r = env.client.post(
+            f"/api/v1/stacks/{stack_id}/old-copies/delete",
+            json={"destination_id": old["id"], "name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        op_id = r.json()["operation_id"]
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            detail = env.client.get(f"/api/v1/operations/{op_id}").json()
+            if detail["state"] not in ("waiting", "running"):
+                break
+            time.sleep(0.2)
+        assert detail["state"] == "succeeded", detail
+        assert detail["type"] == "forget" and detail["node_id"] is None
+        assert [(s["name"], s["state"]) for s in detail["steps"]] == [
+            ("forget", "done"),
+            ("prune", "done"),
+        ]
+        assert detail["steps"][0]["message"] == "old_copies_deleted:2"
+        listed = env.client.get(f"/api/v1/operations?stack_id={stack_id}&type=forget").json()
+        assert [o["id"] for o in listed["items"]] == [op_id]
+        assert json.loads(_restic(source_path, source_password, "snapshots", "--json")) == []
+        with session_of(env.client) as db:
+            rows = db(select(BackupCopy).where(BackupCopy.stack_id == stack_id))
+            states = {row.id: row.status for row in rows}
+            (entry,) = db(
+                select(AuditEntry).where(
+                    AuditEntry.action == "stack.old_copies.delete",
+                    AuditEntry.outcome == "success",
+                )
+            )
+        assert states == {old_copies[0]: "forgotten", old_copies[1]: "forgotten", current: "ok"}
+        assert entry.detail["operation"] == op_id and entry.detail["copies"] == 2
+        assert env.client.get(url).json()["kept_elsewhere"] == []
+        assert source_password not in caplog.text
+        # The old destination, linked to no stack and emptied, can be removed now.
+        r = env.client.request(
+            "DELETE",
+            f"/api/v1/destinations/{old['id']}",
+            json={"name": old["name"]},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 200, r.text
