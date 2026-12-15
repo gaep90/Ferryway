@@ -6,6 +6,7 @@ import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
 import { ApiError } from "@/api/client";
 import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { errorKey } from "@/lib/errors";
 import { routes } from "@/router";
 import { useAuthStore } from "@/stores/auth";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -337,7 +338,13 @@ describe("stack destination change with copies", () => {
     // A plain save is not offered: the copies need a choice.
     expect(w.find('[data-testid="stack-destination-save"]').exists()).toBe(false);
     expect(w.get('[data-testid="stack-destination-choice"]').text()).toContain("What happens to the 3 copies on nas-example?");
+    // Nothing is chosen beforehand: the apply button waits for the administrator's choice.
+    expect((w.get('[data-testid="choice-move"]').element as HTMLInputElement).checked).toBe(false);
+    expect((w.get('[data-testid="choice-keep"]').element as HTMLInputElement).checked).toBe(false);
+    expect(w.get('[data-testid="stack-destination-apply"]').attributes("disabled")).toBeDefined();
+    expect(w.find('[data-testid="choice-name"]').exists()).toBe(false);
     await w.get('[data-testid="choice-keep"]').setValue(true);
+    expect(w.get('[data-testid="stack-destination-apply"]').attributes("disabled")).toBeUndefined();
     await w.get('[data-testid="stack-destination-apply"]').trigger("click");
     await flushPromises();
     expect(api.find("PUT", `/stacks/${stackId}/destination`)[0]!.body).toEqual({ destination_id: OTHER.id, keep_copies: true });
@@ -355,6 +362,7 @@ describe("stack destination change with copies", () => {
         { status: 202, body: { operation_id: opId } },
       ],
     });
+    await w.get('[data-testid="choice-move"]').setValue(true);
     await w.get('[data-testid="choice-name"]').setValue("exemple");
     await w.get('[data-testid="stack-destination-apply"]').trigger("click");
     await flushPromises();
@@ -414,5 +422,10 @@ describe("destination helpers", () => {
     expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
       "destinations.errors.repositoriesNotFound",
     );
+    expect(destinationErrorKey(new ApiError(409, "backup_in_progress"))).toBe("destinations.change.errors.backupInProgress");
+    expect(destinationErrorKey(new ApiError(409, "recovery_hold"))).toBe("destinations.change.errors.recoveryHold");
+    expect(destinationErrorKey(new ApiError(409, "destination_change_running"))).toBe("destinations.change.errors.running");
+    // A restore start refused while the copies move (generic error table).
+    expect(errorKey(new ApiError(409, "destination_change_running"))).toBe("errors.destinationChangeRunning");
   });
 });

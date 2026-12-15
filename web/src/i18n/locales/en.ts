@@ -73,6 +73,7 @@ const en = {
     network: "Ferryway did not answer. Check your network connection and that the service is running, then try again.",
     server: "Ferryway hit an internal error and did not complete the request. Try again; if it keeps happening, check the service log.",
     unknown: "Something unexpected happened and the request did not complete. Reload the page and try again.",
+    destinationChangeRunning: "The stack's copies are moving to another destination. Try again when the move has finished.",
     invalidInput: "Ferryway did not accept the data sent. Check the fields and try again.",
     forbidden: "Your role does not allow this action. Ask an administrator if you need it.",
     notFound: "The item no longer exists. Reload the page to see the current list.",
@@ -1127,6 +1128,8 @@ const en = {
         copyInUse: "A restore in progress uses one of the copies. Move them when it has finished.",
         outcomeUnknown: "An operation on one of the two repositories has an unknown outcome. Close it on the Activity page first.",
         tooLate: "The copies have already moved; only the removal of the old ones is left, so the change cannot be cancelled.",
+        backupInProgress: "A backup of this stack is writing to its current destination. Change the destination when it has finished.",
+        recoveryHold: "This central was rebuilt from a catalog copy: copies are not moved until an administrator confirms that the old central is off.",
       },
     },
     warnings: {
@@ -1141,7 +1144,7 @@ const en = {
       hostKeyRequired: "Run the test and confirm the server host key before saving.",
       roleNotSupported: "Only primary destinations are available in this version.",
       inUse: "Operations are using this destination. Wait for them to finish, then try again.",
-      hasRepositories: "This destination holds repositories: it cannot be removed and its folder cannot change.",
+      hasRepositories: "This destination holds repositories: its folder cannot change.",
       hasStacks: "Stacks use this destination. Choose another destination for them first.",
       nameMismatch: "The name does not match. Type the destination name exactly.",
       stackHasNoDestination: "Choose a destination for this stack first.",
@@ -1360,6 +1363,13 @@ const en = {
       skipped_queue_expired: "The round skipped this backup: the node stayed busy with other work for too long. Run it now if needed.",
       skipped_central_restarted: "The round skipped this backup: the central restarted before it could start. Run it now if needed.",
       skipped_request_failed: "The round skipped this backup: it could not be queued. The central's log has the details.",
+    },
+    /** Reasons of a destination change whose text differs from the shared one above. */
+    changeReasons: {
+      interrupted: "The central restarted before the move could start. Nothing changed; start the move again.",
+      link_changed: "The stack's destination was changed by another request while the copies were copied. Nothing changed on the old destination; what was copied was removed again.",
+      recovery_hold:
+        "This move was open in the catalog the central was rebuilt from. It was closed without touching either destination: check both, then start a new move if needed.",
     },
     cancel: {
       button: "Cancel",

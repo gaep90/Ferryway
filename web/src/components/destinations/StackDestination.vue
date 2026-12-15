@@ -33,7 +33,8 @@ const keptElsewhere = ref<KeptElsewhere[]>([]);
 const loaded = ref(false);
 const busy = ref(false);
 const message = ref<{ ok: boolean; text: string } | null>(null);
-const choice = ref<"move" | "keep">("move");
+// Nothing chosen beforehand: the administrator chooses each time (owner decision of 11 Dec).
+const choice = ref<"move" | "keep" | null>(null);
 const typedName = ref("");
 const nameError = ref("");
 const stepUpOpen = ref(false);
@@ -73,6 +74,7 @@ const names = computed(() => ({ n: copies.value, from: currentName.value, to: ch
 
 async function save() {
   if (!chosen.value || chosen.value === current.value) return;
+  if (needsChoice.value && choice.value === null) return;
   message.value = null;
   if (needsChoice.value && choice.value === "move") {
     if (typedName.value !== props.stackName) {
@@ -184,6 +186,7 @@ async function createRepository() {
           />
           <UiButton
             :loading="busy"
+            :disabled="choice === null"
             :variant="choice === 'move' ? 'danger' : 'primary'"
             data-testid="stack-destination-apply"
             @click="save"

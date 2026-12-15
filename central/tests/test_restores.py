@@ -1979,3 +1979,95 @@ def test_admin_closed_origin_stop_leaves_start_anyway(env: Env) -> None:
         pump([a, b], lambda: bool(a.of_type("stack.start")))
         start = a.of_type("stack.start")[0].stack_start
         assert start.mode == pb.STACK_START_MODE_HELD and start.hold_operation_id == str(stop)
+
+
+# --- destination change (owner decision of 11 Dec) ---------------------------------------------
+
+
+def _open_change(env: Env, status: str = "running") -> UUID:
+    """A destination change of the stack still in progress (its copies are moving)."""
+    runtime = runtime_of(env.client)
+
+    async def go() -> UUID:
+        async with runtime.session_factory() as db:
+            op = Operation(
+                type="destination.change",
+                stack_id=UUID(env.stack_id()),
+                status=status,
+                requested_by="test",
+                deadline_at=env.c.now + timedelta(days=1),
+            )
+            db.add(op)
+            await db.commit()
+            return op.id
+
+    result: UUID = call(env.client, go)
+    return result
+
+
+def test_no_restore_starts_while_the_copies_move(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        change = _open_change(env)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "skip_safety_copy": True},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 409 and r.json()["code"] == "destination_change_running", r.text
+        assert env.restore(rid)["state"] == "ready"
+        assert not a.of_type("stack.stop")
+
+        async def close() -> None:
+            async with runtime_of(env.client).session_factory() as db:
+                op = await db.get(Operation, change)
+                assert op is not None
+                op.status = "succeeded"
+                await db.commit()
+
+        call(env.client, close)
+        env.c.advance(seconds=31)  # a new step-up code
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "skip_safety_copy": True},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        assert run_to_end(env, [a], rid)["run_state"] == "succeeded"
+
+
+def test_a_started_restore_whose_copy_moved_stops_before_the_stack(env: Env) -> None:
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        # The parent waits for the node: the start raced a move whose switch then re-pointed
+        # the copy to new snapshots.
+        blocker = _hold_node(env, UUID(node.node_id))
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example", "skip_safety_copy": True},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        for _ in range(10):
+            a.step(0.05)
+
+        async def repoint() -> None:
+            async with runtime_of(env.client).session_factory() as db:
+                copy = await db.get(BackupCopy, copy_id)
+                assert copy is not None
+                copy.data_snapshot_id = "e" * 64
+                await db.commit()
+
+        call(env.client, repoint)
+        _release_node(env, blocker)
+        body = run_to_end(env, [a], rid)
+        assert body["run_state"] == "failed" and body["failure_reason"] == "preflight_stale", body
+        assert not a.of_type("stack.stop") and not a.of_type("restore.data")

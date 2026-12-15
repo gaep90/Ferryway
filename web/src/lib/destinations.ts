@@ -248,6 +248,8 @@ const CODES: Record<string, string> = {
   copy_in_use: "destinations.change.errors.copyInUse",
   outcome_unknown: "destinations.change.errors.outcomeUnknown",
   too_late: "destinations.change.errors.tooLate",
+  backup_in_progress: "destinations.change.errors.backupInProgress",
+  recovery_hold: "destinations.change.errors.recoveryHold",
 };
 
 /** Message key of an error in the destination flows. */

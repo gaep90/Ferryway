@@ -72,6 +72,7 @@ const it: MessageSchema = {
     network: "Ferryway non ha risposto. Controlla la connessione di rete e che il servizio sia attivo, poi riprova.",
     server: "Ferryway ha avuto un errore interno e non ha completato la richiesta. Riprova; se succede ancora, guarda il log del servizio.",
     unknown: "È successo qualcosa di imprevisto e la richiesta non è stata completata. Ricarica la pagina e riprova.",
+    destinationChangeRunning: "Le copie dello stack si stanno spostando su un'altra destinazione. Riprova quando lo spostamento è finito.",
     invalidInput: "Ferryway non ha accettato i dati inviati. Controlla i campi e riprova.",
     forbidden: "Il tuo ruolo non permette questa azione. Se ti serve, chiedi a un amministratore.",
     notFound: "L'elemento non esiste più. Ricarica la pagina per vedere l'elenco aggiornato.",
@@ -1126,6 +1127,8 @@ const it: MessageSchema = {
         copyInUse: "Un ripristino in corso usa una delle copie. Spostale quando è finito.",
         outcomeUnknown: "Un'operazione su uno dei due repository ha esito sconosciuto. Prima chiudila dalla pagina Attività.",
         tooLate: "Le copie sono già state spostate; manca solo la rimozione di quelle vecchie, quindi il cambio non si può annullare.",
+        backupInProgress: "Un backup di questo stack sta scrivendo sulla destinazione attuale. Cambia destinazione quando è finito.",
+        recoveryHold: "Questo centrale è stato ricostruito da una copia del catalogo: le copie non si spostano finché un amministratore non conferma che il vecchio centrale è spento.",
       },
     },
     warnings: {
@@ -1140,7 +1143,7 @@ const it: MessageSchema = {
       hostKeyRequired: "Fai la prova e conferma la chiave del server prima di salvare.",
       roleNotSupported: "In questa versione ci sono solo destinazioni principali.",
       inUse: "Alcune operazioni stanno usando questa destinazione. Aspetta che finiscano e riprova.",
-      hasRepositories: "Questa destinazione contiene repository: non si può eliminare e la sua cartella non può cambiare.",
+      hasRepositories: "Questa destinazione contiene repository: la sua cartella non può cambiare.",
       hasStacks: "Alcuni stack usano questa destinazione. Prima scegli per loro un'altra destinazione.",
       nameMismatch: "Il nome non corrisponde. Scrivi esattamente il nome della destinazione.",
       stackHasNoDestination: "Prima scegli una destinazione per questo stack.",
@@ -1359,6 +1362,13 @@ const it: MessageSchema = {
       skipped_queue_expired: "Il giro ha saltato questo backup: il nodo è rimasto occupato con altro lavoro troppo a lungo. Eseguilo adesso se serve.",
       skipped_central_restarted: "Il giro ha saltato questo backup: il centrale si è riavviato prima che partisse. Eseguilo adesso se serve.",
       skipped_request_failed: "Il giro ha saltato questo backup: non è stato possibile metterlo in coda. I dettagli sono nel log del centrale.",
+    },
+    /** Reasons of a destination change whose text differs from the shared one above. */
+    changeReasons: {
+      interrupted: "Il centrale si è riavviato prima che lo spostamento potesse partire. Non è cambiato nulla; avvia di nuovo lo spostamento.",
+      link_changed: "La destinazione dello stack è stata cambiata da un'altra richiesta mentre le copie venivano copiate. Sulla vecchia destinazione non è cambiato nulla; quanto copiato è stato rimosso.",
+      recovery_hold:
+        "Questo spostamento era aperto nel catalogo da cui è stato ricostruito il centrale. È stato chiuso senza toccare nessuna delle due destinazioni: controllale entrambe, poi avvia un nuovo spostamento se serve.",
     },
     cancel: {
       button: "Annulla",

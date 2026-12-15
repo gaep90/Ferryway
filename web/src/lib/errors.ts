@@ -27,6 +27,8 @@ const CODE_KEYS: Record<string, string> = {
   current_password_wrong: "errors.currentPasswordWrong",
   last_admin: "errors.lastAdmin",
   not_found: "errors.notFound",
+  // A restore cannot start while the stack's copies move (owner decision of 11 Dec).
+  destination_change_running: "errors.destinationChangeRunning",
   login_failed: "errors.badCredentials",
   code_rejected: "errors.codeRejected",
   challenge_gone: "errors.challengeExpired",
