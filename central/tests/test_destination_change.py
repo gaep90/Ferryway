@@ -1152,6 +1152,12 @@ async def test_a_move_racing_the_delete_of_its_destination_is_refused(
 
     monkeypatch.setattr(repositories, "repository_row", racing)
     svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    if when == "before":  # refused by the foreign key already, not by the later re-check
+
+        async def unreachable(*_args: Any) -> None:
+            raise AssertionError("the insert should have been refused")
+
+        monkeypatch.setattr(svc, "_target_still_there", unreachable)
     with pytest.raises(DestinationError) as err:
         await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
     assert err.value.code == "destination_removed" and err.value.status == 409

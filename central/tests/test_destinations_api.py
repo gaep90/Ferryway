@@ -618,6 +618,40 @@ def test_readiness_observed_before_a_test_keeps_its_result(env: Env) -> None:
     assert view["status"] == "ok" and view["last_error"] is None
 
 
+def test_a_delayed_readiness_callback_leaves_a_newer_test_result(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The order of the intermittent failure, forced through the real callback: rclone is
+    ready, its "up" write is held back, a failing test is stored, then the write runs."""
+    import asyncio
+    import threading
+
+    entered, released, done = threading.Event(), threading.Event(), threading.Event()
+    real = supervisor.RcloneSupervisor._set_state
+
+    async def held_back(self: Any, destination_id: uuid.UUID, up: bool, *args: Any) -> None:
+        first = up and not entered.is_set()
+        if first:
+            entered.set()
+            while not released.is_set():
+                await asyncio.sleep(0.01)
+        try:
+            await real(self, destination_id, up, *args)
+        finally:
+            if first:
+                done.set()
+
+    monkeypatch.setattr(supervisor.RcloneSupervisor, "_set_state", held_back)
+    out = create_destination(env, smb_form())
+    wait_until(entered.is_set)
+    env.call(_set_wrong_password, env, out["id"])
+    assert env.client.post(f"/api/v1/destinations/{out['id']}/test").json()["ok"] is False
+    released.set()
+    wait_until(done.is_set)
+    view = env.client.get(f"/api/v1/destinations/{out['id']}").json()
+    assert view["status"] == "failing" and view["last_error"]
+
+
 async def _set_wrong_password(env: Env, destination_id: str) -> None:
     from ferryway_central.destinations import kinds, store
 
