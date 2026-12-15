@@ -419,6 +419,83 @@ async def test_move_copies_verifies_switches_and_removes_the_old_ones(setup: Set
 
 
 @needs_restic
+async def test_move_of_real_empty_definition_only_snapshots(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    """Definition-only copies (owner decision of 11 Dec) as the central writes them
+    (:func:`metadata.write_empty_data`: an empty tree) next to a copy with data: moved with
+    ``restic copy``, verified by the move's ``check --read-data``, and readable there."""
+    from types import SimpleNamespace
+
+    from ferryway_central.backup import metadata
+    from ferryway_central.restic import ResticProcess
+
+    assert RESTIC is not None
+    s = await make_setup(session_factory, tmp_path, copies=1)
+    password = s.access.password(s.source)
+    process = ResticProcess(
+        str(s.access.path(s.source)),
+        {"RESTIC_PASSWORD": password},
+        program=RESTIC,
+        extra_args=("--no-cache",),
+    )
+
+    class Storage:
+        def restic(self, repository_id: UUID) -> ResticProcess:
+            assert repository_id == s.source
+            return process
+
+    tree = tmp_path / "metadata"
+    central: Any = SimpleNamespace(
+        backup_storage=Storage(), settings=SimpleNamespace(metadata_dir=tree)
+    )
+    empty: dict[UUID, tuple[str, str]] = {}
+    for n in (1, 2):
+        at = T0 + timedelta(days=n)
+        copy_id, op_id = await add_copy(s.world, at, data_id=f"{n:064x}")
+        summary = await metadata.write_empty_data(
+            central, s.source, host=str(s.node_id), stack_id=s.stack_id, op_tag=str(op_id)
+        )
+        tags = [f"fw-stack={s.stack_id}", f"fw-op={op_id}", "fw-kind=meta"]
+        meta = backup(s.access, s.source, at, os.urandom(80), tags, s.node_id)
+        data = str(summary["snapshot_id"])
+        async with s.sessions() as db:
+            copy = await db.get(BackupCopy, copy_id)
+            assert copy is not None
+            copy.data_snapshot_id, copy.meta_snapshot_id = data, meta
+            copy.definition_only = True
+            await db.commit()
+        empty[copy_id] = (data, meta)
+    old_snaps = {x["id"]: x for x in s.access.snapshots(s.source)}
+    svc = DestinationChangeService(s.runtime)  # type: ignore[arg-type]
+    op = await moved(s, svc)
+    assert op.status == "succeeded", (op.failure_reason, op.result)
+    assert await steps_of(s, op.id) == dict.fromkeys(
+        ("prepare", "copy", "verify", "switch", "cleanup"), "done"
+    )
+    assert op.result is not None and op.result["moved"] == 3
+    target = await s.target()
+    assert target is not None and target.status == "ready"
+    new_snaps = {x["id"]: x for x in s.access.snapshots(target.id)}
+    live = {c.id: c for c in await copies_of(s) if c.status == "ok"}
+    for copy_id, (data, meta) in empty.items():
+        copy = live[copy_id]
+        assert copy.definition_only and copy.repository_id == target.id
+        moved_data = new_snaps[copy.data_snapshot_id]
+        assert moved_data["original"] == data and moved_data["tree"] == old_snaps[data]["tree"]
+        assert new_snaps[copy.meta_snapshot_id]["original"] == meta
+        # Still empty there: directories only.
+        listing = s.access.run(target.id, "ls", "--json", copy.data_snapshot_id)
+        lines = [json.loads(line) for line in listing.splitlines() if line.strip()]
+        nodes = [x for x in lines if "node" in (x.get("struct_type"), x.get("message_type"))]
+        assert nodes and all(n.get("type") == "dir" for n in nodes)
+    # The whole new repository reads back.
+    s.access.run(target.id, "check", "--read-data")
+    assert s.access.snapshots(s.source) == []
+    assert await locks_left(s) == 0
+
+
+@needs_restic
 async def test_a_second_move_follows_the_first_original(setup: Setup) -> None:
     """Moving back and forth: the copies of copies keep naming the first snapshot."""
     s = setup
@@ -1116,6 +1193,49 @@ async def test_a_move_waits_for_a_backup_bound_to_the_old_repository(w: Open) ->
     assert await _rows(w) == 0
     async with w.runtime.session_factory() as db:
         assert await moves.open_change(db, w.stack_id) is None
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+async def test_a_move_racing_the_delete_of_its_destination_is_refused(
+    w: Open, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    """The new destination is deleted (with its empty repository row) after the request's
+    checks and before its operation exists: before the target row is looked up (the insert
+    hits the foreign key) or right after. A 409 refusal, nothing left behind."""
+    real = repositories.repository_row
+
+    async def delete_destination() -> None:
+        async with w.runtime.session_factory() as db:
+            await db.delete(await db.get(Repository, w.target))
+            await db.flush()
+            await db.delete(await db.get(Destination, w.new_dest))
+            await db.commit()
+
+    async def racing(runtime: Any, stack_id: UUID, destination_id: UUID) -> Repository:
+        if when == "before":
+            await delete_destination()
+        row = await real(runtime, stack_id, destination_id)
+        if when == "after":
+            await delete_destination()
+        return row
+
+    monkeypatch.setattr(repositories, "repository_row", racing)
+    svc = DestinationChangeService(w.runtime)  # type: ignore[arg-type]
+    if when == "before":  # refused by the foreign key already, not by the later re-check
+
+        async def unreachable(*_args: Any) -> None:
+            raise AssertionError("the insert should have been refused")
+
+        monkeypatch.setattr(svc, "_target_still_there", unreachable)
+    with pytest.raises(DestinationError) as err:
+        await svc.request_move(w.stack_id, w.new_dest, requested_by="test")
+    assert err.value.code == "destination_removed" and err.value.status == 409
+    assert await _rows(w) == 0
+    async with w.runtime.session_factory() as db:
+        assert await moves.open_change(db, w.stack_id) is None
+        changes = await db.scalars(select(Operation).where(Operation.type == moves.TYPE_CHANGE))
+        assert list(changes) == []
+    assert not LOCKS.in_maintenance(w.source) and not LOCKS.in_maintenance(w.target)
 
 
 # --- with real restic: a racing link change, unusable destinations, a running copy stopped --

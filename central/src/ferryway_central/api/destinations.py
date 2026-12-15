@@ -12,6 +12,8 @@ Phase 1 accepts only ``primary`` destinations (a second destination is phase 3, 
 of 10 Dec); several may exist and each stack uses exactly one.
 """
 
+import contextlib
+from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -78,6 +80,11 @@ def _tools(runtime: Runtime) -> rclone.Tools:
 def _supervisor(runtime: Runtime) -> RcloneSupervisor | None:
     sup: RcloneSupervisor | None = getattr(runtime, "destinations", None)
     return sup
+
+
+@contextlib.asynccontextmanager
+async def _no_supervisor() -> AsyncIterator[None]:
+    yield
 
 
 # --- schemas -----------------------------------------------------------------------------
@@ -735,25 +742,30 @@ async def test_destination(
     s = store.settings_of(keys, row)
     await db.commit()
     result = await probe.probe(_tools(runtime), s)
-    row = await _get(db, destination_id)
-    _record_test(row, result)
-    if row.enabled:
-        status = DestinationStatus.OK if result.ok else DestinationStatus.FAILING
-        if row.status != status.value:
-            row.status = status.value
-            row.status_since = utcnow()
-        failed = next((st for st in result.steps if not st.ok), None)
-        row.last_error = None if result.ok else (failed.message if failed else "test failed")
-    await _audit(
-        db,
-        request,
-        admin,
-        "destination.test",
-        target,
-        {"name": row.name, "ok": result.ok},
-        Outcome.SUCCESS if result.ok else Outcome.FAILURE,
-    )
-    await db.commit()
+    sup = _supervisor(runtime)
+    # Stored under the supervisor's state lock: rclone's readiness, observed before, cannot
+    # overwrite this result afterwards.
+    recording = sup.recording_test(destination_id) if sup is not None else _no_supervisor()
+    async with recording:
+        row = await _get(db, destination_id)
+        _record_test(row, result)
+        if row.enabled:
+            status = DestinationStatus.OK if result.ok else DestinationStatus.FAILING
+            if row.status != status.value:
+                row.status = status.value
+                row.status_since = utcnow()
+            failed = next((st for st in result.steps if not st.ok), None)
+            row.last_error = None if result.ok else (failed.message if failed else "test failed")
+        await _audit(
+            db,
+            request,
+            admin,
+            "destination.test",
+            target,
+            {"name": row.name, "ok": result.ok},
+            Outcome.SUCCESS if result.ok else Outcome.FAILURE,
+        )
+        await db.commit()
     return _test_out(result)
 
 

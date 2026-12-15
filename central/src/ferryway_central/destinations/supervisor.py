@@ -22,6 +22,10 @@ destination (specification: the central runs the rclone processes; owner decisio
 
 A restart fails every backup in flight on that destination (D2: append-only refuses the
 retried upload), so changes to a destination in use are refused by the API.
+
+A readiness event never erases a newer test result: the process notes how many tests the API
+had recorded before it probes the socket, and the "up" state is dropped when a test was stored
+since (:meth:`RcloneSupervisor.recording_test` and the state hook share one lock).
 """
 
 import asyncio
@@ -34,7 +38,7 @@ import re
 import secrets
 import signal
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
@@ -104,7 +108,9 @@ async def socket_answers(path: Path, timeout: float = 2.0) -> bool:
     return line.startswith(b"HTTP/")
 
 
-StateHook = Callable[[UUID, bool, str | None], Awaitable[None]]
+StateHook = Callable[[UUID, bool, str | None, int | None], Awaitable[None]]
+"""``(destination id, up, error, tests seen)``: ``tests seen`` is the API's test count noted
+before readiness was observed (None: apply unconditionally)."""
 
 
 class RcloneProcess:
@@ -117,12 +123,14 @@ class RcloneProcess:
         name: str,
         settings: kinds.Settings,
         on_state: StateHook,
+        tests_seen: Callable[[UUID], int] | None = None,
     ) -> None:
         self.tools = tools
         self.id = destination_id
         self.name = name
         self.settings = settings
         self.on_state = on_state
+        self.tests_seen = tests_seen
         self.socket = tools.socket(destination_id)
         self.up = False
         self.restarts = 0
@@ -168,12 +176,14 @@ class RcloneProcess:
         while time.monotonic() < deadline:
             if self._proc is None or self._proc.returncode is not None:
                 return
+            # Noted before the probe: a test stored while or after rclone answers is newer.
+            seen = self.tests_seen(self.id) if self.tests_seen is not None else None
             if await socket_answers(self.socket):
                 self.up = True
                 self._failing_reported = False
                 log.info("rclone for destination %s is ready", self.name)
                 try:
-                    await self.on_state(self.id, True, None)
+                    await self.on_state(self.id, True, None, seen)
                 except Exception:
                     log.exception("could not record the state of destination %s", self.name)
                 return
@@ -259,7 +269,7 @@ class RcloneProcess:
                 # destination_unreachable and raise "backup failed"; the catalog copy to it
                 # raises "catalog copy failed".
                 try:
-                    await self.on_state(self.id, False, self.last_error)
+                    await self.on_state(self.id, False, self.last_error, None)
                 except Exception:
                     log.exception("could not record the state of destination %s", self.name)
             delay = random.uniform(0, backoff)  # noqa: S311 - jitter, not a secret
@@ -296,8 +306,34 @@ class RcloneSupervisor:
         self.processes: dict[UUID, RcloneProcess] = {}
         self._lock = asyncio.Lock()
         self.versions: dict[str, str | None] = {}
+        self._state_lock = asyncio.Lock()
+        self._tests: dict[UUID, int] = {}
 
-    async def _set_state(self, destination_id: UUID, up: bool, error: str | None) -> None:
+    def tests_recorded(self, destination_id: UUID) -> int:
+        """How many test results the API stored for the destination since startup."""
+        return self._tests.get(destination_id, 0)
+
+    @contextlib.asynccontextmanager
+    async def recording_test(self, destination_id: UUID) -> AsyncIterator[None]:
+        """Held by the API while it stores a test result (up to the commit): a readiness
+        event observed before it then leaves the result in place."""
+        async with self._state_lock:
+            self._tests[destination_id] = self._tests.get(destination_id, 0) + 1
+            yield
+
+    async def _set_state(
+        self, destination_id: UUID, up: bool, error: str | None, seen: int | None = None
+    ) -> None:
+        async with self._state_lock:
+            if up and seen is not None and self.tests_recorded(destination_id) != seen:
+                log.info(
+                    "destination %s: a test result newer than rclone's readiness is kept",
+                    destination_id,
+                )
+                return
+            await self._write_state(destination_id, up, error)
+
+    async def _write_state(self, destination_id: UUID, up: bool, error: str | None) -> None:
         async with self.runtime.session_factory() as db:
             row = await db.get(Destination, destination_id)
             if row is None or not row.enabled:
@@ -342,7 +378,9 @@ class RcloneSupervisor:
                     return
                 settings = store.settings_of(keys, row)
                 name = row.name
-            proc = RcloneProcess(self.tools, destination_id, name, settings, self._set_state)
+            proc = RcloneProcess(
+                self.tools, destination_id, name, settings, self._set_state, self.tests_recorded
+            )
             self.processes[destination_id] = proc
             proc.start()
 

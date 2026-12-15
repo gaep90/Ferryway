@@ -71,6 +71,7 @@ from ferryway_central.maintenance import settings as ms
 from ferryway_central.maintenance import state as st
 from ferryway_central.maintenance.hooks import TargetRef
 from ferryway_central.maintenance.locks import BusyError, hold
+from ferryway_central.moves.service import TYPE_CHANGE
 from ferryway_central.recovery import hold as recovery_hold
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import ScheduleTimes, check_runs, next_run_after
@@ -82,6 +83,9 @@ TYPE_FORGET = "forget"
 TYPE_PRUNE = "prune"
 TYPE_CHECK = "check"
 CENTRAL_TYPES = (TYPE_MAINTENANCE, TYPE_FORGET, TYPE_PRUNE, TYPE_CHECK)
+PURGED_TYPES = (*CENTRAL_TYPES, TYPE_CHANGE)
+"""Central operations the hourly purge removes 180 days after they ended: the maintenance
+ones and the destination changes (owner decision of 11 Dec), which no other purge covers."""
 CHILD_STEPS = ((TYPE_FORGET, 1), (TYPE_PRUNE, 2), (TYPE_CHECK, 3))
 
 TICK = timedelta(seconds=30)
@@ -1057,7 +1061,8 @@ class MaintenanceService:
         return len(ops)
 
     async def purge(self, now: datetime | None = None) -> dict[str, int]:
-        """Forgotten copies, passes and maintenance operations older than 180 days."""
+        """Forgotten copies, passes, maintenance operations and destination changes older
+        than 180 days."""
         now = now or utcnow()
         cutoff = now - HISTORY
         async with self.runtime.session_factory() as db:
@@ -1070,7 +1075,7 @@ class MaintenanceService:
             ops = list(
                 await db.scalars(
                     select(Operation.id).where(
-                        Operation.type.in_(CENTRAL_TYPES),
+                        Operation.type.in_(PURGED_TYPES),
                         Operation.node_id.is_(None),
                         Operation.status.in_(FINAL_OPS),
                         Operation.finished_at < cutoff,

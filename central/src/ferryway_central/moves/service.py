@@ -617,6 +617,13 @@ class DestinationChangeService:
                     code="repository_busy" if err.reason == "busy" else "outcome_unknown",
                 ) from None
             raise
+        try:
+            await self._target_still_there(destination_id, target.id)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await self._release(op_id, repository_ids)
+            await self._withdraw(op_id, fresh)
+            raise
         if on_created is not None:
             try:
                 async with self.runtime.session_factory() as db:
@@ -629,6 +636,19 @@ class DestinationChangeService:
                 raise
         self._spawn(op_id)
         return op_id
+
+    async def _target_still_there(self, destination_id: UUID, repository_id: UUID) -> None:
+        """A delete of the new destination that ran before the operation was stored (it is
+        refused once the operation exists) took the destination and its empty repository row
+        with it: refused as ``destination_removed``."""
+        async with self.runtime.session_factory() as db:
+            dest = await db.get(Destination, destination_id)
+            repo = await db.get(Repository, repository_id)
+            if dest is None or repo is None or repo.destination_id != destination_id:
+                raise DestinationError(
+                    "the destination was removed meanwhile",
+                    code=repositories.DESTINATION_REMOVED,
+                )
 
     async def _withdraw(self, op_id: UUID, fresh_repository_id: UUID | None = None) -> None:
         """Remove a request that did not start (its lock rows, steps and operation), and the

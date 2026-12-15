@@ -81,6 +81,7 @@ Refused (409 unless noted) when:
 | `backup_in_progress` | a backup of the stack already bound to the old repository is still `pending` (sent, running and unknown ones hold the locks): a definition-only copy is written by the central while its operation stays `pending`, so after a restart its snapshot may be in the old repository with no copy row yet, and the plan would leave it behind |
 | `repository_busy`, `outcome_unknown` | either repository lock is not free (see Locks) |
 | `recovery_hold` | the central was rebuilt from the catalog and the hold is set (see Recovery hold) |
+| `destination_removed` | the new destination was deleted after the checks and before the operation existed (a delete is refused once it exists); nothing is left behind |
 
 `PUT` without `keep_copies` on a stack with live copies on its current destination answers 409
 `stack_has_copies`: the choice is never implicit. A stack whose current repository holds no live
@@ -422,7 +423,7 @@ Sources:
 - Timings on remote destinations (SMB, SFTP, FTP, S3) are not measured; the 24 h limits are
   first values.
 - Moves of very large repositories read every copied pack once more for the verification.
-- `destination.change` operations are not purged after 180 days (stage 9 purges its own types,
-  stage 6 backups): to add with the next purge change.
+- `destination.change` operations that ended over 180 days ago are purged with their steps and
+  logs by the stage 9 hourly purge (`maintenance.purge_history`), like its own types.
 - The CA list for a destination with its own CA and one with public certificates follows
   rclone's source (`fs/fshttp`); it has not been run against a TLS destination with 1.76.1.

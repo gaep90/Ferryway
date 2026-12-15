@@ -250,6 +250,7 @@ const CODES: Record<string, string> = {
   too_late: "destinations.change.errors.tooLate",
   backup_in_progress: "destinations.change.errors.backupInProgress",
   recovery_hold: "destinations.change.errors.recoveryHold",
+  destination_removed: "destinations.change.errors.destinationRemoved",
 };
 
 /** Message key of an error in the destination flows. */
