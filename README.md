@@ -125,4 +125,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-License to be announced.
+Ferryway is free software under the GNU Affero General Public License, version 3.
+See [LICENSE](LICENSE). The third-party programs shipped in the images (restic, rclone,
+Compose) keep their own licences.

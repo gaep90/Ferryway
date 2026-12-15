@@ -9,8 +9,8 @@ sviluppo e criteri di accettazione" (phase 1 content and the 18 phase 1 acceptan
 P1–P18 here in the order the specification lists them). Owner decisions used: phased development,
 phase 1 = nodes, agents, backup and restore (4 Dec); interface in English and Italian from the
 first version (10 Dec); secure defaults and nothing installation-specific in the code (1 Dec);
-SECURITY page with private reporting (1 Dec); copyleft licence still to be checked by a lawyer
-(1 Dec); anonymous telemetry present but off by default (4 Dec), and phase 3 by the phase table;
+SECURITY page with private reporting (1 Dec); copyleft licence AGPL v3 (1 Dec,
+legal check confirmed 15 Dec); anonymous telemetry present but off by default (4 Dec), and phase 3 by the phase table;
 restic 0.20.0, rclone 1.76.1, Portainer LTS 2.45.x and 2.39.x, Docker Engine 28 minimum (10 Dec);
 the specification and analysis stay out of the repository (10 Dec).
 
@@ -543,7 +543,7 @@ phase 2/3 items read Planned; references to stage numbers leave the public docs 
 | `SECURITY.md` | Private reporting through the repository's private advisory function, first response within 7 days, supported versions: the latest 0.x minor, what to include, no public issues | – |
 | `CHANGELOG.md` | Keep-a-Changelog sections; `0.1.0` entry with features by area and tool versions | Heading matches `VERSION` |
 | `THIRD-PARTY-NOTICES.md` | Generated (Images) | Not stale |
-| `LICENSE` | Not added in phase 1 (legal check pending, owner decision of 1 Dec) | – |
+| `LICENSE` | GNU AGPL v3, the official text from gnu.org (legal check done, owner decision of 15 Dec) | – |
 
 Automated doc checks (Python tests, run by `./dev test`):
 - Relative links and `#anchors` in every tracked Markdown file resolve.
