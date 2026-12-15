@@ -262,7 +262,7 @@ describe("destinations page", () => {
     expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-nas-off"]').exists()).toBe(true);
     await w.get('[data-testid="destination-forget-ftp-plain"]').trigger("click");
-    expect(w.text()).toContain("the copies of 3 stacks");
+    expect(w.text()).toContain("stacks with copies there: 3");
     expect(w.text()).toContain("The files on it are not touched");
     await w.get('[data-testid="typed-name"]').setValue("ftp-plain");
     await submit(w, "typed-submit");

@@ -95,7 +95,7 @@ forgotten.
   (with copies, choose **Keep them on**: the copies stay on the old destination and are
   forgotten with it).
 - No work may use it: a destination change from or to it, a backup, a restore, maintenance.
-  An operation whose outcome is unknown counts as work: close it on the Activity page first.
+  A backup whose outcome is unknown counts as work: close it from its operation page first.
 
 ## Repositories
 

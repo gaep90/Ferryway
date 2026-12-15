@@ -1126,7 +1126,7 @@ const it: MessageSchema = {
     forget: {
       title: "Togli {name} dal catalogo",
       intro:
-        "Per una destinazione non più raggiungibile, per esempio un NAS dismesso. Ferryway dimentica tutte le copie che elenca lì (le copie di {n} stack, anche quelle da conservare per sempre), gli snapshot sconosciuti e i repository, poi elimina la destinazione. I file su di essa non vengono toccati, ma quelle copie non si possono più ripristinare da Ferryway. Non si può annullare. Nessuno stack deve usare la destinazione e non deve esserci lavoro in corso su di essa.",
+        "Per una destinazione non più raggiungibile, per esempio un NAS dismesso. Ferryway dimentica tutte le copie che elenca lì (anche quelle da conservare per sempre; stack con copie lì: {n}), gli snapshot sconosciuti e i repository, poi elimina la destinazione. I file su di essa non vengono toccati, ma quelle copie non si possono più ripristinare da Ferryway. Non si può annullare. Nessuno stack deve usare la destinazione e non deve esserci lavoro in corso su di essa.",
       label: "Scrivi {name} per confermare",
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Togliere dal catalogo {name} e tutte le copie elencate su di essa. I file su di essa non vengono toccati.",

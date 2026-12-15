@@ -1000,10 +1000,6 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
     stack_id = add_stack(env, node.node_id)
     link_stack(env, stack_id, dest["id"])
     repo_id = uuid.UUID(_ensure(env, stack_id)["repository"]["id"])
-    # The stack moved on keeping its copies there; a second stack still uses the destination.
-    link_stack(env, stack_id, other["id"])
-    still = add_stack(env, node.node_id, name="still")
-    link_stack(env, still, dest["id"])
     copies = {s: uuid.uuid4() for s in ("ok", "forget_pending", "missing", "forgotten")}
     backup_id, restore_op_id = uuid.uuid4(), uuid.uuid4()
     url = f"/api/v1/destinations/{dest['id']}/forget"
@@ -1035,6 +1031,18 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
                     )
                 )
             db.add(UnknownSnapshot(repository_id=repo_id, snapshot_id="e" * 64))
+            for key, event in (
+                (f"repository:{repo_id}", "integrity_check_failed"),
+                (f"repository:{repo_id}:snapshot:{'e' * 64}", "unknown_copy"),
+                (f"destination:{dest['id']}", "destination_almost_full"),
+                (f"catalog:{dest['id']}", "catalog_copy_failed"),
+                (f"destination:{other['id']}", "destination_almost_full"),
+            ):
+                db.add(Alert(event=event, severity="high", key=key))
+            await db.commit()
+
+    async def seed_restore() -> None:
+        async with env.runtime.session_factory() as db:
             # A started restore of a copy there, waiting with its locks released: its parent
             # operation names no repository.
             db.add(
@@ -1062,14 +1070,6 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
                     expires_at=env.c.now + timedelta(hours=1),
                 )
             )
-            for key, event in (
-                (f"repository:{repo_id}", "integrity_check_failed"),
-                (f"repository:{repo_id}:snapshot:{'e' * 64}", "unknown_copy"),
-                (f"destination:{dest['id']}", "destination_almost_full"),
-                (f"catalog:{dest['id']}", "catalog_copy_failed"),
-                (f"destination:{other['id']}", "destination_almost_full"),
-            ):
-                db.add(Alert(event=event, severity="high", key=key))
             await db.commit()
 
     async def change(statement: Any) -> None:
@@ -1117,16 +1117,20 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
         .values(status="failing", last_error="unreachable"),
     )
     refused("destination_has_stacks")
-    env.call(
-        change,
-        update(StackDestination)
-        .where(StackDestination.stack_id == still)
-        .values(destination_id=uuid.UUID(other["id"])),
+    # The stack moves on keeping its copies on the unreachable destination: nothing is read
+    # there, the copies are forgotten with it.
+    r = env.client.put(
+        f"/api/v1/stacks/{stack_id}/destination",
+        json={"destination_id": other["id"], "keep_copies": True},
     )
+    assert r.status_code == 200, r.text
+    (link,) = rows(env, select(StackDestination).where(StackDestination.stack_id == stack_id))
+    assert str(link.destination_id) == other["id"]
     # Work that may still use it: a backup bound to the repository, a started restore of one
     # of its copies, a lock row, a destination change from it.
     refused("destination_in_use")
     env.call(change, update(Operation).where(Operation.id == backup_id).values(status="failed"))
+    env.call(seed_restore)
     refused("destination_in_use")
     env.call(change, update(Operation).where(Operation.id == restore_op_id).values(status="failed"))
 

@@ -1127,7 +1127,7 @@ const en = {
     forget: {
       title: "Remove {name} from the catalog",
       intro:
-        "For a destination that can no longer be reached, for example a NAS taken out of service. Ferryway forgets every copy it lists there (the copies of {n} stacks, also the ones kept forever), the unknown snapshots and the repositories, then removes the destination. The files on it are not touched, but those copies can no longer be restored from Ferryway. This cannot be undone. No stack may use the destination and no work may be running on it.",
+        "For a destination that can no longer be reached, for example a NAS taken out of service. Ferryway forgets every copy it lists there (also the ones kept forever; stacks with copies there: {n}), the unknown snapshots and the repositories, then removes the destination. The files on it are not touched, but those copies can no longer be restored from Ferryway. This cannot be undone. No stack may use the destination and no work may be running on it.",
       label: "Type {name} to confirm",
       mismatch: "The name does not match {name}.",
       summary: "Remove {name} and every copy listed on it from the catalog. The files on it are not touched.",
