@@ -294,6 +294,76 @@ def test_in_place_with_safety_copy(env: Env) -> None:
         assert "restore.start" in actions and "restore.end" in actions
 
 
+def test_in_place_of_a_kept_copy_takes_its_safety_copy_on_the_current_destination(
+    env: Env,
+) -> None:
+    """A copy kept on the stack's older destination after a "keep" destination change (owner
+    decision of 11 Dec) is restored in place: the safety copy goes to the stack's current
+    repository, which the restore locks with the old one, and the restore runs to the end."""
+    from ferryway_central.db.models_destinations import (
+        Destination,
+        DestinationKind,
+        Repository,
+        RepositoryStatus,
+    )
+    from ferryway_central.db.models_operations import LockResource
+    from ferryway_central.ids import uuid7
+
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        runtime = runtime_of(env.client)
+        stack_id = UUID(env.stack_id())
+        kept_repo = uuid7()
+
+        async def old_destination() -> None:
+            async with runtime.session_factory() as db:
+                dest = Destination(
+                    id=uuid7(),
+                    name="nas-old-example",
+                    kind=DestinationKind.LOCAL.value,
+                    params={"path": "/srv/backups-old-example"},
+                )
+                db.add(dest)
+                await db.flush()
+                db.add(
+                    Repository(
+                        id=kept_repo,
+                        stack_id=stack_id,
+                        destination_id=dest.id,
+                        path=f"repos/{kept_repo}",
+                        status=RepositoryStatus.READY.value,
+                    )
+                )
+                await db.commit()
+
+        call(env.client, old_destination)
+        copy_id = add_copy(env.client, repo_id=kept_repo)
+        a = FakeAgent(ws)
+        rid = plan(env, [a], stack_id=env.stack_id(), copy_id=str(copy_id), mode="in_place")
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        seen: set[UUID] = set()
+
+        def ended() -> bool:
+            for lk in env.rows(select(ResourceLock)):
+                if lk.resource_type == LockResource.REPOSITORY.value:
+                    seen.add(lk.resource_id)
+            return env.restore(rid)["run_state"] in ("succeeded", "failed", "cancelled")
+
+        pump([a], ended, 30.0)
+        body = env.restore(rid)
+        assert body["run_state"] == "succeeded", body
+        assert {kept_repo, REPO_ID} <= seen, seen
+        safety = env.rows(select(BackupCopy).where(BackupCopy.kind == "pre_restore"))
+        assert len(safety) == 1 and safety[0].repository_id == REPO_ID
+        assert a.of_type("restore.data") and not env.rows(select(ResourceLock))
+
+
 def _exclude_data(env: Env) -> None:
     stack = env.client.get(f"/api/v1/stacks/{env.stack_id()}").json()
     for comp in stack["components"]:

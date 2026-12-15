@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, settings_store
 from ferryway_central.backup import locks
+from ferryway_central.backup.storage import StorageError
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import (
@@ -1295,10 +1296,26 @@ class RestoreService(ChildLifecycle):
         r.step = step
         await self._set_step(db, r.operation_id, step, StepState.RUNNING)
 
+    async def _safety_copy_repository(self, restore_id: UUID) -> UUID | None:
+        """The repository the safety copy of an in-place restore will write to: the stack's
+        current one, which differs from the restored copy's after a "keep" destination
+        change. ``None`` without a safety copy, or when the stack has no usable destination
+        (the safety copy then fails on its own)."""
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            if r is None or r.mode != RestoreMode.IN_PLACE.value or r.skip_safety_copy:
+                return None
+            stack_id = r.stack_id
+        try:
+            return (await self.runtime.backup_storage.repository_for(stack_id)).id
+        except StorageError:
+            return None
+
     async def _begin(self, restore_id: UUID) -> bool:
         """Leave ``waiting``: all locks in one transaction, the waiting backups of the stack
         skipped, the recheck, the reservation of the expected key (mode 3)."""
         now = utcnow()
+        safety_repo = await self._safety_copy_repository(restore_id)
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id, with_for_update=True)
             assert r is not None and r.operation_id is not None
@@ -1339,6 +1356,10 @@ class RestoreService(ChildLifecycle):
                     wanted.append((LockResource.NODE, r.source_node_id, LockMode.EXCLUSIVE))
             if r.repository_id is not None:
                 wanted.append((LockResource.REPOSITORY, r.repository_id, LockMode.SHARED))
+            if safety_repo is not None and safety_repo != r.repository_id:
+                # A copy kept on an older destination (owner decision of 11 Dec): the safety
+                # copy goes to the stack's current repository, which the parent must hold.
+                wanted.append((LockResource.REPOSITORY, safety_repo, LockMode.SHARED))
             if not await locks.try_acquire(db, parent.id, wanted):
                 await db.rollback()
                 return False
