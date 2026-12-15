@@ -404,9 +404,7 @@ def test_safety_copy_fails_at_once_when_the_destination_changed_after_the_start(
         safety = env.rows(
             select(Operation).where(Operation.type == "backup", Operation.parent_id.is_not(None))
         )
-        assert [(o.status, o.failure_reason) for o in safety] == [
-            ("failed", "destination_changed")
-        ]
+        assert [(o.status, o.failure_reason) for o in safety] == [("failed", "destination_changed")]
         assert not a.of_type("stack.stop") and not a.of_type("restore.data")
         assert not env.rows(select(ResourceLock))
 

@@ -1307,9 +1307,11 @@ class RestoreService(ChildLifecycle):
                 return None
             stack_id = r.stack_id
         try:
-            return (await self.runtime.backup_storage.repository_for(stack_id)).id
+            ref = await self.runtime.backup_storage.repository_for(stack_id)
         except StorageError:
             return None
+        repository_id: UUID = ref.id
+        return repository_id
 
     async def _begin(self, restore_id: UUID) -> bool:
         """Leave ``waiting``: all locks in one transaction, the waiting backups of the stack
