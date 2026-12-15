@@ -294,8 +294,15 @@ what to do with them, every time:
   cancelled until the copies switch over (nothing changes on the old destination before that).
   Backups of the stack wait while it runs.
 - **Keep them** on the old destination: they stay in the stack's list of copies and can still
-  be restored from there; new backups go to the new destination. A destination that still holds
-  copies cannot be deleted.
+  be restored from there; new backups go to the new destination.
+
+Neither option is chosen beforehand. While the copies move, a restore of the stack cannot
+start.
+
+A destination can be deleted when no stack uses it and no copy is left on it, also when it once
+held copies that were moved away; its empty repositories are removed from Ferryway with it (the
+files on the destination stay). While work still uses it (a move from or to it, a backup, a
+restore, maintenance) the delete is refused; try again when it has finished.
 
 ### Backups (planned)
 

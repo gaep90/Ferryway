@@ -295,10 +295,10 @@ def pair_command(target: Command, source: Command) -> Command:
 
     rclone has one CA setting for the process (``RCLONE_CA_CERT``, a list read as CSV from the
     environment), and a CA given there replaces the system's roots instead of adding to them
-    (checked with rclone 1.76.1). So the setting lists every CA the two sides need: both files
-    when both destinations have their own CA; when only one has, its file and the system's
-    bundle (:func:`system_ca_bundle`), or the side with public certificates would trust
-    nothing."""
+    (rclone ``fs/fshttp``: ``--ca-cert`` builds a new pool). So the setting lists every CA the
+    two sides need: both files when both destinations have their own CA; when only one has,
+    its file and the system's bundle (:func:`system_ca_bundle`), or the side with public
+    certificates would trust nothing."""
     source_location = _repository_of(source)
     env = dict(target.env)
     rename = source_location.startswith(f"rclone:{RCLONE_TARGET}:")
