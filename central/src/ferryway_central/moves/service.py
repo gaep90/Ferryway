@@ -575,7 +575,11 @@ class DestinationChangeService:
                     code="backup_in_progress",
                 )
             from_id, source_id = link.destination_id, source.id
+            target_existed = target is not None
         target = await repositories.repository_row(self.runtime, stack_id, destination_id)
+        # A row this request created is removed again if the request does not start: an empty
+        # row would block edits of the destination's folder (``destination_has_repositories``).
+        fresh = None if target_existed else target.id
         now = utcnow()
         async with self.runtime.session_factory() as db:
             op = Operation(
@@ -605,7 +609,7 @@ class DestinationChangeService:
         try:
             await self._take(op_id, repository_ids)
         except BaseException as err:
-            await self._withdraw(op_id)
+            await self._withdraw(op_id, fresh)
             if isinstance(err, BusyError):
                 raise DestinationError(
                     "a backup, restore or maintenance is using one of the two repositories; "
@@ -621,19 +625,23 @@ class DestinationChangeService:
             except BaseException:
                 with contextlib.suppress(Exception):
                     await self._release(op_id, repository_ids)
-                await self._withdraw(op_id)
+                await self._withdraw(op_id, fresh)
                 raise
         self._spawn(op_id)
         return op_id
 
-    async def _withdraw(self, op_id: UUID) -> None:
-        """Remove a request that did not start (its lock rows, steps and operation). A failure
-        here is logged: the next start fails the operation, which never left ``pending``."""
+    async def _withdraw(self, op_id: UUID, fresh_repository_id: UUID | None = None) -> None:
+        """Remove a request that did not start (its lock rows, steps and operation), and the
+        target repository row it created while nothing else uses it yet (never initialised, no
+        copy, no lock, no operation). A failure here is logged: the next start fails the
+        operation, which never left ``pending``."""
         try:
             async with self.runtime.session_factory() as db:
                 await db.execute(delete(ResourceLock).where(ResourceLock.operation_id == op_id))
                 await db.execute(delete(OperationStep).where(OperationStep.operation_id == op_id))
                 await db.execute(delete(Operation).where(Operation.id == op_id))
+                if fresh_repository_id is not None:
+                    await _remove_unused_repository(db, fresh_repository_id)
                 await db.commit()
         except Exception:
             log.exception("destination change %s: the refused request could not be removed", op_id)
@@ -1399,3 +1407,27 @@ class DestinationChangeService:
                 detail={"operation": str(op_id), "state": status.value, "reason": reason},
             )
             await db.commit()
+
+
+async def _remove_unused_repository(db: AsyncSession, repository_id: UUID) -> None:
+    """Delete a repository row that nothing uses: never initialised, no copy, no lock row and
+    no operation (row-locked first on PostgreSQL, as every repository lock taker does)."""
+    row = await db.scalar(
+        select(Repository).where(Repository.id == repository_id).with_for_update()
+    )
+    if (
+        row is None
+        or row.restic_id is not None
+        or LOCKS.has_writers(repository_id)
+        or LOCKS.in_maintenance(repository_id)
+    ):
+        return
+    for model, column in (
+        (BackupCopy, BackupCopy.repository_id),
+        (ResourceLock, ResourceLock.resource_id),
+        (Operation, Operation.repository_id),
+    ):
+        used = await db.scalar(select(func.count()).select_from(model).where(column == repository_id))
+        if used:
+            return
+    await db.delete(row)
