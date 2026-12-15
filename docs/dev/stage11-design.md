@@ -156,7 +156,8 @@ Technical points settled here (no owner decision needed).
     `POST /api/v1/recovery/hold/confirm` (Resolved 22).
 16. **Offline tool.** `ferryway-recover repo-password --repository <uuid>` (stage 2) and
     `catalog-password` (new). No extraction command: plain `restic dump` gives the catalog JSON.
-    `docs/recovery.md` documents the procedure with the catalog and without it (the folder names
+    `docs/recovery.md` (since moved to the user manual, `docs/manual/recovery.md`; the old
+    file points there) documents the procedure with the catalog and without it (the folder names
     under `repos/` are the repository ids), down to one volume restored with plain restic and
     copied into a Docker volume; that procedure was run end to end with restic 0.20.0 and a local
     folder (10 Dec). The data snapshot layout (`/data/...`, stage 6 B4) and the manifest lookup
