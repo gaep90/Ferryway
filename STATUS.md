@@ -384,6 +384,11 @@ Still open from 14–15 Dec:
   `./dev go-it-restore` skips the Compose recreate check unless `FW_IT_COMPOSE` is set.
 - Web: one 990 kB JavaScript chunk (code splitting later); npm warns that the indirect
   dependency `glob@13.0.7` is deprecated.
+- `./dev py-test` (16 Dec, branch `v0-notices`, 2 workers, host load 10–12): one failure of
+  `test_backup.py::test_reused_snapshot_id_is_not_recorded`: the second manual backup was
+  accepted (202) but not sent to the fake agent within the 5 s frame timeout (no "sent to
+  node" line). Not reproduced: alone 3 of 3 passed, `test_backup.py` with 2 workers passed.
+  Cause not established (no lost wake-up found in the dispatch path).
 - Alert events without a row in the specification: `catalog_copy_failed` and
   `recovery_hold` (severity high by default); destination down, repository missing and password mismatch only surface as
   `backup_failed` / `catalog_copy_failed` (owner questions).
