@@ -351,6 +351,14 @@ func ConvertNetwork(n network.Network) *agentv1.InvNetwork {
 		if c.IPRange.IsValid() {
 			p.IpRange = c.IPRange.String()
 		}
+		for k, a := range c.AuxAddress {
+			if a.IsValid() {
+				if p.AuxAddresses == nil {
+					p.AuxAddresses = map[string]string{}
+				}
+				p.AuxAddresses[k] = a.String()
+			}
+		}
 		out.Ipam = append(out.Ipam, p)
 	}
 	return out

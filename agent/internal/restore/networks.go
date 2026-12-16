@@ -72,9 +72,21 @@ func validateNetworkCreate(op *agentv1.Operation) error {
 				return invalid("invalid ip range")
 			}
 		}
+		if len(pool.GetAuxAddresses()) > 64 {
+			return invalid("too many auxiliary addresses")
+		}
+		for k, v := range pool.GetAuxAddresses() {
+			ip, err := netip.ParseAddr(v)
+			if !auxNamePattern.MatchString(k) || err != nil || !subnet.Contains(ip) {
+				return invalid("invalid auxiliary address")
+			}
+		}
 	}
 	return nil
 }
+
+// auxNamePattern: the names of IPAM auxiliary addresses (Compose aux_addresses keys).
+var auxNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$`)
 
 func runNetworkCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
 	p := op.GetRestoreNetworkCreate()
@@ -92,6 +104,10 @@ func runNetworkCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Oper
 			v6 := true
 			opts.EnableIPv6 = &v6
 		}
+		if p.EnableIpv4 != nil { // phase 2: sent only to an agent that announces it (P25)
+			v4 := p.GetEnableIpv4()
+			opts.EnableIPv4 = &v4
+		}
 		if len(p.GetIpam()) > 0 || p.GetIpamDriver() != "" {
 			opts.IPAM = &network.IPAM{Driver: p.GetIpamDriver()}
 			for _, pool := range p.GetIpam() {
@@ -101,6 +117,12 @@ func runNetworkCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Oper
 				}
 				if rg := pool.GetIpRange(); rg != "" {
 					cfg.IPRange = netip.MustParsePrefix(rg)
+				}
+				for k, v := range pool.GetAuxAddresses() {
+					if cfg.AuxAddress == nil {
+						cfg.AuxAddress = map[string]netip.Addr{}
+					}
+					cfg.AuxAddress[k] = netip.MustParseAddr(v)
 				}
 				opts.IPAM.Config = append(opts.IPAM.Config, cfg)
 			}
@@ -150,6 +172,9 @@ func networkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams
 	if n.EnableIPv6 != p.GetEnableIpv6() {
 		d = append(d, "enable_ipv6")
 	}
+	if p.EnableIpv4 != nil && n.EnableIPv4 != p.GetEnableIpv4() {
+		d = append(d, "enable_ipv4")
+	}
 	if n.Attachable != p.GetAttachable() {
 		d = append(d, "attachable")
 	}
@@ -179,7 +204,7 @@ func networkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams
 					if rg := pool.GetIpRange(); rg != "" && c.IPRange.String() != netip.MustParsePrefix(rg).String() {
 						return false
 					}
-					return true
+					return sameAux(c.AuxAddress, pool.GetAuxAddresses())
 				})
 				if !ok {
 					d = append(d, "ipam")
@@ -189,4 +214,22 @@ func networkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams
 		}
 	}
 	return d
+}
+
+// sameAux compares auxiliary addresses where the central gives them (an older central
+// sends none: not compared).
+func sameAux(have map[string]netip.Addr, want map[string]string) bool {
+	if len(want) == 0 {
+		return true
+	}
+	if len(have) != len(want) {
+		return false
+	}
+	for k, v := range want {
+		h, ok := have[k]
+		if !ok || h != netip.MustParseAddr(v) {
+			return false
+		}
+	}
+	return true
 }

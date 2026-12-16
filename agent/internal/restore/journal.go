@@ -195,7 +195,9 @@ func (e *Executor) recoverJournal() {
 		}
 		res := &agentv1.OperationResult{OperationId: en.OperationID,
 			Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, Detail: interruptedDetail}
-		if isStackType(en.Kind) {
+		if x, ok := e.extension(en.Kind); ok {
+			x.Interrupted(res)
+		} else if isStackType(en.Kind) {
 			res.TypedResult = &agentv1.OperationResult_StackStart{StackStart: &agentv1.StackStartResult{
 				Failure: agentv1.StackFailure_STACK_FAILURE_START}}
 		} else {
@@ -246,6 +248,13 @@ func (e *Executor) logOpen(id string, op *agentv1.Operation) {
 		op.GetRestoreImagesCheck().GetRepository(), op.GetRestoreStackRecreate().GetRepository(), op.GetRestoreStackCheck().GetRepository()} {
 		if r.GetPassword() != "" {
 			secrets = append(secrets, r.GetPassword())
+		}
+	}
+	if x, ok := e.extension(op.GetType()); ok && x.Secrets != nil {
+		for _, s := range x.Secrets(op) {
+			if s != "" {
+				secrets = append(secrets, s)
+			}
 		}
 	}
 	e.Logs.Open(id, secrets...)
