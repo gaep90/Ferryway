@@ -473,4 +473,4 @@ class PortainerSync:
             try:
                 await ops.request_definition_read(stack_id, SYSTEM)
             except OperationRefusedError as err:
-                log.debug("definition read of stack %s not requested: %s", stack_id, err.code)
+                log.info("definition read of stack %s not requested: %s", stack_id, err.code)

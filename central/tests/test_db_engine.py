@@ -139,3 +139,34 @@ def test_cancelled_terminate_does_not_hang(
     thread.join(45)
     assert not thread.is_alive()
     assert result == [0]
+
+
+async def test_a_waiting_transaction_is_not_starved(tmp_path: Path) -> None:
+    """Every transaction takes the write lock (``BEGIN IMMEDIATE``). Busy tasks that begin
+    their next transaction as soon as the last one commits must not keep a waiting one out
+    until the busy timeout ("database is locked"): it gets its turn after the transactions
+    already begun (in-process order, not SQLite's busy polling)."""
+    eng = db_engine.create_engine(f"sqlite+aiosqlite:///{tmp_path / 'busy.sqlite'}")
+    async with eng.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+    stop = False
+
+    async def busy() -> None:
+        while not stop:
+            async with eng.begin() as conn:
+                await conn.exec_driver_sql("INSERT INTO t VALUES (1)")
+                await asyncio.sleep(0.02)  # a slow event loop between two statements
+
+    loopers = [asyncio.ensure_future(busy()) for _ in range(2)]
+    try:
+        await asyncio.sleep(0.2)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        async with eng.begin() as conn:
+            await conn.exec_driver_sql("INSERT INTO t VALUES (2)")
+        waited = loop.time() - started
+    finally:
+        stop = True
+        await asyncio.gather(*loopers, return_exceptions=True)
+        await eng.dispose()
+    assert waited < 1.0, f"waited {waited:.2f} s for the write lock"
