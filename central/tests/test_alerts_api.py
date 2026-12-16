@@ -90,6 +90,10 @@ def call(client: TestClient, fn: Any, *args: Any) -> Any:
     return client.portal.call(run)
 
 
+async def _stop(monitor: Any) -> None:
+    monitor.stop.set()
+
+
 def deliver(client: TestClient, c: Clock) -> None:
     notifier = client.app.state.notifier  # type: ignore[attr-defined]
     assert client.portal is not None
@@ -361,6 +365,11 @@ def test_list_read_close_and_deliveries(
     env: tuple[TestClient, Admin], c: Clock, rx: FakeReceiver
 ) -> None:
     client, _admin = env
+    # The node monitor (every 15 s) closes an unreachable alert whose node does not exist
+    # ("node:1" here): stopped, so that a slow run cannot close it before the test does.
+    monitor = client.app.state.monitor  # type: ignore[attr-defined]
+    assert client.portal is not None
+    client.portal.call(_stop, monitor)
     client.post("/api/v1/alerts/channels", json=telegram_body(rx))
     a1 = call(
         client,

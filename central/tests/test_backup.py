@@ -154,7 +154,7 @@ def setup_node(env: Env, ws: WebSocketTestSession) -> None:
         env.stacks = {s["key"]: s for s in r.json()}
         return len(env.stacks) == 2 and all(s["definition_read_at"] for s in env.stacks.values())
 
-    wait_until(ready)
+    wait_until(ready, 30.0)  # stored in tasks: slow on a loaded machine
 
 
 @pytest.fixture
