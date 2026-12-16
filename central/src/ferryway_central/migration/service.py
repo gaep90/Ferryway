@@ -166,6 +166,7 @@ class MigrationService(ChildLifecycle):
         self._closing = False
         self._sweeping: asyncio.Future[None] | None = None
         self._after_final: set[UUID] = set()
+        self._repo_ids: dict[UUID, UUID | None] = {}
 
     # --- tasks ----------------------------------------------------------------------------
 
@@ -280,7 +281,7 @@ class MigrationService(ChildLifecycle):
             await asyncio.sleep(0.1)
         return None
 
-    async def _fresh_inventory(self, node_id: UUID) -> bool:
+    async def _fresh_inventory(self, node_id: UUID, wait: timedelta = m.INVENTORY_FRESH) -> bool:
         ops = self.runtime.ops
         if ops is None or not self._connected(node_id):
             return False
@@ -288,7 +289,7 @@ class MigrationService(ChildLifecycle):
             op_id = await ops.request_inventory(node_id, SYSTEM)
         except Exception:
             return False
-        return await self._wait_op(op_id, m.INVENTORY_FRESH) == OperationStatus.SUCCEEDED.value
+        return await self._wait_op(op_id, wait) == OperationStatus.SUCCEEDED.value
 
     async def _repository_url(self, db: AsyncSession, repo: Repository, *, rest: bool) -> str:
         host = await settings_store.get(db, settings_store.AGENT_HOST)
@@ -376,12 +377,30 @@ class MigrationService(ChildLifecycle):
             detail={"migration": str(mig.id), **{k: v for k, v in detail.items() if v is not None}},
         )
 
-    async def _repository(self, db: AsyncSession, stack_id: UUID) -> Repository | None:
+    async def _repo_id(self, stack_id: UUID) -> UUID | None:
+        """The stack's repository (stage 5), asked outside any transaction (the storage may
+        open its own) and remembered for :meth:`_repository`."""
         try:
             ref = await self.runtime.backup_storage.repository_for(stack_id)
         except StorageError:
+            self._repo_ids[stack_id] = None
             return None
-        return await db.get(Repository, ref.id)
+        found: UUID = ref.id
+        self._repo_ids[stack_id] = found
+        return found
+
+    async def _repository(self, db: AsyncSession, stack_id: UUID) -> Repository | None:
+        repo_id = self._repo_ids.get(stack_id)
+        return await db.get(Repository, repo_id) if repo_id is not None else None
+
+    async def _stack_of(self, mid: UUID) -> UUID | None:
+        async with self.runtime.session_factory() as db:
+            stack_id: UUID | None = await db.scalar(
+                select(StackMigration.stack_id).where(StackMigration.id == mid)
+            )
+        if stack_id is not None:
+            await self._repo_id(stack_id)
+        return stack_id
 
     # --- targets, plan and checks ---------------------------------------------------------
 
@@ -748,7 +767,37 @@ class MigrationService(ChildLifecycle):
             await db.commit()
         self.kick_child(op_id)
 
-    async def _facts(self, db: AsyncSession, mig: StackMigration) -> dict[str, Any]:
+    async def _route(self, mid: UUID) -> dict[str, Any]:
+        """The recreate route and, on the Portainer route, whether a stack of that name exists
+        on the arrival environment (asked outside any transaction)."""
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                return {}
+            stack = await db.get(Stack, mig.stack_id)
+            bundle = await self._bundle(db, mig.stack_id)
+            found = await self._portainer_of(db, mig.target_node_id)
+        possible, why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
+        name = str(body["name"]) if body else None
+        del body
+        if not possible or not name:
+            return {"route": rplan.agent_route(bundle), "route_reason": why}
+        out: dict[str, Any] = {"route": "portainer", "route_reason": None}
+        if found is not None and self.runtime.portainer is not None:
+            access, endpoint = found
+            try:
+                async with self.runtime.portainer.client(access) as client:
+                    if any(st.name == name for st in await client.stacks(endpoint)):
+                        out["portainer_taken"] = name
+            except PortainerError:
+                out["portainer_unreachable"] = True
+        return out
+
+    async def _facts(
+        self, db: AsyncSession, mig: StackMigration, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         facts = dict((mig.preflight or {}).get("facts") or {})
         stack = await db.get(Stack, mig.stack_id)
         origin = await db.get(Node, mig.origin_node_id)
@@ -849,17 +898,11 @@ class MigrationService(ChildLifecycle):
         )
         if claim is not None:
             taken.append(mig.expected_key or "")
-        bundle = await self._bundle(db, mig.stack_id)
-        possible, why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
-        name = str(body["name"]) if body else None
-        del body
-        if possible and name:
-            if await self._portainer_name_taken(db, mig, name):
-                taken.append(f"portainer:{name}")
-            f["route"] = "portainer"
-        else:
-            f["route"] = rplan.agent_route(bundle)
-            f["route_reason"] = why
+        route = dict(extra or {})
+        f["route"] = route.get("route")
+        f["route_reason"] = route.get("route_reason")
+        if route.get("portainer_taken"):
+            taken.append(f"portainer:{route['portainer_taken']}")
         mig.recreate_route = f["route"]
         mig.route_reason = f.get("route_reason")
         f["names_taken"] = taken
@@ -869,20 +912,6 @@ class MigrationService(ChildLifecycle):
             target.architecture if target else None,
         )
         return f
-
-    async def _portainer_name_taken(self, db: AsyncSession, mig: StackMigration, name: str) -> bool:
-        from ferryway_central.portainer.client import PortainerError
-
-        found = await self._portainer_of(db, mig.target_node_id)
-        if found is None:
-            return False
-        access, endpoint = found
-        assert self.runtime.portainer is not None
-        try:
-            async with self.runtime.portainer.client(access) as client:
-                return any(s.name == name for s in await client.stacks(endpoint))
-        except PortainerError:
-            return False
 
     async def _portainer_of(self, db: AsyncSession, node_id: UUID) -> tuple[Any, int] | None:
         from ferryway_central.portainer.sync import access_of
@@ -953,11 +982,13 @@ class MigrationService(ChildLifecycle):
         return copy
 
     async def evaluate(self, mid: UUID) -> None:
+        await self._stack_of(mid)
+        route = await self._route(mid)
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
             if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
                 return
-            facts = await self._facts(db, mig)
+            facts = await self._facts(db, mig, route)
             rows = ck.build(facts)
             pre = dict(mig.preflight or {})
             accepted = (mig.choices or {}).get("accepted") or []
@@ -1180,6 +1211,7 @@ class MigrationService(ChildLifecycle):
         """Leave ``waiting``: every lock in one transaction (both nodes exclusive and the
         repository shared; the cleanup the old node only), waiting backups of the stack
         skipped, the reserved claim of the pre-copy."""
+        await self._stack_of(mid)
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -1597,6 +1629,7 @@ class MigrationService(ChildLifecycle):
     # --- phase B: pre-copy ------------------------------------------------------------------
 
     async def _precopy_next(self, mid: UUID, step: str) -> bool:
+        await self._stack_of(mid)
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             assert mig is not None
@@ -2054,6 +2087,7 @@ class MigrationService(ChildLifecycle):
     # --- phase C: switch ------------------------------------------------------------------
 
     async def _switch_next(self, mid: UUID, step: str) -> bool:
+        await self._stack_of(mid)
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             assert mig is not None
@@ -2220,7 +2254,11 @@ class MigrationService(ChildLifecycle):
                     ]
                     mig.origin_was_running = bool(stopped)
                     mig.origin_action = "stopped" if stopped else "already_stopped"
-                    mig.first_stop_at = bm.ms_time(int(res.get("stopped_at_unix_ms") or 0)) or now
+                    # The node's time only when it lies within the stop's window on the
+                    # central's clock (the downtime limit is counted by the central).
+                    told = bm.ms_time(int(res.get("stopped_at_unix_ms") or 0))
+                    sent = child.sent_at or now
+                    mig.first_stop_at = told if told is not None and sent <= told <= now else now
                     mig.result = {**(mig.result or {}), "stopped": True}
                     await self._goto(db, mig, "final_copy", done="stop")
                     await self._audit(db, "migration.origin_stopped", mig, operation=str(child.id))
@@ -3138,7 +3176,7 @@ class MigrationService(ChildLifecycle):
             target, origin, key = mig.target_node_id, mig.origin_node_id, mig.expected_key
             stack = await db.get(Stack, mig.stack_id)
             new_key = stack.key if stack else key
-        if not await self._fresh_inventory(target):
+        if not await self._fresh_inventory(target, m.REQUEST_INVENTORY):
             raise MigrationRefusedError("the new node did not answer", code="arrival_not_running")
         async with self.runtime.session_factory() as db:
             inv = await self._inventory(db, target)
@@ -3152,7 +3190,7 @@ class MigrationService(ChildLifecycle):
             raise MigrationRefusedError(
                 "the stack does not run on the new node", code="arrival_not_running"
             )
-        if self._connected(origin) and await self._fresh_inventory(origin):
+        if self._connected(origin) and await self._fresh_inventory(origin, m.REQUEST_INVENTORY):
             async with self.runtime.session_factory() as db:
                 inv = await self._inventory(db, origin)
             old = next((s for s in inv.get("stacks") or [] if s.get("key") == key), None)
@@ -3283,7 +3321,7 @@ class MigrationService(ChildLifecycle):
             if mig.state != S.ROLLBACK_FAILED.value:
                 raise MigrationRefusedError("not possible in this state", code="wrong_state")
             target, key = mig.target_node_id, mig.recreated_key or mig.expected_key
-        if not await self._fresh_inventory(target):
+        if not await self._fresh_inventory(target, m.REQUEST_INVENTORY):
             raise MigrationRefusedError("the new node does not answer", code="arrival_unreachable")
         async with self.runtime.session_factory() as db:
             inv = await self._inventory(db, target)

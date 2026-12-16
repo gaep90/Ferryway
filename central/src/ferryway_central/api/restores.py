@@ -634,6 +634,7 @@ class ClaimOut(BaseModel):
     key: str
     kind: str
     restore_id: UUID | None
+    migration_id: UUID | None = None
     origin_unreachable: bool
     detail: dict[str, Any] | None
     stopped_at: datetime | None
@@ -670,6 +671,7 @@ async def stack_claims(stack_id: UUID, _user: CurrentUser, db: Db) -> ClaimsOut:
                 key=c.key,
                 kind=c.kind,
                 restore_id=c.restore_id,
+                migration_id=c.migration_id,
                 origin_unreachable=c.origin_unreachable,
                 detail=c.detail,
                 stopped_at=c.stopped_at,

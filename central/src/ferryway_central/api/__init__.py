@@ -9,6 +9,7 @@ from ferryway_central.api import (
     backups,
     destinations,
     maintenance,
+    migrations,
     node_settings,
     nodes,
     operations,
@@ -39,4 +40,5 @@ router.include_router(alerts_api.router)
 router.include_router(schedules.router)
 router.include_router(maintenance.router)
 router.include_router(restores_api.router)
+router.include_router(migrations.router)
 router.include_router(overview.router)

@@ -114,6 +114,9 @@ CLEANUP_QUEUE = timedelta(days=3650)
 ORIGIN_LOST = timedelta(days=1)
 """"Close without cleaning up": the old node unreachable for more than this."""
 INVENTORY_FRESH = timedelta(minutes=3)
+REQUEST_INVENTORY = timedelta(seconds=45)
+"""Longest wait of a request (confirm, "start on the old node anyway") for a node's inventory,
+as stage 10's "start anyway"."""
 DELIVERY = rm.DELIVERY
 GRANT_MARGIN = rm.GRANT_MARGIN
 SPACE_MARGIN_RATIO = 0.10
