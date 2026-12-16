@@ -434,7 +434,8 @@ operations: the grant of the operation decides read or write access.
 - **C `switch`:** the stage 10 identity transaction with reason `migration`.
 - **Rollback:**
   1. `stack.stop{RELOCATE}` on the arrival node (the gate);
-  2. Portainer `DELETE`, or `stack.remove{key, hold}` without volumes;
+  2. on the Portainer route Portainer `DELETE`, then (both routes) `stack.remove{key, hold}`
+     without volumes, which also prunes the arrival stop's hold (integration fix);
   3. `stack.start{HELD, restore_restart_policy}` on the old node.
 - **Return:**
   1. optional `backup` (new node);

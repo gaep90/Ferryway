@@ -211,9 +211,11 @@ integration").
     and `test_restores.py::test_waiting_backup_skipped_when_the_restore_starts`. Both failed in
     their setup, waiting 5 s for the two definition reads after the first inventory (no refused
     or unsent read logged; 6 polls of `GET /stacks` in 5 s, so the worker was slow); both pass
-    alone (2 passed in 17 s). Cause not proven: the same class as the 16 Dec failure fixed on
-    `main`; the migration service adds a second 2-second sweep (3–4 SQLite transactions, which
-    all queue on the write gate) to every app, next to the restore service's. Not changed.
+    alone (2 passed in 17 s), and both modules together at 4 workers once afterwards (110
+    passed). Cause not found; it is the same 5 s wait the central track raised to 30 s in its
+    own flow test. A guess, not tested: the migration service's 2-second sweep (3–4 SQLite
+    transactions on the write gate) next to the restore service's. Not changed; first open
+    issue of phase 2.
   - Not run in this pass: py-test-pg, py-test-restic, go-test, the Go integration tests,
     web-build, e2e-ui (the tracks ran them on their branches).
 - Open for phase 2: the e2e-ui walk does not open the three migration routes yet (needs a
