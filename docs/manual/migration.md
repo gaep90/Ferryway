@@ -79,8 +79,10 @@ What you can do:
 - **Stop it again on {new node}**: stops the stack's containers there and sets their restart
   policy to "no".
 - **Start the stack on {old node}** (typed name and code): allowed only when the new node
-  answers, nothing of the stack runs there, and no container of it has the restart policy
-  `always` (Docker starts those again when its daemon restarts, even after a manual stop). After
+  answers, nothing of the stack runs there, and every container of it there has the restart
+  policy "no" (`always` starts again when Docker restarts, even after a manual stop;
+  `unless-stopped` and `on-failure` restart a container that crashes). While the central is
+  held after a recovery, set the policy by hand on that node. After
   a create through Portainer, Portainer must also say that it no longer deploys the stack. The
   migration stays **Stopped on both nodes** until the start is healthy.
 

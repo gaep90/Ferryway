@@ -98,7 +98,7 @@ const it: MessageSchema = {
     migrationWrongState: "Nel frattempo la migrazione è cambiata. La pagina ora mostra il suo stato attuale.",
     migrationNameMismatch: "Il nome scritto non corrisponde allo stack. Scrivilo esattamente come è mostrato, poi riprova.",
     migrationOutcomeUnknown: "L'esito di un'operazione di questa migrazione è sconosciuto. Prima chiudila nella pagina della migrazione.",
-    migrationArrivalRestartPolicy: "Alcuni container dello stack sul nuovo nodo ripartirebbero al riavvio di Docker (politica di riavvio «always»). Prima usa «Fermalo di nuovo sul nuovo nodo».",
+    migrationArrivalRestartPolicy: "Alcuni container dello stack sul nuovo nodo potrebbero ripartire (la loro politica di riavvio non è «no»). Prima usa «Fermalo di nuovo» sul nuovo nodo, oppure imposta lì a mano la politica «no».",
     migrationPortainerDeploying: "Portainer potrebbe ancora distribuire lo stack sul nuovo nodo, oppure non si riesce a leggerlo. Controlla lo stack in Portainer: quando la distribuzione è fallita o lo stack è rimosso, riprova.",
     migrationPortainerUnavailable: "Portainer non ha eliminato lo stack sul nuovo nodo. Controlla che Portainer risponda, poi riprova.",
     rateLimited: "Troppe richieste in poco tempo. Aspetta un minuto, poi riprova.",

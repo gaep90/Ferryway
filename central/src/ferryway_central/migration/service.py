@@ -3552,9 +3552,10 @@ class MigrationService(ChildLifecycle):
     ) -> UUID:
         """ "Start on the old node anyway" from ``rollback_failed`` (stage 10 point 57 rules):
         Portainer must say it no longer deploys the stack on the new node (after a create),
-        and the new node must answer and show no container of the key running or with the
-        restart policy ``always`` (Docker starts those again when its daemon restarts, even
-        after a manual stop). The migration stays ``rollback_failed`` until the start is
+        and the new node must answer and show no container of the key running or with a
+        restart policy other than "no" (``always`` starts again when Docker's daemon
+        restarts even after a manual stop; ``unless-stopped`` and ``on-failure`` restart a
+        container that crashes). The migration stays ``rollback_failed`` until the start is
         healthy."""
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
@@ -3589,9 +3590,11 @@ class MigrationService(ChildLifecycle):
         ]
         if any(str(c.get("state")) == "running" for c in here):
             raise MigrationRefusedError("the stack runs on the new node", code="arrival_running")
-        if any(str(c.get("restart_policy") or "") == "always" for c in here):
+        if any(str(c.get("restart_policy") or "") not in ("no", "") for c in here):
+            # As the remnant rule (``inventory/apply.py``): a container that may run again.
             raise MigrationRefusedError(
-                "the stack's containers on the new node would start again with Docker",
+                "a container of the stack on the new node may start again: stop it again from"
+                " Ferryway, or set its restart policy to no on that node",
                 code="arrival_restart_policy",
             )
         if await self._arrival_busy(mid, target):

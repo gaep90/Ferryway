@@ -99,7 +99,7 @@ const en = {
     migrationWrongState: "The migration changed in the meantime. The page now shows its current state.",
     migrationNameMismatch: "The typed name does not match the stack. Type it exactly as shown, then try again.",
     migrationOutcomeUnknown: "The outcome of an operation of this migration is unknown. Close it on the migration page first.",
-    migrationArrivalRestartPolicy: "Containers of the stack on the new node would start again when Docker restarts there (restart policy “always”). Use “Stop it again on the new node” first.",
+    migrationArrivalRestartPolicy: "Containers of the stack on the new node may start again (their restart policy is not “no”). Use “Stop it again” on the new node first, or set their restart policy to “no” there by hand.",
     migrationPortainerDeploying: "Portainer may still be deploying the stack on the new node, or cannot be read. Check the stack in Portainer: once its deployment has failed or the stack is removed, try again.",
     migrationPortainerUnavailable: "Portainer did not delete the stack on the new node. Check that Portainer answers, then try again.",
     rateLimited: "Too many requests in a short time. Wait a minute, then try again.",

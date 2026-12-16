@@ -841,11 +841,14 @@ unless noted.
   (`POST /migrations/{id}/arrival-stop`, admin role, no step-up: a stop), a standalone
   `stack.stop` RELOCATE with `set_restart_policy_no`; not while the central is held after a
   recovery (the stack there may then be the live one). "Start on the old node" now also refuses
-  (`arrival_restart_policy`) while a container of the key on the new node has the restart policy
-  `always`: Docker starts such a container again when its daemon restarts, even after a manual
-  stop, while `unless-stopped`, `on-failure` and `no` keep it stopped (Docker documentation,
-  "Start containers automatically",
-  https://docs.docker.com/engine/containers/start-containers-automatically/, read 16 Dec). The
+  (`arrival_restart_policy`) while a container of the key on the new node has a restart policy
+  other than "no" (the remnant rule of `inventory/apply.py`): Docker starts an `always`
+  container again when its daemon restarts, even after a manual stop, and `unless-stopped` and
+  `on-failure` restart a container that exits with an error, the usual `not_healthy` case
+  (Docker documentation, "Start containers automatically",
+  https://docs.docker.com/engine/containers/start-containers-automatically/, read 16 Dec). So
+  "Retry the stop" (policy "no") is in practice the step before the start; under a recovery
+  hold the policy is set by hand on the node. The
   migration stays `rollback_failed` until that start is healthy (it was set `rolled_back` at
   once before). No remnant claim is opened on the new node: the RESERVED claim of the same node
   and key is still open (one open claim per node and key), and a remnant claim that outlived a
@@ -998,9 +1001,10 @@ Added by the review fixes (16 Dec):
 46. **«Fermalo di nuovo sul nuovo nodo»** (nuova azione in `rollback_failed`). Default: solo
     ruolo amministratore, senza nome e senza 2FA (è un arresto); non disponibile durante la
     sospensione dopo un recupero.
-47. **«Avvia sul vecchio nodo» dopo un arresto fatto a mano sul nuovo nodo.** Default: rifiutato
-    finché un container dello stack lì ha la politica `always`; non si richiede che l'arresto di
-    Ferryway sia riuscito e non si apre una rivendicazione «remnant» sul nuovo nodo.
+47. **«Avvia sul vecchio nodo» con container dello stack sul nuovo nodo.** Default: rifiutato
+    finché un container dello stack lì ha una politica di riavvio diversa da «no» (si usa
+    «Fermalo di nuovo», o durante la sospensione dopo un recupero la si cambia a mano); non si
+    apre una rivendicazione «remnant» sul nuovo nodo.
 48. **Arresto sul vecchio nodo chiuso da un amministratore con esito sconosciuto.** Default:
     `rollback_failed` con avviso, nessun avvio automatico; «Avvia sul vecchio nodo» rilascia
     l'hold o avvia i container per nome (come la fase 10).
