@@ -17,6 +17,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"ferryway/agent/internal/backup"
 	"ferryway/agent/internal/dockerfake"
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
@@ -319,7 +320,7 @@ func TestCheck(t *testing.T) {
 	}
 	p := &agentv1.MigrationCheckParams{ProjectKey: "compose:fw-app", ContainerNames: []string{"fw-app-web-1", "fw-other-1"},
 		Volumes:   []*agentv1.RestoreVolumeCreateParams{v("fw-app_own", nil), v("fw-app_full", nil), v("fw-app_empty", nil), v("fw-app_nfs", nil), v("fw-app_new", nil)},
-		BindPaths: []string{"/srv/fw-app/new", "/srv/fw-app/conf", "/srv/fw-app/own", "/srv/fw-app/file", "/etc", "/srv/a:b"},
+		BindPaths: []string{"/srv/fw-app/new", "/srv/fw-app/conf", "/srv/fw-app/own", "/srv/fw-app/file", "/etc", "/srv/a:b", "/etc/localtime"},
 		Ports: []*agentv1.PublishedPort{{HostPort: 443, Protocol: "tcp"}, {HostPort: 8080, Protocol: "tcp"},
 			{HostPort: 8443, Protocol: "tcp"}},
 		Networks: []*agentv1.MigrationNetworkCheck{{Spec: &agentv1.RestoreNetworkCreateParams{Name: "fw-lan", Driver: "macvlan",
@@ -364,8 +365,9 @@ func TestCheck(t *testing.T) {
 		"/srv/fw-app/conf": agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_NON_EMPTY,
 		"/srv/fw-app/own":  agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_OWN,
 		"/srv/fw-app/file": agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_FILE,
-		"/etc":             agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_SYSTEM,
+		"/etc":             agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_UNSUPPORTED, // protected, not on the system list
 		"/srv/a:b":         agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_UNSUPPORTED,
+		"/etc/localtime":   agentv1.MigrationPathStatus_MIGRATION_PATH_STATUS_SYSTEM,
 	}
 	for k, want := range wantPaths {
 		if paths[k] != want {
@@ -596,3 +598,65 @@ func TestFinishAndInterrupted(t *testing.T) {
 }
 
 func h(t *testing.T) *harness { return newHarness(t) }
+
+// The journal path of the phase 2 types (P26): the entry written before the run with the
+// plan and the result, resent in Resync as restore_result until acknowledged; an operation
+// the agent did not finish gets a failed, typed result at the next start.
+func TestJournalPath(t *testing.T) {
+	h := newHarness(t)
+	j, err := backup.OpenJournal(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.r.Journal = j
+	h.f.AddVolume(dockerfake.Volume("fw-app_data", "local", nil, map[string]string{LabelMigration: "mig-1"}))
+	res, rej := h.do(&agentv1.Operation{Type: TypeStackRemove, TypedParams: &agentv1.Operation_StackRemove{StackRemove: &agentv1.StackRemoveParams{
+		Volumes: []string{"fw-app_data"}, MigrationId: "mig-1"}}})
+	if rej != nil || res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("got %v %v", res, rej)
+	}
+	id := res.GetOperationId()
+	en, err := j.Load(id)
+	if err != nil || en.Kind != TypeStackRemove || !strings.Contains(string(en.Plan), "fw-app_data") || en.Result == nil {
+		t.Fatalf("entry %+v %v", en, err)
+	}
+	find := func(id string) *agentv1.JournalEntry {
+		for _, je := range h.r.ResyncEntries(nil) {
+			if je.GetOperationId() == id {
+				return je
+			}
+		}
+		return nil
+	}
+	je := find(id)
+	if je.GetType() != TypeStackRemove || je.GetRestoreResult().GetStackRemove().GetObjects()[0].GetName() != "fw-app_data" {
+		t.Fatalf("resync %v", je)
+	}
+	h.r.AckResult(id)
+	if find(id) != nil {
+		t.Fatal("acknowledged result still in resync")
+	}
+
+	// An import the agent did not finish.
+	if err := j.Create(&backup.Entry{OperationID: "op-interrupted", Kind: TypeImageImport, State: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.r.RecoverAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	je = find("op-interrupted")
+	r := je.GetRestoreResult()
+	if je.GetState() != "finished" || r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED ||
+		r.GetImageImport() == nil || r.GetImageImport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_CANCELLED {
+		t.Fatalf("interrupted %v", je)
+	}
+	// The executed id stays refused.
+	op := &agentv1.Operation{Type: TypeStackRemove, TypedParams: &agentv1.Operation_StackRemove{StackRemove: &agentv1.StackRemoveParams{
+		Volumes: []string{"fw-app_data"}, MigrationId: "mig-1"}}}
+	op.OperationId, op.DeadlineUnixMs = id, time.Now().Add(time.Minute).UnixMilli()
+	var again *agentv1.OperationRejected
+	h.r.Handle(context.Background(), op, func(f *agentv1.Frame) error { again = f.GetOperationRejected(); return nil })
+	if again.GetReason() != agentv1.RejectReason_REJECT_REASON_DUPLICATE {
+		t.Fatalf("repeat id %v", again)
+	}
+}

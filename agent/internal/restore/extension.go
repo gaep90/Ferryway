@@ -180,13 +180,13 @@ func SocketSource(own *inventory.Container) string { return socketSource(own) }
 
 // HostPathRefused applies the stage 10 path rules to a host path the central names (bind
 // folders of a migration check, read only): "" when allowed, else "unsupported" (relative,
-// not clean, '/', ':' or ',') or "system" (protected, or the Docker socket).
+// not clean, '/', ':' or ',') or "protected" (a protected path, or the Docker socket).
 func HostPathRefused(p, dockerRoot, socket string) string {
 	if !isAbsClean(p) || p == "/" || strings.ContainsAny(p, ":,\x00") {
 		return "unsupported"
 	}
 	if bindRefused(p, false, dockerRoot, socket) != "" {
-		return "system"
+		return "protected"
 	}
 	return ""
 }

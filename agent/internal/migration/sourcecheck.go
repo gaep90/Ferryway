@@ -252,7 +252,8 @@ func (o *Ops) sourceNetworks(ctx context.Context, scan *inventory.Scan, st *inve
 		}
 	}
 	slices.Sort(names)
-	withIPv4 := apiAtLeast(scan.APIVersion, "1.47") // EnableIPv4 is reported from API 1.47
+	// EnableIPv4 as read at API 1.48 (the minimum Engine, 28.0.4; P25), unset below it.
+	withIPv4 := apiAtLeast(scan.APIVersion, "1.48")
 	for _, name := range names {
 		n, err := o.API.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 		if err != nil {

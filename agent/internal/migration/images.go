@@ -353,16 +353,26 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 	hr, err = o.runHelper(ctx, op, &svcSpec{opID: op.ID(), network: netAgent,
 		req: &Request{Action: ActionDump, Repo: repo, Snapshot: it.GetSnapshotId(), Filename: file},
 		rawStdout: func(r io.Reader) error {
-			cr := &countingReader{r: r, h: h}
-			lr, err := o.API.ImageLoad(ctx, cr, client.ImageLoadWithQuiet(true), client.ImageLoadWithPlatforms(platform))
+			// One goroutine reads the tar, counts and hashes it, and feeds the load through a
+			// pipe; whatever the Engine does not read is still counted (never two readers).
+			pr, pw := io.Pipe()
+			fed := make(chan struct{})
+			go func() {
+				defer close(fed)
+				cr := &countingReader{r: r, h: h}
+				_, err := io.Copy(pw, cr)
+				_ = pw.CloseWithError(err)
+				_, _ = io.Copy(io.Discard, cr)
+				n = cr.n
+			}()
+			defer func() { _ = pr.CloseWithError(errors.New("load ended")); <-fed }()
+			lr, err := o.API.ImageLoad(ctx, pr, client.ImageLoadWithQuiet(true), client.ImageLoadWithPlatforms(platform))
 			if err != nil {
 				loadErr = fail(agentv1.MigrationFailure_MIGRATION_FAILURE_LOAD, errClass(err))
 				return loadErr
 			}
 			defer lr.Close()
 			loadErr = loadStreamError(lr)
-			_, _ = io.Copy(io.Discard, cr)
-			n = cr.n
 			return loadErr
 		}})
 	if err != nil {

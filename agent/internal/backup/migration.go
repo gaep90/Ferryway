@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"regexp"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 
@@ -30,6 +31,8 @@ const TypeMigrationCopy = "migration.copy"
 const (
 	modeHot   = "hot"
 	modeFinal = "final"
+	// hotCopyLimit bounds a HOT copy (the stack keeps running).
+	hotCopyLimit = 24 * time.Hour
 )
 
 var migrationIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$`)
@@ -193,13 +196,15 @@ func (e *Executor) executeMigration(r *run) {
 	}
 	e.step(r, StepPrepare, StepDone, "")
 
-	if r.mig.final() {
-		// The time left of the stack's downtime limit bounds the copy (P15).
-		r.entry.DowntimeDeadline = e.Clock.Now().Add(r.settings.DowntimeLimit)
-		_ = e.save(r)
-		e.wg.Add(1)
-		go e.downtimeTimer(r)
+	// FINAL: the time left of the stack's downtime limit bounds the copy (P15). HOT: 24 h
+	// (contract table "Types"). Past it the copy is interrupted: DOWNTIME_LIMIT, timed out.
+	if !r.mig.final() {
+		r.settings.DowntimeLimit = hotCopyLimit
 	}
+	r.entry.DowntimeDeadline = e.Clock.Now().Add(r.settings.DowntimeLimit)
+	_ = e.save(r)
+	e.wg.Add(1)
+	go e.downtimeTimer(r)
 	failure, detail := e.copy(r)
 	r.mu.Lock()
 	r.copyEnded = true

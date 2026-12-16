@@ -199,8 +199,14 @@ func runCheck(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation)
 		}
 	}
 	for _, b := range params.GetBindPaths() {
-		if r := restore.HostPathRefused(b, dockerRoot, socket); r != "" {
-			pathRule[b] = r
+		// SYSTEM: on the fixed system list (stage 4); UNSUPPORTED: any other path the stage 10
+		// rules refuse (protected, ':' or ',').
+		if sys, _ := inventory.SystemPath(b, dockerRoot); sys {
+			pathRule[b] = "system"
+			continue
+		}
+		if restore.HostPathRefused(b, dockerRoot, socket) != "" {
+			pathRule[b] = "unsupported"
 			continue
 		}
 		spec.req.Paths = append(spec.req.Paths, b)

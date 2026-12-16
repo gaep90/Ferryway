@@ -683,8 +683,14 @@ added (marked below), and the central's texts need them.
   - The ARP probe is written in Go: an `AF_PACKET` socket sends an RFC 5227 ARP probe (sender
     0.0.0.0), as `arping -D` does in spike M2. No `arping` binary is needed.
 - **`migration.check` paths.** Only a malformed path is rejected at acceptance (relative, not
-  clean, NUL, too long). A protected path, or one with `:` or `,`, is answered `SYSTEM` or
-  `UNSUPPORTED`, so the user sees why. A path that crosses a symlink is `UNSUPPORTED`.
+  clean, NUL, too long). The others are answered as states, so the user sees why:
+  - a path on the fixed system list (stage 4: `/etc/localtime`, `/run`, `DockerRootDir`, ...)
+    is `SYSTEM`;
+  - any other path the stage 10 rules refuse (protected, `:` or `,`) is `UNSUPPORTED`, and so
+    is a path that crosses a symlink.
+- **`migration.copy` HOT** is bounded at 24 h (the contract table). Past it the copy stops
+  with `copy.failure = DOWNTIME_LIMIT` and outcome `TIMED_OUT`; the stack keeps running.
+- **`enable_ipv4`** is filled from API 1.48, the minimum Engine; below it, it is left unset.
 - **References.** A reference is compared in its familiar form with its tag (`nginx` is
   `nginx:latest`). The names pass 1 reads come from:
   - `manifest.json` `RepoTags`;

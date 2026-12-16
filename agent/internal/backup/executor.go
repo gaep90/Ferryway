@@ -737,11 +737,14 @@ func (e *Executor) downtimeTimer(r *run) {
 		ended := r.copyEnded
 		r.mu.Unlock()
 		if !ended {
-			what := "interrupting the copy and restarting the stack"
-			if r.mig != nil {
+			what, limit := "interrupting the copy and restarting the stack", "downtime limit"
+			switch {
+			case r.mig != nil && r.mig.final():
 				what = "interrupting the copy (the stack stays stopped)"
+			case r.mig != nil:
+				what, limit = "interrupting the copy (the stack keeps running)", "time limit"
 			}
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "downtime limit of %s reached: %s", r.settings.DowntimeLimit, what)
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "%s of %s reached: %s", limit, r.settings.DowntimeLimit, what)
 			r.abort(errDeadline)
 		}
 	}
