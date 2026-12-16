@@ -524,3 +524,58 @@ def test_deleting_an_old_node_never_removes_the_agent_of_a_new_one(
         assert body["portainer_removed"] is False and body["portainer_error"] == "agent_in_use"
         assert body["agent_in_use"] is True
         assert "deleted" not in fake.bodies
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_reads_after_an_inventory_during_a_pending_matching_round(
+    env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer, linked: bool
+) -> None:
+    """The inventory is stored while the matching round its node's connection triggered still
+    waits for Portainer: the definition reads it asks for are sent all the same (unlinked
+    node: nothing to match; linked node: the read matches its stack itself)."""
+    import asyncio
+
+    from tests.agents import add_node, channel, connect
+
+    client, agent, admin = env
+    add_instance(client, c, admin)
+    fake.stacks = [stack_record(7, "example", 2)]
+    fake.files = {7: sx.COMPOSE}
+    runtime = client.app.state.runtime  # type: ignore[attr-defined]
+    portainer = runtime.portainer
+    gate = asyncio.Event()
+    views = portainer.environment_views
+
+    async def held(access: Any) -> Any:
+        await gate.wait()
+        return await views(access)
+
+    node = add_node(client, agent, c, admin)
+    engine = fx.ENGINE_ID if linked else "OTHER:ENGINE:ID"
+    try:
+        if linked:
+            with channel(agent, node.fingerprint) as ws:
+                connect(ws, docker_engine_id=engine)
+            sync(client)
+        portainer.environment_views = held
+        with channel(agent, node.fingerprint) as ws:
+            connect(ws, docker_engine_id=engine)  # triggers a round, held before Portainer
+            assert portainer._lock.locked() or portainer._tasks
+            inv = fx.default_inventory()
+            for cont in inv.stacks[0].containers:
+                cont.compose.working_dir = "/data/compose/7"
+            send(ws, pb.Frame(inventory=inv))
+            seen = answer_reads(
+                ws,
+                {
+                    "compose:example": compose_result(files=False),
+                    "container:tool-example": container_result(),
+                },
+            )
+            assert seen["compose:example"].read_definition.read_compose_files is not linked
+            assert portainer._tasks, "the round is still pending"
+            client.portal.call(gate.set)
+            settle(client)
+    finally:
+        portainer.environment_views = views
+        client.portal.call(gate.set)

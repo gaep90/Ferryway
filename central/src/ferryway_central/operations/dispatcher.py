@@ -265,10 +265,9 @@ class Dispatcher:
         reads the Compose files, then send."""
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
-            if op is None or op.stack_id is None:
-                return
-            stack = await db.get(Stack, op.stack_id)
-            if stack is None:
+            stack = await db.get(Stack, op.stack_id) if op and op.stack_id else None
+            if op is None or stack is None:
+                log.info("definition read %s not sent: its operation or stack is gone", op_id)
                 return
             stack_id, kind = stack.id, stack.kind
             params = dict(op.params or {})
@@ -288,6 +287,7 @@ class Dispatcher:
         if not await store.transition(
             self.runtime, op_id, None, OperationStatus.PENDING, from_=("pending",), params=params
         ):
+            log.info("definition read %s of stack %s not sent: no longer pending", op_id, stack_id)
             return
         await self.send(op_id)
 
@@ -296,6 +296,9 @@ class Dispatcher:
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
         if op is None or op.status != OperationStatus.PENDING.value:
+            log.info(
+                "operation %s not sent: %s", op_id, "gone" if op is None else f"status {op.status}"
+            )
             return
         conn = self.runtime.channels.get(op.node_id)
         if conn is None:
@@ -440,7 +443,7 @@ class Dispatcher:
         try:
             await self.request_definition_read(read.stack_id, SYSTEM, signature=read.signature)
         except OperationRefusedError as err:
-            log.debug("definition read of stack %s not requested: %s", read.stack_id, err.code)
+            log.info("definition read of stack %s not requested: %s", read.stack_id, err.code)
 
     async def on_result(self, conn: Connection, msg: pb.OperationResult) -> None:
         op_id = _uuid(msg.operation_id)
