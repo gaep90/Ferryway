@@ -147,13 +147,21 @@ def openapi(api: Api) -> dict[str, Any]:
 
 def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
     """GET every route of the OpenAPI document (as ``test_secrets_suite.crawl``): the URL used
-    and the status of each route; a route whose ids no answer gave is not reached (status 0)."""
+    and the status of each route; a route whose ids no answer gave is not reached (status 0).
+    Ids come from the list route above a route, then from any answer of the crawl, then from
+    any earlier answer of the run (a closed alert or a round run the lists do not show)."""
     schema = openapi(api)
     routes = sorted(
         p for p, ops in schema["paths"].items() if "get" in ops and p.startswith("/api/v1/")
     )
     by_route: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     anywhere: dict[str, list[str]] = defaultdict(list)
+    earlier: dict[str, list[str]] = defaultdict(list)
+    for _where, text in list(api.answers):
+        try:
+            _harvest(json.loads(text), earlier)
+        except ValueError:
+            continue
     urls: dict[str, str] = {}
     statuses: dict[str, int] = {}
     for _ in range(4):  # nested routes need the ids of the routes above them
@@ -165,7 +173,9 @@ def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
             for param in _PARAM.findall(route):
                 parent = route.split("/{" + param)[0]
                 above = by_route.get(parent, {})
-                candidates = above.get(param) or above.get("id") or anywhere.get(param)
+                candidates = (
+                    above.get(param) or above.get("id") or anywhere.get(param) or earlier.get(param)
+                )
                 if not candidates:
                     break
                 chosen[param] = candidates[0]
