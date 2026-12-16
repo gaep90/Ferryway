@@ -293,6 +293,11 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         str(i.get("reference")): int(i.get("size_bytes") or 0)
         for i in (source or {}).get("images") or []
     }
+    # "used by": the stack's containers that run each image (shown with the image list).
+    users = {
+        str(i.get("reference")): sorted(str(c) for c in i.get("containers") or [])
+        for i in (source or {}).get("images") or []
+    }
     for ref, outcome in image_outcomes(source, arrival).items():
         level = {
             "unavailable": RED,
@@ -303,7 +308,9 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
             "tag_exists": YELLOW,
         }.get(outcome, GREEN)
         image: Any = (
-            {"reference": ref, "size": sizes[ref]} if outcome == "copy" and ref in sizes else ref
+            {"reference": ref, "size": sizes[ref], "services": users.get(ref, [])}
+            if outcome == "copy" and ref in sizes
+            else ref
         )
         rows.add("images", outcome, level, image)
     # Disk space (P7).

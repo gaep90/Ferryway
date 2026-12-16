@@ -51,6 +51,7 @@ SOURCE = {
             "repo_digests": [],
             "size_bytes": 500,
             "matches_containers": True,
+            "containers": ["example-worker-1", "example-app-1"],
         },
         {
             "reference": "local/rebuilt:1",
@@ -97,7 +98,13 @@ def test_images_rows() -> None:
     rows = rows_of({"source": SOURCE, "arrival": arrival(images=images)})
     assert rows["images.pullable"]["level"] == "green"
     assert rows["images.copy"]["level"] == "yellow"
-    assert rows["images.copy"]["params"]["items"] == [{"reference": "local/app:dev", "size": 500}]
+    assert rows["images.copy"]["params"]["items"] == [
+        {
+            "reference": "local/app:dev",
+            "size": 500,
+            "services": ["example-app-1", "example-worker-1"],
+        }
+    ]
     assert rows["images.changed_locally"]["level"] == "red"
     assert rows["images.unavailable"]["params"]["items"] == ["gone:1"]
     # The tag moved in the registry: copied, not pulled (owner question 28).
