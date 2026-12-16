@@ -12,7 +12,17 @@ FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds an
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
 FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
 FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
+FW_E2E_PART=portainer ./dev e2e   # the Portainer parts: stage 4 (P1), then setup and the restore (P13)
+FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e   # the same on the 2.39.x line
 ```
+
+Two Portainer lines are supported (2.45.x and 2.39.x), one pinned patch each in `fwportainer.py`
+(2.45.5, the default, and 2.39.9, the latest 2.39 patch on Docker Hub, pushed 18 Nov 2026).
+`FW_PORTAINER_VERSION` takes a line (`2.39`, `2.39.x`, `2.45`) or an exact tag; the server and the
+Portainer Agent use the same version, and the run fails if the server reports another one.
+`FW_E2E_PART=portainer` runs every check that uses Portainer (stage 4, and the restore with P12,
+mode 2 and P13 with and without Portainer) in about 15 minutes; `./dev e2e-ui` honours
+`FW_PORTAINER_VERSION` too.
 
 ## How it runs
 
@@ -51,7 +61,7 @@ FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
    prefix, `--network fw-e2e-agents` and a `fw-e2e=<id>` label are added, and the default image
    `ferryway-agent:dev` is replaced by `fw-e2e-<id>-agent` (`fwe2e.py`,
    `Stack.adapt_command`). The socket mount is kept: it is the node engine's socket.
-8. Portainer CE 2.45.5 runs in the node engine (its local-socket environment is that engine);
+8. Portainer CE 2.45.5 (or the version `FW_PORTAINER_VERSION` picks) runs in the node engine (its local-socket environment is that engine);
    in the API test a Portainer Agent of the same version runs in the second engine (agent
    environment), next to a registry (`registry:3.0.0`, `localhost:5000` inside that engine;
    registries on 127.0.0.0/8 need no TLS, `dockerd` reference, "Insecure registries")

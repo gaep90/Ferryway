@@ -22,8 +22,25 @@ from typing import Any
 
 from fwe2e import AGENT_NETWORK, E2EError, Engine, log, wait_for
 
-# Pinned; FW_PORTAINER_VERSION=2.39.9 runs the same checks against the other supported line.
-PORTAINER_VERSION = os.environ.get("FW_PORTAINER_VERSION") or "2.45.5"
+# One pinned patch per supported line (owner decision of 10 Dec: 2.45.x and 2.39.x), the latest
+# on Docker Hub when pinned (2.39.9 pushed 2026-11-18, 2.45.5 pushed 2026-12-09).
+# FW_PORTAINER_VERSION picks the line ("2.39", "2.39.x") or an exact tag ("2.39.9"); default 2.45.
+PINNED = {"2.45": "2.45.5", "2.39": "2.39.9"}
+
+
+def resolve_version(value: str) -> str:
+    """The image tag for ``FW_PORTAINER_VERSION``: a line (``2.39``, ``2.39.x``) gives its
+    pinned patch, an exact ``major.minor.patch`` tag is used as it is."""
+    value = value.strip() or "2.45"
+    line = value.removesuffix(".x")
+    if line in PINNED:
+        return PINNED[line]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", value):
+        raise E2EError(f"FW_PORTAINER_VERSION={value!r}: a line ({', '.join(PINNED)}) or a tag")
+    return value
+
+
+PORTAINER_VERSION = resolve_version(os.environ.get("FW_PORTAINER_VERSION", ""))
 ADMIN = "admin"  # Portainer's first administrator (Portainer's own default name)
 
 
@@ -125,7 +142,10 @@ class Portainer:
             auth=bearer,
         )
         self.api_key = key["rawAPIKey"]
-        log(f"Portainer {self.call('GET', '/api/status')['Version']} ready, API key created")
+        running = self.call("GET", "/api/status")["Version"]
+        if running != self.version:
+            raise E2EError(f"image {self.image} runs Portainer {running}")
+        log(f"Portainer {running} ready, API key created")
 
     def add_local_environment(self, name: str) -> int:
         env = self.call("POST", "/api/endpoints", form={"Name": name, "EndpointCreationType": "1"})

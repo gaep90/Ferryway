@@ -16,6 +16,10 @@ licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes
 **Pushed** (16 Dec) after the fix below for starved SQLite write transactions. Also on `main`:
 the brand kit from the owner's designer (`branding/`), the top navigation bar with group menus,
 the Space Grotesk and Inter fonts, the sign-in picture and the access-denied page.
+P1 and P13 proven on the second Portainer line (16 Dec, branch `v0-portainer239`):
+`FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e` runs stage 4 and the restore on
+Portainer CE and Agent 2.39.9 (latest 2.39 patch) and passed with no product change; the same
+part selector passed on the default 2.45.5.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -286,7 +290,7 @@ Failures in the first runs:
    15 Dec (4 workers: SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of
    about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
-   yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
+   yet; `master_key_check_due` not built. Acceptance gaps: P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
 3. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).

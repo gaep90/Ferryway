@@ -12,6 +12,9 @@ repository mounted at its host path. Modes:
   P13; the recovery (``recovery.py``): P15, P16, P17 stores. ``FW_E2E_PART=stage4`` skips the
   stage 3 checks, ``FW_E2E_PART=backup`` stages 3 and 4, ``rounds``, ``restore`` and
   ``recovery`` also run only that part of the backup test (development only).
+  ``FW_E2E_PART=portainer`` runs the Portainer parts only: stage 4 without the stage 3 checks,
+  then the backup setup and the restore (P1 through Portainer, P13 with and without it); with
+  ``FW_PORTAINER_VERSION`` it checks one supported Portainer line (``fwportainer.py``).
 - ``ui``: the same stack with the stage 4 fixtures and a Portainer server, then the Playwright
   test in ``web/e2e`` drives the browser.
 
@@ -235,7 +238,7 @@ def test_api(stack: Stack) -> None:
     totp, ca_fingerprint, master_key = complete_setup(api, stack.setup_code(), password, secrets)
     login(api, password, totp)
     part = os.environ.get("FW_E2E_PART", "")
-    if part == "stage4":
+    if part in ("stage4", "portainer"):
         enrolment, _agent = enrol(stack, api, totp, "node-example-b", "agent-b")
         secrets.append(enrolment["token"])
         node_b = wait_for("the heartbeat", heartbeat_seen(api, "node-example-b"), 60)
