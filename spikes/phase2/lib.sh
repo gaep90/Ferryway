@@ -88,5 +88,5 @@ ensure_nodes() {
   docker inspect "$B" >/dev/null 2>&1 || { node "$B" "$DIND29"; to_node "$B" "$BB"; }
 }
 # errline <text>: the "Error response" part of a CLI error, IDs masked, first 200 characters
-errline() { echo "$1" | grep -o 'Error.*' | sed 's/[0-9a-f]\{64\}/<id>/g' | head -1 | cut -c1-200; }
+errline() { echo "$1" | grep -o 'Error.*' | sed 's/[0-9a-f]\{64\}/<id>/g' | head -1 | cut -c1-200 || true; }
 q() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$1"; }   # URL path escape

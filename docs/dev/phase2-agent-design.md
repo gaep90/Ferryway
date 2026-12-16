@@ -32,7 +32,7 @@ This is the agent's part of migration (phase 2).
 
 **Evidence**
 
-- `spikes/phase2/` (M1–M6, run on 16 Dec on Engine 28.0.4 and 29.10.0);
+- `spikes/phase2/` (M1–M6, run on 16 Dec on Engine 28.0.4 and 29.10.0: 157 PASS, 0 FAIL);
 - stage 0 C6 and C7;
 - stage 4 K4, K5 and K8;
 - stage 6 B3 and B4;
@@ -106,7 +106,7 @@ reused unchanged.
    - An empty `HostIp` means every address of both families (port-publishing docs).
    - An empty host port (random) is not checked.
    - Containers in host network mode declare no ports. They are listed as `ports_undeclared`
-     (yellow).
+     (yellow, owner question 10).
 2. **What counts as occupied on the arrival node** (M1). Two sources, compared by protocol, port
    and address overlap:
 
@@ -114,7 +114,7 @@ reused unchanged.
    | --- | --- | --- |
    | Node listeners: `/host/proc/1/net/{tcp,tcp6,udp,udp6}`, TCP state `0A`, UDP state `07` | Docker's published ports (with or without the userland proxy), host processes, host-network containers | red |
    | `HostConfig.PortBindings` of a running container | the same, from the Engine | red |
-   | `HostConfig.PortBindings` of a stopped container with policy `always` or `on-failure` | comes back at the next node restart (M3), then one of the two fails | red |
+   | `HostConfig.PortBindings` of a stopped container with policy `always` or `on-failure` | comes back at the next node restart (M3), then one of the two fails | red (owner question 8) |
    | `HostConfig.PortBindings` of another stopped or created container | holds nothing now; it fails at its own start later | yellow |
 
    - **Overlap.** A wildcard (`0.0.0.0`, `::`, or an empty host IP) overlaps every address. A
@@ -125,8 +125,12 @@ reused unchanged.
      there, and it is red, not just a forecast of a start failure.
    - **A specific host address must exist on the arrival node** (red otherwise: the Engine
      refuses the start, M1). The local addresses come from `/host/proc/1/net/fib_trie` (`/32
-     host LOCAL`) and `/host/proc/1/net/if_inet6`.
-3. **No new privilege for the host checks.**
+     host LOCAL`) and `/host/proc/1/net/if_inet6`, read the same way on both Engines (M1).
+   - **Unreadable sources are never green.** When `/host/proc/1/net/*` or `/host/sys/class/net`
+     cannot be read or parsed, the check is yellow `not_available`, never green. Examples:
+     `hidepid`, an LSM denial, a user-namespace remap, Docker in a container whose PID 1 does
+     not own the node's network. The Engine-side part (`PortBindings`) still runs.
+3. **No new privilege for the host checks** (owner question 1).
    - The arrival probe is the stage 10 probe container: the host's `/` read-only at `/host`, no
      network, `DAC_READ_SEARCH` only, `no-new-privileges`, the svc seccomp profile.
    - `/host/proc/1/net/*` is the network namespace of the host's PID 1. `/host/proc/net` resolves
@@ -147,7 +151,8 @@ reused unchanged.
    - **Two additive fields are needed** on the existing messages: `IpamPool.aux_addresses`
      (`map<string,string>`, field 4) and `RestoreNetworkCreateParams.enable_ipv4` (`optional
      bool`, field 10). Both are compared in `existed`/`conflict`.
-   - The arrival agent must declare `migration.check` before the central sends them (point 16).
+   - The central sends them only to an agent that answers `migration.check` (the version gate of
+     "Why new types and not flags"). An older agent would ignore them silently.
 5. **Network checks on the arrival node** (M2).
 
    | Case | Level |
@@ -158,7 +163,9 @@ reused unchanged.
    | Parent interface missing | red (`parent_missing`, with the list of candidate interfaces) |
    | Dotted parent `<base>.<vlan>` whose base exists | `vlan_created` (informational: Docker creates the VLAN link and deletes it with the network) |
    | Dotted parent whose base is missing | red (`parent_missing`) |
-   | Another macvlan or ipvlan network on the same parent | not a conflict (accepted, M2) |
+   | Another network of the same driver on the same parent | not a conflict (M2: two macvlans on `eth0`, a running container on each) |
+   | A network of the other driver (macvlan against ipvlan) on the same parent, with a running container | red (`parent_busy`: the network is created, but the second container fails to start with "device or resource busy", M2) |
+   | The same, with no running container | yellow (its containers would fail when they start) |
 
    - Candidate interfaces exclude `lo`, `docker0`, `br-*`, `veth*`, and the macvlan and VLAN
      links Docker made.
@@ -221,8 +228,8 @@ reused unchanged.
    - A volume with the project labels but another name gets a Compose warning (M5), so names are
      never changed.
    - The Ferryway label marks volumes this migration filled. A retry after a rollback finds them
-     non-empty and may overwrite them (`own` in point 13) instead of stopping on "volume not
-     empty". The specification keeps them for a faster retry.
+     non-empty and may overwrite them (`own_volumes`, point 12) instead of stopping on "volume
+     not empty". The label lives on the Docker object, so the agent verifies it itself. The specification keeps them for a faster retry.
 10. **Free space** (M5).
     - Needed bytes are apparent sizes (`st_size`). `/system/df?type=volume` gives the same number
       for local volumes, and a sparse file counts in full; restic restores files at full size.
@@ -251,7 +258,7 @@ reused unchanged.
     | --- | --- |
     | Project key or a container name in use (`/containers/json?all=1`, label filter, M5; stage 10 `stack_exists`) | red |
     | Volume with the same name, non-empty, not ours | red |
-    | Volume with the same name, empty, or ours | green (`exists_reusable`; driver and options compared as `restore.volume.create`) |
+    | Volume with the same name, empty, or carrying `io.ferryway.migration=<own_volumes value>` | green (`exists_reusable`; driver and options compared as `restore.volume.create`) |
 
     The Portainer stack name is checked by the central.
 13. **Bind folders on the arrival node.** Path rules of stage 10 (points 19 and 25: protected
@@ -261,7 +268,7 @@ reused unchanged.
     | --- | --- |
     | Path does not exist | green |
     | Exists and empty | green |
-    | Exists, not empty, listed by the central as written by an earlier attempt of this migration (`own_paths`, from its `restore.data` results) | yellow (overwrite) |
+    | Exists, not empty, listed by the central as written by an earlier attempt of this migration (`own_paths`, from its `restore.data` results) | yellow (overwrite; a deviation from the specification's red, owner question 12) |
     | Exists, not empty, otherwise | red (specification) |
     | **Single-file bind** (the source path is a file) | red `file_bind` until the file exists on arrival (owner question 6) |
 
@@ -292,20 +299,36 @@ reused unchanged.
 15. **Image export** (M4).
     - `image.export` runs on the old node. Only references that are `Config.Image` of a
       container of the stack are accepted (names from the inventory, specification).
+    - **The ref must still name the image the container runs.** The check is the ref's image
+      `Id` against the container's `.Image`. They are equal for a container created from the
+      current tag, and differ after the tag was rebuilt (M4, both Engines).
+      - On a mismatch, the export refuses with `image_changed_locally`, and the check reports it
+        in phase A (red; owner question 11). Exporting the ref would carry the newer build, not
+        the running one.
+      - The old image cannot be exported by its ID instead. On Engine 29 (containerd store) the
+        container's `.Image` is no longer inspectable after the rebuild; the old image remains
+        only as an untagged entry with another ID. On Engine 28 it stays inspectable (M4).
     - The agent streams `GET /v1.48/images/{ref}/get?platform=<node platform>`:
       - Save by reference: an ID drops the names (API reference).
       - With the platform, the save works on both Engines; an absent platform is an error.
-    - The stream goes into one service container per image. The helper runs `restic backup
-      --stdin-from-command --stdin-filename /images/<image id hex>.tar --host <node id> --tag
-      fw-stack=<id>,fw-op=<op>,fw-kind=image -- ferryway-agent image-relay`.
+    - The stream goes into one service container per image.
     - **Framing.** `runHelper` reads stdout as JSON lines, and stdin already carries the request
       with the repository secrets. So the tar follows the request line on stdin in frames:
       4-byte big-endian length plus bytes; a zero-length frame; then one trailer JSON line
       `{bytes, sha256, ok}`. `ok=false` means the Engine stream failed.
-    - `image-relay` writes the bytes to restic and exits 1 when the trailer is missing, `ok` is
-      false, or the count or the sha256 differs. restic then writes no snapshot (M4: exit 130).
-      With plain `--stdin`, a cut stream gives a snapshot of a truncated tar, so `--stdin` is
-      not used.
+    - **Carrier inside the container.** restic 0.20.0 starts the `--stdin-from-command` command
+      without its own stdin: `cat` as the command read nothing ("no data read", M4).
+      1. The helper creates a FIFO on its tmpfs (`/tmp/fw-image.fifo`, 0600).
+      2. It copies the framed stdin after the request line into the FIFO.
+      3. It runs `restic backup --stdin-from-command --stdin-filename /images/<image id
+         hex>.tar --host <node id> --tag fw-stack=<id>,fw-op=<op>,fw-kind=image --
+         ferryway-agent image-relay /tmp/fw-image.fifo`.
+      - M4 checked the FIFO route: content kept. A command that exits 1 leaves no snapshot.
+    - `image-relay` reads the frames from the FIFO, writes the bytes to its stdout (restic), and
+      exits 1 when the trailer is missing, `ok` is false, or the count or the sha256 differs.
+      restic then writes no snapshot (M4: exit 130 with `wget` as the command, and the FIFO
+      check above). With plain `--stdin`, a cut stream gives a snapshot of a truncated tar, so
+      `--stdin` is not used.
     - Result per image: ref, source image ID, tar bytes, sha256, snapshot ID, `data_added`.
     - Repeating an export on the containerd store adds almost nothing. On the classic store it
       adds part of the tar again, because the classic export is not byte-stable (M4).
@@ -324,11 +347,17 @@ reused unchanged.
     - **Tag clash.** A load moves an existing tag silently. On 28 the old image becomes
       untagged, and its containers keep running on it (M4). An expected ref present on the node
       with another image is therefore refused (`tag_exists`) unless `replace_tag`. It is refused
-      always (`tag_in_use`) when a container outside the stack uses that ref.
+      always (`tag_in_use`) when a container outside the stack uses that ref (owner question 5).
     - **Second pass:** the helper dumps again. Its stdout is the raw tar and its JSON lines go
       to stderr. The agent demultiplexes the attach stream (stdcopy) into `POST
-      /images/load?quiet=1&platform=<node platform>`, counts bytes and sha256 as it streams,
-      then inspects every expected ref.
+      /v1.48/images/load?quiet=1&platform=<node platform>`, counts bytes and sha256 as it
+      streams, then inspects every expected ref.
+      - M4 ran this raw call with `platform=linux/amd64` on a platform-filtered export, 28 → 29
+        and 29 → 28.
+      - **A failed load still answers HTTP 200.** The error is an `errorDetail` object in the
+        JSON stream (M4: a cut tar gave 200 and "short read … unexpected EOF"). The agent parses
+        every line, and any `error`/`errorDetail` fails `load`. The Engine's text is logged
+        locally only.
     - The image ID is not compared: it differs across stores (M4). On a sha256 or count
       mismatch the operation fails `image_corrupt` and removes the refs it created.
     - Cost: the tar is read twice from the repository.
@@ -343,7 +372,11 @@ reused unchanged.
     3, step 5), or the health part of `restore.stack.recreate`. Same rule as stage 10: running,
     not restarting, healthy when a healthcheck exists, or a run-once container that exited 0;
     300 s by default.
-19. **Removal of the old stack: `stack.remove`** (phase D, after the user's confirmation).
+    - Evidence: stage 6 B2 (health wait), stage 4 K6 (health and start order), and the stage 10
+      integration test (recreate then health).
+    - Nothing new was run for phase 2: the check is the same whichever node the stack runs on.
+19. **Removal of the old stack: `stack.remove`** (phase D, after the user's confirmation; a new
+    destructive operation, owner question 13).
     - **Accepted only when** the stack has an active `RELOCATE` hold with the given id and no
       container of it runs (`not_held`, `running` otherwise).
     - **Removes:**
@@ -373,7 +406,8 @@ reused unchanged.
 ## Operations (agent, proposal)
 
 Field numbers 320–326 in `Operation.typed_params` and `OperationResult.typed_result`.
-Additive fields: point 4. Every result has a failure enum and a `detail` made of the code plus
+Additive fields: point 4. `migration.check` takes names, refs and paths from the central, read
+only (owner question 14). Every result has a failure enum and a `detail` made of the code plus
 object names. A detail never carries a secret, file content, image content or an Engine error
 text: Engine errors are reported as a class, as in stage 10.
 
@@ -382,7 +416,7 @@ text: Engine errors are reported as a class, as in stage 10.
 | `migration.source.check` | old | stack_key | probe: bytes and files per volume and bind; network specs (point 4); fixed addresses per container and network; image facts (ref, ID, `RepoDigests`, `Size`, OS/arch/variant, `Identity` when the API has it); node platform; host-network containers | stack_unknown, helper | 30 min / 2 h |
 | `migration.check` | arrival | ports, networks (+ `parent_override`), image refs (+ source digests), source platform, items with bytes (volume, bind, image), names (project key, containers, volumes), `own_volumes` label value, `own_paths`, margin | probe (point 3), Engine reads, registry checks; per check `level` (red/yellow/green), code, names | see points 2, 5, 10–14 | 10 min / 30 min |
 | `migration.copy` | old | `BackupParams` fields + mode `HOT`/`FINAL` + `hold_operation_id` + migration id | copy without stop or start (point 8) | stack_held, hold_missing, running, started_during_copy, + backup failures | 24 h |
-| `image.export` | old | repository (append grant), stack_id, refs | point 15 | image_missing, not_in_stack, stream, restic | 30 min / 6 h |
+| `image.export` | old | repository (append grant), stack_id, refs | point 15 | image_missing, not_in_stack, image_changed_locally, stream, restic | 30 min / 6 h |
 | `image.import` | arrival | repository (read grant), per image: snapshot, refs, bytes, sha256; replace_tag | point 16 | unexpected_tag, tag_exists, tag_in_use, image_corrupt, load | 30 min / 6 h |
 | `network.address_probe` | arrival | network name, IPv4 addresses (≤ 64), timeout | point 6 | network_missing, not_probeable (ipvlan L3, IPv6); per address `answered` (+ MAC) | 2 min |
 | `stack.remove` | old | stack_key, hold_operation_id, volumes | point 19 | not_held, running, volume_in_use, volume_outside_stack | 10 min |
@@ -410,7 +444,8 @@ Service containers added to the stage 10 table:
    2. `restore.volume.create` for each volume, with Compose labels + `io.ferryway.migration`.
    3. A precopy:
       - no database and the newest copy older than 24 h: old node `migration.copy{HOT}`;
-      - a database: the last cold copy, however old (specification).
+      - a database: the last cold copy, however old (specification); none at all: owner
+        question 9.
    4. Arrival `restore.data{stack_key = "", items, overwrite per own target}`.
    5. For local images: old node `image.export`, then arrival `image.import`.
 3. **Phase C** (stack stopped).
@@ -457,6 +492,28 @@ Service containers added to the stage 10 table:
    normale, con fermo e riavvio come un giro, e mostra l'avviso. Non fa mai una copia a caldo.
 10. **Container in modalità rete host sul vecchio nodo.** Le porte non sono dichiarate e non si
     possono controllare. *Default:* giallo con conferma.
+11. **Immagine locale ricostruita dopo l'avvio del container.** Il tag ora indica una build più
+    nuova di quella in esecuzione, e su Engine 29 la vecchia non si può più esportare. *Default:*
+    rosso. L'utente può confermare di copiare la build attuale del tag oppure ridistribuire lo
+    stack sul vecchio nodo prima di migrare.
+12. **Riprova dopo un ritorno indietro: cartelle in bind già riempite.** Le specifiche dicono
+    rosso per una cartella in bind non vuota sul nodo di arrivo. Le cartelle scritte dal
+    tentativo precedente della stessa migrazione risulterebbero rosse. *Default:* giallo con
+    conferma, solo per i percorsi che il centrale ha registrato come scritti da quella
+    migrazione. Per i volumi basta l'etichetta Ferryway sull'oggetto Docker.
+13. **Nuova operazione distruttiva `stack.remove` (fase D).** Non è nella tabella delle operazioni
+    fisse delle specifiche, che però chiedono di eliminare stack, container e volumi vecchi dopo
+    la conferma. *Default:* l'operazione si aggiunge, limitata a uno stack fermo con hold
+    `RELOCATE`, ai suoi container, ai suoi volumi non usati da altri e alle reti del progetto.
+    In alternativa l'utente elimina a mano o via Portainer.
+14. **Controlli del nodo di arrivo con nomi e percorsi mandati dal centrale.** Le specifiche
+    chiedono che i nomi vengano dall'inventario dello stack e vietano i percorsi liberi. Sul nodo
+    di arrivo lo stack non esiste ancora. *Default:* `migration.check` accetta dal centrale
+    porte, nomi, riferimenti di immagini e percorsi in bind, solo in lettura, con le regole dei
+    percorsi della fase 10, e risponde soltanto esiste, vuoto, file o spazio libero (come fa già
+    `restore.data.check`). In alternativa li legge dalla copia più recente (servirebbe sempre una
+    copia prima dei controlli).
+
 
 ## Open technical points
 
@@ -466,8 +523,9 @@ Service containers added to the stage 10 table:
 2. The ARP probe crossed a Linux bridge between two dind nodes, not a physical switch (M2).
    Switch port security or a promiscuous-mode policy on the parent could hide answers. The
    ordering of the steps stays the main guarantee.
-3. `image-relay` framing and the two-pass import are designed but not built. The spike used
-   `wget` as the `--stdin-from-command` command.
+3. `image-relay` framing and the two-pass import are designed but not built. The spike checked
+   the pieces with shell commands: `wget` and `cat` of a FIFO as the `--stdin-from-command`
+   command, and a raw `POST /images/load` from Python.
 4. The classic store's export is not byte-stable, so repeated exports of a large image re-upload
    part of it. Retention of `fw-kind=image` snapshots is a central question: keep only the
    newest per image ID.
@@ -475,3 +533,6 @@ Service containers added to the stage 10 table:
    reads both locations.
 6. Engine 28's missed UDP conflict was seen with a host process (M1). Two containers on the same UDP
    port on Engine 28 were not tried; the listener check covers both cases.
+7. The IDs an Engine 29 container shows for its image after the tag moved were not traced
+   further (`.Image` versus `ImageManifestDescriptor` versus the untagged entry). The design
+   only relies on the equality check of point 15.

@@ -41,9 +41,12 @@ printf 'services:\n  app:\n    image: busybox:1.37\n    command: ["sleep","1d"]\
 dx $B volume rm -f example_data >/dev/null 2>&1 || true
 dx $B volume create --label com.docker.compose.project=example --label com.docker.compose.volume=data --label io.ferryway.migration=m-example example_data >/dev/null
 dx $B run --rm -v example_data:/d $BB sh -c 'echo kept > /d/marker'
+dx $B volume rm -f stray-data >/dev/null 2>&1 || true
+dx $B volume create --label com.docker.compose.project=example --label com.docker.compose.volume=data stray-data >/dev/null   # project labels, other name
 up=$(docker exec -w /proj/example $B docker compose -p example up -d 2>&1)
-echo "$up" | grep -qi "warn" && fail "Compose warned: $(echo "$up" | grep -i warn)" || pass "Compose up: no warning about the volume"
+echo "$up" | grep -i warn | grep -qF 'volume \"example_data\"' && fail "Compose warned about example_data" || pass "Compose up: no warning about the pre-created example_data"
+echo "$up" | grep -i warn | grep -qF 'volume \"stray-data\"' && pass "Compose warns about a volume with the project labels but another name: $(echo "$up" | grep -i warn | grep -o 'carries the compose label[^;]*' | head -1)" || fail "no warning about stray-data"
 [ "$(dx $B run --rm -v example_data:/d $BB cat /d/marker)" = kept ] && pass "data kept, labels after up: $(dx $B volume inspect example_data --format '{{json .Labels}}')" || fail "data lost"
 docker exec -w /proj/example $B docker compose -p example down >/dev/null 2>&1
-dx $B volume rm example_data >/dev/null
+dx $B volume rm example_data stray-data >/dev/null
 exit $FAILED

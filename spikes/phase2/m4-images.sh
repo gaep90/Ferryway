@@ -8,6 +8,7 @@ source "$(dirname "$0")/lib.sh"; FAILED=0
 ensure_nodes; registry_up; mkdir -p "$WORK"
 docker volume rm -f "$PFX-repo" >/dev/null 2>&1 || true; repo_init
 R=$PFX-reg:5000
+PF='{"os":"linux","architecture":"amd64"}'   # the nodes' platform (both x86_64)
 rnet() { docker run --rm -i --network $NET -e RESTIC_PASSWORD=$TEST_PW -e RESTIC_REPOSITORY=/repo -v "$PFX-repo:/repo" $RESTIC_IMG --no-cache "$@"; }
 dist() { # dist <node> <ref>: GET /distribution/{name}/json -> "<HTTP code> <digest>"
   docker exec $1 wget -S -qO- "http://127.0.0.1:2375/v1.48/distribution/$(q "$2")/json" 2>&1 | python3 -I -c '
@@ -17,7 +18,7 @@ try: print(code, json.JSONDecoder().raw_decode(t[t.index("{"):])[0]["Descriptor"
 except Exception: print(code, "-")'; }
 echo "== build a local image on each node (docker build, no registry)"
 for N in $A $B; do
-  dx $N rmi -f example/local-app:1 example/local-app:previous >/dev/null 2>&1 || true
+  dx $N rm -f c1 c2 >/dev/null 2>&1 || true; dx $N rmi -f example/local-app:1 example/local-app:previous example/moved:1 >/dev/null 2>&1 || true
   docker exec $N mkdir -p /ctx
   printf 'FROM busybox:1.37\nRUN echo node-example > /etc/example-app && head -c 3000000 /dev/urandom > /blob\nCMD ["httpd","-f","-p","80"]\n' | docker exec -i $N tee /ctx/Dockerfile >/dev/null
   dx $N build -q -t example/local-app:1 /ctx >/dev/null
@@ -46,7 +47,7 @@ echo "== export into the repository (restic --stdin-from-command, per-image path
 export_img() { # export_img <node> <ref>: prints "<snapshot id> <tar bytes> <data_added>"
   local id; id=$(dx $1 inspect "$2" --format '{{.Id}}' | cut -d: -f2)
   rnet backup --json --host "$1" --tag fw-kind=image,fw-stack=example --stdin-filename "/images/$id.tar" \
-    --stdin-from-command -- wget -qO- "http://$1:2375/v1.48/images/$(q "$2")/get" |
+    --stdin-from-command -- wget -qO- "http://$1:2375/v1.48/images/$(q "$2")/get?platform=$(q "$PF")" |
     grep '"message_type":"summary"' | python3 -I -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["snapshot_id"], d["total_bytes_processed"], d["data_added"])'; }
 for N in $A $B; do
   set -- $(export_img $N example/local-app:1); s1=$1 tar=$2 add1=$3
@@ -67,10 +68,12 @@ docker exec $A wget -qO- "http://127.0.0.1:2375/v1.48/images/$(q example/local-a
 n2=$(restic snapshots --json | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))')
 [ "$n2" = $((n1 + 1)) ] && pass "plain --stdin with a cut stream: restic writes a snapshot of the truncated tar (so it is not used)" || fail "plain stdin"
 echo "== import on the other node (restic dump -> POST /images/load), both stores"
-import_img() { # import_img <snapshot> <from> <to> <source image id>
-  local id=$4
+import_img() { # import_img <snapshot> <from> <to> <source image id>: raw POST /v1.48/images/load with platform
+  local id=$4 out
   dx $3 tag example/local-app:1 example/local-app:previous
-  restic dump "$1" "/images/$id.tar" | dxi $3 load 2>&1 | sed 's/[0-9a-f]\{64\}/<id>/g' | while read -r l; do note "load: $l"; done
+  out=$(restic dump "$1" "/images/$id.tar" | docker run --rm -i --network $NET -v "$HERE:/s:ro" python:3.13-slim python3 -I /s/loadraw.py "http://$3:2375" "$PF" | sed 's/[0-9a-f]\{64\}/<id>/g')
+  echo "$out" | while read -r l; do note "load: $l"; done
+  echo "$out" | grep -q 'Loaded image: example/local-app:1' && pass "$2 -> $3: POST /v1.48/images/load?quiet=1&platform=linux/amd64 loaded the platform-filtered export" || fail "$2 -> $3 raw load"
   note "$3 after load: $(dx $3 inspect example/local-app:1 --format '{{.Id}} size={{.Size}} {{json .RepoTags}}' | cut -c1-120)"
   [ "$(dx $3 run --rm example/local-app:1 cat /etc/example-app)" = node-example ] && pass "$2 -> $3: loaded image runs" || fail "$2 -> $3 run"
   [ "$(dx $3 inspect example/local-app:previous --format '{{.Id}}')" != "$(dx $3 inspect example/local-app:1 --format '{{.Id}}')" ] \
@@ -79,6 +82,29 @@ import_img() { # import_img <snapshot> <from> <to> <source image id>
 }
 import_img "$SNAP_a" $A $B "$ID_a"
 import_img "$SNAP_b" $B $A "$ID_b"
+echo "== restic --stdin-from-command: the command does not get restic's stdin; a FIFO on tmpfs carries the stream"
+got=$(printf 'hello-frames' | rr "$RESTIC_IMG" --no-cache backup --json --host stdin-child --stdin-filename /x --stdin-from-command -- cat 2>&1 | grep -o 'no data read' | head -1 || true)
+[ "$got" = "no data read" ] && pass "restic 0.20.0 starts the command without its own stdin ('no data read')" || fail "child stdin: $got"
+printf 'hello-frames' | rr --entrypoint sh "$RESTIC_IMG" -c 'mkfifo /tmp/f && exec 3<&0 && { cat <&3 > /tmp/f & } && restic --no-cache backup --json --host fifo-ok --stdin-filename /x --stdin-from-command -- cat /tmp/f' >/dev/null 2>&1 || true
+[ "$(restic dump latest --host fifo-ok /x 2>/dev/null)" = hello-frames ] && pass "stream written by the parent into a FIFO, read by the command: content kept" || fail "fifo"
+printf 'partial' | rr --entrypoint sh "$RESTIC_IMG" -c 'mkfifo /tmp/f && exec 3<&0 && { cat <&3 > /tmp/f & } && restic --no-cache backup --json --host fifo-bad --stdin-filename /y --stdin-from-command -- sh -c "cat /tmp/f; exit 1"' >/dev/null 2>&1 || true
+[ "$(restic snapshots --json --host fifo-bad)" = "[]" ] && pass "FIFO route, command exits 1: no snapshot" || fail "fifo-bad left a snapshot"
+echo "== a failed load answers HTTP 200 with errorDetail in the body"
+out=$(restic dump "$SNAP_a" "/images/$ID_a.tar" | head -c 300000 | docker run --rm -i --network $NET -v "$HERE:/s:ro" python:3.13-slim python3 -I /s/loadraw.py "http://$B:2375" "$PF" | sed 's/[0-9]\{6,\}/<n>/g' || true)
+note "cut tar into B: $(echo "$out" | tr '\n' ' ' | cut -c1-200)"
+[ "$(echo "$out" | head -1)" = 200 ] && echo "$out" | grep -q errorDetail && pass "cut tar: status 200, errorDetail in the stream (the stream must be parsed)" || fail "load error shape"
+echo "== a tag rebuilt after the container was created"
+for N in $A $B; do
+  dx $N rm -f c1 c2 >/dev/null 2>&1 || true
+  printf 'FROM busybox:1.37\nRUN echo v1 > /etc/example-app\nCMD ["sleep","1d"]\n' | docker exec -i $N tee /ctx/Dockerfile >/dev/null
+  dx $N build -q -t example/moved:1 /ctx >/dev/null; dx $N run -d --name c1 example/moved:1 >/dev/null
+  printf 'FROM busybox:1.37\nRUN echo v2 > /etc/example-app\nCMD ["sleep","1d"]\n' | docker exec -i $N tee /ctx/Dockerfile >/dev/null
+  dx $N build -q -t example/moved:1 /ctx >/dev/null; dx $N run -d --name c2 example/moved:1 >/dev/null
+  ref=$(dx $N image inspect example/moved:1 --format '{{.Id}}'); c1=$(dx $N inspect c1 --format '{{.Image}}'); c2=$(dx $N inspect c2 --format '{{.Image}}')
+  [ "$c2" = "$ref" ] && [ "$c1" != "$ref" ] && pass "$N: container .Image = ref Id when current, differs after a rebuild of the tag" || fail "$N moved detection"
+  dx $N image inspect "$c1" >/dev/null 2>&1 && note "$N: the old image is still inspectable by the container's .Image" || note "$N: the old image is NOT inspectable by the container's .Image (left as an untagged entry with another ID)"
+  dx $N rm -f c1 c2 >/dev/null
+done
 echo "== platform parameter (API 1.48) on save"
 pf() { python3 -c 'import sys,json,urllib.parse; print(urllib.parse.quote(json.dumps({"os":"linux","architecture":sys.argv[1]},separators=(",",":"))))' "$1"; }
 for N in $A $B; do

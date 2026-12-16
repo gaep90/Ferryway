@@ -27,6 +27,16 @@ PASS: p2-design-agent-b: a second macvlan on the same parent (other subnet) is a
 PASS: p2-design-agent-b: subnet overlapping another network refused
 PASS: p2-design-agent-b: bridge overlapping the macvlan subnet refused: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space
 PASS: p2-design-agent-b: interfaces listed by an unprivileged probe through /host/sys/class/net: docker0 eth0 lo 
+== two networks on one parent, with a container on each
+  p2-design-agent-a macvlan + macvlan on eth0: network 2 created; container 1 running, container 2 running 
+PASS: p2-design-agent-a: macvlan and macvlan on the same parent both carry a running container
+  p2-design-agent-a macvlan + ipvlan on eth0: network 2 created; container 1 running, container 2 created device or resource busy
+  p2-design-agent-a: macvlan + ipvlan on one parent: the second cannot be used
+  p2-design-agent-b macvlan + macvlan on eth0: network 2 created; container 1 running, container 2 running 
+PASS: p2-design-agent-b: macvlan and macvlan on the same parent both carry a running container
+  p2-design-agent-b macvlan + ipvlan on eth0: network 2 created; container 1 running, container 2 created device or resource busy
+  p2-design-agent-b: macvlan + ipvlan on one parent: the second cannot be used
+  pairs that cannot share a parent: p2-design-agent-a:macvlan+ipvlan p2-design-agent-b:macvlan+ipvlan
 == fixed address on macvlan, ARP probe from the other node
 PASS: B: arping -D sees 192.0.2.50 answering on A (exit 1)
   B: the Engine started a second container on 192.0.2.50 while A's runs (it cannot see other nodes)

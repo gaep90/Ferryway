@@ -31,6 +31,11 @@ for N in $B $C $A; do
   [ "$self" = 1 ] && pass "$N: /host/proc/net is the probe's own (empty) namespace, /host/proc/1/net is the node's" || fail "$N: /host/proc/net shows $self lines"
   uid=$(dx $N run --rm --network none --cap-drop ALL -u 65534 -v /:/host:ro $BB sh -c 'head -1 /host/proc/1/net/tcp >/dev/null && echo ok')
   [ "$uid" = ok ] && pass "$N: readable as uid 65534 without capabilities" || fail "$N: /host/proc/1/net not readable unprivileged"
+  docker exec $N ip link add p2dummy0 type dummy 2>/dev/null || true; docker exec $N ip addr add 192.0.2.10/24 dev p2dummy0 2>/dev/null || true; docker exec $N ip link set p2dummy0 up
+  addrs=$(dx $N run --rm --network none --cap-drop ALL -u 65534 -v /:/host:ro $BB sh -c 'awk "/32 host LOCAL/{print prev} {prev=\$2}" /host/proc/1/net/fib_trie | sort -u | tr "\n" " "; echo; awk "{print \$1, \$6}" /host/proc/1/net/if_inet6 | tr "\n" ";"')
+  note "node addresses: IPv4 (fib_trie LOCAL) $(echo "$addrs" | head -1); IPv6 (if_inet6) $(echo "$addrs" | tail -1 | cut -c1-120)"
+  echo "$addrs" | head -1 | grep -qw 192.0.2.10 && pass "$N: local IPv4 addresses (a dummy 192.0.2.10 included) read from /host/proc/1/net/fib_trie" || fail "$N: fib_trie"
+  docker exec $N ip link del p2dummy0
   note "start of a second container on a held port (Engine refusals):"
   try() { local name=$1; shift; out=$(dx $N run -d --name $name "$@" $BB httpd -f -p 80 2>&1); rc=$?
     note "  $name ($*): $([ $rc = 0 ] && echo STARTED || echo "refused: $(errline "$out" | sed 's/.*: //' | cut -c1-90)")"; dx $N rm -f $name >/dev/null 2>&1; return $rc; }

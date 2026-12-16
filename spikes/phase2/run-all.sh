@@ -13,7 +13,8 @@ rc=0
 for s in m1-ports.sh m2-networks.sh m3-restart-policy.sh m4-images.sh m5-space-names.sh m6-hot-cold-copy.sh; do
   log=out/${s%.sh}.log
   echo "== $s"; timeout 1200 ./$s 2>&1 | mask > "$log"
-  [ "${PIPESTATUS[0]}" = 0 ] || rc=1; grep -E '^(PASS|FAIL)' "$log"
+  st=${PIPESTATUS[0]}; grep -E '^(PASS|FAIL)' "$log"
+  [ "$st" = 0 ] || { echo "FAIL: $s exited $st"; rc=1; }
 done
 cleanup
 left=$( { docker ps -a --format '{{.Names}}'; docker volume ls -q; docker network ls --format '{{.Name}}'; } | grep "^$PFX-" || true)

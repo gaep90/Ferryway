@@ -47,6 +47,21 @@ for N in $A $B; do
   ifs=$(dx $N run --rm --network none --cap-drop ALL -u 65534 -v /:/host:ro $BB ls /host/sys/class/net | tr '\n' ' ')
   echo "$ifs" | grep -qw eth0 && pass "$N: interfaces listed by an unprivileged probe through /host/sys/class/net: $ifs" || fail "$N: interfaces not readable"
 done
+echo "== two networks on one parent, with a container on each"
+for N in $A $B; do
+  for pair in "macvlan macvlan" "macvlan ipvlan"; do set -- $pair
+    dx $N rm -f u1 u2 >/dev/null 2>&1 || true; dx $N network rm u1 u2 >/dev/null 2>&1 || true
+    dx $N network create -d $1 --subnet 203.0.113.0/26 -o parent=eth0 u1 >/dev/null
+    e2=$(errline "$(dx $N network create -d $2 --subnet 203.0.113.64/26 -o parent=eth0 u2 2>&1)")
+    dx $N run -d --name u1 --network u1 $BB sleep 1d >/dev/null 2>&1 || true; r1=$(dx $N inspect u1 --format '{{.State.Status}}' 2>/dev/null || true)
+    o2=$(dx $N run -d --name u2 --network u2 $BB sleep 1d 2>&1 || true); r2=$(dx $N inspect u2 --format '{{.State.Status}}' 2>/dev/null || true)
+    note "$N $1 + $2 on eth0: network 2 ${e2:-created}; container 1 $r1, container 2 ${r2:-none} $(errline "$o2" | sed 's/.*: //' | cut -c1-80)"
+    if [ "$r1" = running ] && [ "$r2" = running ]; then pass "$N: $1 and $2 on the same parent both carry a running container"
+    else note "$N: $1 + $2 on one parent: the second cannot be used"; MIXED="${MIXED:-} $N:$1+$2"; fi
+    dx $N rm -f u1 u2 >/dev/null 2>&1 || true; dx $N network rm u1 u2 >/dev/null 2>&1 || true
+  done
+done
+[ -n "${MIXED:-}" ] && note "pairs that cannot share a parent:$MIXED"
 echo "== fixed address on macvlan, ARP probe from the other node"
 dx $A run -d --name app --network ext-lan --ip 192.0.2.50 $BB httpd -f -p 80 >/dev/null; sleep 1
 arp() { dx $B run --rm --name probe --network ext-lan --cap-drop ALL --cap-add NET_RAW --security-opt no-new-privileges $BB \
