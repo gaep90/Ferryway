@@ -661,11 +661,63 @@ entry only.
 | M7 rounds continue, same repository, history | e2e: backup and round on the new node with the final copy as parent |
 | M8 nothing deleted before confirmation | e2e + unit: no `stack.remove`/`DELETE` on the old node before `confirmed_at` |
 
+## Agent build notes (track 1)
+
+What the agent build settled. No proto field changed. Two `RemovedObject.reason` values were
+added (marked below), and the central's texts need them.
+
+- **Where the types run.**
+  - Six types live in `agent/internal/migration/`. They run through the restore executor
+    (`restore.Extension` in `internal/restore/extension.go`): same slot, executed-id record,
+    journal entry, `Resync` (`restore_result`), `BackupResultAck` and numbered logs.
+  - `migration.copy` is a mode of the backup executor (`internal/backup/migration.go`). Its
+    journal entry has kind `migration.copy` and is resent as `restore_result` (P26).
+  - Neither mode, nor the agent's restart recovery, ever stops or starts a container.
+- **`Hello.operation_types`** lists only the types actually wired: the dispatcher's own, the
+  backup executor's (`backup`, `migration.copy`) and every type the restore executor
+  registered.
+- **Service containers.** All carry the restore label (`io.ferryway.restore=true`), so the
+  agent's start sweep removes a leftover one.
+  - The helper is the `migration-helper` subcommand. `image-relay` is restic's
+    `--stdin-from-command` command.
+  - The ARP probe is written in Go: an `AF_PACKET` socket sends an RFC 5227 ARP probe (sender
+    0.0.0.0), as `arping -D` does in spike M2. No `arping` binary is needed.
+- **`migration.check` paths.** Only a malformed path is rejected at acceptance (relative, not
+  clean, NUL, too long). A protected path, or one with `:` or `,`, is answered `SYSTEM` or
+  `UNSUPPORTED`, so the user sees why. A path that crosses a symlink is `UNSUPPORTED`.
+- **References.** A reference is compared in its familiar form with its tag (`nginx` is
+  `nginx:latest`). The names pass 1 reads come from:
+  - `manifest.json` `RepoTags`;
+  - the `repositories` file;
+  - `index.json` `io.containerd.image.name`;
+  - `org.opencontainers.image.ref.name`, only when it is a full name.
+- **`stack.remove`.**
+  - A container of the project outside the hold is `KEPT` with reason **`not_held`** (new).
+  - An Engine refusal other than "in use" is `KEPT` with reason **`remove_failed`** (new).
+  - Containers are removed without `-v`, so their anonymous volumes stay. A listed volume
+    counts as the stack's when it has the project label, is mounted by a container of the
+    hold, or has the migration label.
+  - A repeat after a lost result is accepted while the hold is `released` by `pruned`. It
+    reports `ALREADY_GONE`.
+  - The object list is journaled (`Entry.plan`) before the first removal.
+- **Free space for images** counts on the smaller of `DockerRootDir` and `/var/lib/containerd`,
+  when the second exists.
+- **Evidence.** These ran on Engine 28.0.4 (classic store) and on 29.10.0 (containerd store),
+  each in Docker-in-Docker:
+  - `./dev go-it-migration`: export and import through the repository, the refusals of
+    pass 1, a macvlan with auxiliary addresses recreated identical from the source check, the
+    ARP probe before and after the stop, port holders (container, listener, restart policy,
+    missing address), names, bind folders, sizes, free space, the `RELOCATE` stop with policy
+    "no", `stack.remove` and its repeat, and the policies put back;
+  - `./dev go-integration-backup`: `migration.copy` HOT tags and a FINAL copy on a stopped
+    stack.
+
 ## Open points (technical, for the build)
 
 1. The ARP probe was proven across a Linux bridge between dind nodes, not across a physical
    switch (agent open point 2). The order of the steps stays the main guarantee.
-2. `image-relay` framing and the two-pass import are designed, not built (agent open point 3).
+2. `image-relay` framing and the two-pass import are built and pass on 28.0.4 and 29.10.0, each
+   engine with itself; a 28 → 29 or 29 → 28 import is not in the Go integration test.
 3. The classic store's export is not byte-stable: a repeated export re-uploads part of it.
 4. A system containerd under `/var/lib/containerd` was not present in the spikes.
 5. `Endpoint.PublicURL` is read from Portainer source, not from a running instance: build test.
@@ -676,7 +728,8 @@ entry only.
 9. Anonymous volumes in phase D: the agent tells them apart by the stack containers' mounts.
 10. Image import idempotence by content (the tar's config digest against the present image) is
     not verified on either store; the contract relies on the central's `replace_tag` for its own
-    references instead (agent track: test it, then keep or drop the rule).
+    references instead. The agent build kept the rule: a repeat with `replace_tag` loads again
+    and passes on both stores; recognising the image by content is not built.
 
 Closed by the merge: Portainer delete and same-name behaviour (P21), Compose adoption of a
 labelled volume (P22), and the port probe without host networking (P20).
