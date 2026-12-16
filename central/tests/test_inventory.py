@@ -107,6 +107,22 @@ def test_invalid_chunks_refused(chunk: pb.Inventory) -> None:
         Assembler().add(Node(name="n", status="active").id, chunk, NOW)
 
 
+def test_maps_checked_and_made_plain() -> None:
+    """Phase 2: a macvlan network with auxiliary addresses (a ``map<string, string>``) in an
+    inventory chunk; iterating a map gives its keys, never messages."""
+    pool = pb.IpamPool(subnet="192.0.2.0/24", aux_addresses={"reserved": "192.0.2.2"})
+    net = pb.InvNetwork(name="lan", driver="macvlan", parent="eth0", ipam=[pool])
+    chunk = pb.Inventory(inventory_id="x", chunk_count=1, networks=[net])
+    assembled = Assembler().add(Node(name="n", status="active").id, chunk, NOW)
+    assert assembled is not None
+    out = plain.plain(net)
+    assert out["ipam"][0]["aux_addresses"] == {"reserved": "192.0.2.2"}
+    too_long = pb.IpamPool(aux_addresses={"reserved": "x" * 5000})
+    bad = pb.Inventory(inventory_id="x", chunk_count=1, networks=[pb.InvNetwork(ipam=[too_long])])
+    with pytest.raises(InventoryError):
+        Assembler().add(Node(name="n", status="active").id, bad, NOW)
+
+
 def test_plain_cleans_text_and_names_enums() -> None:
     m = pb.InvMount(type=pb.MOUNT_TYPE_BIND, source="/srv/a\x00b", system_reason="")
     out = plain.plain(m)
