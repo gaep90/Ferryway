@@ -1,0 +1,54 @@
+== build a local image on each node (docker build, no registry)
+  p2-design-agent-a local: Id sha256:7bc00c1d6f0b RepoDigests [] Size 7421275 Architecture amd64 Os linux
+  p2-design-agent-a pulled busybox: RepoDigests []
+  p2-design-agent-b local: Id sha256:b30783d7696f RepoDigests ['example/local-app@sha256:b30783d7696f274'] Size 12791956 Architecture amd64 Os linux
+  p2-design-agent-b pulled busybox: RepoDigests ["busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289e
+PASS: 28 classic: a built image has no RepoDigests
+PASS: 29 containerd: a built image has a RepoDigests entry anyway (K5: not a signal)
+PASS: 29 at API 1.57: Identity.Build present for a built image
+PASS: 28 at API 1.48: no Identity field
+== registry check from the other node (the specification's rule: not pullable = local)
+  p2-design-agent-a busybox:1.37 -> 200 sha256:5b0da975d434fb4475a
+  p2-design-agent-a p2-design-agent-reg:5000/example/tool:1 -> 200 sha256:66a6306db78bf2dbf34
+  p2-design-agent-a example/local-app:1 -> 403 -
+  p2-design-agent-a p2-design-agent-reg:5000/example/none:1 -> 404 -
+  p2-design-agent-a nosuch.example.test/app:1 -> 500 -
+PASS: p2-design-agent-a: image name unknown to Docker Hub: 403
+PASS: p2-design-agent-a: unknown tag on a reachable registry: 404
+PASS: p2-design-agent-a: unreachable registry: 500
+PASS: p2-design-agent-a: RepoDigests entry of the repository = registry digest after a pull
+  p2-design-agent-b busybox:1.37 -> 200 sha256:5b0da975d434fb4475a
+  p2-design-agent-b p2-design-agent-reg:5000/example/tool:1 -> 200 sha256:66a6306db78bf2dbf34
+  p2-design-agent-b example/local-app:1 -> 403 -
+  p2-design-agent-b p2-design-agent-reg:5000/example/none:1 -> 404 -
+  p2-design-agent-b nosuch.example.test/app:1 -> 500 -
+PASS: p2-design-agent-b: image name unknown to Docker Hub: 403
+PASS: p2-design-agent-b: unknown tag on a reachable registry: 404
+PASS: p2-design-agent-b: unreachable registry: 500
+PASS: p2-design-agent-b: RepoDigests entry of the repository = registry digest after a pull
+PASS: A: a moved tag shows as registry digest != local RepoDigests
+== export into the repository (restic --stdin-from-command, per-image path)
+  p2-design-agent-a: image Size 7421275, tar 7676928 bytes, first export added 7678039, same export again added 693300
+PASS: p2-design-agent-a: export snapshot written
+  p2-design-agent-b: image Size 12791956, tar 5228544 bytes, first export added 5229454, same export again added 904
+PASS: p2-design-agent-b: export snapshot written
+== a cut stream must not leave a snapshot
+PASS: --stdin-from-command, command exits 1 after a cut: restic exit 1, no snapshot
+PASS: plain --stdin with a cut stream: restic writes a snapshot of the truncated tar (so it is not used)
+== import on the other node (restic dump -> POST /images/load), both stores
+  load: Loaded image: example/local-app:1
+  p2-design-agent-b after load: sha256:7785f9cf307d742aa5748d142c86d8ea7df4e46efd28e73ad1ad05c10e8abc92 size=15242639 ["example/local-app:1"]
+PASS: p2-design-agent-a -> p2-design-agent-b: loaded image runs
+PASS: p2-design-agent-b: an existing tag is moved to the loaded image silently; the old image keeps only its other tags
+PASS: p2-design-agent-a -> p2-design-agent-b: image ID differs across stores (no ID check after a load)
+  load: The image example/local-app:1 already exists, renaming the old one with ID sha256:<id> to empty string
+  load: Loaded image: example/local-app:1
+  p2-design-agent-a after load: sha256:b282aa534e59956291c73d68374a3a6f7d97b01adeed7b56b4fe15130b664a74 size=7421275 ["example/local-app:1"]
+PASS: p2-design-agent-b -> p2-design-agent-a: loaded image runs
+PASS: p2-design-agent-a: an existing tag is moved to the loaded image silently; the old image keeps only its other tags
+PASS: p2-design-agent-b -> p2-design-agent-a: image ID differs across stores (no ID check after a load)
+== platform parameter (API 1.48) on save
+  p2-design-agent-a busybox:1.37 save: no platform 4669440 bytes, linux/amd64 4669440 bytes, linux/arm64 (absent) HTTP/1.1 500
+PASS: p2-design-agent-a: save works with and without platform; an absent platform is an error
+  p2-design-agent-b busybox:1.37 save: no platform 2235392 bytes, linux/amd64 2226176 bytes, linux/arm64 (absent) HTTP/1.1 404
+PASS: p2-design-agent-b: save works with and without platform; an absent platform is an error
