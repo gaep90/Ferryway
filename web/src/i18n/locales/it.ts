@@ -1458,6 +1458,15 @@ const it: MessageSchema = {
       verify_failed: "La lettura degli snapshot copiati ha trovato errori. Sulla vecchia destinazione non è cambiato nulla; il nuovo repository è da verificare.",
       snapshot_conflict: "Uno snapshot copiato appartiene già a un'altra copia sulla nuova destinazione. Non è cambiato nulla.",
       internal_error: "Ferryway ha avuto un errore interno. Sulla vecchia destinazione non è cambiato nulla; guarda il log del servizio.",
+      // Codes found by the codes.json check (P18): written by the central, had no text.
+      definition_conflict: "Un'altra lettura dello stesso stack ha salvato prima la sua definizione. Non si è perso nulla; rileggi la definizione se ti serve ancora.",
+      inventory_incomplete: "L'inventario del nodo non è arrivato completo in tempo. Aggiorna l'inventario; se succede di nuovo, guarda il log dell'agente.",
+      inventory_invalid: "Il nodo ha inviato un inventario che Ferryway non può usare. Controlla che l'agente sia aggiornato e guarda il suo log.",
+      node_busy: "Il nodo è rimasto occupato con altre operazioni troppo a lungo. Riprova quando è libero.",
+      node_disconnected: "Il nodo si è scollegato mentre l'operazione veniva inviata, quindi il suo esito non è noto. Controlla il nodo, poi guarda lo stack.",
+      plan_invalid: "Il piano di ripristino non corrisponde più al nodo, quindi questa parte non è stata inviata. Ricontrolla il ripristino, poi avvialo di nuovo.",
+      recheck: "Un controllo è fallito all'avvio del ripristino; non è cambiato niente. Ricontrolla il ripristino.",
+      restore_in_progress: "È partito un ripristino dello stack, quindi questo backup è stato saltato. Avvialo di nuovo dopo il ripristino.",
       skipped_stack_missing: "Il giro ha saltato questo backup: lo stack non è più presente sul suo nodo. Aggiorna l'inventario del nodo.",
       skipped_stack_moved: "Il giro ha saltato questo backup: lo stack è passato a un altro nodo. La prossima esecuzione ne fa il backup lì.",
       skipped_node_revoked: "Il giro ha saltato questo backup: il nodo è revocato o rimosso.",
@@ -2114,6 +2123,7 @@ const it: MessageSchema = {
         other: "errore imprevisto",
         unavailable: "nessun mittente configurato",
         not_readable: "l'indirizzo salvato non si può leggere",
+        http: "l'indirizzo ha risposto con lo stato HTTP {status}",
       },
     },
     run: {

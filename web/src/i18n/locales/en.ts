@@ -1459,6 +1459,15 @@ const en = {
       verify_failed: "Reading the copied snapshots found errors. Nothing changed on the old destination; the new repository is marked to verify.",
       snapshot_conflict: "A copied snapshot already belongs to another copy on the new destination. Nothing changed.",
       internal_error: "Ferryway hit an internal error. Nothing changed on the old destination; see the service log.",
+      // Codes found by the codes.json check (P18): written by the central, had no text.
+      definition_conflict: "Another read of the same stack saved its definition first. Nothing is lost; read the definition again if you still need it.",
+      inventory_incomplete: "The node's inventory did not arrive complete in time. Refresh the inventory; if it happens again, look at the agent's log.",
+      inventory_invalid: "The node sent an inventory that Ferryway could not use. Check that the agent is up to date and look at its log.",
+      node_busy: "The node stayed busy with other operations for too long. Try again when it is free.",
+      node_disconnected: "The node disconnected while the operation was being sent, so its outcome is not known. Check the node, then look at the stack.",
+      plan_invalid: "The restore plan no longer fits the node, so this part was not sent. Check the restore again, then start it once more.",
+      recheck: "A check failed when the restore started; nothing was changed. Check the restore again.",
+      restore_in_progress: "A restore of the stack started, so this backup was skipped. Start it again after the restore.",
       skipped_stack_missing: "The round skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
       skipped_stack_moved: "The round skipped this backup: the stack moved to another node. The next run backs it up there.",
       skipped_node_revoked: "The round skipped this backup: the node is revoked or removed.",
@@ -2115,6 +2124,7 @@ const en = {
         other: "unexpected error",
         unavailable: "no sender configured",
         not_readable: "the stored address cannot be read",
+        http: "the address answered with HTTP status {status}",
       },
     },
     run: {

@@ -373,7 +373,10 @@ describe("nodes page", () => {
     w.unmount();
   });
 
-  it("hides an expired command and offers a new one", async () => {
+  // 15 minutes of fake time run the dialog's 1 s countdown and the list's 5 s polling about
+  // 1,000 times: 3.3 s alone on a loaded machine (load 15), over the 5 s default in the full
+  // parallel run (16 Dec). The budget is the test's own cost, not a wait.
+  it("hides an expired command and offers a new one", { timeout: 20_000 }, async () => {
     mockApi({ "GET /nodes": { body: [] }, "POST /nodes/enrollment": { body: ENROLLMENT } });
     const { wrapper: w } = await mountAs(ADMIN);
     await w.get('[data-testid="node-add"]').trigger("click");

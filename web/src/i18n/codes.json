@@ -1,0 +1,333 @@
+{
+  "alert_events": [
+    "agent_outdated",
+    "backup_failed",
+    "catalog_copy_failed",
+    "certificate_not_renewed",
+    "copy_incomplete",
+    "destination_almost_full",
+    "failed_logins",
+    "integrity_check_failed",
+    "migration_waiting",
+    "node_unreachable",
+    "operation_unknown",
+    "recovery_hold",
+    "restore_data_failed",
+    "restore_test_failed",
+    "round_skipped",
+    "round_summary",
+    "stack_not_restarted",
+    "stack_running_on_left_node",
+    "stack_skipped_node_unreachable",
+    "unknown_copy"
+  ],
+  "audit_outcomes": [
+    "denied",
+    "failure",
+    "success"
+  ],
+  "channel_kinds": [
+    "telegram",
+    "webhook"
+  ],
+  "check_outcomes": [
+    "errors",
+    "not_run",
+    "passed"
+  ],
+  "copy_kinds": [
+    "image",
+    "manual",
+    "migration",
+    "pre_restore",
+    "scheduled"
+  ],
+  "delivery_errors": [
+    "http_429",
+    "http_{}",
+    "other",
+    "redirect",
+    "telegram_refused",
+    "timeout",
+    "tls",
+    "unreachable"
+  ],
+  "delivery_statuses": [
+    "cancelled",
+    "failed",
+    "pending",
+    "sent"
+  ],
+  "destination_kinds": [
+    "ftp",
+    "local",
+    "s3",
+    "sftp",
+    "smb"
+  ],
+  "destination_statuses": [
+    "disabled",
+    "failing",
+    "ok"
+  ],
+  "destination_warnings": [
+    "plain_ftp",
+    "plain_s3"
+  ],
+  "item_states": [
+    "cancelled",
+    "failed",
+    "handing_over",
+    "pending",
+    "queued",
+    "running",
+    "skipped",
+    "succeeded",
+    "unknown"
+  ],
+  "lane_states": [
+    "active",
+    "done",
+    "skipped",
+    "waiting"
+  ],
+  "node_warnings": [
+    "config_files_comma",
+    "docker_api_below_minimum",
+    "inspect_failed",
+    "own_container_not_found"
+  ],
+  "operation_reasons": [
+    "cancelled",
+    "central_restarted",
+    "closed_by_admin",
+    "copy",
+    "deadline",
+    "definition_conflict",
+    "downtime_limit",
+    "internal_error",
+    "interrupted",
+    "inventory_failed",
+    "inventory_incomplete",
+    "inventory_invalid",
+    "journal",
+    "node_busy",
+    "node_disconnected",
+    "node_not_connected",
+    "not_found",
+    "outcome_unknown",
+    "plan_invalid",
+    "preflight_failed",
+    "preflight_locked",
+    "preflight_parent",
+    "preflight_password",
+    "preflight_repo_missing",
+    "preflight_unreachable",
+    "queue_expired",
+    "recheck",
+    "recovery_hold",
+    "repository_unreachable",
+    "restart_unhealthy",
+    "restore_in_progress",
+    "service_container",
+    "stack_changed",
+    "stack_deleted",
+    "stop",
+    "timed_out"
+  ],
+  "operation_states": [
+    "cancelled",
+    "failed",
+    "running",
+    "sent",
+    "skipped",
+    "succeeded",
+    "unknown",
+    "waiting"
+  ],
+  "operation_types": [
+    "backup",
+    "check",
+    "definition.read",
+    "destination.change",
+    "forget",
+    "inventory",
+    "maintenance",
+    "prune",
+    "restore",
+    "restore.data",
+    "restore.data.check",
+    "restore.images.check",
+    "restore.network.create",
+    "restore.stack.check",
+    "restore.stack.recreate",
+    "restore.volume.create",
+    "stack.start",
+    "stack.stop"
+  ],
+  "pass_states": [
+    "done",
+    "incomplete",
+    "running",
+    "waiting_for_rounds"
+  ],
+  "pass_triggers": [
+    "late",
+    "manual",
+    "window"
+  ],
+  "ping_errors": [
+    "http_{}",
+    "other",
+    "redirect",
+    "timeout",
+    "tls",
+    "unreachable"
+  ],
+  "ping_statuses": [
+    "expired",
+    "failed",
+    "none",
+    "pending",
+    "sent"
+  ],
+  "prune_outcomes": [
+    "done",
+    "failed",
+    "skipped"
+  ],
+  "repository_statuses": [
+    "check_failed",
+    "missing",
+    "password_mismatch",
+    "ready",
+    "unreachable"
+  ],
+  "restore_failures": [
+    "arrival_prepare_failed",
+    "cancelled",
+    "central_restarted",
+    "data_failed",
+    "data_refused",
+    "origin_stop_failed",
+    "outcome_unknown",
+    "portainer_unavailable",
+    "queue_expired",
+    "recheck",
+    "recovery_hold",
+    "safety_copy_failed",
+    "stop_failed"
+  ],
+  "restore_modes": [
+    "full_stack",
+    "in_place",
+    "new_volumes"
+  ],
+  "restore_steps": [
+    "close",
+    "data",
+    "images",
+    "recheck",
+    "recreate",
+    "rollback",
+    "safety_copy",
+    "start",
+    "stop",
+    "switch",
+    "volumes"
+  ],
+  "roles": [
+    "admin",
+    "observer"
+  ],
+  "run_statuses": [
+    "cancelled",
+    "failed",
+    "partial",
+    "running",
+    "skipped",
+    "succeeded"
+  ],
+  "schedule_reasons": [
+    "cancelled",
+    "central_off",
+    "central_restarted",
+    "central_stalled",
+    "node_revoked",
+    "node_unreachable",
+    "not_found",
+    "operation_missing",
+    "outcome_unknown",
+    "queue_expired",
+    "recovery_hold",
+    "removed_from_schedule",
+    "request_failed",
+    "restore_in_progress",
+    "round_inactive",
+    "schedule_deleted",
+    "schedule_disabled",
+    "stack_busy",
+    "stack_deleted",
+    "stack_missing",
+    "stack_moved",
+    "start_failed"
+  ],
+  "schedule_warnings": [
+    "more_nodes_than_cap",
+    "no_destination",
+    "node_not_connected",
+    "same_time_overlap",
+    "stack_missing"
+  ],
+  "severities": [
+    "critical",
+    "high",
+    "info",
+    "low",
+    "medium"
+  ],
+  "stack_warnings": [
+    "additional_files",
+    "anonymous_volume",
+    "built_locally",
+    "compose_labels_incomplete",
+    "compose_path_is_system_path",
+    "compose_version_differs",
+    "config_files_comma",
+    "env_file_outside_working_dir",
+    "helper_failed",
+    "helper_unavailable",
+    "inspect_failed",
+    "service_not_deployed"
+  ],
+  "step_messages": [
+    "central_checks",
+    "copies_kept",
+    "copies_to_move",
+    "node_busy",
+    "snapshots_copied",
+    "snapshots_verified"
+  ],
+  "step_names": [
+    "check",
+    "cleanup",
+    "close",
+    "copy",
+    "forget",
+    "health",
+    "metadata",
+    "prepare",
+    "prune",
+    "start",
+    "stop",
+    "switch",
+    "verify"
+  ],
+  "step_states": [
+    "done",
+    "failed",
+    "pending",
+    "running",
+    "skipped"
+  ]
+}
