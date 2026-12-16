@@ -36,8 +36,6 @@ const en = {
       infrastructure: "Infrastructure",
       system: "System",
     },
-    collapse: "Collapse sidebar",
-    expand: "Expand sidebar",
     openMenu: "Open menu",
     openMenuUnread: "Open menu, {count} unread alerts",
     closeMenu: "Close menu",

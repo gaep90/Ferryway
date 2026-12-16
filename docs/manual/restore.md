@@ -5,7 +5,7 @@ node, and only administrators can restore. Observers can follow restores on the 
 
 ## Where to start
 
-- **Restore** in the sidebar: **Choose a stack to restore**. The page also lists every restore
+- **Restore** in the top bar (group Work): **Choose a stack to restore**. The page also lists every restore
   with its mode, copy, target node and state.
 - The stack page, tab **Backups**: **Restore this stack**, or **Restore** next to a copy.
 

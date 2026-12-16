@@ -41,7 +41,8 @@ The words Ferryway uses, how the pieces fit together and how the web interface i
 
 ## The web interface
 
-The sidebar has four groups:
+The bar at the top of every page has **Overview** and three groups, each opening a list of
+its pages:
 
 | Group | Pages |
 | --- | --- |
@@ -50,7 +51,7 @@ The sidebar has four groups:
 | Infrastructure | **Nodes**, **Destinations** |
 | System | **Alerts**, **Users**, **Audit log** (administrators), **Settings** |
 
-- The sidebar can be collapsed; on a phone it opens as a drawer.
+- On a phone the same groups open in a menu that slides in from the left.
 - The interface is in English and Italian. Each user picks a language in **Settings**; it is
   stored with the account. Light and dark themes are available (stored in the browser).
 - States are always shown with text and an icon, never by colour alone.
@@ -75,7 +76,8 @@ The sidebar has four groups:
     started on the central counts instead.
 
   A card with nothing to report says what is fine.
-- **Alerts** in the sidebar shows the number of unread alerts.
+- The bell on the right of the top bar shows the number of unread alerts and opens **Alerts**
+  (on a phone, the number is on the **Alerts** entry of the menu).
 
 ## Roles in one line
 

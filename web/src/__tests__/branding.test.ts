@@ -61,18 +61,14 @@ describe("brand mark", () => {
     expect(decorative.get('[data-testid="brand-wordmark"]').attributes("aria-hidden")).toBe("true");
   });
 
-  it("is the home link of the sidebar: wordmark expanded, symbol with a name collapsed", async () => {
+  it("is the home link of the top bar, named by the wordmark", async () => {
     mockApi({});
     const { wrapper: w } = await mountApp(AppShell);
     useAuthStore().setUser({ ...ADMIN, disabled: false });
     await flushPromises();
-    const home = () => w.get('[data-testid="sidebar"] a[href="/"]');
-    expect(home().find('[data-testid="brand-wordmark"]').attributes("alt")).toBe("Ferryway");
-
-    await w.get('[data-testid="sidebar-toggle"]').trigger("click");
-    expect(home().find('[data-testid="brand-wordmark"]').exists()).toBe(false);
-    expect(home().find('[data-testid="brand-symbol"]').exists()).toBe(true);
-    expect(home().attributes("aria-label")).toBe("Ferryway");
+    const home = w.get('[data-testid="top-bar"] a[href="/"]');
+    expect(home.find('[data-testid="brand-wordmark"]').attributes("alt")).toBe("Ferryway");
+    expect(home.find('[data-testid="brand-symbol"]').attributes("alt")).toBe("");
     w.unmount();
   });
 });

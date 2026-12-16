@@ -16,3 +16,12 @@ export function writePref(key: string, value: string): void {
     // Not persisted: the choice still applies to this page.
   }
 }
+
+/** Drops a choice this browser no longer uses. */
+export function forgetPref(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage blocked: nothing was stored either.
+  }
+}

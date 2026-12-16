@@ -35,8 +35,6 @@ const it: MessageSchema = {
       infrastructure: "Infrastruttura",
       system: "Sistema",
     },
-    collapse: "Riduci la barra laterale",
-    expand: "Espandi la barra laterale",
     openMenu: "Apri il menu",
     openMenuUnread: "Apri il menu, {count} avvisi da leggere",
     closeMenu: "Chiudi il menu",

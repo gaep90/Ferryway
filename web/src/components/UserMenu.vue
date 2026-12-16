@@ -22,7 +22,9 @@ import { useAuthStore } from "@/stores/auth";
 import RoleBadge from "./RoleBadge.vue";
 import UiAlert from "./ui/UiAlert.vue";
 
-withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false });
+// `inBar`: in the top bar (opens below, aligned to its right edge); otherwise at the foot of the
+// drawer (full width, opens above).
+withDefaults(defineProps<{ inBar?: boolean }>(), { inBar: false });
 
 const { t } = useI18n();
 const auth = useAuthStore();
@@ -70,10 +72,9 @@ const labelClass = "flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-semibold
   <DropdownMenuRoot v-if="auth.user">
     <DropdownMenuTrigger
       :class="[
-        'flex w-full items-center gap-2.5 rounded-lg p-2 text-left text-sm hover:bg-accent data-[state=open]:bg-accent',
-        collapsed ? 'justify-center' : '',
+        'flex items-center gap-2.5 rounded-lg text-left text-sm hover:bg-accent data-[state=open]:bg-accent',
+        inBar ? 'max-w-56 p-1.5' : 'w-full p-2',
       ]"
-      :title="collapsed ? auth.user.username : undefined"
       data-testid="user-menu"
     >
       <span
@@ -82,16 +83,16 @@ const labelClass = "flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-semibold
       >
         {{ initial }}
       </span>
-      <span :class="collapsed ? 'sr-only' : 'min-w-0 flex-1'">
+      <span class="min-w-0 flex-1">
         <span class="block truncate font-medium">{{ auth.user.username }}</span>
         <span class="sr-only">, {{ t("nav.accountMenu") }}</span>
       </span>
-      <ChevronsUpDown v-if="!collapsed" class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <ChevronsUpDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
       <DropdownMenuContent
-        :side="collapsed ? 'right' : 'top'"
-        align="start"
+        :side="inBar ? 'bottom' : 'top'"
+        :align="inBar ? 'end' : 'start'"
         :side-offset="6"
         class="z-50 w-64 rounded-xl border border-border bg-card p-1.5 text-foreground shadow-xl"
         data-testid="user-menu-content"

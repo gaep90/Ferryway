@@ -36,3 +36,7 @@ described in your own words.
   account avatar (`branding/github/avatar.png`) are not read from the repository: upload them
   by hand in the GitHub settings (repository Settings, General, Social preview; profile or
   organisation settings for the avatar).
+- The app bundles its typefaces from the pinned `@fontsource-variable/inter` and
+  `@fontsource-variable/space-grotesk` packages (`web/src/fonts.css`, latin and latin-ext only):
+  Inter for text, Space Grotesk for headings. Both are under the SIL Open Font License 1.1;
+  the licence texts are in `branding/licenses/`.

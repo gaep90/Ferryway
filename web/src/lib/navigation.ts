@@ -13,7 +13,6 @@ import {
 } from "@lucide/vue";
 import type { Component } from "vue";
 import type { Router } from "vue-router";
-import { readPref, writePref } from "./storage";
 
 export interface NavItem {
   /** Route name: the entry is shown only when the router has it. */
@@ -31,7 +30,7 @@ export interface NavGroup {
   items: NavItem[];
 }
 
-/** The single list of sidebar entries, in display order. */
+/** The single list of navigation entries (top bar and drawer), in display order. */
 export const NAV: readonly NavGroup[] = [
   { label: null, items: [{ name: "overview", label: "nav.overview", icon: LayoutDashboard, prefix: false }] },
   {
@@ -78,7 +77,7 @@ export function visibleNav(router: Router, isAdmin: boolean): { label: string | 
       try {
         target = router.resolve({ name: item.name });
       } catch {
-        // A route that needs parameters (/restore/:id) is not a page the sidebar can open.
+        // A route that needs parameters (/restore/:id) is not a page the navigation can open.
         return [];
       }
       if (target.meta.admin && !isAdmin) return [];
@@ -92,15 +91,4 @@ export function currentState(item: VisibleItem, path: string): "page" | "true" |
   if (path === item.path) return "page";
   if (item.prefix && item.path !== "/" && path.startsWith(`${item.path}/`)) return "true";
   return undefined;
-}
-
-const COLLAPSED_KEY = "ferryway.sidebar";
-
-/** Whether the sidebar is reduced to icons in this browser. */
-export function readSidebarCollapsed(): boolean {
-  return readPref(COLLAPSED_KEY) === "collapsed";
-}
-
-export function writeSidebarCollapsed(value: boolean): void {
-  writePref(COLLAPSED_KEY, value ? "collapsed" : "expanded");
 }
