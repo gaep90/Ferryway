@@ -20,6 +20,8 @@ Ferryway is pre-release software: read [Security model](security.md) and
 6. [Retention and integrity checks](retention-and-checks.md): which copies are kept, the
    weekly maintenance window, pruning, integrity checks, unknown copies.
 7. [Restore](restore.md): the three restore modes, the safety copy, Portainer stacks.
+   - [Migration](migration.md): moving a whole stack to another node (phase 2; on the
+     integration branch, not yet released).
 8. [Alerts and notification channels](alerts.md): alerts, severities, Telegram and webhooks,
    the health endpoint.
 9. [Users and access](users-and-access.md): roles, two-factor sign-in, confirmation codes,

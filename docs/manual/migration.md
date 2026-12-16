@@ -1,0 +1,119 @@
+# Migration
+
+A migration moves a whole stack, with its data, from one node to another. The stack never runs
+on two nodes at once: Ferryway stops it on the old node before it starts it on the new one. Only
+administrators start, confirm or undo a migration; observers can follow it.
+
+Migration works between nodes that are both in a registered Portainer (see
+[Nodes](nodes.md)). For a node that is lost, use a full stack restore on another node instead
+(see [Restore](restore.md)).
+
+## Where to start
+
+- **Migration** in the top bar (group Work): **Migrate**, then pick a stack. The page also lists
+  open and past migrations.
+- The stack page: **Migrate to another node** in the header.
+
+A stack has at most one open migration. While it is open, restores and destination changes of
+that stack are refused, and its backups are skipped while a step runs.
+
+## The five steps
+
+The migration page shows five steps: **Arrival node**, **Checks**, **Pre-copy**, **Switch**,
+**Confirmation**.
+
+1. **Arrival node**: choose the node that receives the stack. A node that cannot receive it
+   says why (not connected, not in a registered Portainer, agent too old, other architecture).
+   Choosing a node only runs the checks.
+2. **Checks**: both nodes check, without changing anything, what the migration will need:
+   published ports, external networks, macvlan interfaces, images, architecture, disk space,
+   names, bind folders. The stack keeps running.
+   - A red row blocks the migration until it is solved; **Check again** runs the checks again.
+   - A yellow row needs your confirmation (for example an image that must be copied because the
+     new node cannot download it, or a database stack whose last cold copy is old).
+   - When a macvlan network's interface has another name on the new node, choose it in the list.
+3. **Pre-copy** (simple confirmation): with the stack still running, Ferryway creates the
+   volumes and networks on the new node and fills the volumes from the latest copy. A copy older
+   than 24 hours is replaced by a new one: a hot copy for a stack without a database, a normal
+   backup (short stop and start) for a stack with one. Images built locally are saved in the
+   stack's repository and loaded on the new node.
+4. **Switch** (typed stack name and confirmation code): the stack is stopped on the old node
+   and its restart policy is set to "no", so a reboot of that node does not start it again. A
+   short final cold copy carries the last changes to the new node, the fixed macvlan addresses
+   are checked, the stack is created on the new node (through Portainer when possible) and its
+   health is checked. Then the stack belongs to the new node in Ferryway: rounds, copies and
+   history follow it, in the same repository. The page shows the downtime and a reminder for
+   your reverse proxy with the old and new addresses.
+5. **Confirmation**: the old stack stays stopped and intact on the old node until you confirm.
+   **Confirm and clean up {old node}** (typed name and code) removes the old Portainer stack,
+   containers, volumes and the project's networks there. Bind folders, external networks and
+   images are kept and listed. After 7 days without a confirmation Ferryway sends a reminder.
+
+The stack's maximum downtime (stack settings) counts from the stop to the end of the final copy.
+If the final copy takes longer, the switch is undone.
+
+## When the switch fails
+
+If a step of the switch fails before the stack moves in the catalog, Ferryway undoes it by
+itself: it stops and removes what it created on the new node, then starts the stack again on the
+old node with its previous restart policies, and sends a **Migration rolled back** alert. The
+volumes already filled on the new node stay there, so a new attempt is faster.
+
+Ferryway also undoes the switch when the final copy could not read every file: a restore of that
+copy would delete those files on the new node.
+
+### Stopped on both nodes
+
+Sometimes Ferryway cannot be sure that the stack will not run on the new node, so it does not
+start the old one. The page then says **Stopped on both nodes** and an alert is sent. This
+happens when:
+
+- the stop on the new node failed, or its outcome is unknown;
+- Portainer was still deploying the stack on the new node when the wait ended (Portainer may
+  start it later), or did not delete it;
+- something of the stack still runs on the new node;
+- an administrator closed the stop on the old node whose outcome was unknown.
+
+What you can do:
+
+- **Stop it again on {new node}**: stops the stack's containers there and sets their restart
+  policy to "no".
+- **Start the stack on {old node}** (typed name and code): allowed only when the new node
+  answers, nothing of the stack runs there, and no container of it has the restart policy
+  `always` (Docker starts those again when its daemon restarts, even after a manual stop). After
+  a create through Portainer, Portainer must also say that it no longer deploys the stack. The
+  migration stays **Stopped on both nodes** until the start is healthy.
+
+## Going back
+
+Until you confirm, **Back to {old node}** (typed name and code) stops the stack on the new node
+and starts the old one again, with its data as it was at the switch. Data written on the new node
+since the switch would be lost, so **First make a copy of the data on {new node}** is ticked by
+default: that copy stays in the repository and is kept as long as the stack is left on the new
+node, then follows the normal retention rules.
+
+The stack on the new node stays stopped and intact. **Remove what was left on {new node}**
+(typed name and code) deletes its Portainer stack, containers and volumes there.
+
+## Cancelling and retrying
+
+- **Cancel the migration** is possible before the switch, and during the switch from the stop
+  until the data are written and the addresses checked (the switch is then undone). After the
+  stack was created on the new node it is not.
+- What a cancelled or failed migration prepared on the new node (volumes, networks, images) is
+  listed; **Remove what was prepared on {new node}** removes it.
+- **Try again** starts a new migration with the same node and choices.
+- A migration with no action for 30 days, or checks not followed by a pre-copy within 24 hours,
+  is cancelled by itself.
+
+## Copies made by a migration
+
+- A hot copy serves only as a pre-copy: it is marked as such, is never offered for a restore and
+  is forgotten when the migration ends.
+- The final cold copy is a normal copy of the stack once you confirm.
+- Copies of local images are kept while the stack uses the image.
+
+## After a recovery of the central
+
+While a central rebuilt from a catalog copy is held (see [Catalog copy and recovery](recovery.md)),
+every migration action is refused except **Start the stack on {old node}**.

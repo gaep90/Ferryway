@@ -199,7 +199,8 @@ Transitions:
 checking -> ready -> precopying -> precopied -> switch_checking -> precopied
 precopied -> switching -> pending_confirmation -> cleaning -> closed
 switching -> rolling_back -> rolled_back -> (switch_checking | precopying | cancelled)
-rolling_back -> rollback_failed -> rolled_back      (retry the arrival stop, or start on the old node anyway)
+rolling_back -> rollback_failed -> rolled_back      (start on the old node, healthy; "retry the arrival stop" first when needed)
+switching (C1 stop closed by an admin, Portainer deploy unknown) -> rollback_failed
 pending_confirmation -> returning -> returned
 pending_confirmation -> closed                      (close without cleaning up: old node lost)
 switching (C0 red, C1 failed) -> precopied
@@ -225,9 +226,10 @@ central point 22 without the arrival stop (nothing was created as a stack there)
 `rolled_back`, reason `address_in_use` or `address_probe_failed`.
 
 The `can` flags (computed by the central, never by the web): `cancel`, `precopy`, `switch`,
-`confirm`, `return`, `start_origin`, `remove_prepared`, `close`, `retry`, `retry_cleanup`,
-`portainer_retry`, `check`, `edit_choices`. Each is false for observers, and false while the
-central is held after a recovery, except `start_origin` (central point 34).
+`confirm`, `return`, `start_origin`, `arrival_stop`, `remove_prepared`, `close`, `retry`,
+`retry_cleanup`, `portainer_retry`, `check`, `edit_choices`. Each is false for observers, and
+false while the central is held after a recovery, except `start_origin` (central point 34).
+`start_origin` and `arrival_stop` are false while one of them has no outcome yet.
 
 ## Checks (phase A and `switch_checking`)
 
@@ -471,8 +473,9 @@ name is the body field `name`, compared with the stack name (`name_mismatch`).
 | `POST /migrations/{id}/confirm` | admin, step-up | `{name}` | 202 | `pending_confirmation`; `arrival_not_running`, `remnant_running`, `outcome_unknown`, `recovery_hold` |
 | `POST /migrations/{id}/close` | admin, step-up | `{name}` | `MigrationDetail` | `pending_confirmation`, `cleaning`; old node revoked, deleted or unreachable for over 1 day; `wrong_state` |
 | `POST /migrations/{id}/retry-cleanup` | admin | – | 202 | after a failed cleanup stretch |
-| `POST /migrations/{id}/start-origin` | admin, step-up | `{name}` | 202 | `rollback_failed`; `arrival_unreachable`, `arrival_running` |
-| `POST /migrations/{id}/remove-prepared` | admin (+ step-up after a return) | `{name}` | 202 | final states and `rolled_back` with ledger objects on the arrival node |
+| `POST /migrations/{id}/start-origin` | admin, step-up | `{name}` | 202 | `rollback_failed`; `arrival_unreachable`, `arrival_running`, `arrival_restart_policy`, `portainer_deploying`, `outcome_unknown` |
+| `POST /migrations/{id}/arrival-stop` | admin | – | 202 | `rollback_failed` (not while held after a recovery); `arrival_unreachable`, `recovery_hold` |
+| `POST /migrations/{id}/remove-prepared` | admin (+ step-up after a return) | `{name}` | 202 | final states and `rolled_back` with ledger objects on the arrival node; the migration's Portainer stack there is deleted first (`portainer_unavailable` when Portainer does not) |
 | `POST /migrations/{id}/retry` | admin | – | 201 `{migration_id}` | final states |
 | `POST /migrations/{id}/children/{operation_id}/close` | admin, step-up | `{name}` | `MigrationDetail` | an `unknown` child |
 
@@ -795,6 +798,78 @@ merge or by the end-to-end test:
   sends `stack.remove` with the arrival stop's hold. The hold was never pruned, and once a later
   switch recreated the stack on that node every backup of it was refused as held.
 
+## Review fixes (16 Dec, on `p2-integration`)
+
+From the review of the integrated branch. Each has a test in `central/tests/test_migration_safety.py`
+unless noted.
+
+- **Portainer still deploying (C4).** Portainer 2.45 answers the create before `compose up` has
+  run (stack `Status` 3; stage 10, `portainer/client.py`). The migration now reuses stage 10's
+  wait, moved to `portainer/settle.py` (`settle_stack`, shared by both services): after the
+  create, the switch waits while the stack is deploying, at most `portainer_deploy_wait` (5
+  minutes or the stack's health timeout). Failed (4) or gone: rollback `recreate_failed`. Still
+  deploying or unreadable: `rollback_failed`, reason `portainer_deploy_unknown`, nothing started
+  on the old node. The same wait gates the rollback's arrival stop whenever a create went out
+  (unknown: `rollback_failed`), and "Start on the old node" asks Portainer once, without waiting
+  (refused `portainer_deploying` unless failed, gone or deployed; a stack not found by name
+  counts as gone only `portainer_deploy_wait` after the create).
+- **Lost create answer.** A create whose answer was lost is not sent again until Portainer
+  surely stored none: the retry waits for the name for `portainer_deploy_wait` after the first
+  create (stage 10's `trust_after` rule). A first create refused with 409 made nothing:
+  the arrival stays untouched.
+- **Nothing created, nothing touched.** `arrival_touched` is set when the create goes out
+  (Portainer route) or the recreate is sent (agent route), and cleared when the recreate's
+  answer shows it made nothing (never sent, or `RECREATE_NOTHING_CODES` with no container listed,
+  stage 10's rule), also after a central restart. A Portainer stack is looked up by name in the
+  rollback only when this migration sent a create. A name taken by someone else after the checks
+  rolls back without any stop, delete or `stack.remove` on the new node.
+- **Rollback blocked by what stays on the new node.** A Portainer `DELETE` that fails (a start or
+  redeploy in Portainer would run the stack on both nodes) or a `stack.remove` answering
+  `running` now ends `rollback_failed` instead of starting the old node. `hold_missing` after an
+  arrival stop that found nothing (`STACK_UNKNOWN`, trusted only once Portainer settled) is
+  harmless and does not block.
+- **Incomplete final copy.** A final copy with unreadable files (restic exit 3, `complete=false`)
+  rolls back with `final_copy_incomplete`: C3 restores with `--delete`, which would remove those
+  files on the new node, and the confirmation would then remove the old volumes.
+- **Admin-closed C1 stop.** A stop whose outcome stays unknown and that an administrator closes
+  may have left the stack held (policy "no", a RELOCATE hold never ends by itself). As stage
+  10's `stop_unknown`: the child is kept as a possible hold, the switch ends `rollback_failed`
+  with reason `origin_stop_unknown` and the alert `stack_not_restarted` (`stop_outcome_unknown`).
+  "Start on the old node" sends `stack.start` HELD with that hold and, when the agent has no
+  such hold, the stack's containers by name (the agent's listed fallback).
+- **`rollback_failed` exits.** New action "Retry the stop on the new node"
+  (`POST /migrations/{id}/arrival-stop`, admin role, no step-up: a stop), a standalone
+  `stack.stop` RELOCATE with `set_restart_policy_no`; not while the central is held after a
+  recovery (the stack there may then be the live one). "Start on the old node" now also refuses
+  (`arrival_restart_policy`) while a container of the key on the new node has the restart policy
+  `always`: Docker starts such a container again when its daemon restarts, even after a manual
+  stop, while `unless-stopped`, `on-failure` and `no` keep it stopped (Docker documentation,
+  "Start containers automatically",
+  https://docs.docker.com/engine/containers/start-containers-automatically/, read 16 Dec). The
+  migration stays `rollback_failed` until that start is healthy (it was set `rolled_back` at
+  once before). No remnant claim is opened on the new node: the RESERVED claim of the same node
+  and key is still open (one open claim per node and key), and a remnant claim that outlived a
+  later successful switch would make the remnant stop act on the live stack.
+- **"Remove what was left" on the Portainer route** deletes the migration's Portainer stack on
+  the new node (by id, or by name when the id was lost) before `stack.remove`, outside any
+  transaction, and clears the ledger entry; refused `portainer_unavailable` when Portainer does
+  not do it.
+- **Copies kept after a return or a confirmation.** The copy made before "back to the old node"
+  is the only copy of what the new node wrote since the switch: it is in use (kept) while the
+  returned migration's stack is still on the new node, and it and the final cold copy of a
+  confirmed migration then count as manual copies in the retention plan
+  (`maintenance.plan.migration_context().regular`; owner question 12). Unit test in
+  `test_migration_units.py`.
+- **Idle sweep.** With no migration outside a final state and no child of one active or
+  unknown, the 2-second migration sweep reads once in a deferred SQLite transaction
+  (`SQLITE_READ_ONLY`), which does not queue at the engine's write gate, and its own transaction
+  commits only when it changed something. The test holds the gate and fails without the change.
+- **Alert.** `migration_rolled_back` ("the stack runs on {node} again") only when the old node's
+  start was healthy (or the stack was not running before).
+- Checked and not changed: `networkDifferences` compares auxiliary addresses only when the
+  central gives them, so a description from an older copy (none) still matches a network that
+  has some (Go test `TestNetworkDifferencesAuxAddresses`).
+
 ## Open points (technical, for the build)
 
 1. The ARP probe was proven across a Linux bridge between dind nodes, not across a physical
@@ -911,3 +986,28 @@ Each default is in force in this contract.
 42. **Dopo «torna al vecchio nodo» lo stack sul nuovo nodo resta fermo e intatto** (W11; la
     proposta del centrale lo rimuoveva subito). Default: resta, con «Rimuovi quanto rimasto su
     {nodo}» (nome + 2FA), perché i container possono avere dati scritti dopo il passaggio.
+
+Added by the review fixes (16 Dec):
+
+43. **Copia finale con file illeggibili.** Default: ritorno indietro automatico
+    (`final_copy_incomplete`), mai un giallo da accettare.
+44. **Copia fatta prima di «torna al vecchio nodo».** Default: tenuta finché lo stack resta sul
+    nuovo nodo (fino a «Rimuovi quanto rimasto»), poi regole normali come una copia manuale.
+45. **Copia finale a freddo dopo la conferma** (precisa la 12). Default: contata come copia
+    manuale nelle regole di conservazione.
+46. **«Fermalo di nuovo sul nuovo nodo»** (nuova azione in `rollback_failed`). Default: solo
+    ruolo amministratore, senza nome e senza 2FA (è un arresto); non disponibile durante la
+    sospensione dopo un recupero.
+47. **«Avvia sul vecchio nodo» dopo un arresto fatto a mano sul nuovo nodo.** Default: rifiutato
+    finché un container dello stack lì ha la politica `always`; non si richiede che l'arresto di
+    Ferryway sia riuscito e non si apre una rivendicazione «remnant» sul nuovo nodo.
+48. **Arresto sul vecchio nodo chiuso da un amministratore con esito sconosciuto.** Default:
+    `rollback_failed` con avviso, nessun avvio automatico; «Avvia sul vecchio nodo» rilascia
+    l'hold o avvia i container per nome (come la fase 10).
+49. **Portainer ancora in distribuzione alla fine dell'attesa** (5 minuti o il tempo di salute
+    dello stack). Default: `rollback_failed`, decide l'amministratore (come la fase 10,
+    decisione del 1 dic).
+50. **«Rimuovi quanto rimasto» con Portainer che non elimina lo stack.** Default: rifiutato,
+    nulla rimosso; si riprova.
+51. **Eliminazione Portainer fallita o stack ancora acceso nel ritorno indietro.** Default:
+    `rollback_failed` invece di riavviare il vecchio nodo.
