@@ -1171,7 +1171,7 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
         "id": dest["id"],
         "name": "nas-example",
         "repositories": 1,
-        "copies": 4,
+        "copies": 3,  # ok, forget_pending, missing: the forgotten history row is not counted
         "unknown_snapshots": 1,
     }
     assert rows(env, select(Destination).where(Destination.id == uuid.UUID(dest["id"]))) == []
@@ -1197,7 +1197,7 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
     assert audit[-1].detail == {
         "name": "nas-example",
         "repositories": 1,
-        "copies": 4,
+        "copies": 3,  # ok, forget_pending, missing: the forgotten history row is not counted
         "unknown_snapshots": 1,
     }
     assert [e.detail.get("reason") for e in audit][:-1] == [

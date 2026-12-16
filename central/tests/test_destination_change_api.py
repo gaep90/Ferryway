@@ -22,7 +22,7 @@ from sqlalchemy import select
 from ferryway_central.api.maintenance import _stack_repositories as stack_repositories
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import AuditEntry, Operation
-from ferryway_central.db.models_destinations import Repository, RepositoryStatus
+from ferryway_central.db.models_destinations import Destination, Repository, RepositoryStatus
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.db.models_restore import Restore
 from tests.agents import add_node
@@ -462,6 +462,40 @@ def test_old_copies_delete_refusals(env: Env) -> None:
     env.call(_set_copy, env.runtime, copy_id, {"status": "forgotten"})
     r = ask(body)
     assert r.status_code == 409 and r.json()["code"] == "no_old_copies"
+    # A copy chosen for removal by a deletion that stopped halfway is still there: listed, and
+    # a new request may finish it. Never against a disabled or failing destination: the code
+    # stays unspent and the refusal points to "Remove from catalog".
+    env.call(_set_copy, env.runtime, copy_id, {"status": "forget_pending"})
+    kept = env.client.get(f"/api/v1/stacks/{stack_id}/destination").json()["kept_elsewhere"]
+    assert [(k["destination_id"], k["copies"]) for k in kept] == [(old["id"], 1)]
+    code = step_up(env.c, env.admin.secret)
+    for values, reason in (
+        ({"enabled": False, "status": "disabled"}, "destination_disabled"),
+        ({"enabled": True, "status": "failing"}, "destination_failing"),
+    ):
+        env.call(_set_destination, env.runtime, UUID(old["id"]), values)
+        r = env.client.post(url, json=body, headers=code)
+        assert r.status_code == 409 and r.json()["code"] == reason, r.text
+    with session_of(env.client) as db:
+        assert not db(select(Operation).where(Operation.type == "forget"))
+        refusals = db(
+            select(AuditEntry).where(
+                AuditEntry.action == "stack.old_copies.delete", AuditEntry.outcome == "failure"
+            )
+        )
+        assert {e.detail["reason"] for e in refusals} >= {
+            "destination_disabled",
+            "destination_failing",
+        }
+
+
+async def _set_destination(runtime: Any, destination_id: UUID, values: dict[str, Any]) -> None:
+    async with runtime.session_factory() as db:
+        row = await db.get(Destination, destination_id)
+        assert row is not None
+        for key, value in values.items():
+            setattr(row, key, value)
+        await db.commit()
 
 
 @pytest.mark.skipif(

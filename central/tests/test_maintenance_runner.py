@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ferryway_central import settings_store
 from ferryway_central.db import engine as db_engine
 from ferryway_central.db.models import Operation
-from ferryway_central.db.models_destinations import DataGrant
+from ferryway_central.db.models_destinations import DataGrant, Destination
 from ferryway_central.db.models_maintenance import MaintenancePass, RepositoryCheckState
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.destinations.locks import LOCKS
@@ -662,3 +662,56 @@ async def test_old_copies_job_fails_instead_of_waiting(world: World, clk: Clock)
         "failed",
         "recovery_hold",
     )
+
+
+async def test_old_copies_job_never_runs_restic_on_a_disabled_or_failing_destination(
+    world: World, clk: Clock
+) -> None:
+    """The old destination disabled (or failing) after the request: the job ends ``failed``
+    before rclone or restic starts, the copies untouched."""
+    copy_id, _ = await add_copy(world, clk.now - timedelta(days=1), data_id=hexid(1, "d"))
+    svc = service(world)
+    for enabled, status, reason in (
+        (False, "disabled", "destination_disabled"),
+        (True, "failing", "destination_failing"),
+    ):
+        job = await svc.request_old_copies(world.repository_id, "admin-example")
+        async with world.sessions() as db:
+            destination = await db.get(Destination, world.destination_id)
+            assert destination is not None
+            destination.enabled, destination.status = enabled, status
+            await db.commit()
+        assert await drain(svc) == 1
+        ops_now = {o.id: o for o in await ops(world, "forget")}
+        op = ops_now[job.operation_id]
+        assert (op.status, op.failure_reason) == ("failed", reason)
+    async with world.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None and copy.status == "ok"
+    access = world.runtime.maintenance_access
+    assert isinstance(access, FakeAccess)
+    assert not access.state(world.repository_id).get("calls")
+
+
+async def test_old_copies_request_on_a_repository_removed_meanwhile(
+    world: World, clk: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A "Remove from catalog" committed between the API's checks and the creation of the
+    operation: ``not_found`` and nothing created (the API's code, spent in that transaction,
+    stays unspent)."""
+    svc = service(world)
+    gone = uuid7()
+
+    async def info(repository_id: UUID) -> tuple[UUID, UUID]:
+        return world.stack_id, world.destination_id
+
+    monkeypatch.setattr(svc, "_repository_info", info)
+
+    async def on_created(db: AsyncSession) -> None:
+        return None
+
+    with pytest.raises(MaintenanceError) as err:
+        await svc.request_old_copies(gone, "admin-example", on_created=on_created)
+    assert (err.value.code, err.value.status) == ("not_found", 404)
+    assert await ops(world, "forget") == []
+    assert await drain(svc) == 0

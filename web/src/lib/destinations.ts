@@ -267,6 +267,8 @@ const OLD_COPIES_CODES: Record<string, string> = {
   repository_busy: "destinations.oldCopies.errors.repositoryBusy",
   outcome_unknown: "destinations.oldCopies.errors.outcomeUnknown",
   recovery_hold: "destinations.oldCopies.errors.recoveryHold",
+  destination_disabled: "destinations.oldCopies.errors.destinationDisabled",
+  destination_failing: "destinations.oldCopies.errors.destinationFailing",
 };
 
 export function oldCopiesErrorKey(err: unknown): string {

@@ -197,6 +197,7 @@ export const STEP_MESSAGES = [
   "old_copies_deleted",
   "old_copies_refused",
   "old_copies_space_later",
+  "old_copies_space_after_check",
 ] as const;
 export type StepMessage = (typeof STEP_MESSAGES)[number];
 

@@ -44,7 +44,12 @@ from ferryway_central.db.models_maintenance import (
     RetentionPolicyRow,
     UnknownSnapshot,
 )
-from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
+from ferryway_central.db.models_operations import (
+    LIVE_COPY_STATES,
+    OLD_COPY_STATES,
+    BackupCopy,
+    CopyStatus,
+)
 from ferryway_central.deps import get_runtime
 from ferryway_central.destinations import grants
 from ferryway_central.destinations.locks import LOCKS
@@ -56,7 +61,11 @@ from ferryway_central.maintenance import state as st
 from ferryway_central.maintenance import unknown as unknowns
 from ferryway_central.maintenance.hooks import TargetRef
 from ferryway_central.maintenance.prune import NOT_PRUNED
-from ferryway_central.maintenance.service import MaintenanceError, MaintenanceService
+from ferryway_central.maintenance.service import (
+    MaintenanceError,
+    MaintenanceService,
+    old_copies_destination_problem,
+)
 from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
@@ -654,7 +663,9 @@ async def delete_old_copies(
                 await db.scalars(
                     select(BackupCopy).where(
                         BackupCopy.repository_id == repo.id,
-                        BackupCopy.status.in_((*LIVE_COPY_STATES, CopyStatus.MISSING.value)),
+                        # A copy chosen for removal by a run that stopped halfway is still
+                        # there: a new run finishes it.
+                        BackupCopy.status.in_(OLD_COPY_STATES),
                     )
                 )
             )
@@ -663,6 +674,15 @@ async def delete_old_copies(
         )
         if repo is None or not rows:
             raise StackError("the stack has no copies on this destination", code="no_old_copies")
+        unreachable = await old_copies_destination_problem(db, repo.id)
+        if unreachable is not None:
+            # Restic never runs against a disabled or failing destination: such copies leave
+            # the catalog with "Remove from catalog" on the destination instead.
+            raise StackError(
+                "the old destination is disabled or cannot be reached; remove it from the "
+                "catalog instead",
+                code=unreachable,
+            )
         pinned = sum(1 for c in rows if c.pinned and c.status in LIVE_COPY_STATES)
         if pinned:
             raise StackError(

@@ -1126,7 +1126,7 @@ const it: MessageSchema = {
     forget: {
       title: "Togli {name} dal catalogo",
       intro:
-        "Per una destinazione non più raggiungibile, per esempio un NAS dismesso. Ferryway dimentica tutte le copie che elenca lì (anche quelle da conservare per sempre; stack con copie lì: {n}), gli snapshot sconosciuti e i repository, poi elimina la destinazione. I file su di essa non vengono toccati, ma quelle copie non si possono più ripristinare da Ferryway. Non si può annullare. Nessuno stack deve usare la destinazione e non deve esserci lavoro in corso su di essa.",
+        "Per una destinazione non più raggiungibile, per esempio un NAS dismesso. Ferryway dimentica tutte le copie che elenca lì (anche quelle bloccate), gli snapshot sconosciuti e i repository degli stack lì ({n}), poi elimina la destinazione. I file su di essa non vengono toccati, ma quelle copie non si possono più ripristinare da Ferryway. Non si può annullare. Nessuno stack deve usare la destinazione e non deve esserci lavoro in corso su di essa.",
       label: "Scrivi {name} per confermare",
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Togliere dal catalogo {name} e tutte le copie elencate su di essa. I file su di essa non vengono toccati.",
@@ -1189,6 +1189,8 @@ const it: MessageSchema = {
         repositoryBusy: "Il repository dello stack su questa destinazione è in uso (un ripristino, la manutenzione o un'altra cancellazione). Riprova quando ha finito.",
         outcomeUnknown: "Un'operazione sul repository dello stack su questa destinazione ha un esito sconosciuto. Prima chiudila nella pagina Attività.",
         recoveryHold: "Questo centrale è stato ricostruito da una copia del catalogo: non si cancella nulla finché un amministratore non conferma che il vecchio centrale è spento.",
+        destinationDisabled: "La vecchia destinazione è disattivata, quindi Ferryway non la tocca. Attivala per cancellare queste copie, oppure toglila dal catalogo nella pagina Destinazioni (i file su di essa non vengono toccati).",
+        destinationFailing: "Ora la vecchia destinazione non è raggiungibile. Riprova quando risponde, oppure toglila dal catalogo nella pagina Destinazioni (i file su di essa non vengono toccati).",
       },
     },
     change: {
@@ -1350,6 +1352,7 @@ const it: MessageSchema = {
         old_copies_deleted: "{value} copie cancellate.",
         old_copies_refused: "{value} copie non sono state cancellate (bloccate, in uso da un ripristino o con i dettagli ancora in scrittura).",
         old_copies_space_later: "Lo spazio lo libera la prossima manutenzione.",
+        old_copies_space_after_check: "Lo spazio non è ancora libero: il repository sulla vecchia destinazione deve prima superare una verifica. Una manutenzione successiva lo verifica, poi libera lo spazio. Eliminando la destinazione prima di allora, lo spazio resta occupato sul suo archivio.",
       },
     },
     progress: {

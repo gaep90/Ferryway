@@ -69,6 +69,10 @@ class CopyStatus(enum.StrEnum):
 
 LIVE_COPY_STATES = (CopyStatus.OK.value, CopyStatus.META_PENDING.value)
 """Copy states that count as existing copies (parent choice, copy pickers, comparisons)."""
+OLD_COPY_STATES = (*LIVE_COPY_STATES, CopyStatus.MISSING.value, CopyStatus.FORGET_PENDING.value)
+"""Copy states that make a stack's copies on an old destination (owner decision of 15 Dec):
+live, missing, and chosen for removal by a deletion that stopped halfway (a new run finishes
+them)."""
 
 
 class OperationStep(Base):

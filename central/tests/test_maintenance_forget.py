@@ -508,6 +508,57 @@ async def test_old_destination_copies_stay_once_it_is_current_again(world: World
     assert len(access(world).state(world.repository_id)["snapshots"]) == 4
 
 
+async def test_old_destination_deletion_stopped_halfway_is_finished_by_a_new_run(
+    world: World,
+) -> None:
+    """The second listing fails after the forget: the run fails (never "done" with nothing
+    deleted) and its copies stay chosen for removal; a new run clears them."""
+    ids = await daily_copies(world, 2)
+    await _link(world, here=False)
+    fake = access(world)
+    state = fake.state(world.repository_id)
+    state["exit"] = {"snapshots": [0, 1]}
+    fake.write(world.repository_id, state)
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("failed", "unreachable"), result
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["forget_pending", "forget_pending"]
+    assert fake.state(world.repository_id)["snapshots"] == []
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("done", None), result
+    assert result.detail["leftovers_cleared"] == 2 and "refused" not in result.detail
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["forgotten", "forgotten"]
+
+
+async def test_old_destination_refusals_with_missing_copies_cleared_are_done(
+    world: World,
+) -> None:
+    """Every live copy refused but a missing one cleared: done, the refusal kept as a warning
+    (the cleared copy is never left without a word)."""
+    ids = await daily_copies(world, 2)
+    await _link(world, here=False)
+    async with world.sessions() as db:
+        pinned = await db.get(BackupCopy, ids[1])
+        assert pinned is not None
+        pinned.pinned = True
+        await db.commit()
+    fake = access(world)
+    state = fake.state(world.repository_id)
+    gone = (hexid(1, "d"), hexid(1, "e"))
+    state["snapshots"] = [s for s in state["snapshots"] if s["id"] not in gone]
+    fake.write(world.repository_id, state)
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("done", None), result
+    assert result.detail["refused"] == {str(ids[1]): "copy_pinned"}
+    assert result.detail["missing_cleared"] == 1
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["forgotten", "ok"]
+    # Nothing left to settle but the pinned copy: refused as a whole.
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("refused", "copy_pinned"), result
+
+
 async def test_unknown_snapshot_deleted_by_hand(world: World) -> None:
     await daily_copies(world, 1)
     fake = access(world)

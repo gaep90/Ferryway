@@ -1127,7 +1127,7 @@ const en = {
     forget: {
       title: "Remove {name} from the catalog",
       intro:
-        "For a destination that can no longer be reached, for example a NAS taken out of service. Ferryway forgets every copy it lists there (also the ones kept forever; stacks with copies there: {n}), the unknown snapshots and the repositories, then removes the destination. The files on it are not touched, but those copies can no longer be restored from Ferryway. This cannot be undone. No stack may use the destination and no work may be running on it.",
+        "For a destination that can no longer be reached, for example a NAS taken out of service. Ferryway forgets every copy it lists there (pinned ones too), the unknown snapshots and the stack repositories there ({n}), then removes the destination. The files on it are not touched, but those copies can no longer be restored from Ferryway. This cannot be undone. No stack may use the destination and no work may be running on it.",
       label: "Type {name} to confirm",
       mismatch: "The name does not match {name}.",
       summary: "Remove {name} and every copy listed on it from the catalog. The files on it are not touched.",
@@ -1190,6 +1190,8 @@ const en = {
         repositoryBusy: "The stack's repository on this destination is in use (a restore, maintenance or another removal). Try again when it has finished.",
         outcomeUnknown: "An operation on the stack's repository on this destination has an unknown outcome. Close it on the Activity page first.",
         recoveryHold: "This central was rebuilt from a catalog copy: nothing is deleted until an administrator confirms that the old central is off.",
+        destinationDisabled: "The old destination is disabled, so Ferryway does not touch it. Enable it to delete these copies, or remove it from the catalog on the Destinations page (the files on it are not touched).",
+        destinationFailing: "The old destination cannot be reached now. Try again when it answers, or remove it from the catalog on the Destinations page (the files on it are not touched).",
       },
     },
     change: {
@@ -1351,6 +1353,7 @@ const en = {
         old_copies_deleted: "{value} copies deleted.",
         old_copies_refused: "{value} copies were not deleted (pinned, in use by a restore, or details still being written).",
         old_copies_space_later: "Their space is freed by the next maintenance.",
+        old_copies_space_after_check: "Their space is not freed yet: the repository on the old destination must pass a check first. A later maintenance checks it, then frees the space. Deleting the destination before then leaves the space used on its storage.",
       },
     },
     progress: {

@@ -50,7 +50,7 @@ from ferryway_central.db.models_destinations import (
 )
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_operations import (
-    LIVE_COPY_STATES,
+    OLD_COPY_STATES,
     BackupCopy,
     CopyStatus,
     ResourceLock,
@@ -765,8 +765,8 @@ class ForgetOut(BaseModel):
     name: str
     repositories: int
     copies: int
-    """Copy rows removed from the catalog, in any state (also missing, chosen for removal and
-    already forgotten history rows)."""
+    """Copies forgotten: rows removed from the catalog that were not already forgotten (live,
+    missing or chosen for removal); the history rows of forgotten copies go too, uncounted."""
     unknown_snapshots: int
 
 
@@ -812,7 +812,10 @@ async def forget_destination(
             await db.scalar(
                 select(func.count())
                 .select_from(BackupCopy)
-                .where(BackupCopy.repository_id.in_(repo_ids))
+                .where(
+                    BackupCopy.repository_id.in_(repo_ids),
+                    BackupCopy.status != CopyStatus.FORGOTTEN.value,
+                )
             )
             or 0
         )
@@ -1037,19 +1040,19 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
     dest = await db.get(Destination, link.destination_id) if link else None
     counts: dict[UUID, int] = {}
     missing: dict[UUID, int] = {}
+    pending: dict[UUID, int] = {}
     for repo_dest, copy_status, n in await db.execute(
         select(Repository.destination_id, BackupCopy.status, func.count(BackupCopy.id))
         .join(BackupCopy, BackupCopy.repository_id == Repository.id)
-        .where(
-            Repository.stack_id == stack_id,
-            BackupCopy.status.in_((*LIVE_COPY_STATES, CopyStatus.MISSING.value)),
-        )
+        .where(Repository.stack_id == stack_id, BackupCopy.status.in_(OLD_COPY_STATES))
         .group_by(Repository.destination_id, BackupCopy.status)
     ):
-        into = missing if copy_status == CopyStatus.MISSING.value else counts
+        into = {CopyStatus.MISSING.value: missing, CopyStatus.FORGET_PENDING.value: pending}.get(
+            copy_status, counts
+        )
         into[repo_dest] = into.get(repo_dest, 0) + int(n)
     elsewhere = []
-    for other_id in sorted(set(counts) | set(missing), key=str):
+    for other_id in sorted(set(counts) | set(missing) | set(pending), key=str):
         if dest is not None and other_id == dest.id:
             continue
         other = await db.get(Destination, other_id)
@@ -1057,7 +1060,9 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
             {
                 "destination_id": str(other_id),
                 "destination_name": other.name if other else "",
-                "copies": counts.get(other_id, 0),
+                # Copies an old-copies deletion that stopped halfway chose for removal are
+                # still there: listed with the others, so that the deletion can be asked again.
+                "copies": counts.get(other_id, 0) + pending.get(other_id, 0),
                 "missing": missing.get(other_id, 0),
             }
         )

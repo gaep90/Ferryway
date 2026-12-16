@@ -197,6 +197,7 @@ async def forget_repository(
         )
         missing: list[BackupCopy] = []
         found_again = 0
+        leftovers_cleared = 0
         for copy in copies:
             if copy.status == CopyStatus.MISSING.value and copy.data_snapshot_id in listed:
                 # An earlier listing was wrong or empty: the copy is live again. The repository
@@ -220,8 +221,10 @@ async def forget_repository(
             elif copy.status == CopyStatus.FORGET_PENDING.value and not any(
                 i in listed for i in _ids(copy)
             ):
+                # Chosen by an earlier run that stopped after its forget: gone already.
                 copy.status = CopyStatus.FORGOTTEN.value
                 copy.forgotten_at = now
+                leftovers_cleared += 1
         for snap in unknown_snaps.values():
             row, new = await unknowns.record(db, repository_id, snap, now)
             if new:
@@ -339,6 +342,8 @@ async def forget_repository(
             detail["refused"] = refused
         if cleared_missing:
             detail["missing_cleared"] = cleared_missing
+        if everything and leftovers_cleared:
+            detail["leftovers_cleared"] = leftovers_cleared
         chosen_ids = [c.id for c in chosen]
         await db.commit()
     if stop is not None:
@@ -375,8 +380,11 @@ async def forget_repository(
             )
         removed_by = requester
     forgotten: list[str] = []
+    listing_problem: str | None = None
     if to_forget:
         after, problem = await list_snapshots(cmd)
+        if after is None:
+            listing_problem = problem or "unreachable"
         if after is not None:
             remaining = after.ids
             async with runtime.session_factory() as db:
@@ -433,8 +441,15 @@ async def forget_repository(
         },
         ok=failed_calls == 0,
     )
-    if (only is not None or everything) and refused and not chosen_ids:
+    # A run that settled nothing but refusals is refused; one that also cleared missing copies
+    # or an earlier run's leftovers is done, with the refusals as a warning.
+    settled = chosen_ids or (everything and (cleared_missing or leftovers or leftovers_cleared))
+    if (only is not None or everything) and refused and not settled:
         return st.StepResult("refused", next(iter(refused.values())), detail)
     if failed_calls:
         return st.StepResult("failed", "forget_failed", detail)
+    if everything and listing_problem is not None:
+        # The copies chosen stay "chosen for removal" and nothing says whether they went: the
+        # deletion did not finish (a new request finishes it), and nothing is pruned.
+        return st.StepResult("failed", listing_problem, detail)
     return st.StepResult("done", None, detail)

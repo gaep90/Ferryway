@@ -352,7 +352,8 @@ current one. Refused (409 unless noted), each refusal in the audit log
 | --- | --- |
 | `name_mismatch` (422) | typed name differs |
 | `current_destination` | the destination is the stack's current one (its copies follow retention) |
-| `no_old_copies` | no live or `missing` copy of the stack there |
+| `no_old_copies` | no live, `missing` or `forget_pending` copy of the stack there (`forget_pending`: chosen by a deletion that stopped halfway; a new request finishes it) |
+| `destination_disabled`, `destination_failing` | the old destination is disabled or failing: restic never runs against it; "Remove from catalog" takes such copies out of the catalog |
 | `copy_pinned` | a copy there is pinned: unpin it first |
 | `copy_in_use` | a started restore uses one of them (stage 10 `open_copies`) |
 | `copy_meta_pending` | a copy's metadata snapshot may still be written (as for a delete by hand) |
@@ -374,20 +375,38 @@ repository lock (`maintenance.locks.hold`), with two steps:
    pinned copies, copies in use and `meta_pending` copies are left (`refused` in the detail,
    step message `old_copies_refused:<n>`, a warning). `missing` copies (not in the listing taken
    under the lock) become `forgotten` at once. Forget and the second listing are stage 9's, so a
-   crash leaves `forget_pending` rows the next forget completes. Step message
-   `old_copies_deleted:<n>`.
-2. **prune**: stage 9's prune (not forced). Skipped or failed, it leaves the space to the next
-   maintenance (step `skipped`, message `old_copies_space_later`, a warning); the operation
-   still succeeds.
+   crash, a failed `restic forget` or a failed second listing leaves `forget_pending` rows. The
+   step then fails (`interrupted`, `forget_failed`, or the listing's reason) and nothing is
+   pruned; those rows still count as copies on the old destination (the stack's
+   `kept_elsewhere`, the eligibility above, the destination delete's refusal), so a new request
+   finishes them: still listed, they are forgotten again; no longer listed, they become
+   `forgotten` (`leftovers_cleared` in the detail). Step message `old_copies_deleted:<n>`, `n`
+   counting forgotten, cleared `missing` and cleared leftover copies. A run whose live copies
+   are all refused but that cleared `missing` or leftover copies is `done` with the refusals as
+   a warning; with nothing settled it is refused with the first refusal's code.
+2. **prune**: stage 9's prune (not forced). Skipped or failed, it leaves the space to a later
+   maintenance (step `skipped`, a warning); the operation still succeeds. Message
+   `old_copies_space_after_check` when the repository is to verify (`check_failed`: a check
+   found errors, or the forget's reconcile found a missing copy): the window only prunes it
+   after a check passes, so the space is freed by a later window, not the next one. Message
+   `old_copies_space_later` otherwise (the prune failed, or another state): the next window of
+   the destination prunes it. Deleting the destination before then leaves the space used on
+   its storage. Whether this action should force the prune when nothing live is left there is
+   an open owner question.
 
-A busy repository or the recovery hold when the job starts fails the operation (`busy`,
-`outcome_unknown`, `recovery_hold`) instead of deferring it like other maintenance jobs: the
+A busy repository, the recovery hold, or an old destination disabled or failing since the
+request when the job starts fails the operation (`busy`, `outcome_unknown`, `recovery_hold`,
+`destination_disabled`, `destination_failing`; the destination check runs before rclone or
+restic is started) instead of deferring it like other maintenance jobs: the
 request was refused while busy, so it is never retried later. It may still wait for a free
 heavy lane behind a long check or prune of another repository; the checks under the lock
 (current destination, busy, hold) then apply at its real start. A central restart fails a
 running one (`interrupted`) and skips a queued one (`central_restarted`), as every forget.
 Audit `stack.old_copies.delete` (success: destination, repository, copy count, operation),
-then stage 9's own `maintenance.forget` and `maintenance.prune` entries.
+then stage 9's own `maintenance.forget` and `maintenance.prune` entries. A "Remove from catalog"
+of the old destination committed between the request's checks and the creation of the
+operation makes the creation fail on the repository's foreign key: answered `404 not_found`,
+audited as a refusal, the code unspent.
 
 The old destination can then be deleted under the Delete rule once nothing else is on it.
 

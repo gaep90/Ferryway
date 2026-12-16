@@ -43,12 +43,18 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, loops, settings_store
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, OperationStatus
-from ferryway_central.db.models_destinations import Destination, Repository
+from ferryway_central.db.models_destinations import (
+    Destination,
+    DestinationStatus,
+    Repository,
+    RepositoryStatus,
+)
 from ferryway_central.db.models_maintenance import (
     MaintenancePass,
     PassState,
@@ -108,6 +114,33 @@ FINAL_OPS = (
     OperationStatus.CANCELLED.value,
     OperationStatus.SKIPPED.value,
 )
+
+
+async def old_copies_destination_problem(db: AsyncSession, repository_id: UUID) -> str | None:
+    """Why the copies on this repository's destination cannot be deleted now: the destination
+    is disabled or failing (``Remove from catalog`` takes such copies out of the catalog)."""
+    repo = await db.get(Repository, repository_id)
+    destination = await db.get(Destination, repo.destination_id) if repo is not None else None
+    if (
+        destination is None
+        or not destination.enabled
+        or destination.status == DestinationStatus.DISABLED.value
+    ):
+        return "destination_disabled"
+    if destination.status == DestinationStatus.FAILING.value:
+        return "destination_failing"
+    return None
+
+
+def _space_message(pruned: st.StepResult) -> str | None:
+    """Step message of the prune after an old-copies deletion. A repository to verify (a check
+    found errors, or a copy was missing) is pruned only after a check passes, never by the next
+    window straight away."""
+    if pruned.outcome == "done":
+        return None
+    if pruned.reason == RepositoryStatus.CHECK_FAILED.value:
+        return "old_copies_space_after_check"
+    return "old_copies_space_later"
 
 
 class MaintenanceError(Exception):
@@ -406,18 +439,26 @@ class MaintenanceService:
             raise MaintenanceError("repository not found", code="not_found", status=404)
         now = utcnow()
         async with self.runtime.session_factory() as db:
-            op = await self._new_op(
-                db,
-                TYPE_FORGET,
-                requested_by=requested_by,
-                deadline=now + HEAVY_GIVE_UP,
-                repository_id=repository_id,
-                stack_id=info[0],
-                params={"trigger": OLD_COPIES, "destination_id": str(info[1])},
-            )
-            if on_created is not None:
-                await on_created(db)
-            await db.commit()
+            try:
+                op = await self._new_op(
+                    db,
+                    TYPE_FORGET,
+                    requested_by=requested_by,
+                    deadline=now + HEAVY_GIVE_UP,
+                    repository_id=repository_id,
+                    stack_id=info[0],
+                    params={"trigger": OLD_COPIES, "destination_id": str(info[1])},
+                )
+                if on_created is not None:
+                    await on_created(db)
+                await db.commit()
+            except IntegrityError:
+                # The repository left the catalog meanwhile ("Remove from catalog" on its
+                # destination): nothing is created and the step-up code stays unspent.
+                await db.rollback()
+                raise MaintenanceError(
+                    "repository not found", code="not_found", status=404
+                ) from None
         job = Job(OLD_COPIES, "heavy", op.id, now + HEAVY_GIVE_UP, repository_id=repository_id)
         self._queue(job)
         return job
@@ -621,6 +662,16 @@ class MaintenanceService:
                 await db.commit()
             return
         check_timeout, prune_timeout = await self._timeouts()
+        if job.kind == OLD_COPIES:
+            # Checked again when the job starts: restic never runs against a destination that
+            # was disabled or started failing since the request.
+            async with self.runtime.session_factory() as db:
+                problem = await old_copies_destination_problem(db, job.repository_id)
+                if problem is not None:
+                    await self._finish_job(db, job, OperationStatus.FAILED, problem)
+                await db.commit()
+            if problem is not None:
+                return
         async with self.access.repository(job.repository_id) as cmd, self._held(job):
             if job.kind == "forget":
                 result = await forgets.forget_repository(
@@ -664,8 +715,10 @@ class MaintenanceService:
         self, job: Job, ref: TargetRef, cmd: mr.Command, prune_timeout: float
     ) -> None:
         """Steps ``forget`` (every copy of the repository) and ``prune``. A prune that is
-        skipped or fails leaves the space to the next maintenance: a warning, the copies are
-        gone all the same."""
+        skipped or fails leaves the space to a later maintenance: a warning, the copies are
+        gone all the same. On a repository to verify the prune waits for a check that passes
+        (message ``old_copies_space_after_check``). A forget that stops halfway leaves its
+        copies chosen for removal: they stay listed and a new request finishes them."""
         assert job.repository_id is not None
         op_id = job.operation_id
         async with self.runtime.session_factory() as db:
@@ -678,8 +731,10 @@ class MaintenanceService:
         forgot_ok = forgot.outcome == "done"
         pruned: st.StepResult | None = None
         refused = len(forgot.detail.get("refused") or {})
-        removed = int(forgot.detail.get("forgotten", 0)) + int(
-            forgot.detail.get("missing_cleared", 0)
+        removed = (
+            int(forgot.detail.get("forgotten", 0))
+            + int(forgot.detail.get("missing_cleared", 0))
+            + int(forgot.detail.get("leftovers_cleared", 0))
         )
         # Step messages are codes the web translates (never restic text).
         message = f"old_copies_deleted:{removed}" if forgot_ok else None
@@ -710,7 +765,7 @@ class MaintenanceService:
                     TYPE_PRUNE,
                     2,
                     StepState.DONE if pruned.outcome == "done" else StepState.SKIPPED,
-                    None if pruned.outcome == "done" else "old_copies_space_later",
+                    _space_message(pruned),
                 )
                 await db.commit()
         result: dict[str, Any] = {

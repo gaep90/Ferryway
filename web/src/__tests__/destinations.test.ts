@@ -262,7 +262,8 @@ describe("destinations page", () => {
     expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-nas-off"]').exists()).toBe(true);
     await w.get('[data-testid="destination-forget-ftp-plain"]').trigger("click");
-    expect(w.text()).toContain("stacks with copies there: 3");
+    expect(w.text()).toContain("pinned ones too");
+    expect(w.text()).toContain("stack repositories there (3)");
     expect(w.text()).toContain("The files on it are not touched");
     await w.get('[data-testid="typed-name"]').setValue("ftp-plain");
     await submit(w, "typed-submit");
@@ -476,6 +477,42 @@ describe("stack destination change with copies", () => {
     expect(calls[1]!.headers["x-ferryway-totp"]).toBe("654321");
     expect(router.currentRoute.value.name).toBe("operation");
     expect(router.currentRoute.value.params.id).toBe(opId);
+    w.unmount();
+  });
+
+  it("points to the removal from the catalog when the old destination is disabled or failing", async () => {
+    const moved = {
+      ...linked,
+      destination_id: OTHER.id,
+      destination_name: OTHER.name,
+      copies: 0,
+      kept_elsewhere: [{ destination_id: NAS.id, destination_name: NAS.name, copies: 2, missing: 0 }],
+    };
+    const { w } = await mountChange(
+      {
+        [`GET /stacks/${stackId}/destination`]: { body: moved },
+        [`POST /stacks/${stackId}/old-copies/delete`]: [
+          { status: 409, body: { detail: "x", code: "destination_disabled" } },
+          { status: 409, body: { detail: "x", code: "destination_failing" } },
+        ],
+      },
+      false,
+    );
+    for (const [code, text] of [
+      ["111111", "The old destination is disabled"],
+      ["222222", "The old destination cannot be reached now"],
+    ] as const) {
+      if (!w.find('[data-testid="old-copies-confirm"]').exists()) {
+        await w.get('[data-testid="old-copies-delete"]').trigger("click");
+      }
+      await w.get('[data-testid="old-copies-name"]').setValue("example");
+      await w.get('[data-testid="old-copies-apply"]').trigger("click");
+      await flushPromises();
+      await w.get('[data-testid="totp-input"]').setValue(code);
+      await submit(w, "stepup-submit");
+      expect(w.text()).toContain(text);
+      expect(w.text()).toContain("remove it from the catalog on the Destinations page");
+    }
     w.unmount();
   });
 

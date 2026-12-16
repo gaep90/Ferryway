@@ -81,8 +81,8 @@ copies goes with it, the audit log keeps the delete.
 ### Remove an unreachable destination from the catalog
 
 For a destination that will not come back, for example a NAS taken out of service, **Remove
-from catalog** makes Ferryway forget it in one step: every copy it lists there (also copies kept
-forever, copies chosen for removal and missing ones), the snapshots it found there without
+from catalog** makes Ferryway forget it in one step: every copy it lists there (also pinned copies,
+copies chosen for removal and missing ones), the snapshots it found there without
 knowing them, its repositories, and then the destination itself. Nothing on the destination is
 read or deleted: the files stay where they are, but those copies can no longer be restored from
 Ferryway. This cannot be undone. Its open alerts (integrity check, unknown copies, almost full,
@@ -180,14 +180,22 @@ longer lists (missing) are cleared from the list as well. Copies on the stack's 
 destination are never touched.
 
 It runs as an operation of type **Cleanup** on the **Activity** page, with the steps
-**Cleanup** (the copies are removed) and **Prune** (their space is freed; when the prune cannot
-run now, the next maintenance frees it). It is recorded in the audit log.
+**Cleanup** (the copies are removed) and **Prune** (their space is freed). When the prune cannot
+run now, the space is freed later: by the next maintenance of the old destination, or, when its
+repository is marked **to verify** (a check found errors, or a copy was missing), by a later
+maintenance once a check passes. The step says which. If you delete the destination before
+then, the space stays used on its storage. It is recorded in the audit log.
+
+If the cleanup stops halfway (the central restarted, or the old destination stopped answering),
+the copies it had started on stay listed next to the old destination: use **Delete these
+copies** again to finish.
 
 It is refused while a copy there is pinned (unpin it first), while a restore uses one of them,
 while the details of one of them are still being written, while a destination change of the
 stack is in progress, while anything else uses the stack's repository on that destination (a
-backup, a restore, maintenance, an operation with an unknown outcome) and while the central
-waits for the confirmation after a recovery. A refused request leaves the step-up code unused.
+backup, a restore, maintenance, an operation with an unknown outcome), while the old
+destination is disabled or cannot be reached, and while the central waits for the confirmation
+after a recovery. A refused request leaves the step-up code unused.
 
 When nothing else is left on the old destination and no stack uses it, it can be deleted (see
 [The destination list](#the-destination-list)). An old destination that can no longer be
