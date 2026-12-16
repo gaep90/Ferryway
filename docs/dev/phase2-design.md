@@ -668,16 +668,19 @@ entry only.
 
 ## Proofs to tests
 
+The end-to-end proofs are in `tests/e2e/migration.py` (`./dev e2e`, or `FW_E2E_PART=migration
+./dev e2e` alone); `tests/e2e/README.md` describes the fixture and each check.
+
 | Proof | Test |
 | --- | --- |
-| M1 database stack, no hot copy, identical data | e2e: no `hot` copy; file hashes at C1 equal those after C6 |
-| M2 macvlan fixed address never on two containers | e2e: per-second sampling of both engines; `network.address_probe` integration (Go) |
-| M3 port taken blocks at the checks, stack running | e2e: `ports.taken` red, `precopy` 409, `StartedAt` unchanged |
-| M4 error during the switch rolls back | e2e: failing health on arrival → `rolled_back`, old stack healthy, alert |
-| M5 old node restart keeps the old stack off | e2e: dind daemon restart after C6, containers `exited`, policy `no` |
-| M6 local image arrives and starts | e2e: image built on the old node only; Go integration of export/import 28 ↔ 29 |
-| M7 rounds continue, same repository, history | e2e: backup and round on the new node with the final copy as parent |
-| M8 nothing deleted before confirmation | e2e + unit: no `stack.remove`/`DELETE` on the old node before `confirmed_at` |
+| M1 database stack, no hot copy, identical data | e2e `check_precopy` (`copy_source.database_none`, a cold stage 6 backup, no `migration.copy` child, `precopy.hot` false) and `check_m1_data` (files written after the pre-copy; trees on the arrival equal to the stopped ones on the old node; no `fw-copy=precopy` snapshot in the repository) |
+| M2 macvlan fixed address never on two containers | e2e `AddressSampler` (both engines read twice a second across both switches; the address seen on each node, never on two); one `network.address_probe` on the arrival before each create; Go integration of the probe (`./dev go-it-migration`) |
+| M3 port taken blocks at the checks, stack running | e2e `check_m3`: a listener on the arrival's host, red `ports.taken` with that port, `precopy` 409 `checks_failed`, start times unchanged; free again after a new check |
+| M4 error during the switch rolls back | e2e `check_m4`: the arrival's health check fails (a marker file only the old node has), `rolled_back` with `not_healthy`, old stack healthy with its policies back, no container or Portainer stack left on the arrival, the filled volume kept, alert `migration_rolled_back`; then the same migration switches |
+| M5 old node restart keeps the old stack off | e2e `check_m5`: `docker restart` of the old node's engine (daemon and agent), policy `always` on every container: no start event and policy "no" after the agent reconnected, while a control container with `always` stopped by hand starts again |
+| M6 local image arrives and starts | e2e `check_switch` (an image made with `docker commit` on the old node only: `images.copy`, export and import, the same image id on the arrival, the stack runs); Go integration of export and import on 28 and 29 (each with itself) |
+| M7 rounds continue, same repository, history | e2e `check_m7`: a round made before the migration runs on the new node into the same repository, every copy listed before still listed |
+| M8 nothing deleted before confirmation | e2e `check_m8_before` (same container ids, volume tree, network and Portainer stack on the old node, no `stack.remove` sent there; again after M5 and M7) and `check_confirm` (`stack.remove` only after `confirmed_at`, then old containers, volume and Portainer stack gone, bind folder kept); unit `test_migration_flow.py` |
 
 ## Agent build notes (track 1)
 
@@ -767,6 +770,29 @@ Where the central build differs from the text above; each is the smaller or safe
 - **Retention.** A copy of a migration that is not final is `migration_pending`; image copies
   keep the newest copy of each image reference the stack's components still use, plus those of
   an open migration and pinned ones.
+
+## Integration notes
+
+What the integration of the three tracks (branch `p2-integration`) changed, each found by the
+merge or by the end-to-end test:
+
+- **Web catalogs:** the alert texts `migration_rolled_back` and the `stack_not_restarted` title
+  `titleMigration` added in English and Italian (the central's `notify/catalog.json` is
+  generated from them).
+- **Repository never created:** a stack that was never copied has a repository row that was
+  never initialised. The checks read it as `unreachable` (red); it now counts as ready (the
+  first copy creates it), `missing` and `password_mismatch` get their own outcome, and the
+  pre-copy opens the repository before a hot copy, as a backup does.
+- **Protobuf maps:** `IpamPool.aux_addresses` is the first map in the inventory, and the source
+  check carries network options and labels as maps. The inventory limit check and `plain()`
+  iterated a map as a list of messages and failed (the node's inventory was refused); maps are
+  now checked entry by entry and rendered as objects.
+- **Check row params** now match the table above: ports `{port, protocol}` (was the text
+  `8080/tcp`), `from_arch`/`to_arch`, the macvlan `candidates` inside each item, the disk sizes
+  at row level, and `services` (the containers using each image) in the `images.copy` items.
+- **Rollback on the Portainer route:** after the Portainer `DELETE` the rollback now also
+  sends `stack.remove` with the arrival stop's hold. The hold was never pruned, and once a later
+  switch recreated the stack on that node every backup of it was refused as held.
 
 ## Open points (technical, for the build)
 
