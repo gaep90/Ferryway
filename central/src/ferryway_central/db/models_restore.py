@@ -153,6 +153,9 @@ class StackKeyClaim(Entity):
     """A remnant found running was stopped again (point 31): the banner of the stack page."""
     closed_at: Mapped[datetime | None]
     closed_reason: Mapped[str | None] = mapped_column(String(16))
+    """``switched``, ``rolled_back``, ``forgotten``, ``removed`` (phase 2 cleanup), ..."""
+    migration_id: Mapped[UUID | None]
+    """The migration that reserved the key or left the remnant (phase 2)."""
 
 
 class StackNodeHistory(Entity):

@@ -385,6 +385,7 @@ class BackupService:
         queue_deadline: timedelta | None = None,
         parent_id: UUID | None = None,
         restore_id: UUID | None = None,
+        migration_id: UUID | None = None,
     ) -> tuple[UUID, bool]:
         """Queue a backup of the stack; returns (operation id, queued behind other work).
         ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own).
@@ -420,6 +421,24 @@ class BackupService:
             ):
                 raise BackupRefusedError(
                     "a restore of this stack is in progress", code="restore_in_progress"
+                )
+            if parent_id is None and await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == stack_id,
+                    Operation.type.in_(
+                        (
+                            "migration.precopy",
+                            "migration.switch",
+                            "migration.return",
+                            "migration.cleanup",
+                        )
+                    ),
+                    Operation.status.in_(m.ACTIVE),
+                )
+            ):
+                # Phase 2: a migration step of the stack runs (its locks hold the node).
+                raise BackupRefusedError(
+                    "a migration step of this stack is in progress", code="migration_in_progress"
                 )
             existing = await db.scalar(
                 select(Operation)
@@ -458,6 +477,7 @@ class BackupService:
                 retry_of=retry_of,
                 parent_id=parent_id,
                 restore_id=restore_id,
+                migration_id=migration_id,
             )
             db.add(op)
             try:
@@ -849,6 +869,8 @@ class BackupService:
                     BackupCopy.repository_id == repo.id,
                     BackupCopy.status.in_(LIVE_COPY_STATES),  # stage 9: never a forgotten one
                     BackupCopy.definition_only.is_(False),  # an empty tree is no parent
+                    BackupCopy.hot.is_(False),  # phase 2: a hot pre-copy is never a parent
+                    BackupCopy.kind != CopyKind.IMAGE.value,
                 )
                 .order_by(BackupCopy.created_at.desc())
                 .limit(1)
@@ -1433,6 +1455,7 @@ class BackupService:
                         created_at=now,
                         restore_id=op.restore_id,
                         definition_only=definition_only,
+                        migration_id=op.migration_id,
                     )
                     try:
                         async with db.begin_nested():
@@ -1625,6 +1648,11 @@ class BackupService:
             if holds:
                 self._meta_holds.discard(op_id)
         return ok
+
+    async def write_metadata(self, copy_id: UUID) -> bool:
+        """The metadata snapshot of a copy recorded by another stage (phase 2: the hot and
+        final copies of a migration); retried by the sweep like any ``meta_pending`` copy."""
+        return await self._metadata(copy_id, None)
 
     async def _copy_repository(self, copy_id: UUID) -> UUID | None:
         async with self.runtime.session_factory() as db:

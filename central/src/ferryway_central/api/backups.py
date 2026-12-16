@@ -127,6 +127,8 @@ async def list_copies(
         # The old snapshot ids of a moved copy wait for their removal on the old destination:
         # the copy itself is listed once, on its new destination.
         rows = [c for c in rows if "moved" not in (c.warnings or [])]
+    # Phase 2 (design point 28): a hot pre-copy is never listed as a copy of the stack.
+    rows = [c for c in rows if not c.hot]
     places: dict[UUID, tuple[UUID, str]] = {
         repo_id: (dest_id, dest_name)
         for repo_id, dest_id, dest_name in await db.execute(

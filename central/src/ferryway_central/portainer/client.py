@@ -494,6 +494,33 @@ class PortainerClient:
             raise PortainerError("unexpected stack answer", code="bad_answer")
         return int(data["Id"])
 
+    async def delete_stack(self, stack_id: int, endpoint_id: int) -> bool:
+        """``DELETE /api/stacks/{id}?endpointId=<id>`` (phase 2: rollback on the arrival node,
+        phase D on the old node). Portainer removes the stack's containers and keeps its named
+        volumes (phase 2 central design, Verified 2, on 2.39.9 and 2.45.5). False when the
+        stack was already gone (404)."""
+        try:
+            await self._request(
+                "DELETE",
+                f"/api/stacks/{int(stack_id)}",
+                params={"endpointId": int(endpoint_id)},
+                ok=(200, 204),
+            )
+        except PortainerError as err:
+            if err.code == "not_found":
+                return False
+            raise
+        return True
+
+    async def endpoint_public_address(self, endpoint_id: int) -> str:
+        """``PublicURL`` of an environment (``GET /api/endpoints/{id}``), the address shown in
+        the reverse-proxy reminder; "" when Portainer has none. Read from Portainer's source
+        (``portainer.Endpoint.PublicURL``), not yet from a running instance (open point 5)."""
+        data = await self._json(f"/api/endpoints/{int(endpoint_id)}")
+        if not isinstance(data, dict):
+            raise PortainerError("unexpected environment answer", code="bad_answer")
+        return _str(data.get("PublicURL"))[:255]
+
     # --- Docker proxy (agent installation) --------------------------------------------
 
     def _docker(self, endpoint_id: int, path: str) -> str:

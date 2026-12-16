@@ -56,6 +56,7 @@ class EventId(enum.StrEnum):
     FAILED_LOGINS = "failed_logins"
     AGENT_OUTDATED = "agent_outdated"
     MIGRATION_WAITING = "migration_waiting"
+    MIGRATION_ROLLED_BACK = "migration_rolled_back"
     ROUND_SUMMARY = "round_summary"
 
 
@@ -96,6 +97,9 @@ _TABLE = (
     # partly restored data. High and lasting; a later in-place or full-stack restore of the
     # stack that succeeds closes it.
     Event(EventId.RESTORE_DATA_FAILED, Severity.HIGH),
+    # Not in the specification's table (phase 2, owner question 18): a migration's switch
+    # failed and the stack runs on its old node again. High and one-shot.
+    Event(EventId.MIGRATION_ROLLED_BACK, Severity.HIGH, Kind.ONE_SHOT),
     Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),

@@ -26,6 +26,7 @@ from ferryway_central.maintenance.hooks import (
     NoRounds,
     RoundsGate,
 )
+from ferryway_central.migration.alerting import LogMigrationAlerts, MigrationAlerts
 from ferryway_central.recovery.hold import RecoveryHold, SettingHold
 from ferryway_central.restores.alerting import LogRestoreAlerts, RestoreAlerts
 from ferryway_central.schedule.alerting import (
@@ -42,6 +43,7 @@ if TYPE_CHECKING:
     from ferryway_central.destinations.supervisor import RcloneSupervisor
     from ferryway_central.maintenance.restic import ResticAccess
     from ferryway_central.maintenance.service import MaintenanceService
+    from ferryway_central.migration.service import MigrationService
     from ferryway_central.moves.service import DestinationChangeService
     from ferryway_central.operations.dispatcher import Dispatcher
     from ferryway_central.portainer.sync import PortainerSync
@@ -135,6 +137,11 @@ class Runtime:
     destination_changes: "DestinationChangeService | None" = field(default=None, repr=False)
     """Destination changes of stacks with copies (owner decision of 11 Dec); set by the
     lifespan."""
+
+    migrations: "MigrationService | None" = field(default=None, repr=False)
+    """Migrations of stacks between nodes (phase 2); set by the application lifespan."""
+    migration_alerts: MigrationAlerts = field(default_factory=LogMigrationAlerts, repr=False)
+    """Alert hooks of the migration (stage 7 adapter goes here)."""
 
     def set_keys(self, keys: KeySet) -> None:
         self.keys = keys

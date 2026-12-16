@@ -718,6 +718,38 @@ added (marked below), and the central's texts need them.
   - `./dev go-integration-backup`: `migration.copy` HOT tags and a FINAL copy on a stopped
     stack.
 
+## Build notes (central track)
+
+Where the central build differs from the text above; each is the smaller or safer choice.
+
+- **No foreign keys or check constraints on existing tables.** `operations.migration_id`,
+  `backup_copies.migration_id`, `stack_key_claims.migration_id` are plain indexed or nullable
+  columns, and "`hot` only with `copy_kind = 'migration'`" is kept in code. As in revisions
+  0010 to 0012, adding either would rebuild the table on SQLite, which runs the `ON DELETE`
+  actions of the tables that refer to it. `stack_migrations` keeps its own keys to `stacks`,
+  `nodes` and itself; its copy and operation ids are plain columns (copies and operations are
+  purged on their own schedule).
+- **Children are scoped by owner.** The restore's child machinery (`restores/children.py`)
+  now selects by type *and* owner: restore children have no `migration_id`, migration children
+  have one, so the two services never take each other's `restore.*` or `stack.*` children.
+- **`migration.copy` is a migration child**, not a stage 6 backup: its items are every volume
+  and bind of the stack (excluded ones too, owner question 14), it never stops or starts, and
+  its result is recorded as a `migration` copy whose metadata snapshot is written by the
+  backup service (`BackupService.write_metadata`, retried like any `meta_pending` copy).
+  `migration.copy` and `image.export` join the stage 5 write types; the other new types and
+  the four stretches join the types refused a grant.
+- **The two agent checks run one after the other**, `migration.source.check` first: the
+  arrival check's networks and sizes come from it.
+- **Requests that wait for a node** (confirm, "start on the old node anyway") wait at most
+  45 s for its inventory, as stage 10's "start anyway"; the stretches' own rechecks wait 3 min.
+- **Alert texts.** `migration_rolled_back` (high, one-shot) and the `stack_not_restarted`
+  title variant `titleMigration` are in `notify/catalog.json`; the web catalogs must carry
+  the same texts (`alerts.events.migration_rolled_back`, `alerts.events.stack_not_restarted.
+  titleMigration`) or the web catalog test fails.
+- **Retention.** A copy of a migration that is not final is `migration_pending`; image copies
+  keep the newest copy of each image reference the stack's components still use, plus those of
+  an open migration and pinned ones.
+
 ## Open points (technical, for the build)
 
 1. The ARP probe was proven across a Linux bridge between dind nodes, not across a physical

@@ -146,6 +146,7 @@ async def _last_copies(db: AsyncSession) -> dict[UUID, datetime]:
             BackupCopy.complete.is_(True),
             BackupCopy.status.in_(LIVE_COPY_STATES),
             BackupCopy.kind != CopyKind.IMAGE.value,
+            BackupCopy.hot.is_(False),
         )
     )
     out: dict[UUID, datetime] = {}
@@ -335,4 +336,52 @@ async def overview(db: AsyncSession, hub: Hub, now: datetime) -> dict[str, Any]:
         "destinations": await destinations(db),
         "alerts": await open_alerts(db),
         "maintenance": await overview_counts(db, now),
+        "migrations": await migrations(db, now),
     }
+
+
+async def migrations(db: AsyncSession, now: datetime) -> dict[str, list[dict[str, Any]]]:
+    """Phase 2: open migrations, grouped for the overview card: waiting for the user's
+    confirmation (``pending``), with a stretch running (``running``), needing a decision
+    (``attention``: rolled back, rollback failed, ready, pre-copied)."""
+    from ferryway_central.db.models import Node, Stack
+    from ferryway_central.db.models_migration import FINAL_STATES, MigrationState, StackMigration
+    from ferryway_central.migration.plan import waiting_days
+
+    s = MigrationState
+    running = {
+        s.CHECKING.value,
+        s.SWITCH_CHECKING.value,
+        s.PRECOPYING.value,
+        s.SWITCHING.value,
+        s.ROLLING_BACK.value,
+        s.RETURNING.value,
+        s.CLEANING.value,
+    }
+    out: dict[str, list[dict[str, Any]]] = {"pending": [], "running": [], "attention": []}
+    for mig in await db.scalars(
+        select(StackMigration)
+        .where(StackMigration.state.notin_(FINAL_STATES))
+        .order_by(StackMigration.created_at)
+    ):
+        stack = await db.get(Stack, mig.stack_id)
+        origin = await db.get(Node, mig.origin_node_id)
+        target = await db.get(Node, mig.target_node_id)
+        card = {
+            "id": mig.id,
+            "stack_id": mig.stack_id,
+            "stack_name": stack.name if stack else None,
+            "from_node_name": origin.name if origin else None,
+            "to_node_name": target.name if target else None,
+            "state": mig.state,
+            "since": mig.switched_at or mig.updated_at,
+            "waiting_days": waiting_days(mig.state, mig.switched_at, now),
+            "percent": None,
+        }
+        if mig.state == s.PENDING_CONFIRMATION.value:
+            out["pending"].append(card)
+        elif mig.state in running:
+            out["running"].append(card)
+        else:
+            out["attention"].append(card)
+    return out

@@ -1,0 +1,89 @@
+"""Revision 0013 (phase 2) on a populated database: no row is lost, links of restores to copies
+survive (no table rebuild), at most one open migration per stack, and the downgrade gives back
+the schema of revision 0012 exactly."""
+
+from uuid import UUID
+
+import pytest
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from ferryway_central.db import migrate
+from tests.test_maintenance_migration import COPY, NODE, NOW, STACK, _counts, _id, _populate, _time
+
+MIG_1 = UUID("01930000-0000-7000-8000-0000000000f1")
+MIG_2 = UUID("01930000-0000-7000-8000-0000000000f2")
+MIG_3 = UUID("01930000-0000-7000-8000-0000000000f3")
+
+
+async def _schema(engine: AsyncEngine) -> dict[str, object]:
+    def read(conn: object) -> dict[str, object]:
+        insp = inspect(conn)
+        return {
+            "tables": sorted(insp.get_table_names()),
+            "nodes": sorted(c["name"] for c in insp.get_columns("nodes")),
+            "operations": sorted(c["name"] for c in insp.get_columns("operations")),
+            "operation_indexes": sorted(str(i["name"]) for i in insp.get_indexes("operations")),
+            "copies": sorted(c["name"] for c in insp.get_columns("backup_copies")),
+            "claims": sorted(c["name"] for c in insp.get_columns("stack_key_claims")),
+        }
+
+    async with engine.connect() as conn:
+        return await conn.run_sync(read)
+
+
+async def _insert(engine: AsyncEngine, mig: UUID, state: str) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO stack_migrations (id, created_at, updated_at, state, stack_id, "
+                "origin_node_id, target_node_id, created_by, items, choices, generation) "
+                "VALUES (:id, :t, :t, :state, :s, :n, :n, 'admin-example', '[]', '{}', 0)"
+            ),
+            {
+                "id": _id(mig, engine),
+                "t": _time(NOW, engine),
+                "state": state,
+                "s": _id(STACK, engine),
+                "n": _id(NODE, engine),
+            },
+        )
+
+
+async def test_0013_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
+    await migrate.run_command(engine, "upgrade", "0012")
+    await _populate(engine)
+    at_0012 = await _schema(engine)
+    before = await _counts(engine)
+
+    await migrate.run_command(engine, "upgrade", "0013")
+    assert await _counts(engine) == before
+    head = await _schema(engine)
+    assert "stack_migrations" in head["tables"]  # type: ignore[operator]
+    assert "agent_operation_types" in head["nodes"]  # type: ignore[operator]
+    assert "migration_id" in head["operations"]  # type: ignore[operator]
+    assert "ix_operations_migration_id" in head["operation_indexes"]  # type: ignore[operator]
+    for column in ("migration_id", "hot", "image_refs"):
+        assert column in head["copies"]  # type: ignore[operator]
+    assert "migration_id" in head["claims"]  # type: ignore[operator]
+    async with engine.connect() as conn:
+        hot = (
+            await conn.execute(
+                text("SELECT hot FROM backup_copies WHERE id = :id"), {"id": _id(COPY, engine)}
+            )
+        ).scalar_one()
+    assert not hot
+
+    # At most one open migration per stack; final ones do not count.
+    await _insert(engine, MIG_1, "closed")
+    await _insert(engine, MIG_2, "precopied")
+    with pytest.raises(IntegrityError):
+        await _insert(engine, MIG_3, "checking")
+    with pytest.raises(IntegrityError):
+        await _insert(engine, MIG_3, "not_a_state")
+
+    await migrate.run_command(engine, "downgrade", "0012")
+    assert await _schema(engine) == at_0012
+    assert await _counts(engine) == before
+    await migrate.run_command(engine, "upgrade", "head")
