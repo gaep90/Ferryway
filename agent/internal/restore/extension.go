@@ -213,7 +213,9 @@ func ResolveHost(root, p string) PathInfo { return resolveHost(root, p) }
 func ValidRepository(r *agentv1.RestoreRepository) error { return validRepository(r) }
 
 // HelperRepo builds a service container's repository access from the node identity.
-func (e *Executor) HelperRepo(r *agentv1.RestoreRepository) (*HelperRepo, error) { return e.helperRepo(r) }
+func (e *Executor) HelperRepo(r *agentv1.RestoreRepository) (*HelperRepo, error) {
+	return e.helperRepo(r)
+}
 
 // Name rules shared with the phase 2 operations.
 var (

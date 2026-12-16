@@ -162,6 +162,37 @@ it_restore_cleanup() { # it_restore_cleanup <prefix> <dir>...
   done
 }
 
+# Integration test of the phase 2 migration operations (agent/internal/migration/integration_test.go)
+# inside a privileged Docker-in-Docker engine (FW_IT_DIND, default the minimum Engine $DIND_IMG; run it
+# with docker:29.10.0-dind too): macvlan networks on its eth0, listeners, committed images and restart
+# policies stay inside it. The pinned images are copied in from this host (no pull inside). Every object
+# is named $FW_IT_PREFIX-* (default fw-it-migration); the engine container is removed at the end.
+cmd_go_it_migration() {
+  local p=${FW_IT_PREFIX:-fw-it-migration} dind=${FW_IT_DIND:-$DIND_IMG} out=.cache/it-migration im i
+  local images="restic/restic:0.20.0 rclone/rclone:1.76.1 alpine:3.22 busybox:1.37"
+  # shellcheck disable=SC2064
+  trap "docker rm -f -v $p-engine >/dev/null 2>&1 || true" EXIT
+  rm -rf "$out"; mkdir -p "$out"
+  go_ "cd agent && go vet -tags integration ./internal/migration/ && \
+       go test -c -tags integration -o /src/$out/migration.test ./internal/migration"
+  for im in $images; do docker image inspect "$im" >/dev/null 2>&1 || docker pull -q "$im" >/dev/null; done
+  docker run -d --privileged --name "$p-engine" "$dind" >/dev/null
+  for i in $(seq 1 60); do
+    docker exec "$p-engine" docker info >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && { echo "engine did not start" >&2; docker logs "$p-engine" >&2; return 1; }
+    sleep 1
+  done
+  # shellcheck disable=SC2086
+  docker save $images | docker exec -i "$p-engine" docker load >/dev/null
+  docker exec "$p-engine" mkdir -p /fw-it/bin /fw-it/work
+  docker cp "$out/migration.test" "$p-engine:/fw-it/bin/" >/dev/null
+  docker exec "$p-engine" docker network create "$p-net" >/dev/null
+  docker exec "$p-engine" docker run --rm --name "$p-runner" --label io.ferryway.component=agent --network "$p-net" \
+    -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
+    -e FW_IT_WORK=/fw-it/work -e FW_IT_PREFIX="$p" --entrypoint /fw-it/bin/migration.test alpine:3.22 \
+    -test.v -test.count=1 -test.timeout 20m
+}
+
 cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
 cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test"; }
 cmd_web_build() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run build"; }
