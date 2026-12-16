@@ -191,7 +191,17 @@ def _release_conn(conn: Connection) -> None:
     _release(info)
 
 
-def _release_record(_dbapi_connection: Any, record: ConnectionPoolEntry, *_: Any) -> None:
+def _release_record(_dbapi_connection: Any, record: ConnectionPoolEntry) -> None:
+    _release(record.info)
+
+
+def _release_on_reset(_dbapi_connection: Any, record: ConnectionPoolEntry, _state: Any) -> None:
+    _release(record.info)
+
+
+def _release_on_invalidate(
+    _dbapi_connection: Any, record: ConnectionPoolEntry, _error: BaseException | None
+) -> None:
     _release(record.info)
 
 
@@ -209,8 +219,13 @@ def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
         event.listen(engine.sync_engine, "commit", _release_conn)
         event.listen(engine.sync_engine, "rollback", _release_conn)
         # Ends of a transaction without commit or rollback (a terminated connection).
-        for name in ("reset", "checkin", "invalidate", "soft_invalidate", "close", "detach"):
-            event.listen(engine.sync_engine.pool, name, _release_record)
+        # Listeners with the exact signature of each event (SQLAlchemy reads their arguments).
+        pool = engine.sync_engine.pool
+        event.listen(pool, "reset", _release_on_reset)
+        event.listen(pool, "invalidate", _release_on_invalidate)
+        event.listen(pool, "soft_invalidate", _release_on_invalidate)
+        for name in ("checkin", "close", "detach"):
+            event.listen(pool, name, _release_record)
     return engine
 
 
