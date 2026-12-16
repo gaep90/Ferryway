@@ -8,6 +8,7 @@ and the tool versions of deploy/.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import re
 import sys
@@ -71,6 +72,11 @@ def test_vendored_licences_match_the_pinned_tools(notices: ModuleType) -> None:
             tag = re.escape(f"v{version}")
             for f in files:
                 assert re.search(rf"source: https://github\.com/\S+/blob/{tag}/{f}\n", source)
+                # The text is the one fetched (SHA-256 recorded under its file line).
+                digest = hashlib.sha256(
+                    (ROOT / "deploy/licenses" / f"{tool}-{version}" / f).read_bytes()
+                ).hexdigest()
+                assert re.search(rf"file: {re.escape(f)}\n(  .*\n)*?  sha256: {digest}\n", source)
     dirs = {p.name for p in (ROOT / "deploy/licenses").iterdir()}
     pinned = {f"{t}-{v}" for tools in pins.values() for t, v in tools.items()}
     assert dirs == pinned, "deploy/licenses/ holds texts of versions no longer pinned"
