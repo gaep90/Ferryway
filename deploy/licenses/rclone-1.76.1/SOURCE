@@ -1,0 +1,7 @@
+component: rclone
+version: 1.76.1
+licence: MIT
+fetched: 2026-12-16
+file: COPYING
+  source: https://github.com/rclone/rclone/blob/v1.76.1/COPYING
+  sha256: 8cd2e9e750b90a04b7d82dbbca3930c696ae0309d7c10464f90a44f45754cd04

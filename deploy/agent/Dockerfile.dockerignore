@@ -1,6 +1,9 @@
-# Build context is the repository root; the agent image needs only agent/.
+# Build context is the repository root; the agent image needs agent/ and the licence files.
 # BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile
 # (https://docs.docker.com/build/concepts/context/#filename-and-location).
 *
 !agent/
+!deploy/licenses
+!LICENSE
+!THIRD-PARTY-NOTICES.md
 agent/bin/

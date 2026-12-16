@@ -1,0 +1,7 @@
+component: caddy
+version: 2.11.9
+licence: Apache-2.0
+fetched: 2026-12-16
+file: LICENSE
+  source: https://github.com/caddyserver/caddy/blob/v2.11.9/LICENSE
+  sha256: cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30

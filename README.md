@@ -140,5 +140,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 Ferryway is free software under the GNU Affero General Public License, version 3.
-See [LICENSE](LICENSE). The third-party programs shipped in the images (restic, rclone,
-Compose) keep their own licences.
+See [LICENSE](LICENSE). The third-party programs and libraries shipped in the images
+(restic, rclone, Compose, the Python, Go and npm dependencies, the Inter and Space Grotesk
+fonts) keep their own licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) lists them,
+and the images carry their licence texts in `/usr/share/doc/ferryway/`.

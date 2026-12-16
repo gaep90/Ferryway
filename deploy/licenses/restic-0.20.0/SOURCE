@@ -1,0 +1,7 @@
+component: restic
+version: 0.20.0
+licence: BSD-2-Clause
+fetched: 2026-12-16
+file: LICENSE
+  source: https://github.com/restic/restic/blob/v0.20.0/LICENSE
+  sha256: 6f08a01a9fab5b24e139a09f15cc24a73087c7bc09e3bacf099fdf2d767bf897
