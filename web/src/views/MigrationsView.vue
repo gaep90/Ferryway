@@ -2,7 +2,7 @@
 // The Migration page of the menu (every role): open migrations first, then past ones; for
 // administrators the stacks that can be migrated, each with its way in.
 import { ArrowRightLeft } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { stacksApi } from "@/api/endpoints";
 import type { StackSummary } from "@/api/types";
@@ -26,7 +26,7 @@ const nextCursor = ref<string | null>(null);
 const stacks = ref<StackSummary[]>([]);
 const error = ref(false);
 
-usePolling(async ({ background }) => {
+const { refresh } = usePolling(async ({ background }) => {
   try {
     const page = await migrationsApi.list({}, { background });
     first.value = page.items;
@@ -37,6 +37,14 @@ usePolling(async ({ background }) => {
     error.value = true;
   }
 }, 10_000);
+
+// The stacks to migrate are for administrators: load them as soon as the role is known.
+watch(
+  () => auth.isAdmin,
+  (admin) => {
+    if (admin) void refresh();
+  },
+);
 
 async function more() {
   if (!nextCursor.value) return;

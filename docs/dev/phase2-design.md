@@ -279,6 +279,24 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 Check results are valid for 30 minutes. `PATCH` reruns the affected checks. A generation
 counter discards late results (stage 10).
 
+Row `params` the web texts read (web track, added at the build; the central fills them, any key
+may be missing and then shows empty):
+
+| Key | Rows | Value |
+| --- | --- | --- |
+| `items` | every row with subjects | list of strings, or objects: `{port, protocol}` (ports), `{name}`, `{reference}`, `{path}`, `{network}`; shown joined by ", " |
+| `items` of `macvlan.parent_missing` | the picker | `{network, parent, candidates: [iface]}` per network |
+| `items` of `images.copy` | the image list | `{reference, size (bytes), services: [name]}` per image |
+| `date` | `copy_source.recent`, `copy_source.database_old`, `names.earlier_attempt`, `binds.earlier_attempt` | ISO 8601 time |
+| `free`, `need`, `margin` | `disk.short`, `disk.enough` | bytes |
+| `from_arch`, `to_arch` | `architecture.different` | `amd64`, `arm64`, ... |
+| `reason` | `recreate.agent_route` | the stage 10 route reason code |
+
+`PATCH /migrations/{id}` sends only the key that changed: `{choices: {accepted: [...]}}` (the
+whole list) or `{choices: {macvlan_parents: {...}}}` (the whole map). The answers of `check`,
+`portainer-retry`, `confirm`, `retry-cleanup`, `start-origin` and `remove-prepared` are not
+read: the web reads `GET /migrations/{id}` after each.
+
 ## Agent contract
 
 ### Types

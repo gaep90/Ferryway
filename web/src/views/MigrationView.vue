@@ -411,6 +411,9 @@ const showSteps = computed(() => (m.value?.steps.length ?? 0) > 0);
       <p v-if="m.state === 'pending_confirmation'" class="text-sm" data-testid="migration-waiting">{{ t("migration.waiting", { date: when(m.switched_at) }) }}</p>
       <UiAlert v-if="waitingLong(m)" variant="warning" data-testid="migration-waiting-long">{{ t("migration.waitingLong", { days: m.waiting_days ?? 0 }) }}</UiAlert>
       <UiAlert v-if="m.state === 'cleaning'" variant="info">{{ t("migration.confirm.cleaning", { from }) }}</UiAlert>
+      <UiAlert v-if="m.state === 'cleaning' && m.failure_reason" variant="warning" data-testid="migration-cleanup-failed">
+        {{ t("migration.confirm.cleanupFailed", { from, reason: failureText(m.failure_reason) }) }}
+      </UiAlert>
       <p v-if="m.confirmed_at" class="text-sm text-muted-foreground" data-testid="migration-confirmed">
         {{ t("migration.record.confirmedBy", { user: m.confirmed_by ?? "", date: when(m.confirmed_at) }) }}
       </p>
