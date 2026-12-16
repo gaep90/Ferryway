@@ -26,7 +26,7 @@ described in your own words.
   the result to where the app uses it:
   - `web/public/`: favicons, Apple touch icon, install icons (from `branding/icons/`), next to
     `manifest.webmanifest`;
-  - `web/src/assets/brand/`: the compact symbol and the wordmark of the app header (from
+  - `web/src/assets/brand/`: the header lock-up and the compact symbol of the app header (from
     `branding/logo/`);
   - `web/src/assets/illustrations/`: setup, sign-in, empty states, errors and restore (from
     `branding/app/` and `branding/extra/app/`), listed in `web/src/lib/illustrations.ts`.

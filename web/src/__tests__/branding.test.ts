@@ -31,46 +31,52 @@ afterEach(() => {
 });
 
 describe("brand mark", () => {
-  it("shows the symbol and the wordmark of the current theme", async () => {
+  it("shows the header lock-up of the current theme", async () => {
     const w = mount(BrandMark, { global: { plugins: [i18n()] } });
-    const symbol = () => w.get('[data-testid="brand-symbol"]');
-    const wordmark = () => w.get('[data-testid="brand-wordmark"]');
-    expect(symbol().attributes("src")).toContain("compact-light");
-    expect(wordmark().attributes("src")).toContain("wordmark-light");
-    // The wordmark names the link around it; the symbol is decorative.
-    expect(wordmark().attributes("alt")).toBe("Ferryway");
-    expect(symbol().attributes("alt")).toBe("");
+    const lockup = () => w.get('[data-testid="brand-lockup"]');
+    expect(lockup().attributes("src")).toContain("header-light");
+    // The lock-up names the link around it.
+    expect(lockup().attributes("alt")).toBe("Ferryway");
+    expect(w.find('[data-testid="brand-symbol"]').exists()).toBe(false);
 
     setTheme("dark");
     await flushPromises();
-    expect(symbol().attributes("src")).toContain("compact-dark");
-    expect(wordmark().attributes("src")).toContain("wordmark-dark");
+    expect(lockup().attributes("src")).toContain("header-dark");
   });
 
-  it("keeps the kit's minimum sizes: symbol 32 px, wordmark at least 96 px wide", () => {
-    const w = mount(BrandMark, { global: { plugins: [i18n()] } });
-    expect(Number(w.get('[data-testid="brand-symbol"]').attributes("width"))).toBeGreaterThanOrEqual(32);
-    expect(Number(w.get('[data-testid="brand-wordmark"]').attributes("width"))).toBeGreaterThanOrEqual(96);
+  it("keeps the kit's sizes: lock-up 28-32 px high, compact symbol at least 32 px", () => {
+    const lockup = mount(BrandMark, { global: { plugins: [i18n()] } }).get('[data-testid="brand-lockup"]');
+    const height = Number(lockup.attributes("height"));
+    expect(height).toBeGreaterThanOrEqual(28);
+    expect(height).toBeLessThanOrEqual(32);
+    expect(Number(lockup.attributes("width")) / height).toBe(152 / 32);
+    const symbol = mount(BrandMark, { props: { symbol: true }, global: { plugins: [i18n()] } }).get('[data-testid="brand-symbol"]');
+    expect(Number(symbol.attributes("width"))).toBeGreaterThanOrEqual(32);
   });
 
-  it("shows only the symbol when asked, and a decorative wordmark when the name is elsewhere", () => {
+  it("shows only the decorative symbol when asked, and a decorative lock-up when the name is elsewhere", async () => {
     const symbolOnly = mount(BrandMark, { props: { symbol: true }, global: { plugins: [i18n()] } });
-    expect(symbolOnly.find('[data-testid="brand-wordmark"]').exists()).toBe(false);
+    expect(symbolOnly.find('[data-testid="brand-lockup"]').exists()).toBe(false);
+    expect(symbolOnly.get('[data-testid="brand-symbol"]').attributes("alt")).toBe("");
+    expect(symbolOnly.get('[data-testid="brand-symbol"]').attributes("src")).toContain("compact-light");
+    setTheme("dark");
+    await flushPromises();
+    expect(symbolOnly.get('[data-testid="brand-symbol"]').attributes("src")).toContain("compact-dark");
     const decorative = mount(BrandMark, { props: { decorative: true }, global: { plugins: [i18n()] } });
-    expect(decorative.get('[data-testid="brand-wordmark"]').attributes("alt")).toBe("");
-    expect(decorative.get('[data-testid="brand-wordmark"]').attributes("aria-hidden")).toBe("true");
+    expect(decorative.get('[data-testid="brand-lockup"]').attributes("alt")).toBe("");
+    expect(decorative.get('[data-testid="brand-lockup"]').attributes("aria-hidden")).toBe("true");
   });
 
-  it("is the home link of the sidebar: wordmark expanded, symbol with a name collapsed", async () => {
+  it("is the home link of the sidebar: lock-up expanded, symbol with a name collapsed", async () => {
     mockApi({});
     const { wrapper: w } = await mountApp(AppShell);
     useAuthStore().setUser({ ...ADMIN, disabled: false });
     await flushPromises();
     const home = () => w.get('[data-testid="sidebar"] a[href="/"]');
-    expect(home().find('[data-testid="brand-wordmark"]').attributes("alt")).toBe("Ferryway");
+    expect(home().find('[data-testid="brand-lockup"]').attributes("alt")).toBe("Ferryway");
 
     await w.get('[data-testid="sidebar-toggle"]').trigger("click");
-    expect(home().find('[data-testid="brand-wordmark"]').exists()).toBe(false);
+    expect(home().find('[data-testid="brand-lockup"]').exists()).toBe(false);
     expect(home().find('[data-testid="brand-symbol"]').exists()).toBe(true);
     expect(home().attributes("aria-label")).toBe("Ferryway");
     w.unmount();

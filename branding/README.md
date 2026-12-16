@@ -12,8 +12,10 @@ Where the files are used in the repository, and what must be uploaded by hand on
 | Symbol for small spaces | `logo/compact-*.svg` | 128 × 128 |
 | Wordmark only | `logo/wordmark-*` | 1200 × 320 |
 | Horizontal lock-up | `logo/horizontal-*` | 1200 × 372 |
+| Header lock-up (app header, tight crop) | `logo/header-*.svg` | 152 × 32, for 28–32 px height |
 | Vertical lock-up | `logo/vertical-*` | 800 × 800 |
 | Adaptive favicon and fallback | `icons/favicon.svg`, `icons/favicon.ico` | 16 px in SVG, 16 / 32 / 48 px in ICO |
+| Favicon proof sheet | `icons/favicon-proof.png` | ICO sizes at 8× and 1×, light and dark |
 | iOS | `icons/apple-touch-icon.png` | 180 × 180, opaque |
 | Web app install | `icons/icon-192.png`, `icons/icon-512.png` | 192 and 512 px |
 | Web app mask | `icons/icon-maskable-512.png` | 512 × 512, full background |
@@ -26,7 +28,7 @@ Where the files are used in the repository, and what must be uploaded by hand on
 
 For colours, `-light` marks a file to use on a light background and `-dark` on a dark background. For one-colour print, `-mono-dark` means dark ink and `-mono-light` white ink. The logos have a transparent background.
 
-The README banner leaves an empty band under the mark, between x = 75–670 and y = 215–280. In the hero, the title can take the rectangle between x = 120–940 and y = 250–840, in pixels on the original artboard. The English sentence of the two social previews is already converted to paths.
+The README banner holds the tagline in the band under the mark, between x = 75–670 and y = 215–280. In the hero, the title can take the rectangle between x = 120–940 and y = 250–840, in pixels on the original artboard. The English sentence of the two social previews is already converted to paths.
 
 ## Construction and minimum sizes
 
@@ -37,13 +39,16 @@ Leave on every side a clear space of at least a quarter of the visible height of
 | Use | Recommended on-screen minimum |
 | --- | --- |
 | Horizontal lock-up | 176 px wide |
+| Header lock-up | 28 px high |
 | Vertical lock-up | 128 px wide |
 | Wordmark alone | 96 px wide |
 | Full symbol | 64 px artboard |
 | Compact symbol | 32 px artboard |
 | Favicon | 16 px |
 
-The compact variant drops the ribs. At 16 px the silhouette prevails over the details of the cargo. The SVG favicon adapts to the system theme in browsers that support the `prefers-color-scheme` rule. The ICO uses the blue for light backgrounds.
+The compact variant drops the ribs. At 16 px the silhouette prevails over the details of the cargo. The SVG favicon adapts to the system theme in browsers that support the `prefers-color-scheme` rule. The ICO uses the blue for light backgrounds. Its 16 px image is redrawn by hand (source `icons/masters/favicon-16.svg`) rather than scaled down; the 32 and 48 px images are unchanged. `icons/favicon-proof.png` compares the original and revised 16 px with the 32 and 48 px images, enlarged 8× and at actual size, on light and dark backgrounds.
+
+The header lock-up is the symbol and the wordmark cropped tight to the artwork, without the clear space of the other logo artboards, for the app header at 28–32 px height. Its `-mono-*` variants follow the same naming as the other logos.
 
 ## App illustrations
 

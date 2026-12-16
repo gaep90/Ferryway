@@ -141,7 +141,7 @@ watch(
           >
             <div class="flex items-center justify-between gap-2 px-4 pt-3 pb-1">
               <DialogTitle class="flex items-center gap-2.5 text-lg font-semibold" data-testid="drawer-title">
-                <!-- One text node for the accessible name ("Ferryway menu"): the wordmark is decorative here. -->
+                <!-- One text node for the accessible name ("Ferryway menu"): the lock-up is decorative here. -->
                 <BrandMark decorative />
                 <span class="sr-only">{{ t("nav.menuTitle", { app: t("app.name") }) }}</span>
               </DialogTitle>
