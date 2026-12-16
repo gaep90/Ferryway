@@ -1892,6 +1892,12 @@ def test_admin_close_of_an_unknown_child(env: Env) -> None:
         rid = _start_in_place(env, a, copy_id)
         pump([a], lambda: bool(a.of_type("restore.data")))
         data = UUID(a.of_type("restore.data")[0].operation_id)
+        # The agent's "accepted" frame is handled first: handled after ``to_unknown`` it would
+        # revive the child (a sign of life), and the close below would be refused.
+        wait_until(
+            lambda: env.rows(select(Operation).where(Operation.id == data))[0].status == "running",
+            10,
+        )
         runtime = runtime_of(env.client)
         assert runtime.restores is not None
         call(env.client, runtime.restores.to_unknown, [data], "node_silent")
