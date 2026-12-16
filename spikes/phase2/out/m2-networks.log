@@ -1,0 +1,45 @@
+== macvlan with range, auxiliary address, mode and labels: A (28) -> B (29)
+PASS: Engine 28 reports EnableIPv4 at API 1.48
+  create body: {"Name": "ext-lan", "Driver": "macvlan", "Options": {"macvlan_mode": "bridge", "parent": "eth0"}, "Labels": {"io.example.team": "ops"}, "Internal": false, "Attachable": false, "EnableIPv6": false, "IPAM": {"Driver": "default", "Options": {}, "Config": [{"Subnet": "192.0.2.0/24", "IPRange": "192.0.2.128/25", "Gateway": "192.0.2.1", "AuxiliaryAddresses": {"reserved": "192.0.2.2"}}]}, "EnableIPv4": true}
+  HTTP 201
+PASS: ext-lan: p2-design-agent-a -> p2-design-agent-b identical (inspect without Id, Created, Containers)
+== ipvlan l2 on a dotted parent: B (29) -> A (28)
+  create body: {"Name": "ext-ipv", "Driver": "ipvlan", "Options": {"ipvlan_mode": "l2", "parent": "eth0.60"}, "Labels": {}, "Internal": false, "Attachable": false, "EnableIPv6": false, "IPAM": {"Driver": "default", "Options": {}, "Config": [{"Subnet": "198.51.100.0/24", "Gateway": "198.51.100.1"}]}, "EnableIPv4": true}
+  HTTP 201
+PASS: ext-ipv: p2-design-agent-b -> p2-design-agent-a identical (inspect without Id, Created, Containers)
+PASS: A: Docker created the 802.1Q sub-interface eth0.60 for the copy
+== parent interface rules
+PASS: p2-design-agent-a: missing parent refused: Error response from daemon: invalid subinterface vlan name nosuch0, example formatting is eth0.10
+PASS: p2-design-agent-a: dotted parent with a missing base refused: Error response from daemon: -o parent interface was not found on the host: nosuch0
+PASS: p2-design-agent-a: parent eth0.50 created as VLAN 50 of eth0
+PASS: p2-design-agent-a: sub-interface Docker created is deleted with the network
+PASS: p2-design-agent-a: a sub-interface that existed before is kept
+PASS: p2-design-agent-a: a second macvlan on the same parent (other subnet) is accepted
+PASS: p2-design-agent-a: subnet overlapping another network refused
+PASS: p2-design-agent-a: bridge overlapping the macvlan subnet refused: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space
+PASS: p2-design-agent-a: interfaces listed by an unprivileged probe through /host/sys/class/net: docker0 eth0 lo 
+PASS: p2-design-agent-b: missing parent refused: Error response from daemon: invalid subinterface vlan name nosuch0, example formatting is eth0.10
+PASS: p2-design-agent-b: dotted parent with a missing base refused: Error response from daemon: -o parent interface was not found on the host: nosuch0
+PASS: p2-design-agent-b: parent eth0.50 created as VLAN 50 of eth0
+PASS: p2-design-agent-b: sub-interface Docker created is deleted with the network
+PASS: p2-design-agent-b: a sub-interface that existed before is kept
+PASS: p2-design-agent-b: a second macvlan on the same parent (other subnet) is accepted
+PASS: p2-design-agent-b: subnet overlapping another network refused
+PASS: p2-design-agent-b: bridge overlapping the macvlan subnet refused: Error response from daemon: invalid pool request: Pool overlaps with other one on this address space
+PASS: p2-design-agent-b: interfaces listed by an unprivileged probe through /host/sys/class/net: docker0 eth0 lo 
+== two networks on one parent, with a container on each
+  p2-design-agent-a macvlan + macvlan on eth0: network 2 created; container 1 running, container 2 running 
+PASS: p2-design-agent-a: macvlan and macvlan on the same parent both carry a running container
+  p2-design-agent-a macvlan + ipvlan on eth0: network 2 created; container 1 running, container 2 created device or resource busy
+  p2-design-agent-a: macvlan + ipvlan on one parent: the second cannot be used
+  p2-design-agent-b macvlan + macvlan on eth0: network 2 created; container 1 running, container 2 running 
+PASS: p2-design-agent-b: macvlan and macvlan on the same parent both carry a running container
+  p2-design-agent-b macvlan + ipvlan on eth0: network 2 created; container 1 running, container 2 created device or resource busy
+  p2-design-agent-b: macvlan + ipvlan on one parent: the second cannot be used
+  pairs that cannot share a parent: p2-design-agent-a:macvlan+ipvlan p2-design-agent-b:macvlan+ipvlan
+== fixed address on macvlan, ARP probe from the other node
+PASS: B: arping -D sees 192.0.2.50 answering on A (exit 1)
+  B: the Engine started a second container on 192.0.2.50 while A's runs (it cannot see other nodes)
+PASS: duplicate fixed address is not prevented by Docker
+PASS: B: no answer once A's container is stopped (exit 0)
+PASS: B: same fixed address starts after the stop

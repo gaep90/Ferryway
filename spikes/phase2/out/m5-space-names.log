@@ -1,0 +1,39 @@
+== p2-design-agent-a (28.0.4)
+  GET /system/df?type=volume: data-vol UsageData.Size 25000003; images computed too: False
+  probe: apparent 25000003 du_kib 4900
+  probe: fs /var/lib/docker nearest=/var/lib/docker dev=2049 avail=142845132800
+  probe: fs /srv/example-app/data nearest=/srv/example-app/data dev=69 avail=142845132800
+  probe: fs /srv/example-app/new/sub nearest=/srv/example-app dev=69 avail=142845100032
+  probe: bind /srv/example-app/data exists entries=1
+  probe: bind /srv/example-app/empty exists entries=0
+  probe: bind /srv/example-app/new missing
+  probe: vol data-vol entries=3 empty-vol entries=0
+PASS: p2-design-agent-a: /system/df size = sum of st_size (apparent; the sparse file counts in full)
+PASS: p2-design-agent-a: free space of a missing bind path read on its nearest existing parent
+PASS: p2-design-agent-a: bind folder existing and non-empty vs empty told apart
+PASS: p2-design-agent-a: non-empty vs empty volume told apart (read-only mount)
+  GET /info: Architecture OSType DockerRootDir = x86_64 linux /var/lib/docker; image Architecture = amd64
+PASS: p2-design-agent-a: /info Architecture is the uname value (x86_64), images use GOARCH (amd64): map before comparing
+PASS: p2-design-agent-a: project name in use found by label filter (all=1)
+== p2-design-agent-b (29.10.0)
+  GET /system/df?type=volume: data-vol UsageData.Size 25000003; images computed too: False
+  probe: apparent 25000003 du_kib 4900
+  probe: fs /var/lib/docker nearest=/var/lib/docker dev=2049 avail=142840696832
+  probe: fs /srv/example-app/data nearest=/srv/example-app/data dev=97 avail=142840696832
+  probe: fs /srv/example-app/new/sub nearest=/srv/example-app dev=97 avail=142840696832
+  probe: bind /srv/example-app/data exists entries=1
+  probe: bind /srv/example-app/empty exists entries=0
+  probe: bind /srv/example-app/new missing
+  probe: vol data-vol entries=3 empty-vol entries=0
+PASS: p2-design-agent-b: /system/df size = sum of st_size (apparent; the sparse file counts in full)
+PASS: p2-design-agent-b: free space of a missing bind path read on its nearest existing parent
+PASS: p2-design-agent-b: bind folder existing and non-empty vs empty told apart
+PASS: p2-design-agent-b: non-empty vs empty volume told apart (read-only mount)
+  GET /info: Architecture OSType DockerRootDir = x86_64 linux /var/lib/docker; image Architecture = amd64
+PASS: p2-design-agent-b: /info Architecture is the uname value (x86_64), images use GOARCH (amd64): map before comparing
+PASS: p2-design-agent-b: project name in use found by label filter (all=1)
+== Compose adopts a pre-created volume with Compose labels plus a Ferryway label (B, compose plugin of the dind image)
+  compose: Docker Compose version v5.7.1
+PASS: Compose up: no warning about the pre-created example_data
+PASS: Compose warns about a volume with the project labels but another name: carries the compose label \"data\" but does not match the compose file (using \"example_data\")
+PASS: data kept, labels after up: {"com.docker.compose.project":"example","com.docker.compose.volume":"data","io.ferryway.migration":"m-example"}

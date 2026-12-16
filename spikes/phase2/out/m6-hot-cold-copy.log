@@ -1,0 +1,14 @@
+== 1. hot precopy on A, writer running
+  {"snapshot_id": "44cc7ae0c57d64e2af161849cd76552768863397af286cfe19b0718747a3297a", "files_new": 301, "files_changed": 0, "files_unmodified": 0, "data_added": 30104893, "total_bytes_processed": 30000159}
+PASS: hot copy written while the volume changes (marked fw-copy=precopy)
+== 2. arrival volume with Compose labels and a Ferryway label, filled from the precopy
+  {"files_restored": 301, "bytes_restored": 30000159}
+== 3. source stopped (policy no first), final cold copy with --parent
+  {"snapshot_id": "9b7122a9b35c8738eb0d29add3bed24fb11f5395ad534523525bc712f8e31eb7", "files_new": 0, "files_changed": 42, "files_unmodified": 259, "data_added": 4205162, "total_bytes_processed": 30000446}
+PASS: cold copy uploads only the differences: 4205162 of 30000446 bytes
+== 4. final restore on B over the precopy
+  {"files_restored": 42, "files_skipped": 259, "bytes_restored": 4100446, "bytes_skipped": 25900000}
+PASS: restore over the precopy writes only the differences (bytes_skipped > bytes_restored)
+  stop -> final restore done: 9630 ms for 30 MB with this change rate
+PASS: arrival volume identical to the stopped source (sha256 of every file)
+PASS: the stage 6 parent probe (fw-stack,fw-kind=data) also returns the precopy
