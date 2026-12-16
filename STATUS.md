@@ -13,10 +13,9 @@ The owner decisions of 15 Dec are built and reviewed (16 Dec): "Remove from cata
 destination that can no longer be reached, "Delete these copies" for the copies a destination
 change left on an old destination, the copy history leaving with an emptied destination, the
 licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
-**Not pushed** (16 Dec): one intermittent failure of the real-restic run has no fix and no
-known cause (`test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`,
-a 5 s wait for a definition read; see "Final test results (16 Dec)"); `main` is pushed once the
-owner accepts it or it is fixed.
+**Pushed** (16 Dec) after the fix below for starved SQLite write transactions. Also on `main`:
+the brand kit from the owner's designer (`branding/`), the top navigation bar with group menus,
+the Space Grotesk and Inter fonts, the sign-in picture and the access-denied page.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -200,21 +199,17 @@ machine).
 | images | central and agent built locally (not pushed) | 2 min 48 s |
 | e2e-ui | passed (every route in English and Italian) | 5 min 2 s |
 
-- **Open:** `test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`
-  (real-restic run only): `setup_node` waited 5 s for the `definition.read` frames after the
-  inventory and got none. The order differs from a passing run: there the Portainer matching
-  rounds the two connections trigger finish before the inventory is stored; in the failing run
-  the inventory is stored first and the rounds' Portainer calls (five, all answered, so the
-  event loop was running) come after it; then nothing until the timeout. The reads cannot be
-  seen at INFO level (a refused read is logged at DEBUG, a failed transition in `_prepare_read`
-  returns silently), so whether a read was refused, dropped or only late is not known. `_session`
-  in the test does not settle after connecting (`connected_node` does). Not reproduced under a
-  6-process CPU stress: 2 runs alone (each with the restore test below), and 24 repetitions plus
-  2 runs of `test_restores.py` with 4 workers (debug logging in the repetitions) passed for this
-  test. Those stressed runs failed other restore tests once each: the race fixed below, and a
-  SQLite "database is locked" at `BEGIN IMMEDIATE` in
-  `test_name_conflict_after_a_lost_create_never_listed[False]` (busy timeout under the stress).
-  No restore, dispatcher or Portainer code changed since the last push.
+- **Fixed (product):** `test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`
+  (no definition read within 5 s) and a SQLite "database is locked" in
+  `test_name_conflict_after_a_lost_create_never_listed[False]`, both under load. Cause: every
+  transaction starts with `BEGIN IMMEDIATE`, and SQLite's busy handler does not queue waiters,
+  so tasks that start their next transaction right after committing could keep another one out
+  for the whole 5 s timeout (seen in the debug log: waiters stuck while 20 to 38 other
+  transactions completed). `db/engine.py` now queues the transactions of one engine in order on
+  an in-process lock before `BEGIN IMMEDIATE`; regression test
+  `test_db_engine.py::test_a_waiting_transaction_is_not_starved` fails without the fix. The first
+  failure was not reproduced; its cause is inferred from the second. Refused or unsent definition
+  reads are now logged at INFO. Full `py-test-restic` after the fix: 1325 passed, 0 failed.
 - **Fixed (test only):** `test_restores.py::test_admin_closed_origin_stop_leaves_start_anyway`
   failed once in a stressed parallel run: the test marked the stop child unknown before the
   agent's "accepted" frame was handled, which then revived it (by design) and the close was
