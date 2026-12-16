@@ -1,6 +1,6 @@
 # Ferryway – status
 
-Last updated: 2026-12-15
+Last updated: 2026-12-16
 
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
@@ -9,9 +9,14 @@ closing in part (shared leak suite, i18n checks, browser walk of every screen, e
 proofs). The five owner decisions of 11 Dec that change code are merged and reviewed (15 Dec).
 Final runs: SQLite, Go, web, images, e2e and e2e-ui passed on 34fbf19; PostgreSQL and real
 restic passed in full on 7cdb07b after three test-only fixes, now merged.
-**Not pushed** (15 Dec): two failures of the first PostgreSQL run have no fix and no known
-cause (an unclosed connection in `test_backup.py`, a 5 s stall in `test_stacks_api.py`; see
-"Final test results"); `main` is pushed once the owner accepts them or they are fixed.
+The owner decisions of 15 Dec are built and reviewed (16 Dec): "Remove from catalog" for a
+destination that can no longer be reached, "Delete these copies" for the copies a destination
+change left on an old destination, the copy history leaving with an emptied destination, the
+licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
+**Not pushed** (16 Dec): one intermittent failure of the real-restic run has no fix and no
+known cause (`test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`,
+a 5 s wait for a definition read; see "Final test results (16 Dec)"); `main` is pushed once the
+owner accepts it or it is fixed.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -157,6 +162,56 @@ cause (an unclosed connection in `test_backup.py`, a 5 s stall in `test_stacks_a
   - Also fixed in the review: rclone readiness no longer erases a newer destination test
     result (the intermittent `test_observers_get_no_server_messages`).
 
+- Owner decisions of 15 Dec built (16 Dec, from `t15-forget`, `t15-oldcopies`, `t15-pyfast`,
+  then the review fixes on `main`):
+  - **Remove from catalog** (`POST /destinations/{id}/forget`): admin, destination name typed,
+    step-up code, audited (success and every refusal). Only while the destination is disabled or
+    not `ok`, no stack links to it and no work uses it. Its copies (any state), unknown
+    snapshots and repositories leave the catalog; no restic or rclone command runs. The answer
+    and audit count only copies that were not already forgotten.
+  - **Delete these copies** (`POST /stacks/{id}/old-copies/delete`): admin, stack name typed,
+    step-up code, audited. Forgets every copy of the stack on an old destination (the
+    protected ones too; pinned, in-use and metadata-pending copies refused), then prunes.
+    Review fixes: a run that stops halfway (central restart, failed forget, failed second
+    listing) leaves its copies listed and a new request finishes them; refused on a disabled or
+    failing old destination (`destination_disabled`, `destination_failing`, also checked when
+    the job starts, before rclone or restic); a skipped prune on a repository to verify says the
+    space waits for a passing check (`old_copies_space_after_check`); a repository removed from
+    the catalog meanwhile answers 404 instead of a 500.
+  - Deleting an emptied destination removes its copy history; operations keep their row.
+  - Licence: AGPL v3 in `LICENSE`, no source headers.
+  - Python suites in parallel worker processes (`FW_TEST_WORKERS`, default 4; separate
+    databases, port blocks, paths and container names per worker).
+
+## Final test results (16 Dec)
+Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
+workers for the Python suites. Load average 8–12 during the Python runs (other work on the
+machine).
+
+| Suite | Result | Wall time |
+| --- | --- | --- |
+| py-lint | clean | 9 s |
+| py-test (SQLite) | 1285 passed, 42 skipped | 12 min 7 s |
+| py-test-pg-prefixed | 1284 passed, 43 skipped | 15 min 52 s |
+| py-test-restic | 1319 passed, 7 skipped, **1 failed** (below) | 18 min 7 s |
+| go-lint, go-test | not run: no Go change since the last push | |
+| web-test | 268 passed in 26 files (typecheck clean) | 2 min 21 s |
+| web-build | built; the 990 kB main chunk warning stays | 1 min 12 s |
+| images | central and agent built locally (not pushed) | 2 min 48 s |
+| e2e-ui | passed (every route in English and Italian) | 5 min 2 s |
+
+- **Open:** `test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`
+  (real-restic run only): `setup_node` waited 5 s for the `definition.read` frames after the
+  inventory and got none. The log shows the inventory stored, then the Portainer matching round
+  of the second node finishing after it, then nothing until the timeout. Not reproduced: 4 runs
+  alone and 2 runs of `test_restores.py` with 4 workers, all under a 6-process CPU stress, passed.
+  No restore, dispatcher or Portainer code changed since the last push. Same signature as the
+  open PostgreSQL stall below (the event loop not running for seconds).
+- **Fixed (test only):** `test_restores.py::test_admin_closed_origin_stop_leaves_start_anyway`
+  failed once in a stressed parallel run: the test marked the stop child unknown before the
+  agent's "accepted" frame was handled, which then revived it (by design) and the close was
+  refused `not_unknown`. The test now waits for the child to run first (fdc2349).
+
 ## Final test results (15 Dec)
 Full runs on 34fbf19 in separate worktrees, one suite at a time; `main` then took the
 `fin-suite-py` fixes (merge ff1155e, same tree as `fin-suite-py` 0f9f9bb).
@@ -223,9 +278,10 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. The open PostgreSQL stall above: find what each test leaves alive (heap growth across
-   tests, see the probe). The Python suites run in parallel since 15 Dec (4 workers: SQLite
-   11.5 min, PostgreSQL 12.5 min, real restic 15.5 min, instead of about 50–55 min each).
+1. The open stalls above (PostgreSQL 15 Dec, real restic 16 Dec): find what each test leaves
+   alive (heap growth across tests, see the probe). The Python suites run in parallel since
+   15 Dec (4 workers: SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of
+   about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
@@ -236,17 +292,21 @@ Failures in the first runs:
 5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
    e2e scenarios on the final images.
 
-## Owner questions (defaults adopted, 14–15 Dec)
-1. A restore inherited from the catalog, in place, whose data write the node had accepted,
-   closed by the recovery hold: the 11 Dec decision restarts a stack after a partial write, but
-   here the stack stays stopped (the old central may still run that restore), with
-   `restore_data_failed` (state `stopped`) and "start anyway", "undo" and "retry". Default: keep.
-2. Copies kept on an old destination after "keep" are never all removed by retention (its
-   newest copy stays protected). Default: no code change; the message and manual point to
-   switching the stack back with "keep", then moving. Alternative: allow deleting those
-   protected copies by hand.
-3. Deleting an emptied destination removes its repository rows and forgotten copy history.
-   Default: remove them (keeping them needs a migration); operations stay, unlinked.
+## Owner questions (defaults adopted, 14–16 Dec)
+Questions 1–3 of 15 Dec are decided (owner decisions of 15 Dec): the inherited in-place
+restore leaves the stack stopped; "Delete these copies" deletes the copies kept on an old
+destination; an emptied destination takes its copy history with it.
+
+New (16 Dec):
+1. "Delete these copies" on an old repository marked to verify (a check found errors, or a
+   copy was missing): the prune is skipped, so the space waits for a later check that passes.
+   Default: not forced (the step says so, `old_copies_space_after_check`). Alternative: force
+   the prune when no live copy and no unknown snapshot is left there.
+2. "Delete these copies" on a disabled or failing old destination: the API refuses it before
+   the step-up code is spent (and the job checks again before rclone or restic), pointing to
+   "Remove from catalog". Default: refused. Alternative: run it anyway.
+
+Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the
    delete of its destination. Default: they block.
 5. During a move rclone gets one CA list for both sides (both CAs, or one CA plus the system
