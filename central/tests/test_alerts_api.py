@@ -18,9 +18,11 @@ from ferryway_central import alerts
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Certificate, Node
 from ferryway_central.db.models_alerts import Alert, AlertChannel, AlertDelivery
+from ferryway_central.migration.service import OpenMigrationCopies
 from ferryway_central.notify import channels, ping
 from ferryway_central.notify.events import EventId
 from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
+from ferryway_central.notify.migration_hooks import AlertMigrationHooks
 from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.restores.service import OpenRestoreCopies
@@ -422,7 +424,7 @@ def test_list_read_close_and_deliveries(
     assert "Resolved" not in text and "reachable again" not in text
     assert client.get(f"/api/v1/alerts/{UUID(int=1)}").status_code == 404
     events = client.get("/api/v1/alerts/events").json()
-    assert len(events) == 20 and events[0] == {
+    assert len(events) == 21 and events[0] == {
         "id": "stack_not_restarted",
         "severity": "critical",
         "kind": "lasting",
@@ -505,7 +507,11 @@ def test_health(
         # and stage 9 keeps the copies of started restores.
         assert "RestoreService.run" in names
         assert isinstance(runtime.restore_alerts, AlertRestoreHooks)
-        assert isinstance(runtime.copies_in_use, OpenRestoreCopies)
+        assert isinstance(runtime.copies_in_use, OpenMigrationCopies)
+        assert isinstance(runtime.copies_in_use.inner, OpenRestoreCopies)
+        # Phase 2: the migration sweep is watched and raises its alerts through stage 7.
+        assert "MigrationService.run" in names
+        assert isinstance(runtime.migration_alerts, AlertMigrationHooks)
 
 
 # --- wired hooks -------------------------------------------------------------------------------

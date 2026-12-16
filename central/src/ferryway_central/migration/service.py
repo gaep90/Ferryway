@@ -3206,6 +3206,10 @@ class MigrationService(ChildLifecycle):
             await confirm(db, row)
 
         op_id = await self.start_stretch(mid, m.TYPE_CLEANUP, user, confirm=accepted)
+        if self.runtime.catalog is not None:
+            # The confirmation is a configuration change: the catalog copy follows (stage 11).
+            with contextlib.suppress(Exception):
+                self.runtime.catalog.notify_config_change()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             assert mig is not None

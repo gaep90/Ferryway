@@ -150,7 +150,7 @@ class Nodes:
 
         from tests.agents import wait_until
 
-        wait_until(ready)
+        wait_until(ready, 30.0)  # definition reads are processed in tasks: slow under load
         link_portainer(env.client, self.na.node_id, self.nb.node_id)
         add_copy(env.client)
         self.a = migration_agent(self.wa, answers.get("a"))

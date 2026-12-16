@@ -434,6 +434,7 @@ def test_scanner_finds_every_form_and_never_prints_a_value() -> None:
 SETUP_UNREACHED = {
     "/api/v1/alerts/{alert_id}",
     "/api/v1/destinations/{destination_id}",
+    "/api/v1/migrations/{migration_id}",
     "/api/v1/operations/{operation_id}",
     "/api/v1/operations/{operation_id}/logs",
     "/api/v1/portainer-instances/{instance_id}/environments",
@@ -931,7 +932,11 @@ REVEAL_RULE = rule(
     "definition_value", "responses", r"POST /api/v1/stacks/[0-9a-f-]+/definitions/\d+/reveal body"
 )
 # GET routes the round flow has no ids for.
-ROUND_UNREACHED = {"/api/v1/portainer-instances/{instance_id}/environments"}
+ROUND_UNREACHED = {
+    "/api/v1/portainer-instances/{instance_id}/environments",
+    # Phase 2: no migration in this flow (tests/test_migration_flow.py checks their secrets).
+    "/api/v1/migrations/{migration_id}",
+}
 
 
 def test_round_backup_restore_secrets(
