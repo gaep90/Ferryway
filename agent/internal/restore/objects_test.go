@@ -127,6 +127,42 @@ func TestNetworkCreate(t *testing.T) {
 	}
 }
 
+// Phase 2 (P25): auxiliary addresses and the IPv4 flag are created and compared.
+func TestNetworkCreateAuxAndIPv4(t *testing.T) {
+	h := newHarness(t)
+	v4 := false
+	p := &agentv1.RestoreNetworkCreateParams{Name: "wa10-lan", Driver: "macvlan", EnableIpv4: &v4,
+		Options: map[string]string{"parent": "eth0"},
+		Ipam:    []*agentv1.IpamPool{{Subnet: "192.0.2.0/24", AuxAddresses: map[string]string{"router": "192.0.2.2"}}}}
+	if res, _ := h.do(networkOp("a1", p)); !res.GetRestoreNetworkCreate().GetCreated() {
+		t.Fatalf("got %v", res)
+	}
+	o := h.f.networks["wa10-lan"]
+	if o.EnableIPv4 == nil || *o.EnableIPv4 || o.IPAM.Config[0].AuxAddress["router"].String() != "192.0.2.2" {
+		t.Fatalf("create options: %+v %+v", o.EnableIPv4, o.IPAM.Config)
+	}
+	// An existing network without them differs in both (the fake keeps neither).
+	h.f.AddNetwork(dockerfake.Network("net-y", "wa10-lan2", "macvlan", nil, map[string]string{"parent": "eth0"},
+		[]map[string]string{{"Subnet": "192.0.2.0/24"}}))
+	v4 = true
+	p2 := &agentv1.RestoreNetworkCreateParams{Name: "wa10-lan2", Driver: "macvlan", EnableIpv4: &v4,
+		Options: map[string]string{"parent": "eth0"},
+		Ipam:    []*agentv1.IpamPool{{Subnet: "192.0.2.0/24", AuxAddresses: map[string]string{"router": "192.0.2.2"}}}}
+	res, _ := h.do(networkOp("a2", p2))
+	if d := res.GetRestoreNetworkCreate().GetDifferences(); !slices.Equal(d, []string{"enable_ipv4", "ipam"}) {
+		t.Fatalf("got %v", res)
+	}
+	// Not given (an older central): not compared.
+	p2.EnableIpv4, p2.Ipam[0].AuxAddresses = nil, nil
+	if res, _ := h.do(networkOp("a3", p2)); !res.GetRestoreNetworkCreate().GetExisted() {
+		t.Fatalf("got %v", res)
+	}
+	if validateNetworkCreate(networkOp("a4", &agentv1.RestoreNetworkCreateParams{Name: "wa10-x",
+		Ipam: []*agentv1.IpamPool{{Subnet: "192.0.2.0/24", AuxAddresses: map[string]string{"r": "198.51.100.2"}}}})) == nil {
+		t.Fatal("auxiliary address outside the subnet accepted")
+	}
+}
+
 func TestNetworkValidation(t *testing.T) {
 	bad := []*agentv1.RestoreNetworkCreateParams{
 		{Name: "bridge"},

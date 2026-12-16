@@ -9,6 +9,8 @@
 // "backup-helper" runs inside its service container and execs restic.
 // Stage 10: the restore.* operations; "restore-helper" runs inside their service
 // containers (internal/restore).
+// Phase 2: the migration operations (internal/migration); "migration-helper" runs
+// inside their service containers and "image-relay" is restic's stdin command there.
 package main
 
 import (
@@ -36,6 +38,7 @@ import (
 	"ferryway/agent/internal/enroll"
 	"ferryway/agent/internal/inventory"
 	"ferryway/agent/internal/longslot"
+	"ferryway/agent/internal/migration"
 	"ferryway/agent/internal/ops"
 	"ferryway/agent/internal/restore"
 	"ferryway/agent/internal/state"
@@ -56,6 +59,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == restore.HelperCommand {
 		// Inside a restore service container (internal/restore).
 		os.Exit(restore.HelperMain(os.Args[2:], os.Stdin, os.Stdout))
+	}
+	if len(os.Args) > 1 && os.Args[1] == migration.HelperCommand {
+		// Inside a migration service container (internal/migration).
+		os.Exit(migration.HelperMain(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(os.Args) > 1 && os.Args[1] == migration.RelayCommand {
+		// restic's --stdin-from-command inside the image export's service container.
+		os.Exit(migration.RelayMain(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
@@ -170,12 +181,17 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	restorer := &restore.Executor{API: dc, Scanner: scanner, Identity: store.LoadIdentity, StateDir: store.Dir(),
 		Log: restoreLog, Slot: slot, Journal: executor.Journal,
 		Logs: &backup.LogBook{Journal: executor.Journal, Link: &backup.Link{}, Clock: backup.SystemClock, Log: restoreLog}}
+	// Phase 2 operations run through the restore executor (registered before its recovery,
+	// so an interrupted one gets its typed result).
+	(&migration.Ops{R: restorer, API: dc, Scanner: scanner, Log: log.With("component", "migration"),
+		NodeID: executor.NodeID}).Register()
 	// Before the channel opens: leftover service containers, interrupted operations, and
 	// the stack holds (an in-place hold is released at once: guaranteed restart).
 	if _, err := restorer.RecoverAll(ctx); err != nil {
 		log.Warn("could not check for leftover restore service containers", "error", err.Error())
 	}
 	executor.Held = restorer.Held
+	executor.RelocateHold = func(key, hold string) bool { _, ok := restorer.RelocateHold(key, hold); return ok }
 	go restorer.RunHolds(execCtx)
 	go restorer.Logs.Run(execCtx, time.Second)
 	dispatcher := &ops.Dispatcher{

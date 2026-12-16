@@ -123,6 +123,9 @@ type Executor struct {
 	policyOnce sync.Once
 	policies   *policyStore
 
+	extMu sync.Mutex
+	ext   map[string]Extension // phase 2 types (Register)
+
 	mu       sync.Mutex
 	running  string
 	cancel   context.CancelFunc
@@ -178,6 +181,9 @@ func bounded(s uint32, def, max time.Duration) time.Duration {
 // Handles reports whether t is one of this package's operation types (unknown restore.*
 // types are answered UNKNOWN_TYPE here).
 func (e *Executor) Handles(t string) bool {
+	if _, ok := e.extension(t); ok {
+		return true
+	}
 	return strings.HasPrefix(t, TypePrefix) || t == TypeStackStop || t == TypeStackStart
 }
 
@@ -218,6 +224,12 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 		return
 	}
 	spec, ok := specs[op.GetType()]
+	if x, isExt := e.extension(op.GetType()); isExt {
+		spec, ok = opSpec{validate: x.Validate, timeout: x.Timeout,
+			run: func(ctx context.Context, _ *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
+				return x.Run(ctx, &Op{r: r}, op)
+			}}, true
+	}
 	if !ok {
 		reject(agentv1.RejectReason_REJECT_REASON_UNKNOWN_TYPE, "operation type not supported by this agent version")
 		return
@@ -398,6 +410,9 @@ func (e *Executor) finish(ctx context.Context, opType, id string, res *agentv1.O
 	if isStackType(opType) {
 		return finishStack(ctx, opType, res, err, e.isStopping())
 	}
+	if x, ok := e.extension(opType); ok {
+		return e.finishExt(ctx, x, res, err)
+	}
 	var fe *failErr
 	switch {
 	case err == nil:
@@ -419,6 +434,29 @@ func (e *Executor) finish(ctx context.Context, opType, id string, res *agentv1.O
 		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, bound("docker: "+firstLine(err.Error()))
 		setFailure(res, agentv1.RestoreFailure_RESTORE_FAILURE_DOCKER)
 	}
+	return res
+}
+
+// finishExt maps the outcome of an extension operation; the extension writes its typed
+// failure and the detail of a failed run.
+func (e *Executor) finishExt(ctx context.Context, x Extension, res *agentv1.OperationResult, err error) *agentv1.OperationResult {
+	switch {
+	case err == nil:
+		res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT, "timed_out"
+		err = context.DeadlineExceeded
+	case errors.Is(ctx.Err(), context.Canceled):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED, "cancelled"
+		if e.isStopping() {
+			res.Detail = "cancelled: agent_stopping"
+		}
+		err = context.Canceled
+	default:
+		res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	}
+	x.Finish(res, err)
+	res.Detail = bound(res.GetDetail())
 	return res
 }
 
