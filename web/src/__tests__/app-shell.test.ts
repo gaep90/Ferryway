@@ -58,7 +58,7 @@ describe("application shell", () => {
     const { wrapper: w } = await mountShell(ADMIN);
     expect(w.findAll('[data-testid="top-nav"]')).toHaveLength(1);
     expect(w.find('[data-testid="drawer-nav"]').exists()).toBe(false);
-    expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "restore", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
+    expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "restore", "migrations", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
     expect(w.findAll('[data-testid^="navgroup-"]').map((b) => b.text())).toEqual(["Work", "Infrastructure", "System"]);
     // Overview is a plain link; the groups are buttons opening their lists.
     expect(w.get('[data-testid="nav-overview"]').element.closest('[data-testid^="navpanel-"]')).toBeNull();
@@ -114,6 +114,7 @@ describe("application shell", () => {
       "schedules",
       "activity",
       "restore",
+      "migrations",
       "nodes",
       "destinations",
       "alerts",
@@ -230,11 +231,11 @@ describe("application shell", () => {
     await key("ArrowDown");
     expect(focused()).toBe("nav-schedules");
     await key("End");
-    expect(focused()).toBe("nav-restore");
+    expect(focused()).toBe("nav-migrations");
     await key("ArrowDown");
     expect(focused()).toBe("nav-stacks");
     await key("ArrowUp");
-    expect(focused()).toBe("nav-restore");
+    expect(focused()).toBe("nav-migrations");
     await key("Home");
     expect(focused()).toBe("nav-stacks");
     await key("Escape");
@@ -243,7 +244,7 @@ describe("application shell", () => {
 
     // Arrow Up opens on the last entry; Left and Right move between the top-level entries.
     await key("ArrowUp");
-    expect(focused()).toBe("nav-restore");
+    expect(focused()).toBe("nav-migrations");
     await key("Escape");
     await key("ArrowRight");
     expect(focused()).toBe("navgroup-infrastructure");
@@ -258,7 +259,7 @@ describe("application shell", () => {
   it("closes a list when keyboard focus leaves its group", async () => {
     const { wrapper: w } = await mountShell(ADMIN);
     await w.get('[data-testid="navgroup-work"]').trigger("click");
-    const last = w.get('[data-testid="nav-restore"]');
+    const last = w.get('[data-testid="nav-migrations"]');
     await last.trigger("focusout", { relatedTarget: w.get('[data-testid="navgroup-infrastructure"]').element });
     expect(w.get('[data-testid="navpanel-work"]').isVisible()).toBe(false);
     w.unmount();

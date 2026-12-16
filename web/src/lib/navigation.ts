@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowRightLeft,
   Bell,
   CalendarClock,
   HardDrive,
@@ -40,6 +41,8 @@ export const NAV: readonly NavGroup[] = [
       { name: "schedules", label: "nav.schedules", icon: CalendarClock, prefix: true },
       { name: "activity", label: "nav.activity", icon: Activity, prefix: true },
       { name: "restore", label: "nav.restore", icon: RotateCcw, prefix: true },
+      // Phase 2: stack migration (Work group, after Restore).
+      { name: "migrations", label: "nav.migration", icon: ArrowRightLeft, prefix: true },
     ],
   },
   {

@@ -144,6 +144,8 @@ const requester = computed(() => {
 });
 const steps = computed(() => {
   const known = op.value?.steps ?? [];
+  // A migration stretch (phase 2) lists its steps in its own order.
+  if (op.value?.type.startsWith("migration.")) return known;
   // Backups list every step; other operations have none.
   return [...known].sort(
     (a, b) =>
@@ -167,6 +169,8 @@ function stepLabel(name: string): string {
   if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
   // A restore parent (stage 10) has its own steps, named as on its progress page.
   if (op.value?.type === "restore" && te(`restore.steps.${name}`)) return t(`restore.steps.${name}`);
+  // A migration stretch (phase 2) names its steps as on the migration page.
+  if (op.value?.type.startsWith("migration.") && te(`migration.stepNames.${name}`)) return t(`migration.stepNames.${name}`);
   return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
@@ -297,6 +301,14 @@ async function onClosed() {
           <dd>
             <RouterLink :to="{ name: 'restore-run', params: { id: op.restore_id } }" class="text-primary hover:underline" data-testid="operation-restore">
               {{ t("restore.links.openRestore") }}
+            </RouterLink>
+          </dd>
+        </div>
+        <div v-if="op.migration_id">
+          <dt class="text-muted-foreground">{{ t("migration.links.migration") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'migration', params: { id: op.migration_id } }" class="text-primary hover:underline" data-testid="operation-migration">
+              {{ t("migration.links.open") }}
             </RouterLink>
           </dd>
         </div>

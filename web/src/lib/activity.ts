@@ -3,6 +3,7 @@ import type { Component } from "vue";
 import { ApiError } from "@/api/client";
 import type { ActivityState, ActivityStepState } from "@/api/types";
 import { type ErrorContext, errorKey } from "@/lib/errors";
+import { MIGRATION_CHILD_TYPES } from "@/lib/migrations";
 
 /** Activity list refresh (design: every 5 s, as a background request). */
 export const ACTIVITY_POLL_MS = 5000;
@@ -34,6 +35,11 @@ export const KNOWN_TYPES = [
   "prune",
   "check",
   "destination.change",
+  // Phase 2: the four stretches of a migration (parent operations).
+  "migration.precopy",
+  "migration.switch",
+  "migration.return",
+  "migration.cleanup",
 ] as const;
 
 /** Operations the central runs itself (stage 9): no node, shown as "central". */
@@ -57,6 +63,8 @@ export function typeKey(type: string): string | null {
   if (MAINTENANCE_TYPES.includes(type)) return `maintenance.activity.types.${type}`;
   if (type === "restore") return "restore.activityType";
   if (RESTORE_CHILD_TYPES.includes(type)) return `restore.childTypes.${type.replaceAll(".", "_")}`;
+  // Phase 2: operations a migration sends to the nodes.
+  if ((MIGRATION_CHILD_TYPES as readonly string[]).includes(type)) return `migration.childTypes.${type.replaceAll(".", "_")}`;
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
 }
 
