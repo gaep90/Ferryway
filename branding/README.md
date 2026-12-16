@@ -12,7 +12,7 @@ Where the files are used in the repository, and what must be uploaded by hand on
 | Symbol for small spaces | `logo/compact-*.svg` | 128 × 128 |
 | Wordmark only | `logo/wordmark-*` | 1200 × 320 |
 | Horizontal lock-up | `logo/horizontal-*` | 1200 × 372 |
-| Header lock-up (app header, tight crop) | `logo/header-*.svg` | 152 × 32, for 28–32 px height |
+| Header lock-up (tight crop; not used in the app) | `logo/header-*.svg` | 152 × 32, for 28–32 px height |
 | Vertical lock-up | `logo/vertical-*` | 800 × 800 |
 | Adaptive favicon and fallback | `icons/favicon.svg`, `icons/favicon.ico` | 16 px in SVG, 16 / 32 / 48 px in ICO |
 | Favicon proof sheet | `icons/favicon-proof.png` | ICO sizes at 8× and 1×, light and dark |
@@ -48,7 +48,7 @@ Leave on every side a clear space of at least a quarter of the visible height of
 
 The compact variant drops the ribs. At 16 px the silhouette prevails over the details of the cargo. The SVG favicon adapts to the system theme in browsers that support the `prefers-color-scheme` rule. The ICO uses the blue for light backgrounds. Its 16 px image is redrawn by hand (source `icons/masters/favicon-16.svg`) rather than scaled down; the 32 and 48 px images are unchanged. `icons/favicon-proof.png` compares the original and revised 16 px with the 32 and 48 px images, enlarged 8× and at actual size, on light and dark backgrounds.
 
-The header lock-up is the symbol and the wordmark cropped tight to the artwork, without the clear space of the other logo artboards, for the app header at 28–32 px height. Its `-mono-*` variants follow the same naming as the other logos.
+The header lock-up is the symbol and the wordmark cropped tight to the artwork, without the clear space of the other logo artboards, for bars 28–32 px high. The app header keeps the compact symbol next to the wordmark (owner choice, 16 Dec). Its `-mono-*` variants follow the same naming as the other logos.
 
 ## App illustrations
 
