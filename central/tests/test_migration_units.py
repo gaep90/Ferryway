@@ -76,6 +76,9 @@ def test_ports_holders_map_to_levels() -> None:
         rows = rows_of({"arrival": arrival(ports=[{"port": port, "holder": holder}])})
         assert rows[f"ports.{outcome}"]["level"] == level, holder
         assert "ports.free" not in rows
+        # The subject as the web texts read it: {port, protocol} (no address bound here).
+        item = rows[f"ports.{outcome}"]["params"]["items"][0]
+        assert (item["port"], item["protocol"], "host_ip" in item) == (8080, "tcp", False), item
     rows = rows_of({"arrival": arrival(ports=[{"port": port, "holder": "none"}])})
     assert rows["ports.free"]["level"] == "green"
 

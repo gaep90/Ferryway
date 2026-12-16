@@ -75,11 +75,17 @@ def need_with_margin(need: int) -> int:
     return int(need + need * m.SPACE_MARGIN_RATIO + m.SPACE_MARGIN_MIN)
 
 
-def _port(p: dict[str, Any] | None) -> str:
+def _port(p: dict[str, Any] | None) -> dict[str, Any]:
+    """A published port as a row subject: ``{port, protocol}`` (the web contract), plus
+    ``host_ip`` when the port is bound to one address."""
     p = p or {}
-    host = str(p.get("host_ip") or "")
-    proto = str(p.get("protocol") or "tcp")
-    return f"{host + ':' if host else ''}{int(p.get('host_port') or 0)}/{proto}"
+    out: dict[str, Any] = {
+        "port": int(p.get("host_port") or 0),
+        "protocol": str(p.get("protocol") or "tcp"),
+    }
+    if p.get("host_ip"):
+        out["host_ip"] = str(p["host_ip"])
+    return out
 
 
 def images_to_copy(source: dict[str, Any] | None, arrival: dict[str, Any] | None) -> list[str]:
@@ -218,7 +224,7 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     for p in arrival.get("ports") or []:
         any_port = True
         holder = str(p.get("holder") or "unspecified")
-        subject: dict[str, Any] = {"port": _port(p.get("port")), "holder": holder}
+        subject: dict[str, Any] = {**_port(p.get("port")), "holder": holder}
         if p.get("container"):
             subject["container"] = str(p["container"])
         if holder in taken:
