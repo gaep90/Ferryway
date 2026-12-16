@@ -866,8 +866,17 @@ class MigrationService(ChildLifecycle):
         repo = await self._repository(db, mig.stack_id)
         if repo is None:
             f["repository"] = "none"
+        elif repo.status == RepositoryStatus.MISSING.value and repo.restic_id is None:
+            # Never created (no copy yet): the pre-copy's first copy creates it, as a backup
+            # does (specification: "if there is no recent backup, it makes a new one").
+            f["repository"] = "ready"
         elif repo.status == RepositoryStatus.CHECK_FAILED.value:
             f["repository"] = "check_failed"
+        elif repo.status in (
+            RepositoryStatus.MISSING.value,
+            RepositoryStatus.PASSWORD_MISMATCH.value,
+        ):
+            f["repository"] = repo.status
         elif repo.status != RepositoryStatus.READY.value:
             f["repository"] = "unreachable"
         else:
@@ -1685,6 +1694,15 @@ class MigrationService(ChildLifecycle):
                 return True
             if has_db:
                 return await self._backup_child(mid)
+            if repo is not None:
+                # A hot copy writes through the data path only: the repository is opened (and
+                # created when it never was) first, as the backup service does before a stage
+                # 6 backup.
+                try:
+                    await self.runtime.backup_storage.ensure_repository(repo.id)
+                except StorageError as err:
+                    log.info("migration %s: repository not ready (%s)", mid, err.code)
+                    return await self._fail(mid, "precopy_failed")
             await self._copy_child(mid, mode="hot")
             return False
         if step == "data":

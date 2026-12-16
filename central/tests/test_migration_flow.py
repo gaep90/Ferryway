@@ -13,11 +13,11 @@ from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Operation, Stack
-from ferryway_central.db.models_destinations import DataGrant
+from ferryway_central.db.models_destinations import DataGrant, Repository, RepositoryStatus
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.db.models_restore import StackKeyClaim, StackNodeHistory
@@ -488,6 +488,56 @@ def test_back_to_the_old_node(env: Env) -> None:
         pump(n.agents, lambda: bool(n.b.of_type("stack.remove")), 20)
         removal = n.b.of_type("stack.remove")[0].stack_remove
         assert removal.stack_key == "compose:example" and removal.hold_operation_id
+
+
+def test_first_copy_creates_the_repository(env: Env) -> None:
+    """A stack never copied: its repository row exists but was never created on the
+    destination. The checks do not block (no red ``repository`` row), and the pre-copy opens
+    (creates) the repository before its hot copy, as a backup does."""
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        runtime = runtime_of(env.client)
+
+        async def never_created() -> None:
+            async with runtime.session_factory() as db:
+                await db.execute(delete(BackupCopy))
+                await db.execute(
+                    update(Repository).values(status=RepositoryStatus.MISSING.value, restic_id=None)
+                )
+                await db.commit()
+
+        call(env.client, never_created)
+        # The fixture stack has a database (its first copy is a stage 6 backup, which opens
+        # the repository itself): marked as without one, the pre-copy makes a hot copy.
+        r = env.client.patch(f"/api/v1/stacks/{env.stack_id()}", json={"has_database": False})
+        assert r.status_code == 200 and r.json()["has_database"] is False, r.text
+        mid = plan(env, n)
+        ids = {f"{c['check']}.{c['outcome']}": c["level"] for c in env.get(mid)["checks"]}
+        assert not [i for i in ids if i.startswith("repository.")], ids
+        assert ids.get("copy_source.hot") == "green", ids
+        accept_all(env, mid)
+        storage = runtime.backup_storage
+        assert isinstance(storage, FakeStorage)
+        opened: list[UUID] = []
+
+        async def ensure(repository_id: UUID) -> None:
+            """As the real storage: ``restic init``, then the row is ready with its id."""
+            opened.append(repository_id)
+            async with runtime.session_factory() as db:
+                await db.execute(
+                    update(Repository)
+                    .where(Repository.id == repository_id)
+                    .values(status=RepositoryStatus.READY.value, restic_id="0" * 64)
+                )
+                await db.commit()
+
+        storage.ensure_repository = ensure  # type: ignore[method-assign]
+        r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+        assert opened, "the repository was not opened before the hot copy"
+        assert env.get(mid)["precopy"]["hot"] is True
+        assert "migration.copy" in [c["type"] for c in env.get(mid)["children"]]
 
 
 def test_observer_and_backups_during_a_stretch(env: Env) -> None:
