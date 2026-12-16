@@ -286,14 +286,29 @@ Failures in the first runs:
    15 Dec (4 workers: SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of
    about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
-   yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
-   codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
+   yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x;
+   P17 Python-suite items (write-route crawl, migration flow, Portainer routes, destination
+   change flow, per-stage allow lists); P18 API error codes outside `codes.json`, raw-text and
+   pseudo-locale checks (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
 3. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).
 4. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds: out of v0 by owner decision of
    11 Dec (folder form only; other kinds mounted on the central).
 5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
    e2e scenarios on the final images.
+
+## P17/P18 closing (branch `v0-p17p18`, 16 Dec, not merged)
+- P17 e2e (S11, `tests/e2e/sweep.py`): inspects of service containers (polled while they
+  live) and agents, agent state volumes, SFTP repository metadata, GET crawl as admin and
+  observer; definition canaries in both stacks the P13 restores move (arrival checked);
+  browser DOM, field values and storages after each wizard and dialog of the browser test.
+- P18: `./dev ui-codes` → `web/src/i18n/codes.json` from the central's and the agent's
+  source, checked code by code against both catalogs; Italian-equal-to-English check with an
+  allow list. Fixed: eight operation failure reasons without text, the ping `http_<status>`
+  error shown as a code.
+- Vitest per-test budget 15 s (two tests over 5 s on the shared machine at load 15–19).
+- Runs: see the table of this branch's report (web-test 288 passed; e2e-ui passed;
+  `FW_E2E_PART=restore` passed; full e2e below).
 
 ## Owner questions (defaults adopted, 14–16 Dec)
 Questions 1–3 of 15 Dec are decided (owner decisions of 15 Dec): the inherited in-place
@@ -308,6 +323,10 @@ New (16 Dec):
 2. "Delete these copies" on a disabled or failing old destination: the API refuses it before
    the step-up code is spent (and the job checks again before rclone or restic), pointing to
    "Remove from catalog". Default: refused. Alternative: run it anyway.
+3. Italian interface: technical terms kept in English (Backup, Log, Repository, Container,
+   Database, Stack, Server, Host, Bucket, Password, "Web app", "Prune" as the name of
+   restic's command). Default: kept (listed in `i18n-untranslated.test.ts`). Alternative:
+   Italian words for some (for example "App web", "Pulizia definitiva").
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the
