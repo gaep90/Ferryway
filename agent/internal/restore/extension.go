@@ -107,6 +107,41 @@ func (e *Executor) RelocateHold(stackKey, holdID string) (HoldInfo, bool) {
 	return info, true
 }
 
+// HoldRecord returns the RELOCATE hold holdID of stackKey whatever its state, with the state
+// ("held", "released", ...) and who released it ("pruned" after a stack.remove): a repeated
+// stack.remove finds the hold its first run released.
+func (e *Executor) HoldRecord(stackKey, holdID string) (info HoldInfo, state, releasedBy string, ok bool) {
+	if holdID == "" {
+		return HoldInfo{}, "", "", false
+	}
+	en, h := e.loadHold(holdID)
+	if en == nil || h.Purpose != purposeRelocate || en.StackKey != stackKey {
+		return HoldInfo{}, "", "", false
+	}
+	info.StackKey = en.StackKey
+	for _, c := range h.Containers {
+		info.Containers = append(info.Containers, HoldMember{ID: c.ID, Name: c.Name})
+	}
+	return info, h.State, h.ReleasedBy, true
+}
+
+// SavePlan journals what a destructive operation is about to do (stack.remove: the objects,
+// before the first removal) in the operation's entry. Without a journal it does nothing.
+func (o *Op) SavePlan(plan []byte) error {
+	e := o.r.e
+	if e.Journal == nil {
+		return nil
+	}
+	e.holdMu.Lock()
+	defer e.holdMu.Unlock()
+	en, err := e.Journal.Load(o.r.id)
+	if err != nil {
+		return err
+	}
+	en.Plan = plan
+	return e.Journal.Save(en)
+}
+
 // PruneHold ends the relocate hold holdID because its stack was removed (stack.remove): the
 // hold is released by "pruned", as when its containers are found gone. It reports whether a
 // held hold was released.
@@ -169,3 +204,20 @@ func NetworkDifferences(n network.Inspect, p *agentv1.RestoreNetworkCreateParams
 func SameVolume(driver string, opts map[string]string, p *agentv1.RestoreVolumeCreateParams) bool {
 	return sameVolume(driver, opts, p)
 }
+
+// ResolveHost walks a host path below root (the host's / mounted read-only) without
+// following anything outside it (the probe's rule).
+func ResolveHost(root, p string) PathInfo { return resolveHost(root, p) }
+
+// ValidRepository checks a repository access as the restore operations do.
+func ValidRepository(r *agentv1.RestoreRepository) error { return validRepository(r) }
+
+// HelperRepo builds a service container's repository access from the node identity.
+func (e *Executor) HelperRepo(r *agentv1.RestoreRepository) (*HelperRepo, error) { return e.helperRepo(r) }
+
+// Name rules shared with the phase 2 operations.
+var (
+	SnapshotPattern   = snapshotPattern
+	ObjectNamePattern = objectNamePattern
+	StackKeyPattern   = stackKeyPattern
+)

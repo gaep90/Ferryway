@@ -90,6 +90,9 @@ type Entry struct {
 	Mode        string `json:"mode,omitempty"`
 	HoldID      string `json:"hold_id,omitempty"`
 	MigrationID string `json:"migration_id,omitempty"`
+	// Plan lists what a destructive phase 2 operation removes (stack.remove), journaled
+	// before the first removal.
+	Plan json.RawMessage `json:"plan,omitempty"`
 	// Hold is the stack hold of a stack.stop entry (stage 10, restore package): the
 	// entry outlives its operation while the hold is active (State is not "finished").
 	Hold json.RawMessage `json:"hold,omitempty"`
