@@ -10,7 +10,7 @@ and the evidence behind it:
 - `docs/dev/phase2-web-design.md`: wizard, entry points, texts (en, it), accessibility, tests.
 
 Where this document and a track design differ, **this document wins**. The decisions that
-settle the differences are listed under "Decisions" (P1–P30), so each track can see what
+settle the differences are listed under "Decisions" (P1–P34), so each track can see what
 changed in its own design.
 
 Behaviour source: the specification, section "Migrazione" (phases A–D, rollback, single-node
@@ -74,9 +74,11 @@ Each line names the designs it changes: **A** agent, **C** central, **W** web.
 - **P8 `stack.remove` has two modes** (A: it was the old node only, with a hold):
   - **with a key:** the stack must be held by the given `RELOCATE` hold and stopped. Its
     containers, the listed volumes (each belonging to the stack and unused outside it) and,
-    optionally, its project networks are removed. Used in phase D on the old node, in a rollback
-    on the arrival node (agent route, no volumes), and in "Remove what was left" after a return
-    (the arrival node holds the stack stopped from the return's step 3).
+    optionally, its project networks are removed. Containers already gone (a Portainer `DELETE`
+    came first) are reported `ALREADY_GONE`; the hold, a journal entry, stays valid until this
+    operation prunes it. Used in phase D on the old node, in a rollback on the arrival node
+    (agent route, no volumes), and in "Remove what was left" after a return (the arrival stack
+    is still held by the return's `stop_new`, P31).
   - **without a key** (leftovers after a cancel or a failed pre-copy): only listed volumes
     labelled `io.ferryway.migration=<migration_id>` with no container, and listed networks with
     no container attached.
@@ -111,8 +113,9 @@ Each line names the designs it changes: **A** agent, **C** central, **W** web.
 - **P16 Child operation types are the real agent types** (`restore.volume.create`,
   `migration.copy`, `stack.stop`, ...), not the web's invented `migration.*` names (W). The
   Activity texts list the types under "Agent contract".
-- **P17 No WebSocket event:** the central has no browser event channel today, so the migration
-  pages poll (2 s while something runs, 10 s otherwise), like the restore pages (W).
+- **P17 No WebSocket event:** the central has no browser event channel today (no WebSocket or
+  EventSource client in `web/src`, and the only WebSocket endpoint is the agent channel), so the
+  migration pages poll (2 s while something runs, 10 s otherwise), like the restore pages (W).
 - **P18 Stopped-at field:** the API calls it `stopped_at`; the database column is
   `first_stop_at` (W, C).
 - **P19 Source sizes** come from `migration.source.check` (apparent sizes, measured now), not
@@ -148,6 +151,24 @@ Each line names the designs it changes: **A** agent, **C** central, **W** web.
   (singular), so that neither clashes with Alembic's `db/migrations` package.
 - **P30 Navigation:** one `NAV` entry, `migrations`, in the Work group after Restore (C Q21 = W
   Q4). The shell is not restyled.
+- **P31 "Back to the old node" keeps the arrival stack stopped and intact** (W11; C's return
+  step `remove_new` is dropped). Its containers may hold data written after the switch in
+  their writable layers, so nothing there is deleted without a second, explicit action. The
+  stack stays held by the return's `stop_new` (`RELOCATE`, policy "no"), and its key becomes a
+  `remnant` claim with `migration_id`. "Remove what was left on {to}" (typed name, step-up) runs
+  a cleanup stretch on the arrival node: Portainer `DELETE` when the stack was created there
+  through Portainer, then `stack.remove{key, hold: stop_new, volumes, remove_project_networks}`.
+  The rollback before C6 still removes the arrival stack, as the specification orders.
+- **P32 Check rows: one row per (check, outcome).** Every subject of that outcome (ports,
+  networks, images, paths, names) is listed in the row's `params.items`, so the row id
+  `<check>.<outcome>` is unique. When a rerun changes the params of a yellow row (for example a
+  new image joins `images.copy`), the row is marked `changed` and the central drops its id from
+  `choices.accepted`: it must be ticked again. An unchanged row keeps its acceptance.
+- **P33 Rebuilt local image (A Q11) is red only.** The agent design's option to confirm copying
+  the tag's current build is not offered in the first version: the user redeploys the stack on
+  the old node, then checks again.
+- **P34 Image operation timeouts:** default 60 min, at most 6 h (A proposed a 30 min default,
+  C 60 min; the longer one is used because an export runs while the stack is running).
 
 ## State machine
 
@@ -195,11 +216,11 @@ Steps of each stretch (`operation_steps`, shown on the page and in Activity):
 | --- | --- |
 | `migration.precopy` | `recheck`, `prepare`, `source`, `data`, `images`, `close` |
 | `migration.switch` | `recheck`, `definition`, `stop`, `final_copy`, `data`, `address_probe`, `recreate`, `health`, `switch`, `close`, `rollback` |
-| `migration.return` | `recheck`, `copy`, `stop_new`, `switch_back`, `start_old`, `remove_new`, `close` |
+| `migration.return` | `recheck`, `copy`, `stop_new`, `switch_back`, `start_old`, `close` |
 | `migration.cleanup` | `recheck`, `portainer`, `remove`, `close` |
 
-The failure tables of the central design (phase C, return, cleanup) apply unchanged, with one
-row added for `address_probe`: an answer, `NETWORK_MISSING` or a failure → the rollback of
+The failure tables of the central design (phase C, return, cleanup) apply, without the return's
+step 6 row (P31), and with one row added for `address_probe`: an answer, `NETWORK_MISSING` or a failure → the rollback of
 central point 22 without the arrival stop (nothing was created as a stack there), state
 `rolled_back`, reason `address_in_use` or `address_probe_failed`.
 
@@ -210,8 +231,9 @@ central is held after a recovery, except `start_origin` (central point 34).
 
 ## Checks (phase A and `switch_checking`)
 
-One row per finding: `{check, outcome, level, params, changed}`, id `<check>.<outcome>`. `params`
-holds names, paths, ports, sizes, interface names and dates only. Red blocks; yellow must be
+One row per (check, outcome): `{check, outcome, level, params, changed}`, id
+`<check>.<outcome>`, every subject in `params.items` (P32). `params` holds names, paths, ports,
+sizes, interface names and dates only. Red blocks; yellow must be
 listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>.<outcome>`.
 
 | Check | Outcome | Level | Source |
@@ -344,8 +366,12 @@ operations: the grant of the operation decides read or write access.
   - **Pass 1** reads the tar headers: every name the tar applies must be among `references`
     (`UNEXPECTED_TAG`), and the byte count and sha256 must match.
   - A reference that names another image on the node is `TAG_EXISTS` unless `replace_tag`. It
-    is always `TAG_IN_USE` when a container uses it. A reference that already names the tar's
-    image (same config digest) is not a clash, so a repeat is idempotent.
+    is always `TAG_IN_USE` when a container uses it.
+  - Repeat (a phase B resume, a retry): the central sets `replace_tag` for references its ledger
+    records as imported by this migration or the one it retries, so a repeat never stops on its
+    own earlier load. Image IDs are never compared (they differ across stores, M4). Whether the
+    agent can recognise "same image" by itself (the tar's config digest against the present
+    image) is open point 10.
   - **Pass 2** streams the tar into `POST /images/load?quiet=1&platform=` and parses every
     response line: an `errorDetail` fails with `LOAD`, even after HTTP 200.
 - **`network.address_probe`:** a service container with `NET_RAW` only joins the network, takes
@@ -397,7 +423,7 @@ operations: the grant of the operation decides read or write access.
   2. `stack.stop{RELOCATE}` (new node);
   3. the identity switch back;
   4. `stack.start{HELD}` (old node);
-  5. Portainer `DELETE` or `stack.remove{key, hold}` (new node, volumes kept).
+  5. nothing removed on the new node (P31); "Remove what was left" does it later.
 - **D:** Portainer `DELETE` of the old stack, then `stack.remove{key, hold: C1's stop, volumes,
   remove_project_networks: true}` (old).
 
@@ -447,7 +473,7 @@ failure_step, failure_reason
 route: portainer | agent_compose | agent_description, route_reason
 addresses: {old_address | null, new_address | null, ports: [{port, protocol}], macvlan: [{network, ip}]}
 left: {node_id, node_name, containers: [], volumes: [{name, size}], binds: [], kept: [{kind, name, reason}]} | null
-prepared: {volumes: [], networks: [], images: [], binds: []} | null
+prepared: {containers: [], volumes: [], networks: [], images: [], binds: [], portainer_stack: bool} | null   # arrival node
 can: {cancel, precopy, switch, confirm, return, start_origin, remove_prepared, close, retry,
       retry_cleanup, portainer_retry, check, edit_choices}
 confirmed_by | null, confirmed_at | null, retry_of | null, expires_at | null
@@ -606,6 +632,8 @@ for the central.
 | `tests/e2e/fwe2e.py` | web (`run-agent` engine label) | central uses it |
 | `central/.../notify/catalog.json` | central | – |
 | `web/src/i18n/locales/*.ts` | web | – |
+| `dev` (`IT_PACKAGES`, new commands) | agent | central and web ask |
+| `tests/e2e/compose.e2e.yaml`, `tests/e2e/Dockerfile`, `tests/e2e/fwportainer.py` | central | web asks (second engine for e2e-ui) |
 | `docs/dev/phase2-design.md` | whoever changes the contract, in the same commit | – |
 | `STATUS.md`, `docs/dev/acceptance-matrix.md` | integration step only | – |
 
@@ -646,6 +674,9 @@ entry only.
 8. `restic restore --overwrite if-changed` for C3 is not adopted (`always` stays); a build
    measurement may propose it later.
 9. Anonymous volumes in phase D: the agent tells them apart by the stack containers' mounts.
+10. Image import idempotence by content (the tar's config digest against the present image) is
+    not verified on either store; the contract relies on the central's `replace_tag` for its own
+    references instead (agent track: test it, then keep or drop the rule).
 
 Closed by the merge: Portainer delete and same-name behaviour (P21), Compose adoption of a
 labelled volume (P22), and the port probe without host networking (P20).
@@ -688,7 +719,7 @@ Each default is in force in this contract.
 16. **Ripristini durante una migrazione aperta** (C16). Default: rifiutati finché non si
     conferma o si torna indietro.
 17. **Copia dei dati del nuovo nodo prima di «torna al vecchio nodo»** (C17). Default: sì, casella
-    attiva di serie; nulla torna indietro da solo (W11).
+    attiva di serie; nulla torna indietro da solo.
 18. **Nuovo avviso `migration_rolled_back`** (C18). Default: aggiunto, gravità alta.
 19. **Portainer irraggiungibile al passo C4** (C19). Default: attesa massima 30 minuti, poi
     ritorno indietro.
@@ -721,8 +752,8 @@ Each default is in force in this contract.
     politica è `always` o `on-failure`, giallo negli altri casi.
 32. **Container in rete host sul vecchio nodo** (A10). Default: giallo da accettare.
 33. **Immagine locale ricostruita dopo l'avvio del container** (A11). Default: rosso; l'utente
-    ridistribuisce lo stack sul vecchio nodo prima di migrare (una conferma per copiare la build
-    attuale non c'è nella prima versione).
+    ridistribuisce lo stack sul vecchio nodo prima di migrare. Cambiato rispetto alla proposta
+    dell'agente: la conferma «copia la build attuale» non c'è nella prima versione.
 34. **Riprova dopo un ritorno indietro: cartelle e volumi già riempiti** (A12). Default: verdi se
     scritti da questa migrazione, gialli se scritti dal tentativo precedente, rossi gli altri
     (le specifiche dicono rosso per ogni cartella non vuota).
@@ -741,3 +772,6 @@ Each default is in force in this contract.
     un solo candidato.
 41. **Pulsante «Migra su un altro nodo»** nell'intestazione della pagina dello stack (W17).
     Default: intestazione.
+42. **Dopo «torna al vecchio nodo» lo stack sul nuovo nodo resta fermo e intatto** (W11; la
+    proposta del centrale lo rimuoveva subito). Default: resta, con «Rimuovi quanto rimasto su
+    {nodo}» (nome + 2FA), perché i container possono avere dati scritti dopo il passaggio.
