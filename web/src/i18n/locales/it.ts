@@ -1740,6 +1740,7 @@ const it: MessageSchema = {
         title: "Lo stack {stack} su {node} non è ripartito dopo un'operazione (container {container}: {container_state})",
         resolved: "Lo stack {stack} su {node} è di nuovo in funzione",
         titleRestore: "Lo stack {stack} su {node} non è in esecuzione dopo un ripristino",
+        titleMigration: "Lo stack {stack} su {node} non è in esecuzione dopo un passo della migrazione",
       },
       integrity_check_failed: {
         name: "Controllo di integrità fallito",
@@ -1836,6 +1837,11 @@ const it: MessageSchema = {
         name: "Migrazione in attesa di conferma da 7 giorni",
         title: "La migrazione di {stack} attende la conferma da 7 giorni",
         resolved: "La migrazione di {stack} non è più in attesa",
+      },
+      migration_rolled_back: {
+        name: "Migrazione tornata indietro",
+        title: "Il passaggio di {stack} a un altro nodo non è riuscito: lo stack gira di nuovo su {node}",
+        resolved: "Il passaggio di {stack} a un altro nodo non è riuscito: lo stack gira di nuovo su {node}",
       },
       round_summary: {
         name: "Riepilogo di fine giro",

@@ -1741,6 +1741,7 @@ const en = {
         title: "Stack {stack} on {node} did not come back up after an operation (container {container}: {container_state})",
         resolved: "Stack {stack} on {node} is running again",
         titleRestore: "Stack {stack} on {node} is not running after a restore",
+        titleMigration: "Stack {stack} on {node} is not running after a migration step",
       },
       integrity_check_failed: {
         name: "Integrity check failed",
@@ -1837,6 +1838,11 @@ const en = {
         name: "Migration waiting for confirmation for 7 days",
         title: "Migration of {stack} has been waiting for confirmation for 7 days",
         resolved: "Migration of {stack} is no longer waiting",
+      },
+      migration_rolled_back: {
+        name: "Migration rolled back",
+        title: "The switch of {stack} to another node failed: the stack runs on {node} again",
+        resolved: "The switch of {stack} to another node failed: the stack runs on {node} again",
       },
       round_summary: {
         name: "End of round summary",
