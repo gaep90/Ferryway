@@ -196,6 +196,107 @@ class StackStartMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     STACK_START_MODE_HELD: _ClassVar[StackStartMode]
     STACK_START_MODE_CHECK: _ClassVar[StackStartMode]
     STACK_START_MODE_LISTED: _ClassVar[StackStartMode]
+
+class MigrationFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_FAILURE_UNSPECIFIED: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_NONE: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_DOCKER: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_HELPER: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_STACK_UNKNOWN: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_STACK_HELD: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_HOLD_MISSING: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_RUNNING: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_STARTED_DURING_COPY: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_COPY: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_REPOSITORY: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_RESTIC: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_IMAGE_MISSING: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_NOT_IN_STACK: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_STREAM: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_UNEXPECTED_TAG: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_TAG_EXISTS: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_TAG_IN_USE: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_IMAGE_CORRUPT: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_LOAD: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_NETWORK_MISSING: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_NOT_PROBEABLE: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_CANCELLED: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_TIMED_OUT: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_JOURNAL: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_HOST_VIEW: _ClassVar[MigrationFailure]
+
+class MigrationPortHolder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_PORT_HOLDER_UNSPECIFIED: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_NONE: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_LISTENER: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_CONTAINER_RUNNING: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_CONTAINER_STOPPED: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_ADDRESS_MISSING: _ClassVar[MigrationPortHolder]
+    MIGRATION_PORT_HOLDER_NOT_AVAILABLE: _ClassVar[MigrationPortHolder]
+
+class MigrationNetworkStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_NETWORK_STATUS_UNSPECIFIED: _ClassVar[MigrationNetworkStatus]
+    MIGRATION_NETWORK_STATUS_ABSENT: _ClassVar[MigrationNetworkStatus]
+    MIGRATION_NETWORK_STATUS_SAME: _ClassVar[MigrationNetworkStatus]
+    MIGRATION_NETWORK_STATUS_LABELS_DIFFER: _ClassVar[MigrationNetworkStatus]
+    MIGRATION_NETWORK_STATUS_CONFLICT: _ClassVar[MigrationNetworkStatus]
+    MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP: _ClassVar[MigrationNetworkStatus]
+
+class MigrationParentStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_PARENT_STATUS_UNSPECIFIED: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_NOT_APPLICABLE: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_PRESENT: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_VLAN_CREATED: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_MISSING: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_BUSY: _ClassVar[MigrationParentStatus]
+    MIGRATION_PARENT_STATUS_SHARED_IDLE: _ClassVar[MigrationParentStatus]
+
+class MigrationImageAvailability(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED: _ClassVar[MigrationImageAvailability]
+    MIGRATION_IMAGE_AVAILABILITY_PULLABLE: _ClassVar[MigrationImageAvailability]
+    MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE: _ClassVar[MigrationImageAvailability]
+    MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE: _ClassVar[MigrationImageAvailability]
+
+class MigrationPathStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_PATH_STATUS_UNSPECIFIED: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_ABSENT: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_EMPTY: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_NON_EMPTY: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_OWN: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_FILE: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_SYSTEM: _ClassVar[MigrationPathStatus]
+    MIGRATION_PATH_STATUS_UNSUPPORTED: _ClassVar[MigrationPathStatus]
+
+class MigrationNameStatus(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_NAME_STATUS_UNSPECIFIED: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_FREE: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_TAKEN: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_VOLUME_EMPTY: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_VOLUME_OWN: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY: _ClassVar[MigrationNameStatus]
+    MIGRATION_NAME_STATUS_VOLUME_DIFFERS: _ClassVar[MigrationNameStatus]
+
+class MigrationCopyMode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    MIGRATION_COPY_MODE_UNSPECIFIED: _ClassVar[MigrationCopyMode]
+    MIGRATION_COPY_MODE_HOT: _ClassVar[MigrationCopyMode]
+    MIGRATION_COPY_MODE_FINAL: _ClassVar[MigrationCopyMode]
+
+class RemovedState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    REMOVED_STATE_UNSPECIFIED: _ClassVar[RemovedState]
+    REMOVED_STATE_REMOVED: _ClassVar[RemovedState]
+    REMOVED_STATE_ALREADY_GONE: _ClassVar[RemovedState]
+    REMOVED_STATE_KEPT: _ClassVar[RemovedState]
 REJECT_REASON_UNSPECIFIED: RejectReason
 REJECT_REASON_EXPIRED: RejectReason
 REJECT_REASON_DUPLICATE: RejectReason
@@ -329,6 +430,80 @@ STACK_START_MODE_UNSPECIFIED: StackStartMode
 STACK_START_MODE_HELD: StackStartMode
 STACK_START_MODE_CHECK: StackStartMode
 STACK_START_MODE_LISTED: StackStartMode
+MIGRATION_FAILURE_UNSPECIFIED: MigrationFailure
+MIGRATION_FAILURE_NONE: MigrationFailure
+MIGRATION_FAILURE_DOCKER: MigrationFailure
+MIGRATION_FAILURE_HELPER: MigrationFailure
+MIGRATION_FAILURE_STACK_UNKNOWN: MigrationFailure
+MIGRATION_FAILURE_STACK_HELD: MigrationFailure
+MIGRATION_FAILURE_HOLD_MISSING: MigrationFailure
+MIGRATION_FAILURE_RUNNING: MigrationFailure
+MIGRATION_FAILURE_STARTED_DURING_COPY: MigrationFailure
+MIGRATION_FAILURE_COPY: MigrationFailure
+MIGRATION_FAILURE_REPOSITORY: MigrationFailure
+MIGRATION_FAILURE_RESTIC: MigrationFailure
+MIGRATION_FAILURE_IMAGE_MISSING: MigrationFailure
+MIGRATION_FAILURE_NOT_IN_STACK: MigrationFailure
+MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY: MigrationFailure
+MIGRATION_FAILURE_STREAM: MigrationFailure
+MIGRATION_FAILURE_UNEXPECTED_TAG: MigrationFailure
+MIGRATION_FAILURE_TAG_EXISTS: MigrationFailure
+MIGRATION_FAILURE_TAG_IN_USE: MigrationFailure
+MIGRATION_FAILURE_IMAGE_CORRUPT: MigrationFailure
+MIGRATION_FAILURE_LOAD: MigrationFailure
+MIGRATION_FAILURE_NETWORK_MISSING: MigrationFailure
+MIGRATION_FAILURE_NOT_PROBEABLE: MigrationFailure
+MIGRATION_FAILURE_CANCELLED: MigrationFailure
+MIGRATION_FAILURE_TIMED_OUT: MigrationFailure
+MIGRATION_FAILURE_JOURNAL: MigrationFailure
+MIGRATION_FAILURE_HOST_VIEW: MigrationFailure
+MIGRATION_PORT_HOLDER_UNSPECIFIED: MigrationPortHolder
+MIGRATION_PORT_HOLDER_NONE: MigrationPortHolder
+MIGRATION_PORT_HOLDER_LISTENER: MigrationPortHolder
+MIGRATION_PORT_HOLDER_CONTAINER_RUNNING: MigrationPortHolder
+MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS: MigrationPortHolder
+MIGRATION_PORT_HOLDER_CONTAINER_STOPPED: MigrationPortHolder
+MIGRATION_PORT_HOLDER_ADDRESS_MISSING: MigrationPortHolder
+MIGRATION_PORT_HOLDER_NOT_AVAILABLE: MigrationPortHolder
+MIGRATION_NETWORK_STATUS_UNSPECIFIED: MigrationNetworkStatus
+MIGRATION_NETWORK_STATUS_ABSENT: MigrationNetworkStatus
+MIGRATION_NETWORK_STATUS_SAME: MigrationNetworkStatus
+MIGRATION_NETWORK_STATUS_LABELS_DIFFER: MigrationNetworkStatus
+MIGRATION_NETWORK_STATUS_CONFLICT: MigrationNetworkStatus
+MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP: MigrationNetworkStatus
+MIGRATION_PARENT_STATUS_UNSPECIFIED: MigrationParentStatus
+MIGRATION_PARENT_STATUS_NOT_APPLICABLE: MigrationParentStatus
+MIGRATION_PARENT_STATUS_PRESENT: MigrationParentStatus
+MIGRATION_PARENT_STATUS_VLAN_CREATED: MigrationParentStatus
+MIGRATION_PARENT_STATUS_MISSING: MigrationParentStatus
+MIGRATION_PARENT_STATUS_BUSY: MigrationParentStatus
+MIGRATION_PARENT_STATUS_SHARED_IDLE: MigrationParentStatus
+MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED: MigrationImageAvailability
+MIGRATION_IMAGE_AVAILABILITY_PULLABLE: MigrationImageAvailability
+MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE: MigrationImageAvailability
+MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE: MigrationImageAvailability
+MIGRATION_PATH_STATUS_UNSPECIFIED: MigrationPathStatus
+MIGRATION_PATH_STATUS_ABSENT: MigrationPathStatus
+MIGRATION_PATH_STATUS_EMPTY: MigrationPathStatus
+MIGRATION_PATH_STATUS_NON_EMPTY: MigrationPathStatus
+MIGRATION_PATH_STATUS_OWN: MigrationPathStatus
+MIGRATION_PATH_STATUS_FILE: MigrationPathStatus
+MIGRATION_PATH_STATUS_SYSTEM: MigrationPathStatus
+MIGRATION_PATH_STATUS_UNSUPPORTED: MigrationPathStatus
+MIGRATION_NAME_STATUS_UNSPECIFIED: MigrationNameStatus
+MIGRATION_NAME_STATUS_FREE: MigrationNameStatus
+MIGRATION_NAME_STATUS_TAKEN: MigrationNameStatus
+MIGRATION_NAME_STATUS_VOLUME_EMPTY: MigrationNameStatus
+MIGRATION_NAME_STATUS_VOLUME_OWN: MigrationNameStatus
+MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY: MigrationNameStatus
+MIGRATION_NAME_STATUS_VOLUME_DIFFERS: MigrationNameStatus
+MIGRATION_COPY_MODE_UNSPECIFIED: MigrationCopyMode
+MIGRATION_COPY_MODE_HOT: MigrationCopyMode
+MIGRATION_COPY_MODE_FINAL: MigrationCopyMode
+REMOVED_STATE_UNSPECIFIED: RemovedState
+REMOVED_STATE_REMOVED: RemovedState
+REMOVED_STATE_ALREADY_GONE: RemovedState
+REMOVED_STATE_KEPT: RemovedState
 
 class Frame(_message.Message):
     __slots__ = ("hello", "heartbeat", "inventory", "operation_accepted", "operation_rejected", "progress", "log_lines", "operation_result", "resync", "certificate_renewal_request", "certificate_installed", "welcome", "refused", "operation", "cancel", "new_certificate", "log_ack", "backup_step_event", "backup_result_ack")
@@ -373,7 +548,7 @@ class Frame(_message.Message):
     def __init__(self, hello: _Optional[_Union[Hello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., inventory: _Optional[_Union[Inventory, _Mapping]] = ..., operation_accepted: _Optional[_Union[OperationAccepted, _Mapping]] = ..., operation_rejected: _Optional[_Union[OperationRejected, _Mapping]] = ..., progress: _Optional[_Union[Progress, _Mapping]] = ..., log_lines: _Optional[_Union[LogLines, _Mapping]] = ..., operation_result: _Optional[_Union[OperationResult, _Mapping]] = ..., resync: _Optional[_Union[Resync, _Mapping]] = ..., certificate_renewal_request: _Optional[_Union[CertificateRenewalRequest, _Mapping]] = ..., certificate_installed: _Optional[_Union[CertificateInstalled, _Mapping]] = ..., welcome: _Optional[_Union[Welcome, _Mapping]] = ..., refused: _Optional[_Union[Refused, _Mapping]] = ..., operation: _Optional[_Union[Operation, _Mapping]] = ..., cancel: _Optional[_Union[Cancel, _Mapping]] = ..., new_certificate: _Optional[_Union[NewCertificate, _Mapping]] = ..., log_ack: _Optional[_Union[LogAck, _Mapping]] = ..., backup_step_event: _Optional[_Union[BackupStepEvent, _Mapping]] = ..., backup_result_ack: _Optional[_Union[BackupResultAck, _Mapping]] = ...) -> None: ...
 
 class Hello(_message.Message):
-    __slots__ = ("agent_version", "protocol_versions", "node_name", "docker_version", "docker_engine_id", "docker_api_version", "architecture")
+    __slots__ = ("agent_version", "protocol_versions", "node_name", "docker_version", "docker_engine_id", "docker_api_version", "architecture", "operation_types")
     AGENT_VERSION_FIELD_NUMBER: _ClassVar[int]
     PROTOCOL_VERSIONS_FIELD_NUMBER: _ClassVar[int]
     NODE_NAME_FIELD_NUMBER: _ClassVar[int]
@@ -381,6 +556,7 @@ class Hello(_message.Message):
     DOCKER_ENGINE_ID_FIELD_NUMBER: _ClassVar[int]
     DOCKER_API_VERSION_FIELD_NUMBER: _ClassVar[int]
     ARCHITECTURE_FIELD_NUMBER: _ClassVar[int]
+    OPERATION_TYPES_FIELD_NUMBER: _ClassVar[int]
     agent_version: str
     protocol_versions: _containers.RepeatedScalarFieldContainer[int]
     node_name: str
@@ -388,7 +564,8 @@ class Hello(_message.Message):
     docker_engine_id: str
     docker_api_version: str
     architecture: str
-    def __init__(self, agent_version: _Optional[str] = ..., protocol_versions: _Optional[_Iterable[int]] = ..., node_name: _Optional[str] = ..., docker_version: _Optional[str] = ..., docker_engine_id: _Optional[str] = ..., docker_api_version: _Optional[str] = ..., architecture: _Optional[str] = ...) -> None: ...
+    operation_types: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, agent_version: _Optional[str] = ..., protocol_versions: _Optional[_Iterable[int]] = ..., node_name: _Optional[str] = ..., docker_version: _Optional[str] = ..., docker_engine_id: _Optional[str] = ..., docker_api_version: _Optional[str] = ..., architecture: _Optional[str] = ..., operation_types: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class Heartbeat(_message.Message):
     __slots__ = ("docker", "current_operation_id", "agent_time_unix_ms")
@@ -497,7 +674,7 @@ class LogLine(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., at_unix_ms: _Optional[int] = ..., level: _Optional[_Union[LogLevel, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class OperationResult(_message.Message):
-    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check")
+    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
@@ -515,6 +692,13 @@ class OperationResult(_message.Message):
     STACK_START_FIELD_NUMBER: _ClassVar[int]
     RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_SOURCE_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_COPY_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_EXPORT_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_IMPORT_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_ADDRESS_PROBE_FIELD_NUMBER: _ClassVar[int]
+    STACK_REMOVE_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     outcome: OperationOutcome
     detail: str
@@ -532,7 +716,14 @@ class OperationResult(_message.Message):
     stack_start: StackStartResult
     restore_data_check: RestoreDataResult
     restore_stack_check: RestoreStackRecreateResult
-    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopResult, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartResult, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ...) -> None: ...
+    migration_source_check: MigrationSourceCheckResult
+    migration_check: MigrationCheckResult
+    migration_copy: MigrationCopyResult
+    image_export: ImageExportResult
+    image_import: ImageImportResult
+    network_address_probe: NetworkAddressProbeResult
+    stack_remove: StackRemoveResult
+    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopResult, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartResult, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckResult, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckResult, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyResult, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportResult, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportResult, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeResult, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveResult, _Mapping]] = ...) -> None: ...
 
 class Resync(_message.Message):
     __slots__ = ("entries",)
@@ -600,7 +791,7 @@ class Refused(_message.Message):
     def __init__(self, reason: _Optional[_Union[RefusedReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Operation(_message.Message):
-    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check")
+    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
@@ -618,6 +809,13 @@ class Operation(_message.Message):
     STACK_START_FIELD_NUMBER: _ClassVar[int]
     RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_SOURCE_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_CHECK_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_COPY_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_EXPORT_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_IMPORT_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_ADDRESS_PROBE_FIELD_NUMBER: _ClassVar[int]
+    STACK_REMOVE_FIELD_NUMBER: _ClassVar[int]
     operation_id: str
     type: str
     deadline_unix_ms: int
@@ -635,7 +833,14 @@ class Operation(_message.Message):
     stack_start: StackStartParams
     restore_data_check: RestoreDataParams
     restore_stack_check: RestoreStackRecreateParams
-    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopParams, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartParams, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ...) -> None: ...
+    migration_source_check: MigrationSourceCheckParams
+    migration_check: MigrationCheckParams
+    migration_copy: MigrationCopyParams
+    image_export: ImageExportParams
+    image_import: ImageImportParams
+    network_address_probe: NetworkAddressProbeParams
+    stack_remove: StackRemoveParams
+    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopParams, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartParams, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckParams, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckParams, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyParams, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportParams, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportParams, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeParams, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveParams, _Mapping]] = ...) -> None: ...
 
 class Cancel(_message.Message):
     __slots__ = ("operation_id",)
@@ -830,14 +1035,23 @@ class InvNetwork(_message.Message):
     def __init__(self, id: _Optional[str] = ..., name: _Optional[str] = ..., driver: _Optional[str] = ..., scope: _Optional[str] = ..., internal: _Optional[bool] = ..., attachable: _Optional[bool] = ..., enable_ipv6: _Optional[bool] = ..., compose_project: _Optional[str] = ..., compose_network: _Optional[str] = ..., ipam: _Optional[_Iterable[_Union[IpamPool, _Mapping]]] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class IpamPool(_message.Message):
-    __slots__ = ("subnet", "gateway", "ip_range")
+    __slots__ = ("subnet", "gateway", "ip_range", "aux_addresses")
+    class AuxAddressesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
     SUBNET_FIELD_NUMBER: _ClassVar[int]
     GATEWAY_FIELD_NUMBER: _ClassVar[int]
     IP_RANGE_FIELD_NUMBER: _ClassVar[int]
+    AUX_ADDRESSES_FIELD_NUMBER: _ClassVar[int]
     subnet: str
     gateway: str
     ip_range: str
-    def __init__(self, subnet: _Optional[str] = ..., gateway: _Optional[str] = ..., ip_range: _Optional[str] = ...) -> None: ...
+    aux_addresses: _containers.ScalarMap[str, str]
+    def __init__(self, subnet: _Optional[str] = ..., gateway: _Optional[str] = ..., ip_range: _Optional[str] = ..., aux_addresses: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class InvImage(_message.Message):
     __slots__ = ("id", "repo_tags", "repo_digests", "origin", "created_unix_ms", "size_bytes")
@@ -1106,7 +1320,7 @@ class RestoreVolumeCreateResult(_message.Message):
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., created: _Optional[bool] = ..., existed: _Optional[bool] = ..., labels_differ: _Optional[bool] = ...) -> None: ...
 
 class RestoreNetworkCreateParams(_message.Message):
-    __slots__ = ("name", "driver", "options", "labels", "internal", "attachable", "enable_ipv6", "ipam_driver", "ipam")
+    __slots__ = ("name", "driver", "options", "labels", "internal", "attachable", "enable_ipv6", "ipam_driver", "ipam", "enable_ipv4")
     class OptionsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -1130,6 +1344,7 @@ class RestoreNetworkCreateParams(_message.Message):
     ENABLE_IPV6_FIELD_NUMBER: _ClassVar[int]
     IPAM_DRIVER_FIELD_NUMBER: _ClassVar[int]
     IPAM_FIELD_NUMBER: _ClassVar[int]
+    ENABLE_IPV4_FIELD_NUMBER: _ClassVar[int]
     name: str
     driver: str
     options: _containers.ScalarMap[str, str]
@@ -1139,7 +1354,8 @@ class RestoreNetworkCreateParams(_message.Message):
     enable_ipv6: bool
     ipam_driver: str
     ipam: _containers.RepeatedCompositeFieldContainer[IpamPool]
-    def __init__(self, name: _Optional[str] = ..., driver: _Optional[str] = ..., options: _Optional[_Mapping[str, str]] = ..., labels: _Optional[_Mapping[str, str]] = ..., internal: _Optional[bool] = ..., attachable: _Optional[bool] = ..., enable_ipv6: _Optional[bool] = ..., ipam_driver: _Optional[str] = ..., ipam: _Optional[_Iterable[_Union[IpamPool, _Mapping]]] = ...) -> None: ...
+    enable_ipv4: bool
+    def __init__(self, name: _Optional[str] = ..., driver: _Optional[str] = ..., options: _Optional[_Mapping[str, str]] = ..., labels: _Optional[_Mapping[str, str]] = ..., internal: _Optional[bool] = ..., attachable: _Optional[bool] = ..., enable_ipv6: _Optional[bool] = ..., ipam_driver: _Optional[str] = ..., ipam: _Optional[_Iterable[_Union[IpamPool, _Mapping]]] = ..., enable_ipv4: _Optional[bool] = ...) -> None: ...
 
 class RestoreNetworkCreateResult(_message.Message):
     __slots__ = ("failure", "created", "existed", "differences", "labels_differ")
@@ -1444,3 +1660,427 @@ class StackHoldState(_message.Message):
     healthy: bool
     running: _containers.RepeatedScalarFieldContainer[str]
     def __init__(self, hold_operation_id: _Optional[str] = ..., stack_key: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., state: _Optional[str] = ..., released_by: _Optional[str] = ..., released_at_unix_ms: _Optional[int] = ..., healthy: _Optional[bool] = ..., running: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MigrationSourceCheckParams(_message.Message):
+    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "timeout_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    STACK_ID_FIELD_NUMBER: _ClassVar[int]
+    VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    BINDS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    stack_id: str
+    volumes: _containers.RepeatedScalarFieldContainer[str]
+    binds: _containers.RepeatedScalarFieldContainer[str]
+    timeout_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class MigrationItemSize(_message.Message):
+    __slots__ = ("kind", "name", "bytes", "files", "measured", "is_file")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    FILES_FIELD_NUMBER: _ClassVar[int]
+    MEASURED_FIELD_NUMBER: _ClassVar[int]
+    IS_FILE_FIELD_NUMBER: _ClassVar[int]
+    kind: RestoreItemKind
+    name: str
+    bytes: int
+    files: int
+    measured: bool
+    is_file: bool
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., name: _Optional[str] = ..., bytes: _Optional[int] = ..., files: _Optional[int] = ..., measured: _Optional[bool] = ..., is_file: _Optional[bool] = ...) -> None: ...
+
+class MigrationNetwork(_message.Message):
+    __slots__ = ("spec", "external", "containers")
+    SPEC_FIELD_NUMBER: _ClassVar[int]
+    EXTERNAL_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    spec: RestoreNetworkCreateParams
+    external: bool
+    containers: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, spec: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., external: _Optional[bool] = ..., containers: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MigrationFixedAddress(_message.Message):
+    __slots__ = ("container", "network", "ipv4", "ipv6")
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    IPV4_FIELD_NUMBER: _ClassVar[int]
+    IPV6_FIELD_NUMBER: _ClassVar[int]
+    container: str
+    network: str
+    ipv4: str
+    ipv6: str
+    def __init__(self, container: _Optional[str] = ..., network: _Optional[str] = ..., ipv4: _Optional[str] = ..., ipv6: _Optional[str] = ...) -> None: ...
+
+class MigrationImageFact(_message.Message):
+    __slots__ = ("reference", "image_id", "repo_digests", "size_bytes", "os", "architecture", "variant", "origin", "containers", "matches_containers")
+    REFERENCE_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    REPO_DIGESTS_FIELD_NUMBER: _ClassVar[int]
+    SIZE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    OS_FIELD_NUMBER: _ClassVar[int]
+    ARCHITECTURE_FIELD_NUMBER: _ClassVar[int]
+    VARIANT_FIELD_NUMBER: _ClassVar[int]
+    ORIGIN_FIELD_NUMBER: _ClassVar[int]
+    CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    MATCHES_CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    reference: str
+    image_id: str
+    repo_digests: _containers.RepeatedScalarFieldContainer[str]
+    size_bytes: int
+    os: str
+    architecture: str
+    variant: str
+    origin: ImageOrigin
+    containers: _containers.RepeatedScalarFieldContainer[str]
+    matches_containers: bool
+    def __init__(self, reference: _Optional[str] = ..., image_id: _Optional[str] = ..., repo_digests: _Optional[_Iterable[str]] = ..., size_bytes: _Optional[int] = ..., os: _Optional[str] = ..., architecture: _Optional[str] = ..., variant: _Optional[str] = ..., origin: _Optional[_Union[ImageOrigin, str]] = ..., containers: _Optional[_Iterable[str]] = ..., matches_containers: _Optional[bool] = ...) -> None: ...
+
+class MigrationSourceCheckResult(_message.Message):
+    __slots__ = ("failure", "items", "networks", "fixed_addresses", "images", "platform", "host_network_containers")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    FIXED_ADDRESSES_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    PLATFORM_FIELD_NUMBER: _ClassVar[int]
+    HOST_NETWORK_CONTAINERS_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    items: _containers.RepeatedCompositeFieldContainer[MigrationItemSize]
+    networks: _containers.RepeatedCompositeFieldContainer[MigrationNetwork]
+    fixed_addresses: _containers.RepeatedCompositeFieldContainer[MigrationFixedAddress]
+    images: _containers.RepeatedCompositeFieldContainer[MigrationImageFact]
+    platform: str
+    host_network_containers: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., items: _Optional[_Iterable[_Union[MigrationItemSize, _Mapping]]] = ..., networks: _Optional[_Iterable[_Union[MigrationNetwork, _Mapping]]] = ..., fixed_addresses: _Optional[_Iterable[_Union[MigrationFixedAddress, _Mapping]]] = ..., images: _Optional[_Iterable[_Union[MigrationImageFact, _Mapping]]] = ..., platform: _Optional[str] = ..., host_network_containers: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MigrationNetworkCheck(_message.Message):
+    __slots__ = ("spec", "parent_override", "fixed_ipv4", "fixed_ipv6")
+    SPEC_FIELD_NUMBER: _ClassVar[int]
+    PARENT_OVERRIDE_FIELD_NUMBER: _ClassVar[int]
+    FIXED_IPV4_FIELD_NUMBER: _ClassVar[int]
+    FIXED_IPV6_FIELD_NUMBER: _ClassVar[int]
+    spec: RestoreNetworkCreateParams
+    parent_override: str
+    fixed_ipv4: _containers.RepeatedScalarFieldContainer[str]
+    fixed_ipv6: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, spec: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., parent_override: _Optional[str] = ..., fixed_ipv4: _Optional[_Iterable[str]] = ..., fixed_ipv6: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MigrationSpaceItem(_message.Message):
+    __slots__ = ("kind", "name", "bytes")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    name: str
+    bytes: int
+    def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., bytes: _Optional[int] = ...) -> None: ...
+
+class MigrationCheckParams(_message.Message):
+    __slots__ = ("project_key", "container_names", "volumes", "bind_paths", "ports", "networks", "image_refs", "space", "own_migration_ids", "own_paths", "timeout_s")
+    PROJECT_KEY_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_NAMES_FIELD_NUMBER: _ClassVar[int]
+    VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    BIND_PATHS_FIELD_NUMBER: _ClassVar[int]
+    PORTS_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_REFS_FIELD_NUMBER: _ClassVar[int]
+    SPACE_FIELD_NUMBER: _ClassVar[int]
+    OWN_MIGRATION_IDS_FIELD_NUMBER: _ClassVar[int]
+    OWN_PATHS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    project_key: str
+    container_names: _containers.RepeatedScalarFieldContainer[str]
+    volumes: _containers.RepeatedCompositeFieldContainer[RestoreVolumeCreateParams]
+    bind_paths: _containers.RepeatedScalarFieldContainer[str]
+    ports: _containers.RepeatedCompositeFieldContainer[PublishedPort]
+    networks: _containers.RepeatedCompositeFieldContainer[MigrationNetworkCheck]
+    image_refs: _containers.RepeatedScalarFieldContainer[str]
+    space: _containers.RepeatedCompositeFieldContainer[MigrationSpaceItem]
+    own_migration_ids: _containers.RepeatedScalarFieldContainer[str]
+    own_paths: _containers.RepeatedScalarFieldContainer[str]
+    timeout_s: int
+    def __init__(self, project_key: _Optional[str] = ..., container_names: _Optional[_Iterable[str]] = ..., volumes: _Optional[_Iterable[_Union[RestoreVolumeCreateParams, _Mapping]]] = ..., bind_paths: _Optional[_Iterable[str]] = ..., ports: _Optional[_Iterable[_Union[PublishedPort, _Mapping]]] = ..., networks: _Optional[_Iterable[_Union[MigrationNetworkCheck, _Mapping]]] = ..., image_refs: _Optional[_Iterable[str]] = ..., space: _Optional[_Iterable[_Union[MigrationSpaceItem, _Mapping]]] = ..., own_migration_ids: _Optional[_Iterable[str]] = ..., own_paths: _Optional[_Iterable[str]] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class MigrationPortState(_message.Message):
+    __slots__ = ("port", "holder", "container")
+    PORT_FIELD_NUMBER: _ClassVar[int]
+    HOLDER_FIELD_NUMBER: _ClassVar[int]
+    CONTAINER_FIELD_NUMBER: _ClassVar[int]
+    port: PublishedPort
+    holder: MigrationPortHolder
+    container: str
+    def __init__(self, port: _Optional[_Union[PublishedPort, _Mapping]] = ..., holder: _Optional[_Union[MigrationPortHolder, str]] = ..., container: _Optional[str] = ...) -> None: ...
+
+class MigrationNetworkState(_message.Message):
+    __slots__ = ("name", "status", "differences", "overlaps_with", "parent_status", "parent", "addresses_probeable")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    DIFFERENCES_FIELD_NUMBER: _ClassVar[int]
+    OVERLAPS_WITH_FIELD_NUMBER: _ClassVar[int]
+    PARENT_STATUS_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
+    ADDRESSES_PROBEABLE_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    status: MigrationNetworkStatus
+    differences: _containers.RepeatedScalarFieldContainer[str]
+    overlaps_with: str
+    parent_status: MigrationParentStatus
+    parent: str
+    addresses_probeable: bool
+    def __init__(self, name: _Optional[str] = ..., status: _Optional[_Union[MigrationNetworkStatus, str]] = ..., differences: _Optional[_Iterable[str]] = ..., overlaps_with: _Optional[str] = ..., parent_status: _Optional[_Union[MigrationParentStatus, str]] = ..., parent: _Optional[str] = ..., addresses_probeable: _Optional[bool] = ...) -> None: ...
+
+class MigrationImageState(_message.Message):
+    __slots__ = ("reference", "availability", "registry_digest", "present", "present_image_id", "used_by")
+    REFERENCE_FIELD_NUMBER: _ClassVar[int]
+    AVAILABILITY_FIELD_NUMBER: _ClassVar[int]
+    REGISTRY_DIGEST_FIELD_NUMBER: _ClassVar[int]
+    PRESENT_FIELD_NUMBER: _ClassVar[int]
+    PRESENT_IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    USED_BY_FIELD_NUMBER: _ClassVar[int]
+    reference: str
+    availability: MigrationImageAvailability
+    registry_digest: str
+    present: bool
+    present_image_id: str
+    used_by: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, reference: _Optional[str] = ..., availability: _Optional[_Union[MigrationImageAvailability, str]] = ..., registry_digest: _Optional[str] = ..., present: _Optional[bool] = ..., present_image_id: _Optional[str] = ..., used_by: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class MigrationPathState(_message.Message):
+    __slots__ = ("path", "status")
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    status: MigrationPathStatus
+    def __init__(self, path: _Optional[str] = ..., status: _Optional[_Union[MigrationPathStatus, str]] = ...) -> None: ...
+
+class MigrationNameState(_message.Message):
+    __slots__ = ("kind", "name", "status", "own_migration_id")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    OWN_MIGRATION_ID_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    name: str
+    status: MigrationNameStatus
+    own_migration_id: str
+    def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., status: _Optional[_Union[MigrationNameStatus, str]] = ..., own_migration_id: _Optional[str] = ...) -> None: ...
+
+class MigrationFilesystem(_message.Message):
+    __slots__ = ("items", "need_bytes", "free_bytes", "measured")
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    NEED_BYTES_FIELD_NUMBER: _ClassVar[int]
+    FREE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    MEASURED_FIELD_NUMBER: _ClassVar[int]
+    items: _containers.RepeatedScalarFieldContainer[str]
+    need_bytes: int
+    free_bytes: int
+    measured: bool
+    def __init__(self, items: _Optional[_Iterable[str]] = ..., need_bytes: _Optional[int] = ..., free_bytes: _Optional[int] = ..., measured: _Optional[bool] = ...) -> None: ...
+
+class MigrationCheckResult(_message.Message):
+    __slots__ = ("failure", "platform", "ports", "networks", "interfaces", "images", "names", "paths", "filesystems", "host_view")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    PLATFORM_FIELD_NUMBER: _ClassVar[int]
+    PORTS_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    INTERFACES_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    NAMES_FIELD_NUMBER: _ClassVar[int]
+    PATHS_FIELD_NUMBER: _ClassVar[int]
+    FILESYSTEMS_FIELD_NUMBER: _ClassVar[int]
+    HOST_VIEW_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    platform: str
+    ports: _containers.RepeatedCompositeFieldContainer[MigrationPortState]
+    networks: _containers.RepeatedCompositeFieldContainer[MigrationNetworkState]
+    interfaces: _containers.RepeatedScalarFieldContainer[str]
+    images: _containers.RepeatedCompositeFieldContainer[MigrationImageState]
+    names: _containers.RepeatedCompositeFieldContainer[MigrationNameState]
+    paths: _containers.RepeatedCompositeFieldContainer[MigrationPathState]
+    filesystems: _containers.RepeatedCompositeFieldContainer[MigrationFilesystem]
+    host_view: bool
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., platform: _Optional[str] = ..., ports: _Optional[_Iterable[_Union[MigrationPortState, _Mapping]]] = ..., networks: _Optional[_Iterable[_Union[MigrationNetworkState, _Mapping]]] = ..., interfaces: _Optional[_Iterable[str]] = ..., images: _Optional[_Iterable[_Union[MigrationImageState, _Mapping]]] = ..., names: _Optional[_Iterable[_Union[MigrationNameState, _Mapping]]] = ..., paths: _Optional[_Iterable[_Union[MigrationPathState, _Mapping]]] = ..., filesystems: _Optional[_Iterable[_Union[MigrationFilesystem, _Mapping]]] = ..., host_view: _Optional[bool] = ...) -> None: ...
+
+class MigrationCopyParams(_message.Message):
+    __slots__ = ("backup", "mode", "hold_operation_id", "migration_id")
+    BACKUP_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    HOLD_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_ID_FIELD_NUMBER: _ClassVar[int]
+    backup: BackupParams
+    mode: MigrationCopyMode
+    hold_operation_id: str
+    migration_id: str
+    def __init__(self, backup: _Optional[_Union[BackupParams, _Mapping]] = ..., mode: _Optional[_Union[MigrationCopyMode, str]] = ..., hold_operation_id: _Optional[str] = ..., migration_id: _Optional[str] = ...) -> None: ...
+
+class MigrationCopyResult(_message.Message):
+    __slots__ = ("failure", "copy")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    COPY_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    copy: BackupResult
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., copy: _Optional[_Union[BackupResult, _Mapping]] = ...) -> None: ...
+
+class ImageExportParams(_message.Message):
+    __slots__ = ("stack_key", "stack_id", "repository", "references", "platform", "timeout_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    STACK_ID_FIELD_NUMBER: _ClassVar[int]
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    REFERENCES_FIELD_NUMBER: _ClassVar[int]
+    PLATFORM_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    stack_id: str
+    repository: RestoreRepository
+    references: _containers.RepeatedScalarFieldContainer[str]
+    platform: str
+    timeout_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., references: _Optional[_Iterable[str]] = ..., platform: _Optional[str] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class ImageExported(_message.Message):
+    __slots__ = ("reference", "image_id", "tar_bytes", "sha256", "snapshot_id", "data_added", "failure")
+    REFERENCE_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    TAR_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_ADDED_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    reference: str
+    image_id: str
+    tar_bytes: int
+    sha256: str
+    snapshot_id: str
+    data_added: int
+    failure: MigrationFailure
+    def __init__(self, reference: _Optional[str] = ..., image_id: _Optional[str] = ..., tar_bytes: _Optional[int] = ..., sha256: _Optional[str] = ..., snapshot_id: _Optional[str] = ..., data_added: _Optional[int] = ..., failure: _Optional[_Union[MigrationFailure, str]] = ...) -> None: ...
+
+class ImageExportResult(_message.Message):
+    __slots__ = ("failure", "images")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    images: _containers.RepeatedCompositeFieldContainer[ImageExported]
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., images: _Optional[_Iterable[_Union[ImageExported, _Mapping]]] = ...) -> None: ...
+
+class ImageImportItem(_message.Message):
+    __slots__ = ("snapshot_id", "source_image_id", "references", "tar_bytes", "sha256", "replace_tag")
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    REFERENCES_FIELD_NUMBER: _ClassVar[int]
+    TAR_BYTES_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    REPLACE_TAG_FIELD_NUMBER: _ClassVar[int]
+    snapshot_id: str
+    source_image_id: str
+    references: _containers.RepeatedScalarFieldContainer[str]
+    tar_bytes: int
+    sha256: str
+    replace_tag: bool
+    def __init__(self, snapshot_id: _Optional[str] = ..., source_image_id: _Optional[str] = ..., references: _Optional[_Iterable[str]] = ..., tar_bytes: _Optional[int] = ..., sha256: _Optional[str] = ..., replace_tag: _Optional[bool] = ...) -> None: ...
+
+class ImageImportParams(_message.Message):
+    __slots__ = ("repository", "images", "platform", "timeout_s")
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    PLATFORM_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    repository: RestoreRepository
+    images: _containers.RepeatedCompositeFieldContainer[ImageImportItem]
+    platform: str
+    timeout_s: int
+    def __init__(self, repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., images: _Optional[_Iterable[_Union[ImageImportItem, _Mapping]]] = ..., platform: _Optional[str] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class ImageImported(_message.Message):
+    __slots__ = ("snapshot_id", "references", "image_id", "loaded", "failure")
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    REFERENCES_FIELD_NUMBER: _ClassVar[int]
+    IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    LOADED_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    snapshot_id: str
+    references: _containers.RepeatedScalarFieldContainer[str]
+    image_id: str
+    loaded: bool
+    failure: MigrationFailure
+    def __init__(self, snapshot_id: _Optional[str] = ..., references: _Optional[_Iterable[str]] = ..., image_id: _Optional[str] = ..., loaded: _Optional[bool] = ..., failure: _Optional[_Union[MigrationFailure, str]] = ...) -> None: ...
+
+class ImageImportResult(_message.Message):
+    __slots__ = ("failure", "images")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    IMAGES_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    images: _containers.RepeatedCompositeFieldContainer[ImageImported]
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., images: _Optional[_Iterable[_Union[ImageImported, _Mapping]]] = ...) -> None: ...
+
+class NetworkAddressProbeParams(_message.Message):
+    __slots__ = ("network", "ipv4", "timeout_s")
+    NETWORK_FIELD_NUMBER: _ClassVar[int]
+    IPV4_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    network: str
+    ipv4: _containers.RepeatedScalarFieldContainer[str]
+    timeout_s: int
+    def __init__(self, network: _Optional[str] = ..., ipv4: _Optional[_Iterable[str]] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class AddressProbeAnswer(_message.Message):
+    __slots__ = ("ipv4", "answered", "mac")
+    IPV4_FIELD_NUMBER: _ClassVar[int]
+    ANSWERED_FIELD_NUMBER: _ClassVar[int]
+    MAC_FIELD_NUMBER: _ClassVar[int]
+    ipv4: str
+    answered: bool
+    mac: str
+    def __init__(self, ipv4: _Optional[str] = ..., answered: _Optional[bool] = ..., mac: _Optional[str] = ...) -> None: ...
+
+class NetworkAddressProbeResult(_message.Message):
+    __slots__ = ("failure", "answers")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    ANSWERS_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    answers: _containers.RepeatedCompositeFieldContainer[AddressProbeAnswer]
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., answers: _Optional[_Iterable[_Union[AddressProbeAnswer, _Mapping]]] = ...) -> None: ...
+
+class StackRemoveParams(_message.Message):
+    __slots__ = ("stack_key", "stack_id", "hold_operation_id", "volumes", "networks", "remove_project_networks", "migration_id", "timeout_s")
+    STACK_KEY_FIELD_NUMBER: _ClassVar[int]
+    STACK_ID_FIELD_NUMBER: _ClassVar[int]
+    HOLD_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
+    VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_PROJECT_NETWORKS_FIELD_NUMBER: _ClassVar[int]
+    MIGRATION_ID_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    stack_key: str
+    stack_id: str
+    hold_operation_id: str
+    volumes: _containers.RepeatedScalarFieldContainer[str]
+    networks: _containers.RepeatedScalarFieldContainer[str]
+    remove_project_networks: bool
+    migration_id: str
+    timeout_s: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., hold_operation_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., networks: _Optional[_Iterable[str]] = ..., remove_project_networks: _Optional[bool] = ..., migration_id: _Optional[str] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class RemovedObject(_message.Message):
+    __slots__ = ("kind", "name", "state", "reason")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    kind: str
+    name: str
+    state: RemovedState
+    reason: str
+    def __init__(self, kind: _Optional[str] = ..., name: _Optional[str] = ..., state: _Optional[_Union[RemovedState, str]] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class StackRemoveResult(_message.Message):
+    __slots__ = ("failure", "objects", "hold_released")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    OBJECTS_FIELD_NUMBER: _ClassVar[int]
+    HOLD_RELEASED_FIELD_NUMBER: _ClassVar[int]
+    failure: MigrationFailure
+    objects: _containers.RepeatedCompositeFieldContainer[RemovedObject]
+    hold_released: bool
+    def __init__(self, failure: _Optional[_Union[MigrationFailure, str]] = ..., objects: _Optional[_Iterable[_Union[RemovedObject, _Mapping]]] = ..., hold_released: _Optional[bool] = ...) -> None: ...

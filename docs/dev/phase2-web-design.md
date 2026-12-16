@@ -1,5 +1,9 @@
 # Phase 2 web design: stack migration
 
+> **Superseded in part by `docs/dev/phase2-design.md`** (the single phase 2 contract: names,
+> field numbers, check ids, API, data model). Where they differ, that document wins; its
+> "Decisions" P1–P30 list what changed here. This document stays as rationale and evidence.
+
 The web side of phase 2 (specification, "Migration", "Web interface" and the phase 2 proofs):
 the migration wizard, where it is reached from, the list of migrations, the Overview card, the
 texts in English and Italian, accessibility, the phone layout and the browser test additions.

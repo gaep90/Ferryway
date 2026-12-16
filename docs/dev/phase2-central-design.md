@@ -1,5 +1,9 @@
 # Phase 2 design – stack migration (central)
 
+> **Superseded in part by `docs/dev/phase2-design.md`** (the single phase 2 contract: names,
+> field numbers, check ids, API, data model). Where they differ, that document wins; its
+> "Decisions" P1–P30 list what changed here. This document stays as rationale and evidence.
+
 Contract for phase 2, central side. Behaviour source: the specification, sections "Migrazione"
 (phases A–D, rollback, single-node guarantee, networks, images), "Modello dei dati" (migration
 entity, copy kinds), "Pianificazione" (one long operation per node, locks), "Conservazione"

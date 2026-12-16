@@ -1,5 +1,9 @@
 # Phase 2 design – migration, agent side
 
+> **Superseded in part by `docs/dev/phase2-design.md`** (the single phase 2 contract: names,
+> field numbers, check ids, API, data model). Where they differ, that document wins; its
+> "Decisions" P1–P30 list what changed here. This document stays as rationale and evidence.
+
 This is the agent's part of migration (phase 2).
 
 **Behaviour sources in the specification**
