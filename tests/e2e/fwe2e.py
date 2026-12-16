@@ -180,7 +180,7 @@ class Api:
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
         )
         self.answers: list[tuple[str, str]] = []
-        self.statuses: list[int] = []  # the status of each kept answer, same order
+        self.last_status = 0  # status of the last answer (the crawl of P17 records it)
 
     def call(
         self,
@@ -211,7 +211,7 @@ class Api:
             raise CentralDownError(f"{method} {path}: no answer from the central ({err})") from None
         if not clear:
             self.answers.append((f"{method} {path}", text))
-            self.statuses.append(status)
+        self.last_status = status
         wanted = (expect,) if isinstance(expect, int) else expect
         if status not in wanted:
             raise ApiError(method, path, status, text)

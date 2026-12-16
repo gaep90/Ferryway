@@ -195,9 +195,8 @@ def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
                 path = url.removeprefix("/api/v1")
                 if query:
                     path += "?" + urllib.parse.urlencode(query)
-                before = len(api.answers)
                 text = api.call("GET", path, expect=ANY_STATUS, raw=True)
-                status = _status(api, before)
+                status = api.last_status
                 urls[route], statuses[route] = path, status
                 progressed = True
                 try:
@@ -209,10 +208,6 @@ def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
         if not progressed:
             break
     return urls, {**statuses, **dict.fromkeys(set(routes) - set(urls), 0)}
-
-
-def _status(api: Api, before: int) -> int:
-    return api.statuses[before] if len(api.statuses) > before else 0
 
 
 def observer(ctx: "Ctx") -> Api:
@@ -246,9 +241,8 @@ def crawl_both(ctx: "Ctx", full_run: bool) -> None:
         assert ok >= len(reached) * 2 // 3, statuses
     obs = observer(ctx)
     for route, path in urls.items():
-        before = len(obs.answers)
         obs.call("GET", path, expect=ANY_STATUS, raw=True)
-        status = _status(obs, before)
+        status = obs.last_status
         assert status < 500, (route, status)
     ctx.api.answers += obs.answers
     log(
