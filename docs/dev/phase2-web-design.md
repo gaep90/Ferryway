@@ -76,8 +76,10 @@ New files (web):
   thing. This differs from the restore wizard, whose steps 1 to 3 are local state, because a
   restore plan lives minutes and a migration days.
 - **Navigation entry:** one item in `NAV` (`lib/navigation.ts`), group Work, after Restore:
-  `{ name: "migrations", label: "nav.migration", icon: ArrowRightLeft, prefix: true }`. The top
-  bar of 16 Dec reads `NAV`; nothing else of the shell changes. `prefix: true` keeps the entry
+  `{ name: "migrations", label: "nav.migration", icon: ArrowRightLeft, prefix: true }`. `NAV` is
+  the single list of entries on `main` and, as of `a8465df`, still on the branding branch; if the
+  top bar of 16 Dec ends up with another list, the entry goes there instead, with the same name,
+  label and icon. Nothing else of the shell changes. `prefix: true` keeps the entry
   marked on `/migrations/:id`. The target page `/stacks/:id/migrate` belongs to the stack: the
   Stacks entry stays marked there (its path starts with `/stacks/`).
 - The observer meets `/stacks/:id/migrate` like any admin route (on the branding branch: the
@@ -132,7 +134,12 @@ Five steps, shown as an ordered list at the top of every migration page (`Migrat
 2. **Checks** (`/migrations/:id`, states `checking`, `ready`)
 3. **Pre-copy** (`precopying`, `precopied`)
 4. **Switch** (`switch_checking`, `switching`, and the rollback states)
-5. **Confirmation** (`pending_confirmation`, `cleaning`, `returning`, and the final states)
+5. **Confirmation** (`pending_confirmation`, `cleaning`, `returning`, `returned`, `closed`)
+
+`cancelled` and `failed` show the step where they stopped (`failure_step`, or the last step
+reached: a plan cancelled at the checks stays on step 2), the step indicator marks that step as
+"stopped" (icon plus text), and the page is read-only apart from **Try again** and, when
+something was prepared, **Remove what was prepared**. `phaseOf` implements this mapping.
 
 The page header always shows: "Migration: {stack}", "from {from} to {to}", the state badge
 (icon + text), and the time of the last update. Below the header, one alert when something needs
@@ -349,7 +356,7 @@ the checks as they were at the switch, the addresses, who confirmed and when.
 ## Addresses for the reminder
 
 The catalog stores no node address (`nodes` has no address column; the agent's source address is
-used only for the audit at enrolment). The reminder takes, for each node:
+read at enrolment, for its rate limit, and not kept on the node). The reminder takes, for each node:
 
 1. the **Public IP** of the node's Portainer environment (`Endpoint.PublicURL`, "URL or IP address
    where exposed containers will be reachable"), when set;
@@ -359,9 +366,9 @@ Verified on Portainer source (the documentation site refused automated reads, 40
 `PublicURL` of `Endpoint` in `api/portainer.go` on branches `release/2.39` and `release/2.45`,
 comment "URL or IP address where exposed containers will be reachable"; it is set at creation
 and update (`api/http/handler/endpoints/endpoint_create.go` and `endpoint_update.go`). The update
-handler's comment says it "defaults to URL if not specified"; that is not relied on: for a local
-socket environment `URL` is a socket path and for an agent environment the agent's address, not
-an address for users. So `old_address` and `new_address` are nullable in the API and the web
+handler's comment says it "defaults to URL if not specified"; that is not relied on, and what
+`URL` holds for a local-socket or an agent environment was not verified for this design (it is
+expected to be a socket path or the agent's address, neither meant for users). So `old_address` and `new_address` are nullable in the API and the web
 never derives one. The specification's "old and new address" is met when the Public IP is set;
 owner question 6 offers an address field on the node instead.
 
@@ -400,6 +407,11 @@ Paths under `/api/v1`. Names here are the web's expectations.
 | `GET /migrations/targets?stack_id=` | `{ migratable: {ok, reason}, targets: MigrationTarget[] }` |
 | `POST /migrations` `{stack_id, target_node_id}` | `{migration_id}`; starts the checks |
 | `GET /migrations/{id}` | `MigrationDetail` |
+| `GET /overview` | gains `migrations: {pending, running, attention}`: `[{id, stack_id, stack_name, from_node_name, to_node_name, state, since, waiting_days, percent}]` |
+| `GET /stacks/{id}/claims` | each claim gains `migration_id` (null for restore claims) |
+| `GET /stacks/{id}` | gains `migration: {id, state} \| null` (the open migration, for the header button and banner) |
+| `GET /operations`, `GET /operations/{id}` | each row gains `migration_id` (parent and children) |
+| Alerts | the 7-day reminder and the rollback alerts carry the link `/migrations/{id}` |
 | `PATCH /migrations/{id}` `{choices: {macvlan_parents?, accepted?, images_ack?}}` | Saves the choices; the central runs the affected checks again |
 | `POST /migrations/{id}/check` | Runs all checks again |
 | `POST /migrations/{id}/precopy` | Starts (or repeats) the pre-copy |
@@ -442,7 +454,9 @@ Error codes the web turns into text (`CODE_KEYS`, context `migration`): `migrati
 `stack_not_migratable`, `target_not_eligible`, `checks_failed`, `checks_stale`,
 `warnings_not_accepted`, `macvlan_choice_missing`, `node_busy` (another long operation on one of
 the nodes), `round_running`, `destination_change_running`, `recovery_hold`, `arrival_running`,
-`arrival_unreachable`, `origin_unreachable`, `wrong_state`, `name_mismatch`.
+`arrival_unreachable`, `origin_unreachable`, `wrong_state`, `name_mismatch`. Each has an
+`errors.migration*` text below, except `destination_change_running` and `recovery_hold`, which
+reuse their existing keys.
 
 Live updates: the WebSocket event `migration` with the id (specification: type and id only); the
 page reloads the detail on it and also polls (2 s live, 10 s otherwise), like the restore pages.
@@ -645,7 +659,14 @@ the content; the implementation may split or join keys.
 | `errors.migrationChecksStale` | The checks are too old. Check again, then retry. | I controlli sono troppo vecchi. Ripetili, poi riprova. |
 | `errors.migrationNodeBusy` | One of the two nodes is busy with another long operation. Try again when it ends (see Activity). | Uno dei due nodi è occupato in un'altra operazione lunga. Riprova quando finisce (vedi Attività). |
 | `errors.migrationRoundRunning` | A round is running on one of the two nodes. Try again when it ends. | Su uno dei due nodi è in corso un giro. Riprova quando finisce. |
-| `errors.migrationOriginUnreachable` | Node {from} cannot be reached. Bring it back, or close the migration without cleaning up. | Il nodo {from} non è raggiungibile. Rimettilo in funzione, oppure chiudi la migrazione senza pulire. |
+| `errors.migrationOriginUnreachable` | The old node cannot be reached. Bring it back, or close the migration without cleaning up. | Il vecchio nodo non è raggiungibile. Rimettilo in funzione, oppure chiudi la migrazione senza pulire. |
+| `errors.migrationNotMigratable` | This stack cannot be migrated. The stack page says why. | Questo stack non si può migrare. La pagina dello stack dice perché. |
+| `errors.migrationTargetNotEligible` | This node cannot receive the stack any more. Choose the node again. | Questo nodo non può più ricevere lo stack. Scegli di nuovo il nodo. |
+| `errors.migrationWarningsNotAccepted` | A warning is not accepted yet. Accept it in the list, then retry. | Un avviso non è ancora accettato. Accettalo nell'elenco, poi riprova. |
+| `errors.migrationMacvlanChoice` | Choose the interface for each macvlan network first. | Prima scegli l'interfaccia per ogni rete macvlan. |
+| `errors.migrationArrivalRunning` | The stack is running on the new node: it cannot start on the old one too. | Lo stack è acceso sul nuovo nodo: non può partire anche sul vecchio. |
+| `errors.migrationArrivalUnreachable` | The new node does not answer, so Ferryway cannot be sure the stack is stopped there. Try again when it answers. | Il nuovo nodo non risponde, quindi Ferryway non può essere sicuro che lì lo stack sia fermo. Riprova quando risponde. |
+| `errors.migrationNameMismatch` | The typed name does not match the stack. | Il nome scritto non corrisponde allo stack. |
 | `errors.migrationWrongState` | The migration changed in the meantime. The page now shows its current state. | Nel frattempo la migrazione è cambiata. La pagina ora mostra il suo stato attuale. |
 
 Failure reasons (`migration.failures.<code>`) follow the codes the central design fixes; the web
@@ -666,13 +687,13 @@ adds a text per code with what happened and what to do, and an `other` text with
 - The macvlan picker is a native `<select>` with a `<label>`; radio cards of step 1 are native
   radios inside labels (restore pattern), the disabled reason is inside the label.
 - Typed-name inputs: `autocomplete="off"`, `spellcheck="false"`, error text linked to the field.
-- Dialogs: `UiDialog` (focus trap, Escape closes, focus back to the opener). The step-up dialog
-  states the action in its summary.
+- Dialogs: `UiDialog`, built on the reka-ui Dialog (which provides the focus trap, Escape and
+  focus return to the opener). The step-up dialog states the action in its summary.
 - Addresses and ports in monospace with a copy button that announces "Copied".
 - Contrast: the existing tokens (`text-danger-ink`, `text-warning-ink`, `text-success-ink`) in
   both themes; no new colours.
-- Reduced motion: no animation beyond the existing spinner, which `prefers-reduced-motion`
-  already stops.
+- Reduced motion: no new animation; spinners and progress bars use `motion-reduce:animate-none`
+  / `motion-reduce:transition-none`, as the existing spinner and drawer do.
 
 ## Phone layout
 
@@ -723,13 +744,17 @@ The e2e-ui fixture has one node and a local Portainer environment; a migration n
 node. Additions:
 
 1. `tests/e2e/run.py` `test_ui` starts a second engine (`fwe2e.Engine`, label `ui-b`, names under
-   the run's project prefix, removed at the end), and `fwe2e.py run-agent` takes an optional
-   engine label so the spec can enrol `node-example-ui-b` on it with the pasted command.
-2. The spec opens `/stacks/{app}/migrate`: the cards show `node-example-ui-b` and its reason (not
-   in a registered Portainer), then a migration plan is created through the API to that node (the
-   central accepts a plan to any other active node and reports the Portainer condition as the red
-   `nodes` check, assumed contract), and `/migrations/{id}` shows the red check with its text and
-   the pre-copy button disabled. The plan is cancelled after the walks, like the restore plan.
+   the run's project prefix, removed at the end) with a Portainer agent in it, and adds it to the
+   test's Portainer as an agent environment (`fwportainer.add_agent_environment`, as
+   `stage4.py` does for `node2` in `./dev e2e`). `fwe2e.py run-agent` takes an optional engine
+   label so the spec can enrol `node-example-ui-b` there with the pasted command; the central
+   links it to that environment by engine ID (stage 4).
+2. The spec opens `/stacks/{app}/migrate`, sees `node-example-ui-b` eligible, and clicks **Check
+   this node**: a real plan with the central's real checks. `/migrations/{id}` shows the check
+   list (whatever its levels) with texts in both languages. The pre-copy is never started; the
+   plan is cancelled after the walks, like the restore plan. The second engine adds a few minutes
+   to `./dev e2e-ui`; if that is too slow the fallback is a Vitest-only check of these pages and
+   the walk of `/stacks/{app}/migrate` alone (no eligible node, every reason shown).
 3. The walk list (it is written by hand in `ui.spec.ts`, no test compares it with the router)
    gets `/migrations`, `/stacks/{app}/migrate` and `/migrations/{id}`, in English and Italian.
 4. Navigation: the Work menu has "Migration" / "Migrazione" and opens the list page.
