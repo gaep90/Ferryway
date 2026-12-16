@@ -17,6 +17,10 @@ licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes
 the brand kit from the owner's designer (`branding/`), the top navigation bar with group menus,
 the Space Grotesk and Inter fonts, the sign-in picture and the access-denied page.
 
+Phase 2 (migration of a stack between nodes) is built in three tracks (agent, central, web)
+and integrated on the branch `p2-integration`, not yet on `main` (below, "Phase 2
+integration").
+
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
 - Stage 1: repository skeleton, `./dev` (toolchains in containers), CI workflow file.
@@ -181,6 +185,44 @@ the Space Grotesk and Inter fonts, the sign-in picture and the access-denied pag
   - Licence: AGPL v3 in `LICENSE`, no source headers.
   - Python suites in parallel worker processes (`FW_TEST_WORKERS`, default 4; separate
     databases, port blocks, paths and container names per worker).
+
+## Phase 2 integration (16 Dec, branch `p2-integration`)
+- Contract `docs/dev/phase2-design.md` (commit on `p2-contract`), then `p2-agent`, `p2-central`
+  and `p2-web` merged in that order with `--no-ff`, then `main` merged in (SQLite write queue,
+  definition read logging; the top bar and fonts were already in the contract's base). No
+  Alembic renumbering was needed (`main` ends at 0012, phase 2 adds 0013) and no proto change
+  came from `main`.
+- Fixed at integration (each in `phase2-design.md`, "Integration notes"): web alert texts for
+  the migration events; a repository never created no longer blocks the checks, and the hot
+  pre-copy opens it first; protobuf maps in the inventory and in child results (a macvlan
+  network with an auxiliary address made the node's inventory fail); check row params as the
+  web reads them (ports, architecture, macvlan candidates, disk sizes, image users); the
+  rollback on the Portainer route now prunes the arrival stop's hold (backups of the stack were
+  refused as held after a later switch).
+- End-to-end proofs M1–M8: `tests/e2e/migration.py` (`docs/dev/acceptance-matrix.md`, "Phase 2
+  proofs").
+- Test results: on `9e8ffb7` (the code; the docs commit follows), one suite at a time:
+  - py-lint, go-lint: clean. web-test: 344 passed in 30 files (typecheck clean). images: built.
+  - `./dev e2e` (full, 40 min): **passed**, migration part 387 s, recovery afterwards with 5
+    nodes reconnecting (the two migration nodes included); 1529 answers, 7 logs and 22 alert
+    deliveries clean.
+  - py-test (SQLite, 4 workers): 1309 passed, 43 skipped, **2 failed**:
+    `test_backup.py::test_queued_backup_of_an_absent_node_ends_while_the_recovery_hold_lasts`
+    and `test_restores.py::test_waiting_backup_skipped_when_the_restore_starts`. Both failed in
+    their setup, waiting 5 s for the two definition reads after the first inventory (no refused
+    or unsent read logged; 6 polls of `GET /stacks` in 5 s, so the worker was slow); both pass
+    alone (2 passed in 17 s). Cause not proven: the same class as the 16 Dec failure fixed on
+    `main`; the migration service adds a second 2-second sweep (3–4 SQLite transactions, which
+    all queue on the write gate) to every app, next to the restore service's. Not changed.
+  - Not run in this pass: py-test-pg, py-test-restic, go-test, the Go integration tests,
+    web-build, e2e-ui (the tracks ran them on their branches).
+- Open for phase 2: the e2e-ui walk does not open the three migration routes yet (needs a
+  second engine `ui-b`); no image import across engines of different stores (28 classic and 29
+  containerd); the Portainer route of the migration has no Python flow test (only the e2e);
+  `restore.stack.check` is not sent on the agent route; the orphan scan does not adopt
+  `migration.copy` snapshots; `migration.*` operations are not purged after 180 days; the
+  agent's new `RemovedObject` reasons `not_held` and `remove_failed` have no web text (the page
+  lists kept objects without their reason).
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
