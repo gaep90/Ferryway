@@ -280,6 +280,8 @@ class ChannelSession:
         )
         if self.runtime.restores is not None:
             log_acks.update(await self.runtime.restores.log_acks(conn.node_id))
+        if self.runtime.migrations is not None:
+            log_acks.update(await self.runtime.migrations.log_acks(conn.node_id))
         await conn.send(
             pb.Frame(
                 welcome=pb.Welcome(
@@ -381,6 +383,8 @@ class ChannelSession:
                 await self.runtime.backups.on_resync(conn, frame.resync)
             if self.runtime.restores is not None:
                 await self.runtime.restores.on_resync(conn, frame.resync)
+            if self.runtime.migrations is not None:
+                await self.runtime.migrations.on_resync(conn, frame.resync)
         elif self.runtime.backups is not None and body in _BACKUP_FRAMES:
             backups = self.runtime.backups
             restores = self.runtime.restores
@@ -388,10 +392,14 @@ class ChannelSession:
                 await backups.on_progress(conn, frame.progress)
                 if restores is not None:
                     await restores.on_progress(conn, frame.progress)
+                if self.runtime.migrations is not None:
+                    await self.runtime.migrations.on_progress(conn, frame.progress)
             elif body == "log_lines":
                 await backups.on_logs(conn, frame.log_lines)
                 if restores is not None:
                     await restores.on_logs(conn, frame.log_lines)
+                if self.runtime.migrations is not None:
+                    await self.runtime.migrations.on_logs(conn, frame.log_lines)
             else:
                 await backups.on_step(conn, frame.backup_step_event)
         elif body in (
@@ -509,6 +517,8 @@ class ChannelSession:
             self.runtime.backups.spawn(self.runtime.backups.on_disconnect(conn.node_id))
         if self.runtime.restores is not None:
             self.runtime.restores.spawn(self.runtime.restores.on_disconnect(conn.node_id))
+        if self.runtime.migrations is not None:
+            self.runtime.migrations.spawn(self.runtime.migrations.on_disconnect(conn.node_id))
         task = asyncio.ensure_future(self._mark_disconnected(conn))
         self.hub.track(task)
         await asyncio.shield(task)

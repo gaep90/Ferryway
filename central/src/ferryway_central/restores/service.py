@@ -124,6 +124,21 @@ class OpenRestoreCopies:
         return set(await open_copies(db, repository_id))
 
 
+async def migration_open_refusal(db: AsyncSession, stack_id: UUID) -> None:
+    """Phase 2 (P28): restores of a stack are refused while a migration of it is open, also
+    while it waits for its confirmation."""
+    from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+    if await db.scalar(
+        select(StackMigration.id).where(
+            StackMigration.stack_id == stack_id, StackMigration.state.notin_(FINAL_STATES)
+        )
+    ):
+        raise RestoreRefusedError(
+            "a migration of this stack is open: confirm it or go back first", code="migration_open"
+        )
+
+
 def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
     """An existing network differs from the copy's (preflight ``networks``, red): driver,
     subnets, gateways or parent interface (macvlan/ipvlan). The copy's description holds the
@@ -301,8 +316,15 @@ class RestoreService(ChildLifecycle):
             if stack is None or stack.deleted_at is not None:
                 raise RestoreRefusedError("stack not found", code="not_found", status=404)
             copy = await db.get(BackupCopy, copy_id)
-            if copy is None or copy.stack_id != stack_id or not _live(copy):
+            if (
+                copy is None
+                or copy.stack_id != stack_id
+                or not _live(copy)
+                or copy.hot  # phase 2: a hot pre-copy is never offered (design point 28)
+                or copy.kind == CopyKind.IMAGE.value
+            ):
                 raise RestoreRefusedError("copy not found", code="copy_gone", status=404)
+            await migration_open_refusal(db, stack_id)
             if copy.definition_only and mode != RestoreMode.FULL_STACK.value:
                 # Owner decision of 11 Dec: such a copy recreates the stack, it has no data.
                 raise RestoreRefusedError(
@@ -1087,6 +1109,7 @@ class RestoreService(ChildLifecycle):
             stack = await db.get(Stack, r.stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise RestoreRefusedError("stack not found", code="not_found", status=404)
+            await migration_open_refusal(db, r.stack_id)
             if (
                 r.mode in (RestoreMode.IN_PLACE.value, RestoreMode.FULL_STACK.value)
                 and name != stack.name
@@ -3126,7 +3149,7 @@ class RestoreService(ChildLifecycle):
                     select(Operation)
                     .where(
                         Operation.parent_id == r.operation_id,
-                        Operation.type.in_(m.CHILD_TYPES),
+                        self._scope(),
                         Operation.status == OperationStatus.PENDING.value,
                     )
                     .with_for_update()
@@ -3167,7 +3190,7 @@ class RestoreService(ChildLifecycle):
             for op in await db.scalars(
                 select(Operation)
                 .where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.parent_id.is_(None),
                     Operation.status == pending,
                     Operation.created_at < limit,
@@ -3204,7 +3227,7 @@ class RestoreService(ChildLifecycle):
                 select(Operation)
                 .where(
                     Operation.parent_id == parent.id,
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status == OperationStatus.PENDING.value,
                 )
                 .with_for_update()

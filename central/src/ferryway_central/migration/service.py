@@ -1,0 +1,4189 @@
+"""The migration of a stack to another node (docs/dev/phase2-design.md): checks, the four
+stretches (pre-copy, switch, return, cleanup), the automatic rollback, sweeps, central restart
+and the recovery hold.
+
+Each stretch is a parent operation of the central (``migration.*``) holding its locks while it
+runs; between stretches nothing is locked and the stack works on its current node. Like the
+restore parent (stage 10), a stretch is a persisted step machine: :meth:`advance` reads the
+row, the parent and the current child and takes one step at a time, after every child's final
+state and on every sweep (2 s). The run's state bag is ``stack_migrations.result``.
+
+After a central restart (design "Central restart"): checks end and must be run again; a
+pre-copy, a return and a cleanup resume from their step (every step there is repeatable);
+a switch before the stop fails with nothing changed, from the stop to the health check it
+rolls back once its current child is final, and after the identity switch it closes.
+"""
+
+import asyncio
+import base64
+import contextlib
+import logging
+from collections.abc import Awaitable, Callable, Coroutine
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ferryway_central import audit, settings_store
+from ferryway_central.backup import locks
+from ferryway_central.backup import model as bm
+from ferryway_central.backup.storage import StorageError
+from ferryway_central.channel.protocol import clean_text
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import (
+    Component,
+    ComponentKind,
+    DefinitionVersion,
+    Node,
+    NodeInventory,
+    NodeStatus,
+    Operation,
+    OperationStatus,
+    PortainerInstance,
+    PortainerMatch,
+    Stack,
+    StackStatus,
+)
+from ferryway_central.db.models_destinations import GrantMode, Repository, RepositoryStatus
+from ferryway_central.db.models_migration import FINAL_STATES, MigrationState, StackMigration
+from ferryway_central.db.models_operations import (
+    LIVE_COPY_STATES,
+    BackupCopy,
+    CopyKind,
+    CopyStatus,
+    LockMode,
+    LockResource,
+    OperationStep,
+    StepState,
+)
+from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNodeHistory
+from ferryway_central.definitions import bundle as bundles
+from ferryway_central.inventory.plain import plain
+from ferryway_central.migration import checks as ck
+from ferryway_central.migration import model as m
+from ferryway_central.migration import plan as mp
+from ferryway_central.migration.alerting import MigrationRef
+from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.recovery import hold
+from ferryway_central.restores import model as rm
+from ferryway_central.restores import plan as rplan
+from ferryway_central.restores.children import (
+    ACTIVE,
+    FINAL,
+    IN_FLIGHT,
+    ChildLifecycle,
+    failure_code,
+)
+from ferryway_central.runtime import Runtime
+from ferryway_central.stacks.errors import StackError
+
+log = logging.getLogger(__name__)
+SYSTEM = audit.SYSTEM
+SWEEP_EVERY = timedelta(seconds=2)
+S = MigrationState
+_BACKUP_OPEN = ("pending", "sent", "running", "unknown")
+_DESTINATION_CHANGE = "destination.change"
+_STRETCH_STATE = {
+    m.TYPE_PRECOPY: S.PRECOPYING.value,
+    m.TYPE_SWITCH: S.SWITCHING.value,
+    m.TYPE_RETURN: S.RETURNING.value,
+    m.TYPE_CLEANUP: S.CLEANING.value,
+}
+_FORWARD = frozenset({"stop", "final_copy", "data", "address_probe", "recreate", "health"})
+"""Switch steps after which a central restart rolls back (design "Central restart")."""
+_RECREATE_NOTHING = rm.RECREATE_NOTHING_CODES
+
+
+class MigrationRefusedError(StackError):
+    """A request that cannot be accepted; ``code`` and ``status`` for the API."""
+
+
+class _ClosingError(Exception):
+    """The central is stopping: a wait ends without a change."""
+
+
+def _uuid(text: Any) -> UUID | None:
+    try:
+        return UUID(str(text))
+    except ValueError:
+        return None
+
+
+def _spec_b64(spec: pb.RestoreNetworkCreateParams) -> str:
+    return base64.b64encode(spec.SerializeToString()).decode()
+
+
+def _spec_of(text: str) -> pb.RestoreNetworkCreateParams:
+    spec = pb.RestoreNetworkCreateParams()
+    spec.ParseFromString(base64.b64decode(text))
+    return spec
+
+
+def _with_parent(
+    spec: pb.RestoreNetworkCreateParams, iface: str | None
+) -> pb.RestoreNetworkCreateParams:
+    """The user's interface choice for a macvlan/ipvlan parent; the VLAN suffix is kept."""
+    out = pb.RestoreNetworkCreateParams()
+    out.CopyFrom(spec)
+    parent = out.options.get("parent")
+    if iface and parent:
+        _base, dot, vlan = parent.partition(".")
+        out.options["parent"] = f"{iface}.{vlan}" if dot else iface
+    return out
+
+
+def _ports(desc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Published host ports of the definition, with their host address."""
+    out: set[tuple[str, int, str]] = set()
+    for c in desc["containers"]:
+        bindings = ((c.get("HostConfig") or {}).get("PortBindings")) or {}
+        if not isinstance(bindings, dict):
+            continue
+        for key, values in bindings.items():
+            proto = str(key).split("/")[1] if "/" in str(key) else "tcp"
+            for b in values or []:
+                port = str((b or {}).get("HostPort") or "")
+                if port.isdigit():
+                    out.add((str((b or {}).get("HostIp") or ""), int(port), proto))
+    return [{"host_ip": h, "port": p, "protocol": pr} for h, p, pr in sorted(out)]
+
+
+class MigrationService(ChildLifecycle):
+    child_types = m.CHILD_TYPES
+    owned_by_migration = True
+
+    def __init__(self, runtime: Runtime) -> None:
+        self.runtime = runtime
+        self.progress: dict[UUID, dict[str, Any]] = {}
+        self._child_ids: set[UUID] = set()
+        self._resynced: dict[UUID, UUID] = {}
+        self._log_last: dict[UUID, int] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+        self._locks: dict[UUID, asyncio.Lock] = {}
+        self._closing = False
+        self._sweeping: asyncio.Future[None] | None = None
+        self._after_final: set[UUID] = set()
+
+    # --- tasks ----------------------------------------------------------------------------
+
+    def spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        if self._closing:
+            coro.close()
+            return asyncio.ensure_future(asyncio.sleep(0))
+
+        async def guard() -> None:
+            try:
+                await coro
+            except asyncio.CancelledError:
+                raise
+            except _ClosingError:
+                return
+            except Exception:
+                log.exception("migration task failed")
+
+        task = asyncio.ensure_future(guard())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def idle(self, timeout: float = 5.0) -> None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+        while self._tasks and loop.time() < deadline:
+            await asyncio.wait(set(self._tasks), timeout=0.05)
+
+    async def close(self) -> None:
+        self._closing = True
+        sweeping = self._sweeping
+        if sweeping is not None:
+            await asyncio.wait({sweeping}, timeout=10.0)
+            if not sweeping.done():
+                sweeping.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await sweeping
+        await self.idle(10.0)
+        for task in list(self._tasks):
+            task.cancel()
+        for task in list(self._tasks):
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    async def run(self, every: timedelta = SWEEP_EVERY) -> None:
+        while not self._closing:
+            await asyncio.sleep(every.total_seconds())
+            if self._closing:
+                return
+            self._sweeping = asyncio.ensure_future(self.sweep())
+            try:
+                await asyncio.shield(self._sweeping)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("migration sweep failed")
+            finally:
+                if self._sweeping.done():
+                    self._sweeping = None
+
+    # --- helpers --------------------------------------------------------------------------
+
+    def _connected(self, node_id: UUID | None) -> bool:
+        return node_id is not None and self.runtime.channels.get(node_id) is not None
+
+    def grant_mode(self, op: Operation) -> GrantMode | None:
+        if op.type in m.WRITING_TYPES:
+            return GrantMode.WRITE
+        if op.type in m.READING_TYPES:
+            return GrantMode.READ
+        return None
+
+    async def _bundle(self, db: AsyncSession, stack_id: UUID) -> dict[str, Any] | None:
+        """The stack's latest definition, decrypted in memory (never logged or returned)."""
+        keys = self.runtime.keys
+        row = await bundles.latest(db, stack_id)
+        if row is None or keys is None:
+            return None
+        try:
+            return bundles.decrypt(keys, row)
+        except Exception:
+            log.warning("definition of stack %s could not be decrypted", stack_id)
+            return None
+
+    async def _version_bundle(
+        self, db: AsyncSession, version_id: UUID | None
+    ) -> dict[str, Any] | None:
+        keys = self.runtime.keys
+        row = await db.get(DefinitionVersion, version_id) if version_id else None
+        if row is None or keys is None:
+            return None
+        try:
+            return bundles.decrypt(keys, row)
+        except Exception:
+            return None
+
+    async def _inventory(self, db: AsyncSession, node_id: UUID) -> dict[str, Any]:
+        row = await db.scalar(select(NodeInventory).where(NodeInventory.node_id == node_id))
+        return dict(row.content) if row is not None else {}
+
+    async def _wait_op(self, op_id: UUID, timeout: timedelta) -> str | None:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout.total_seconds()
+        while loop.time() < deadline:
+            if self._closing:
+                raise _ClosingError
+            async with self.runtime.session_factory() as db:
+                status = await db.scalar(select(Operation.status).where(Operation.id == op_id))
+            if status is None or status not in bm.OPEN:
+                return str(status) if status is not None else None
+            await asyncio.sleep(0.1)
+        return None
+
+    async def _fresh_inventory(self, node_id: UUID) -> bool:
+        ops = self.runtime.ops
+        if ops is None or not self._connected(node_id):
+            return False
+        try:
+            op_id = await ops.request_inventory(node_id, SYSTEM)
+        except Exception:
+            return False
+        return await self._wait_op(op_id, m.INVENTORY_FRESH) == OperationStatus.SUCCEEDED.value
+
+    async def _repository_url(self, db: AsyncSession, repo: Repository, *, rest: bool) -> str:
+        host = await settings_store.get(db, settings_store.AGENT_HOST)
+        port = await settings_store.get(db, settings_store.AGENT_PORT)
+        authority = host or "localhost"
+        if ":" in authority and not authority.startswith("["):
+            authority = f"[{authority}]"
+        if port and port != 443:
+            authority = f"{authority}:{port}"
+        url = f"https://{authority}/repo/{repo.destination_id}/{repo.id}/"
+        return f"rest:{url}" if rest else url
+
+    async def _ref(
+        self, db: AsyncSession, mig: StackMigration, node_id: UUID | None
+    ) -> MigrationRef:
+        stack = await db.get(Stack, mig.stack_id)
+        node = await db.get(Node, node_id) if node_id else None
+        return MigrationRef(
+            migration_id=mig.id,
+            stack_id=mig.stack_id,
+            stack_name=stack.name if stack else None,
+            node_id=node_id,
+            node_name=node.name if node else None,
+            operation_id=_uuid((mig.result or {}).get("stretch"))
+            if (mig.result or {}).get("stretch")
+            else None,
+        )
+
+    async def _patch(self, mid: UUID, **values: Any) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                return
+            mig.result = {**(mig.result or {}), **values}
+            await db.commit()
+
+    async def _set_step(
+        self, db: AsyncSession, op_id: UUID, name: str, state: StepState, message: str | None = None
+    ) -> None:
+        step = await db.scalar(
+            select(OperationStep).where(
+                OperationStep.operation_id == op_id, OperationStep.name == name
+            )
+        )
+        if step is None:
+            return
+        now = utcnow()
+        if state == StepState.RUNNING:
+            step.started_at = step.started_at or now
+        elif state != StepState.PENDING:
+            step.started_at = step.started_at or now
+            step.finished_at = now
+        step.state = state.value
+        if message is not None:
+            step.message = clean_text(message, 512) or None
+
+    async def _goto(
+        self, db: AsyncSession, mig: StackMigration, step: str, *, done: str | None = None
+    ) -> None:
+        stretch = _uuid((mig.result or {}).get("stretch"))
+        if stretch is not None:
+            if done:
+                await self._set_step(db, stretch, done, StepState.DONE)
+            await self._set_step(db, stretch, step, StepState.RUNNING)
+        mig.step = step
+        mig.updated_at = utcnow()
+
+    async def _go(self, mid: UUID, step: str, *, done: str | None = None, **bag: Any) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            await self._goto(db, mig, step, done=done)
+            mig.result = {**(mig.result or {}), "queue": None, "head": None, **bag}
+            await db.commit()
+        return True
+
+    async def _audit(
+        self, db: AsyncSession, action: str, mig: StackMigration, actor: str = SYSTEM, **detail: Any
+    ) -> None:
+        await audit.record(
+            db,
+            action=action,
+            actor=actor,
+            target=f"stack:{mig.stack_id}",
+            detail={"migration": str(mig.id), **{k: v for k, v in detail.items() if v is not None}},
+        )
+
+    async def _repository(self, db: AsyncSession, stack_id: UUID) -> Repository | None:
+        try:
+            ref = await self.runtime.backup_storage.repository_for(stack_id)
+        except StorageError:
+            return None
+        return await db.get(Repository, ref.id)
+
+    # --- targets, plan and checks ---------------------------------------------------------
+
+    def _too_old(self, node: Node) -> bool:
+        return not set(node.agent_operation_types or []) >= m.AGENT_TYPES
+
+    async def _node_problem(self, db: AsyncSession, node: Node | None) -> str | None:
+        if node is None or node.deleted_at is not None:
+            return "revoked"
+        if node.status != NodeStatus.ACTIVE.value:
+            return "revoked"
+        if (
+            node.portainer_instance_id is None
+            or node.portainer_match != PortainerMatch.MATCHED.value
+        ):
+            return "no_portainer"
+        if not self._connected(node.id):
+            return "unreachable"
+        inst = await db.get(PortainerInstance, node.portainer_instance_id)
+        if inst is None:
+            return "no_portainer"
+        if inst.last_error and (inst.last_ok_at is None):
+            return "portainer_down"
+        return None
+
+    async def _migratable(self, db: AsyncSession, stack: Stack | None) -> str | None:
+        if (
+            stack is None
+            or stack.deleted_at is not None
+            or stack.status != StackStatus.PRESENT.value
+        ):
+            return "missing"
+        if await bundles.latest(db, stack.id) is None:
+            return "no_definition"
+        origin = await db.get(Node, stack.node_id)
+        if origin is None or origin.portainer_instance_id is None:
+            return "no_portainer"
+        if await db.scalar(
+            select(StackMigration.id).where(
+                StackMigration.stack_id == stack.id, StackMigration.state.notin_(FINAL_STATES)
+            )
+        ):
+            return "migration_open"
+        return None
+
+    async def targets(self, stack_id: UUID) -> dict[str, Any]:
+        async with self.runtime.session_factory() as db:
+            stack = await db.get(Stack, stack_id)
+            if stack is None or stack.deleted_at is not None:
+                raise MigrationRefusedError("stack not found", code="not_found", status=404)
+            reason = await self._migratable(db, stack)
+            origin = await db.get(Node, stack.node_id)
+            out = []
+            for node in await db.scalars(
+                select(Node)
+                .where(Node.deleted_at.is_(None), Node.id != stack.node_id)
+                .order_by(Node.name)
+            ):
+                inst = (
+                    await db.get(PortainerInstance, node.portainer_instance_id)
+                    if node.portainer_instance_id
+                    else None
+                )
+                why: str | None = None
+                if node.status != NodeStatus.ACTIVE.value:
+                    why = "revoked"
+                elif not self._connected(node.id):
+                    why = "not_connected"
+                elif inst is None or node.portainer_match != PortainerMatch.MATCHED.value:
+                    why = "no_portainer"
+                elif self._too_old(node):
+                    why = "agent_too_old"
+                elif (
+                    origin is not None
+                    and origin.architecture
+                    and node.architecture
+                    and (origin.architecture != node.architecture)
+                ):
+                    why = "architecture"
+                out.append(
+                    {
+                        "node_id": str(node.id),
+                        "name": node.name,
+                        "connected": self._connected(node.id),
+                        "portainer": {
+                            "instance_id": str(inst.id),
+                            "environment_name": inst.name,
+                        }
+                        if inst is not None
+                        else None,
+                        "architecture": node.architecture,
+                        "agent_version": node.agent_version,
+                        "eligible": why is None,
+                        "reason": why,
+                    }
+                )
+        return {"migratable": {"ok": reason is None, "reason": reason}, "targets": out}
+
+    async def create(
+        self,
+        stack_id: UUID,
+        target_node_id: UUID,
+        user: str,
+        *,
+        retry_of: UUID | None = None,
+        choices: dict[str, Any] | None = None,
+    ) -> UUID:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            if await self.runtime.recovery_hold.held(db):
+                raise MigrationRefusedError(hold.MESSAGE, code="recovery_hold")
+            stack = await db.get(Stack, stack_id)
+            if stack is None or stack.deleted_at is not None:
+                raise MigrationRefusedError("stack not found", code="not_found", status=404)
+            reason = await self._migratable(db, stack)
+            if reason == "migration_open":
+                raise MigrationRefusedError(
+                    "a migration of this stack is open", code="migration_open"
+                )
+            if reason is not None:
+                raise MigrationRefusedError(
+                    f"this stack cannot be migrated ({reason})", code="stack_not_migratable"
+                )
+            target = await db.get(Node, target_node_id)
+            problem = await self._node_problem(db, target) if target is not None else "revoked"
+            if target is None or target.id == stack.node_id or problem or self._too_old(target):
+                raise MigrationRefusedError(
+                    "the arrival node cannot take this stack", code="target_not_eligible"
+                )
+            comps = list(await db.scalars(select(Component).where(Component.stack_id == stack.id)))
+            items, _system, _network = mp.items_of(comps)
+            mig = StackMigration(
+                state=S.CHECKING.value,
+                stack_id=stack.id,
+                origin_node_id=stack.node_id,
+                target_node_id=target.id,
+                created_by=user,
+                created_at=now,
+                updated_at=now,
+                expires_at=now + m.CHECKS_EXPIRE,
+                items=items,
+                choices=choices or {"accepted": [], "macvlan_parents": {}},
+                expected_key=stack.key,
+                generation=0,
+                retry_of=retry_of,
+                origin_portainer_stack_id=stack.portainer_stack_id,
+                origin_portainer_instance_id=stack.portainer_instance_id,
+                result={"after_checks": S.READY.value},
+            )
+            db.add(mig)
+            try:
+                await db.flush()
+            except IntegrityError:
+                raise MigrationRefusedError(
+                    "a migration of this stack is open", code="migration_open"
+                ) from None
+            await self._audit(db, "migration.plan", mig, user, to_node=str(target.id))
+            mid = mig.id
+            await db.commit()
+        await self._start_checks(mid)
+        return mid
+
+    async def update_choices(
+        self, mid: UUID, *, accepted: list[str] | None, parents: dict[str, str] | None
+    ) -> None:
+        rerun = False
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state not in (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value):
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            choices = dict(mig.choices or {})
+            if accepted is not None:
+                yellow = {
+                    ck.row_id(r)
+                    for r in (mig.preflight or {}).get("checks") or []
+                    if r["level"] == ck.YELLOW
+                }
+                choices["accepted"] = sorted(set(accepted) & yellow)
+            if parents is not None:
+                clean = {
+                    str(k)[:128]: str(v)[:32]
+                    for k, v in parents.items()
+                    if isinstance(v, str) and v and len(parents) <= 64
+                }
+                rerun = clean != (choices.get("macvlan_parents") or {})
+                choices["macvlan_parents"] = clean
+            mig.choices = choices
+            mig.updated_at = utcnow()
+            await db.commit()
+        if rerun:
+            await self.request_checks(mid)
+
+    async def request_checks(self, mid: UUID) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state not in (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value):
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            mig.result = {**(mig.result or {}), "after_checks": mig.state}
+            mig.state = S.CHECKING.value if mig.state == S.READY.value else S.SWITCH_CHECKING.value
+            mig.updated_at = utcnow()
+            await db.commit()
+        await self._start_checks(mid)
+
+    async def _start_checks(self, mid: UUID) -> None:
+        """Phase A: ``migration.source.check`` on the old node, then ``migration.check`` on the
+        arrival node (its parameters come from the first: network settings, sizes)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            mig.generation = (mig.generation or 0) + 1
+            pre = dict(mig.preflight or {})
+            pre["pending"] = True
+            pre["facts"] = {}
+            pre["children"] = {}
+            mig.preflight = pre
+            stack = await db.get(Stack, mig.stack_id)
+            assert stack is not None
+            volumes = [i["source"] for i in mig.items if i["kind"] == "volume"]
+            binds = [i["source"] for i in mig.items if i["kind"] == "bind"]
+            op = await self.create_child(
+                db,
+                type_=m.TYPE_SOURCE_CHECK,
+                node_id=mig.origin_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=SYSTEM,
+                params={
+                    "generation": mig.generation,
+                    "stack_key": stack.key,
+                    "volumes": volumes,
+                    "binds": binds,
+                    "timeout_s": int(m.TIMEOUTS[m.TYPE_SOURCE_CHECK].total_seconds()),
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            pre["children"] = {"source": str(op.id)}
+            mig.preflight = pre
+            op_id = op.id
+            await db.commit()
+        ops = self.runtime.ops
+        if ops is not None:
+            for node_id in (mig.origin_node_id, mig.target_node_id):
+                with contextlib.suppress(Exception):
+                    await ops.request_inventory(node_id, SYSTEM)
+        self.kick_child(op_id)
+
+    async def _check_done(self, mid: UUID, op: Operation) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
+                return
+            if int((op.params or {}).get("generation") or -1) != mig.generation:
+                return  # a late result of an earlier run of the checks
+            pre = dict(mig.preflight or {})
+            facts = dict(pre.get("facts") or {})
+            res = op.result or {}
+            ok = op.status == OperationStatus.SUCCEEDED.value
+            key = "source" if op.type == m.TYPE_SOURCE_CHECK else "arrival"
+            if ok:
+                facts[key] = self._safe_facts(op.type, res)
+            else:
+                code = (
+                    failure_code(res) if res.get("from_agent") else (op.failure_reason or "failed")
+                )
+                facts[key] = {"failure": code}
+                if code == "agent_outdated":
+                    facts.setdefault("agent_too_old", []).append(str(op.node_id))
+            pre["facts"] = facts
+            mig.preflight = pre
+            next_check = key == "source" and ok
+            await db.commit()
+        if next_check:
+            await self._arrival_check(mid)
+        else:
+            await self.evaluate(mid)
+
+    def _safe_facts(self, type_: str, res: dict[str, Any]) -> dict[str, Any]:
+        """The stored part of a check result: names, paths, ports, sizes, interfaces."""
+        out = {
+            k: v for k, v in res.items() if k not in ("detail", "outcome", "from_agent", "networks")
+        }
+        return {**out, "networks": res.get("networks") or []}
+
+    async def _arrival_check(self, mid: UUID) -> None:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            source = ((mig.preflight or {}).get("facts") or {}).get("source") or {}
+            fixed = source.get("fixed_addresses") or []
+            sizes = {
+                str(i.get("reference")): int(i.get("size_bytes") or 0)
+                for i in source.get("images") or []
+            }
+            items = mp.with_sizes(mig.items, source)
+            mig.items = items
+            comps = list(
+                await db.scalars(select(Component).where(Component.stack_id == mig.stack_id))
+            )
+            _items, system, _network = mp.items_of(comps)
+            ledger_paths = mp.ledger_names(mig.arrival_objects, "bind")
+            retry_ids: list[str] = []
+            if mig.retry_of is not None:
+                prev = await db.get(StackMigration, mig.retry_of)
+                if prev is not None:
+                    retry_ids.append(str(prev.id))
+                    ledger_paths += mp.ledger_names(prev.arrival_objects, "bind")
+            nets = []
+            for n in source.get("networks") or []:
+                spec = n.get("spec") or {}
+                driver = str(spec.get("driver") or "")
+                if not n.get("external") and driver not in ("macvlan", "ipvlan"):
+                    continue
+                name = str(spec.get("name") or "")
+                nets.append(
+                    {
+                        "name": name,
+                        "external": bool(n.get("external")),
+                        "fixed_ipv4": [
+                            str(a["ipv4"])
+                            for a in fixed
+                            if a.get("network") == name and a.get("ipv4")
+                        ],
+                        "fixed_ipv6": [
+                            str(a["ipv6"])
+                            for a in fixed
+                            if a.get("network") == name and a.get("ipv6")
+                        ],
+                    }
+                )
+            params = {
+                "generation": mig.generation,
+                "networks": nets,
+                "binds": sorted({*(i["target"] for i in items if i["kind"] == "bind"), *system}),
+                "image_refs": sorted(sizes),
+                "space": mp.space_items(items, sizes, sorted(sizes)),
+                "own_migration_ids": [str(mig.id), *retry_ids],
+                "own_paths": sorted(set(ledger_paths)),
+                "timeout_s": int(m.TIMEOUTS[m.TYPE_CHECK].total_seconds()),
+            }
+            op = await self.create_child(
+                db,
+                type_=m.TYPE_CHECK,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=SYSTEM,
+                params=params,
+                now=now,
+                migration_id=mig.id,
+            )
+            pre = dict(mig.preflight or {})
+            pre["children"] = {**(pre.get("children") or {}), "arrival": str(op.id)}
+            mig.preflight = pre
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+
+    async def _facts(self, db: AsyncSession, mig: StackMigration) -> dict[str, Any]:
+        facts = dict((mig.preflight or {}).get("facts") or {})
+        stack = await db.get(Stack, mig.stack_id)
+        origin = await db.get(Node, mig.origin_node_id)
+        target = await db.get(Node, mig.target_node_id)
+        f: dict[str, Any] = {
+            "source": facts.get("source"),
+            "arrival": facts.get("arrival"),
+            "held": await self.runtime.recovery_hold.held(db),
+            "choices": mig.choices or {},
+        }
+        nodes: list[tuple[str, str]] = []
+        for role, node in (("origin", origin), ("arrival", target)):
+            problem = await self._node_problem(db, node)
+            if problem:
+                nodes.append((problem, node.name if node else role))
+        if mig.origin_node_id == mig.target_node_id:
+            nodes.append(("same_node", target.name if target else "arrival"))
+        f["nodes"] = nodes
+        f["agent_too_old"] = sorted(
+            {n.name for n in (origin, target) if n is not None and self._too_old(n)}
+            | {
+                n.name
+                for n in (origin, target)
+                if n is not None and str(n.id) in (facts.get("agent_too_old") or [])
+            }
+        )
+        busy: list[str] = []
+        if await db.scalar(
+            select(Operation.id).where(
+                Operation.stack_id == mig.stack_id,
+                Operation.type == "restore",
+                Operation.status.in_(_BACKUP_OPEN),
+            )
+        ):
+            busy.append("restore_open")
+        if await db.scalar(
+            select(Operation.id).where(
+                Operation.stack_id == mig.stack_id,
+                Operation.type == bm.TYPE_BACKUP,
+                Operation.status == OperationStatus.UNKNOWN.value,
+            )
+        ):
+            busy.append("backup_unknown")
+        if await db.scalar(
+            select(Operation.id).where(
+                Operation.stack_id == mig.stack_id,
+                Operation.type == _DESTINATION_CHANGE,
+                Operation.status.in_(bm.ACTIVE),
+            )
+        ):
+            busy.append("destination_change")
+        f["busy"] = busy
+        f["backup_waiting"] = bool(
+            await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == mig.stack_id,
+                    Operation.type == bm.TYPE_BACKUP,
+                    Operation.status == OperationStatus.PENDING.value,
+                    Operation.parent_id.is_(None),
+                )
+            )
+        )
+        comps = list(await db.scalars(select(Component).where(Component.stack_id == mig.stack_id)))
+        containers = [c for c in comps if c.kind == ComponentKind.CONTAINER.value and c.present]
+        f["running"] = any((c.summary or {}).get("state") == "running" for c in containers)
+        repo = await self._repository(db, mig.stack_id)
+        if repo is None:
+            f["repository"] = "none"
+        elif repo.status == RepositoryStatus.CHECK_FAILED.value:
+            f["repository"] = "check_failed"
+        elif repo.status != RepositoryStatus.READY.value:
+            f["repository"] = "unreachable"
+        else:
+            f["repository"] = "ready"
+        f["copy"], f["not_in_copy"] = await self._copy_fact(db, mig, stack, repo)
+        f["items"] = mig.items
+        f["has_definition"] = await bundles.latest(db, mig.stack_id) is not None
+        _items, system, _network = mp.items_of(comps)
+        f["system_binds"] = system
+        f["file_binds"] = mp.file_binds(facts.get("source"))
+        f["own_ids"] = [str(mig.id)]
+        f["own_paths"] = mp.ledger_names(mig.arrival_objects, "bind")
+        if mig.retry_of is not None:
+            prev = await db.get(StackMigration, mig.retry_of)
+            if prev is not None:
+                f["retry_ids"] = [str(prev.id)]
+                f["retry_paths"] = mp.ledger_names(prev.arrival_objects, "bind")
+                f["retry_at"] = prev.created_at.isoformat()
+        # Claims of other stacks on the key, Portainer stacks of that name on the arrival.
+        taken: list[str] = []
+        claim = await db.scalar(
+            select(StackKeyClaim).where(
+                StackKeyClaim.node_id == mig.target_node_id,
+                StackKeyClaim.key == (mig.expected_key or ""),
+                StackKeyClaim.closed_at.is_(None),
+                or_(StackKeyClaim.migration_id.is_(None), StackKeyClaim.migration_id != mig.id),
+            )
+        )
+        if claim is not None:
+            taken.append(mig.expected_key or "")
+        bundle = await self._bundle(db, mig.stack_id)
+        possible, why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
+        name = str(body["name"]) if body else None
+        del body
+        if possible and name:
+            if await self._portainer_name_taken(db, mig, name):
+                taken.append(f"portainer:{name}")
+            f["route"] = "portainer"
+        else:
+            f["route"] = rplan.agent_route(bundle)
+            f["route_reason"] = why
+        mig.recreate_route = f["route"]
+        mig.route_reason = f.get("route_reason")
+        f["names_taken"] = taken
+        f["drift"] = bool(stack and stack.definition_drift)
+        f["platforms"] = (
+            origin.architecture if origin else None,
+            target.architecture if target else None,
+        )
+        return f
+
+    async def _portainer_name_taken(self, db: AsyncSession, mig: StackMigration, name: str) -> bool:
+        from ferryway_central.portainer.client import PortainerError
+
+        found = await self._portainer_of(db, mig.target_node_id)
+        if found is None:
+            return False
+        access, endpoint = found
+        assert self.runtime.portainer is not None
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                return any(s.name == name for s in await client.stacks(endpoint))
+        except PortainerError:
+            return False
+
+    async def _portainer_of(self, db: AsyncSession, node_id: UUID) -> tuple[Any, int] | None:
+        from ferryway_central.portainer.sync import access_of
+
+        node = await db.get(Node, node_id)
+        keys = self.runtime.keys
+        if (
+            node is None
+            or node.portainer_instance_id is None
+            or node.portainer_endpoint_id is None
+            or keys is None
+            or self.runtime.portainer is None
+        ):
+            return None
+        inst = await db.get(PortainerInstance, node.portainer_instance_id)
+        if inst is None:
+            return None
+        return access_of(inst, keys.db_secrets), int(node.portainer_endpoint_id)
+
+    async def _copy_fact(
+        self, db: AsyncSession, mig: StackMigration, stack: Stack | None, repo: Repository | None
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Which copy the pre-copy starts from (design point 7)."""
+        copy = await self._newest_copy(
+            db, mig.stack_id, repo, hot_ok=not (stack and stack.has_database)
+        )
+        not_in: list[str] = []
+        if copy is not None:
+            names = {str(i.get("name")) for i in (copy.manifest or {}).get("items") or []}
+            if copy.manifest is not None:
+                not_in = [i["source"] for i in mig.items if i["source"] not in names]
+        date = copy.snapshot_time.isoformat() if copy is not None and copy.snapshot_time else None
+        if stack is not None and stack.has_database:
+            if copy is None:
+                return {"outcome": "database_none", "date": None}, []
+            age = utcnow() - (copy.snapshot_time or copy.created_at)
+            return {
+                "outcome": "database_old" if age > m.PRECOPY_FRESH else "recent",
+                "date": date,
+            }, not_in
+        if (
+            copy is not None
+            and utcnow() - (copy.snapshot_time or copy.created_at) <= m.PRECOPY_FRESH
+        ):
+            return {"outcome": "recent", "date": date}, not_in
+        return {"outcome": "hot", "date": None}, []
+
+    async def _newest_copy(
+        self, db: AsyncSession, stack_id: UUID, repo: Repository | None, *, hot_ok: bool
+    ) -> BackupCopy | None:
+        if repo is None:
+            return None
+        query = (
+            select(BackupCopy)
+            .where(
+                BackupCopy.stack_id == stack_id,
+                BackupCopy.repository_id == repo.id,
+                BackupCopy.status.in_(LIVE_COPY_STATES),
+                BackupCopy.definition_only.is_(False),
+                BackupCopy.kind != CopyKind.IMAGE.value,
+            )
+            .order_by(BackupCopy.created_at.desc())
+            .limit(1)
+        )
+        if not hot_ok:
+            query = query.where(BackupCopy.hot.is_(False))
+        copy: BackupCopy | None = await db.scalar(query)
+        return copy
+
+    async def evaluate(self, mid: UUID) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
+                return
+            facts = await self._facts(db, mig)
+            rows = ck.build(facts)
+            pre = dict(mig.preflight or {})
+            accepted = (mig.choices or {}).get("accepted") or []
+            rows, accepted = ck.merge(pre.get("checks"), rows, accepted)
+            pre["checks"] = rows
+            pre["pending"] = False
+            mig.preflight = pre
+            mig.choices = {**(mig.choices or {}), "accepted": accepted}
+            mig.preflight_at = utcnow()
+            mig.state = str((mig.result or {}).get("after_checks") or S.READY.value)
+            mig.updated_at = utcnow()
+            await db.commit()
+
+    # --- stretches ------------------------------------------------------------------------
+
+    async def _check_gate(self, mig: StackMigration) -> None:
+        if mig.preflight_at is None or utcnow() - mig.preflight_at > m.CHECKS_VALID:
+            raise MigrationRefusedError("the checks are older than 30 minutes", code="checks_stale")
+        verdict = ck.verdict(
+            (mig.preflight or {}).get("checks") or [], (mig.choices or {}).get("accepted") or []
+        )
+        if verdict is not None:
+            raise MigrationRefusedError("the checks do not allow this step", code=verdict)
+
+    async def start_stretch(
+        self,
+        mid: UUID,
+        type_: str,
+        user: str,
+        *,
+        copy_first: bool = True,
+        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]] | None = None,
+    ) -> UUID:
+        """Create the parent of a stretch (``waiting``); ``confirm(db, row)`` runs in the
+        accepting transaction (the API spends the step-up code and audits there)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if await self.runtime.recovery_hold.held(db):
+                raise MigrationRefusedError(hold.MESSAGE, code="recovery_hold")
+            if (mig.result or {}).get("stretch"):
+                running = await db.get(Operation, UUID(str(mig.result["stretch"])))
+                if running is not None and running.status not in FINAL:
+                    raise MigrationRefusedError("a step of this migration runs", code="wrong_state")
+            allowed = {
+                m.TYPE_PRECOPY: (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value),
+                m.TYPE_SWITCH: (S.PRECOPIED.value, S.ROLLED_BACK.value),
+                m.TYPE_RETURN: (S.PENDING_CONFIRMATION.value,),
+                m.TYPE_CLEANUP: (S.PENDING_CONFIRMATION.value, S.CLEANING.value),
+            }[type_]
+            if mig.state not in allowed:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            if type_ in (m.TYPE_PRECOPY, m.TYPE_SWITCH):
+                await self._check_gate(mig)
+                if await db.scalar(
+                    select(Operation.id).where(
+                        Operation.stack_id == mig.stack_id,
+                        Operation.type == _DESTINATION_CHANGE,
+                        Operation.status.in_(bm.ACTIVE),
+                    )
+                ):
+                    raise MigrationRefusedError(
+                        "a destination change runs", code="destination_change_running"
+                    )
+                if self.runtime.schedules is not None and await self._round_running(db, mig):
+                    raise MigrationRefusedError(
+                        "a round backs up this stack now", code="round_running"
+                    )
+            if type_ == m.TYPE_RETURN:
+                if not self._connected(mig.target_node_id):
+                    raise MigrationRefusedError(
+                        "the new node is not connected", code="arrival_unreachable"
+                    )
+                if not self._connected(mig.origin_node_id):
+                    raise MigrationRefusedError(
+                        "the old node is not connected", code="origin_unreachable"
+                    )
+            if confirm is not None:
+                await confirm(db, mig)
+            node_id = mig.origin_node_id if type_ == m.TYPE_CLEANUP else mig.target_node_id
+            deadline = now + (m.CLEANUP_QUEUE if type_ == m.TYPE_CLEANUP else m.QUEUE_DEADLINE)
+            parent = Operation(
+                type=type_,
+                node_id=node_id,
+                stack_id=mig.stack_id,
+                status=OperationStatus.PENDING.value,
+                requested_by=user,
+                params={"copy_first": copy_first} if type_ == m.TYPE_RETURN else {},
+                deadline_at=deadline,
+                created_at=now,
+                migration_id=mig.id,
+            )
+            db.add(parent)
+            await db.flush()
+            for position, name in enumerate(m.STEPS[type_]):
+                db.add(OperationStep(operation_id=parent.id, name=name, position=position))
+            column = {
+                m.TYPE_PRECOPY: "precopy_operation_id",
+                m.TYPE_SWITCH: "switch_operation_id",
+                m.TYPE_RETURN: "return_operation_id",
+                m.TYPE_CLEANUP: "cleanup_operation_id",
+            }[type_]
+            setattr(mig, column, parent.id)
+            if type_ == m.TYPE_CLEANUP and mig.confirmed_at is None:
+                mig.confirmed_at, mig.confirmed_by = now, user
+            mig.state = _STRETCH_STATE[type_]
+            mig.step = None
+            mig.phase = None
+            mig.failure_step = None
+            mig.failure_reason = None
+            mig.updated_at = now
+            keep = {
+                k: v
+                for k, v in (mig.result or {}).items()
+                if k
+                in (
+                    "precopy",
+                    "after_checks",
+                    "reminded",
+                    "addresses",
+                    "rollback_left",
+                    "was_rolled_back",
+                )
+            }
+            mig.result = {**keep, "stretch": str(parent.id), "children": []}
+            parent_id = parent.id
+            await db.commit()
+        self.spawn(self.advance(mid))
+        return parent_id
+
+    async def _round_running(self, db: AsyncSession, mig: StackMigration) -> bool:
+        return bool(
+            await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == mig.stack_id,
+                    Operation.type == bm.TYPE_BACKUP,
+                    Operation.schedule_id.is_not(None),
+                    Operation.status.in_(
+                        (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
+                    ),
+                )
+            )
+        )
+
+    async def advance(self, mid: UUID) -> None:
+        lock = self._locks.setdefault(mid, asyncio.Lock())
+        if lock.locked():
+            return
+        async with lock:
+            for _ in range(60):
+                if not await self._advance_once(mid):
+                    return
+
+    async def _stretch(self, db: AsyncSession, mig: StackMigration) -> Operation | None:
+        text = (mig.result or {}).get("stretch")
+        return await db.get(Operation, UUID(str(text))) if text else None
+
+    async def _advance_once(self, mid: UUID) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                return False
+            parent = await self._stretch(db, mig)
+            if parent is None or parent.status in FINAL:
+                return False
+            inherited = await hold.inherited(self.runtime.recovery_hold, db, parent.created_at)
+            status = parent.status
+            state = dict(mig.result or {})
+            phase, phase_until = mig.phase, mig.phase_until
+            cancel = parent.cancel_requested_at is not None
+            current = _uuid(state.get("current")) if state.get("current") else None
+            child = await db.get(Operation, current) if current else None
+        if inherited:
+            await self._close_inherited(mid)
+            return False
+        if status == OperationStatus.PENDING.value:
+            return await self._begin(mid)
+        if status != OperationStatus.RUNNING.value:
+            return False
+        if phase in ("waiting_portainer", "waiting_meta"):
+            if phase == "waiting_portainer" and cancel and not state.get("cancel_handled"):
+                await self._patch(mid, cancel_handled=True)
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    mig2.phase = None
+                    await db.commit()
+                return await self._rollback(mid, "cancelled")
+            retry_at = state.get("retry_at")
+            if (
+                retry_at
+                and datetime.fromisoformat(retry_at) > utcnow()
+                and not state.get("retry_now")
+            ):
+                return False
+            return await self._phase(mid, phase, phase_until)
+        if child is not None and child.status not in FINAL:
+            if cancel and not state.get("cancel_sent") and self._cancellable_child(state, child):
+                await self._patch(mid, cancel_sent=True)
+                if child.type == bm.TYPE_BACKUP and self.runtime.backups is not None:
+                    with contextlib.suppress(Exception):
+                        await self.runtime.backups.cancel(child.id)
+                else:
+                    await self.cancel_child(child.id)
+            return False
+        if child is not None:
+            await self._patch(mid, current=None)
+            await self._on_child_done(mid, child)
+            return True
+        return await self._next(mid)
+
+    def _cancellable_child(self, state: dict[str, Any], child: Operation) -> bool:
+        if child.type in (rm.TYPE_STACK_START, rm.TYPE_STACK_STOP, m.TYPE_STACK_REMOVE):
+            return False
+        return not state.get("rollback")
+
+    async def _begin(self, mid: UUID) -> bool:
+        """Leave ``waiting``: every lock in one transaction (both nodes exclusive and the
+        repository shared; the cleanup the old node only), waiting backups of the stack
+        skipped, the reserved claim of the pre-copy."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            type_ = parent.type
+            if parent.cancel_requested_at is not None:
+                await self._end(
+                    db,
+                    mig,
+                    parent,
+                    OperationStatus.CANCELLED,
+                    "cancelled",
+                    self._back_state(mig, type_),
+                )
+                await db.commit()
+                return False
+            if parent.deadline_at <= now:
+                await self._end(
+                    db,
+                    mig,
+                    parent,
+                    OperationStatus.SKIPPED,
+                    "queue_expired",
+                    self._back_state(mig, type_),
+                )
+                await db.commit()
+                return False
+            if type_ == m.TYPE_CLEANUP and not self._connected(mig.origin_node_id):
+                return False  # waits for the old node (page: "waiting for <node>")
+            wanted: list[tuple[LockResource, UUID, LockMode]] = [
+                (LockResource.NODE, mig.origin_node_id, LockMode.EXCLUSIVE)
+            ]
+            repo = await self._repository(db, mig.stack_id)
+            if type_ != m.TYPE_CLEANUP:
+                wanted.append((LockResource.NODE, mig.target_node_id, LockMode.EXCLUSIVE))
+                if repo is not None:
+                    wanted.append((LockResource.REPOSITORY, repo.id, LockMode.SHARED))
+            if not await locks.try_acquire(db, parent.id, wanted):
+                await db.rollback()
+                return False
+            if type_ in (m.TYPE_PRECOPY, m.TYPE_SWITCH):
+                await db.execute(
+                    update(Operation)
+                    .where(
+                        Operation.stack_id == mig.stack_id,
+                        Operation.type == bm.TYPE_BACKUP,
+                        Operation.status == OperationStatus.PENDING.value,
+                        Operation.parent_id.is_(None),
+                    )
+                    .values(
+                        status=OperationStatus.SKIPPED.value,
+                        finished_at=now,
+                        failure_reason="migration_in_progress",
+                        detail="skipped: a migration step of the stack started",
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+            if type_ == m.TYPE_PRECOPY and not await db.scalar(
+                select(StackKeyClaim.id).where(
+                    StackKeyClaim.migration_id == mig.id,
+                    StackKeyClaim.closed_at.is_(None),
+                    StackKeyClaim.kind == ClaimKind.RESERVED.value,
+                )
+            ):
+                db.add(
+                    StackKeyClaim(
+                        node_id=mig.target_node_id,
+                        key=mig.expected_key or "",
+                        stack_id=mig.stack_id,
+                        kind=ClaimKind.RESERVED.value,
+                        migration_id=mig.id,
+                        created_at=now,
+                    )
+                )
+                try:
+                    async with db.begin_nested():
+                        await db.flush()
+                except IntegrityError:
+                    await self._end(
+                        db,
+                        mig,
+                        parent,
+                        OperationStatus.FAILED,
+                        "checks_failed",
+                        S.FAILED.value,
+                        step="recheck",
+                    )
+                    await db.commit()
+                    return False
+            parent.status = OperationStatus.RUNNING.value
+            parent.started_at = now
+            mig.result = {**(mig.result or {}), "repository_id": str(repo.id) if repo else None}
+            await self._goto(db, mig, "recheck")
+            await db.commit()
+        if self.runtime.catalog is not None and type_ == m.TYPE_PRECOPY:
+            with contextlib.suppress(Exception):
+                self.runtime.catalog.notify_config_change()
+        problem = await self._recheck(mid, type_)
+        if problem is not None:
+            return await self._fail(mid, problem, step="recheck")
+        first = {
+            m.TYPE_PRECOPY: "prepare",
+            m.TYPE_SWITCH: "definition",
+            m.TYPE_RETURN: "copy",
+            m.TYPE_CLEANUP: "portainer",
+        }[type_]
+        return await self._go(mid, first, done="recheck")
+
+    def _back_state(self, mig: StackMigration, type_: str) -> str:
+        """Where a stretch that changed nothing leaves the migration."""
+        if type_ == m.TYPE_PRECOPY:
+            return str((mig.result or {}).get("after_checks") or S.READY.value)
+        if type_ == m.TYPE_SWITCH:
+            return (
+                S.ROLLED_BACK.value
+                if (mig.result or {}).get("was_rolled_back")
+                else S.PRECOPIED.value
+            )
+        if type_ == m.TYPE_RETURN:
+            return S.PENDING_CONFIRMATION.value
+        return S.CLEANING.value
+
+    async def _recheck(self, mid: UUID, type_: str) -> str | None:
+        """Fast checks right after the locks: a problem fails with nothing changed."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id)
+            if stack is None or stack.deleted_at is not None:
+                return "stack_deleted"
+            for node_id in (mig.origin_node_id, mig.target_node_id):
+                node = await db.get(Node, node_id)
+                if (
+                    node is None
+                    or node.deleted_at is not None
+                    or node.status != NodeStatus.ACTIVE.value
+                ):
+                    return "node_revoked"
+            if type_ in (m.TYPE_PRECOPY, m.TYPE_SWITCH):
+                if stack.node_id != mig.origin_node_id:
+                    return "checks_failed"
+                if not self._connected(mig.target_node_id) or not self._connected(
+                    mig.origin_node_id
+                ):
+                    return "checks_failed"
+            if type_ == m.TYPE_RETURN:
+                if not self._connected(mig.target_node_id):
+                    return "arrival_unreachable"
+                if not self._connected(mig.origin_node_id):
+                    return "origin_unreachable"
+            target, origin = mig.target_node_id, mig.origin_node_id
+            key = mig.expected_key
+        if type_ == m.TYPE_SWITCH:
+            if not await self._fresh_inventory(target) or not await self._fresh_inventory(origin):
+                return "checks_stale"
+            async with self.runtime.session_factory() as db:
+                inv = await self._inventory(db, target)
+            if any(s.get("key") == key for s in inv.get("stacks") or []):
+                return "checks_failed"
+        if type_ == m.TYPE_RETURN:
+            if not await self._fresh_inventory(origin):
+                return "origin_unreachable"
+            async with self.runtime.session_factory() as db:
+                inv = await self._inventory(db, origin)
+            if not any(s.get("key") == key for s in inv.get("stacks") or []):
+                return "origin_gone"
+        if type_ == m.TYPE_CLEANUP:
+            if not await self._fresh_inventory(origin):
+                return "origin_unreachable"
+            async with self.runtime.session_factory() as db:
+                inv = await self._inventory(db, origin)
+            for s in inv.get("stacks") or []:
+                if s.get("key") != key:
+                    continue
+                if any(str(c.get("state")) == "running" for c in s.get("containers") or []):
+                    return "remnant_running"
+        return None
+
+    async def _new_child(
+        self, mid: UUID, type_: str, node_id: UUID, params: dict[str, Any]
+    ) -> UUID:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            if type_ in m.READING_TYPES or type_ in m.WRITING_TYPES:
+                params = {**params, "repository_id": (mig.result or {}).get("repository_id")}
+            params.setdefault(
+                "timeout_s", int(m.TIMEOUTS.get(type_, timedelta(minutes=10)).total_seconds())
+            )
+            op = await self.create_child(
+                db,
+                type_=type_,
+                node_id=node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=parent.id,
+                requested_by=SYSTEM,
+                params=params,
+                now=now,
+                migration_id=mig.id,
+            )
+            mig.result = {
+                **(mig.result or {}),
+                "current": str(op.id),
+                "children": [*((mig.result or {}).get("children") or []), str(op.id)],
+            }
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return op_id
+
+    async def _backup_child(self, mid: UUID) -> bool:
+        """A stage 6 backup under the stretch's locks (``copy_kind = migration``)."""
+        backups = self.runtime.backups
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            stack_id, parent_id = mig.stack_id, parent.id
+        if backups is None:
+            return await self._fail(mid, "precopy_failed")
+        try:
+            op_id, _queued = await backups.request(
+                stack_id, SYSTEM, kind=CopyKind.MIGRATION, parent_id=parent_id, migration_id=mid
+            )
+        except StackError as err:
+            log.info("migration %s: backup refused (%s)", mid, err.code)
+            return await self._fail(mid, "precopy_failed")
+        await self._patch(mid, current=str(op_id))
+        return False
+
+    # --- ends ---------------------------------------------------------------------------
+
+    async def _end(
+        self,
+        db: AsyncSession,
+        mig: StackMigration,
+        parent: Operation,
+        status: OperationStatus,
+        reason: str | None,
+        state: str,
+        *,
+        step: str | None = None,
+    ) -> None:
+        now = utcnow()
+        parent.status = status.value
+        parent.finished_at = now
+        parent.failure_reason = None if status == OperationStatus.SUCCEEDED else reason
+        for row in await db.scalars(
+            select(OperationStep).where(OperationStep.operation_id == parent.id)
+        ):
+            if row.state == StepState.RUNNING.value:
+                row.state = (
+                    StepState.DONE if status == OperationStatus.SUCCEEDED else StepState.FAILED
+                ).value
+                row.finished_at = now
+                if reason and status != OperationStatus.SUCCEEDED:
+                    row.message = reason
+            elif row.state == StepState.PENDING.value:
+                row.state = StepState.SKIPPED.value
+        await locks.release(db, parent.id)
+        mig.state = state
+        mig.phase = None
+        mig.phase_until = None
+        if status != OperationStatus.SUCCEEDED:
+            mig.failure_step = step or mig.step
+            mig.failure_reason = reason
+        mig.updated_at = now
+        mig.result = {**(mig.result or {}), "current": None, "queue": None, "head": None}
+        if state in FINAL_STATES:
+            await self._settle_final(db, mig, now)
+
+    async def _settle_final(self, db: AsyncSession, mig: StackMigration, now: datetime) -> None:
+        """Final state: the reserved claim is closed (``rolled_back``) unless it became the
+        stack's key; hot copies go at the next forget step (owner question 9)."""
+        mig.closed_at = mig.closed_at or now
+        for claim in await db.scalars(
+            select(StackKeyClaim).where(
+                StackKeyClaim.migration_id == mig.id,
+                StackKeyClaim.closed_at.is_(None),
+                StackKeyClaim.kind == ClaimKind.RESERVED.value,
+            )
+        ):
+            claim.closed_at, claim.closed_reason = now, "rolled_back"
+        self._after_final.add(mig.stack_id)
+
+    async def _forget_after_final(self) -> None:
+        maintenance = self.runtime.maintenance
+        if not self._after_final or maintenance is None:
+            self._after_final.clear()
+            return
+        ids = list(self._after_final)
+        self._after_final.clear()
+        with contextlib.suppress(Exception):
+            await maintenance.after_round(ids)
+
+    async def _fail(self, mid: UUID, reason: str, *, step: str | None = None) -> bool:
+        """A stretch ends with nothing changed on the old node (pre-copy: ``failed``; switch
+        before the stop: back to ``precopied``; return: ``pending_confirmation``; cleanup:
+        ``cleaning`` with "Retry the cleanup")."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            type_ = parent.type
+            cancelled = reason == "cancelled"
+            if type_ == m.TYPE_PRECOPY:
+                state = S.CANCELLED.value if cancelled else S.FAILED.value
+            else:
+                state = self._back_state(mig, type_)
+            if reason in ("node_revoked", "stack_deleted") and type_ in (
+                m.TYPE_PRECOPY,
+                m.TYPE_SWITCH,
+            ):
+                state = S.FAILED.value
+            status = OperationStatus.CANCELLED if cancelled else OperationStatus.FAILED
+            await self._end(db, mig, parent, status, reason, state, step=step)
+            if type_ == m.TYPE_CLEANUP:
+                mig.result = {**(mig.result or {}), "cleanup_failed": True}
+            await self._audit(db, f"{type_}.failed", mig, reason=reason)
+            await db.commit()
+        if reason == "remnant_running" and self.runtime.restores is not None:
+            async with self.runtime.session_factory() as db:
+                claim = await db.scalar(
+                    select(StackKeyClaim.id).where(
+                        StackKeyClaim.migration_id == mid,
+                        StackKeyClaim.kind == ClaimKind.REMNANT.value,
+                        StackKeyClaim.closed_at.is_(None),
+                    )
+                )
+            if claim is not None:
+                self.spawn(self.runtime.restores.stop_remnant(claim))
+        await self._forget_after_final()
+        return False
+
+    # --- steps ----------------------------------------------------------------------------
+
+    async def _next(self, mid: UUID) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            type_, step = parent.type, mig.step or "recheck"
+            state = dict(mig.result or {})
+            cancel = parent.cancel_requested_at is not None
+        if state.get("central_restarted") and not state.get("restart_handled"):
+            await self._patch(mid, restart_handled=True)
+            if type_ == m.TYPE_SWITCH and (
+                step in ("recheck", "definition") or (step == "stop" and not state.get("stopped"))
+            ):
+                return await self._fail(mid, "central_restarted")
+            if type_ == m.TYPE_SWITCH and step in _FORWARD and not state.get("rollback"):
+                return await self._rollback(mid, "central_restarted")
+        if cancel and not state.get("cancel_handled"):
+            if type_ == m.TYPE_PRECOPY:
+                await self._patch(mid, cancel_handled=True)
+                return await self._fail(mid, "cancelled")
+            if (
+                type_ == m.TYPE_SWITCH
+                and step in m.CANCELLABLE_SWITCH_STEPS
+                and not state.get("rollback")
+            ):
+                await self._patch(mid, cancel_handled=True)
+                if step in ("recheck", "definition", "stop") and not state.get("stopped"):
+                    return await self._fail(mid, "cancelled")
+                return await self._rollback(mid, "cancelled")
+        if state.get("rollback"):
+            return await self._rollback_next(mid)
+        handler = {
+            m.TYPE_PRECOPY: self._precopy_next,
+            m.TYPE_SWITCH: self._switch_next,
+            m.TYPE_RETURN: self._return_next,
+            m.TYPE_CLEANUP: self._cleanup_next,
+        }[type_]
+        return await handler(mid, step)
+
+    async def _on_child_done(self, mid: UUID, child: Operation) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            type_, step = parent.type, mig.step or ""
+            state = dict(mig.result or {})
+        if state.get("rollback"):
+            await self._rollback_done(mid, child)
+            return
+        if (
+            type_ == m.TYPE_SWITCH
+            and state.get("central_restarted")
+            and not state.get("restart_handled")
+            and step in _FORWARD
+            and step != "stop"
+        ):
+            # Never forward after a restart (design "Central restart"): the rollback.
+            await self._patch(mid, restart_handled=True)
+            await self._rollback(mid, "central_restarted")
+            return
+        handler = {
+            m.TYPE_PRECOPY: self._precopy_done,
+            m.TYPE_SWITCH: self._switch_done,
+            m.TYPE_RETURN: self._return_done,
+            m.TYPE_CLEANUP: self._cleanup_done,
+        }[type_]
+        await handler(mid, step, child)
+
+    # --- phase B: pre-copy ------------------------------------------------------------------
+
+    async def _precopy_next(self, mid: UUID, step: str) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            state = dict(mig.result or {})
+            facts = (mig.preflight or {}).get("facts") or {}
+            target, origin = mig.target_node_id, mig.origin_node_id
+            items = list(mig.items)
+            ledger = list(mig.arrival_objects or [])
+            stack = await db.get(Stack, mig.stack_id)
+            has_db = bool(stack and stack.has_database)
+            repo = await self._repository(db, mig.stack_id)
+            source_copy = (
+                await db.get(BackupCopy, mig.source_copy_id) if mig.source_copy_id else None
+            )
+        if step == "prepare":
+            queue = state.get("queue")
+            if queue is None:
+                queue = []
+                arrival = facts.get("arrival") or {}
+                absent = {
+                    str(n.get("name"))
+                    for n in arrival.get("networks") or []
+                    if n.get("status") == "absent"
+                }
+                for n in (facts.get("source") or {}).get("networks") or []:
+                    name = str((n.get("spec") or {}).get("name") or "")
+                    if n.get("external") and name in absent:
+                        queue.append({"what": "network", "name": name})
+                for it in items:
+                    if it["kind"] == "volume":
+                        queue.append({"what": "volume", "name": it["target"]})
+                await self._patch(mid, queue=queue)
+            if not queue:
+                return await self._go(mid, "source", done="prepare")
+            head, rest = queue[0], queue[1:]
+            await self._patch(mid, queue=rest, head=head)
+            if head["what"] == "network":
+                await self._new_child(
+                    mid, rm.TYPE_NETWORK_CREATE, target, {"network": head["name"]}
+                )
+            else:
+                await self._new_child(mid, rm.TYPE_VOLUME_CREATE, target, {"volume": head["name"]})
+            return False
+        if step == "source":
+            copy = await self._choose_source(mid, repo, has_db)
+            if copy is not None:
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    mig2.source_copy_id = copy
+                    await self._goto(db, mig2, "data", done="source")
+                    await db.commit()
+                return True
+            if has_db:
+                return await self._backup_child(mid)
+            await self._copy_child(mid, mode="hot")
+            return False
+        if step == "data":
+            if source_copy is None or state.get("data_sent"):
+                return await self._go(mid, "images", done="data")
+            names = {str(i.get("name")) for i in (source_copy.manifest or {}).get("items") or []}
+            filled = set(mp.ledger_names(ledger, "volume", filled=True)) | set(
+                mp.ledger_names(ledger, "bind", filled=True)
+            )
+            data_items = [
+                {**it, "overwrite_nonempty": it["target"] in filled}
+                for it in items
+                if source_copy.manifest is None or it["source"] in names
+            ]
+            if not data_items:
+                return await self._go(mid, "images", done="data")
+            await self._patch(mid, data_sent=True)
+            await self._new_child(
+                mid,
+                rm.TYPE_DATA,
+                target,
+                {"snapshot_id": source_copy.data_snapshot_id, "items": data_items},
+            )
+            return False
+        if step == "images":
+            phase = state.get("img") or "export"
+            refs = ck.images_to_copy(facts.get("source"), facts.get("arrival"))
+            if phase == "export":
+                if not refs:
+                    return await self._go(mid, "images", img="pull")
+                platform = str((facts.get("source") or {}).get("platform") or "")
+                await self._patch(mid, img="exporting")
+                await self._new_child(
+                    mid, m.TYPE_IMAGE_EXPORT, origin, {"references": refs, "platform": platform}
+                )
+                return False
+            if phase == "import":
+                await self._patch(mid, img="importing")
+                await self._image_import(mid, refs)
+                return False
+            if phase == "pull":
+                meta = source_copy.meta_snapshot_id if source_copy is not None else None
+                if not meta:
+                    return await self._go(mid, "close", done="images")
+                await self._patch(mid, img="pulling")
+                await self._new_child(
+                    mid, rm.TYPE_IMAGES_CHECK, target, {"meta_snapshot_id": meta, "pull": True}
+                )
+                return False
+            return await self._go(mid, "close", done="images")
+        if step == "close":
+            return await self._precopy_close(mid)
+        return False
+
+    async def _choose_source(self, mid: UUID, repo: Repository | None, has_db: bool) -> UUID | None:
+        """Design point 7: the newest live data copy, younger than 24 h, or for a database
+        stack any age (never a hot one); None: a copy must be made."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            copy = await self._newest_copy(db, mig.stack_id, repo, hot_ok=not has_db)
+        if copy is None:
+            return None
+        if has_db:
+            return copy.id
+        if utcnow() - (copy.snapshot_time or copy.created_at) <= m.PRECOPY_FRESH:
+            return copy.id
+        return None
+
+    async def _copy_child(
+        self, mid: UUID, *, mode: str, parent_snapshot: str = "", limit_s: int = 0
+    ) -> UUID:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id)
+            assert stack is not None
+            version = await bundles.latest(db, mig.stack_id)
+            comps = list(
+                await db.scalars(select(Component).where(Component.stack_id == mig.stack_id))
+            )
+            containers = sorted(
+                c.key for c in comps if c.kind == ComponentKind.CONTAINER.value and c.present
+            )
+            origin = mig.origin_node_id
+            hold_id = str(mig.stop_operation_id or "")
+            items = list(mig.items)
+            health = max(30, stack.health_timeout_minutes * 60)
+        timeout = (
+            m.TIMEOUTS[m.TYPE_COPY]
+            if mode == "hot"
+            else timedelta(seconds=limit_s) + timedelta(minutes=10)
+        )
+        return await self._new_child(
+            mid,
+            m.TYPE_COPY,
+            origin,
+            {
+                "mode": mode,
+                "stack_key": stack.key,
+                "volumes": [i["source"] for i in items if i["kind"] == "volume"],
+                "binds": [i["source"] for i in items if i["kind"] == "bind"],
+                "containers": containers,
+                "parent_snapshot_id": parent_snapshot,
+                "downtime_limit_s": limit_s,
+                "health_timeout_s": health,
+                "hold_operation_id": hold_id if mode == "final" else "",
+                "definition_version_id": str(version.id) if version else None,
+                "timeout_s": int(timeout.total_seconds()),
+            },
+        )
+
+    async def _image_import(self, mid: UUID, refs: list[str]) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            facts = (mig.preflight or {}).get("facts") or {}
+            outcomes = ck.image_outcomes(facts.get("source"), facts.get("arrival"))
+            accepted = set((mig.choices or {}).get("accepted") or [])
+            own = set(mp.ledger_names(mig.arrival_objects, "image"))
+            items = []
+            for cid in mig.image_copy_ids or []:
+                copy = await db.get(BackupCopy, UUID(cid))
+                if copy is None:
+                    continue
+                for ref in copy.image_refs or []:
+                    reference = str(ref.get("reference"))
+                    replace = reference in own or (
+                        outcomes.get(reference) == "tag_exists" and "images.tag_exists" in accepted
+                    )
+                    items.append(
+                        {
+                            "snapshot_id": copy.data_snapshot_id,
+                            "source_image_id": str(ref.get("image_id") or ""),
+                            "references": [reference],
+                            "tar_bytes": int(ref.get("tar_bytes") or 0),
+                            "sha256": str(ref.get("sha256") or ""),
+                            "replace_tag": replace,
+                        }
+                    )
+            platform = str((facts.get("source") or {}).get("platform") or "")
+            target = mig.target_node_id
+        del refs
+        await self._new_child(
+            mid, m.TYPE_IMAGE_IMPORT, target, {"images": items, "platform": platform}
+        )
+
+    async def _precopy_done(self, mid: UUID, step: str, child: Operation) -> None:
+        ok = child.status == OperationStatus.SUCCEEDED.value
+        res = child.result or {}
+        now = utcnow()
+        if child.status == OperationStatus.CANCELLED.value:
+            await self._fail(mid, "cancelled")
+            return
+        if step == "prepare":
+            created, existed = bool(res.get("created")), bool(res.get("existed"))
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                head = (mig.result or {}).get("head") or {}
+                kind, name = str(head.get("what")), str(head.get("name"))
+                rows = ((mig.preflight or {}).get("checks")) or []
+                reusable = {
+                    str(i.get("name")) if isinstance(i, dict) else str(i)
+                    for r in rows
+                    if r["check"] == "names"
+                    and r["outcome"] in ("reusable", "own", "earlier_attempt")
+                    for i in (r.get("params") or {}).get("items") or []
+                }
+                allowed = (
+                    created
+                    or kind == "network"
+                    or name in mp.ledger_names(mig.arrival_objects, "volume")
+                    or name in reusable
+                )
+                if ok and (created or existed) and allowed:
+                    mig.arrival_objects = mp.ledger_add(
+                        mig.arrival_objects, kind, name, created=created, filled=False, at=now
+                    )
+                    await db.commit()
+                    return
+            await self._fail(
+                mid,
+                "arrival_changed" if ok or failure_code(res) == "conflict" else "precopy_failed",
+            )
+            return
+        if step == "source":
+            if child.type == bm.TYPE_BACKUP:
+                copy_id = await self._backup_copy(mid, child) if ok else None
+            else:
+                copy_id = await self._record_copy(mid, child, hot=True) if ok else None
+            if copy_id is None:
+                await self._fail(mid, "precopy_failed")
+                return
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                mig.source_copy_id = copy_id
+                if child.type == m.TYPE_COPY:
+                    mig.hot_copy_id = copy_id
+                await self._goto(db, mig, "data", done="source")
+                await db.commit()
+            return
+        if step == "data":
+            if not ok:
+                await self._fail(mid, "precopy_failed")
+                return
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                for it in (child.params or {}).get("items") or []:
+                    mig.arrival_objects = mp.ledger_add(
+                        mig.arrival_objects,
+                        it["kind"],
+                        it["target"],
+                        created=False,
+                        filled=True,
+                        at=now,
+                    )
+                await self._goto(db, mig, "images", done="data")
+                await db.commit()
+            return
+        if step == "images":
+            if not ok:
+                await self._fail(mid, "image_failed")
+                return
+            if child.type == m.TYPE_IMAGE_EXPORT:
+                await self._record_images(mid, child)
+                await self._patch(mid, img="import")
+            elif child.type == m.TYPE_IMAGE_IMPORT:
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    for img in res.get("images") or []:
+                        for ref in img.get("references") or []:
+                            mig.arrival_objects = mp.ledger_add(
+                                mig.arrival_objects,
+                                "image",
+                                str(ref),
+                                created=True,
+                                filled=True,
+                                at=now,
+                            )
+                    mig.result = {**(mig.result or {}), "img": "pull"}
+                    await db.commit()
+            else:
+                await self._patch(mid, img="done")
+
+    async def _precopy_close(self, mid: UUID) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            copy = await db.get(BackupCopy, mig.source_copy_id) if mig.source_copy_id else None
+            version = await bundles.latest(db, mig.stack_id)
+            precopy = {
+                "copy_id": str(copy.id) if copy else None,
+                "copy_time": copy.snapshot_time.isoformat()
+                if copy and copy.snapshot_time
+                else None,
+                "hot": bool(copy and copy.hot),
+                "finished_at": now.isoformat(),
+                "duration_ms": int((now - (parent.started_at or now)).total_seconds() * 1000),
+                "definition_version_id": str(version.id) if version else None,
+            }
+            mig.result = {
+                **(mig.result or {}),
+                "precopy": precopy,
+                "after_checks": S.PRECOPIED.value,
+            }
+            await self._end(
+                db, mig, parent, OperationStatus.SUCCEEDED, None, S.SWITCH_CHECKING.value
+            )
+            mig.expires_at = None
+            await self._audit(db, "migration.precopied", mig)
+            await db.commit()
+        await self._start_checks(mid)
+        return False
+
+    async def _record_copy(self, mid: UUID, child: Operation, *, hot: bool) -> UUID | None:
+        """The copy row of a ``migration.copy`` (kind ``migration``), then its metadata
+        snapshot by the backup service (stage 6)."""
+        res = child.result or {}
+        br = res.get("copy") or {}
+        snapshot = str(br.get("snapshot_id") or "").strip()
+        if failure_code(res) == "started_during_copy" or not bm.snapshot_id_ok(snapshot):
+            return None
+        repo_id = _uuid((child.params or {}).get("repository_id"))
+        if repo_id is None:
+            return None
+        summary = br.get("summary") or {}
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            existing = await db.scalar(
+                select(BackupCopy).where(BackupCopy.operation_id == child.id)
+            )
+            if existing is not None:
+                found: UUID = existing.id
+                return found
+            copy = BackupCopy(
+                stack_id=child.stack_id,
+                repository_id=repo_id,
+                operation_id=child.id,
+                node_id=child.node_id,
+                kind=CopyKind.MIGRATION.value,
+                data_snapshot_id=snapshot,
+                snapshot_time=bm.parse_time(str(summary.get("backup_end") or "")) or now,
+                size_bytes=int(summary.get("total_bytes_processed") or 0),
+                data_added_bytes=int(summary.get("data_added") or 0),
+                file_count=int(summary.get("total_files_processed") or 0),
+                duration_s=float(summary.get("total_duration_s") or 0),
+                complete=bool(br.get("complete", True)),
+                unreadable_count=int(br.get("unreadable_count") or 0),
+                definition_version_id=_uuid((child.params or {}).get("definition_version_id")),
+                status=CopyStatus.META_PENDING.value,
+                created_at=now,
+                migration_id=mid,
+                hot=hot,
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(copy)
+                    await db.flush()
+            except IntegrityError:
+                return None
+            copy_id = copy.id
+            await db.commit()
+        backups = self.runtime.backups
+        if backups is not None:
+            self.spawn(backups.write_metadata(copy_id))
+        return copy_id
+
+    async def _backup_copy(self, mid: UUID, child: Operation) -> UUID | None:
+        async with self.runtime.session_factory() as db:
+            copy = await db.scalar(select(BackupCopy).where(BackupCopy.operation_id == child.id))
+            if copy is None:
+                return None
+            copy.migration_id = mid
+            copy_id: UUID = copy.id
+            await db.commit()
+        return copy_id
+
+    async def _record_images(self, mid: UUID, child: Operation) -> None:
+        """One ``image`` copy per exported image (P5): ``ok`` at once, no metadata snapshot."""
+        res = child.result or {}
+        repo_id = _uuid((child.params or {}).get("repository_id"))
+        now = utcnow()
+        ids: list[str] = []
+        async with self.runtime.session_factory() as db:
+            for img in res.get("images") or []:
+                snapshot = str(img.get("snapshot_id") or "")
+                if repo_id is None or not bm.snapshot_id_ok(snapshot):
+                    continue
+                if img.get("failure") not in (None, "none", "unspecified"):
+                    continue
+                copy = BackupCopy(
+                    stack_id=child.stack_id,
+                    repository_id=repo_id,
+                    operation_id=None,
+                    node_id=child.node_id,
+                    kind=CopyKind.IMAGE.value,
+                    data_snapshot_id=snapshot,
+                    snapshot_time=now,
+                    size_bytes=int(img.get("tar_bytes") or 0),
+                    data_added_bytes=int(img.get("data_added") or 0),
+                    status=CopyStatus.OK.value,
+                    created_at=now,
+                    migration_id=mid,
+                    image_refs=[
+                        {
+                            "reference": str(img.get("reference")),
+                            "image_id": str(img.get("image_id") or ""),
+                            "tar_bytes": int(img.get("tar_bytes") or 0),
+                            "sha256": str(img.get("sha256") or ""),
+                        }
+                    ],
+                )
+                try:
+                    async with db.begin_nested():
+                        db.add(copy)
+                        await db.flush()
+                except IntegrityError:
+                    found = await db.scalar(
+                        select(BackupCopy.id).where(
+                            BackupCopy.repository_id == repo_id,
+                            BackupCopy.data_snapshot_id == snapshot,
+                        )
+                    )
+                    if found is not None:
+                        ids.append(str(found))
+                    continue
+                ids.append(str(copy.id))
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            mig.image_copy_ids = sorted({*(mig.image_copy_ids or []), *ids})
+            await db.commit()
+
+    # --- phase C: switch ------------------------------------------------------------------
+
+    async def _switch_next(self, mid: UUID, step: str) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            state = dict(mig.result or {})
+            facts = (mig.preflight or {}).get("facts") or {}
+            stack = await db.get(Stack, mig.stack_id)
+            assert stack is not None
+            target, origin = mig.target_node_id, mig.origin_node_id
+            final = await db.get(BackupCopy, mig.final_copy_id) if mig.final_copy_id else None
+            route = mig.recreate_route or "agent_description"
+            health = max(30, stack.health_timeout_minutes * 60)
+            key = mig.expected_key or stack.key
+            items = list(mig.items)
+            ledger = list(mig.arrival_objects or [])
+            first_stop = mig.first_stop_at
+            max_down = stack.max_downtime_minutes
+        if step == "definition":
+            ops = self.runtime.ops
+            if ops is not None:
+                with contextlib.suppress(Exception):
+                    read_id, _ = await ops.request_definition_read(mig.stack_id, SYSTEM)
+                    await self._wait_op(read_id, m.INVENTORY_FRESH)
+            async with self.runtime.session_factory() as db:
+                mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig2 is not None
+                version = await bundles.latest(db, mig2.stack_id)
+                planned = ((mig2.result or {}).get("precopy") or {}).get("definition_version_id")
+                if version is not None and planned and str(version.id) != planned:
+                    await db.rollback()
+                    return await self._fail(mid, "definition_changed", step="definition")
+                repo = await self._repository(db, mig2.stack_id)
+                source = (
+                    await db.get(BackupCopy, mig2.source_copy_id) if mig2.source_copy_id else None
+                )
+                parent_snap = ""
+                if (
+                    source is not None
+                    and source.status in LIVE_COPY_STATES
+                    and source.repository_id == (repo.id if repo else None)
+                ):
+                    parent_snap = source.data_snapshot_id
+                else:
+                    newest = await self._newest_copy(db, mig2.stack_id, repo, hot_ok=False)
+                    parent_snap = newest.data_snapshot_id if newest is not None else ""
+                await self._goto(db, mig2, "stop", done="definition")
+                mig2.result = {**(mig2.result or {}), "final_parent": parent_snap}
+                await db.commit()
+            return True
+        if step == "stop":
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_STOP,
+                origin,
+                {"stack_key": stack.key, "purpose": "relocate", "set_restart_policy_no": True},
+            )
+            return False
+        if step == "final_copy":
+            assert first_stop is not None
+            left = int(max_down * 60 - (utcnow() - first_stop).total_seconds())
+            if left <= 0:
+                return await self._rollback(mid, "downtime_limit")
+            await self._copy_child(
+                mid,
+                mode="final",
+                parent_snapshot=str(state.get("final_parent") or ""),
+                limit_s=max(60, left),
+            )
+            return False
+        if step == "data":
+            if final is None:
+                return await self._rollback(mid, "final_copy_failed")
+            filled = set(mp.ledger_names(ledger, "volume", filled=True)) | set(
+                mp.ledger_names(ledger, "bind", filled=True)
+            )
+            created = set(mp.ledger_names(ledger, "volume"))
+            data_items = [
+                {**it, "overwrite_nonempty": it["target"] in filled or it["target"] in created}
+                for it in items
+            ]
+            if not data_items:
+                return await self._go(mid, "address_probe", done="data")
+            await self._new_child(
+                mid,
+                rm.TYPE_DATA,
+                target,
+                {"snapshot_id": final.data_snapshot_id, "items": data_items},
+            )
+            return False
+        if step == "address_probe":
+            queue = state.get("queue")
+            if queue is None:
+                source = facts.get("source") or {}
+                drivers = {
+                    str((n.get("spec") or {}).get("name")): str(
+                        (n.get("spec") or {}).get("driver") or ""
+                    )
+                    for n in source.get("networks") or []
+                }
+                by_net: dict[str, list[str]] = {}
+                for a in source.get("fixed_addresses") or []:
+                    net = str(a.get("network"))
+                    if a.get("ipv4") and drivers.get(net) in ("macvlan", "ipvlan"):
+                        by_net.setdefault(net, []).append(str(a["ipv4"]))
+                queue = [
+                    {"network": n, "ipv4": sorted(set(v))[:64]} for n, v in sorted(by_net.items())
+                ]
+                await self._patch(mid, queue=queue)
+            if not queue:
+                return await self._go(mid, "recreate", done="address_probe")
+            head, rest = queue[0], queue[1:]
+            await self._patch(mid, queue=rest, head=head)
+            await self._new_child(mid, m.TYPE_ADDRESS_PROBE, target, head)
+            return False
+        if step == "recreate":
+            await self._patch(mid, arrival_touched=True)
+            if route == "portainer":
+                return await self._portainer_create(mid)
+            if final is None or not final.meta_snapshot_id:
+                return await self._rollback(mid, "final_copy_meta")
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_RECREATE,
+                target,
+                {
+                    "meta_snapshot_id": final.meta_snapshot_id,
+                    "source": route,
+                    "pull": True,
+                    "health_timeout_s": health,
+                },
+            )
+            return False
+        if step == "health":
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_START,
+                target,
+                {"stack_key": key, "mode": "check", "health_timeout_s": health},
+            )
+            return False
+        if step == "switch":
+            return await self._identity_switch(mid)
+        if step == "close":
+            return await self._switch_close(mid)
+        return False
+
+    async def _switch_done(self, mid: UUID, step: str, child: Operation) -> None:
+        ok = child.status == OperationStatus.SUCCEEDED.value
+        res = child.result or {}
+        code = failure_code(res) if not ok else "none"
+        cancelled = child.status == OperationStatus.CANCELLED.value
+        restarted = (child.failure_reason or "") == "central_restarted"
+        if step == "stop":
+            if ok and res.get("held", True):
+                now = utcnow()
+                stopped = [str(x) for x in res.get("stopped") or []]
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.stop_operation_id = child.id
+                    mig.stopped_containers = stopped
+                    mig.previous_policies = [
+                        {k: p.get(k) for k in ("container", "name", "max_retries")}
+                        for p in res.get("previous_policies") or []
+                    ]
+                    mig.origin_was_running = bool(stopped)
+                    mig.origin_action = "stopped" if stopped else "already_stopped"
+                    mig.first_stop_at = bm.ms_time(int(res.get("stopped_at_unix_ms") or 0)) or now
+                    mig.result = {**(mig.result or {}), "stopped": True}
+                    await self._goto(db, mig, "final_copy", done="stop")
+                    await self._audit(db, "migration.origin_stopped", mig, operation=str(child.id))
+                    await db.commit()
+                return
+            reason = (
+                "central_restarted"
+                if restarted
+                else ("cancelled" if cancelled else "origin_stop_failed")
+            )
+            await self._fail(mid, reason, step="stop")
+            return
+        if step == "final_copy":
+            copy_id = await self._record_copy(mid, child, hot=False) if ok else None
+            if copy_id is None:
+                if cancelled:
+                    reason = "cancelled"
+                elif failure_code(res.get("copy") or {}) == "downtime_limit" or "downtime" in code:
+                    reason = "downtime_limit"
+                else:
+                    reason = "final_copy_failed"
+                await self._rollback(mid, reason)
+                return
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                mig.final_copy_id = copy_id
+                if mig.recreate_route != "portainer":
+                    mig.phase = "waiting_meta"
+                    mig.phase_until = utcnow() + m.FINAL_META_WAIT
+                else:
+                    await self._goto(db, mig, "data", done="final_copy")
+                await db.commit()
+            return
+        if step == "data":
+            if ok:
+                await self._go(mid, "address_probe", done="data")
+            else:
+                await self._rollback(mid, "cancelled" if cancelled else "data_failed")
+            return
+        if step == "address_probe":
+            answered = [a for a in res.get("answers") or [] if a.get("answered")]
+            if not ok:
+                await self._rollback(mid, "cancelled" if cancelled else "address_probe_failed")
+            elif answered:
+                await self._patch(mid, address_answers=[str(a.get("ipv4")) for a in answered])
+                await self._rollback(mid, "address_in_use")
+            return
+        if step == "recreate":
+            if ok:
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.recreated_key = str(res.get("stack_key") or mig.expected_key)
+                    await self._goto(db, mig, "switch", done="recreate")
+                    await self._set_step_named(db, mig, "health", StepState.DONE)
+                    await db.commit()
+                return
+            reason = "not_healthy" if code == "not_healthy" else "recreate_failed"
+            await self._rollback(mid, reason)
+            return
+        if step == "health":
+            if ok and res.get("healthy"):
+                await self._go(mid, "switch", done="health")
+            else:
+                await self._rollback(mid, "not_healthy")
+
+    async def _set_step_named(
+        self, db: AsyncSession, mig: StackMigration, name: str, state: StepState
+    ) -> None:
+        stretch = _uuid((mig.result or {}).get("stretch"))
+        if stretch is not None:
+            await self._set_step(db, stretch, name, state)
+
+    async def _phase(self, mid: UUID, phase: str | None, until: datetime | None) -> bool:
+        now = utcnow()
+        if phase == "waiting_meta":
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                copy = await db.get(BackupCopy, mig.final_copy_id) if mig.final_copy_id else None
+                if copy is not None and copy.status == CopyStatus.OK.value:
+                    mig.phase = None
+                    mig.phase_until = None
+                    await self._goto(db, mig, "data", done="final_copy")
+                    await db.commit()
+                    return True
+            if until is not None and now >= until:
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.phase = None
+                    await db.commit()
+                return await self._rollback(mid, "final_copy_meta")
+            return False
+        # waiting_portainer: the recreate (switch) or the old stack's delete (cleanup).
+        await self._patch(mid, retry_now=False)
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            type_ = parent.type if parent else ""
+        if until is not None and now >= until:
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig is not None
+                mig.phase = None
+                await db.commit()
+            if type_ == m.TYPE_SWITCH:
+                return await self._rollback(mid, "portainer_unavailable")
+            return await self._fail(mid, "portainer_unavailable", step="portainer")
+        if type_ == m.TYPE_SWITCH:
+            return await self._portainer_create(mid)
+        return await self._portainer_delete_old(mid)
+
+    async def _wait_portainer(self, mid: UUID, wait: timedelta) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            if mig.phase != "waiting_portainer":
+                mig.phase = "waiting_portainer"
+                mig.phase_until = now + wait
+            mig.result = {**(mig.result or {}), "retry_at": (now + m.PORTAINER_RETRY).isoformat()}
+            await db.commit()
+        return False
+
+    async def portainer_retry(self, mid: UUID) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.phase != "waiting_portainer":
+                raise MigrationRefusedError("nothing waits for Portainer", code="wrong_state")
+        await self._patch(mid, retry_now=True, retry_at=None)
+        self.spawn(self.advance(mid))
+
+    async def _portainer_create(self, mid: UUID) -> bool:
+        """C4 on the Portainer route: the old stack's definition, created as a string stack
+        on the arrival environment. A lost answer is adopted by name, never sent twice."""
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id)
+            found = await self._portainer_of(db, mig.target_node_id)
+            final = await db.get(BackupCopy, mig.final_copy_id) if mig.final_copy_id else None
+            bundle = await self._version_bundle(db, final.definition_version_id if final else None)
+            bundle = bundle or await self._bundle(db, mig.stack_id)
+            sent = mig.portainer_create_sent_at is not None
+            node = await db.get(Node, mig.target_node_id)
+            inst_id = node.portainer_instance_id if node else None
+        possible, _why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
+        del bundle
+        if found is None or body is None or not possible or self.runtime.portainer is None:
+            return await self._rollback(mid, "recreate_failed")
+        access, endpoint = found
+        name = str(body["name"])
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                existing = [s for s in await client.stacks(endpoint) if s.name == name]
+                if existing and not sent:
+                    del body
+                    return await self._rollback(mid, "recreate_failed")
+                if existing:
+                    created = existing[0].id
+                else:
+                    async with self.runtime.session_factory() as db:
+                        mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                        assert mig2 is not None
+                        mig2.portainer_create_sent_at = utcnow()
+                        await db.commit()
+                    created = await client.create_standalone_string_stack(
+                        endpoint, name, body["file"], body["env"]
+                    )
+        except PortainerError as err:
+            del body
+            if err.code in ("unreachable", "timeout"):
+                return await self._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
+            return await self._rollback(mid, "recreate_failed")
+        del body
+        async with self.runtime.session_factory() as db:
+            mig2 = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig2 is not None
+            mig2.portainer_stack_id_created = int(created)
+            mig2.phase = None
+            mig2.phase_until = None
+            mig2.arrival_objects = mp.ledger_add(
+                mig2.arrival_objects,
+                "portainer_stack",
+                name,
+                created=True,
+                filled=False,
+                at=utcnow(),
+            )
+            mig2.result = {
+                **(mig2.result or {}),
+                "portainer_instance_id": str(inst_id) if inst_id else None,
+            }
+            await self._goto(db, mig2, "health", done="recreate")
+            await db.commit()
+        return True
+
+    async def _identity_switch(self, mid: UUID) -> bool:
+        """C6, one transaction (stage 10 point 14 with reason ``migration``)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id, with_for_update=True)
+            assert stack is not None
+            old_node, old_key = stack.node_id, stack.key
+            stack.node_id = mig.target_node_id
+            stack.key = mig.recreated_key or mig.expected_key or stack.key
+            stack.status = StackStatus.PRESENT.value
+            if mig.recreate_route == "portainer" and mig.portainer_stack_id_created is not None:
+                node = await db.get(Node, mig.target_node_id)
+                stack.portainer_instance_id = node.portainer_instance_id if node else None
+                stack.portainer_stack_id = mig.portainer_stack_id_created
+            else:
+                stack.portainer_instance_id = None
+                stack.portainer_stack_id = None
+            db.add(
+                StackNodeHistory(
+                    stack_id=stack.id,
+                    from_node_id=old_node,
+                    to_node_id=mig.target_node_id,
+                    at=now,
+                    operation_id=mig.switch_operation_id,
+                    reason="migration",
+                    created_at=now,
+                )
+            )
+            for claim in await db.scalars(
+                select(StackKeyClaim).where(
+                    StackKeyClaim.migration_id == mig.id,
+                    StackKeyClaim.kind == ClaimKind.RESERVED.value,
+                    StackKeyClaim.closed_at.is_(None),
+                )
+            ):
+                claim.closed_at, claim.closed_reason = now, "switched"
+            await db.flush()
+            db.add(
+                StackKeyClaim(
+                    node_id=old_node,
+                    key=old_key,
+                    stack_id=stack.id,
+                    kind=ClaimKind.REMNANT.value,
+                    migration_id=mig.id,
+                    created_at=now,
+                )
+            )
+            await db.execute(
+                update(Operation)
+                .where(
+                    Operation.stack_id == stack.id,
+                    Operation.node_id == old_node,
+                    Operation.status == OperationStatus.PENDING.value,
+                    Operation.parent_id.is_(None),
+                    Operation.type == bm.TYPE_BACKUP,
+                )
+                .values(node_id=mig.target_node_id)
+                .execution_options(synchronize_session=False)
+            )
+            await db.execute(
+                update(Component)
+                .where(Component.stack_id == stack.id)
+                .values(present=False)
+                .execution_options(synchronize_session=False)
+            )
+            mig.switched_at = now
+            mig.state = S.PENDING_CONFIRMATION.value
+            if mig.first_stop_at is not None:
+                mig.downtime_ms = int((now - mig.first_stop_at).total_seconds() * 1000)
+            await audit.record(
+                db,
+                action="stack.node_change",
+                target=f"stack:{stack.id}",
+                detail={
+                    "from_node": str(old_node),
+                    "to_node": str(mig.target_node_id),
+                    "reason": "migration",
+                    "migration": str(mig.id),
+                },
+            )
+            await self._goto(db, mig, "close", done="switch")
+            await db.commit()
+        if self.runtime.catalog is not None:
+            with contextlib.suppress(Exception):
+                self.runtime.catalog.notify_config_change()
+        return True
+
+    async def _switch_close(self, mid: UUID) -> bool:
+        ops = self.runtime.ops
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            target, origin, stack_id = mig.target_node_id, mig.origin_node_id, mig.stack_id
+            facts = (mig.preflight or {}).get("facts") or {}
+            bundle = await self._bundle(db, stack_id)
+        ports = _ports(rplan.description(bundle)) if bundle else []
+        del bundle
+        if ops is not None:
+            for node_id in (target, origin):
+                with contextlib.suppress(Exception):
+                    await ops.request_inventory(node_id, SYSTEM)
+            with contextlib.suppress(Exception):
+                await ops.request_definition_read(stack_id, SYSTEM)
+        addresses = {}
+        for role, node_id in (("old_address", origin), ("new_address", target)):
+            addresses[role] = await self._public_address(node_id)
+        reminder = mp.reminder(
+            old_address=addresses["old_address"],
+            new_address=addresses["new_address"],
+            ports=ports,
+            fixed=(facts.get("source") or {}).get("fixed_addresses") or [],
+        )
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            mig.result = {**(mig.result or {}), "addresses": reminder}
+            await self._end(
+                db, mig, parent, OperationStatus.SUCCEEDED, None, S.PENDING_CONFIRMATION.value
+            )
+            await self._audit(db, "migration.switched", mig, downtime_ms=mig.downtime_ms)
+            await db.commit()
+        return False
+
+    async def _public_address(self, node_id: UUID) -> str | None:
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            found = await self._portainer_of(db, node_id)
+        if found is None or self.runtime.portainer is None:
+            return None
+        access, endpoint = found
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                return await client.endpoint_public_address(endpoint) or None
+        except (PortainerError, Exception):
+            return None
+
+    # --- rollback (design point 22) ---------------------------------------------------------
+
+    async def _rollback(self, mid: UUID, reason: str) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            bag = dict(mig.result or {})
+            touched = bool(bag.get("arrival_touched"))
+            bag["rollback"] = {
+                "reason": reason,
+                "step": mig.step,
+                "phase": "arrival_stop" if touched else "origin_start",
+            }
+            bag["current"] = None
+            mig.result = bag
+            mig.failure_step = mig.step
+            mig.failure_reason = reason
+            mig.state = S.ROLLING_BACK.value
+            await self._goto(db, mig, "rollback")
+            await db.commit()
+        return True
+
+    async def _arrival_busy(self, mid: UUID, target: UUID) -> bool:
+        async with self.runtime.session_factory() as db:
+            return bool(
+                await db.scalar(
+                    select(Operation.id).where(
+                        Operation.migration_id == mid,
+                        Operation.node_id == target,
+                        Operation.type.in_(m.CHILD_TYPES),
+                        Operation.status.in_(IN_FLIGHT),
+                    )
+                )
+            )
+
+    async def _rollback_next(self, mid: UUID) -> bool:
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            rb = dict((mig.result or {}).get("rollback") or {})
+            stack = await db.get(Stack, mig.stack_id)
+            key = mig.recreated_key or mig.expected_key or ""
+            target, origin = mig.target_node_id, mig.origin_node_id
+            created = mig.portainer_stack_id_created
+            route = mig.recreate_route
+            health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        phase = rb.get("phase")
+        if phase == "arrival_stop":
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_STOP,
+                target,
+                {
+                    "stack_key": key,
+                    "purpose": "relocate",
+                    "set_restart_policy_no": True,
+                    "rollback": True,
+                },
+            )
+            return False
+        if phase == "remove":
+            if route == "portainer":
+                async with self.runtime.session_factory() as db:
+                    found = await self._portainer_of(db, target)
+                left: list[str] = []
+                if found is not None and self.runtime.portainer is not None:
+                    access, endpoint = found
+                    try:
+                        async with self.runtime.portainer.client(access) as client:
+                            if created is None:
+                                name = (key.split(":", 1)[1] if ":" in key else key).lower()
+                                for s in await client.stacks(endpoint):
+                                    if s.name == name:
+                                        created = s.id
+                            if created is not None:
+                                await client.delete_stack(created, endpoint)
+                    except PortainerError as err:
+                        left.append(f"portainer_stack:{err.code}")
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    if not left:
+                        mig2.arrival_objects = [
+                            e
+                            for e in mig2.arrival_objects or []
+                            if e.get("kind") != "portainer_stack"
+                        ]
+                        mig2.portainer_stack_id_created = None
+                    mig2.result = {
+                        **(mig2.result or {}),
+                        "rollback": {**rb, "phase": "origin_start"},
+                        "rollback_left": left,
+                    }
+                    await db.commit()
+                return True
+            await self._new_child(
+                mid,
+                m.TYPE_STACK_REMOVE,
+                target,
+                {
+                    "stack_key": key,
+                    "hold_operation_id": str(rb.get("arrival_stop") or ""),
+                    "volumes": [],
+                    "rollback": True,
+                },
+            )
+            return False
+        if phase == "origin_start":
+            if await self._arrival_busy(mid, target):
+                return False  # the gate: nothing of the arrival node may still be in flight
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid)
+                assert mig is not None
+                hold_id = mig.stop_operation_id
+                policies = mig.previous_policies or []
+                stopped = mig.stopped_containers or []
+                okey = mig.expected_key
+            if hold_id is None:
+                return await self._rollback_finish(mid, healthy=True)
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_START,
+                origin,
+                {
+                    "stack_key": okey,
+                    "mode": "held",
+                    "hold_operation_id": str(hold_id),
+                    "restore_restart_policy": True,
+                    "policies": policies,
+                    "containers": stopped,
+                    "health_timeout_s": health,
+                    "rollback": True,
+                },
+            )
+            return False
+        return await self._rollback_finish(mid, healthy=True)
+
+    async def _rollback_done(self, mid: UUID, child: Operation) -> None:
+        ok = child.status == OperationStatus.SUCCEEDED.value
+        res = child.result or {}
+        code = failure_code(res) if not ok else "none"
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            rb = dict((mig.result or {}).get("rollback") or {})
+        phase = rb.get("phase")
+        if phase == "arrival_stop":
+            if ok or code == "stack_unknown":
+                await self._patch(
+                    mid, rollback={**rb, "phase": "remove", "arrival_stop": str(child.id)}
+                )
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    mig2.arrival_stop_id = child.id
+                    await db.commit()
+                return
+            await self._rollback_blocked(mid)
+            return
+        if phase == "remove":
+            left = [] if ok else [f"stack:{code}"]
+            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
+            return
+        if phase == "origin_start":
+            healthy = ok and bool(res.get("healthy"))
+            await self._rollback_finish(
+                mid, healthy=healthy, containers=res.get("containers") or []
+            )
+
+    async def _rollback_blocked(self, mid: UUID) -> None:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            reason = str(((mig.result or {}).get("rollback") or {}).get("reason") or "")
+            step = str(((mig.result or {}).get("rollback") or {}).get("step") or "rollback")
+            await self._end(
+                db,
+                mig,
+                parent,
+                OperationStatus.FAILED,
+                "rollback_blocked",
+                S.ROLLBACK_FAILED.value,
+                step=step,
+            )
+            mig.result = {**(mig.result or {}), "first_failure": reason}
+            ref = await self._ref(db, mig, mig.origin_node_id)
+            await self._audit(db, "migration.rollback_blocked", mig, reason=reason)
+            await db.commit()
+        await self._alerts().stack_not_restarted(ref, [], "rollback_blocked")
+
+    async def _rollback_finish(
+        self, mid: UUID, *, healthy: bool, containers: list[Any] | None = None
+    ) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            rb = dict((mig.result or {}).get("rollback") or {})
+            reason = str(rb.get("reason") or "failed")
+            step = str(rb.get("step") or "rollback")
+            await self._end(
+                db, mig, parent, OperationStatus.FAILED, reason, S.ROLLED_BACK.value, step=step
+            )
+            mig.stop_operation_id = None if healthy else mig.stop_operation_id
+            mig.result = {
+                **(mig.result or {}),
+                "rollback": None,
+                "arrival_touched": False,
+                "stopped": False,
+                "was_rolled_back": True,
+                "origin_healthy": healthy,
+                "after_checks": S.ROLLED_BACK.value,
+            }
+            mig.recreated_key = None
+            mig.portainer_create_sent_at = None
+            await self._audit(db, "migration.rolled_back", mig, reason=reason, step=step)
+            ref = await self._ref(db, mig, mig.origin_node_id)
+            was_running = bool(mig.origin_was_running)
+            await db.commit()
+        alerts = self._alerts()
+        await alerts.rolled_back(ref, reason)
+        if not healthy and was_running:
+            down = [
+                f"{c.get('name')}: {c.get('status') or 'unknown'}/{c.get('health') or '-'}"
+                for c in containers or []
+                if not c.get("up")
+            ]
+            await alerts.stack_not_restarted(ref, down, "origin_not_healthy")
+        return False
+
+    def _alerts(self) -> Any:
+        return self.runtime.migration_alerts
+
+    # --- "back to the old node" -------------------------------------------------------------
+
+    async def _return_next(self, mid: UUID, step: str) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            copy_first = bool((parent.params or {}).get("copy_first", True))
+            stack = await db.get(Stack, mig.stack_id)
+            assert stack is not None
+            health = max(30, stack.health_timeout_minutes * 60)
+            target, origin = mig.target_node_id, mig.origin_node_id
+            hold_id = mig.stop_operation_id
+            policies, stopped = mig.previous_policies or [], mig.stopped_containers or []
+            key = stack.key
+            origin_key = mig.expected_key
+        if step == "copy":
+            if not copy_first:
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    parent2 = await self._stretch(db, mig2)
+                    assert parent2 is not None
+                    await self._set_step(db, parent2.id, "copy", StepState.SKIPPED)
+                    await self._goto(db, mig2, "stop_new")
+                    await db.commit()
+                return True
+            return await self._backup_child(mid)
+        if step == "stop_new":
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_STOP,
+                target,
+                {"stack_key": key, "purpose": "relocate", "set_restart_policy_no": True},
+            )
+            return False
+        if step == "switch_back":
+            return await self._switch_back(mid)
+        if step == "start_old":
+            if hold_id is None:
+                return await self._go(mid, "close", done="start_old")
+            await self._new_child(
+                mid,
+                rm.TYPE_STACK_START,
+                origin,
+                {
+                    "stack_key": origin_key,
+                    "mode": "held",
+                    "hold_operation_id": str(hold_id),
+                    "restore_restart_policy": True,
+                    "policies": policies,
+                    "containers": stopped,
+                    "health_timeout_s": health,
+                },
+            )
+            return False
+        if step == "close":
+            async with self.runtime.session_factory() as db:
+                mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig2 is not None
+                parent2 = await self._stretch(db, mig2)
+                assert parent2 is not None
+                await self._end(
+                    db, mig2, parent2, OperationStatus.SUCCEEDED, None, S.RETURNED.value
+                )
+                if not (mig2.result or {}).get("origin_healthy", True):
+                    mig2.failure_step, mig2.failure_reason = "start_old", "origin_not_healthy"
+                await self._audit(db, "migration.returned", mig2)
+                ref = await self._ref(db, mig2, origin)
+                await db.commit()
+            await self._alerts().settled(ref)
+            await self._forget_after_final()
+            return False
+        return False
+
+    async def _return_done(self, mid: UUID, step: str, child: Operation) -> None:
+        ok = child.status == OperationStatus.SUCCEEDED.value
+        res = child.result or {}
+        if step == "copy":
+            if ok and await self._backup_copy(mid, child) is not None:
+                await self._go(mid, "stop_new", done="copy")
+            else:
+                await self._fail(mid, "final_copy_failed", step="copy")
+            return
+        if step == "stop_new":
+            if ok:
+                await self._patch(mid, return_stop=str(child.id))
+                await self._go(mid, "switch_back", done="stop_new")
+            else:
+                await self._fail(mid, "origin_stop_failed", step="stop_new")
+            return
+        if step == "start_old":
+            healthy = ok and bool(res.get("healthy"))
+            await self._patch(mid, origin_healthy=healthy)
+            if not healthy:
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid)
+                    assert mig is not None
+                    ref = await self._ref(db, mig, mig.origin_node_id)
+                await self._alerts().stack_not_restarted(ref, [], "origin_not_healthy")
+            else:
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.stop_operation_id = None
+                    await db.commit()
+            await self._go(mid, "close", done="start_old")
+
+    async def _switch_back(self, mid: UUID) -> bool:
+        """The identity switch back (reason ``migration_return``), right after the new node's
+        stop: the start of the old stack is then a start on the stack's current node. The new
+        node's stack stays stopped and intact as a remnant (P31)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id, with_for_update=True)
+            assert stack is not None
+            new_node, new_key = stack.node_id, stack.key
+            stack.node_id = mig.origin_node_id
+            stack.key = mig.expected_key or stack.key
+            stack.portainer_instance_id = mig.origin_portainer_instance_id
+            stack.portainer_stack_id = mig.origin_portainer_stack_id
+            db.add(
+                StackNodeHistory(
+                    stack_id=stack.id,
+                    from_node_id=new_node,
+                    to_node_id=mig.origin_node_id,
+                    at=now,
+                    operation_id=mig.return_operation_id,
+                    reason="migration_return",
+                    created_at=now,
+                )
+            )
+            for claim in await db.scalars(
+                select(StackKeyClaim).where(
+                    StackKeyClaim.migration_id == mig.id,
+                    StackKeyClaim.node_id == mig.origin_node_id,
+                    StackKeyClaim.closed_at.is_(None),
+                )
+            ):
+                claim.closed_at, claim.closed_reason = now, "switched"
+            await db.flush()
+            db.add(
+                StackKeyClaim(
+                    node_id=new_node,
+                    key=new_key,
+                    stack_id=stack.id,
+                    kind=ClaimKind.REMNANT.value,
+                    migration_id=mig.id,
+                    created_at=now,
+                )
+            )
+            await db.execute(
+                update(Component)
+                .where(Component.stack_id == stack.id)
+                .values(present=False)
+                .execution_options(synchronize_session=False)
+            )
+            await audit.record(
+                db,
+                action="stack.node_change",
+                target=f"stack:{stack.id}",
+                detail={
+                    "from_node": str(new_node),
+                    "to_node": str(mig.origin_node_id),
+                    "reason": "migration_return",
+                    "migration": str(mig.id),
+                },
+            )
+            mig.arrival_objects = mp.ledger_add(
+                mig.arrival_objects, "container", new_key, created=True, filled=False, at=now
+            )
+            await self._goto(db, mig, "start_old", done="switch_back")
+            await db.commit()
+        if self.runtime.catalog is not None:
+            with contextlib.suppress(Exception):
+                self.runtime.catalog.notify_config_change()
+        return True
+
+    # --- phase D: cleanup -------------------------------------------------------------------
+
+    async def _cleanup_next(self, mid: UUID, step: str) -> bool:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            origin = mig.origin_node_id
+            key = mig.expected_key or ""
+            hold_id = mig.stop_operation_id
+            volumes = [i["source"] for i in mig.items if i["kind"] == "volume"]
+        if step == "portainer":
+            return await self._portainer_delete_old(mid)
+        if step == "remove":
+            await self._new_child(
+                mid,
+                m.TYPE_STACK_REMOVE,
+                origin,
+                {
+                    "stack_key": key,
+                    "hold_operation_id": str(hold_id or ""),
+                    "volumes": volumes,
+                    "remove_project_networks": True,
+                },
+            )
+            return False
+        if step == "close":
+            return await self._cleanup_close(mid)
+        return False
+
+    async def _portainer_delete_old(self, mid: UUID) -> bool:
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            stack_id = mig.origin_portainer_stack_id
+            found = (
+                await self._portainer_of(db, mig.origin_node_id) if stack_id is not None else None
+            )
+        if stack_id is None:
+            return await self._go(mid, "remove", done="portainer")
+        if found is None or self.runtime.portainer is None:
+            return await self._wait_portainer(mid, m.PORTAINER_CLEANUP_WAIT)
+        access, endpoint = found
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                await client.delete_stack(stack_id, endpoint)
+        except PortainerError as err:
+            if err.code in ("unreachable", "timeout"):
+                return await self._wait_portainer(mid, m.PORTAINER_CLEANUP_WAIT)
+            return await self._fail(mid, "portainer_unavailable", step="portainer")
+        async with self.runtime.session_factory() as db:
+            mig2 = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig2 is not None
+            mig2.phase = None
+            mig2.phase_until = None
+            mig2.removed = {**(mig2.removed or {}), "portainer_stack": True}
+            await self._goto(db, mig2, "remove", done="portainer")
+            await db.commit()
+        return True
+
+    async def _cleanup_done(self, mid: UUID, step: str, child: Operation) -> None:
+        ok = child.status == OperationStatus.SUCCEEDED.value
+        res = child.result or {}
+        if step != "remove":
+            return
+        if not ok:
+            await self._fail(
+                mid,
+                "remnant_running" if failure_code(res) == "running" else "failed",
+                step="remove",
+            )
+            return
+        objects = [
+            {k: str(o.get(k) or "") for k in ("kind", "name", "state", "reason")}
+            for o in res.get("objects") or []
+        ]
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            mig.removed = {**(mig.removed or {}), "objects": objects}
+            await self._goto(db, mig, "close", done="remove")
+            await db.commit()
+
+    async def _cleanup_close(self, mid: UUID) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            parent = await self._stretch(db, mig)
+            assert parent is not None
+            for claim in await db.scalars(
+                select(StackKeyClaim).where(
+                    StackKeyClaim.migration_id == mig.id,
+                    StackKeyClaim.node_id == mig.origin_node_id,
+                    StackKeyClaim.closed_at.is_(None),
+                )
+            ):
+                claim.closed_at, claim.closed_reason = now, "removed"
+            kept = [
+                {"kind": "bind", "name": i["source"], "reason": "bind"}
+                for i in mig.items
+                if i["kind"] == "bind"
+            ]
+            mig.removed = {**(mig.removed or {}), "kept": kept}
+            await self._end(db, mig, parent, OperationStatus.SUCCEEDED, None, S.CLOSED.value)
+            await self._audit(
+                db,
+                "migration.removed",
+                mig,
+                removed=[
+                    o["name"]
+                    for o in (mig.removed or {}).get("objects") or []
+                    if o.get("state") == "removed"
+                ],
+            )
+            await db.commit()
+        if self.runtime.catalog is not None:
+            with contextlib.suppress(Exception):
+                self.runtime.catalog.notify_config_change()
+        await self._forget_after_final()
+        return False
+
+    # --- actions ----------------------------------------------------------------------------
+
+    async def confirm(
+        self,
+        mid: UUID,
+        user: str,
+        *,
+        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+    ) -> UUID:
+        """Phase D (design point 24): gates, then ``confirmed_at`` in the accepting transaction
+        before the cleanup stretch exists (M8)."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state != S.PENDING_CONFIRMATION.value:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            if await self.runtime.recovery_hold.held(db):
+                raise MigrationRefusedError(hold.MESSAGE, code="recovery_hold")
+            if await db.scalar(
+                select(Operation.id).where(
+                    Operation.migration_id == mid, Operation.status == OperationStatus.UNKNOWN.value
+                )
+            ):
+                raise MigrationRefusedError(
+                    "the outcome of a step is unknown", code="outcome_unknown"
+                )
+            target, origin, key = mig.target_node_id, mig.origin_node_id, mig.expected_key
+            stack = await db.get(Stack, mig.stack_id)
+            new_key = stack.key if stack else key
+        if not await self._fresh_inventory(target):
+            raise MigrationRefusedError("the new node did not answer", code="arrival_not_running")
+        async with self.runtime.session_factory() as db:
+            inv = await self._inventory(db, target)
+        here = next((s for s in inv.get("stacks") or [] if s.get("key") == new_key), None)
+        containers = (here or {}).get("containers") or []
+        if not containers or not all(
+            str(c.get("state")) == "running"
+            and str(c.get("health") or "healthy") in ("healthy", "", "none")
+            for c in containers
+        ):
+            raise MigrationRefusedError(
+                "the stack does not run on the new node", code="arrival_not_running"
+            )
+        if self._connected(origin) and await self._fresh_inventory(origin):
+            async with self.runtime.session_factory() as db:
+                inv = await self._inventory(db, origin)
+            old = next((s for s in inv.get("stacks") or [] if s.get("key") == key), None)
+            if old is not None and any(
+                str(c.get("state")) == "running" for c in old.get("containers") or []
+            ):
+                raise MigrationRefusedError(
+                    "the old stack runs on the old node", code="remnant_running"
+                )
+
+        async def accepted(db: AsyncSession, row: StackMigration) -> None:
+            row.confirmed_at, row.confirmed_by = utcnow(), user
+            await confirm(db, row)
+
+        op_id = await self.start_stretch(mid, m.TYPE_CLEANUP, user, confirm=accepted)
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            ref = await self._ref(db, mig, mig.target_node_id)
+        await self._alerts().settled(ref)
+        return op_id
+
+    async def retry_cleanup(self, mid: UUID, user: str) -> UUID:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state != S.CLEANING.value or not (mig.result or {}).get("cleanup_failed"):
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+        return await self.start_stretch(mid, m.TYPE_CLEANUP, user)
+
+    async def cancel(self, mid: UUID, user: str) -> None:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            flags = await self._flags(db, mig, admin=True)
+            if not flags["cancel"]:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            parent = await self._stretch(db, mig)
+            running = parent is not None and parent.status not in FINAL
+            if not running:
+                checks = list(
+                    await db.scalars(
+                        select(Operation.id).where(
+                            Operation.migration_id == mid,
+                            Operation.parent_id.is_(None),
+                            Operation.type.in_(m.CHILD_TYPES),
+                            Operation.status.in_(ACTIVE),
+                        )
+                    )
+                )
+                mig.state = S.CANCELLED.value
+                mig.failure_reason = "cancelled"
+                mig.updated_at = now
+                await self._settle_final(db, mig, now)
+                await self._audit(db, "migration.cancel", mig, user)
+                await db.commit()
+                for op_id in checks:
+                    await self.cancel_child(op_id)
+                await self._forget_after_final()
+                return
+            assert parent is not None
+            parent.cancel_requested_at = parent.cancel_requested_at or now
+            await self._audit(db, "migration.cancel", mig, user)
+            if parent.status == OperationStatus.PENDING.value:
+                state = (
+                    S.CANCELLED.value
+                    if parent.type == m.TYPE_PRECOPY
+                    else self._back_state(mig, parent.type)
+                )
+                await self._end(db, mig, parent, OperationStatus.CANCELLED, "cancelled", state)
+                if parent.type != m.TYPE_PRECOPY:
+                    mig.state = state
+            await db.commit()
+        await self._forget_after_final()
+        self.spawn(self.advance(mid))
+
+    async def close_without_cleanup(
+        self,
+        mid: UUID,
+        user: str,
+        *,
+        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+    ) -> None:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if not (await self._flags(db, mig, admin=True))["close"]:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            parent = await self._stretch(db, mig)
+            if parent is not None and parent.status not in FINAL:
+                await self._end(
+                    db,
+                    mig,
+                    parent,
+                    OperationStatus.CANCELLED,
+                    "closed_without_cleanup",
+                    S.CLOSED.value,
+                )
+            mig.state = S.CLOSED.value
+            mig.confirmed_at = mig.confirmed_at or now
+            mig.confirmed_by = mig.confirmed_by or user
+            await self._settle_final(db, mig, now)
+            await confirm(db, mig)
+            await self._audit(db, "migration.close_without_cleanup", mig, user)
+            ref = await self._ref(db, mig, mig.target_node_id)
+            await db.commit()
+        await self._alerts().settled(ref)
+        await self._forget_after_final()
+
+    async def start_origin(
+        self,
+        mid: UUID,
+        user: str,
+        *,
+        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+    ) -> UUID:
+        """ "Start on the old node anyway" from ``rollback_failed`` (stage 10 point 57 rules):
+        the arrival node must answer and show nothing of the key running."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state != S.ROLLBACK_FAILED.value:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            target, key = mig.target_node_id, mig.recreated_key or mig.expected_key
+        if not await self._fresh_inventory(target):
+            raise MigrationRefusedError("the new node does not answer", code="arrival_unreachable")
+        async with self.runtime.session_factory() as db:
+            inv = await self._inventory(db, target)
+        here = next((s for s in inv.get("stacks") or [] if s.get("key") == key), None)
+        if here is not None and any(
+            str(c.get("state")) == "running" for c in here.get("containers") or []
+        ):
+            raise MigrationRefusedError("the stack runs on the new node", code="arrival_running")
+        if await self._arrival_busy(mid, target):
+            raise MigrationRefusedError(
+                "a step on the new node has no outcome", code="outcome_unknown"
+            )
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig is not None
+            stack = await db.get(Stack, mig.stack_id)
+            await confirm(db, mig)
+            op = await self.create_child(
+                db,
+                type_=rm.TYPE_STACK_START,
+                node_id=mig.origin_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=user,
+                params={
+                    "stack_key": mig.expected_key,
+                    "mode": "held",
+                    "hold_operation_id": str(mig.stop_operation_id or ""),
+                    "restore_restart_policy": True,
+                    "policies": mig.previous_policies or [],
+                    "containers": mig.stopped_containers or [],
+                    "health_timeout_s": max(
+                        30, (stack.health_timeout_minutes if stack else 5) * 60
+                    ),
+                    "start_origin": True,
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            mig.state = S.ROLLED_BACK.value
+            mig.result = {
+                **(mig.result or {}),
+                "start_origin": str(op.id),
+                "after_checks": S.ROLLED_BACK.value,
+            }
+            mig.updated_at = now
+            await self._audit(db, "migration.start_origin", mig, user, operation=str(op.id))
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return op_id
+
+    async def remove_prepared(
+        self,
+        mid: UUID,
+        user: str,
+        *,
+        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+    ) -> UUID:
+        """ "Remove what was prepared / left" on the arrival node: after a return, the held
+        stack with its key (P31), otherwise only the labelled leftovers (P8, no key)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if not (await self._flags(db, mig, admin=True))["remove_prepared"]:
+                raise MigrationRefusedError("nothing to remove in this state", code="wrong_state")
+            if not self._connected(mig.target_node_id):
+                raise MigrationRefusedError(
+                    "the arrival node is not connected", code="arrival_unreachable"
+                )
+            await confirm(db, mig)
+            returned = mig.state == S.RETURNED.value
+            key = ""
+            hold_id = ""
+            if returned:
+                key = next((n for n in mp.ledger_names(mig.arrival_objects, "container")), "")
+                hold_id = str((mig.result or {}).get("return_stop") or "")
+            op = await self.create_child(
+                db,
+                type_=m.TYPE_STACK_REMOVE,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=user,
+                params={
+                    "stack_key": key,
+                    "hold_operation_id": hold_id,
+                    "volumes": mp.ledger_names(mig.arrival_objects, "volume"),
+                    "networks": mp.ledger_names(mig.arrival_objects, "network"),
+                    "remove_project_networks": returned,
+                    "remove_prepared": True,
+                    "timeout_s": int(m.TIMEOUTS[m.TYPE_STACK_REMOVE].total_seconds()),
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            mig.result = {**(mig.result or {}), "remove_prepared": str(op.id)}
+            await self._audit(db, "migration.remove_prepared", mig, user, operation=str(op.id))
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return op_id
+
+    async def retry(self, mid: UUID, user: str) -> UUID:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.state not in (S.CANCELLED.value, S.FAILED.value, S.RETURNED.value):
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            stack_id, target = mig.stack_id, mig.target_node_id
+            choices: dict[str, Any] = {
+                "accepted": [],
+                "macvlan_parents": (mig.choices or {}).get("macvlan_parents") or {},
+            }
+        return await self.create(stack_id, target, user, retry_of=mid, choices=choices)
+
+    async def close_unknown_child(
+        self,
+        mid: UUID,
+        op_id: UUID,
+        user: str,
+        *,
+        confirm: Callable[[AsyncSession], Awaitable[None]],
+    ) -> None:
+        try:
+            await self.close_child(op_id, user, confirm, restore_id=mid)
+        except LookupError:
+            raise MigrationRefusedError("step not found", code="not_found", status=404) from None
+        except ValueError:
+            raise MigrationRefusedError("the step's outcome is known", code="wrong_state") from None
+
+    # --- frames ---------------------------------------------------------------------------
+
+    async def build_frame(self, db: AsyncSession, op: Operation) -> pb.Operation | None:
+        """The frame of a child, from its safe parameters and, in memory only, the stack's
+        definition (volume options) and the repository password."""
+        keys = self.runtime.keys
+        params = op.params or {}
+        mig = await db.get(StackMigration, op.migration_id) if op.migration_id else None
+        if keys is None or mig is None:
+            return None
+        frame = pb.Operation(operation_id=str(op.id), type=op.type)
+        repo: Repository | None = None
+        if op.type in m.READING_TYPES or op.type in m.WRITING_TYPES:
+            repo_id = _uuid(params.get("repository_id"))
+            repo = await db.get(Repository, repo_id) if repo_id else None
+            if repo is None:
+                return None
+
+        async def repository() -> pb.RestoreRepository:
+            assert repo is not None and keys is not None
+            return pb.RestoreRepository(
+                url=await self._repository_url(db, repo, rest=True),
+                password=keys.repository_password(repo.id),
+            )
+
+        facts = (mig.preflight or {}).get("facts") or {}
+        source = facts.get("source") or {}
+        kinds = {"volume": pb.RESTORE_ITEM_KIND_VOLUME, "bind": pb.RESTORE_ITEM_KIND_BIND}
+        t = op.type
+        if t == m.TYPE_SOURCE_CHECK:
+            frame.migration_source_check.CopyFrom(
+                pb.MigrationSourceCheckParams(
+                    stack_key=str(params.get("stack_key")),
+                    stack_id=str(op.stack_id),
+                    volumes=[str(v) for v in params.get("volumes") or []],
+                    binds=[str(b) for b in params.get("binds") or []],
+                    timeout_s=int(params.get("timeout_s") or 0),
+                )
+            )
+        elif t == m.TYPE_CHECK:
+            bundle = await self._bundle(db, mig.stack_id)
+            desc = rplan.description(bundle)
+            del bundle
+            specs = self._source_specs(source)
+            parents = (mig.choices or {}).get("macvlan_parents") or {}
+            p = pb.MigrationCheckParams(
+                project_key=mig.expected_key or "",
+                container_names=rplan.container_names(desc),
+                volumes=[
+                    self._volume_params(desc, mig, i["target"])
+                    for i in mig.items
+                    if i["kind"] == "volume"
+                ],
+                bind_paths=[str(b) for b in params.get("binds") or []],
+                ports=[
+                    pb.PublishedPort(
+                        host_ip=pt["host_ip"], host_port=pt["port"], protocol=pt["protocol"]
+                    )
+                    for pt in _ports(desc)
+                ],
+                image_refs=[str(r) for r in params.get("image_refs") or []],
+                space=[
+                    pb.MigrationSpaceItem(
+                        kind=str(s["kind"]), name=str(s["name"]), bytes=int(s["bytes"])
+                    )
+                    for s in params.get("space") or []
+                ],
+                own_migration_ids=[str(i) for i in params.get("own_migration_ids") or []],
+                own_paths=[str(i) for i in params.get("own_paths") or []],
+                timeout_s=int(params.get("timeout_s") or 0),
+            )
+            for n in params.get("networks") or []:
+                spec = specs.get(str(n["name"]))
+                if spec is None:
+                    continue
+                p.networks.append(
+                    pb.MigrationNetworkCheck(
+                        spec=spec,
+                        parent_override=str(parents.get(n["name"]) or ""),
+                        fixed_ipv4=n.get("fixed_ipv4") or [],
+                        fixed_ipv6=n.get("fixed_ipv6") or [],
+                    )
+                )
+            frame.migration_check.CopyFrom(p)
+        elif t == m.TYPE_COPY:
+            assert repo is not None
+            stack = await db.get(Stack, op.stack_id) if op.stack_id else None
+            if stack is None:
+                return None
+            frame.migration_copy.CopyFrom(
+                pb.MigrationCopyParams(
+                    backup=pb.BackupParams(
+                        stack_key=str(params.get("stack_key")),
+                        stack_id=str(op.stack_id),
+                        volumes=[str(v) for v in params.get("volumes") or []],
+                        binds=[str(b) for b in params.get("binds") or []],
+                        containers=[str(c) for c in params.get("containers") or []],
+                        repository_url=await self._repository_url(db, repo, rest=False),
+                        repository_password=keys.repository_password(repo.id),
+                        parent_snapshot_id=str(params.get("parent_snapshot_id") or ""),
+                        downtime_limit_s=int(params.get("downtime_limit_s") or 0),
+                        health_timeout_s=int(params.get("health_timeout_s") or 0),
+                    ),
+                    mode=pb.MIGRATION_COPY_MODE_FINAL
+                    if params.get("mode") == "final"
+                    else pb.MIGRATION_COPY_MODE_HOT,
+                    hold_operation_id=str(params.get("hold_operation_id") or ""),
+                    migration_id=str(mig.id),
+                )
+            )
+        elif t == m.TYPE_IMAGE_EXPORT:
+            stack = await db.get(Stack, op.stack_id) if op.stack_id else None
+            frame.image_export.CopyFrom(
+                pb.ImageExportParams(
+                    stack_key=stack.key if stack else "",
+                    stack_id=str(op.stack_id),
+                    repository=await repository(),
+                    references=[str(r) for r in params.get("references") or []],
+                    platform=str(params.get("platform") or ""),
+                    timeout_s=int(params.get("timeout_s") or 0),
+                )
+            )
+        elif t == m.TYPE_IMAGE_IMPORT:
+            frame.image_import.CopyFrom(
+                pb.ImageImportParams(
+                    repository=await repository(),
+                    images=[
+                        pb.ImageImportItem(
+                            snapshot_id=str(i["snapshot_id"]),
+                            source_image_id=str(i["source_image_id"]),
+                            references=[str(r) for r in i["references"]],
+                            tar_bytes=int(i["tar_bytes"]),
+                            sha256=str(i["sha256"]),
+                            replace_tag=bool(i["replace_tag"]),
+                        )
+                        for i in params.get("images") or []
+                    ],
+                    platform=str(params.get("platform") or ""),
+                    timeout_s=int(params.get("timeout_s") or 0),
+                )
+            )
+        elif t == m.TYPE_ADDRESS_PROBE:
+            frame.network_address_probe.CopyFrom(
+                pb.NetworkAddressProbeParams(
+                    network=str(params.get("network")),
+                    ipv4=[str(a) for a in params.get("ipv4") or []],
+                    timeout_s=int(params.get("timeout_s") or 0),
+                )
+            )
+        elif t == m.TYPE_STACK_REMOVE:
+            frame.stack_remove.CopyFrom(
+                pb.StackRemoveParams(
+                    stack_key=str(params.get("stack_key") or ""),
+                    stack_id=str(op.stack_id),
+                    hold_operation_id=str(params.get("hold_operation_id") or ""),
+                    volumes=[str(v) for v in params.get("volumes") or []],
+                    networks=[str(n) for n in params.get("networks") or []],
+                    remove_project_networks=bool(params.get("remove_project_networks")),
+                    migration_id=str(mig.id),
+                    timeout_s=int(params.get("timeout_s") or 0),
+                )
+            )
+        elif t == rm.TYPE_VOLUME_CREATE:
+            bundle = await self._bundle(db, mig.stack_id)
+            desc = rplan.description(bundle)
+            del bundle
+            frame.restore_volume_create.CopyFrom(
+                self._volume_params(desc, mig, str(params.get("volume")))
+            )
+        elif t == rm.TYPE_NETWORK_CREATE:
+            spec = self._source_specs(source).get(str(params.get("network")))
+            if spec is None:
+                return None
+            parents = (mig.choices or {}).get("macvlan_parents") or {}
+            frame.restore_network_create.CopyFrom(
+                _with_parent(spec, parents.get(str(params.get("network"))))
+            )
+        elif t == rm.TYPE_DATA:
+            frame.restore_data.CopyFrom(
+                pb.RestoreDataParams(
+                    repository=await repository(),
+                    snapshot_id=str(params.get("snapshot_id")),
+                    stack_key="",
+                    items=[
+                        pb.RestoreDataItem(
+                            kind=kinds[i["kind"]],
+                            source=i["source"],
+                            target=i["target"] if i["kind"] == "volume" else "",
+                            overwrite_nonempty=bool(i.get("overwrite_nonempty")),
+                        )
+                        for i in params.get("items") or []
+                    ],
+                )
+            )
+        elif t == rm.TYPE_IMAGES_CHECK:
+            frame.restore_images_check.CopyFrom(
+                pb.RestoreImagesCheckParams(
+                    repository=await repository(),
+                    meta_snapshot_id=str(params.get("meta_snapshot_id") or ""),
+                    pull=bool(params.get("pull")),
+                )
+            )
+        elif t in (rm.TYPE_STACK_RECREATE, rm.TYPE_STACK_CHECK):
+            p2 = pb.RestoreStackRecreateParams(
+                repository=await repository(),
+                meta_snapshot_id=str(params.get("meta_snapshot_id") or ""),
+                source=pb.RESTORE_DEFINITION_SOURCE_COMPOSE_FILES
+                if params.get("source") == "agent_compose"
+                else pb.RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION,
+                pull=bool(params.get("pull")),
+                health_timeout_s=int(params.get("health_timeout_s") or 0),
+            )
+            if t == rm.TYPE_STACK_RECREATE:
+                frame.restore_stack_recreate.CopyFrom(p2)
+            else:
+                frame.restore_stack_check.CopyFrom(p2)
+        elif t == rm.TYPE_STACK_STOP:
+            frame.stack_stop.CopyFrom(
+                pb.StackStopParams(
+                    stack_key=str(params.get("stack_key")),
+                    stack_id=str(op.stack_id),
+                    purpose=pb.STACK_HOLD_PURPOSE_RELOCATE,
+                    set_restart_policy_no=bool(params.get("set_restart_policy_no")),
+                )
+            )
+        elif t == rm.TYPE_STACK_START:
+            mode = {
+                "held": pb.STACK_START_MODE_HELD,
+                "check": pb.STACK_START_MODE_CHECK,
+                "listed": pb.STACK_START_MODE_LISTED,
+            }[str(params.get("mode"))]
+            frame.stack_start.CopyFrom(
+                pb.StackStartParams(
+                    stack_key=str(params.get("stack_key")),
+                    mode=mode,
+                    hold_operation_id=str(params.get("hold_operation_id") or ""),
+                    restore_restart_policy=bool(params.get("restore_restart_policy")),
+                    policies=[
+                        pb.RestoreContainerPolicy(
+                            container=str(p.get("container")),
+                            name=str(p.get("name")),
+                            max_retries=int(p.get("max_retries") or 0),
+                        )
+                        for p in params.get("policies") or []
+                        if p.get("container") and p.get("name")
+                    ],
+                    containers=[str(c) for c in params.get("containers") or []],
+                    health_timeout_s=int(params.get("health_timeout_s") or 0),
+                )
+            )
+        else:
+            return None
+        return frame
+
+    @staticmethod
+    def _source_specs(source: dict[str, Any]) -> dict[str, pb.RestoreNetworkCreateParams]:
+        out: dict[str, pb.RestoreNetworkCreateParams] = {}
+        for n in source.get("networks") or []:
+            text = n.get("spec_b64")
+            if text:
+                spec = _spec_of(str(text))
+                out[spec.name] = spec
+        return out
+
+    @staticmethod
+    def _volume_params(
+        desc: dict[str, Any], mig: StackMigration, name: str
+    ) -> pb.RestoreVolumeCreateParams:
+        spec = rplan.volume_spec(desc, name) or {"driver": "", "driver_opts": {}, "labels": {}}
+        return pb.RestoreVolumeCreateParams(
+            name=name,
+            driver=spec["driver"],
+            driver_opts=spec["driver_opts"],
+            labels={**spec["labels"], m.MIGRATION_LABEL: str(mig.id)},
+        )
+
+    def summarize_result(self, msg: pb.OperationResult) -> dict[str, Any]:
+        """As the restore's; the network settings of ``migration.source.check`` are kept
+        exactly (serialized) for ``restore.network.create`` and ``migration.check``."""
+        out = super().summarize_result(msg)
+        if msg.WhichOneof("typed_result") == "migration_source_check":
+            out["networks"] = [
+                {
+                    "spec": {"name": n.spec.name, "driver": n.spec.driver},
+                    "spec_b64": _spec_b64(n.spec),
+                    "external": n.external,
+                    "containers": [clean_text(c, 255) for c in n.containers],
+                }
+                for n in msg.migration_source_check.networks
+            ]
+        return out
+
+    def child_final(self, op_id: UUID, parent_id: UUID | None, restore_id: UUID | None) -> None:
+        mid = restore_id
+        if mid is None:
+            return
+        if parent_id is None:
+            self.spawn(self._standalone_done(mid, op_id))
+        else:
+            self.spawn(self.advance(mid))
+
+    async def _standalone_done(self, mid: UUID, op_id: UUID) -> None:
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            mig = await db.get(StackMigration, mid)
+        if op is None or mig is None:
+            return
+        if op.type in (m.TYPE_SOURCE_CHECK, m.TYPE_CHECK):
+            await self._check_done(mid, op)
+        elif op.type == rm.TYPE_STACK_START and (op.params or {}).get("start_origin"):
+            res = op.result or {}
+            healthy = op.status == OperationStatus.SUCCEEDED.value and bool(res.get("healthy"))
+            async with self.runtime.session_factory() as db:
+                row = await db.get(StackMigration, mid, with_for_update=True)
+                assert row is not None
+                if healthy:
+                    row.stop_operation_id = None
+                ref = await self._ref(db, row, row.origin_node_id)
+                await db.commit()
+            if healthy:
+                await self._alerts().stack_restarted(ref)
+            else:
+                await self._alerts().stack_not_restarted(ref, [], "start_origin_not_healthy")
+        elif op.type == m.TYPE_STACK_REMOVE and (op.params or {}).get("remove_prepared"):
+            if op.status != OperationStatus.SUCCEEDED.value:
+                return
+            res = op.result or {}
+            gone = [
+                (str(o.get("kind")), str(o.get("name")))
+                for o in res.get("objects") or []
+                if o.get("state") in ("removed", "already_gone")
+            ]
+            async with self.runtime.session_factory() as db:
+                row = await db.get(StackMigration, mid, with_for_update=True)
+                assert row is not None
+                ledger = mp.ledger_remove(row.arrival_objects, gone)
+                if (op.params or {}).get("stack_key"):
+                    ledger = [e for e in ledger if e.get("kind") not in ("container",)]
+                    for claim in await db.scalars(
+                        select(StackKeyClaim).where(
+                            StackKeyClaim.migration_id == mid,
+                            StackKeyClaim.node_id == row.target_node_id,
+                            StackKeyClaim.closed_at.is_(None),
+                        )
+                    ):
+                        claim.closed_at, claim.closed_reason = utcnow(), "removed"
+                row.arrival_objects = ledger
+                await db.commit()
+
+    async def child_accepted(self, op_id: UUID) -> None:
+        return None
+
+    # --- restart, hold, sweep ---------------------------------------------------------------
+
+    async def recover(self) -> None:
+        """At startup: children left sent or running become unknown; checks end (run them
+        again); a switch is marked so that it rolls back (or fails) instead of moving forward;
+        unsent children of a switch's forward steps are not sent."""
+        await self.recover_children()
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            for mig in await db.scalars(
+                select(StackMigration).where(
+                    StackMigration.state.in_((S.CHECKING.value, S.SWITCH_CHECKING.value))
+                )
+            ):
+                for op in await db.scalars(
+                    select(Operation).where(
+                        Operation.migration_id == mig.id,
+                        Operation.parent_id.is_(None),
+                        Operation.type.in_((m.TYPE_SOURCE_CHECK, m.TYPE_CHECK)),
+                        Operation.status.in_(ACTIVE),
+                    )
+                ):
+                    op.result = {"outcome": "failed", "failure": "central_restarted"}
+                    await self.finalize_child(
+                        db, op, OperationStatus.FAILED, "central_restarted", now
+                    )
+                mig.state = str((mig.result or {}).get("after_checks") or S.READY.value)
+                mig.preflight = {**(mig.preflight or {}), "pending": False, "checks": []}
+                mig.preflight_at = None
+                mig.failure_reason = "central_restarted"
+            for mig in await db.scalars(
+                select(StackMigration).where(
+                    StackMigration.state.in_((S.SWITCHING.value, S.ROLLING_BACK.value))
+                )
+            ):
+                mig.result = {
+                    **(mig.result or {}),
+                    "central_restarted": True,
+                    "restart_handled": False,
+                }
+                if mig.phase in ("waiting_portainer", "waiting_meta"):
+                    mig.phase = None  # a wait of a forward step: the rollback decides now
+                if mig.step in _FORWARD and not (mig.result or {}).get("rollback"):
+                    for op in await db.scalars(
+                        select(Operation).where(
+                            Operation.migration_id == mig.id,
+                            Operation.parent_id.is_not(None),
+                            Operation.status == OperationStatus.PENDING.value,
+                            Operation.type.in_(m.CHILD_TYPES),
+                        )
+                    ):
+                        op.result = {"outcome": "failed", "failure": "central_restarted"}
+                        await self.finalize_child(
+                            db, op, OperationStatus.FAILED, "central_restarted", now
+                        )
+            await db.commit()
+
+    async def close_inherited(self) -> int:
+        """While the central is held after a recovery: open stretches of the restored catalog
+        end ``failed`` ``recovery_hold`` with no step on the nodes."""
+        async with self.runtime.session_factory() as db:
+            limit = await self.runtime.recovery_hold.cutoff(db)
+            if limit is None:
+                return 0
+            ids = list(
+                await db.scalars(
+                    select(StackMigration.id)
+                    .join(Operation, Operation.migration_id == StackMigration.id)
+                    .where(
+                        Operation.type.in_(m.PARENT_TYPES),
+                        Operation.status.in_(
+                            (OperationStatus.PENDING.value, OperationStatus.RUNNING.value)
+                        ),
+                        Operation.created_at < limit,
+                    )
+                )
+            )
+        closed = 0
+        for mid in set(ids):
+            if await self._close_inherited(mid):
+                closed += 1
+        return closed
+
+    async def _close_inherited(self, mid: UUID) -> bool:
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                return False
+            parent = await self._stretch(db, mig)
+            if parent is None or parent.status in FINAL:
+                return False
+            if not await hold.inherited(self.runtime.recovery_hold, db, parent.created_at):
+                return False
+            for child in await db.scalars(
+                select(Operation).where(
+                    Operation.parent_id == parent.id,
+                    Operation.status == OperationStatus.PENDING.value,
+                )
+            ):
+                child.result = {"outcome": "failed", "failure": "central_restarted"}
+                await self.finalize_child(
+                    db, child, OperationStatus.FAILED, "central_restarted", now
+                )
+            if (
+                parent.type == m.TYPE_SWITCH
+                and mig.stop_operation_id is not None
+                and mig.switched_at is None
+            ):
+                state = S.ROLLBACK_FAILED.value
+            elif parent.type == m.TYPE_PRECOPY:
+                state = str((mig.result or {}).get("after_checks") or S.READY.value)
+            elif parent.type == m.TYPE_SWITCH:
+                state = S.PENDING_CONFIRMATION.value if mig.switched_at else S.PRECOPIED.value
+            else:
+                state = self._back_state(mig, parent.type)
+            await self._end(db, mig, parent, OperationStatus.FAILED, hold.REASON, state)
+            await db.commit()
+        log.warning(
+            "migration %s was open in the restored catalog: its step closed (recovery hold)", mid
+        )
+        return True
+
+    async def sweep(self, now: datetime | None = None) -> None:
+        now = now or utcnow()
+        alerts = await self.sweep_children(now)
+        del alerts  # operation_unknown is raised by the stage 7 worker for every type
+        async with self.runtime.session_factory() as db:
+            open_ids = list(
+                await db.scalars(
+                    select(Operation.migration_id).where(
+                        Operation.type.in_(m.PARENT_TYPES),
+                        Operation.status.in_(
+                            (OperationStatus.PENDING.value, OperationStatus.RUNNING.value)
+                        ),
+                    )
+                )
+            )
+            expired = list(
+                await db.scalars(
+                    select(StackMigration).where(
+                        or_(
+                            (StackMigration.state == S.READY.value)
+                            & (StackMigration.expires_at <= now),
+                            StackMigration.state.in_(
+                                (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value)
+                            )
+                            & (StackMigration.updated_at <= now - m.IDLE_EXPIRE),
+                        )
+                    )
+                )
+            )
+            for mig in expired:
+                parent = await self._stretch(db, mig)
+                if parent is not None and parent.status not in FINAL:
+                    continue
+                mig.state = S.CANCELLED.value
+                mig.failure_reason = "expired"
+                await self._settle_final(db, mig, now)
+                await self._audit(db, "migration.expired", mig)
+            waiting = list(
+                await db.scalars(
+                    select(StackMigration).where(
+                        StackMigration.state == S.PENDING_CONFIRMATION.value,
+                        StackMigration.switched_at <= now - m.REMINDER_AFTER,
+                    )
+                )
+            )
+            reminders = []
+            for mig in waiting:
+                if (mig.result or {}).get("reminded"):
+                    continue
+                mig.result = {**(mig.result or {}), "reminded": now.isoformat()}
+                reminders.append(await self._ref(db, mig, mig.target_node_id))
+            await db.commit()
+        for ref in reminders:
+            await self._alerts().waiting(ref)
+        await self._forget_after_final()
+        for mid in {i for i in open_ids if i is not None}:
+            self.spawn(self.advance(mid))
+
+    async def purge(self, now: datetime) -> int:
+        return 0
+
+    # --- reading ----------------------------------------------------------------------------
+
+    async def _flags(
+        self, db: AsyncSession, mig: StackMigration, *, admin: bool
+    ) -> dict[str, bool]:
+        parent = await self._stretch(db, mig)
+        stretch_open = parent is not None and parent.status not in FINAL
+        origin = await db.get(Node, mig.origin_node_id)
+        origin_lost = (
+            origin is None
+            or origin.deleted_at is not None
+            or origin.status != NodeStatus.ACTIVE.value
+            or (
+                not self._connected(origin.id)
+                and (origin.last_seen_at is None or utcnow() - origin.last_seen_at > m.ORIGIN_LOST)
+            )
+        )
+        unknown = bool(
+            await db.scalar(
+                select(Operation.id).where(
+                    Operation.migration_id == mig.id,
+                    Operation.status == OperationStatus.UNKNOWN.value,
+                )
+            )
+        )
+        removing = (mig.result or {}).get("remove_prepared")
+        removing_open = False
+        if removing:
+            op = await db.get(Operation, UUID(str(removing)))
+            removing_open = op is not None and op.status not in FINAL
+        return mp.can_flags(
+            mig.state,
+            admin=admin,
+            held=await self.runtime.recovery_hold.held(db),
+            step=mig.step if stretch_open else None,
+            phase=mig.phase,
+            stretch_open=stretch_open or removing_open,
+            create_sent=mig.portainer_create_sent_at is not None
+            or bool((mig.result or {}).get("arrival_touched")),
+            has_prepared=bool(mig.arrival_objects),
+            origin_lost=origin_lost,
+            cleanup_failed=bool((mig.result or {}).get("cleanup_failed")),
+            unknown_child=unknown,
+        )
+
+    async def summary(self, db: AsyncSession, mig: StackMigration) -> dict[str, Any]:
+        stack = await db.get(Stack, mig.stack_id)
+        origin = await db.get(Node, mig.origin_node_id)
+        target = await db.get(Node, mig.target_node_id)
+        return {
+            "id": str(mig.id),
+            "stack_id": str(mig.stack_id),
+            "stack_name": stack.name if stack else None,
+            "from_node_id": str(mig.origin_node_id),
+            "from_node_name": origin.name if origin else None,
+            "to_node_id": str(mig.target_node_id),
+            "to_node_name": target.name if target else None,
+            "state": mig.state,
+            "created_at": mig.created_at.isoformat(),
+            "updated_at": mig.updated_at.isoformat(),
+            "switched_at": mig.switched_at.isoformat() if mig.switched_at else None,
+            "waiting_days": mp.waiting_days(mig.state, mig.switched_at, utcnow()),
+            "failure_reason": mig.failure_reason,
+        }
+
+    async def detail(self, mid: UUID, *, admin: bool) -> dict[str, Any]:
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            out = await self.summary(db, mig)
+            pre = mig.preflight or {}
+            parent = await self._stretch(db, mig)
+            steps: list[dict[str, Any]] = []
+            children: list[dict[str, Any]] = []
+            if parent is not None:
+                for s in await db.scalars(
+                    select(OperationStep)
+                    .where(OperationStep.operation_id == parent.id)
+                    .order_by(OperationStep.position)
+                ):
+                    steps.append(
+                        {
+                            "name": s.name,
+                            "state": s.state,
+                            "started_at": s.started_at.isoformat() if s.started_at else None,
+                            "finished_at": s.finished_at.isoformat() if s.finished_at else None,
+                            "message": s.message,
+                        }
+                    )
+            for op in await db.scalars(
+                select(Operation)
+                .where(Operation.migration_id == mid, Operation.type.notin_(m.PARENT_TYPES))
+                .order_by(Operation.created_at)
+            ):
+                prog = self.progress.get(op.id)
+                children.append(
+                    {
+                        "id": str(op.id),
+                        "type": op.type,
+                        "state": op.status,
+                        "node_id": str(op.node_id) if op.node_id else None,
+                        "step": (
+                            mig.step if parent is not None and op.parent_id == parent.id else None
+                        ),
+                        "progress": {
+                            "percent": prog.get("percent"),
+                            "bytes_done": None,
+                            "total_bytes": None,
+                        }
+                        if prog
+                        else None,
+                        "failure_reason": op.failure_reason,
+                    }
+                )
+            stack = await db.get(Stack, mig.stack_id)
+            origin = await db.get(Node, mig.origin_node_id)
+            bag = mig.result or {}
+            down = mig.downtime_ms
+            if (
+                down is None
+                and mig.first_stop_at is not None
+                and mig.switched_at is None
+                and mig.state
+                in (
+                    S.SWITCHING.value,
+                    S.ROLLING_BACK.value,
+                )
+            ):
+                down = int((utcnow() - mig.first_stop_at).total_seconds() * 1000)
+            left = None
+            if mig.state in (S.PENDING_CONFIRMATION.value, S.CLEANING.value, S.CLOSED.value):
+                left = {
+                    "node_id": str(mig.origin_node_id),
+                    "node_name": origin.name if origin else None,
+                    "containers": list(mig.stopped_containers or []),
+                    "volumes": [
+                        {"name": i["source"], "size": i.get("size")}
+                        for i in mig.items
+                        if i["kind"] == "volume"
+                    ],
+                    "binds": [i["source"] for i in mig.items if i["kind"] == "bind"],
+                    "kept": (mig.removed or {}).get("kept") or [],
+                }
+            out.update(
+                {
+                    "checks": pre.get("checks") or [],
+                    "checks_pending": bool(pre.get("pending")),
+                    "checked_at": mig.preflight_at.isoformat() if mig.preflight_at else None,
+                    "choices": {
+                        "accepted": (mig.choices or {}).get("accepted") or [],
+                        "macvlan_parents": (mig.choices or {}).get("macvlan_parents") or {},
+                    },
+                    "precopy": {
+                        k: v
+                        for k, v in (bag.get("precopy") or {}).items()
+                        if k != "definition_version_id"
+                    }
+                    or None,
+                    "operation_id": str(parent.id) if parent is not None else None,
+                    "steps": steps,
+                    "children": children,
+                    "stopped_at": mig.first_stop_at.isoformat() if mig.first_stop_at else None,
+                    "downtime_ms": down,
+                    "max_downtime_minutes": stack.max_downtime_minutes if stack else None,
+                    "failure_step": mig.failure_step,
+                    "route": mig.recreate_route,
+                    "route_reason": mig.route_reason,
+                    "addresses": bag.get("addresses"),
+                    "left": left,
+                    "prepared": mp.prepared(mig.arrival_objects),
+                    "can": await self._flags(db, mig, admin=admin),
+                    "confirmed_by": mig.confirmed_by,
+                    "confirmed_at": mig.confirmed_at.isoformat() if mig.confirmed_at else None,
+                    "retry_of": str(mig.retry_of) if mig.retry_of else None,
+                    "expires_at": mig.expires_at.isoformat() if mig.expires_at else None,
+                }
+            )
+        return out
+
+    async def open_of(self, db: AsyncSession, stack_id: UUID) -> StackMigration | None:
+        row: StackMigration | None = await db.scalar(
+            select(StackMigration).where(
+                StackMigration.stack_id == stack_id, StackMigration.state.notin_(FINAL_STATES)
+            )
+        )
+        return row
+
+    async def stretch_running(self, db: AsyncSession, stack_id: UUID) -> bool:
+        return bool(
+            await db.scalar(
+                select(Operation.id).where(
+                    Operation.stack_id == stack_id,
+                    Operation.type.in_(m.PARENT_TYPES),
+                    Operation.status.in_(ACTIVE),
+                )
+            )
+        )
+
+
+__all__ = ["MigrationRefusedError", "MigrationService", "OpenMigrationCopies", "plain"]
+
+
+class OpenMigrationCopies:
+    """``Runtime.copies_in_use`` (stage 9): the restores' copies (``inner``) plus the source,
+    hot and final copies of every open migration, so retention never forgets the parent of the
+    final copy or a copy a stretch reads (design point 29)."""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+
+    async def open_copies(self, db: AsyncSession, repository_id: UUID) -> set[UUID]:
+        found: set[UUID] = set(await self.inner.open_copies(db, repository_id))
+        rows = await db.execute(
+            select(
+                StackMigration.source_copy_id,
+                StackMigration.hot_copy_id,
+                StackMigration.final_copy_id,
+            ).where(StackMigration.state.notin_(FINAL_STATES))
+        )
+        ids = {c for row in rows.all() for c in row if c is not None}
+        if ids:
+            found |= set(
+                await db.scalars(
+                    select(BackupCopy.id).where(
+                        BackupCopy.id.in_(ids), BackupCopy.repository_id == repository_id
+                    )
+                )
+            )
+        return found

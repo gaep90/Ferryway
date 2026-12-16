@@ -342,8 +342,17 @@ class Dispatcher:
         restores = self.runtime.restores
         return op_id is not None and restores is not None and await restores.owns(op_id)
 
+    async def _migration(self, op_id: UUID | None) -> bool:
+        """True when the frame is about a migration child (phase 2)."""
+        migrations = self.runtime.migrations
+        return op_id is not None and migrations is not None and await migrations.owns(op_id)
+
     async def on_accepted(self, conn: Connection, msg: pb.OperationAccepted) -> None:
         op_id = _uuid(msg.operation_id)
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            assert op_id is not None
+            await self.runtime.migrations.on_accepted(conn, op_id)
+            return
         if op_id is not None and self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_accepted(conn, op_id)
             return
@@ -364,6 +373,9 @@ class Dispatcher:
             return
         if self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_rejected(conn, msg)
+            return
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            await self.runtime.migrations.on_rejected(conn, msg)
             return
         reason = msg.reason
         if reason == pb.REJECT_REASON_BUSY:
@@ -451,6 +463,9 @@ class Dispatcher:
             return
         if self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_result(conn, msg)
+            return
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            await self.runtime.migrations.on_result(conn, msg)
             return
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)

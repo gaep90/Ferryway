@@ -610,6 +610,26 @@ async def migration_waiting(db: AsyncSession, migration_id: UUID, stack: Stack) 
     )
 
 
+async def migration_rolled_back(
+    db: AsyncSession,
+    migration_id: UUID,
+    stack: Stack,
+    node_id: UUID | None,
+    node_name: str | None,
+    reason: str,
+) -> Alert:
+    """Phase 2: the switch of a migration failed and the stack runs on its old node again
+    (one-shot, high); ``reason`` is a failure code of the migration."""
+    return await raise_alert(
+        db,
+        EventId.MIGRATION_ROLLED_BACK,
+        f"migration:{migration_id}",
+        {**_stack_params(stack, node_name), "reason": reason, "migration_id": str(migration_id)},
+        node_id=node_id,
+        stack_id=stack.id,
+    )
+
+
 async def migration_settled(db: AsyncSession, migration_id: UUID) -> bool:
     return await close_alert(db, EventId.MIGRATION_WAITING, f"migration:{migration_id}")
 
