@@ -440,3 +440,24 @@ def test_an_idle_sweep_does_not_wait_for_the_write_gate(env: Env) -> None:
             await db.rollback()
 
     call(env.client, go)
+
+
+def test_frame_routing_does_not_wait_for_the_write_gate(env: Env) -> None:
+    """Every agent frame asks the backup, restore and migration services whether the
+    operation is theirs: reads that never queue at SQLite's write gate (a busy gate ended the
+    agent's channel with "database is locked" under load)."""
+    from uuid import uuid4
+
+    runtime = runtime_of(env.client)
+    assert runtime.migrations is not None and runtime.restores is not None
+    assert runtime.backups is not None
+    services = (runtime.migrations, runtime.restores, runtime.backups)
+
+    async def go() -> None:
+        async with runtime.session_factory() as db:
+            await db.execute(select(Stack.id).limit(1))  # holds the write gate on SQLite
+            for service in services:
+                assert await asyncio.wait_for(service.owns(uuid4()), 3.0) is False
+            await db.rollback()
+
+    call(env.client, go)

@@ -38,6 +38,7 @@ from ferryway_central.backup import locks
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import SQLITE_READ_ONLY
 from ferryway_central.db.models import Node, NodeStatus, Operation, OperationStatus
 from ferryway_central.db.models_destinations import GrantEndReason, GrantMode, Repository
 from ferryway_central.db.models_operations import LockMode, LockResource, OperationLog
@@ -191,6 +192,10 @@ class ChildLifecycle:
         if op_id in self._child_ids:
             return True
         async with self.runtime.session_factory() as db:
+            # Asked for every frame of an agent: a read that never queues at SQLite's write
+            # gate (a busy gate would otherwise end the agent's channel with "database is
+            # locked", seen under load).
+            await db.connection(execution_options={SQLITE_READ_ONLY: True})
             row = (
                 await db.execute(
                     select(Operation.type, Operation.migration_id).where(Operation.id == op_id)

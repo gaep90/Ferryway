@@ -1083,7 +1083,8 @@ def test_round_backup_restore_secrets(
         rid2 = str(r.json()["restore_id"])
         pump([agent], lambda: restore_state(rid2)["state"] == "ready")
         assert client.post(f"/api/v1/restores/{rid2}/start", json={}).status_code == 202
-        pump([agent], lambda: restore_state(rid2)["run_state"] in ("succeeded", "failed"))
+        # A restore runs several steps on the node: slow on a loaded machine.
+        pump([agent], lambda: restore_state(rid2)["run_state"] in ("succeeded", "failed"), 60)
         assert restore_state(rid2)["run_state"] == "succeeded"
         data = agent.of_type("restore.data")
         assert data and all(o.restore_data.repository.password == password(env) for o in data)

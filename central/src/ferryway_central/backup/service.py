@@ -53,6 +53,7 @@ from ferryway_central.backup.storage import MIN_FREE_BYTES, RepositoryRef, Stora
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import SQLITE_READ_ONLY
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
@@ -274,6 +275,8 @@ class BackupService:
         if op_id in self._backup_ids:
             return True
         async with self.runtime.session_factory() as db:
+            # Asked for every frame of an agent: a read that never queues at SQLite's write gate.
+            await db.connection(execution_options={SQLITE_READ_ONLY: True})
             type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
         if type_ == m.TYPE_BACKUP:
             self._backup_ids.add(op_id)

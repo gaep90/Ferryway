@@ -231,7 +231,19 @@ def test_grants_and_maintenance_exclude_each_other(w: World) -> None:
             return err.code
 
     assert w.env.call(maintain) == "repository_busy"
-    w.env.call(store.finish, w.env.runtime, op, None, OperationStatus.SUCCEEDED, None)
+
+    async def finish() -> bool:
+        # The backup service's sweep may already have marked the unanswered operation
+        # "outcome unknown" (no node answers it; seen under load): it ends from there too.
+        return await store.transition(
+            w.env.runtime,
+            op,
+            None,
+            OperationStatus.SUCCEEDED,
+            from_=(*store.OPEN, OperationStatus.UNKNOWN.value),
+        )
+
+    assert w.env.call(finish) is True
 
     async def grant_during_maintenance() -> str:
         async with repositories.maintenance(w.env.runtime, w.repo_a):
