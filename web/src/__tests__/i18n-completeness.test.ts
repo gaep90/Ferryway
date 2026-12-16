@@ -12,6 +12,17 @@ import it_ from "@/i18n/locales/it";
 import { KNOWN_REASONS, KNOWN_TYPES, STEP_MESSAGES, STEP_NAMES, typeKey } from "@/lib/activity";
 import { deliveryErrorKey } from "@/lib/alerts";
 import { COUNT_FIELDS, MAINTENANCE_TYPES, REASON_CODES, reasonCodeKey } from "@/lib/maintenance";
+import { codeKey } from "@/lib/errors";
+import {
+  CHECK_OUTCOMES,
+  FAILURE_REASONS,
+  MIGRATION_CHILD_TYPES,
+  MIGRATION_ERROR_CODES,
+  MIGRATION_STATES,
+  NOT_MIGRATABLE_REASONS,
+  STRETCH_STEPS,
+  TARGET_REASONS,
+} from "@/lib/migrations";
 import { NODE_WARNINGS } from "@/lib/nodes";
 import { PING_ERRORS, SCHEDULE_ERRORS, SCHEDULE_REASONS, scheduleErrorKey } from "@/lib/schedules";
 
@@ -62,6 +73,15 @@ const NOT_KEYS = new Set<string>([
   "restore.stack.check",
   "stack.stop",
   "stack.start",
+  // Phase 2 operation types (lib/migrations.ts, MIGRATION_PARENT_TYPES and MIGRATION_CHILD_TYPES).
+  "migration.precopy",
+  "migration.switch",
+  "migration.return",
+  "migration.cleanup",
+  "migration.source.check",
+  "migration.check",
+  "migration.copy",
+  "stack.remove",
 ]);
 
 function used(pattern: RegExp): Map<string, string> {
@@ -150,6 +170,15 @@ describe("i18n completeness", () => {
       ...KNOWN_REASONS.map((code) => `activity.reasons.${code}`),
       ...[...NODE_WARNINGS, "other"].map((code) => `nodes.details.warnings.${code}`),
       ...COUNT_FIELDS.map((field) => `maintenance.retention.fields.${field}`),
+      // Phase 2: migration codes.
+      ...MIGRATION_CHILD_TYPES.map((type) => typeKey(type)!),
+      ...Object.entries(CHECK_OUTCOMES).flatMap(([check, outcomes]) => outcomes.map((o) => `migration.checks.${check}.${o}`)),
+      ...MIGRATION_STATES.map((state) => `migration.states.${state}`),
+      ...FAILURE_REASONS.map((code) => `migration.failures.${code}`),
+      ...STRETCH_STEPS.map((name) => `migration.stepNames.${name}`),
+      ...TARGET_REASONS.map((code) => `migration.target.reasons.${code}`),
+      ...NOT_MIGRATABLE_REASONS.map((code) => `migration.notMigratable.${code}`),
+      ...MIGRATION_ERROR_CODES.map((code) => codeKey(new ApiError(409, code), "migration")!),
       ...["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed", "http_500", "x"].map(
         (code) => deliveryErrorKey(code).key,
       ),

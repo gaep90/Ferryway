@@ -13,6 +13,17 @@ export interface RestoreCheck {
   params: Record<string, unknown>;
 }
 
+/** A check row already turned into text: the generalised `CheckList` (migration pages). */
+export interface CheckRowView {
+  id: string;
+  level: CheckLevel;
+  text: string;
+  /** Shown with a "changed" mark (text, not colour only). */
+  changed?: boolean;
+  /** Label of the accept tick of a yellow row; the list's accept label otherwise. */
+  acceptLabel?: string;
+}
+
 export interface RestoreItem {
   kind: "volume" | "bind" | "bind_to_volume" | "network_volume";
   source: string;
@@ -107,6 +118,8 @@ export interface StackClaim {
   key: string;
   kind: "reserved" | "remnant";
   restore_id: string | null;
+  /** Phase 2: the claim of a migration (shown on the migration page, not here). */
+  migration_id?: string | null;
   origin_unreachable: boolean;
   detail: { containers?: { name: string; state: string }[]; volumes?: string[] } | null;
   stopped_at: string | null;

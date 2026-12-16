@@ -185,6 +185,13 @@ function requester(op: ActivityOperation): string {
                 :data-testid="`activity-restore-${op.id}`"
                 >{{ t("restore.links.openRestore") }}</RouterLink
               >
+              <RouterLink
+                v-if="op.migration_id"
+                :to="{ name: 'migration', params: { id: op.migration_id } }"
+                class="ml-1 text-xs text-primary hover:underline"
+                :data-testid="`activity-migration-${op.id}`"
+                >{{ t("migration.links.open") }}</RouterLink
+              >
             </td>
             <td class="px-4 py-2.5 break-all">
               <RouterLink

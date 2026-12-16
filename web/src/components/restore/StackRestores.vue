@@ -30,7 +30,8 @@ async function load({ background }: { background: boolean }) {
       restoresApi.claims(props.stackId, { background }),
     ]);
     restores.value = list;
-    remnants.value = claims.claims.filter((c) => c.kind === "remnant");
+    // A migration's claims are shown on the migration page, not here (phase 2).
+    remnants.value = claims.claims.filter((c) => c.kind === "remnant" && !c.migration_id);
     error.value = "";
   } catch (err) {
     error.value = t(errorKey(err));

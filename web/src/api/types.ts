@@ -277,6 +277,8 @@ export interface StackComponent {
 
 export interface StackDetail extends StackSummary {
   components: StackComponent[];
+  /** Phase 2: the open migration of this stack, if any. */
+  migration?: { id: string; state: string } | null;
   max_downtime_minutes?: number | null;
   health_timeout_minutes?: number | null;
 }
@@ -439,6 +441,8 @@ export interface ActivityOperation {
   parent_id?: string | null;
   /** The stage 10 restore of a restore parent, its children and its checks. */
   restore_id?: string | null;
+  /** Phase 2: the migration of a migration stretch and of its children. */
+  migration_id?: string | null;
   created_at: string;
   sent_at: string | null;
   started_at: string | null;

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {
+  ArrowRightLeft,
   Bell,
   CalendarClock,
   CircleAlert,
@@ -15,6 +16,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { SEVERITIES } from "@/api/alerts";
 import { type Overview, type OverviewDestination, overviewApi } from "@/api/overview";
+import PendingMigrations from "@/components/migration/PendingMigrations.vue";
 import AllFine from "@/components/overview/AllFine.vue";
 import OverviewCard from "@/components/overview/OverviewCard.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -76,6 +78,10 @@ const maintenanceRows = computed(() => {
     { key: "pruneFailed", n: m.prune_failed },
     { key: "unknownCopies", n: m.unknown_copies },
   ] as const;
+});
+const openMigrations = computed(() => {
+  const m = data.value?.migrations;
+  return Boolean(m && m.pending.length + m.running.length + m.attention.length > 0);
 });
 const maintenanceFine = computed(() => maintenanceRows.value.every((r) => r.n === 0));
 
@@ -177,6 +183,14 @@ function spaceText(d: OverviewDestination): string {
           </ul>
           <template #footer>
             <RouterLink :to="{ name: 'nodes' }" class="text-primary hover:underline">{{ t("overview.nodes.open") }}</RouterLink>
+          </template>
+        </OverviewCard>
+
+        <!-- Migrations (phase 2): only while at least one is open -->
+        <OverviewCard v-if="openMigrations" id="migrations" :title="t('overview.migrations.title')" :icon="ArrowRightLeft">
+          <PendingMigrations :migrations="data.migrations!" :now="now" />
+          <template #footer>
+            <RouterLink :to="{ name: 'migrations' }" class="text-primary hover:underline">{{ t("overview.migrations.all") }}</RouterLink>
           </template>
         </OverviewCard>
 

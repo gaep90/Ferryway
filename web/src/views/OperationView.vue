@@ -29,6 +29,7 @@ import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
+import { MIGRATION_PARENT_TYPES } from "@/lib/migrations";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
@@ -126,6 +127,8 @@ watch(id, () => {
   void refresh();
 });
 
+/** The four stretches of a migration (not its children, whose steps are their own). */
+const isMigrationStretch = (type: string | undefined) => (MIGRATION_PARENT_TYPES as readonly string[]).includes(type ?? "");
 const typeLabel = computed(() => {
   const type = op.value?.type ?? "";
   const key = typeKey(type);
@@ -144,6 +147,8 @@ const requester = computed(() => {
 });
 const steps = computed(() => {
   const known = op.value?.steps ?? [];
+  // A migration stretch (phase 2) lists its steps in its own order.
+  if (isMigrationStretch(op.value?.type)) return known;
   // Backups list every step; other operations have none.
   return [...known].sort(
     (a, b) =>
@@ -167,6 +172,8 @@ function stepLabel(name: string): string {
   if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
   // A restore parent (stage 10) has its own steps, named as on its progress page.
   if (op.value?.type === "restore" && te(`restore.steps.${name}`)) return t(`restore.steps.${name}`);
+  // A migration stretch (phase 2) names its steps as on the migration page.
+  if (isMigrationStretch(op.value?.type) && te(`migration.stepNames.${name}`)) return t(`migration.stepNames.${name}`);
   return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
@@ -297,6 +304,14 @@ async function onClosed() {
           <dd>
             <RouterLink :to="{ name: 'restore-run', params: { id: op.restore_id } }" class="text-primary hover:underline" data-testid="operation-restore">
               {{ t("restore.links.openRestore") }}
+            </RouterLink>
+          </dd>
+        </div>
+        <div v-if="op.migration_id">
+          <dt class="text-muted-foreground">{{ t("migration.links.migration") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'migration', params: { id: op.migration_id } }" class="text-primary hover:underline" data-testid="operation-migration">
+              {{ t("migration.links.open") }}
             </RouterLink>
           </dd>
         </div>

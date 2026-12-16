@@ -13,6 +13,8 @@ import StackRetention from "@/components/maintenance/StackRetention.vue";
 import StackRestores from "@/components/restore/StackRestores.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StackSchedules from "@/components/schedules/StackSchedules.vue";
+import MigrateButton from "@/components/migration/MigrateButton.vue";
+import MigrationBanner from "@/components/migration/MigrationBanner.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
 import DefinitionPanel from "@/components/stacks/DefinitionPanel.vue";
 import DriftExplanation from "@/components/stacks/DriftExplanation.vue";
@@ -151,7 +153,10 @@ async function onRemove(typed: string) {
 
     <template v-else>
       <header class="space-y-2">
-        <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
+          <MigrateButton v-if="auth.isAdmin" :stack-id="stack.id" :missing="stack.status === 'missing'" :migration-open="!!stack.migration" />
+        </div>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground-soft">
           <StackKindLabel :kind="kind" />
           <span class="inline-flex items-center gap-1.5">
@@ -166,6 +171,8 @@ async function onRemove(typed: string) {
           </UiBadge>
         </div>
       </header>
+
+      <MigrationBanner v-if="stack.migration" :migration="stack.migration" />
 
       <UiAlert v-if="refreshFailed" variant="warning">
         {{ t("stack.stale") }}
