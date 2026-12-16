@@ -131,7 +131,10 @@ def test_networks_macvlan_and_choices() -> None:
     ]
     rows = rows_of({"source": SOURCE, "arrival": arrival(networks=nets)})
     assert rows["macvlan.parent_missing"]["level"] == "red"
-    assert rows["macvlan.parent_missing"]["params"]["candidates"] == ["eth0", "eth1"]
+    # The picker reads the candidates of each network from its item (web contract).
+    assert rows["macvlan.parent_missing"]["params"]["items"] == [
+        {"network": "lan", "parent": "enp3s0", "candidates": ["eth0", "eth1"]}
+    ]
     assert rows["networks.conflict"]["params"]["items"] == [
         {"network": "front", "settings": ["subnet"]}
     ]
@@ -160,8 +163,16 @@ def test_disk_margin() -> None:
     fs = {"items": ["volume:v"], "need_bytes": need, "measured": True}
     rows = rows_of({"arrival": arrival(filesystems=[dict(fs, free_bytes=wanted - 1)])})
     assert rows["disk.short"]["level"] == "red"
+    # The texts read the sizes from the row's params and the subjects from its items.
+    assert rows["disk.short"]["params"] == {
+        "items": ["volume:v"],
+        "free": wanted - 1,
+        "need": need,
+        "margin": wanted - need,
+    }
     rows = rows_of({"arrival": arrival(filesystems=[dict(fs, free_bytes=wanted)])})
     assert rows["disk.enough"]["level"] == "green"
+    assert rows["disk.enough"]["params"]["free"] == wanted
     rows = rows_of({"arrival": arrival(filesystems=[dict(fs, measured=False)])})
     assert rows["disk.unknown"]["level"] == "yellow"
 
@@ -229,6 +240,10 @@ def test_catalog_rows() -> None:
     for rid in ("role.not_admin", "recovery_hold.held", "nodes.unreachable", "agent.too_old"):
         assert rows[rid]["level"] == "red", rid
     assert rows["architecture.different"]["level"] == "red"
+    assert rows["architecture.different"]["params"] == {
+        "from_arch": "linux/amd64",
+        "to_arch": "linux/arm64",
+    }
     for rid in (
         "stack_busy.backup_waiting",
         "stack_running.not_running",

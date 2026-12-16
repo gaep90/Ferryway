@@ -206,7 +206,7 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     a_plat = (source or {}).get("platform") or platforms[0]
     b_plat = (arrival or {}).get("platform") or platforms[1]
     if a_plat and b_plat and str(a_plat) != str(b_plat):
-        rows.add("architecture", "different", RED, origin=str(a_plat), arrival=str(b_plat))
+        rows.add("architecture", "different", RED, from_arch=str(a_plat), to_arch=str(b_plat))
     if source is not None and source.get("host_network_containers"):
         for name in source["host_network_containers"]:
             rows.add("ports", "undeclared", YELLOW, str(name))
@@ -266,8 +266,7 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
                     "macvlan",
                     "parent_missing",
                     RED,
-                    {"network": name, "parent": parent},
-                    candidates=interfaces,
+                    {"network": name, "parent": parent, "candidates": interfaces},
                 )
         elif parent_status == "busy":
             rows.add("macvlan", "parent_busy", RED, {"network": name, "parent": parent})
@@ -302,23 +301,25 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         )
         rows.add("images", outcome, level, image)
     # Disk space (P7).
+    # The row texts read ``free``, ``need`` and ``margin`` (bytes) from the row's params and
+    # the subjects from ``items``; with several file systems the last one's sizes are shown.
     for fs in arrival.get("filesystems") or []:
         need = int(fs.get("need_bytes") or 0)
-        subject = {"items": [str(i) for i in fs.get("items") or []]}
+        names = [str(i) for i in fs.get("items") or []]
         if not fs.get("measured"):
-            rows.add("disk", "unknown", YELLOW, subject)
+            for name in names:
+                rows.add("disk", "unknown", YELLOW, name)
+            if not names:
+                rows.add("disk", "unknown", YELLOW)
             continue
         free = int(fs.get("free_bytes") or 0)
         wanted = need_with_margin(need)
-        if free < wanted:
-            rows.add(
-                "disk",
-                "short",
-                RED,
-                {**subject, "free": free, "need": need, "margin": wanted - need},
-            )
-        else:
-            rows.add("disk", "enough", GREEN, {**subject, "free": free, "need": need})
+        level, outcome = (RED, "short") if free < wanted else (GREEN, "enough")
+        sizes = {"free": free, "need": need, "margin": wanted - need}
+        for name in names:
+            rows.add("disk", outcome, level, name, **sizes)
+        if not names:
+            rows.add("disk", outcome, level, **sizes)
     # Names (specification row "Nomi").
     own_ids = {str(i) for i in f.get("own_ids") or []}
     retry_ids = {str(i) for i in f.get("retry_ids") or []}
