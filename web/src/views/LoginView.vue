@@ -207,7 +207,10 @@ function toggleRecovery() {
     </section>
     <!-- Large screens only; the central not answering gets its own picture. -->
     <template v-if="phase === 'password' || phase === 'code'" #aside>
-      <BrandIllustration :name="setup.failed ? 'server-error' : 'login'" class="max-h-[75vh] w-auto" />
+      <BrandIllustration v-if="!setup.failed" name="login" fill />
+      <div v-else class="flex h-full items-center justify-center p-12">
+        <BrandIllustration name="server-error" class="w-full max-w-lg" />
+      </div>
     </template>
   </BareLayout>
 </template>
