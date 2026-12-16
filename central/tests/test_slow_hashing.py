@@ -20,6 +20,10 @@ Factory = async_sessionmaker[AsyncSession]
 PASSWORD = "test-only-password-1"  # noqa: S105 - fake test value
 KEY = bytes(range(32))  # fake test key
 DELAY = 0.1
+# A write started 3 * DELAY into a login that held the database during its ten hashes would
+# wait at least 7 * DELAY; one that is not held waits for the database only. The bound leaves
+# room for a loaded machine (a 0.3002 s write was seen with a load average of 9 on 6 CPUs).
+WRITE_BOUND = 5 * DELAY
 
 
 class SlowHasher(PasswordHasher):
@@ -88,7 +92,7 @@ async def test_wrong_recovery_code_does_not_hold_the_database(session_factory: F
         )
     assert time.monotonic() - started >= 10 * DELAY  # all ten codes were checked
     assert isinstance(result, flow.AuthError) and result.code == "code_rejected"
-    assert waited < 3 * DELAY
+    assert waited < WRITE_BOUND
 
 
 async def test_enrolment_does_not_hold_the_database(session_factory: Factory) -> None:
@@ -100,7 +104,7 @@ async def test_enrolment_does_not_hold_the_database(session_factory: Factory) ->
         )
     assert isinstance(result, flow.LoginCompleted)
     assert result.recovery_codes is not None and len(result.recovery_codes) == 10
-    assert waited < 3 * DELAY
+    assert waited < WRITE_BOUND
     # The codes stored are the ones shown.
     async with session_factory() as db:
         candidates = await mfa.unused_recovery_codes(db, result.user.id)
