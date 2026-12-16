@@ -564,3 +564,105 @@ def test_central_restart_during_the_final_copy_rolls_back(env: Env) -> None:
         assert n.a.of_type("stack.start")
         op = env.rows(select(Operation).where(Operation.type == "migration.switch"))[0]
         assert op.status == "failed"
+
+
+class _Held:
+    def __init__(self, cutoff: Any) -> None:
+        self.at = cutoff
+
+    async def held(self, db: Any) -> bool:
+        return True
+
+    async def cutoff(self, db: Any) -> Any:
+        return self.at
+
+
+def test_leak_reminder_and_recovery_hold(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    from datetime import timedelta
+
+    from ferryway_central.clock import utcnow
+    from tests import secrets_fixtures as sx
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = switched(env, n)
+        runtime = runtime_of(env.client)
+        assert runtime.keys is not None and runtime.migrations is not None
+        repo_id = env.rows(select(BackupCopy.repository_id))[0]
+        password = runtime.keys.repository_password(repo_id)
+        texts = [
+            env.client.get(f"/api/v1/migrations/{mid}").text,
+            env.client.get("/api/v1/migrations").text,
+            caplog.text,
+            repr([(e.action, e.detail) for e in env.rows(select(AuditEntry))]),
+            repr(
+                [
+                    (r.result, r.preflight, r.items, r.choices, r.arrival_objects)
+                    for r in env.rows(select(StackMigration))
+                ]
+            ),
+            repr([(o.params, o.result) for o in env.rows(select(Operation))]),
+        ]
+        for text in texts:
+            for secret in (password, sx.INLINE_SECRET, sx.CIFS_SECRET, sx.DOTENV_SECRET):
+                assert secret not in text
+        # Seven days without a confirmation: one reminder, not repeated.
+        migrations = runtime.migrations
+
+        async def age() -> None:
+            async with runtime.session_factory() as db:
+                row = await db.get(StackMigration, UUID(mid))
+                assert row is not None
+                row.switched_at = utcnow() - timedelta(days=8)
+                await db.commit()
+            await migrations.sweep()
+            await migrations.sweep()
+
+        call(env.client, age)
+        assert env.alerts.events.count(("waiting", "")) == 1
+        assert env.get(mid)["waiting_days"] == 8
+        # While the central is held after a recovery: every action is refused but "start on
+        # the old node anyway", and the page offers nothing.
+        runtime.recovery_hold = _Held(utcnow() - timedelta(days=1))  # type: ignore[assignment]
+        body = env.get(mid)
+        assert not any(body["can"].values()), body["can"]
+        r = env.client.post(
+            f"/api/v1/migrations/{mid}/return",
+            json={"name": "example", "copy_first": False},
+            headers=env.up(),
+        )
+        assert r.status_code == 409 and r.json()["code"] == "recovery_hold", r.text
+        r = env.client.post(
+            "/api/v1/migrations",
+            json={"stack_id": env.stack_id(), "target_node_id": n.na.node_id},
+        )
+        assert r.status_code == 409 and r.json()["code"] == "recovery_hold", r.text
+
+
+def test_rollback_blocked_then_start_on_the_old_node(env: Env) -> None:
+    def stop_fails(op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_STOP),
+        )
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={"restore.stack.recreate": _unhealthy, "stack.stop": stop_fails})
+        mid = switched(env, n)
+        body = env.get(mid)
+        assert body["state"] == "rollback_failed", body["failure_reason"]
+        assert ("not_restarted", "rollback_blocked") in env.alerts.events
+        assert not n.a.of_type("stack.start"), "the gate keeps the old stack down"
+        assert body["can"]["start_origin"]
+        # The arrival node shows nothing of the key running: the start is allowed.
+        n.b.inventory = stopped_inventory("inv-b-stopped")
+        r = post_pumping(
+            env, n.agents, f"/api/v1/migrations/{mid}/start-origin", {"name": "example"}
+        )
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: bool(n.a.of_type("stack.start")), 20)
+        start = n.a.of_type("stack.start")[0].stack_start
+        assert start.mode == pb.STACK_START_MODE_HELD
+        assert start.hold_operation_id == n.a.of_type("stack.stop")[0].operation_id
+        pump(n.agents, lambda: ("restarted", "") in env.alerts.events, 20)
+        assert env.get(mid)["state"] == "rolled_back"

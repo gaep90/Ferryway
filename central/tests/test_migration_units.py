@@ -1,0 +1,358 @@
+"""Pure parts of the migration (phase 2): fact-to-row mapping of the checks, acceptance after a
+rerun, the verdict, the ``can`` flags, the ledger, and retention of hot, pending and image
+copies. Every value is invented."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+from ferryway_central.db.models_operations import BackupCopy
+from ferryway_central.maintenance import plan as plans
+from ferryway_central.migration import checks as ck
+from ferryway_central.migration import plan as mp
+
+NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
+MIG = "01930000-0000-7000-8000-0000000000a1"
+RETRY = "01930000-0000-7000-8000-0000000000a2"
+
+
+def rows_of(facts: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {ck.row_id(r): r for r in ck.build(facts)}
+
+
+def arrival(**kw: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "failure": "none",
+        "platform": "linux/amd64",
+        "ports": [],
+        "networks": [],
+        "interfaces": ["eth0", "eth1"],
+        "images": [],
+        "names": [],
+        "paths": [],
+        "filesystems": [],
+    }
+    return {**base, **kw}
+
+
+SOURCE = {
+    "failure": "none",
+    "platform": "linux/amd64",
+    "images": [
+        {
+            "reference": "registry.example.test/team/web:2.1",
+            "repo_digests": ["registry.example.test/team/web@sha256:aaa"],
+            "size_bytes": 1000,
+            "matches_containers": True,
+        },
+        {
+            "reference": "local/app:dev",
+            "repo_digests": [],
+            "size_bytes": 500,
+            "matches_containers": True,
+        },
+        {
+            "reference": "local/rebuilt:1",
+            "repo_digests": [],
+            "size_bytes": 5,
+            "matches_containers": False,
+        },
+    ],
+    "fixed_addresses": [{"container": "app", "network": "lan", "ipv4": "192.0.2.20"}],
+}
+
+
+def test_ports_holders_map_to_levels() -> None:
+    port = {"host_ip": "", "host_port": 8080, "protocol": "tcp"}
+    for holder, outcome, level in (
+        ("listener", "taken", "red"),
+        ("container_running", "taken", "red"),
+        ("container_restarts", "taken", "red"),
+        ("address_missing", "address_missing", "red"),
+        ("container_stopped", "stopped_container", "yellow"),
+        ("not_available", "not_available", "yellow"),
+    ):
+        rows = rows_of({"arrival": arrival(ports=[{"port": port, "holder": holder}])})
+        assert rows[f"ports.{outcome}"]["level"] == level, holder
+        assert "ports.free" not in rows
+    rows = rows_of({"arrival": arrival(ports=[{"port": port, "holder": "none"}])})
+    assert rows["ports.free"]["level"] == "green"
+
+
+def test_images_rows() -> None:
+    images = [
+        {
+            "reference": "registry.example.test/team/web:2.1",
+            "availability": "pullable",
+            "registry_digest": "sha256:aaa",
+        },
+        {"reference": "local/app:dev", "availability": "not_pullable"},
+        {"reference": "local/rebuilt:1", "availability": "not_pullable"},
+        {"reference": "gone:1", "availability": "not_pullable"},
+    ]
+    rows = rows_of({"source": SOURCE, "arrival": arrival(images=images)})
+    assert rows["images.pullable"]["level"] == "green"
+    assert rows["images.copy"]["level"] == "yellow"
+    assert rows["images.copy"]["params"]["items"] == [{"reference": "local/app:dev", "size": 500}]
+    assert rows["images.changed_locally"]["level"] == "red"
+    assert rows["images.unavailable"]["params"]["items"] == ["gone:1"]
+    # The tag moved in the registry: copied, not pulled (owner question 28).
+    moved = [dict(images[0], registry_digest="sha256:bbb")]
+    rows = rows_of({"source": SOURCE, "arrival": arrival(images=moved)})
+    assert rows["images.tag_moved"]["level"] == "yellow"
+    # A local tag on the arrival node: in use is red, otherwise yellow (owner question 29).
+    present = [{"reference": "local/app:dev", "availability": "not_pullable", "present": True}]
+    assert rows_of({"source": SOURCE, "arrival": arrival(images=present)})["images.tag_exists"]
+    used = [dict(present[0], used_by=["other-1"])]
+    assert (
+        rows_of({"source": SOURCE, "arrival": arrival(images=used)})["images.tag_in_use"]["level"]
+        == "red"
+    )
+    assert ck.images_to_copy(SOURCE, arrival(images=images)) == ["local/app:dev"]
+
+
+def test_networks_macvlan_and_choices() -> None:
+    nets = [
+        {
+            "name": "lan",
+            "status": "absent",
+            "parent_status": "missing",
+            "parent": "enp3s0",
+            "addresses_probeable": True,
+        },
+        {
+            "name": "front",
+            "status": "conflict",
+            "differences": ["subnet"],
+            "parent_status": "not_applicable",
+        },
+        {"name": "shared", "status": "labels_differ", "parent_status": "not_applicable"},
+    ]
+    rows = rows_of({"source": SOURCE, "arrival": arrival(networks=nets)})
+    assert rows["macvlan.parent_missing"]["level"] == "red"
+    assert rows["macvlan.parent_missing"]["params"]["candidates"] == ["eth0", "eth1"]
+    assert rows["networks.conflict"]["params"]["items"] == [
+        {"network": "front", "settings": ["subnet"]}
+    ]
+    assert rows["networks.labels_differ"]["level"] == "yellow"
+    assert ck.verdict([rows["macvlan.parent_missing"]], []) == "macvlan_choice_missing"
+    # With the user's choice the arrival check answers "present": green, a note.
+    chosen = [dict(nets[0], parent_status="present", parent="eth1")]
+    rows = rows_of(
+        {
+            "source": SOURCE,
+            "arrival": arrival(networks=chosen),
+            "choices": {"macvlan_parents": {"lan": "eth1"}},
+        }
+    )
+    assert rows["macvlan.chosen"]["level"] == "green"
+    assert rows["macvlan.addresses_kept"]["level"] == "green"
+    no_probe = [dict(chosen[0], addresses_probeable=False)]
+    rows = rows_of({"source": SOURCE, "arrival": arrival(networks=no_probe)})
+    assert rows["macvlan.not_probeable"]["level"] == "yellow"
+
+
+def test_disk_margin() -> None:
+    need = 10 * 1024**3
+    wanted = ck.need_with_margin(need)
+    assert wanted == need + need // 10 + 1024**3
+    fs = {"items": ["volume:v"], "need_bytes": need, "measured": True}
+    rows = rows_of({"arrival": arrival(filesystems=[dict(fs, free_bytes=wanted - 1)])})
+    assert rows["disk.short"]["level"] == "red"
+    rows = rows_of({"arrival": arrival(filesystems=[dict(fs, free_bytes=wanted)])})
+    assert rows["disk.enough"]["level"] == "green"
+    rows = rows_of({"arrival": arrival(filesystems=[dict(fs, measured=False)])})
+    assert rows["disk.unknown"]["level"] == "yellow"
+
+
+def test_ledger_levels_for_names_and_binds() -> None:
+    names = [
+        {"kind": "volume", "name": "v1", "status": "volume_own", "own_migration_id": MIG},
+        {"kind": "volume", "name": "v2", "status": "volume_own", "own_migration_id": RETRY},
+        {"kind": "volume", "name": "v3", "status": "volume_not_empty"},
+        {"kind": "volume", "name": "v4", "status": "volume_empty"},
+        {"kind": "project", "name": "compose:x", "status": "taken"},
+    ]
+    paths = [
+        {"path": "/srv/a", "status": "own"},
+        {"path": "/srv/b", "status": "own"},
+        {"path": "/srv/c", "status": "non_empty"},
+        {"path": "/srv/d", "status": "absent"},
+        {"path": "/var/run/docker.sock", "status": "absent"},
+        {"path": "/srv/file.conf", "status": "absent"},
+    ]
+    facts = {
+        "arrival": arrival(names=names, paths=paths),
+        "own_ids": [MIG],
+        "retry_ids": [RETRY],
+        "own_paths": ["/srv/a"],
+        "retry_paths": ["/srv/b"],
+        "retry_at": "2026-12-10T10:00:00+00:00",
+        "system_binds": ["/var/run/docker.sock"],
+        "file_binds": ["/srv/file.conf"],
+    }
+    rows = rows_of(facts)
+    assert rows["names.own"]["level"] == "green"
+    assert rows["names.earlier_attempt"]["level"] == "yellow"
+    assert rows["names.reusable"]["level"] == "green"
+    taken = rows["names.taken"]["params"]["items"]
+    assert {t["name"] for t in taken} == {"v3", "compose:x"}
+    assert rows["binds.own"]["params"]["items"] == ["/srv/a"]
+    assert rows["binds.earlier_attempt"]["params"]["date"] == "2026-12-10T10:00:00+00:00"
+    assert rows["binds.not_empty"]["params"]["items"] == ["/srv/c"]
+    assert rows["binds.create"]["params"]["items"] == ["/srv/d"]
+    assert rows["binds.system_missing"]["level"] == "yellow"
+    assert rows["binds.file_bind"]["level"] == "red"
+
+
+def test_catalog_rows() -> None:
+    rows = rows_of(
+        {
+            "admin": False,
+            "held": True,
+            "nodes": [("unreachable", "node-example")],
+            "agent_too_old": ["node-example-b"],
+            "busy": ["restore_open"],
+            "backup_waiting": True,
+            "running": False,
+            "repository": "check_failed",
+            "copy": {"outcome": "database_none"},
+            "items": [{"kind": "volume", "source": "v", "excluded": True}],
+            "route": "agent_description",
+            "route_reason": "portainer_not_expressible",
+            "platforms": ("linux/amd64", "linux/arm64"),
+            "arrival": arrival(platform="linux/arm64"),
+            "source": {"failure": "none", "platform": "linux/amd64"},
+        }
+    )
+    for rid in ("role.not_admin", "recovery_hold.held", "nodes.unreachable", "agent.too_old"):
+        assert rows[rid]["level"] == "red", rid
+    assert rows["architecture.different"]["level"] == "red"
+    for rid in (
+        "stack_busy.backup_waiting",
+        "stack_running.not_running",
+        "repository.check_failed",
+        "copy_source.database_none",
+        "recreate.agent_route",
+        "recreate.definition_docker",
+    ):
+        assert rows[rid]["level"] == "yellow", rid
+    assert rows["items.excluded_copied"]["level"] == "green"
+
+
+def test_merge_drops_acceptance_of_changed_rows() -> None:
+    one = {"reference": "local/app:dev", "size_bytes": 500, "matches_containers": True}
+    two = {"reference": "local/two:1", "size_bytes": 7, "matches_containers": True}
+
+    def state(ref: str) -> dict[str, Any]:
+        return {"reference": ref, "availability": "not_pullable"}
+
+    first = ck.build(
+        {"source": {"images": [one]}, "arrival": arrival(images=[state(one["reference"])])}
+    )
+    rows, accepted = ck.merge(None, first, ["images.copy"])
+    assert accepted == ["images.copy"] and ck.verdict(rows, accepted) is None
+    same, accepted = ck.merge(rows, first, accepted)
+    assert accepted == ["images.copy"] and not any(r["changed"] for r in same)
+    second = ck.build(
+        {
+            "source": {"images": [one, two]},
+            "arrival": arrival(images=[state(one["reference"]), state(two["reference"])]),
+        }
+    )
+    changed, accepted = ck.merge(same, second, accepted)
+    row = next(r for r in changed if ck.row_id(r) == "images.copy")
+    assert row["changed"] and accepted == []
+    assert ck.verdict(changed, accepted) == "warnings_not_accepted"
+
+
+def test_can_flags() -> None:
+    f = mp.can_flags("precopied", admin=True, held=False)
+    assert f["switch"] and f["precopy"] and f["cancel"] and f["check"] and not f["confirm"]
+    assert not any(mp.can_flags("precopied", admin=False, held=False).values())
+    held = mp.can_flags("rollback_failed", admin=True, held=True)
+    assert held["start_origin"] and sum(held.values()) == 1
+    assert not mp.can_flags("precopied", admin=True, held=True)["switch"]
+    switching = mp.can_flags("switching", admin=True, held=False, step="data")
+    assert switching["cancel"]
+    assert not mp.can_flags("switching", admin=True, held=False, step="recreate", create_sent=True)[
+        "cancel"
+    ]
+    waiting = mp.can_flags(
+        "switching",
+        admin=True,
+        held=False,
+        step="recreate",
+        create_sent=True,
+        phase="waiting_portainer",
+    )
+    assert waiting["cancel"] and waiting["portainer_retry"]
+    pending = mp.can_flags("pending_confirmation", admin=True, held=False, unknown_child=True)
+    assert pending["return"] and not pending["confirm"] and not pending["close"]
+    assert mp.can_flags("pending_confirmation", admin=True, held=False, origin_lost=True)["close"]
+    assert mp.can_flags("returned", admin=True, held=False, has_prepared=True)["remove_prepared"]
+    assert not mp.can_flags("closed", admin=True, held=False, has_prepared=True)["remove_prepared"]
+
+
+def test_ledger_and_reminder() -> None:
+    ledger = mp.ledger_add(None, "volume", "v", created=True, filled=False, at=NOW)
+    ledger = mp.ledger_add(ledger, "volume", "v", created=False, filled=True, at=NOW)
+    assert ledger == [
+        {"kind": "volume", "name": "v", "created": True, "filled": True, "at": NOW.isoformat()}
+    ]
+    assert mp.ledger_names(ledger, "volume", filled=True) == ["v"]
+    assert mp.ledger_remove(ledger, [("volume", "v")]) == []
+    out = mp.reminder(
+        old_address=None,
+        new_address="192.0.2.30",
+        ports=[{"port": 80, "protocol": "tcp"}],
+        fixed=[],
+    )
+    assert out["old_address"] is None and out["ports"] == [{"port": 80, "protocol": "tcp"}]
+    assert mp.waiting_days("pending_confirmation", NOW - timedelta(days=8), NOW) == 8
+
+
+def _copy(**kw: Any) -> BackupCopy:
+    base: dict[str, Any] = {
+        "id": UUID(int=len(kw) + hash(tuple(sorted(kw))) % 1000),
+        "kind": "migration",
+        "status": "ok",
+        "complete": True,
+        "pinned": False,
+        "definition_only": False,
+        "hot": False,
+        "migration_id": None,
+        "image_refs": None,
+        "retention_time": NOW,
+        "created_at": NOW,
+    }
+    return SimpleNamespace(**{**base, **kw})  # type: ignore[return-value]
+
+
+def test_retention_records_and_image_rule() -> None:
+    mig = UUID(MIG)
+    hot = _copy(id=UUID(int=1), hot=True, migration_id=mig)
+    record = plans.record_of(hot, False, frozenset({mig}))
+    assert record is not None and record.hot and record.migration_pending
+    record = plans.record_of(hot, False, frozenset())
+    assert record is not None and record.hot and not record.migration_pending
+    image = _copy(id=UUID(int=2), kind="image", image_refs=[{"reference": "local/app:dev"}])
+    assert plans.record_of(image, False) is None
+    older = _copy(
+        id=UUID(int=3),
+        kind="image",
+        image_refs=[{"reference": "local/app:dev"}],
+        created_at=NOW - timedelta(days=1),
+    )
+    unused = _copy(id=UUID(int=4), kind="image", image_refs=[{"reference": "old/thing:1"}])
+    pending = _copy(
+        id=UUID(int=5), kind="image", image_refs=[{"reference": "old/x:1"}], migration_id=mig
+    )
+    gone, kept = plans.image_forget(
+        [image, older, unused, pending], frozenset({mig}), frozenset({"local/app:dev"})
+    )
+    assert sorted(gone) == sorted([older.id, unused.id])
+    assert set(kept) == {image.id, pending.id}
+    gone, kept = plans.image_forget([image, older], frozenset(), None)
+    assert gone == [] and set(kept) == {image.id, older.id}
