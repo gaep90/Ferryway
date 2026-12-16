@@ -3095,6 +3095,7 @@ const it: MessageSchema = {
     retryCleanup: "Riprova la pulizia",
     cancel: "Annulla la migrazione",
     cancelTitle: "Annulla la migrazione",
+    cancelSwitchIntro: "Il passaggio viene annullato: Ferryway toglie quanto creato su {to} e riavvia lo stack su {from}.",
     cancelIntro: "La migrazione si ferma. Quanto creato su {to} resta lì ed è elencato, per rimuoverlo o riusarlo. Lo stack resta acceso su {from}.",
     result: {
       success: "{stack} ora gira su {to}.",
@@ -3127,6 +3128,7 @@ const it: MessageSchema = {
       action: "Conferma e pulisci {from}",
       intro: "Questi elementi vengono eliminati da {from}. Non si può tornare indietro.",
       portainer: "Lo stack in Portainer",
+      networks: "Le reti di progetto dello stack",
       binds: "Cartelle in bind, reti esterne e immagini restano: rimuovile a mano quando non servono più.",
       stepUp: "Elimina la vecchia copia di {stack} su {from}",
       cleaning: "Ferryway sta eliminando la vecchia copia da {from}.",

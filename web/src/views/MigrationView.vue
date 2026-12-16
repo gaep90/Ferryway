@@ -122,6 +122,12 @@ watch(
 
 // ---- checks --------------------------------------------------------------------------------
 const rows = computed<MigrationCheckRow[]>(() => (m.value ? sortRows(m.value.checks) : []));
+// A refusal shown after an action goes once its cause is gone: no red row left, or the state moved.
+watch(m, (next) => {
+  if (!next) return;
+  if (!next.checks.some((r) => r.level === "red") || !["precopied", "switch_checking", "rolled_back"].includes(next.state)) changedAtSwitch.value = false;
+  if (next.state !== "rollback_failed") startRefused.value = "";
+});
 const rowById = computed(() => new Map(rows.value.map((r) => [rowId(r), r])));
 const views = computed<CheckRowView[]>(() =>
   rows.value.map((r) => {
@@ -647,7 +653,7 @@ const showSteps = computed(() => (m.value?.steps.length ?? 0) > 0);
     <MigrationActionDialog
       v-model:open="opens.cancel"
       :title="t('migration.cancelTitle')"
-      :description="t('migration.cancelIntro', { from, to })"
+      :description="m.state === 'switching' ? t('migration.cancelSwitchIntro', { from, to }) : t('migration.cancelIntro', { from, to })"
       :confirm-label="t('migration.cancel')"
       :stack="stack"
       :action="doCancel"
@@ -668,6 +674,7 @@ const showSteps = computed(() => (m.value?.steps.length ?? 0) > 0);
     >
       <ul v-if="m.left" class="list-disc pl-5">
         <li>{{ t("migration.confirm.portainer") }}</li>
+        <li>{{ t("migration.confirm.networks") }}</li>
         <li v-for="c in m.left.containers" :key="`c-${c}`" class="break-all">{{ c }}</li>
         <li v-for="v in m.left.volumes" :key="`v-${v.name}`" class="break-all">{{ v.name }}</li>
       </ul>

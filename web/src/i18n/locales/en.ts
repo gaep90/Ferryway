@@ -3096,6 +3096,7 @@ const en = {
     retryCleanup: "Try the clean-up again",
     cancel: "Cancel the migration",
     cancelTitle: "Cancel the migration",
+    cancelSwitchIntro: "The switch is undone: Ferryway removes what was created on {to} and starts the stack again on {from}.",
     cancelIntro: "The migration stops. What was created on {to} stays there and is listed, so it can be removed or reused. The stack keeps running on {from}.",
     result: {
       success: "{stack} now runs on {to}.",
@@ -3128,6 +3129,7 @@ const en = {
       action: "Confirm and clean up {from}",
       intro: "These items are deleted from {from}. This cannot be undone.",
       portainer: "The stack in Portainer",
+      networks: "The stack's project networks",
       binds: "Bind folders, external networks and images are kept: remove them by hand when you no longer need them.",
       stepUp: "Delete the old copy of {stack} on {from}",
       cleaning: "Ferryway is deleting the old copy from {from}.",

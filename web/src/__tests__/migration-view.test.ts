@@ -7,12 +7,16 @@ import type { Overview } from "@/api/overview";
 import type { ActivityOperation } from "@/api/types";
 import { useAuthStore } from "@/stores/auth";
 import ActivityView from "@/views/ActivityView.vue";
+import OperationView from "@/views/OperationView.vue";
 import MigrationsView from "@/views/MigrationsView.vue";
 import MigrationTargetView from "@/views/MigrationTargetView.vue";
 import MigrationView from "@/views/MigrationView.vue";
 import OverviewView from "@/views/OverviewView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
 import StackRestores from "@/components/restore/StackRestores.vue";
+import en from "@/i18n/locales/en";
+import it_ from "@/i18n/locales/it";
+import { MIGRATION_STATES, phaseOf } from "@/lib/migrations";
 import { ADMIN, mockApi, mountApp, OBSERVER, type Reply } from "./helpers";
 import { CHILD, MIG, MIG_2, migration, NO_CAN, NODE_A, NODE_B, OP, row, STACK, TARGETS } from "./migration-fixtures";
 import { COMPOSE_DETAIL } from "./stack-fixtures";
@@ -168,7 +172,12 @@ describe("migration page", () => {
       max_downtime_minutes: 30,
       can: { ...NO_CAN, switch: true, precopy: true, cancel: true, check: true, edit_choices: true },
     });
-    const calls = api(m, { [`POST /migrations/${MIG}/switch`]: { status: 409, body: { detail: "checks_failed", code: "checks_failed" } } });
+    // After the refusal the central's detail carries the new red row.
+    const red = { ...m, checks: [...m.checks, row("ports", "taken", "red", { items: [{ port: 8080, protocol: "tcp" }] })] };
+    const calls = mockApi({
+      [`GET /migrations/${MIG}`]: [{ body: m }, { body: red }],
+      [`POST /migrations/${MIG}/switch`]: { status: 409, body: { detail: "checks_failed", code: "checks_failed" } },
+    });
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
     expect(get(w, "migration-step-switch").attributes("aria-current")).toBe("step");
     const summary = get(w, "migration-summary").text();
@@ -188,6 +197,8 @@ describe("migration page", () => {
     expect(sent.body).toEqual({ name: "app-example" });
     expect(sent.headers["x-ferryway-totp"]).toBe("123456");
     expect(get(w, "migration-changed").text()).toContain("Something changed on node-example-b since the checks");
+    expect(get(w, "check-ports.taken").attributes("data-level")).toBe("red");
+    expect(get(w, "migration-switch-start").attributes("disabled")).toBeDefined();
     w.unmount();
   });
 
@@ -355,6 +366,39 @@ describe("migration page", () => {
   });
 });
 
+describe("migration page in every state", () => {
+  const WIZARD = ["target", "checks", "precopy", "switch", "confirm"];
+  for (const locale of ["en", "it"] as const) {
+    for (const state of MIGRATION_STATES) {
+      it(`renders ${state} (${locale}) with its badge, its step and no warning`, async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const switched = ["pending_confirmation", "returning", "cleaning", "closed", "returned"].includes(state);
+        const m = migration({
+          state,
+          switched_at: switched ? "2026-12-15T10:00:00Z" : null,
+          failure_reason: ["failed", "rolled_back", "rolling_back", "rollback_failed", "cleaning"].includes(state) ? "not_healthy" : null,
+          failure_step: state === "rolling_back" ? "health" : null,
+          checks_pending: state === "checking" || state === "switch_checking",
+          can: { ...NO_CAN, cancel: !switched && state !== "cancelled" && state !== "failed" },
+        });
+        mockApi({ [`GET /migrations/${MIG}`]: { body: m } });
+        const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`, locale);
+        const catalog = locale === "en" ? en : it_;
+        expect(get(w, "migration-state").text()).toBe(catalog.migration.states[state]);
+        const { step } = phaseOf(m);
+        expect(get(w, `migration-step-${WIZARD[step - 1]}`).attributes("aria-current")).toBe("step");
+        expect(w.text()).not.toMatch(/\{[a-z_]+\}/i);
+        expect(warn).not.toHaveBeenCalled();
+        expect(error).not.toHaveBeenCalled();
+        w.unmount();
+        warn.mockRestore();
+        error.mockRestore();
+      });
+    }
+  }
+});
+
 describe("migration entries elsewhere", () => {
   it("lists open and past migrations and, for administrators, the stacks with their way in", async () => {
     mockApi({
@@ -502,6 +546,59 @@ describe("migration entries elsewhere", () => {
     const { wrapper: w } = await mountAs(ActivityView, OBSERVER, "/activity", "it");
     expect(get(w, `activity-row-${OP}`).text()).toContain("Migrazione: passaggio");
     expect(get(w, `activity-migration-${OP}`).attributes("href")).toBe(`/migrations/${MIG}`);
+    w.unmount();
+  });
+
+  it("names a stretch's steps as on the migration page and a child's steps as Activity does, with the migration link", async () => {
+    const base = {
+      id: OP,
+      status: "running",
+      state: "running",
+      detail: null,
+      failure_reason: null,
+      warnings: null,
+      node_id: NODE_A,
+      node_name: "node-example-a",
+      stack_id: STACK,
+      stack_name: "app-example",
+      requested_by: ADMIN.id,
+      requested_by_name: ADMIN.username,
+      copy_kind: null,
+      retry_of: null,
+      created_at: "2026-12-16T09:58:00Z",
+      sent_at: null,
+      started_at: "2026-12-16T09:58:06Z",
+      finished_at: null,
+      unknown_since: null,
+      cancel_requested: false,
+      duration_s: null,
+      downtime_ms: null,
+      migration_id: MIG,
+      progress: null,
+      result: null,
+      copy: null,
+      log_lines: 0,
+      can_cancel: false,
+      can_close: false,
+    };
+    const step = (name: string) => ({ name, state: "done", started_at: null, finished_at: null, duration_s: 1, message: null });
+    mockApi({
+      [`GET /operations/${OP}`]: { body: { ...base, type: "migration.switch", steps: [step("stop"), step("final_copy"), step("address_probe")] } },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    let { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
+    expect(get(w, "operation-title").text()).toContain("Migration: switch");
+    expect(get(w, "step-address_probe").text()).toContain("Check the fixed addresses");
+    expect(get(w, "step-stop").text()).toContain("Stop on the old node");
+    expect(get(w, "operation-migration").attributes("href")).toBe(`/migrations/${MIG}`);
+    w.unmount();
+    mockApi({
+      [`GET /operations/${OP}`]: { body: { ...base, type: "migration.copy", steps: [step("prepare"), step("copy")] } },
+      [`GET /operations/${OP}/logs`]: { body: { lines: [], last_seq: 0, finished: true } },
+    });
+    ({ wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`));
+    expect(get(w, "operation-title").text()).toContain("Copy the data");
+    expect(get(w, "step-prepare").text()).not.toContain("Create networks and volumes");
     w.unmount();
   });
 });
