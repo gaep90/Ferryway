@@ -36,8 +36,6 @@ const en = {
       infrastructure: "Infrastructure",
       system: "System",
     },
-    collapse: "Collapse sidebar",
-    expand: "Expand sidebar",
     openMenu: "Open menu",
     openMenuUnread: "Open menu, {count} unread alerts",
     closeMenu: "Close menu",
@@ -978,6 +976,11 @@ const en = {
   notFound: {
     title: "Page not found",
     text: "The address does not match any page. It may be mistyped or out of date.",
+    home: "Go to the overview",
+  },
+  forbidden: {
+    title: "Administrators only",
+    text: "Your account is an observer: it can see status, copies, activity and alerts, but not this page. An administrator can change your role on the Users page.",
     home: "Go to the overview",
   },
   destinations: {

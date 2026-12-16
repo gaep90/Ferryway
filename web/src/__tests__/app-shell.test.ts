@@ -56,38 +56,31 @@ describe("application shell", () => {
 
   it("shows the groups in order and only entries whose page exists", async () => {
     const { wrapper: w } = await mountShell(ADMIN);
-    expect(w.findAll('[data-testid="sidebar-nav"]')).toHaveLength(1);
+    expect(w.findAll('[data-testid="top-nav"]')).toHaveLength(1);
+    expect(w.find('[data-testid="drawer-nav"]').exists()).toBe(false);
     expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "restore", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
-    const headings = w.findAll('[role="group"]').map((g) => g.attributes("aria-labelledby"));
-    expect(headings.map((id) => w.get(`[id="${id}"]`).text())).toEqual(["Work", "Infrastructure", "System"]);
+    expect(w.findAll('[data-testid^="navgroup-"]').map((b) => b.text())).toEqual(["Work", "Infrastructure", "System"]);
+    // Overview is a plain link; the groups are buttons opening their lists.
+    expect(w.get('[data-testid="nav-overview"]').element.closest('[data-testid^="navpanel-"]')).toBeNull();
+    expect(w.get('[data-testid="nav-stacks"]').element.closest('[data-testid="navpanel-work"]')).not.toBeNull();
     expect(w.get('[data-testid="nav-stacks"]').text()).toBe("Stacks");
     expect(w.get('[data-testid="nav-schedules"]').text()).toBe("Rounds");
     w.unmount();
   });
 
-  it("shows the unread alerts on the Alerts entry, as a number and in its name", async () => {
+  it("shows the unread alerts on the right of the bar, as a number and in the link's name", async () => {
     mockApi({ "GET /alerts/summary": { body: { unread: 3, open: 4, open_by_severity: {} } } });
     const { wrapper: w } = await mountShell(ADMIN);
     await vi.waitFor(() => expect(w.find('[data-testid="alerts-badge"]').exists()).toBe(true));
-    const link = () => w.get('[data-testid="nav-alerts"]');
+    const link = () => w.get('[data-testid="alerts-link"]');
+    expect(link().attributes("href")).toBe("/alerts");
     expect(w.get('[data-testid="alerts-badge"]').text()).toBe("3");
     expect(w.get('[data-testid="alerts-badge"]').attributes("aria-hidden")).toBe("true");
     // The accessible name carries the count (not colour or a bare number).
     expect(link().text()).toBe("Alerts3, 3 unread");
     expect(w.get('[data-testid="alerts-unread"]').classes()).toContain("sr-only");
-    expect(w.find('[data-testid="nav-nodes"] [data-testid="alerts-badge"]').exists()).toBe(false);
-
-    // Collapsed: a dot on the icon, the count still in the name and in the hint.
-    await w.get('[data-testid="sidebar-toggle"]').trigger("click");
-    await flushPromises();
-    expect(w.find('[data-testid="alerts-badge"]').exists()).toBe(false);
-    expect(w.get('[data-testid="alerts-dot"]').attributes("aria-hidden")).toBe("true");
-    expect(w.get('[data-testid="alerts-unread"]').text()).toBe(", 3 unread");
-    await link().trigger("focus");
-    await flushPromises();
-    await vi.waitFor(() =>
-      expect(document.querySelector('[data-testid="collapsed-hint"]')?.textContent).toContain("Alerts (3 unread)"),
-    );
+    // Outside the main navigation, so the Alerts entry of the System list stays a plain entry.
+    expect(link().element.closest('[data-testid="top-nav"]')).toBeNull();
     w.unmount();
   });
 
@@ -144,54 +137,14 @@ describe("application shell", () => {
     expect(stacks().attributes("aria-current")).toBe("page");
     expect(stacks().classes()).toContain("font-semibold");
     expect(w.get('[data-testid="nav-overview"]').attributes("aria-current")).toBeUndefined();
+    // The group holding the current page is marked too.
+    expect(w.get('[data-testid="navgroup-work"]').attributes("data-active")).toBe("true");
+    expect(w.get('[data-testid="navgroup-work"]').classes()).toContain("text-primary-ink");
+    expect(w.get('[data-testid="navgroup-system"]').attributes("data-active")).toBeUndefined();
     await router.push("/stacks/0190a0b2-0000-7000-8000-00000000aaaa");
     await flushPromises();
     expect(stacks().attributes("aria-current")).toBe("true");
     expect(stacks().classes()).toContain("font-semibold");
-    w.unmount();
-  });
-
-  it("collapses to icons, keeps the names for assistive technology and remembers the choice", async () => {
-    const first = await mountShell(ADMIN);
-    const toggle = () => first.wrapper.get('[data-testid="sidebar-toggle"]');
-    expect(toggle().text()).toBe("Collapse sidebar");
-    // The label already says what the button does next: no aria-expanded on a sidebar that never hides.
-    expect(toggle().attributes("aria-expanded")).toBeUndefined();
-    expect(toggle().attributes("aria-controls")).toBeUndefined();
-    await toggle().trigger("click");
-    await flushPromises();
-    expect(toggle().text()).toBe("Expand sidebar");
-    expect(window.localStorage.getItem("ferryway.sidebar")).toBe("collapsed");
-    const link = first.wrapper.get('[data-testid="nav-nodes"]');
-    expect(link.text()).toBe("Nodes");
-    expect(link.get("span").classes()).toContain("sr-only");
-    // The name also shows beside the icon on keyboard focus, not only on hover.
-    expect(document.querySelector('[data-testid="collapsed-hint"]')).toBeNull();
-    await link.trigger("focus");
-    await flushPromises();
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="collapsed-hint"]')?.textContent).toContain("Nodes"));
-    first.wrapper.unmount();
-
-    const second = await mountShell(ADMIN);
-    expect(second.wrapper.get('[data-testid="sidebar"]').attributes("data-collapsed")).toBe("true");
-    expect(second.wrapper.get('[data-testid="sidebar-toggle"]').text()).toBe("Expand sidebar");
-    second.wrapper.unmount();
-  });
-
-  it("keeps keyboard focus on the toggle and shows hints only while collapsed", async () => {
-    const { wrapper: w } = await mountShell(ADMIN);
-    const toggle = () => w.get('[data-testid="sidebar-toggle"]').element as HTMLElement;
-    const hint = () => document.querySelector('[data-testid="collapsed-hint"]');
-    await w.get('[data-testid="nav-nodes"]').trigger("focus");
-    await flushPromises();
-    expect(hint()).toBeNull();
-    for (const state of ["true", "false"]) {
-      toggle().focus();
-      toggle().click();
-      await flushPromises();
-      expect(w.get('[data-testid="sidebar"]').attributes("data-collapsed")).toBe(state);
-      expect(document.activeElement).toBe(toggle());
-    }
     w.unmount();
   });
 
@@ -205,24 +158,116 @@ describe("application shell", () => {
     mounted.wrapper.unmount();
   });
 
-  it("still works when the browser blocks storage", async () => {
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+  it("drops the choice of the old collapsible sidebar, also when storage is blocked", async () => {
+    window.localStorage.setItem("ferryway.sidebar", "collapsed");
+    const first = await mountShell(ADMIN);
+    expect(window.localStorage.getItem("ferryway.sidebar")).toBeNull();
+    expect(first.wrapper.find('[data-testid="sidebar-toggle"]').exists()).toBe(false);
+    first.wrapper.unmount();
+
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
       throw new Error("blocked");
     });
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-      throw new Error("blocked");
-    });
-    const { wrapper: w } = await mountShell(ADMIN);
-    await w.get('[data-testid="sidebar-toggle"]').trigger("click");
-    expect(w.get('[data-testid="sidebar"]').attributes("data-collapsed")).toBe("true");
+    const second = await mountShell(ADMIN);
+    expect(second.wrapper.find('[data-testid="top-bar"]').exists()).toBe(true);
     vi.restoreAllMocks();
+    second.wrapper.unmount();
+  });
+
+  it("opens a group's list from its button, one list at a time, and closes it outside and on navigation", async () => {
+    const { wrapper: w, router } = await mountShell(ADMIN);
+    const button = (g: string) => w.get(`[data-testid="navgroup-${g}"]`);
+    const panel = (g: string) => w.get(`[data-testid="navpanel-${g}"]`);
+    expect(button("work").attributes("aria-expanded")).toBe("false");
+    expect(button("work").attributes("aria-controls")).toBe(panel("work").attributes("id"));
+    expect(panel("work").isVisible()).toBe(false);
+
+    await button("work").trigger("click");
+    expect(button("work").attributes("aria-expanded")).toBe("true");
+    expect(panel("work").isVisible()).toBe(true);
+    expect(panel("work").text()).toContain("Stacks");
+
+    // Another group replaces it.
+    await button("system").trigger("click");
+    expect(panel("work").isVisible()).toBe(false);
+    expect(panel("system").isVisible()).toBe(true);
+    // A second click on the same button closes it.
+    await button("system").trigger("click");
+    expect(panel("system").isVisible()).toBe(false);
+
+    // A click outside the navigation closes it, one inside does not.
+    await button("infrastructure").trigger("click");
+    panel("infrastructure").element.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await nextTick();
+    expect(panel("infrastructure").isVisible()).toBe(true);
+    document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await nextTick();
+    expect(panel("infrastructure").isVisible()).toBe(false);
+
+    // Following a link closes it.
+    await button("infrastructure").trigger("click");
+    await w.get('[data-testid="nav-nodes"]').trigger("click");
+    await router.push("/nodes");
+    await flushPromises();
+    expect(panel("infrastructure").isVisible()).toBe(false);
+    expect(button("infrastructure").attributes("aria-expanded")).toBe("false");
+    w.unmount();
+  });
+
+  it("moves through a list with the arrow keys, Home and End, and Escape returns to the button", async () => {
+    const { wrapper: w } = await mountShell(ADMIN);
+    const button = () => w.get('[data-testid="navgroup-work"]');
+    const focused = () => (document.activeElement as HTMLElement | null)?.getAttribute("data-testid");
+    const key = async (name: string) => {
+      (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true }));
+      await flushPromises();
+    };
+
+    (button().element as HTMLElement).focus();
+    await key("ArrowDown");
+    expect(button().attributes("aria-expanded")).toBe("true");
+    expect(focused()).toBe("nav-stacks");
+    await key("ArrowDown");
+    expect(focused()).toBe("nav-schedules");
+    await key("End");
+    expect(focused()).toBe("nav-restore");
+    await key("ArrowDown");
+    expect(focused()).toBe("nav-stacks");
+    await key("ArrowUp");
+    expect(focused()).toBe("nav-restore");
+    await key("Home");
+    expect(focused()).toBe("nav-stacks");
+    await key("Escape");
+    expect(button().attributes("aria-expanded")).toBe("false");
+    expect(focused()).toBe("navgroup-work");
+
+    // Arrow Up opens on the last entry; Left and Right move between the top-level entries.
+    await key("ArrowUp");
+    expect(focused()).toBe("nav-restore");
+    await key("Escape");
+    await key("ArrowRight");
+    expect(focused()).toBe("navgroup-infrastructure");
+    await key("ArrowLeft");
+    await key("ArrowLeft");
+    expect(focused()).toBe("nav-overview");
+    await key("ArrowLeft");
+    expect(focused()).toBe("navgroup-system");
+    w.unmount();
+  });
+
+  it("closes a list when keyboard focus leaves its group", async () => {
+    const { wrapper: w } = await mountShell(ADMIN);
+    await w.get('[data-testid="navgroup-work"]').trigger("click");
+    const last = w.get('[data-testid="nav-restore"]');
+    await last.trigger("focusout", { relatedTarget: w.get('[data-testid="navgroup-infrastructure"]').element });
+    expect(w.get('[data-testid="navpanel-work"]').isVisible()).toBe(false);
     w.unmount();
   });
 
   it("on a narrow screen opens the navigation in a drawer that Escape and navigation close", async () => {
     narrow();
     const { wrapper: w, router } = await mountShell(ADMIN);
-    expect(w.find('[data-testid="sidebar-nav"]').exists()).toBe(false);
+    expect(w.find('[data-testid="drawer-nav"]').exists()).toBe(false);
     const open = () => w.get('[data-testid="menu-open"]');
     expect(open().attributes("aria-label")).toBe("Open menu");
     expect(open().attributes("aria-expanded")).toBe("false");
@@ -231,7 +276,7 @@ describe("application shell", () => {
     await openDrawer(w);
     const drawer = () => document.querySelector('[data-testid="drawer"]');
     expect(drawer()?.getAttribute("role")).toBe("dialog");
-    expect(drawer()?.querySelectorAll('[data-testid="sidebar-nav"]')).toHaveLength(1);
+    expect(drawer()?.querySelectorAll('[data-testid="drawer-nav"]')).toHaveLength(1);
     expect(open().attributes("aria-expanded")).toBe("true");
     expect(open().attributes("aria-controls")).toBe(drawer()?.id);
     expect(document.querySelector('[data-testid="drawer-title"]')?.textContent).toContain("Ferryway menu");

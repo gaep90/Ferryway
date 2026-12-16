@@ -35,8 +35,6 @@ const it: MessageSchema = {
       infrastructure: "Infrastruttura",
       system: "Sistema",
     },
-    collapse: "Riduci la barra laterale",
-    expand: "Espandi la barra laterale",
     openMenu: "Apri il menu",
     openMenuUnread: "Apri il menu, {count} avvisi da leggere",
     closeMenu: "Chiudi il menu",
@@ -977,6 +975,11 @@ const it: MessageSchema = {
   notFound: {
     title: "Pagina non trovata",
     text: "L'indirizzo non corrisponde a nessuna pagina. Forse è scritto male o non è più valido.",
+    home: "Vai alla panoramica",
+  },
+  forbidden: {
+    title: "Solo per amministratori",
+    text: "Il tuo account è un osservatore: vede stato, copie, attività e avvisi, ma non questa pagina. Un amministratore può cambiare il tuo ruolo nella pagina Utenti.",
     home: "Vai alla panoramica",
   },
   destinations: {

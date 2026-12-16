@@ -94,8 +94,17 @@ function watchErrors(page: Page): string[] {
   return problems;
 }
 
+/** Opens a page from the top bar: Overview directly, the others from their group's list. */
 async function nav(page: Page, name: string) {
-  await page.getByTestId("sidebar-nav").getByRole("link", { name, exact: true }).click();
+  const bar = page.getByTestId("top-nav");
+  const link = bar.getByRole("link", { name, exact: true });
+  if (!(await link.isVisible())) {
+    for (const group of await bar.locator('[data-testid^="navgroup-"]').all()) {
+      if ((await group.getAttribute("aria-expanded")) !== "true") await group.click();
+      if (await link.isVisible()) break;
+    }
+  }
+  await link.click();
 }
 
 // JSON API calls with the browser's session (the CSRF header on writes, as the UI sends it).
@@ -200,7 +209,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     bare.push(...(await bareProblems(page, "sign-in code")));
     await page.getByTestId("totp-input").fill(await totp.next());
     await page.getByTestId("code-submit").click();
-    // The user menu at the bottom of the sidebar names the signed-in user.
+    // The user menu on the right of the top bar names the signed-in user.
     const userMenu = page.getByTestId("user-menu");
     await expect(userMenu).toContainText(ADMIN);
     await userMenu.click();

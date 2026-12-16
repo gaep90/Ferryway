@@ -12,7 +12,7 @@ accepts a webhook).
 - A **notice** (one-shot) is created closed: for example the end-of-round summary.
 
 The **Alerts** page has three tabs: **Open**, **Closed** and **Channels** (administrators). The
-sidebar shows the number of unread alerts. Each alert shows when it opened, when it was last seen,
+bell on the right of the top bar shows the number of unread alerts. Each alert shows when it opened, when it was last seen,
 how often, a link to the operation when there is one, and the messages sent for it. You can
 **Mark as read** one alert or **Mark all as read**; read marks are per user.
 

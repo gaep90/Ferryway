@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError } from "@/api/client";
 import { setupApi } from "@/api/endpoints";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import CopyButton from "@/components/CopyButton.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -93,6 +94,7 @@ async function confirm() {
 <template>
   <div class="space-y-5">
     <template v-if="phase === 'intro'">
+      <BrandIllustration name="setup-master-key" class="mx-auto hidden w-72 sm:block" />
       <p class="text-sm text-foreground-soft">{{ t("setup.masterKey.intro") }}</p>
       <ul class="list-disc space-y-1 pl-5 text-sm text-foreground-soft">
         <li>{{ t("setup.masterKey.point1") }}</li>

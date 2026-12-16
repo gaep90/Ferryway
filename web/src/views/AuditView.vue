@@ -4,6 +4,7 @@ import { computed, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { AUDIT_PAGE_SIZE, auditApi } from "@/api/endpoints";
 import type { AuditEntry, AuditFilters, AuditOutcome } from "@/api/types";
+import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -165,9 +166,11 @@ function actorLabel(e: AuditEntry): string {
     <p v-else-if="loading && entries.length === 0" role="status" class="text-sm text-muted-foreground">
       {{ t("common.loading") }}
     </p>
-    <p v-else-if="entries.length === 0" class="text-sm text-muted-foreground" data-testid="audit-empty">
-      {{ t("audit.empty") }}
-    </p>
+    <EmptyState v-else-if="entries.length === 0" name="no-results">
+      <p class="text-sm text-muted-foreground" data-testid="audit-empty">
+        {{ t("audit.empty") }}
+      </p>
+    </EmptyState>
 
     <template v-else>
       <div class="overflow-x-auto rounded-xl border border-border bg-card">

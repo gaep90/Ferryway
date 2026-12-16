@@ -59,7 +59,7 @@ describe("setup wizard", () => {
 
     // 3. TOTP enrolment: QR code and the secret as text
     expect(title(w)).toBe("Two-factor sign-in");
-    expect(w.get("img").attributes("src")).toMatch(/^data:image\/svg\+xml/);
+    expect(w.get('[data-testid="qr-code"]').attributes("src")).toMatch(/^data:image\/svg\+xml/);
     expect(w.get('[data-testid="totp-secret"]').text()).toBe("JBSW Y3DP EHPK 3PXP");
     await type(w, "totp-input", "123 456");
     await submitForm(w);
@@ -115,6 +115,7 @@ describe("setup wizard", () => {
     await w.get('[data-testid="finish"]').trigger("click");
     await flushPromises();
     expect(w.find('[data-testid="setup-done"]').exists()).toBe(true);
+    expect(w.find('[data-testid="setup-done"] [data-illustration="setup-complete"]').exists()).toBe(true);
     for (const c of api.calls.filter((c) => c.method === "POST")) {
       expect(c.headers["x-setup-code"]).toBe(SETUP_CODE);
     }

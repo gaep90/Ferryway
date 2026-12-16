@@ -1,4 +1,7 @@
-# Ferryway
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/github/readme-dark.png">
+  <img alt="Ferryway" src="branding/github/readme-light.png">
+</picture>
 
 Self-hosted backup and restore of Docker stacks and standalone containers across a few Docker
 hosts, from one web interface.

@@ -88,7 +88,7 @@ describe("login", () => {
     const { wrapper: w, router } = await mountApp(LoginView, { path: "/login" });
     await signInWithPassword(w);
     expect(heading(w)).toBe("Set up two-factor sign-in");
-    expect(w.get("img").attributes("alt")).toContain("QR code");
+    expect(w.get('[data-testid="qr-code"]').attributes("alt")).toContain("QR code");
     expect(w.get('[data-testid="totp-secret"]').text()).toBe("JBSW Y3DP EHPK 3PXP");
     expect(w.find('[data-testid="toggle-recovery"]').exists()).toBe(false);
 

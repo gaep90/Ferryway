@@ -5,6 +5,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { type AlertDetail, type AlertItem, alertsApi } from "@/api/alerts";
 import { ApiError } from "@/api/client";
+import EmptyState from "@/components/EmptyState.vue";
 import AlertCard from "@/components/alerts/AlertCard.vue";
 import ChannelsPanel from "@/components/alerts/ChannelsPanel.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -223,9 +224,11 @@ const anyUnread = computed(() => badge.unread > 0);
         <template v-else>
           <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
           <p v-if="!loaded" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-          <p v-else-if="!items.length && !error" class="text-sm text-muted-foreground" data-testid="alerts-empty">
-            {{ tab === "open" ? t("alerts.list.emptyOpen") : t("alerts.list.empty") }}
-          </p>
+          <EmptyState v-else-if="!items.length && !error" name="no-alerts">
+            <p class="text-sm text-muted-foreground" data-testid="alerts-empty">
+              {{ tab === "open" ? t("alerts.list.emptyOpen") : t("alerts.list.empty") }}
+            </p>
+          </EmptyState>
           <div class="space-y-3">
             <AlertCard
               v-for="item in items"

@@ -184,6 +184,7 @@ describe("nodes page", () => {
     });
     const { wrapper: w } = await mountAs(ADMIN);
     expect(w.find('[data-testid="nodes-empty"]').exists()).toBe(true);
+    expect(w.find('[data-testid="nodes-empty"] [data-illustration="no-nodes"]').exists()).toBe(true);
 
     await w.get('[data-testid="node-add"]').trigger("click");
     const portainer = w.get('[data-testid="method-portainer"]');

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import type { SetupAdminResponse } from "@/api/types";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import BareLayout from "@/components/BareLayout.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -132,10 +133,13 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
     <h1 class="text-2xl font-semibold">{{ t("setup.title") }}</h1>
     <p class="mt-1 text-sm text-muted-foreground">{{ t("setup.subtitle") }}</p>
 
-    <UiAlert v-if="loadFailed" variant="error" class="mt-6">
-      <p>{{ t("errors.statusFailed") }}</p>
-      <UiButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t("common.retry") }}</UiButton>
-    </UiAlert>
+    <div v-if="loadFailed" class="mt-6 space-y-4">
+      <BrandIllustration name="server-error" class="mx-auto w-48 sm:w-72" />
+      <UiAlert variant="error">
+        <p>{{ t("errors.statusFailed") }}</p>
+        <UiButton class="mt-3" variant="secondary" size="sm" @click="load">{{ t("common.retry") }}</UiButton>
+      </UiAlert>
+    </div>
 
     <section
       v-else-if="!loading && restoring"

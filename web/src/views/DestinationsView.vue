@@ -17,6 +17,7 @@ import {
 import { onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { type Destination, destinationsApi, type Repository, type TestResult } from "@/api/destinations";
+import EmptyState from "@/components/EmptyState.vue";
 import DestinationForm from "@/components/destinations/DestinationForm.vue";
 import TestSteps from "@/components/destinations/TestSteps.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
@@ -241,9 +242,11 @@ async function onStepUpDone() {
     <UiAlert v-if="actionError" variant="error" data-testid="destination-error">{{ actionError }}</UiAlert>
     <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
     <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-    <p v-else-if="destinations.length === 0" class="text-sm text-muted-foreground" data-testid="destinations-empty">
-      {{ t("destinations.empty") }}
-    </p>
+    <EmptyState v-else-if="destinations.length === 0" name="no-destinations">
+      <p class="text-sm text-muted-foreground" data-testid="destinations-empty">
+        {{ t("destinations.empty") }}
+      </p>
+    </EmptyState>
 
     <ul v-else class="space-y-3">
       <li

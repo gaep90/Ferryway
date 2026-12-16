@@ -18,3 +18,25 @@ described in your own words.
   documentation or with a test; cite the source in the code or in `spikes/`.
 - Every change passes `./dev lint` and `./dev test`.
 - Code, comments, commit messages and repository docs are in English.
+
+## Branding
+
+- `branding/` is the source of the logo, icons and illustrations; [its README](branding/README.md)
+  says which file goes where, the colours and the minimum sizes. Edit the SVG there, then copy
+  the result to where the app uses it:
+  - `web/public/`: favicons, Apple touch icon, install icons (from `branding/icons/`), next to
+    `manifest.webmanifest`;
+  - `web/src/assets/brand/`: the compact symbol and the wordmark of the app header (from
+    `branding/logo/`);
+  - `web/src/assets/illustrations/`: setup, sign-in, empty states, errors and restore (from
+    `branding/app/` and `branding/extra/app/`), listed in `web/src/lib/illustrations.ts`.
+- `-light` files are drawn for light backgrounds and `-dark` files for dark ones; the app picks
+  the one of the current theme.
+- The GitHub social preview (`branding/github/social-preview.png`) and the organisation or
+  account avatar (`branding/github/avatar.png`) are not read from the repository: upload them
+  by hand in the GitHub settings (repository Settings, General, Social preview; profile or
+  organisation settings for the avatar).
+- The app bundles its typefaces from the pinned `@fontsource-variable/inter` and
+  `@fontsource-variable/space-grotesk` packages (`web/src/fonts.css`, latin and latin-ext only):
+  Inter for text, Space Grotesk for headings. Both are under the SIL Open Font License 1.1;
+  the licence texts are in `branding/licenses/`.

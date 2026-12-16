@@ -3,6 +3,7 @@ import { CircleCheck, LogIn } from "@lucide/vue";
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { setupApi } from "@/api/endpoints";
+import BrandIllustration from "@/components/BrandIllustration.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useSetupError } from "./useSetupError";
@@ -41,6 +42,7 @@ async function finish() {
     <UiButton :loading="busy" data-testid="finish" @click="finish">{{ t("setup.finish.submit") }}</UiButton>
   </div>
   <div v-else class="space-y-4" data-testid="setup-done">
+    <BrandIllustration name="setup-complete" class="mx-auto w-48 sm:w-72" />
     <p class="flex items-center gap-2 text-lg font-semibold">
       <CircleCheck class="size-6 text-success" aria-hidden="true" />
       {{ t("setup.finish.doneTitle") }}
