@@ -2685,7 +2685,7 @@ class MigrationService(ChildLifecycle):
             )
             return False
         if phase == "remove":
-            if route == "portainer":
+            if route == "portainer" and not rb.get("portainer_done"):
                 async with self.runtime.session_factory() as db:
                     found = await self._portainer_of(db, target)
                 left: list[str] = []
@@ -2712,9 +2712,13 @@ class MigrationService(ChildLifecycle):
                             if e.get("kind") != "portainer_stack"
                         ]
                         mig2.portainer_stack_id_created = None
+                    # Then ``stack.remove`` with the arrival stop's hold, as on the agent
+                    # route: it removes what the DELETE left and prunes the hold, which would
+                    # otherwise keep refusing backups of the stack once a later switch
+                    # recreates it on this node (found by the e2e migration test).
                     mig2.result = {
                         **(mig2.result or {}),
-                        "rollback": {**rb, "phase": "origin_start"},
+                        "rollback": {**rb, "portainer_done": True},
                         "rollback_left": left,
                     }
                     await db.commit()
@@ -2784,7 +2788,11 @@ class MigrationService(ChildLifecycle):
             await self._rollback_blocked(mid)
             return
         if phase == "remove":
-            left = [] if ok else [f"stack:{code}"]
+            async with self.runtime.session_factory() as db:
+                mig = await db.get(StackMigration, mid)
+                assert mig is not None
+                before = list((mig.result or {}).get("rollback_left") or [])
+            left = (before if rb.get("portainer_done") else []) + ([] if ok else [f"stack:{code}"])
             await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
             return
         if phase == "origin_start":
