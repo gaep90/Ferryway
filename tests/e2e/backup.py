@@ -146,6 +146,7 @@ class Ctx:
     stacks: dict[str, str] = field(default_factory=dict)  # stack key -> id
     repos: dict[str, str] = field(default_factory=dict)  # stack key -> repository id
     alerts: AlertSink | None = None  # webhook and Telegram deliveries (P17)
+    enrolment_tokens: dict[str, str] = field(default_factory=dict)  # node name -> its token
 
 
 # --- fixtures ---------------------------------------------------------------------------------
@@ -260,6 +261,7 @@ def enrol(ctx: Ctx, engine: Engine, name: str, label: str, work: Path) -> Node:
     api = ctx.api
     out = api.call("POST", "/nodes/enrollment", {"name": name}, {STEP_UP: ctx.totp.next_code()})
     ctx.secrets.append(out["token"])
+    ctx.enrolment_tokens[name] = out["token"]
     agent = ctx.stack.run_agent(out["command"], label, engine)
 
     def connected() -> dict[str, Any] | None:
@@ -850,6 +852,17 @@ def check_after_faults(ctx: Ctx, c: Node) -> None:
     log("SFTP: standalone container copied, restored with plain restic, same SHA-256")
 
 
+def leak_values(ctx: Ctx) -> list[str]:
+    """Every planted, derived or one-time secret of the run (``check_leaks``, ``sweep``)."""
+    return [
+        *ctx.hidden,
+        *(repo_password(ctx.master_key, r) for r in ctx.repos.values()),
+        *ctx.secrets,
+        ctx.master_key,
+        DEFINITION_NOTE,
+    ]
+
+
 def check_leaks(ctx: Ctx, full_run: bool) -> None:
     """Repository passwords, node keys, the SFTP password, the rounds' ping addresses, the
     alert channels' secrets and the Portainer key never in an API answer or a log; the master
@@ -902,6 +915,7 @@ def test_backup(
     import recovery  # here: recovery, restore and rounds import this module
     import restore
     import rounds
+    import sweep
 
     part = os.environ.get("FW_E2E_PART", "")
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
@@ -916,6 +930,9 @@ def test_backup(
     with tempfile.TemporaryDirectory() as work:
         c = enrol(ctx, c_engine, "node-example-c", "agent-c", Path(work))
         d = enrol(ctx, d_engine, "node-example-d", "agent-d", Path(work))
+        # P17: the inspect of every service container while it lives (read by the sweep).
+        inspector = sweep.ServiceInspector(ctx)
+        inspector.start()
         ctx.destination = create_destination(ctx)
         ctx.sftp_destination = create_sftp_destination(ctx)
         assert stack.relay is not None
@@ -944,5 +961,8 @@ def test_backup(
         if part not in ("rounds", "restore"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx, full_run=not part)
+        # S11: the collectors of the stage 12 design the parts above do not have, the crawl
+        # of every GET route included (its answers join the ones check_leaks scans).
+        sweep.run(ctx, inspector, leak_values(ctx), full_run=not part)
         check_leaks(ctx, full_run=not part)
         ctx.alerts.close()

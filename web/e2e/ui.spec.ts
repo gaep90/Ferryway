@@ -119,6 +119,59 @@ async function api(page: Page, method: string, path: string, body?: unknown, hea
   return text ? JSON.parse(text) : null;
 }
 
+// P17, browser collector: the rendered DOM (with the live values of the form fields, which the
+// markup does not hold), localStorage, sessionStorage and every IndexedDB store.
+async function browserStores(page: Page): Promise<string> {
+  return page.evaluate(async () => {
+    const parts: string[] = [document.documentElement.outerHTML];
+    for (const el of Array.from(document.querySelectorAll("input, textarea, select"))) {
+      parts.push((el as HTMLInputElement).value);
+    }
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i)!;
+        parts.push(key, store.getItem(key) ?? "");
+      }
+    }
+    const infos = typeof indexedDB.databases === "function" ? await indexedDB.databases() : [];
+    for (const info of infos) {
+      if (!info.name) continue;
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const req = indexedDB.open(info.name!);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      for (const name of Array.from(db.objectStoreNames)) {
+        const rows = await new Promise<unknown[]>((resolve, reject) => {
+          const req = db.transaction(name, "readonly").objectStore(name).getAll();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+        parts.push(name, JSON.stringify(rows));
+      }
+      db.close();
+    }
+    return parts.join("\n");
+  });
+}
+
+/** Names of the secrets found in the browser (never their values): each in the forms the page
+ * shows it (as is, without its spaces, and for the master key each 4-character group as the
+ * text of an element). */
+async function secretsIn(page: Page, secrets: Record<string, string | string[]>): Promise<string[]> {
+  const text = await browserStores(page);
+  const compact = text.replace(/\s+/g, "");
+  const found: string[] = [];
+  for (const [name, value] of Object.entries(secrets)) {
+    const values = (Array.isArray(value) ? value : [value]).filter((v) => v.length >= 4);
+    const hit = values.some((v) =>
+      name === "master key group" ? text.includes(`>${v}<`) : text.includes(v) || compact.includes(v.replace(/\s+/g, "")),
+    );
+    if (hit) found.push(name);
+  }
+  return found;
+}
+
 async function stepUp(page: Page, totp: Totp, mentions: string) {
   const dialog = page.getByRole("dialog").filter({ has: page.getByTestId("stepup-summary") });
   await expect(dialog.getByTestId("stepup-summary")).toContainText(mentions);
@@ -132,6 +185,12 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
   // P18 before sign-in: each wizard step, the restore form and the sign-in steps in both languages.
   const bare: string[] = [];
   let totp!: Totp;
+  // P17: what the wizards and dialogs show once, checked gone from the browser after each.
+  const shown: Record<string, string | string[]> = { password: PASSWORD, "setup code": env("FW_SETUP_CODE") };
+  const leaks: string[] = [];
+  const left = async (where: string) => {
+    for (const name of await secretsIn(page, shown)) leaks.push(`${name} after ${where}`);
+  };
 
   await test.step("setup wizard", async () => {
     await page.goto("/");
@@ -157,12 +216,16 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("step-title")).toHaveText("Two-factor sign-in");
     await expect(page.getByRole("img", { name: "QR code to add Ferryway to an authenticator app" })).toBeVisible();
     totp = new Totp((await page.getByTestId("totp-secret").innerText()).replace(/\s/g, ""));
+    shown["TOTP secret"] = (await page.getByTestId("totp-secret").innerText()).replace(/\s/g, "");
+    expect(await secretsIn(page, { "TOTP secret": shown["TOTP secret"] }), "control: the secret is shown").toEqual(["TOTP secret"]);
     bare.push(...(await bareProblems(page, "two-factor sign-in")));
     await page.getByTestId("totp-input").fill(await totp.next());
     await page.getByRole("button", { name: "Confirm code" }).click();
 
     await expect(page.getByTestId("step-title")).toHaveText("Recovery codes");
     await expect(page.getByTestId("recovery-codes").locator("li")).toHaveCount(10);
+    shown["recovery code"] = (await page.getByTestId("recovery-codes").locator("li > span:last-child").allInnerTexts()).map((c) => c.trim());
+    expect(await secretsIn(page, { "recovery code": shown["recovery code"] }), "control: the codes are shown").toEqual(["recovery code"]);
     bare.push(...(await bareProblems(page, "recovery codes")));
     await page.getByTestId("recovery-ack").check();
     await page.getByTestId("recovery-continue").click();
@@ -174,6 +237,11 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(cells).toHaveCount(13);
     bare.push(...(await bareProblems(page, "master key shown")));
     const groups = await cells.allInnerTexts();
+    shown["master key group"] = groups.map((g) => g.trim());
+    shown["master key"] = [groups.map((g) => g.trim()).join("-"), groups.map((g) => g.trim()).join("")];
+    expect(await secretsIn(page, { "master key group": shown["master key group"] }), "control: the key is shown").toEqual([
+      "master key group",
+    ]);
     await page.getByTestId("mk-ack").check();
     await page.getByTestId("mk-to-confirm").click();
     const inputs = page.locator("[data-testid^='mk-group-']");
@@ -195,6 +263,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     bare.push(...(await bareProblems(page, "finish")));
     await page.getByTestId("finish").click();
     await expect(page.getByTestId("setup-done")).toBeVisible();
+    await left("the setup wizard");
     bare.push(...(await bareProblems(page, "setup done")));
     await page.getByRole("button", { name: "Go to sign in" }).click();
   });
@@ -216,6 +285,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("user-menu-content")).toContainText(`Signed in as ${ADMIN}`);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("user-menu-content")).toBeHidden();
+    await left("the sign-in");
   });
 
   await test.step("users and audit pages", async () => {
@@ -248,11 +318,16 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("enrol-url")).toHaveText(`https://${AGENT_HOST}:${AGENT_PORT}`);
     const command = (await page.getByTestId("command-text").innerText()).trim();
     expect(command).toMatch(/^docker run -d /);
+    const token = /FERRYWAY_ENROLL_TOKEN=(\S+)/.exec(command)?.[1] ?? "";
+    expect(token.length, "the enrolment token in the shown command").toBeGreaterThan(20);
+    shown["enrolment token"] = token;
+    expect(await secretsIn(page, { "enrolment token": token }), "control: the token is shown").toEqual(["enrolment token"]);
     execFileSync("python3", [RUN_AGENT, "run-agent", "agent-ui"], { input: command, stdio: ["pipe", "inherit", "inherit"] });
 
     await expect(page.getByTestId("enrol-connected")).toBeVisible({ timeout: 90_000 });
     await page.getByTestId("enrol-close").click();
     await expect(page.getByTestId(`node-row-${NODE}`)).toContainText("Connected");
+    await left("the add-node dialog");
   });
 
   await test.step("stacks page: a Compose project and a standalone container", async () => {
@@ -308,10 +383,15 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("revealed-text")).toHaveCount(0);
     await stepUp(page, totp, APP);
     await expect(page.getByTestId("shown-clear")).toContainText(env("FW_APP_SECRET"));
+    shown["definition secret"] = env("FW_APP_SECRET");
+    expect(await secretsIn(page, { "definition secret": env("FW_APP_SECRET") }), "control: the value is shown").toEqual([
+      "definition secret",
+    ]);
     // Leaving the tab clears the content.
     await page.getByTestId("tab-components").click();
     await page.getByTestId("tab-definition").click();
     await expect(page.getByTestId("shown-clear")).toHaveCount(0);
+    await left("the clear view of the definition");
   });
 
   await test.step("Portainer instance form (pinned certificate, step-up)", async () => {
@@ -321,6 +401,10 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await form.getByTestId("portainer-name").fill(INSTANCE);
     await form.getByTestId("portainer-url").fill(env("FW_PORTAINER_URL"));
     await form.getByTestId("portainer-key").fill(env("FW_PORTAINER_KEY"));
+    shown["Portainer key"] = env("FW_PORTAINER_KEY");
+    expect(await secretsIn(page, { "Portainer key": env("FW_PORTAINER_KEY") }), "control: the key is typed").toEqual([
+      "Portainer key",
+    ]);
     await form.getByTestId("tls-pinned").check();
     await form.getByTestId("cert-fetch").click();
     await expect(form.getByTestId("cert-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
@@ -329,6 +413,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await stepUp(page, totp, INSTANCE);
     const row = page.getByTestId(`portainer-${INSTANCE}`);
     await expect(row).toContainText(env("FW_PORTAINER_VERSION"));
+    await left("the Portainer instance form");
     await page.getByTestId(`portainer-envs-${INSTANCE}`).click();
     // The local-socket environment is the node's engine: matched by engine ID.
     await expect(page.getByTestId("environment-fw-e2e-local").getByTestId("environment-node")).toContainText(NODE, {
@@ -503,6 +588,8 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(row).toHaveCount(0);
   });
 
+  await left("the end of the test");
+  expect(leaks).toEqual([]);
   expect(bare).toEqual([]);
   expect(problems).toEqual([]);
 });

@@ -216,7 +216,10 @@ e2e_cleanup() { # e2e_cleanup <project>
 }
 e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   local p sock
-  p="fw-e2e-$$-$RANDOM"
+  # FW_E2E_PREFIX (default fw-e2e, must start with it) names the run, for jobs that share the
+  # host's engine: fw-e2e-wa7 gives fw-e2e-wa7-<pid>-<n>-*.
+  case "${FW_E2E_PREFIX:-fw-e2e}" in fw-e2e|fw-e2e-[a-z0-9]*) ;; *) echo "FW_E2E_PREFIX must start with fw-e2e-" >&2; return 1;; esac
+  p="${FW_E2E_PREFIX:-fw-e2e}-$$-$RANDOM"
   sock=/var/run/docker.sock
   # shellcheck disable=SC2064
   trap "e2e_cleanup $p" EXIT

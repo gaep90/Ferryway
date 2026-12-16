@@ -21,6 +21,8 @@ Acceptance tests of phase 1 closed here, with real containers only:
     healthy with identical files, and the Ferryway stack is linked to the Portainer stack.
 """
 
+import json
+import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,7 @@ from backup import (
     BAPP,
     BAPP_BIND,
     BAPP_VOLUME,
+    DEFINITION_CANARY,
     FINAL,
     STEP_UP,
     Ctx,
@@ -52,6 +55,9 @@ PAPP = "fw-e2e-papp"
 PAPP_DIR = "/srv/fw-e2e/papp"
 PAPP_VOLUME = f"{PAPP}_pdata"
 PORTAINER_INSTANCE = "portainer-example-e"
+# An invented secret in the Portainer fixture's definition (P17): the stack moved through
+# Portainer must arrive with it (its containers' environment), and nothing else may show it.
+PAPP_CANARY = "e2e-pdef-" + secrets.token_urlsafe(18)
 
 
 def papp_compose() -> str:
@@ -63,6 +69,8 @@ services:
     image: {BUSYBOX_IMAGE}
     command: ["sleep", "86400"]
     stop_grace_period: 1s
+    environment:
+      APP_TOKEN: {PAPP_CANARY}
     healthcheck:
       test: ["CMD", "true"]
       interval: 2s
@@ -218,6 +226,16 @@ def copy_of(ctx: Ctx, key: str, op_id: str) -> dict[str, Any]:
 # --- scenarios --------------------------------------------------------------------------------
 
 
+def arrived_with(engine: Engine, key: str, canary: str) -> None:
+    """Positive control of the P17 definition canaries: the recreated stack's containers carry
+    the secret of its definition (the restore moved the real value, not a masked one)."""
+    names = list(stack_containers(engine, key))
+    found = json.loads(engine.docker("inspect", *names).stdout)
+    env = [v for c in found for v in (c.get("Config") or {}).get("Env") or []]
+    if f"APP_TOKEN={canary}" not in env:
+        raise E2EError(f"the definition secret did not arrive with {key} on {engine.label}")
+
+
 def check_p12(ctx: Ctx, c: Node, copy: dict[str, Any], vol: Tree, bind: Tree) -> None:
     """P12: mode 1 brings the volume and the bind folder back to the copy."""
     key = f"compose:{BAPP}"
@@ -302,6 +320,7 @@ def check_p13_agent(
         assert policy in ("no", ""), (name, policy)
     assert_same("the volume on node E", volume_tree(e.engine, BAPP_VOLUME), vol)
     assert_same("the bind folder on node E", folder_tree(e.engine, BAPP_BIND), bind)
+    arrived_with(e.engine, key, DEFINITION_CANARY)
     claims = ctx.api.call("GET", f"/stacks/{ctx.stacks[key]}/claims")
     assert any(cl["kind"] == "remnant" and cl["node_id"] == c.id for cl in claims["claims"]), claims
     log("P13 (no Portainer): Compose stack recreated on node E, healthy, files identical")
@@ -341,6 +360,7 @@ def register_portainer(ctx: Ctx, e: Node) -> tuple[Portainer, int]:
 def check_p13_portainer(ctx: Ctx, c: Node, e: Node) -> None:
     """P13 with Portainer: a second Compose stack recreated on node E through Portainer."""
     key = f"compose:{PAPP}"
+    ctx.hidden.append(PAPP_CANARY)  # only the stack's own containers may show it
     c.engine.write_file(f"{PAPP_DIR}/compose.yaml", papp_compose())
     c.engine.exec("sh", "-c", f"cd {PAPP_DIR} && /usr/local/bin/docker-compose up -d --wait")
     in_volume(
@@ -376,6 +396,7 @@ def check_p13_portainer(ctx: Ctx, c: Node, e: Node) -> None:
     wait_for("the Portainer stack healthy on node E", lambda: healthy(e.engine, key), 120, every=1)
     assert not any(st["Running"] for st in stack_containers(c.engine, key).values())
     assert_same("the volume on node E (Portainer)", volume_tree(e.engine, PAPP_VOLUME), vol)
+    arrived_with(e.engine, key, PAPP_CANARY)
     log("P13 (Portainer): stack created through Portainer on node E, healthy, files identical")
 
 
