@@ -351,6 +351,11 @@ class ChannelSession:
             arch = _text(hello.architecture, "architecture")
             if arch is not None:
                 node.architecture = arch
+            # Phase 2 (P3): the operation types the agent runs; none from an older agent.
+            types = sorted(
+                {t for t in (protocol.clean_text(x, 32) for x in hello.operation_types[:128]) if t}
+            )
+            node.agent_operation_types = types or None
             node.last_seen_at = now
             if connect:
                 node.connected = True

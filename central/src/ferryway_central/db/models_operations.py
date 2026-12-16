@@ -191,6 +191,14 @@ class BackupCopy(Entity):
     """A stack with nothing to copy (owner decision of 11 Dec): the data snapshot is an empty
     one the central wrote itself, the metadata snapshot holds the definition. Never a parent
     of a data copy; restored as a whole stack only."""
+    # --- phase 2 (migration), revision 0013 ---
+    migration_id: Mapped[UUID | None]
+    """The migration that made this copy (pre-copy, final copy, copy before a return, images)."""
+    hot: Mapped[bool] = mapped_column(Boolean, default=False)
+    """A hot copy of a pre-copy (kind ``migration`` only): never a regular copy, never a
+    parent of a backup, kept only while its migration is open."""
+    image_refs: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    """Kind ``image``: ``[{reference, image_id, tar_bytes, sha256}]``."""
 
 
 Index(
