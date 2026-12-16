@@ -2873,6 +2873,12 @@ def test_admin_closed_origin_stop_leaves_start_anyway(env: Env) -> None:
         assert r.status_code == 202, r.text
         pump([a, b], lambda: bool(a.of_type("stack.stop")))
         stop = UUID(a.of_type("stack.stop")[0].operation_id)
+        # The agent's "accepted" frame is handled first: handled after ``to_unknown`` it would
+        # revive the child (a sign of life), and the close below would be refused.
+        wait_until(
+            lambda: env.rows(select(Operation).where(Operation.id == stop))[0].status == "running",
+            10,
+        )
         runtime = runtime_of(env.client)
         assert runtime.restores is not None
         call(env.client, runtime.restores.to_unknown, [stop], "node_silent")
