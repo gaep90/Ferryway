@@ -16,7 +16,7 @@ from ferryway_central.db import engine as db_engine
 from ferryway_central.db.models import Operation
 from ferryway_central.db.models_destinations import DataGrant, Destination
 from ferryway_central.db.models_maintenance import MaintenancePass, RepositoryCheckState
-from ferryway_central.db.models_operations import BackupCopy, ResourceLock
+from ferryway_central.db.models_operations import BackupCopy, OperationStep, ResourceLock
 from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.ids import uuid7
 from ferryway_central.maintenance import locks
@@ -34,6 +34,7 @@ from tests.maintenance_fixtures import (
     drain,
     hexid,
     make_world,
+    snap,
 )
 
 ROME = "Europe/Rome"
@@ -715,3 +716,81 @@ async def test_old_copies_request_on_a_repository_removed_meanwhile(
     assert (err.value.code, err.value.status) == ("not_found", 404)
     assert await ops(world, "forget") == []
     assert await drain(svc) == 0
+
+
+async def _steps(world: World, op_id: UUID) -> list[tuple[str, str, str | None]]:
+    async with world.sessions() as db:
+        rows = await db.scalars(
+            select(OperationStep)
+            .where(OperationStep.operation_id == op_id)
+            .order_by(OperationStep.position)
+        )
+        return [(r.name, r.state, r.message) for r in rows]
+
+
+def _list_only(world: World, at: datetime, *ids: str) -> FakeAccess:
+    access = world.runtime.maintenance_access
+    assert isinstance(access, FakeAccess)
+    state = access.state(world.repository_id)
+    state["snapshots"] = [snap(i, at, host=str(world.node_id)) for i in ids]
+    access.write(world.repository_id, state)
+    return access
+
+
+async def test_old_copies_space_waits_for_a_check_on_a_repository_to_verify(
+    world: World, clk: Clock
+) -> None:
+    """A copy the repository no longer lists makes it "to verify": the copies go, the prune is
+    skipped and the step says the space waits for a check that passes."""
+    at = clk.now - timedelta(days=1)
+    listed, _ = await add_copy(world, at, data_id=hexid(1, "d"))
+    gone, _ = await add_copy(world, at + timedelta(hours=1), data_id=hexid(2, "d"))
+    _list_only(world, at, hexid(1, "d"))
+    svc = service(world)
+    job = await svc.request_old_copies(world.repository_id, "admin-example")
+    assert await drain(svc) == 1
+    (op,) = await ops(world, "forget")
+    assert (op.id, op.status, op.warnings) == (job.operation_id, "succeeded", 1)
+    assert op.result["prune"] == "skipped"
+    assert await _steps(world, op.id) == [
+        ("forget", "done", "old_copies_deleted:2"),
+        ("prune", "skipped", "old_copies_space_after_check"),
+    ]
+    async with world.sessions() as db:
+        assert {i: (await db.get(BackupCopy, i)).status for i in (listed, gone)} == {  # type: ignore[union-attr]
+            listed: "forgotten",
+            gone: "forgotten",
+        }
+
+
+async def test_old_copies_stopped_halfway_fail_then_a_new_request_finishes(
+    world: World, clk: Clock
+) -> None:
+    """The listing after the forget fails: the operation fails and nothing is pruned; the
+    copies stay chosen for removal and a new request finishes them."""
+    at = clk.now - timedelta(days=1)
+    copy_id, _ = await add_copy(world, at, data_id=hexid(1, "d"))
+    access = _list_only(world, at, hexid(1, "d"))
+    state = access.state(world.repository_id)
+    state["exit"] = {"snapshots": [0, 1]}
+    access.write(world.repository_id, state)
+    svc = service(world)
+    first = await svc.request_old_copies(world.repository_id, "admin-example")
+    assert await drain(svc) == 1
+    (op,) = await ops(world, "forget")
+    assert (op.id, op.status, op.failure_reason) == (first.operation_id, "failed", "unreachable")
+    assert [(n, s) for n, s, _m in await _steps(world, op.id)] == [
+        ("forget", "failed"),
+        ("prune", "skipped"),
+    ]
+    async with world.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None and copy.status == "forget_pending"
+    second = await svc.request_old_copies(world.repository_id, "admin-example")
+    assert await drain(svc) == 1
+    done = {o.id: o for o in await ops(world, "forget")}[second.operation_id]
+    assert done.status == "succeeded"
+    assert (await _steps(world, done.id))[0] == ("forget", "done", "old_copies_deleted:1")
+    async with world.sessions() as db:
+        copy = await db.get(BackupCopy, copy_id)
+        assert copy is not None and copy.status == "forgotten"

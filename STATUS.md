@@ -202,11 +202,19 @@ machine).
 
 - **Open:** `test_restores.py::test_start_anyway_waits_for_portainer_after_an_unknown_deployment`
   (real-restic run only): `setup_node` waited 5 s for the `definition.read` frames after the
-  inventory and got none. The log shows the inventory stored, then the Portainer matching round
-  of the second node finishing after it, then nothing until the timeout. Not reproduced: 4 runs
-  alone and 2 runs of `test_restores.py` with 4 workers, all under a 6-process CPU stress, passed.
-  No restore, dispatcher or Portainer code changed since the last push. Same signature as the
-  open PostgreSQL stall below (the event loop not running for seconds).
+  inventory and got none. The order differs from a passing run: there the Portainer matching
+  rounds the two connections trigger finish before the inventory is stored; in the failing run
+  the inventory is stored first and the rounds' Portainer calls (five, all answered, so the
+  event loop was running) come after it; then nothing until the timeout. The reads cannot be
+  seen at INFO level (a refused read is logged at DEBUG, a failed transition in `_prepare_read`
+  returns silently), so whether a read was refused, dropped or only late is not known. `_session`
+  in the test does not settle after connecting (`connected_node` does). Not reproduced under a
+  6-process CPU stress: 2 runs alone (each with the restore test below), and 24 repetitions plus
+  2 runs of `test_restores.py` with 4 workers (debug logging in the repetitions) passed for this
+  test. Those stressed runs failed other restore tests once each: the race fixed below, and a
+  SQLite "database is locked" at `BEGIN IMMEDIATE` in
+  `test_name_conflict_after_a_lost_create_never_listed[False]` (busy timeout under the stress).
+  No restore, dispatcher or Portainer code changed since the last push.
 - **Fixed (test only):** `test_restores.py::test_admin_closed_origin_stop_leaves_start_anyway`
   failed once in a stressed parallel run: the test marked the stop child unknown before the
   agent's "accepted" frame was handled, which then revived it (by design) and the close was
