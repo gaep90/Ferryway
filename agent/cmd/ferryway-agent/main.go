@@ -176,6 +176,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		log.Warn("could not check for leftover restore service containers", "error", err.Error())
 	}
 	executor.Held = restorer.Held
+	executor.RelocateHold = func(key, hold string) bool { _, ok := restorer.RelocateHold(key, hold); return ok }
 	go restorer.RunHolds(execCtx)
 	go restorer.Logs.Run(execCtx, time.Second)
 	dispatcher := &ops.Dispatcher{

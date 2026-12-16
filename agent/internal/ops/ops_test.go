@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -293,5 +294,35 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("condition not met")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+type fakeBackup struct{ handled []string }
+
+func (f *fakeBackup) Handle(op *agentv1.Operation, _ Sender) {
+	f.handled = append(f.handled, op.GetType())
+}
+func (f *fakeBackup) Cancel(string) bool { return false }
+
+type fakeTyped struct{ LongOps }
+
+func (fakeTyped) Types() []string { return []string{"restore.data", "stack.remove", "migration.check"} }
+
+// Phase 2: migration.copy goes to the backup executor; the announced types are the wired ones.
+func TestMigrationCopyRoutingAndTypes(t *testing.T) {
+	d, _, _ := newDispatcher()
+	if got := d.OperationTypes(); !slices.Equal(got, []string{"definition.read", "inventory"}) {
+		t.Fatalf("types without executors %v", got)
+	}
+	long := &fakeBackup{}
+	d.Backup = long
+	d.Restore = fakeTyped{}
+	d.Handle(context.Background(), &agentv1.Operation{OperationId: "m1", Type: TypeMigrationCopy}, (&recorder{}).send)
+	if !slices.Equal(long.handled, []string{TypeMigrationCopy}) {
+		t.Fatalf("handled %v", long.handled)
+	}
+	want := []string{"backup", "definition.read", "inventory", "migration.check", "migration.copy", "restore.data", "stack.remove"}
+	if got := d.OperationTypes(); !slices.Equal(got, want) {
+		t.Fatalf("types %v", got)
 	}
 }

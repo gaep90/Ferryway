@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,8 @@ const (
 	TypeInventory      = "inventory"
 	TypeDefinitionRead = "definition.read"
 	TypeBackup         = "backup" // long, journaled: handled by Dispatcher.Backup
+	// TypeMigrationCopy is the phase 2 copy without stop or start, run by the backup executor.
+	TypeMigrationCopy = "migration.copy"
 )
 
 // Defaults of the design.
@@ -175,6 +178,23 @@ func (d *Dispatcher) Disconnected() {
 	}
 }
 
+// typed is implemented by the restore executor: the types it runs, phase 2 ones included.
+type typed interface{ Types() []string }
+
+// OperationTypes lists every operation type this agent runs (Hello.operation_types, phase 2
+// P3): only what is wired, so a node is never announced as able to run a type it lacks.
+func (d *Dispatcher) OperationTypes() []string {
+	out := []string{TypeInventory, TypeDefinitionRead}
+	if d.Backup != nil {
+		out = append(out, TypeBackup, TypeMigrationCopy)
+	}
+	if t, ok := d.Restore.(typed); ok {
+		out = append(out, t.Types()...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // CurrentOperation returns the running long operation for the heartbeat, "" if none.
 func (d *Dispatcher) CurrentOperation() string {
 	if d.Restore == nil {
@@ -205,7 +225,7 @@ func (d *Dispatcher) Handle(ctx context.Context, op *agentv1.Operation, send Sen
 		reject(agentv1.RejectReason_REJECT_REASON_INVALID, "invalid operation id")
 		return
 	}
-	if op.GetType() == TypeBackup && d.Backup != nil {
+	if (op.GetType() == TypeBackup || op.GetType() == TypeMigrationCopy) && d.Backup != nil {
 		// The delivery deadline is only an admission check for a long operation.
 		d.Backup.Handle(op, send)
 		return

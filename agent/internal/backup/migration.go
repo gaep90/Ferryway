@@ -1,0 +1,234 @@
+package backup
+
+import (
+	"context"
+	"regexp"
+
+	cerrdefs "github.com/containerd/errdefs"
+
+	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
+)
+
+// migration.copy (docs/dev/phase2-design.md, "Agent contract"): the stage 6 copy without the
+// stop, the start and the health wait. Same admission, journal entry (kind migration.copy),
+// service container, preflight, snapshot layout, unreadable files, cancel and resent result
+// as a backup; the result is a MigrationCopyResult wrapping the BackupResult.
+//
+//   - HOT (phase B): the stack runs; refused when it is held stopped (STACK_HELD). Data tags
+//     are the stage 6 tags plus fw-copy=precopy and fw-migration=<id>.
+//   - FINAL (phase C): the stack is held by hold_operation_id (an active RELOCATE hold) and no
+//     container of it runs. Both are checked before restic and again after it: a container
+//     found running afterwards fails STARTED_DURING_COPY (the snapshot is reported, not to be
+//     used). downtime_limit_s is the time left of the stack's limit; past it the copy is
+//     interrupted (BACKUP_FAILURE_DOWNTIME_LIMIT) and the stack stays stopped.
+//
+// Neither mode ever stops or starts a container, also after an agent restart (Recover).
+
+// TypeMigrationCopy is the phase 2 copy type.
+const TypeMigrationCopy = "migration.copy"
+
+const (
+	modeHot   = "hot"
+	modeFinal = "final"
+)
+
+var migrationIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,63}$`)
+
+type migrationRun struct {
+	mode        agentv1.MigrationCopyMode
+	holdID      string
+	migrationID string
+	// failure is the copy's own failure (hold, running containers); NONE otherwise.
+	failure agentv1.MigrationFailure
+}
+
+func validateMigrationCopy(p *agentv1.MigrationCopyParams) (*migrationRun, error) {
+	if p == nil {
+		return nil, invalid("migration.copy parameters missing")
+	}
+	m := &migrationRun{mode: p.GetMode(), holdID: p.GetHoldOperationId(), migrationID: p.GetMigrationId()}
+	if !migrationIDPattern.MatchString(m.migrationID) {
+		return nil, invalid("invalid migration id")
+	}
+	switch m.mode {
+	case agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_HOT:
+		if m.holdID != "" {
+			return nil, invalid("a hot copy takes no hold")
+		}
+	case agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_FINAL:
+		if !ValidID(m.holdID) {
+			return nil, invalid("a final copy needs the hold operation id")
+		}
+	default:
+		return nil, invalid("invalid copy mode")
+	}
+	return m, nil
+}
+
+func (m *migrationRun) modeName() string {
+	if m.mode == agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_FINAL {
+		return modeFinal
+	}
+	return modeHot
+}
+
+func (m *migrationRun) final() bool {
+	return m.mode == agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_FINAL
+}
+
+// extraTags are the tags added to the stage 6 data tags (HOT only: a FINAL copy is an
+// ordinary cold copy of the stack).
+func (m *migrationRun) extraTags() []string {
+	if m.final() {
+		return nil
+	}
+	return []string{"fw-copy=precopy", "fw-migration=" + m.migrationID}
+}
+
+// result wraps the backup result; the outcome follows the backup's, a copy failure of its
+// own (hold, running container) fails the operation.
+func (m *migrationRun) result(outcome agentv1.OperationOutcome, br *agentv1.BackupResult) (agentv1.OperationOutcome, *agentv1.OperationResult_MigrationCopy) {
+	br.StackTouched = false
+	f := m.failure
+	switch {
+	case f != 0 && f != agentv1.MigrationFailure_MIGRATION_FAILURE_NONE:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	case br.GetFailure() == agentv1.BackupFailure_BACKUP_FAILURE_NONE:
+		f = agentv1.MigrationFailure_MIGRATION_FAILURE_NONE
+	case br.GetFailure() == agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED:
+		f = agentv1.MigrationFailure_MIGRATION_FAILURE_CANCELLED
+	case br.GetFailure() == agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL:
+		f = agentv1.MigrationFailure_MIGRATION_FAILURE_JOURNAL
+	default:
+		f = agentv1.MigrationFailure_MIGRATION_FAILURE_COPY
+	}
+	return outcome, &agentv1.OperationResult_MigrationCopy{MigrationCopy: &agentv1.MigrationCopyResult{Failure: f, Copy: br}}
+}
+
+// migrationGate checks the mode's condition on the stack: HOT not held; FINAL held by the
+// given hold with nothing running. It returns the failure and its detail.
+func (e *Executor) migrationGate(r *run, after bool) (agentv1.MigrationFailure, string) {
+	m, key := r.mig, r.p.GetStackKey()
+	if !m.final() {
+		if e.Held != nil && e.Held(key) {
+			return agentv1.MigrationFailure_MIGRATION_FAILURE_STACK_HELD, "stack_held"
+		}
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_NONE, ""
+	}
+	running := e.runningMembers(r)
+	if len(running) > 0 {
+		if after {
+			return agentv1.MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY, "started_during_copy: " + running[0]
+		}
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_RUNNING, "running: " + running[0]
+	}
+	if e.RelocateHold == nil || !e.RelocateHold(key, m.holdID) {
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_HOLD_MISSING, "hold_missing"
+	}
+	return agentv1.MigrationFailure_MIGRATION_FAILURE_NONE, ""
+}
+
+// runningMembers inspects the stack's containers now (a failed inspect counts as running:
+// never copy a stack whose state is unknown as cold).
+func (e *Executor) runningMembers(r *run) []string {
+	var out []string
+	for _, c := range r.entry.Containers {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.DockerCall)
+		st, err := e.Engine.Inspect(ctx, c.ID)
+		cancel()
+		if cerrdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil || st.Running || st.Restarting {
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// executeMigration runs a migration.copy: gate, preflight, scan again, gate, copy, gate.
+func (e *Executor) executeMigration(r *run) {
+	e.step(r, StepPrepare, StepRunning, "")
+	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "migration copy (%s) of %s: %d containers; %d volumes, %d binds",
+		r.mig.modeName(), r.p.GetStackKey(), len(r.plan.Members), len(r.p.GetVolumes()), len(r.p.GetBinds()))
+	early := func(f agentv1.BackupFailure, detail string) { e.finishEarly(r, f, detail, true) }
+	gate := func(after bool) string {
+		f, detail := e.migrationGate(r, after)
+		if f == agentv1.MigrationFailure_MIGRATION_FAILURE_NONE {
+			return ""
+		}
+		r.mig.failure = f
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "%s", detail)
+		if !after {
+			early(agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, detail)
+		}
+		return detail
+	}
+	if c := cause(r); c != nil {
+		f, detail := abortFailure(c)
+		early(f, detail)
+		return
+	}
+	if gate(false) != "" {
+		return
+	}
+	if f, detail := e.preflight(r); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+		if c := cause(r); c != nil {
+			f, detail = abortFailure(c)
+		}
+		early(f, detail)
+		return
+	}
+	if f, detail := e.refreshPlan(r); f != agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+		early(f, detail)
+		return
+	}
+	if c := cause(r); c != nil {
+		f, detail := abortFailure(c)
+		early(f, detail)
+		return
+	}
+	if gate(false) != "" {
+		return
+	}
+	e.step(r, StepPrepare, StepDone, "")
+
+	if r.mig.final() {
+		// The time left of the stack's downtime limit bounds the copy (P15).
+		r.entry.DowntimeDeadline = e.Clock.Now().Add(r.settings.DowntimeLimit)
+		_ = e.save(r)
+		e.wg.Add(1)
+		go e.downtimeTimer(r)
+	}
+	failure, detail := e.copy(r)
+	r.mu.Lock()
+	r.copyEnded = true
+	copyOK := r.copyOK
+	cancelled := r.cancelled
+	r.mu.Unlock()
+	if c := cause(r); c != nil && failure == 0 && !copyOK {
+		failure, detail = abortFailure(c)
+	}
+	if cancelled {
+		failure, detail = agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED, "cancelled"
+	}
+	if r.mig.final() {
+		if d := gate(true); d != "" && failure == 0 {
+			detail = d
+		}
+	}
+	outcome := agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
+	switch failure {
+	case 0:
+		failure = agentv1.BackupFailure_BACKUP_FAILURE_NONE
+	case agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED
+	case agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_LIMIT:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT
+	default:
+		outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	}
+	br := e.resultOf(r.entry)
+	br.Failure, br.Warnings = failure, r.warnings
+	e.finish(r, outcome, detail, br, true)
+}

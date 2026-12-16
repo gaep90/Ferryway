@@ -85,6 +85,11 @@ type Entry struct {
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Reported  bool            `json:"reported"`
+	// Mode, HoldID and MigrationID describe a migration.copy (phase 2): "hot" or "final", the
+	// RELOCATE hold a final copy runs under, and the migration of the fw-migration tag.
+	Mode        string `json:"mode,omitempty"`
+	HoldID      string `json:"hold_id,omitempty"`
+	MigrationID string `json:"migration_id,omitempty"`
 	// Hold is the stack hold of a stack.stop entry (stage 10, restore package): the
 	// entry outlives its operation while the hold is active (State is not "finished").
 	Hold json.RawMessage `json:"hold,omitempty"`
@@ -94,7 +99,10 @@ type Entry struct {
 
 // IsBackup reports whether the entry is a backup's: the journal directory is shared with
 // the stage 10 restore and stack operations, which have their own kinds and recovery.
-func (e *Entry) IsBackup() bool { return e.Kind == "" || e.Kind == TypeBackup }
+// A migration.copy (phase 2) is a backup without stop or start: same executor, same entry.
+func (e *Entry) IsBackup() bool {
+	return e.Kind == "" || e.Kind == TypeBackup || e.Kind == TypeMigrationCopy
+}
 
 // Finished reports whether the operation reached its outcome.
 func (e *Entry) Finished() bool { return e.State == StateFinished }
