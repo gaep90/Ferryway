@@ -25,6 +25,7 @@ from ferryway_central.restores.alerting import StackRef
 from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
 from tests.agents import EnrolledNode, add_node, agent_client, send, wait_until
+from tests.fake_portainer import CreatingPortainer
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -1270,70 +1271,6 @@ def test_portainer_route_rules() -> None:
         rplan.portainer_route(compose("services: {}\n", configs=2), "compose")[1]
         == "portainer_not_expressible"
     )
-
-
-class CreatingPortainer:
-    """The fake Portainer of stage 4 plus the stack creation of stage 10."""
-
-    def __init__(self) -> None:
-        from tests.fake_portainer import FakePortainer
-
-        self.fake = FakePortainer.with_node()
-        self.created: list[dict[str, Any]] = []
-        self.conflict = False
-        # Statuses the created stack reports on each read (the last one stays): Portainer
-        # 2.45 answers the create while it still deploys (3), then active (1) or failed (4).
-        self.deploy_states: list[int] = []
-        self.status_reads = 0
-        self.read_error = False  # reads of the created stack answer HTTP 500
-        self.create_error = False  # the create is done, but its answer is HTTP 500
-        # The create reaches Portainer, which has not stored the stack yet, and its answer is
-        # lost (connection error).
-        self.create_lost = False
-        # A refused create (409) finds the stack of an earlier lost create stored meanwhile.
-        self.store_on_conflict = False
-
-    def transport(self, _access: Any = None) -> Any:
-        import httpx2 as httpx
-
-        return httpx.MockTransport(self.handle)
-
-    def handle(self, request: Any) -> Any:
-        import json
-
-        import httpx2 as httpx
-
-        from tests.fake_portainer import stack_record
-
-        if request.method == "POST" and request.url.path == "/api/stacks/create/standalone/string":
-            if self.fake.down or self.create_lost:
-                raise httpx.ConnectError("refused", request=request)
-            if self.conflict:
-                if self.store_on_conflict:
-                    body = json.loads(request.content)
-                    eid = int(request.url.params["endpointId"])
-                    self.fake.stacks.append(stack_record(77, body["name"], eid))
-                return httpx.Response(409, json={"message": "name already used"})
-            body = json.loads(request.content)
-            eid = int(request.url.params["endpointId"])
-            self.created.append({**body, "endpoint": eid})
-            record = stack_record(77, body["name"], eid)
-            if self.deploy_states:
-                record["Status"] = self.deploy_states[0]
-            self.fake.stacks.append(record)
-            if self.create_error:
-                return httpx.Response(500, json={"message": "internal"})
-            return httpx.Response(200, json={"Id": 77, "Name": body["name"], "Status": 3})
-        if request.method == "GET" and request.url.path == "/api/stacks/77":
-            self.status_reads += 1
-            if self.read_error:
-                return httpx.Response(500, json={"message": "internal"})
-            for record in self.fake.stacks:
-                if record["Id"] == 77 and self.deploy_states:
-                    record["Status"] = self.deploy_states.pop(0)
-                    if not self.deploy_states:
-                        self.deploy_states.append(record["Status"])
-        return self.fake.handle(request)
 
 
 @pytest.fixture

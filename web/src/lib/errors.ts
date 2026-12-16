@@ -127,6 +127,9 @@ const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> =
     wrong_state: "errors.migrationWrongState",
     name_mismatch: "errors.migrationNameMismatch",
     outcome_unknown: "errors.migrationOutcomeUnknown",
+    arrival_restart_policy: "errors.migrationArrivalRestartPolicy",
+    portainer_deploying: "errors.migrationPortainerDeploying",
+    portainer_unavailable: "errors.migrationPortainerUnavailable",
   },
 };
 

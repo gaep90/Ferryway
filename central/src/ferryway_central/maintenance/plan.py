@@ -16,6 +16,7 @@ shows is what the next cleanup does (stage 9 tests: preview equal to the applied
 - ``meta_pending`` copies are counted but never forgotten in that run (``deferred``).
 """
 
+import contextlib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -140,11 +141,15 @@ async def live_copies(db: AsyncSession, repository_id: UUID) -> list[BackupCopy]
 
 
 def record_of(
-    copy: BackupCopy, in_use: bool, pending: frozenset[UUID] = frozenset()
+    copy: BackupCopy,
+    in_use: bool,
+    pending: frozenset[UUID] = frozenset(),
+    regular: frozenset[UUID] = frozenset(),
 ) -> CopyRecord | None:
     """The plan input for a live copy; None for kinds the plan does not take (image).
-    ``pending``: migrations that are not final (their copies are ``migration_pending``)."""
-    kind = _PLAN_KINDS.get(copy.kind)
+    ``pending``: migrations that are not final (their copies are ``migration_pending``);
+    ``regular``: migration copies counted as manual ones (:func:`migration_context`)."""
+    kind = PlanKind.MANUAL if copy.id in regular else _PLAN_KINDS.get(copy.kind)
     if kind is None:
         return None
     assert copy.retention_time is not None
@@ -236,11 +241,15 @@ def build_plan(
     in_use: set[UUID],
     pending: frozenset[UUID] = frozenset(),
     image_refs: frozenset[str] | None = None,
+    regular: frozenset[UUID] = frozenset(),
 ) -> PlanView:
     """The plan over ``copies`` (live, ``retention_time`` set). ``pending``: migrations that
-    are not final; ``image_refs``: image references the stack uses now (None: unknown)."""
+    are not final; ``image_refs``: image references the stack uses now (None: unknown);
+    ``regular``: migration copies that follow the normal rules."""
     by_id = {c.id: c for c in copies}
-    records = [r for c in copies if (r := record_of(c, c.id in in_use, pending)) is not None]
+    records = [
+        r for c in copies if (r := record_of(c, c.id in in_use, pending, regular)) is not None
+    ]
     plan = plan_retention(records, policy.policy(), now=now, tz=tz)
     view = PlanView(plan=plan, copies=by_id, in_use=set(in_use) & set(by_id))
     for kept in plan.keep:
@@ -261,20 +270,32 @@ def build_plan(
     return view
 
 
-async def migration_context(
-    db: AsyncSession, stack_id: UUID
-) -> tuple[frozenset[UUID], frozenset[str]]:
-    """(migrations of the stack that are not final, image references its components use)."""
+@dataclass(frozen=True)
+class MigrationContext:
+    pending: frozenset[UUID]
+    """Migrations of the stack that are not final."""
+    image_refs: frozenset[str]
+    """Image references the stack's components use."""
+    regular: frozenset[UUID]
+    """Migration copies that follow the normal rules once their migration is final: the final
+    cold copy of a confirmed migration (owner question 12) and the copy made before "back to
+    the old node" (the only copy of what the new node wrote since the switch)."""
+
+
+async def migration_context(db: AsyncSession, stack_id: UUID) -> MigrationContext:
     from ferryway_central.db.models import Component, ComponentKind
     from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
 
-    pending = frozenset(
-        await db.scalars(
-            select(StackMigration.id).where(
-                StackMigration.stack_id == stack_id, StackMigration.state.notin_(FINAL_STATES)
-            )
-        )
-    )
+    rows = list(await db.scalars(select(StackMigration).where(StackMigration.stack_id == stack_id)))
+    pending = frozenset(r.id for r in rows if r.state not in FINAL_STATES)
+    regular: set[UUID] = set()
+    for r in rows:
+        if r.final_copy_id is not None and r.confirmed_at is not None:
+            regular.add(r.final_copy_id)
+        text = (r.result or {}).get("return_copy_id")
+        if text:
+            with contextlib.suppress(ValueError):
+                regular.add(UUID(str(text)))
     refs = frozenset(
         await db.scalars(
             select(Component.key).where(
@@ -284,7 +305,7 @@ async def migration_context(
             )
         )
     )
-    return pending, refs
+    return MigrationContext(pending=pending, image_refs=refs, regular=frozenset(regular))
 
 
 def protected_reason(view: PlanView, copy: BackupCopy) -> str | None:
@@ -343,12 +364,19 @@ async def stack_views(
     for copy in copies:
         by_repo.setdefault(copy.repository_id, []).append(copy)
     views: list[PlanView] = []
-    pending, refs = await migration_context(db, stack_id)
+    ctx = await migration_context(db, stack_id)
     for repository_id, group in sorted(by_repo.items()):
         in_use = await in_use_of.open_copies(db, repository_id)
         views.append(
             build_plan(
-                group, policy, now=now, tz=tz, in_use=in_use, pending=pending, image_refs=refs
+                group,
+                policy,
+                now=now,
+                tz=tz,
+                in_use=in_use,
+                pending=ctx.pending,
+                image_refs=ctx.image_refs,
+                regular=ctx.regular,
             )
         )
     return views

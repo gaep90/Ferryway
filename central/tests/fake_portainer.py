@@ -240,3 +240,73 @@ class FakePortainer:
     def _set_state(self, state: str) -> None:
         for c in self.containers.values():
             c["state"] = state
+
+
+class CreatingPortainer:
+    """The fake Portainer of stage 4 plus the stack creation of stage 10."""
+
+    def __init__(self) -> None:
+        self.fake = FakePortainer.with_node()
+        self.created: list[dict[str, Any]] = []
+        self.conflict = False
+        # Statuses the created stack reports on each read (the last one stays): Portainer
+        # 2.45 answers the create while it still deploys (3), then active (1) or failed (4).
+        self.deploy_states: list[int] = []
+        self.status_reads = 0
+        self.read_error = False  # reads of the created stack answer HTTP 500
+        self.create_error = False  # the create is done, but its answer is HTTP 500
+        # The create reaches Portainer, which has not stored the stack yet, and its answer is
+        # lost (connection error).
+        self.create_lost = False
+        # A refused create (409) finds the stack of an earlier lost create stored meanwhile.
+        self.store_on_conflict = False
+        self.posts = 0  # create requests received
+        self.deleted: list[int] = []  # stacks deleted (phase 2)
+        self.delete_error = False  # deletes answer HTTP 500
+
+    def transport(self, _access: Any = None) -> Any:
+        return httpx.MockTransport(self.handle)
+
+    def handle(self, request: Any) -> Any:
+        if request.method == "DELETE" and request.url.path.startswith("/api/stacks/"):
+            if self.fake.down:
+                raise httpx.ConnectError("refused", request=request)
+            if self.delete_error:
+                return httpx.Response(500, json={"message": "internal"})
+            sid = int(request.url.path.rsplit("/", 1)[1])
+            before = len(self.fake.stacks)
+            self.fake.stacks = [s for s in self.fake.stacks if s["Id"] != sid]
+            if len(self.fake.stacks) == before:
+                return httpx.Response(404, json={"message": "not found"})
+            self.deleted.append(sid)
+            return httpx.Response(204)
+        if request.method == "POST" and request.url.path == "/api/stacks/create/standalone/string":
+            self.posts += 1
+            if self.fake.down or self.create_lost:
+                raise httpx.ConnectError("refused", request=request)
+            if self.conflict:
+                if self.store_on_conflict:
+                    body = json.loads(request.content)
+                    eid = int(request.url.params["endpointId"])
+                    self.fake.stacks.append(stack_record(77, body["name"], eid))
+                return httpx.Response(409, json={"message": "name already used"})
+            body = json.loads(request.content)
+            eid = int(request.url.params["endpointId"])
+            self.created.append({**body, "endpoint": eid})
+            record = stack_record(77, body["name"], eid)
+            if self.deploy_states:
+                record["Status"] = self.deploy_states[0]
+            self.fake.stacks.append(record)
+            if self.create_error:
+                return httpx.Response(500, json={"message": "internal"})
+            return httpx.Response(200, json={"Id": 77, "Name": body["name"], "Status": 3})
+        if request.method == "GET" and request.url.path == "/api/stacks/77":
+            self.status_reads += 1
+            if self.read_error:
+                return httpx.Response(500, json={"message": "internal"})
+            for record in self.fake.stacks:
+                if record["Id"] == 77 and self.deploy_states:
+                    record["Status"] = self.deploy_states.pop(0)
+                    if not self.deploy_states:
+                        self.deploy_states.append(record["Status"])
+        return self.fake.handle(request)

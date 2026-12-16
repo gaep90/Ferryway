@@ -248,6 +248,19 @@ describe("migration page", () => {
     w.unmount();
   });
 
+  it("after a failed rollback offers to stop the stack again on the new node", async () => {
+    const calls = api(migration({ state: "rollback_failed", failure_reason: "portainer_deploy_unknown", can: { ...NO_CAN, arrival_stop: true } }), {
+      [`POST /migrations/${MIG}/arrival-stop`]: { status: 202, body: { operation_id: "op-example" } },
+    });
+    const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
+    expect(w.text()).toContain("Portainer was still deploying the stack on the new node");
+    expect(get(w, "migration-arrival-stop").text()).toBe("Stop it again on node-example-b");
+    await get(w, "migration-arrival-stop").trigger("click");
+    await flushPromises();
+    expect(calls.find("POST", `/migrations/${MIG}/arrival-stop`)).toHaveLength(1);
+    w.unmount();
+  });
+
   it("waits for the confirmation: result, reverse-proxy reminder, old stack, and the three actions with step-up", async () => {
     const m = migration({
       state: "pending_confirmation",

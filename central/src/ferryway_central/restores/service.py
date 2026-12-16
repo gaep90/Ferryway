@@ -2653,53 +2653,25 @@ class RestoreService(ChildLifecycle):
         sent_at: datetime | None = None,
         trust_after: timedelta | None = None,
     ) -> str:
-        """Wait while Portainer still deploys a stack this run created (2.45 answers the create
-        before ``compose up`` has run). ``deployed``, ``failed``, ``absent`` (no such stack),
-        or ``unknown``: still deploying, or no answer, when ``limit`` is reached. The stack
-        is read by id, or by name on the arrival environment when the create's answer was
-        lost. By name, "no such stack" counts only once ``trust_after`` (default ``limit``)
-        has passed since the latest create (``sent_at``, unknown: never): Portainer may not
-        have stored a create it is still processing."""
-        from ferryway_central.portainer.client import (
-            STACK_DEPLOY_FAILED,
-            STACK_DEPLOYING,
-            PortainerError,
-        )
+        """Wait while Portainer still deploys a stack this run created
+        (:func:`ferryway_central.portainer.settle.settle_stack`, shared with the migration)."""
+        from ferryway_central.portainer.settle import settle_stack
 
-        sync = self.runtime.portainer
-        if sync is None:
-            return "unknown"
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + limit.total_seconds()
-        pause = 0.25
-        while True:
+        def check() -> None:
             if self._closing:
                 raise _ClosingError
-            status: int | None = None
-            try:
-                async with sync.client(access) as client:
-                    if stack_id is not None:
-                        status = (await client.stack(stack_id)).status
-                    else:
-                        found = [s for s in await client.stacks(endpoint) if s.name == name]
-                        if not found:
-                            wait = limit if trust_after is None else trust_after
-                            if sent_at is not None and utcnow() - sent_at >= wait:
-                                return "absent"
-                            status = STACK_DEPLOYING  # maybe not stored yet: as deploying
-                        else:
-                            status = found[0].status
-            except PortainerError as err:
-                if err.code == "not_found":
-                    return "absent"
-            if status == STACK_DEPLOY_FAILED:
-                return "failed"
-            if status is not None and status != STACK_DEPLOYING:
-                return "deployed"
-            if loop.time() >= deadline:
-                return "unknown"
-            await asyncio.sleep(pause)
-            pause = min(2.0, pause * 2)
+
+        return await settle_stack(
+            self.runtime.portainer,
+            access,
+            endpoint,
+            name,
+            stack_id,
+            limit,
+            sent_at=sent_at,
+            trust_after=trust_after,
+            check=check,
+        )
 
     async def _arrival_settled(self, restore_id: UUID, health: int) -> bool:
         """Before the rollback's arrival stop on the Portainer route: a stack Portainer may

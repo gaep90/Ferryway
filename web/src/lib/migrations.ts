@@ -99,6 +99,7 @@ export interface MigrationCan {
   confirm: boolean;
   return: boolean;
   start_origin: boolean;
+  arrival_stop: boolean;
   remove_prepared: boolean;
   close: boolean;
   retry: boolean;
@@ -201,7 +202,9 @@ export const FAILURE_REASONS = [
   "checks_stale",
   "definition_changed",
   "origin_stop_failed",
+  "origin_stop_unknown",
   "final_copy_failed",
+  "final_copy_incomplete",
   "final_copy_meta",
   "downtime_limit",
   "cancelled",
@@ -212,6 +215,7 @@ export const FAILURE_REASONS = [
   "portainer_unavailable",
   "not_healthy",
   "rollback_blocked",
+  "portainer_deploy_unknown",
   "origin_not_healthy",
   "precopy_failed",
   "arrival_changed",
@@ -317,6 +321,7 @@ export const migrationsApi = {
   close: (id: string, name: string, totp: string) => request<MigrationDetail>("POST", path(id, "close"), { body: { name }, totp }),
   retryCleanup: (id: string) => request<unknown>("POST", path(id, "retry-cleanup")),
   startOrigin: (id: string, name: string, totp: string) => request<unknown>("POST", path(id, "start-origin"), { body: { name }, totp }),
+  arrivalStop: (id: string) => request<{ operation_id: string }>("POST", path(id, "arrival-stop")),
   removePrepared: (id: string, name: string, totp?: string) =>
     request<unknown>("POST", path(id, "remove-prepared"), { body: { name }, totp }),
   retry: (id: string) => request<{ migration_id: string }>("POST", path(id, "retry")),

@@ -1625,6 +1625,8 @@ class MigrationService(ChildLifecycle):
         ):
             # Never forward after a restart (design "Central restart"): the rollback.
             await self._patch(mid, restart_handled=True)
+            if step == "recreate" and not self._recreate_created(child):
+                await self._patch(mid, arrival_touched=False)
             await self._rollback(mid, "central_restarted")
             return
         handler = {
@@ -2220,11 +2222,14 @@ class MigrationService(ChildLifecycle):
             await self._new_child(mid, m.TYPE_ADDRESS_PROBE, target, head)
             return False
         if step == "recreate":
-            await self._patch(mid, arrival_touched=True)
             if route == "portainer":
+                # Touched only once the create goes out (``_portainer_create``).
                 return await self._portainer_create(mid)
             if final is None or not final.meta_snapshot_id:
                 return await self._rollback(mid, "final_copy_meta")
+            # The rollback treats the arrival as touched unless the recreate's answer shows
+            # it created nothing (``_recreate_created``).
+            await self._patch(mid, arrival_touched=True)
             await self._new_child(
                 mid,
                 rm.TYPE_STACK_RECREATE,
@@ -2282,6 +2287,24 @@ class MigrationService(ChildLifecycle):
                     await self._audit(db, "migration.origin_stopped", mig, operation=str(child.id))
                     await db.commit()
                 return
+            if code == "closed_by_admin":
+                # The stop's outcome stays unknown: the agent may hold the stack stopped with
+                # its policy "no", and a RELOCATE hold never ends by itself (as stage 10's
+                # ``stop_unknown``). Kept as a possible hold for "Start on the old node".
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.stop_operation_id = child.id
+                    mig.origin_was_running = True
+                    mig.result = {**(mig.result or {}), "stop_unknown": str(child.id)}
+                    await db.commit()
+                await self._block(
+                    mid,
+                    "origin_stop_unknown",
+                    step="stop",
+                    alert="stop_outcome_unknown",
+                )
+                return
             reason = (
                 "central_restarted"
                 if restarted
@@ -2291,6 +2314,11 @@ class MigrationService(ChildLifecycle):
             return
         if step == "final_copy":
             copy_id = await self._record_copy(mid, child, hot=False) if ok else None
+            if copy_id is not None and not bool((res.get("copy") or {}).get("complete", True)):
+                # Files could not be read (restic exit 3): the restore with ``--delete`` would
+                # remove them on the new node, and the confirmation then the old volumes.
+                await self._rollback(mid, "final_copy_incomplete")
+                return
             if copy_id is None:
                 if cancelled:
                     reason = "cancelled"
@@ -2336,6 +2364,8 @@ class MigrationService(ChildLifecycle):
                     await db.commit()
                 return
             reason = "not_healthy" if code == "not_healthy" else "recreate_failed"
+            if not self._recreate_created(child):
+                await self._patch(mid, arrival_touched=False)
             await self._rollback(mid, reason)
             return
         if step == "health":
@@ -2343,6 +2373,20 @@ class MigrationService(ChildLifecycle):
                 await self._go(mid, "switch", done="health")
             else:
                 await self._rollback(mid, "not_healthy")
+
+    @staticmethod
+    def _recreate_created(child: Operation) -> bool:
+        """Whether a recreate child may have created anything on the arrival node (stage 10
+        rule): never sent, or refused before anything was made (``RECREATE_NOTHING_CODES``
+        with no container listed), is False; any other outcome counts as created."""
+        if child.type != rm.TYPE_STACK_RECREATE:
+            return True
+        if child.status == OperationStatus.SUCCEEDED.value:
+            return True
+        if child.sent_at is None:
+            return False
+        res = child.result or {}
+        return bool(res.get("containers")) or failure_code(res) not in _RECREATE_NOTHING
 
     async def _set_step_named(
         self, db: AsyncSession, mig: StackMigration, name: str, state: StepState
@@ -2414,9 +2458,78 @@ class MigrationService(ChildLifecycle):
         await self._patch(mid, retry_now=True, retry_at=None)
         self.spawn(self.advance(mid))
 
+    async def _settle(
+        self,
+        access: Any,
+        endpoint: int,
+        name: str,
+        stack_id: int | None,
+        limit: timedelta,
+        *,
+        sent_at: datetime | None = None,
+        trust_after: timedelta | None = None,
+    ) -> str:
+        """Stage 10's wait for a stack Portainer may still deploy (shared function)."""
+        from ferryway_central.portainer.settle import settle_stack
+
+        def check() -> None:
+            if self._closing:
+                raise _ClosingError
+
+        return await settle_stack(
+            self.runtime.portainer,
+            access,
+            endpoint,
+            name,
+            stack_id,
+            limit,
+            sent_at=sent_at,
+            trust_after=trust_after,
+            check=check,
+        )
+
+    @staticmethod
+    def _portainer_name(mig: StackMigration) -> str:
+        """The name of the Portainer stack this migration creates on the arrival environment
+        (stored when the create goes out; before, the project name of the key)."""
+        name = (mig.result or {}).get("portainer_name")
+        if name:
+            return str(name)
+        key = mig.recreated_key or mig.expected_key or ""
+        return (key.split(":", 1)[1] if ":" in key else key).lower()
+
+    async def _arrival_settled(self, mid: UUID, *, now_only: bool = False) -> str:
+        """Before anything is stopped, removed or started after a create sent to Portainer:
+        a stack Portainer still deploys would start after the stop found nothing, and run on
+        both nodes once the old one is started again (stage 10 ``_arrival_settled``).
+        ``deployed``, ``failed``, ``absent``, ``unknown``; ``deployed`` when no create went
+        out. ``now_only`` (an API request): one read, no wait; a stack not found by name
+        counts as absent only once Portainer had the time to store the create."""
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            sent_at = mig.portainer_create_sent_at
+            if mig.recreate_route != "portainer" or sent_at is None:
+                return "deployed"
+            stack = await db.get(Stack, mig.stack_id)
+            found = await self._portainer_of(db, mig.target_node_id)
+            created, name = mig.portainer_stack_id_created, self._portainer_name(mig)
+        if found is None:
+            return "unknown"
+        access, endpoint = found
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        wait = rm.portainer_deploy_wait(health)
+        if now_only:
+            return await self._settle(
+                access, endpoint, name, created, timedelta(0), sent_at=sent_at, trust_after=wait
+            )
+        return await self._settle(access, endpoint, name, created, wait, sent_at=sent_at)
+
     async def _portainer_create(self, mid: UUID) -> bool:
         """C4 on the Portainer route: the old stack's definition, created as a string stack
-        on the arrival environment. A lost answer is adopted by name, never sent twice."""
+        on the arrival environment, then the wait while Portainer deploys it (2.45 answers
+        the create first). A lost answer is adopted by name; a second create goes out only
+        once Portainer surely stored none (``portainer_deploy_wait`` after the first)."""
         from ferryway_central.portainer.client import PortainerError
 
         async with self.runtime.session_factory() as db:
@@ -2427,7 +2540,7 @@ class MigrationService(ChildLifecycle):
             final = await db.get(BackupCopy, mig.final_copy_id) if mig.final_copy_id else None
             bundle = await self._version_bundle(db, final.definition_version_id if final else None)
             bundle = bundle or await self._bundle(db, mig.stack_id)
-            sent = mig.portainer_create_sent_at is not None
+            sent_at = mig.portainer_create_sent_at
             node = await db.get(Node, mig.target_node_id)
             inst_id = node.portainer_instance_id if node else None
         possible, _why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
@@ -2436,25 +2549,60 @@ class MigrationService(ChildLifecycle):
             return await self._rollback(mid, "recreate_failed")
         access, endpoint = found
         name = str(body["name"])
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        wait = rm.portainer_deploy_wait(health)
+        sent_now = False
         try:
             async with self.runtime.portainer.client(access) as client:
                 existing = [s for s in await client.stacks(endpoint) if s.name == name]
-                if existing and not sent:
+            if existing and sent_at is None:
+                # Someone else's stack holds the name: nothing of this run is there.
+                del body
+                return await self._rollback(mid, "recreate_failed")
+            if not existing and sent_at is not None:
+                # An earlier create's answer was lost: Portainer may not list it yet.
+                settled = await self._settle(access, endpoint, name, None, wait, sent_at=sent_at)
+                if settled == "unknown":
                     del body
-                    return await self._rollback(mid, "recreate_failed")
-                if existing:
-                    created = existing[0].id
-                else:
-                    async with self.runtime.session_factory() as db:
-                        mig2 = await db.get(StackMigration, mid, with_for_update=True)
-                        assert mig2 is not None
-                        mig2.portainer_create_sent_at = utcnow()
-                        await db.commit()
+                    return await self._block(
+                        mid,
+                        "portainer_deploy_unknown",
+                        step="recreate",
+                        alert="rollback_blocked",
+                        portainer_error="deploy_unknown",
+                    )
+                if settled != "absent":
+                    del body
+                    return True  # listed now: the next pass adopts it
+            if existing:
+                created = existing[0].id
+            else:
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    mig2.portainer_create_sent_at = utcnow()
+                    mig2.result = {
+                        **(mig2.result or {}),
+                        "arrival_touched": True,
+                        "portainer_name": name,
+                    }
+                    await db.commit()
+                sent_now = True
+                async with self.runtime.portainer.client(access) as client:
                     created = await client.create_standalone_string_stack(
                         endpoint, name, body["file"], body["env"]
                     )
         except PortainerError as err:
             del body
+            if err.code == "conflict" and sent_now and sent_at is None:
+                # The first create of this run was refused: Portainer made nothing for it.
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    mig2.portainer_create_sent_at = None
+                    mig2.result = {**(mig2.result or {}), "arrival_touched": False}
+                    await db.commit()
+                return await self._rollback(mid, "recreate_failed")
             if err.code in ("unreachable", "timeout"):
                 return await self._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
             return await self._rollback(mid, "recreate_failed")
@@ -2475,8 +2623,28 @@ class MigrationService(ChildLifecycle):
             )
             mig2.result = {
                 **(mig2.result or {}),
+                "arrival_touched": True,
+                "portainer_name": name,
                 "portainer_instance_id": str(inst_id) if inst_id else None,
             }
+            await db.commit()
+        settled = await self._settle(access, endpoint, name, int(created), wait)
+        if settled == "unknown":
+            # Still deploying, or not answering: Portainer may yet start the stack on the
+            # arrival node, so the old node is not started again (the admin decides).
+            return await self._block(
+                mid,
+                "portainer_deploy_unknown",
+                step="recreate",
+                alert="rollback_blocked",
+                portainer_error="deploy_unknown",
+            )
+        if settled != "deployed":
+            await self._patch(mid, portainer_error="deploy")
+            return await self._rollback(mid, "recreate_failed")
+        async with self.runtime.session_factory() as db:
+            mig2 = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig2 is not None
             await self._goto(db, mig2, "health", done="recreate")
             await db.commit()
         return True
@@ -2669,9 +2837,17 @@ class MigrationService(ChildLifecycle):
             target, origin = mig.target_node_id, mig.origin_node_id
             created = mig.portainer_stack_id_created
             route = mig.recreate_route
+            sent = mig.portainer_create_sent_at is not None
+            name = self._portainer_name(mig)
             health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         phase = rb.get("phase")
         if phase == "arrival_stop":
+            if route == "portainer" and sent and await self._arrival_settled(mid) == "unknown":
+                # Portainer may still deploy the stack there: the stop would find nothing and
+                # the stack would then run on both nodes. Blocked; the admin decides.
+                await self._patch(mid, portainer_error="deploy_unknown")
+                await self._rollback_blocked(mid)
+                return False
             await self._new_child(
                 mid,
                 rm.TYPE_STACK_STOP,
@@ -2689,12 +2865,15 @@ class MigrationService(ChildLifecycle):
                 async with self.runtime.session_factory() as db:
                     found = await self._portainer_of(db, target)
                 left: list[str] = []
-                if found is not None and self.runtime.portainer is not None:
+                if not sent and created is None:
+                    pass  # no create of this run went out: a stack of that name is not ours
+                elif found is None or self.runtime.portainer is None:
+                    left.append("portainer_stack:unreachable")
+                else:
                     access, endpoint = found
                     try:
                         async with self.runtime.portainer.client(access) as client:
                             if created is None:
-                                name = (key.split(":", 1)[1] if ":" in key else key).lower()
                                 for s in await client.stacks(endpoint):
                                     if s.name == name:
                                         created = s.id
@@ -2794,6 +2973,11 @@ class MigrationService(ChildLifecycle):
                 before = list((mig.result or {}).get("rollback_left") or [])
             left = (before if rb.get("portainer_done") else []) + ([] if ok else [f"stack:{code}"])
             await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
+            if code == "running" or any(x.startswith("portainer_stack:") for x in left):
+                # Something of the stack still runs on the new node, or its Portainer stack
+                # stays there (a start or redeploy in Portainer would run it on both nodes):
+                # the old node is not started (the admin decides).
+                await self._rollback_blocked(mid)
             return
         if phase == "origin_start":
             healthy = ok and bool(res.get("healthy"))
@@ -2803,26 +2987,39 @@ class MigrationService(ChildLifecycle):
 
     async def _rollback_blocked(self, mid: UUID) -> None:
         async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            assert mig is not None
+            rb = (mig.result or {}).get("rollback") or {}
+            reason = str(rb.get("reason") or "")
+            step = str(rb.get("step") or "rollback")
+        await self._block(
+            mid, "rollback_blocked", step=step, alert="rollback_blocked", first_failure=reason
+        )
+
+    async def _block(self, mid: UUID, reason: str, *, step: str, alert: str, **bag: Any) -> bool:
+        """The switch ends ``rollback_failed``: nothing is started on the old node because the
+        stack might run (or start later) on the new one, or its stop's outcome is unknown.
+        "Start on the old node anyway" (and "Retry the stop on the new node") decide."""
+        async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
             assert mig is not None
             parent = await self._stretch(db, mig)
             assert parent is not None
-            reason = str(((mig.result or {}).get("rollback") or {}).get("reason") or "")
-            step = str(((mig.result or {}).get("rollback") or {}).get("step") or "rollback")
             await self._end(
                 db,
                 mig,
                 parent,
                 OperationStatus.FAILED,
-                "rollback_blocked",
+                reason,
                 S.ROLLBACK_FAILED.value,
                 step=step,
             )
-            mig.result = {**(mig.result or {}), "first_failure": reason}
+            mig.result = {**(mig.result or {}), **bag}
             ref = await self._ref(db, mig, mig.origin_node_id)
             await self._audit(db, "migration.rollback_blocked", mig, reason=reason)
             await db.commit()
-        await self._alerts().stack_not_restarted(ref, [], "rollback_blocked")
+        await self._alerts().stack_not_restarted(ref, [], alert)
+        return False
 
     async def _rollback_finish(
         self, mid: UUID, *, healthy: bool, containers: list[Any] | None = None
@@ -2855,7 +3052,9 @@ class MigrationService(ChildLifecycle):
             was_running = bool(mig.origin_was_running)
             await db.commit()
         alerts = self._alerts()
-        await alerts.rolled_back(ref, reason)
+        if healthy:
+            # "The stack runs on {node} again": only when it does (or never ran).
+            await alerts.rolled_back(ref, reason)
         if not healthy and was_running:
             down = [
                 f"{c.get('name')}: {c.get('status') or 'unknown'}/{c.get('health') or '-'}"
@@ -2948,7 +3147,11 @@ class MigrationService(ChildLifecycle):
         ok = child.status == OperationStatus.SUCCEEDED.value
         res = child.result or {}
         if step == "copy":
-            if ok and await self._backup_copy(mid, child) is not None:
+            copy_id = await self._backup_copy(mid, child) if ok else None
+            if copy_id is not None:
+                # The only copy of what the new node wrote since the switch: kept while the
+                # stack stays on the new node, then a regular copy (``maintenance.plan``).
+                await self._patch(mid, return_copy_id=str(copy_id))
                 await self._go(mid, "stop_new", done="copy")
             else:
                 await self._fail(mid, "final_copy_failed", step="copy")
@@ -3335,6 +3538,11 @@ class MigrationService(ChildLifecycle):
         await self._alerts().settled(ref)
         await self._forget_after_final()
 
+    async def _open_standalone(self, db: AsyncSession, mig: StackMigration, key: str) -> bool:
+        text = (mig.result or {}).get(key)
+        op = await db.get(Operation, UUID(str(text))) if text else None
+        return op is not None and op.status not in FINAL
+
     async def start_origin(
         self,
         mid: UUID,
@@ -3343,23 +3551,49 @@ class MigrationService(ChildLifecycle):
         confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
     ) -> UUID:
         """ "Start on the old node anyway" from ``rollback_failed`` (stage 10 point 57 rules):
-        the arrival node must answer and show nothing of the key running."""
+        Portainer must say it no longer deploys the stack on the new node (after a create),
+        and the new node must answer and show no container of the key running or with the
+        restart policy ``always`` (Docker starts those again when its daemon restarts, even
+        after a manual stop). The migration stays ``rollback_failed`` until the start is
+        healthy."""
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)
             if mig.state != S.ROLLBACK_FAILED.value:
                 raise MigrationRefusedError("not possible in this state", code="wrong_state")
-            target, key = mig.target_node_id, mig.recreated_key or mig.expected_key
+            if await self._open_standalone(db, mig, "start_origin") or await self._open_standalone(
+                db, mig, "arrival_stop_retry"
+            ):
+                raise MigrationRefusedError("a step on the nodes runs", code="wrong_state")
+            target = mig.target_node_id
+            keys = {k for k in (mig.recreated_key, mig.expected_key) if k}
+        try:
+            settled = await self._arrival_settled(mid, now_only=True)
+        except _ClosingError:
+            settled = "unknown"
+        if settled == "unknown":
+            raise MigrationRefusedError(
+                "Portainer may still deploy the stack on the new node: check it there first",
+                code="portainer_deploying",
+            )
         if not await self._fresh_inventory(target, m.REQUEST_INVENTORY):
             raise MigrationRefusedError("the new node does not answer", code="arrival_unreachable")
         async with self.runtime.session_factory() as db:
             inv = await self._inventory(db, target)
-        here = next((s for s in inv.get("stacks") or [] if s.get("key") == key), None)
-        if here is not None and any(
-            str(c.get("state")) == "running" for c in here.get("containers") or []
-        ):
+        here = [
+            c
+            for st in inv.get("stacks") or []
+            if st.get("key") in keys
+            for c in st.get("containers") or []
+        ]
+        if any(str(c.get("state")) == "running" for c in here):
             raise MigrationRefusedError("the stack runs on the new node", code="arrival_running")
+        if any(str(c.get("restart_policy") or "") == "always" for c in here):
+            raise MigrationRefusedError(
+                "the stack's containers on the new node would start again with Docker",
+                code="arrival_restart_policy",
+            )
         if await self._arrival_busy(mid, target):
             raise MigrationRefusedError(
                 "a step on the new node has no outcome", code="outcome_unknown"
@@ -3368,7 +3602,20 @@ class MigrationService(ChildLifecycle):
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
             assert mig is not None
+            if mig.state != S.ROLLBACK_FAILED.value:
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
             stack = await db.get(Stack, mig.stack_id)
+            containers = list(mig.stopped_containers or [])
+            if not containers and (mig.result or {}).get("stop_unknown"):
+                # The stop's outcome is unknown: without its hold, the agent starts (or finds
+                # running) the stack's containers by name.
+                containers = sorted(
+                    c.key
+                    for c in await db.scalars(
+                        select(Component).where(Component.stack_id == mig.stack_id)
+                    )
+                    if c.kind == ComponentKind.CONTAINER.value and c.present
+                )
             await confirm(db, mig)
             op = await self.create_child(
                 db,
@@ -3384,7 +3631,7 @@ class MigrationService(ChildLifecycle):
                     "hold_operation_id": str(mig.stop_operation_id or ""),
                     "restore_restart_policy": True,
                     "policies": mig.previous_policies or [],
-                    "containers": mig.stopped_containers or [],
+                    "containers": containers,
                     "health_timeout_s": max(
                         30, (stack.health_timeout_minutes if stack else 5) * 60
                     ),
@@ -3393,14 +3640,52 @@ class MigrationService(ChildLifecycle):
                 now=now,
                 migration_id=mig.id,
             )
-            mig.state = S.ROLLED_BACK.value
-            mig.result = {
-                **(mig.result or {}),
-                "start_origin": str(op.id),
-                "after_checks": S.ROLLED_BACK.value,
-            }
+            mig.result = {**(mig.result or {}), "start_origin": str(op.id)}
             mig.updated_at = now
             await self._audit(db, "migration.start_origin", mig, user, operation=str(op.id))
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return op_id
+
+    async def retry_arrival_stop(self, mid: UUID, user: str) -> UUID:
+        """ "Retry the stop on the new node" from ``rollback_failed`` (design, state machine):
+        ``stack.stop`` RELOCATE with the restart policy "no" on the new node. Not while the
+        central is held after a recovery (the stack there may be the live one)."""
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if not (await self._flags(db, mig, admin=True))["arrival_stop"]:
+                if await self.runtime.recovery_hold.held(db):
+                    raise MigrationRefusedError(hold.MESSAGE, code="recovery_hold")
+                raise MigrationRefusedError("not possible in this state", code="wrong_state")
+            if not self._connected(mig.target_node_id):
+                raise MigrationRefusedError(
+                    "the new node is not connected", code="arrival_unreachable"
+                )
+            op = await self.create_child(
+                db,
+                type_=rm.TYPE_STACK_STOP,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=user,
+                params={
+                    "stack_key": mig.recreated_key or mig.expected_key or "",
+                    "purpose": "relocate",
+                    "set_restart_policy_no": True,
+                    "rollback": True,
+                    "arrival_stop_retry": True,
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            mig.result = {**(mig.result or {}), "arrival_stop_retry": str(op.id)}
+            mig.updated_at = now
+            await self._audit(db, "migration.arrival_stop", mig, user, operation=str(op.id))
             op_id = op.id
             await db.commit()
         self.kick_child(op_id)
@@ -3414,7 +3699,10 @@ class MigrationService(ChildLifecycle):
         confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
     ) -> UUID:
         """ "Remove what was prepared / left" on the arrival node: after a return, the held
-        stack with its key (P31), otherwise only the labelled leftovers (P8, no key)."""
+        stack with its key (P31), otherwise only the labelled leftovers (P8, no key). A
+        Portainer stack this migration created there is deleted first (P31), outside any
+        transaction: otherwise a start or redeploy in Portainer would run it on both nodes."""
+        await self._delete_arrival_portainer(mid)
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -3459,6 +3747,50 @@ class MigrationService(ChildLifecycle):
             await db.commit()
         self.kick_child(op_id)
         return op_id
+
+    async def _delete_arrival_portainer(self, mid: UUID) -> None:
+        """The ``portainer_stack`` of the arrival ledger, deleted by id (or by name when its
+        id was lost); refused (``portainer_unavailable``) when Portainer does not do it."""
+        from ferryway_central.portainer.client import PortainerError
+
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid)
+            if mig is None:
+                raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if not (await self._flags(db, mig, admin=True))["remove_prepared"]:
+                raise MigrationRefusedError("nothing to remove in this state", code="wrong_state")
+            names = mp.ledger_names(mig.arrival_objects, "portainer_stack")
+            if not names:
+                return
+            created = mig.portainer_stack_id_created
+            found = await self._portainer_of(db, mig.target_node_id)
+        refused = MigrationRefusedError(
+            "Portainer did not delete the stack on the new node; try again",
+            code="portainer_unavailable",
+        )
+        if found is None or self.runtime.portainer is None:
+            raise refused
+        access, endpoint = found
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                ids = (
+                    [created]
+                    if created is not None
+                    else [s.id for s in await client.stacks(endpoint) if s.name in names]
+                )
+                for stack_id in ids:
+                    await client.delete_stack(stack_id, endpoint)
+        except PortainerError:
+            raise refused from None
+        async with self.runtime.session_factory() as db:
+            mig2 = await db.get(StackMigration, mid, with_for_update=True)
+            assert mig2 is not None
+            mig2.arrival_objects = [
+                e for e in mig2.arrival_objects or [] if e.get("kind") != "portainer_stack"
+            ]
+            mig2.portainer_stack_id_created = None
+            await self._audit(db, "migration.portainer_deleted", mig2, stack=names[0])
+            await db.commit()
 
     async def retry(self, mid: UUID, user: str) -> UUID:
         async with self.runtime.session_factory() as db:
@@ -3804,14 +4136,39 @@ class MigrationService(ChildLifecycle):
             async with self.runtime.session_factory() as db:
                 row = await db.get(StackMigration, mid, with_for_update=True)
                 assert row is not None
-                if healthy:
+                if healthy and row.state == S.ROLLBACK_FAILED.value:
+                    # As the end of an automatic rollback (``_rollback_finish``).
                     row.stop_operation_id = None
+                    row.state = S.ROLLED_BACK.value
+                    row.recreated_key = None
+                    row.portainer_create_sent_at = None
+                    row.updated_at = utcnow()
+                    row.result = {
+                        **(row.result or {}),
+                        "rollback": None,
+                        "arrival_touched": False,
+                        "stopped": False,
+                        "stop_unknown": None,
+                        "was_rolled_back": True,
+                        "origin_healthy": True,
+                        "after_checks": S.ROLLED_BACK.value,
+                    }
                 ref = await self._ref(db, row, row.origin_node_id)
                 await db.commit()
             if healthy:
                 await self._alerts().stack_restarted(ref)
             else:
                 await self._alerts().stack_not_restarted(ref, [], "start_origin_not_healthy")
+        elif op.type == rm.TYPE_STACK_STOP and (op.params or {}).get("arrival_stop_retry"):
+            code = failure_code(op.result or {})
+            if op.status == OperationStatus.SUCCEEDED.value or code == "stack_unknown":
+                async with self.runtime.session_factory() as db:
+                    row = await db.get(StackMigration, mid, with_for_update=True)
+                    assert row is not None
+                    if op.status == OperationStatus.SUCCEEDED.value:
+                        row.arrival_stop_id = op.id
+                    row.result = {**(row.result or {}), "arrival_stopped": str(op.id)}
+                    await db.commit()
         elif op.type == m.TYPE_STACK_REMOVE and (op.params or {}).get("remove_prepared"):
             if op.status != OperationStatus.SUCCEEDED.value:
                 return
@@ -3964,8 +4321,33 @@ class MigrationService(ChildLifecycle):
         )
         return True
 
+    async def _idle(self) -> bool:
+        """No migration outside a final state and no child of one active or unknown: the
+        sweep has nothing to do. One read-only transaction (on SQLite a deferred ``BEGIN``
+        that does not queue at the engine's write gate): the sweep runs every 2 s next to
+        the restore service's, and every gated transaction delays the others."""
+        from ferryway_central.db.engine import SQLITE_READ_ONLY
+
+        async with self.runtime.session_factory() as db:
+            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+            if await db.scalar(
+                select(StackMigration.id).where(StackMigration.state.notin_(FINAL_STATES)).limit(1)
+            ):
+                return False
+            return not await db.scalar(
+                select(Operation.id)
+                .where(
+                    Operation.migration_id.is_not(None),
+                    Operation.status.in_(ACTIVE),
+                )
+                .limit(1)
+            )
+
     async def sweep(self, now: datetime | None = None) -> None:
         now = now or utcnow()
+        if await self._idle():
+            await self._forget_after_final()
+            return
         alerts = await self.sweep_children(now)
         del alerts  # operation_unknown is raised by the stage 7 worker for every type
         async with self.runtime.session_factory() as db:
@@ -4015,7 +4397,10 @@ class MigrationService(ChildLifecycle):
                     continue
                 mig.result = {**(mig.result or {}), "reminded": now.isoformat()}
                 reminders.append(await self._ref(db, mig, mig.target_node_id))
-            await db.commit()
+            if expired or reminders:
+                await db.commit()
+            else:
+                await db.rollback()
         for ref in reminders:
             await self._alerts().waiting(ref)
         await self._forget_after_final()
@@ -4068,6 +4453,8 @@ class MigrationService(ChildLifecycle):
             origin_lost=origin_lost,
             cleanup_failed=bool((mig.result or {}).get("cleanup_failed")),
             unknown_child=unknown,
+            standalone_open=await self._open_standalone(db, mig, "start_origin")
+            or await self._open_standalone(db, mig, "arrival_stop_retry"),
         )
 
     async def summary(self, db: AsyncSession, mig: StackMigration) -> dict[str, Any]:
@@ -4246,6 +4633,14 @@ class OpenMigrationCopies:
             ).where(StackMigration.state.notin_(FINAL_STATES))
         )
         ids = {c for row in rows.all() for c in row if c is not None}
+        # After "back to the old node" with a copy first: that copy holds what the new node
+        # wrote since the switch, while the stack stays there (until "Remove what was left").
+        for mig in await db.scalars(
+            select(StackMigration).where(StackMigration.state == MigrationState.RETURNED.value)
+        ):
+            kept = _uuid((mig.result or {}).get("return_copy_id"))
+            if kept is not None and mp.ledger_names(mig.arrival_objects, "container"):
+                ids.add(kept)
         if ids:
             found |= set(
                 await db.scalars(

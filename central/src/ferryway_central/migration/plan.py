@@ -154,9 +154,13 @@ def can_flags(
     origin_lost: bool = False,
     cleanup_failed: bool = False,
     unknown_child: bool = False,
+    standalone_open: bool = False,
 ) -> dict[str, bool]:
     """The actions the page offers (computed here, never by the web). False for observers;
-    while the central is held after a recovery, only "start on the old node anyway"."""
+    while the central is held after a recovery, only "start on the old node anyway" (the
+    stack on the new node may then be the live one: never stopped from here).
+    ``standalone_open``: a "start on the old node" or "retry the stop on the new node" of
+    this migration has no outcome yet."""
     idle = state in (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value)
     waiting_portainer = phase == "waiting_portainer"
     flags = {
@@ -175,7 +179,8 @@ def can_flags(
         "switch": state in (S.PRECOPIED.value, S.ROLLED_BACK.value) and not stretch_open,
         "confirm": state == S.PENDING_CONFIRMATION.value and not stretch_open,
         "return": state == S.PENDING_CONFIRMATION.value and not stretch_open,
-        "start_origin": state == S.ROLLBACK_FAILED.value,
+        "start_origin": state == S.ROLLBACK_FAILED.value and not standalone_open,
+        "arrival_stop": state == S.ROLLBACK_FAILED.value and not standalone_open,
         "remove_prepared": has_prepared
         and not stretch_open
         and (state in FINAL_STATES or state == S.ROLLED_BACK.value)

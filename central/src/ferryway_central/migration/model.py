@@ -162,6 +162,7 @@ CAN_FLAGS = (
     "confirm",
     "return",
     "start_origin",
+    "arrival_stop",
     "remove_prepared",
     "close",
     "retry",

@@ -18,6 +18,7 @@ export const NO_CAN: MigrationCan = {
   confirm: false,
   return: false,
   start_origin: false,
+  arrival_stop: false,
   remove_prepared: false,
   close: false,
   retry: false,

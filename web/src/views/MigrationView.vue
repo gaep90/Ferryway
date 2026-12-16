@@ -263,7 +263,10 @@ async function doStartOrigin(name: string, code?: string) {
   try {
     await migrationsApi.startOrigin(mid(), name, code ?? "");
   } catch (err) {
-    if (err instanceof ApiError && (err.code === "arrival_unreachable" || err.code === "arrival_running")) {
+    if (
+      err instanceof ApiError &&
+      ["arrival_unreachable", "arrival_running", "arrival_restart_policy", "portainer_deploying"].includes(err.code ?? "")
+    ) {
       startRefused.value = t(errorKey(err, "migration"));
     } else throw err;
   }
@@ -598,6 +601,9 @@ const showSteps = computed(() => (m.value?.steps.length ?? 0) > 0);
           {{ m.state === "returned" ? t("migration.back.remove", { to }) : t("migration.prepared.remove", { to }) }}
         </UiButton>
         <UiButton v-if="can.close" variant="danger" data-testid="migration-close" @click="openDialog('close')">{{ t("migration.close.action") }}</UiButton>
+        <UiButton v-if="can.arrival_stop" variant="secondary" data-testid="migration-arrival-stop" @click="act(() => migrationsApi.arrivalStop(m!.id))">
+          {{ t("migration.rollback.arrivalStop", { to }) }}
+        </UiButton>
         <UiButton
           v-if="m.state === 'rollback_failed'"
           variant="danger"

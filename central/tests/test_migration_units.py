@@ -381,3 +381,39 @@ def test_retention_records_and_image_rule() -> None:
     assert set(kept) == {image.id, pending.id}
     gone, kept = plans.image_forget([image, older], frozenset(), None)
     assert gone == [] and set(kept) == {image.id, older.id}
+
+
+def test_return_and_confirmed_final_copies_follow_the_normal_rules() -> None:
+    """A migration copy named in ``regular`` (the final copy of a confirmed migration, the copy
+    made before "back to the old node") counts as a manual copy: kept by the normal rules,
+    not forgotten as soon as its migration is final."""
+    from ferryway_central.maintenance.settings import PolicyCounts
+    from ferryway_central.retention import CopyKind as PlanKind
+
+    final = _copy(id=UUID(int=11), migration_id=UUID(MIG), created_at=NOW)
+    record = plans.record_of(final, False, frozenset(), frozenset({final.id}))
+    assert record is not None and record.kind is PlanKind.MANUAL and not record.hot
+    older = _copy(id=UUID(int=12), kind="scheduled", created_at=NOW - timedelta(days=1))
+    newer = _copy(id=UUID(int=13), kind="scheduled", created_at=NOW + timedelta(hours=1))
+    copies = [older, final, newer]
+    for copy in copies:
+        copy.retention_time = copy.created_at
+    policy = PolicyCounts(keep_last=3, daily=0, weekly=0, monthly=0)
+    zone: Any = UTC
+    view = plans.build_plan(
+        copies, policy, now=NOW, tz=zone, in_use=set(), regular=frozenset({final.id})
+    )
+    assert view.forget == []
+    # Not regular: a copy of a final migration is forgotten at once.
+    view = plans.build_plan(copies, policy, now=NOW, tz=zone, in_use=set())
+    assert view.forget == [final.id]
+
+
+def test_arrival_stop_flag() -> None:
+    f = mp.can_flags("rollback_failed", admin=True, held=False)
+    assert f["arrival_stop"] and f["start_origin"]
+    busy = mp.can_flags("rollback_failed", admin=True, held=False, standalone_open=True)
+    assert not busy["arrival_stop"] and not busy["start_origin"]
+    held = mp.can_flags("rollback_failed", admin=True, held=True)
+    assert held["start_origin"] and not held["arrival_stop"]
+    assert not mp.can_flags("rolled_back", admin=True, held=False)["arrival_stop"]

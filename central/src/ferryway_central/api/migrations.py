@@ -358,6 +358,16 @@ async def start_origin(
     )
 
 
+@router.post("/migrations/{migration_id}/arrival-stop", status_code=status.HTTP_202_ACCEPTED)
+async def arrival_stop(
+    migration_id: UUID, admin: AdminUser, db: Db, service: Migrations
+) -> Started:
+    """ "Retry the stop on the new node" (``rollback_failed``): a stop, so no step-up."""
+    await _row(db, migration_id)
+    await db.commit()
+    return Started(operation_id=await service.retry_arrival_stop(migration_id, str(admin.id)))
+
+
 @router.post("/migrations/{migration_id}/remove-prepared", status_code=status.HTTP_202_ACCEPTED)
 async def remove_prepared(
     migration_id: UUID,
