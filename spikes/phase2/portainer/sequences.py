@@ -1,0 +1,214 @@
+"""The candidate sequences in detail: associate + start with a string stack, automatic Git
+updates suspended and put back, multi-file Git stacks, failures of "migrate at the confirmation".
+Usage: sequences.py <version>. See README.md."""
+
+import sys
+import time
+import uuid
+
+import migrate as m
+from lab import APP, HERE, RESULTS, check, head, run, say, secret, wait
+
+lab = m.lab
+USERPASS = secret("lab-git-" + uuid.uuid4().hex)
+
+
+def push(files, text):
+    """Commit ``files`` ({path: content}) and a changed note."""
+    for path, content in {**files, "note": text}.items():
+        run("docker", "exec", "-i", f"{lab.p}-git", "sh", "-c",
+            f"mkdir -p /srv/work/$(dirname {path}) && cat > /srv/work/{path}",
+            stdin=content.encode())  # fmt: skip
+    run("docker", "exec", f"{lab.p}-git", "sh", "-c",
+        "cd /srv/work && git add -A && git commit -qm lab && git push -q origin HEAD:main")  # fmt: skip
+
+
+def git(name, auto, locked=False, **extra):
+    body = {
+        "Name": name, "RepositoryURL": f"http://{lab.p}-git{':81' if locked else ''}/cgi-bin/git/app.git",
+        "RepositoryReferenceName": "refs/heads/main", "ComposeFile": "docker-compose.yml",
+        "Env": [{"name": "GREETING", "value": "invented-value-one"}], "AutoUpdate": auto, **extra,
+    }  # fmt: skip
+    if locked:
+        body |= {"RepositoryAuthentication": True, "RepositoryUsername": "lab",
+                 "RepositoryPassword": USERPASS}  # fmt: skip
+    s = lab.must(
+        "POST", f"/api/stacks/create/standalone/repository?endpointId={lab.env['a']}", body
+    )
+    s = lab.settled(s["Id"])
+    say(f"  created: {lab.show(lab.stack(s['Id']))}")
+    return s["Id"]
+
+
+def webhook(hook):
+    status = lab.call("POST", f"/api/stacks/webhooks/{hook}", auth={})[0]
+    say(f"  webhook answers {status}")
+    return status
+
+
+def set_auto(sid, auto):
+    """``POST /stacks/{id}/git`` with everything as read, only AutoUpdate changed. The saved
+    password is not readable: it is sent empty, Portainer keeps the one it has."""
+    s = lab.stack(sid)
+    g = s["GitConfig"]
+    login = g.get("Authentication") or {}
+    body = {
+        "AutoUpdate": auto, "Env": s["Env"], "RepositoryReferenceName": g["ReferenceName"],
+        "TLSSkipVerify": g.get("TLSSkipVerify", False),
+        "RepositoryAuthentication": bool(login), "RepositoryUsername": login.get("Username", ""),
+        "RepositoryPassword": "",
+    }  # fmt: skip
+    return m.answer(lab.call("POST", f"/api/stacks/{sid}/git?endpointId={s['EndpointId']}", body))
+
+
+def b1():
+    head("B1 associate + start with a string stack, and its rollback")
+    sid = m.new("b1")
+    old = lab.hold("a", "b1")
+    m.precreate("b", "b1")
+    lab.d("a", "stop", "pagent")
+    say("  the old node's Portainer agent is off from here to the start")
+    t = time.time()
+    check(m.answer(m.associate(sid, "b")) == 200, "associate answers 200")
+    check(m.answer(m.start(sid, "b")) == 200, "start answers 200 (only the new node is called)")
+    lab.d("a", "start", "pagent")
+    lab.say_timeline("b1", t)
+    m.after(sid, "b1")
+    check([r["id"] for r in lab.ps("a", "b1")] == old, "the old containers are INTACT on a")
+    check((lab.running("a", "b1"), lab.running("b", "b1")) == (0, 1), "runs on b only")
+    check(m.has("b", "b1", "/data/marker") == "a", "the filled volume was adopted on b")
+    check(lab.call("GET", f"/api/stacks/{sid}/file")[1]["StackFileContent"] == m.COMPOSE, "file kept")
+    check(len(lab.stack(sid)["ResourceControl"]["UserAccesses"]) == 1, "access control kept")
+    say("  rollback:")
+    ids = lab.hold("b", "b1")
+    check(m.answer(m.associate(sid, "a", running=True)) == 200, "associate back answers 200")
+    lab.d("b", "rm", *ids)
+    lab.d("a", "update", "--restart=always", *old)
+    lab.d("a", "start", *old)
+    m.after(sid, "b1")
+    check([r["id"] for r in lab.ps("a", "b1")] == old, "the SAME old containers run again")
+    check(m.has("a", "b1", "/root/marker") == "a", "container layer kept")
+    check(m.has("a", "b1", "/anon/marker") == "a", "anonymous volume kept")
+
+
+def b2():
+    head("B2 automatic Git updates suspended before the stop, put back after (login kept)")
+    hook = secret(str(uuid.uuid4()))
+    push({"docker-compose.yml": m.git_compose("b2-one")}, "b2-one")
+    sid = git("b2", {"Webhook": hook}, locked=True)
+    check(set_auto(sid, None) == 200, "suspend answers 200")
+    say(f"  record: {lab.show(lab.stack(sid))}")
+    old = lab.hold("a", "b2")
+    push({"docker-compose.yml": m.git_compose("b2-two")}, "b2-two")
+    t = time.time()
+    check(webhook(hook) == 404, "the webhook is unknown while suspended")
+    time.sleep(8)
+    check(not lab.timeline("b2", t), "nothing starts on either node")
+    m.associate(sid, "b")
+    check(m.answer(m.start(sid, "b")) == 200, "start on b answers 200")
+    check(set_auto(sid, {"Webhook": hook}) == 200, "the same webhook is accepted again")
+    s = lab.stack(sid)
+    check((s.get("AutoUpdate") or {}).get("Webhook") == hook, "same webhook id")
+    check(len(s["Env"]) == 1, "env kept")
+    before = [r["id"] for r in lab.ps("b", "b2")]
+    push({"docker-compose.yml": m.git_compose("b2-three")}, "b2-three")
+    t = time.time()
+    check(webhook(hook) == 204, "the webhook answers 204")
+    wait(lambda: [r["id"] for r in lab.ps("b", "b2")] != before, 40, "the redeploy on b")
+    say("  the redeploy pulled from the repository that asks for the login: password kept")
+    check(not any(e == "a" for _, e, *_ in lab.timeline("b2", t)), "nothing on a")
+    check([r["id"] for r in lab.ps("a", "b2")] == old, "old containers intact")
+
+
+def b3():
+    head("B3 the 1m Git poll, suspended")
+    push({"docker-compose.yml": m.git_compose("b3-one")}, "b3-one")
+    sid = git("b3", {"Interval": "1m"})
+    check(set_auto(sid, None) == 200, "suspend answers 200")
+    lab.hold("a", "b3")
+    push({"docker-compose.yml": m.git_compose("b3-two")}, "b3-two")
+    t = time.time()
+    time.sleep(100)
+    check(not lab.timeline("b3", t), "no start within 100s")
+
+
+def b4():
+    head("B4 Git stack of two Compose files with an env_file from the repository")
+    base = f"services:\n  app:\n    image: {APP}\n    command: {m.LOOP}\n    env_file: [app.env]\n"
+    more = f"services:\n  extra:\n    image: {APP}\n    command: {m.LOOP}\n"
+    push({"multi/base.yml": base, "multi/more.yml": more, "multi/app.env": "FROM_FILE=yes\n"}, "b4")
+    sid = git("b4", None, ComposeFile="multi/base.yml", AdditionalFiles=["multi/more.yml"])
+    lab.hold("a", "b4")
+    m.associate(sid, "b")
+    check(m.answer(m.start(sid, "b")) == 200, "start on b answers 200")
+    m.after(sid, "b4")
+    check(lab.running("b", "b4") == 2, "both files' services run on b")
+    out = lab.d("b", "exec", "b4-app-1", "printenv", "FROM_FILE", ok=False)
+    check(out == "yes", "the env_file was read")
+
+
+def m2():
+    head("M2 migrate at the confirmation, the deploy fails (port taken meanwhile)")
+    c = m.COMPOSE.replace("    restart: always", '    restart: always\n    ports: ["8090:80"]')
+    sid = m.new("m2", c)
+    old = lab.hold("a", "m2")
+    m.precreate("b", "m2")
+    tmp = lab.create("m2", c, m.ENV, node="b")["Id"]
+    lab.must("DELETE", f"/api/stacks/{tmp}?endpointId={lab.env['b']}")
+    lab.d("b", "run", "-d", "--name", "holder3", "-p", "8090:80", "alpine:3.22", "sleep", "9999")
+    check(m.answer(lab.migrate(sid, "b")) == 500, "migrate answers 500")
+    m.after(sid, "m2")
+    check((lab.running("a", "m2"), lab.running("b", "m2")) == (0, 0),
+          "the confirmed stack is DOWN on both nodes")  # fmt: skip
+    check([r["id"] for r in lab.ps("a", "m2")] == old, "the old containers are still there")
+    lab.d("b", "rm", "-f", "holder3")
+
+
+def m3():
+    head("M3 migrate at the confirmation, the old node's agent does not answer")
+    sid = m.new("m3")
+    lab.hold("a", "m3")
+    m.precreate("b", "m3")
+    tmp = lab.create("m3", m.COMPOSE, m.ENV, node="b")["Id"]
+    lab.must("DELETE", f"/api/stacks/{tmp}?endpointId={lab.env['b']}")
+    lab.d("a", "stop", "pagent")
+    check(m.answer(lab.migrate(sid, "b")) == 500, "migrate answers 500")
+    lab.d("a", "start", "pagent")
+    time.sleep(3)
+    m.after(sid, "m3")
+    check(lab.stack(sid)["EndpointId"] == lab.env["a"], "the record still points to a, the stack runs on b")
+    check(m.answer(lab.migrate(sid, "b")) == 409, "a retry is refused: one more stop is needed")
+
+
+def m4():
+    head("M4 migrate to an environment this Portainer does not have")
+    sid = m.new("m4")
+    check(m.answer(lab.call("POST", f"/api/stacks/{sid}/migrate", {"EndpointID": 999})) == 404,
+          "404: the call works inside one Portainer only")  # fmt: skip
+    check(lab.running("a", "m4") == 1, "nothing was touched")
+
+
+if __name__ == "__main__":
+    say(f"Portainer CE {lab.version}, agents {lab.version}, node a Engine 28.0.4, node b 29.10.0")
+    failed = []
+    try:
+        lab.up()
+        user = {"username": "user-example", "password": secret("lab-user-" + uuid.uuid4().hex), "role": 2}
+        m.USER = lab.must("POST", "/api/users", user)["Id"]
+        run("docker", "run", "-d", "--name", f"{lab.p}-git", "--network", lab.net,
+            "-e", f"GIT_LAB_LOGIN=lab:{USERPASS}", "-e", "PYTHONWARNINGS=ignore",
+            "-v", f"{HERE}/gitserver.sh:/gitserver.sh:ro", "-v", f"{HERE}/gitserver2.py:/gitserver2.py:ro",
+            "python:3.13-alpine", "sh", "/gitserver.sh", "/gitserver2.py")  # fmt: skip
+        wait(lambda: run("docker", "exec", f"{lab.p}-git", "ls", "/srv/ready"), 90, "git server")
+        only = sys.argv[2:]
+        for fn in (b1, b2, b3, b4, m2, m3, m4):
+            if only and fn.__name__ not in only:
+                continue
+            try:
+                fn()
+            except Exception as err:  # noqa: BLE001 - a broken check is reported, the rest runs
+                failed.append(fn.__name__)
+                say(f"  SCRIPT ERROR in {fn.__name__}: {type(err).__name__} {err}")
+    finally:
+        lab.down()
+    say(f"\n{RESULTS['PASS']} PASS, {RESULTS['FAIL']} FAIL, script errors: {failed or 'none'}")
