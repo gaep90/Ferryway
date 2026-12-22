@@ -28,7 +28,6 @@ import ipaddress
 import logging
 import re
 import secrets
-import zoneinfo
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -42,6 +41,7 @@ from ferryway_central.auth import accounts, mfa
 from ferryway_central.config import Settings
 from ferryway_central.db.models import Language, Role, TotpCredential, User
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule.times import known_zones
 from ferryway_central.security import keys, pki, totp
 from ferryway_central.settings_store import SettingDef
 
@@ -358,7 +358,7 @@ def check_host(host: str) -> str:
 
 
 def check_timezone(name: str) -> str:
-    if name not in zoneinfo.available_timezones():
+    if name not in known_zones():
         raise WizardError(
             "unknown time zone; use an IANA name such as Europe/Rome",
             status=422,

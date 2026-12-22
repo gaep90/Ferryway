@@ -69,7 +69,9 @@ def _weekdays(days: Iterable[int]) -> frozenset[Weekday]:
 
 
 @functools.cache
-def _known_zones() -> frozenset[str]:
+def known_zones() -> frozenset[str]:
+    """The IANA zone names, read once: ``available_timezones`` opens every zone file (about 500)
+    at each call. ``__main__.prepare`` makes the first call before the event loop runs."""
     return frozenset(
         key
         for key in zoneinfo.available_timezones()
@@ -78,7 +80,7 @@ def _known_zones() -> frozenset[str]:
 
 
 def _require_zone(name: str, value: str) -> str:
-    if value not in _known_zones():
+    if value not in known_zones():
         raise ValueError(f"unknown {name}: {value!r}")
     return value
 

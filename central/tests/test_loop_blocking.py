@@ -16,6 +16,8 @@ from ferryway_central.auth import sessions
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import is_sqlite
 from ferryway_central.db.models import UserSession
+from ferryway_central.schedule.times import known_zones
+from ferryway_central.setup import wizard
 from tests.helpers import complete_setup, install_clock, login, running, session_of
 
 
@@ -48,6 +50,18 @@ def test_key_files_are_synced_off_the_loop(
         complete_setup(client, code, c)
     assert len(calls) >= 4  # setup key and master key: file and directory each
     assert not any(calls), "fsync on the event loop"
+
+
+def test_time_zone_check_reads_the_zone_files_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    known_zones()
+
+    def refused() -> set[str]:
+        raise AssertionError("the zone files were read again")
+
+    monkeypatch.setattr("zoneinfo.available_timezones", refused)
+    assert wizard.check_timezone("Europe/Rome") == "Europe/Rome"
+    with pytest.raises(wizard.WizardError):
+        wizard.check_timezone("Europe/Nowhere")
 
 
 def test_get_requests_do_not_wait_for_a_writer(
@@ -93,7 +107,9 @@ def test_startup_resolves_the_routes_and_freezes_the_heap(settings: Settings) ->
     app = create_app(settings)
     before = gc.get_freeze_count()
     try:
+        known_zones.cache_clear()
         prepare(app)
+        assert known_zones.cache_info().currsize == 1
         assert gc.get_freeze_count() > before
         included = [r for r in app.router.routes if hasattr(r, "effective_candidates")]
         assert included and all(r._effective_candidates for r in included)

@@ -19,6 +19,7 @@ from fastapi import FastAPI
 from ferryway_central.app import create_app
 from ferryway_central.channel.protocol import MAX_FRAME_BYTES
 from ferryway_central.config import Settings
+from ferryway_central.schedule.times import known_zones
 
 
 class _AgentServer(uvicorn.Server):
@@ -82,7 +83,8 @@ def prepare(app: FastAPI) -> None:
     """Do before serving what would otherwise stop the event loop while it serves.
 
     FastAPI resolves the included routes at the first request that reaches them (about 0.3 s
-    of CPU for the whole API): one match of an unknown path does it here. The modules and the
+    of CPU for the whole API): one match of an unknown path does it here. The time zone names
+    are read from about 500 files at their first use. The modules and the
     routes, about 260,000 objects, live as long as the process: frozen, they are skipped by
     the full garbage collections (about 0.3 s each otherwise)."""
     scope = {
@@ -95,6 +97,7 @@ def prepare(app: FastAPI) -> None:
     }
     for route in app.router.routes:
         route.matches(dict(scope))
+    known_zones()
     gc.collect()
     gc.freeze()
 

@@ -158,7 +158,7 @@ class Dispatcher:
                 await store.finish(
                     self.runtime, op, node_id, OperationStatus.FAILED, "inventory_incomplete"
                 )
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             late = list(
                 await db.scalars(
                     select(Operation.id).where(

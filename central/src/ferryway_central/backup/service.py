@@ -620,7 +620,7 @@ class BackupService:
         if conn is None or self._resynced.get(node_id) != conn.id:
             return False
         now = utcnow()
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             # A restore's safety copy runs under its parent's node lock (stage 10).
             holder_ids = {
                 lk.operation_id for lk in await locks.holders(db, LockResource.NODE, node_id)
@@ -775,7 +775,7 @@ class BackupService:
         deadline = loop.time() + timeout.total_seconds()
         pause = 0.05  # reads usually end within a second; then one query per second
         while loop.time() < deadline:
-            async with self.runtime.session_factory() as db:
+            async with read_session(self.runtime.session_factory) as db:
                 status = await db.scalar(select(Operation.status).where(Operation.id == op_id))
             if status is None or status not in m.OPEN:
                 return status
@@ -790,7 +790,7 @@ class BackupService:
         ops = self.runtime.ops
         if ops is None:
             raise PrepareFailedError("operations are not available", code="unavailable")
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             assert op is not None and op.stack_id is not None
             node_id, stack_id = op.node_id, op.stack_id
@@ -803,7 +803,7 @@ class BackupService:
                 "the node did not send a fresh inventory; check that its agent runs",
                 code="inventory_failed",
             )
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             assert op is not None
             problem = await self._recheck(db, op)
@@ -817,7 +817,7 @@ class BackupService:
         except OperationRefusedError:
             read_ok = False
         notes: list[str] = []
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
             assert stack is not None
             version = await bundles.latest(db, stack_id)
