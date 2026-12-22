@@ -16,16 +16,20 @@ Every planted secret is checked against every API answer (except the clear view,
 step-up), the logs of the central, the proxy and the agents, and the central's database file.
 """
 
+import functools
+import importlib.util
 import itertools
 import secrets
 import subprocess
 import time
 import urllib.parse
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from fwe2e import (
     BUSYBOX_IMAGE,
+    ROOT,
     Api,
     E2EError,
     Engine,
@@ -228,11 +232,33 @@ def wait_read_done(api: Api, stack_id: str) -> dict[str, Any]:
     )
 
 
+def _load_forms() -> Callable[[str], list[tuple[str, str]]]:
+    """``forms`` of the central's secrets suite: one list of forms for both."""
+    path = ROOT / "central/tests/leak_forms.py"
+    spec = importlib.util.spec_from_file_location("leak_forms", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    found: Callable[[str], list[tuple[str, str]]] = module.forms
+    return found
+
+
+_forms = _load_forms()
+
+
+@functools.lru_cache(maxsize=4096)
+def leak_forms(value: str) -> tuple[tuple[str, bytes], ...]:
+    """The value as it is, JSON-escaped, URL-encoded, in hex and in base64 at the three byte
+    offsets."""
+    return tuple((form, text.encode()) for form, text in _forms(value))
+
+
 def check_no_leak(name: str, text: str | bytes, values: list[str]) -> None:
     data = text.encode() if isinstance(text, str) else text
     for value in values:
-        if value.encode() in data:
-            raise E2EError(f"a planted secret appears in {name}")
+        for form, needle in leak_forms(value):
+            if needle in data:
+                raise E2EError(f"a planted secret appears in {name} ({form})")
 
 
 # --- API test --------------------------------------------------------------------------------

@@ -859,6 +859,7 @@ def leak_values(ctx: Ctx) -> list[str]:
         *(repo_password(ctx.master_key, r) for r in ctx.repos.values()),
         *ctx.secrets,
         ctx.master_key,
+        ctx.master_key.replace("-", ""),
         DEFINITION_NOTE,
     ]
 
@@ -889,7 +890,7 @@ def check_leaks(ctx: Ctx, full_run: bool) -> None:
         check_no_leak(f"the answer of {where}", text, values)
         if not DEFINITION_VIEW.match(where):
             check_no_leak(f"the answer of {where}", text, [DEFINITION_NOTE])
-    values += [*ctx.secrets, ctx.master_key, DEFINITION_NOTE]
+    values = leak_values(ctx)
     central = (ctx.stack.container("app"), ctx.stack.container("caddy"))
     texts = {n: ctx.stack.logs(n) for n in central}
     for node in ctx.nodes.values():
@@ -966,6 +967,6 @@ def test_backup(
             recovery.test_recovery(ctx, full_run=not part)
         # S11: the collectors of the stage 12 design the parts above do not have, the crawl
         # of every GET route included (its answers join the ones check_leaks scans).
-        sweep.run(ctx, inspector, leak_values(ctx), full_run=not part)
+        sweep.run(ctx, inspector, full_run=not part)
         check_leaks(ctx, full_run=not part)
         ctx.alerts.close()

@@ -21,7 +21,6 @@ Collectors (all fed by the test):
 """
 
 import base64
-import json
 import logging
 import re
 from collections import defaultdict
@@ -29,7 +28,6 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, quote_plus
 
 import httpx2 as httpx
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -39,50 +37,10 @@ from ferryway_central.db.engine import create_engine
 from ferryway_central.db.models import Base
 from ferryway_central.destinations import obscure
 from ferryway_central.security.keys import encode_grouped
+from tests.leak_forms import base64_forms, forms, unique
 
 MIN_LENGTH = 12
 SERVER_FORMAT = logging.Formatter("%(levelname)s:%(name)s:%(message)s")
-
-
-def _base64_forms(value: bytes) -> list[tuple[str, str]]:
-    """Substrings any base64 encoding of ``value`` contains, whatever bytes come before it:
-    the characters that depend only on ``value`` at each of the three alignments."""
-    out: list[tuple[str, str]] = []
-    for offset in range(3):
-        encoded = base64.b64encode(b"\0" * offset + value).decode()
-        start = -(-offset * 4 // 3)  # characters touched by the leading bytes
-        end = (offset + len(value)) // 3 * 4  # the last full group
-        middle = encoded[start:end]
-        if len(middle) >= 8:
-            out.append((f"base64@{offset}", middle))
-            urlsafe = middle.replace("+", "-").replace("/", "_")
-            if urlsafe != middle:
-                out.append((f"base64url@{offset}", urlsafe))
-    return out
-
-
-def _unique(found: dict[str, str]) -> list[tuple[str, str]]:
-    seen: set[str] = set()
-    out: list[tuple[str, str]] = []
-    for name, text in found.items():
-        if text not in seen:
-            seen.add(text)
-            out.append((name, text))
-    return out
-
-
-def forms(value: str) -> list[tuple[str, str]]:
-    """``(form name, text)`` for every form a canary is searched in."""
-    raw = value.encode()
-    found: dict[str, str] = {"raw": value}
-    found["json"] = json.dumps(value)[1:-1]
-    found["json_ascii"] = json.dumps(value, ensure_ascii=True)[1:-1]
-    found["url"] = quote(value, safe="")
-    found["url_plus"] = quote_plus(value, safe="")
-    found["hex"] = raw.hex()
-    found["HEX"] = raw.hex().upper()
-    found.update(_base64_forms(raw))
-    return _unique(found)
 
 
 def binary_forms(raw: bytes) -> list[tuple[str, str]]:
@@ -96,8 +54,8 @@ def binary_forms(raw: bytes) -> list[tuple[str, str]]:
     found["base32_lower"] = b32.lower()
     found["base32_grouped"] = encode_grouped(raw)
     found["base32_grouped_lower"] = encode_grouped(raw).lower()
-    found.update(_base64_forms(raw))
-    return _unique(found)
+    found.update(base64_forms(raw))
+    return unique(found)
 
 
 # rclone obscured values: base64url (no padding) of a 16-byte IV and the encrypted text.

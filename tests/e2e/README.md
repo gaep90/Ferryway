@@ -284,21 +284,28 @@ Leak sweep, API test (`sweep.py`, S11), after the recovery and before `check_lea
 
 - service containers: a thread polls every node engine of the backup part for containers
   labelled `io.ferryway.component=service` while they live and keeps each one's `docker
-  inspect`; at least one must have been seen;
-- agents: `docker inspect` of every agent container of the backup part (at least two); each
-  holds its own enrolment token (the pasted command; positive control) and no other secret;
-- agent state: every file of each agent's state volume except the identity files (`*.pem`):
+  inspect`; an error of the thread fails the run, and a full run must have seen at least one
+  of a backup and one of a restore;
+- agents: `docker inspect` of every agent container of the backup part (each node must give
+  one); each holds its own enrolment token (the pasted command; positive control) and no other secret;
+- agent state: every file of each agent's state volume (each node must give some) except the
+  identity files (`*.pem`):
   the journal (kept for days after an operation: at least one entry and one log spool,
   `journal/<id>.log`, must be there) and the restore stores;
 - `restic snapshots --json` of the repositories on the SFTP destination (the local
   destination's are read by `recovery.py`);
 - the crawl: every GET route of `/openapi.json` as the administrator and as an observer created
   for it, path parameters from ids seen in earlier answers; no 5xx, and on a full run no route
-  left unreached; every answer is scanned by `check_leaks` with the others.
+  left unreached. The crawl's answers may hold none of the secrets below, the master key and the
+  ones shown once at setup and enrolment included; the answers of the rest of the run, which show
+  those once by design, are scanned by `check_leaks` for all the others.
 
 Each is scanned for every planted and derived secret of the run (the canaries, the node keys,
 the repository passwords, the alert channel secrets, the SFTP password, the Portainer keys,
-the master key, the setup password and the enrolment tokens).
+the master key, the setup password and the enrolment tokens), as it is, JSON-escaped,
+URL-encoded, in hex and in base64 at the three byte offsets (`central/tests/leak_forms.py`, the
+forms of the central's secrets suite; the reversal of rclone's obscuring is only in that suite).
+The checks of the sweep are tested without containers in `central/tests/test_e2e_sweep.py`.
 
 Browser test, P17: the setup wizard (password, setup code, TOTP secret, recovery codes, master
 key), the sign-in, the "Add node" dialog (enrolment token), the clear view of a definition and
