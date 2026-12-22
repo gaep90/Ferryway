@@ -49,7 +49,7 @@ if [ "$w" -lt 1 ]; then w=1; fi
 if [ "$w" -gt 1 ]; then xdist="-n $w --dist worksteal"; else xdist="-p no:xdist"; fi
 echo "pytest workers: $w" >&2'
 cmd_py_test() { py "uv sync --frozen --extra dev -q && $PY_WORKERS && uv run --frozen pytest -q \$xdist ${*:-}"; }
-cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e && uv run --frozen ruff format --check src tests ../tests/e2e && uv run --frozen mypy src"; }
+cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format --check src tests ../tests/e2e ../tools/notices && uv run --frozen mypy src ../tools/notices"; }
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {
   local id net pg pw
@@ -94,7 +94,7 @@ cmd_py_migration() {
   PY_ARGS=(-e "FERRYWAY_MIGRATION_MESSAGE=$1")
   py 'uv sync --frozen --extra dev -q && uv run --frozen python -m ferryway_central.db.migrate revision "$FERRYWAY_MIGRATION_MESSAGE"'
 }
-cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e && uv run --frozen ruff format src tests ../tests/e2e"; }
+cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format src tests ../tests/e2e ../tools/notices"; }
 
 cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
 cmd_go_test() { for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
@@ -412,6 +412,16 @@ cmd_py_test_pg_named() {
 # channel messages. Generated and committed; a web test fails when it is out of date.
 cmd_alerts_catalog() { node_ "node scripts/export-alert-catalog.mjs ../central/src/ferryway_central/notify/catalog.json"; }
 
+
+# Third-party notices (stage 12 design item 18): THIRD-PARTY-NOTICES.md regenerated from
+# central/uv.lock, the go.mod files, web/package-lock.json and the tool pins in deploy/, with the
+# licence texts of deploy/licenses/. Committed; central/tests/test_third_party_notices.py (and
+# ./dev notices-check) fails when it is stale.
+cmd_notices() {
+  for m in $GO_MODULES; do go_ "cd $m && go mod download"; done
+  py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --go-modcache /src/.cache/go-mod"
+}
+cmd_notices_check() { py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --check"; }
 
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }

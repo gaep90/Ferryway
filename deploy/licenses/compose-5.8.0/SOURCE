@@ -1,0 +1,10 @@
+component: compose
+version: 5.8.0
+licence: Apache-2.0
+fetched: 2026-12-16
+file: LICENSE
+  source: https://github.com/docker/compose/blob/v5.8.0/LICENSE
+  sha256: 58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd
+file: NOTICE
+  source: https://github.com/docker/compose/blob/v5.8.0/NOTICE
+  sha256: b7dca0a6b01fa7365e4892877a6321179ee343d72ee87a96cfc222141b99a1e6

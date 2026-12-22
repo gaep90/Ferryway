@@ -47,6 +47,23 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags "-s -w -X ferryway/agent/internal/version.Version=${VERSION}" \
       -o /out/ferryway-agent ./cmd/ferryway-agent \
  && mkdir -p /out/state && chmod 0700 /out/state
+# Licence files of the Go modules linked into the binary (same target platform) and of the Go
+# standard library (THIRD-PARTY-NOTICES.md); a linked module without one stops the build.
+RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go list -deps \
+      -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' \
+      ./cmd/ferryway-agent | sort -u > /tmp/go-modules \
+ && mkdir -p /out/licenses/go/std \
+ && for f in LICENSE PATENTS; do \
+      if [ -f "$(go env GOROOT)/$f" ]; then cp "$(go env GOROOT)/$f" /out/licenses/go/std/; fi; \
+    done \
+ && test -f /out/licenses/go/std/LICENSE \
+ && while read -r mod dir; do \
+      mkdir -p "/out/licenses/go/$mod"; \
+      for f in "$dir"/LICENSE* "$dir"/LICENCE* "$dir"/COPYING* "$dir"/NOTICE*; do \
+        if [ -f "$f" ]; then cp "$f" "/out/licenses/go/$mod/"; fi; \
+      done; \
+      if [ -z "$(ls "/out/licenses/go/$mod")" ]; then echo "no licence file in $mod" >&2; exit 1; fi; \
+    done < /tmp/go-modules
 
 FROM scratch
 # Every container carrying this label is left out of the inventory.
@@ -57,6 +74,13 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /out/ferryway-agent /usr/local/bin/ferryway-agent
 COPY --from=compose /docker-compose /usr/local/bin/docker-compose
 COPY --from=restic /usr/bin/restic /usr/local/bin/restic
+# Licences (stage 12 design item 18): Ferryway's, the notices file, the texts of Compose and
+# restic (deploy/licenses/, same versions as COMPOSE_VERSION and RESTIC_VERSION above) and of
+# the Go modules and standard library in the agent binary.
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ferryway/
+COPY deploy/licenses/compose-5.8.0 /usr/share/doc/ferryway/third-party/compose-5.8.0
+COPY deploy/licenses/restic-0.20.0 /usr/share/doc/ferryway/third-party/restic-0.20.0
+COPY --from=build /out/licenses/go /usr/share/doc/ferryway/third-party/go
 # Empty state dir for the state volume. A named volume mounted here was seen as
 # 0755 (Engine 29.10); the agent sets 0700 at start.
 COPY --from=build /out/state /state

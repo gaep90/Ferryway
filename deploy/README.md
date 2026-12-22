@@ -44,3 +44,27 @@ Quick start (example values only):
 docker compose -f deploy/central/compose.yaml up -d
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 ```
+
+## Licences in the images
+
+Both images carry Ferryway's `LICENSE` and `THIRD-PARTY-NOTICES.md` (repository root) in
+`/usr/share/doc/ferryway/`, and the licence texts of the third-party code they hold in
+`/usr/share/doc/ferryway/third-party/`:
+
+| Image | Folder | Content |
+| --- | --- | --- |
+| central | `restic-0.20.0/`, `rclone-1.76.1/` | from `deploy/licenses/` |
+| central | `web/<package>@<version>/` | licence files of the npm packages of the interface (`tools/notices/web-licences.mjs`) |
+| agent | `restic-0.20.0/`, `compose-5.8.0/` | from `deploy/licenses/` |
+| agent | `go/<module>@<version>/`, `go/std/` | licence files of the Go modules linked into the agent and of the Go standard library |
+
+The Python packages of the central keep their licence files in the virtual environment
+(`/opt/ferryway/venv/lib/python3.13/site-packages/*.dist-info/`).
+
+`deploy/licenses/<tool>-<version>/` holds the texts of the programs copied from their official
+images, fetched from the upstream repository at the release tag; `SOURCE` gives the licence,
+the address and the SHA-256 of each file. Bumping restic, rclone, Compose or Caddy means
+fetching the new texts into a new folder, removing the old one, updating the `COPY
+deploy/licenses/...` lines of the Dockerfiles and running `./dev notices`; a test fails until
+the folders, the pins and `THIRD-PARTY-NOTICES.md` agree. `./dev notices` also has to run after
+any change to `central/uv.lock`, the `go.mod` files or `web/package-lock.json`.
