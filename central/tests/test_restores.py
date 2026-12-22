@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,6 +75,12 @@ class RecordingRestoreAlerts:
 
     async def stack_running_on_left_node(self, ref: StackRef, *, stopped: bool = True) -> None:
         self.events.append(("running_left" if stopped else "running_left_held", str(ref.node_id)))
+
+    async def stack_running_on_two_nodes(self, ref: StackRef) -> None:
+        self.events.append(("two_nodes", str(ref.node_id)))
+
+    async def stack_stopped_on_left_node(self, ref: StackRef) -> None:
+        self.events.append(("left_stopped", str(ref.node_id)))
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         self.events.append(("data_failed", str(ref.node_id)))
@@ -2497,12 +2503,16 @@ def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
                 env.rows(select(Operation).where(Operation.id == remnant_op))[0].status == "failed"
             )
         )
+        # Not stopped: the critical alert says so, although the restore is gone.
+        wait_until(lambda: "two_nodes" in env.alerts.kinds())
+        assert ("two_nodes", na.node_id) in env.alerts.events
         alerts = env.alerts.kinds().count("running_left")
         send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-2")))
         for _ in range(20):
             a.step(0.05)
         assert len(a.of_type("stack.stop")) == stops + 1
         assert env.alerts.kinds().count("running_left") == alerts
+        assert env.alerts.kinds().count("two_nodes") == 1
         env.c.advance(seconds=3700)
         send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-3")))
         pump([a, b], lambda: len(a.of_type("stack.stop")) == stops + 2)
@@ -2518,6 +2528,122 @@ def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
         assert closed.closed_reason == "forgotten"
         assert env.client.get(f"/api/v1/stacks/{env.stack_id()}/claims").json()["claims"] == []
         assert "restore.claim_forget" in [e.action for e in env.rows(select(AuditEntry))]
+
+
+def _moved_to_b(
+    env: Env,
+    wa: Any,
+    wb: Any,
+    target: str,
+    a_answers: dict[str, Any] | None = None,
+    b_answers: dict[str, Any] | None = None,
+) -> tuple[FakeAgent, FakeAgent, str]:
+    """The example stack restored from node A to node B (mode 3), run to its end."""
+    setup_node(env, wa)
+    send(wb, pb.Frame(inventory=empty_inventory()))
+    copy_id = add_copy(env.client)
+    a = FakeAgent(wa, answers=a_answers or {})
+    b = FakeAgent(
+        wb,
+        inventory=empty_inventory(),
+        answers={
+            "restore.stack.recreate": lambda op: (
+                setattr(b, "inventory", fx.default_inventory()) or default_answer(op)
+            ),
+            **(b_answers or {}),
+        },
+    )
+    rid = plan(
+        env,
+        [a, b],
+        stack_id=env.stack_id(),
+        copy_id=str(copy_id),
+        mode="full_stack",
+        target_node_id=target,
+    )
+    yellow = [c["id"] for c in env.restore(rid)["checks"] if c["level"] == "yellow"]
+    r = env.client.post(
+        f"/api/v1/restores/{rid}/start",
+        json={"name": "example", "accept_warnings": yellow},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 202, r.text
+    run_to_end(env, [a, b], rid)
+    return a, b, rid
+
+
+def test_remnant_that_cannot_be_stopped_is_a_critical_alert(env: Env) -> None:
+    """The stack runs on the node a restore moved it from and the agent there refuses the stop
+    (HELD, as an agent before the re-stop answers): never only "it is being stopped again"."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        a, b, rid = _moved_to_b(env, wa, wb, nb.node_id)
+        assert env.restore(rid)["run_state"] == "succeeded"
+        assert "two_nodes" not in env.alerts.kinds()
+        a.answers["stack.stop"] = lambda op: pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_HELD),
+        )
+        send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-again-1")))
+        pump([a, b], lambda: "two_nodes" in env.alerts.kinds())
+        assert ("two_nodes", na.node_id) in env.alerts.events
+        claim = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))[0]
+        assert claim.stopped_at is None  # it was not stopped
+        # An hour later the stop is tried again; it works: the alert is closed.
+        first = a.of_type("stack.stop")[0].operation_id
+        a.answers["stack.stop"] = lambda op: ok(
+            op,
+            stack_stop=pb.StackStopResult(
+                failure=pb.STACK_FAILURE_NONE,
+                held=True,
+                stopped=["example-app-1"],
+                hold_operation_id=first,
+            ),
+        )
+        env.c.advance(seconds=3700)
+        send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-again-2")))
+        pump([a, b], lambda: "left_stopped" in env.alerts.kinds())
+        assert env.alerts.kinds().count("two_nodes") == 1
+        claim = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))[0]
+        assert claim.stopped_at is not None
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+def test_origin_under_an_earlier_hold_is_started_through_it(env: Env, stopped: bool) -> None:
+    """The agent stopped the origin under a relocate hold it already had: the start names that
+    hold, not the stop, also when the stop failed partway (the agent starts nothing itself)."""
+    na, nb = two_nodes(env)
+    hold = str(uuid4())
+
+    def stop(op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_SUCCEEDED if stopped else pb.OPERATION_OUTCOME_FAILED,
+            stack_stop=pb.StackStopResult(
+                failure=pb.STACK_FAILURE_NONE if stopped else pb.STACK_FAILURE_STOP,
+                held=True,
+                hold_operation_id=hold,
+                stopped=["example-app-1"],
+            ),
+        )
+
+    def lost(op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+        )
+
+    with agent_session(env.agent, na) as (wa, _), agent_session(env.agent, nb) as (wb, _):
+        a, b, rid = _moved_to_b(
+            env, wa, wb, nb.node_id, {"stack.stop": stop}, {"restore.data": lost}
+        )
+        body = env.restore(rid)
+        assert body["run_state"] == "failed", body
+        if not stopped:
+            assert body["failure_reason"] == "origin_stop_failed", body["failure_reason"]
+            assert not b.of_type("restore.data")
+        [start] = a.of_type("stack.start")
+        assert start.stack_start.mode == pb.STACK_START_MODE_HELD
+        assert start.stack_start.hold_operation_id == hold
 
 
 def test_restart_never_sends_a_pending_forward_child(env: Env) -> None:

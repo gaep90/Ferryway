@@ -168,6 +168,12 @@ func finishStack(ctx context.Context, opType string, res *agentv1.OperationResul
 // holdContainers builds the hold's container list: the stage 6 order of the running ones
 // (dependencies, network namespace, start time), the previous restart policies.
 func (e *Executor) holdContainers(st *inventory.Stack) []holdContainer {
+	return e.holdContainersWith(st, nil)
+}
+
+// holdContainersWith is holdContainers where the containers wasRunning reports count as
+// running too: they are in the start order although a hold already stopped them.
+func (e *Executor) holdContainersWith(st *inventory.Stack, wasRunning func(id string) bool) []holdContainer {
 	members := make([]backup.Member, 0, len(st.Containers))
 	byID := map[string]*inventory.Container{}
 	for _, c := range st.Containers {
@@ -185,6 +191,7 @@ func (e *Executor) holdContainers(st *inventory.Stack) []holdContainer {
 				m.StartedAt = t
 			}
 		}
+		m.Running = m.Running || wasRunning != nil && wasRunning(m.ID)
 		if hc := c.Inspect.HostConfig; hc != nil {
 			if nm := string(hc.NetworkMode); strings.HasPrefix(nm, "container:") {
 				m.NetworkTarget = strings.TrimPrefix(nm, "container:")
@@ -252,7 +259,10 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		}
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_STACK_UNKNOWN, p.GetStackKey())
 	}
-	if other, _ := e.activeHold(p.GetStackKey()); other != nil && other.OperationID != r.id {
+	if other, oh := e.activeHold(p.GetStackKey()); other != nil && other.OperationID != r.id {
+		if relocate && oh.Purpose == purposeRelocate && oh.State == holdHeld {
+			return e.stopHeldAgain(ctx, r, p, st, other, oh)
+		}
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_HELD, "")
 	}
 	h := &holdRecord{Purpose: purposeName(p.GetPurpose()), State: holdStopping, IdleTimeoutS: p.GetHoldIdleTimeoutS(),
@@ -341,7 +351,7 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 	if err := e.saveHold(en, h); err != nil {
 		return out, undo(agentv1.StackFailure_STACK_FAILURE_JOURNAL, "")
 	}
-	res.Held = true
+	res.Held, res.HoldOperationId = true, r.id
 	if !h.StoppedAt.IsZero() {
 		res.StoppedAtUnixMs = h.StoppedAt.UnixMilli()
 	}
@@ -379,6 +389,14 @@ func runStackStart(ctx context.Context, e *Executor, r *run, op *agentv1.Operati
 	mode := p.GetMode()
 	if mode == agentv1.StackStartMode_STACK_START_MODE_HELD {
 		en, h := e.loadHold(p.GetHoldOperationId())
+		if en == nil || h.State == holdReleased {
+			// Pruned meanwhile (every container was recreated): the stack may be under the hold
+			// of a later relocate stop, which must not outlive this start.
+			if cur, ch := e.activeHold(p.GetStackKey()); cur != nil && ch.Purpose == purposeRelocate {
+				r.logf(agentv1.LogLevel_LOG_LEVEL_WARN, "hold %s is gone: releasing the current one, %s", p.GetHoldOperationId(), cur.OperationID)
+				en, h = cur, ch
+			}
+		}
 		if en != nil && h.State != holdReleased && en.StackKey == p.GetStackKey() {
 			r.progress("start", -1)
 			rel := e.releaseHold(wctx, en, h, releasedByStart, p.GetRestoreRestartPolicy(), p.GetPolicies(), health, logf)

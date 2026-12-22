@@ -11,6 +11,8 @@
 - Every :data:`CHECK_EVERY`: operations whose outcome has been unknown for more than
   :data:`UNKNOWN_AFTER` raise ``operation_unknown``; the alert closes when the operation leaves
   ``unknown``. Fast reads are left out: they have no journal and go unknown on every disconnect.
+- With the same period, open ``stack_running_on_two_nodes`` alerts are closed once the last
+  inventory of the node the stack left shows nothing of it running, or its claim is closed.
 - Every :data:`PURGE_EVERY`: closed alerts older than the retention setting are deleted with
   their deliveries and read marks (audited as ``alerts.purge``).
 """
@@ -37,6 +39,7 @@ from ferryway_central.db.models_alerts import (
     DeliveryKind,
     DeliveryStatus,
 )
+from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, remnant_runs
 from ferryway_central.notify import service
 from ferryway_central.notify import settings as alert_settings
 from ferryway_central.notify.channels import ChannelError, Config, unseal
@@ -348,6 +351,39 @@ class Notifier:
                 await service.close_alert(db, EventId.OPERATION_UNKNOWN, key, now=now)
             await db.commit()
 
+    async def check_two_nodes(self, now: datetime | None = None) -> None:
+        """Close the ``stack_running_on_two_nodes`` alerts whose condition ended without a stop
+        by the central: stopped or removed by hand ("resolved"), or the claim was closed for
+        another reason, such as "Forget" ("no longer monitored")."""
+        now = now or utcnow()
+        async with self.session_factory() as db:
+            for alert in await db.scalars(
+                select(Alert).where(
+                    Alert.event == EventId.STACK_RUNNING_ON_TWO_NODES.value,
+                    Alert.status == AlertStatus.OPEN.value,
+                )
+            ):
+                claim = await db.scalar(
+                    select(StackKeyClaim)
+                    .where(
+                        StackKeyClaim.stack_id == alert.stack_id,
+                        StackKeyClaim.node_id == alert.node_id,
+                        StackKeyClaim.kind == ClaimKind.REMNANT.value,
+                    )
+                    .order_by(
+                        StackKeyClaim.closed_at.is_(None).desc(), StackKeyClaim.closed_at.desc()
+                    )
+                    .limit(1)
+                )
+                if claim is not None and claim.closed_at is None:
+                    if remnant_runs((claim.detail or {}).get("containers") or []):
+                        continue
+                    gone = False
+                else:
+                    gone = claim is None or claim.closed_reason != "gone"
+                await service.close_alert(db, alert.event, alert.key, now=now, gone=gone)
+            await db.commit()
+
     async def purge(self, now: datetime | None = None) -> int:
         now = now or utcnow()
         async with self.session_factory.begin() as db:
@@ -377,6 +413,7 @@ class Notifier:
         if self._last_check is None or now - self._last_check >= CHECK_EVERY:
             self._last_check = now
             await self.check_unknown_operations(now)
+            await self.check_two_nodes(now)
         if self._last_purge is None or now - self._last_purge >= PURGE_EVERY:
             self._last_purge = now
             await self.purge(now)

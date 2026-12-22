@@ -8,6 +8,7 @@ an environment value or a password.
 """
 
 import enum
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -123,6 +124,14 @@ class Restore(Entity):
     """Safe summary: per-item restic counts, health states, created objects."""
 
 
+def remnant_runs(containers: Iterable[Mapping[str, Any]]) -> bool:
+    """Design points 31 and 43: a container of a remnant runs, or would at the next start of the
+    node (a restart policy other than "no")."""
+    return any(
+        c.get("state") == "running" or c.get("restart_policy") not in ("no", "") for c in containers
+    )
+
+
 class StackKeyClaim(Entity):
     """A stack key on a node that belongs to a stack living elsewhere (``remnant``) or that a
     running restore will create (``reserved``): inventory processing creates no ``Stack``
@@ -150,7 +159,7 @@ class StackKeyClaim(Entity):
     detail: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     """Containers and volumes left there (names), when the inventory last showed them."""
     stopped_at: Mapped[datetime | None]
-    """A remnant found running was stopped again (point 31): the banner of the stack page."""
+    """When a remnant found running was last stopped again (point 31), once that stop succeeded."""
     closed_at: Mapped[datetime | None]
     closed_reason: Mapped[str | None] = mapped_column(String(16))
 

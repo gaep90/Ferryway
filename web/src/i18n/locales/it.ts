@@ -1795,6 +1795,11 @@ const it: MessageSchema = {
         titleHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
         resolvedHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
       },
+      stack_running_on_two_nodes: {
+        name: "Stack forse in esecuzione su due nodi",
+        title: "Lo stack {stack} potrebbe essere in esecuzione su due nodi: è ripartito sul nodo {node}, che aveva lasciato, e Ferryway non è riuscito a fermarlo. Fermalo a mano su {node}",
+        resolved: "Lo stack {stack} non è più in esecuzione sul nodo {node}, che aveva lasciato",
+      },
       restore_data_failed: {
         name: "Ripristino interrotto a metà scrittura",
         title: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",

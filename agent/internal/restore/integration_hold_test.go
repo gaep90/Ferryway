@@ -20,7 +20,8 @@ import (
 // repository). Every object is named $FW_IT_PREFIX-hold-* and removed at the end.
 // Checked: policy "no" read back from the Engine while held and put back by the start;
 // the agent "restarting" (a new executor on the same journal) starts an in-place hold
-// again and leaves a relocate hold stopped.
+// again and leaves a relocate hold stopped; a stack started again under a relocate hold, one
+// container recreated, is stopped again by the next relocate stop.
 func TestIntegrationHold(t *testing.T) {
 	prefix := os.Getenv("FW_IT_PREFIX")
 	if prefix == "" {
@@ -39,7 +40,8 @@ func TestIntegrationHold(t *testing.T) {
 		}
 	}()
 	stopTimeout := 1
-	for _, svc := range []string{"db", "web"} {
+	create := func(svc string) string {
+		t.Helper()
 		r, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: project + "-" + svc + "-1",
 			Config: &container.Config{Image: itBusy, Cmd: []string{"sleep", "3600"}, StopTimeout: &stopTimeout,
 				Labels: map[string]string{inventory.LabelProject: project, inventory.LabelService: svc}},
@@ -47,10 +49,13 @@ func TestIntegrationHold(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, r.ID)
 		if _, err := dc.ContainerStart(ctx, r.ID, client.ContainerStartOptions{}); err != nil {
 			t.Fatal(err)
 		}
+		return r.ID
+	}
+	for _, svc := range []string{"db", "web"} {
+		ids = append(ids, create(svc))
 	}
 	journal, err := backup.OpenJournal(t.TempDir(), nil)
 	if err != nil {
@@ -118,5 +123,37 @@ func TestIntegrationHold(t *testing.T) {
 	again.recoverHolds(ctx)
 	if running, no := policies(); running != 0 || no != 2 || !again.Held(key) {
 		t.Fatalf("after agent start (relocate): running %d, policy no %d", running, no)
+	}
+
+	// Started again by hand, with one container recreated under the same name and its own
+	// policy (a redeploy): the next relocate stop stops both under the first hold.
+	if _, err := dc.ContainerStart(ctx, ids[0], client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dc.ContainerRemove(ctx, ids[1], client.ContainerRemoveOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	ids[1] = create("web")
+	if running, no := policies(); running != 2 || no != 1 {
+		t.Fatalf("started by hand: running %d, policy no %d", running, no)
+	}
+	h.e = again
+	res, _ = h.do(op("hold-5", agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE))
+	if r := res.GetStackStop(); res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED ||
+		!r.GetHeld() || r.GetHoldOperationId() != "hold-4" || len(r.GetStopped()) != 2 {
+		t.Fatalf("stop again: %v", res)
+	}
+	if running, no := policies(); running != 0 || no != 2 {
+		t.Fatalf("stopped again: running %d, policy no %d", running, no)
+	}
+	// The first hold still starts the whole stack, with the policies of before it.
+	res, _ = h.do(&agentv1.Operation{OperationId: "hold-6", Type: TypeStackStart, TypedParams: &agentv1.Operation_StackStart{
+		StackStart: &agentv1.StackStartParams{StackKey: key, Mode: agentv1.StackStartMode_STACK_START_MODE_HELD,
+			HoldOperationId: "hold-4", RestoreRestartPolicy: true, HealthTimeoutS: 60}}})
+	if !res.GetStackStart().GetHealthy() || again.Held(key) {
+		t.Fatalf("start: %v", res)
+	}
+	if running, no := policies(); running != 2 || no != 0 {
+		t.Fatalf("started: running %d, policy no %d", running, no)
 	}
 }

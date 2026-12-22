@@ -25,6 +25,7 @@
     "round_summary",
     "stack_not_restarted",
     "stack_running_on_left_node",
+    "stack_running_on_two_nodes",
     "stack_skipped_node_unreachable",
     "unknown_copy"
   ],

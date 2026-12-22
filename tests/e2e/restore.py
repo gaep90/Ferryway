@@ -14,7 +14,10 @@ Acceptance tests of phase 1 closed here, with real containers only:
     engine) by the agent's Compose route; it runs healthy there with identical files (named
     volume and bind folder at its path), the old node's containers stay stopped, the stack
     belongs to the new node, a remnant is recorded on the old one, and the next backup runs
-    on the new node into the same repository;
+    on the new node into the same repository; the old stack started again on the old node, by
+    ``docker start``, by a redeploy that creates its containers again and by a power loss of
+    the node, is stopped there each time, with the restart policies at "no" and the new node
+    untouched;
   - with Portainer: a Portainer CE server is then started in the new node's engine and
     registered, and a second Compose stack (one file, a named volume only, so Portainer can
     express it) moves there by the Portainer route: the stack is created in Portainer, runs
@@ -31,6 +34,7 @@ from typing import Any
 from backup import (
     BAPP,
     BAPP_BIND,
+    BAPP_DIR,
     BAPP_VOLUME,
     DEFINITION_CANARY,
     FINAL,
@@ -47,7 +51,7 @@ from backup import (
     started_at,
     wait_final,
 )
-from fwe2e import BUSYBOX_IMAGE, E2EError, Engine, ensure_images, env, log, wait_for
+from fwe2e import BUSYBOX_IMAGE, E2EError, Engine, ensure_images, env, log, sh, wait_for
 from fwportainer import Portainer
 from stage4 import detail, run_inventory, wait_read_done
 
@@ -329,6 +333,68 @@ def check_p13_agent(
     assert op["state"] == "succeeded" and op["node_id"] == e.id, (op["state"], op["node_id"])
     assert repository_of(ctx, key) == repo, "a new repository after the move"
     log("P13: the next backup ran on node E into the same repository")
+    check_remnant_stopped_again(ctx, c, e)
+
+
+def check_remnant_stopped_again(ctx: Ctx, c: Node, e: Node) -> None:
+    """The stack never runs on two nodes: started again on the node the restore moved it from,
+    it is stopped there every time: after ``docker start``, after a redeploy (new containers,
+    their own restart policy) and after a power loss of the node with the redeployed stack
+    running (Docker starts it at boot; the inventory of the agent's new connection shows it)."""
+    key = f"compose:{BAPP}"
+    on_e = started_at(e.engine, key)
+
+    def stops() -> list[dict[str, Any]]:
+        query = f"type=stack.stop&stack_id={ctx.stacks[key]}&node_id={c.id}&limit=200"
+        items: list[dict[str, Any]] = ctx.api.call("GET", f"/operations?{query}")["items"]
+        return items
+
+    def redeploy() -> None:
+        before = set(c.engine.docker("ps", "-aq", "--no-trunc").stdout.split())
+        up = "/usr/local/bin/docker-compose up -d --force-recreate --quiet-pull --wait"
+        c.engine.exec("sh", "-c", f"cd {BAPP_DIR} && {up}")
+        assert set(c.engine.docker("ps", "-aq", "--no-trunc").stdout.split()) - before
+        # The fixture has no restart policy (backup.py); a real stack has one.
+        names = sorted(stack_containers(c.engine, key))
+        c.engine.docker("update", "--restart", "unless-stopped", *names)
+
+    for how in ("docker start", "a redeploy", "a redeploy and a power loss"):
+        done = len(stops())
+        if how == "docker start":
+            c.engine.docker("start", *sorted(stack_containers(c.engine, key)))
+        else:
+            redeploy()
+        running = [n for n, st in stack_containers(c.engine, key).items() if st["Running"]]
+        assert running, f"nothing runs on node C after {how}"
+        if "power loss" in how:
+            sh("docker", "kill", c.engine.name)
+            sh("docker", "start", c.engine.name)
+        else:
+            run_inventory(ctx.api, c.id)
+
+        def stopped(done: int = done) -> bool:
+            ops = stops()
+            return len(ops) > done and all(op["state"] in FINAL for op in ops)
+
+        wait_for(f"the old stack to be stopped again after {how}", stopped, 240, every=1)
+        op = stops()[0]
+        assert op["state"] == "succeeded", (how, op["state"], op["failure_reason"])
+        states = stack_containers(c.engine, key)
+        assert not any(st["Running"] for st in states.values()), (how, states)
+        fmt = "{{.HostConfig.RestartPolicy.Name}}"
+        found = c.engine.docker("inspect", "-f", fmt, *sorted(states)).stdout.split()
+        assert set(found) <= {"no"}, (how, found)
+        log(f"the old stack runs again on node C ({how}): stopped, {len(running)} containers")
+    assert started_at(e.engine, key) == on_e, "node E was touched"
+    assert healthy(e.engine, key), stack_containers(e.engine, key)
+    events = [
+        a["event"]
+        for state in ("open", "closed")
+        for a in ctx.api.call("GET", f"/alerts?state={state}&limit=200")["items"]
+        if a["stack_id"] == ctx.stacks[key]
+    ]
+    assert "stack_running_on_left_node" in events, events
+    assert "stack_running_on_two_nodes" not in events, events
 
 
 def register_portainer(ctx: Ctx, e: Node) -> tuple[Portainer, int]:
