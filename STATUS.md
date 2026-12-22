@@ -255,9 +255,11 @@ integration").
     The lookups now read in a deferred transaction (regression test fails without it). That an
     exception while routing a frame ended the whole channel is fixed too (22 Dec, below).
   - **The stall under load: fixed on branch `fix-stall`, merged here on 22 Dec** (reads queued at
-    SQLite's write lock, work done on the event loop, heaps that grew from test to test). The
-    setup waits of `aa33401` and the slow-hashing bound of `3a8e0d1` are back to 5 s and 0.3 s;
-    the full suites have not run on the merge yet. What was seen on 16 Dec: the restic runs 1–3 each failed a
+    SQLite's write lock, work done on the event loop, heaps that grew from test to test; "Slowness
+    under load", below). The setup waits of `aa33401` are back to 5 s. The slow-hashing check of
+    `3a8e0d1`, back at 0.3 s, failed again (0.39 s; measured: only CPU time and waits for a CPU,
+    no wait at the write lock), so it now checks the order of the steps and no seconds. The full
+    suites have not run on the merge yet. What was seen on 16 Dec: the restic runs 1–3 each failed a
     different set of tests, nearly all waits running out (5 s setup waits for the definition
     reads, a 20 s restore pump) or a background sweep acting during a slow test, at load average
     9–13. The two py-test setup timeouts of the first pass are of the same kind: the idle
@@ -319,6 +321,61 @@ integration").
   both directions (`./dev go-it-migration-cross`); a restart never undoes a relocate stop;
   `stack.remove` stays inside its stack; `restore.stack.check` goes on without the images. Not
   tried: a physical switch, a real host reboot, a node with a system containerd.
+
+## Slowness under load (22 Dec, branch `fix-stall`, merged into `p2-integration` only)
+The waits that ran out on a loaded machine (the "open" stalls below) had these causes:
+
+- **Tests kept old applications alive.** SQLAlchemy caches compiled statements on the mapped
+  classes, and the PostgreSQL dialect its reflection queries, per engine; each test makes an
+  engine. A worker grew to 1.6 million objects (SQLite) and 2.1 million (PostgreSQL), and one
+  full garbage collection stopped the event loop for up to 8.5 s. Both caches are cleared after
+  each test (`tests/conftest.py`); a worker stays below
+  135,000 objects, besides about 300,000 (modules, collected tests) the collector now skips.
+- **Reads queued at SQLite's write lock** (product). Every transaction took it, and the queue
+  opened before the `COMMIT` had run. GET requests, lookups and the first look of the periodic
+  checks now use `read_session`; the queue opens after the `COMMIT`. A session's last use is
+  written at most once a minute.
+- **Idle sweeps took the write lock** every few seconds, and Portainer matching before every
+  definition read (product). They read first and write only when there is something to do.
+- **File work on the event loop** (product): the time zone check read about 500 files at each
+  call; the key files were synced there. Now read once at start, and written in a thread.
+
+Review of the branch: a decision made on a read without the lock is checked again in the
+transaction that writes, or was already a separate transaction; PostgreSQL never had that lock,
+so its reads did not change. Two defects of the branch itself found and fixed: a master key write
+cancelled twice left the file behind (the next try answered "already exists"), and the unlink of
+a stack from Portainer no longer checked that the stack was still matched.
+
+Full runs, 2 workers, 6 busy processes beside them and other work on the machine:
+
+| | restic, before | restic, after | PostgreSQL, before | PostgreSQL, after |
+| --- | --- | --- | --- | --- |
+| Commit | 6b5f728 | d2e6f35 | 6b5f728 | d2e6f35 |
+| Result | **8 failed**, 1317 passed, 7 skipped | 1335 passed, 7 skipped | **2 failed**, 1287 passed, 43 skipped | 1298 passed, 44 skipped |
+| Duration | 58 min 54 s | 35 min 38 s | 39 min 8 s | 30 min 6 s |
+| Mean load average | 23.7 | 20.6 | 20.3 | 17.0 |
+| Longest full collection | 8.5 s | 2.0 s | 6.1 s | 1.5 s |
+| Full collections over 1 s | 67 | 13 | 61 | 7 |
+| Time waited to begin a transaction (SQLite) | 4568 s | 901 s | – | – |
+
+- The load was a little lower in the runs after, and part of the gain on SQLite is not the
+  product: `/tmp` of the test container is now in memory, so a commit no longer waits for the
+  disk (1229 s of commits before, 61 s after). The product still syncs every commit.
+- The 10 failures before were all waits that ran out. In the failing wait, 5 had a full
+  collection of 3.3 to 7.1 s, 3 had only queues at the write lock (5.9 to 17 s in all) and short
+  stops of the loop. `test_in_place_data_failure_restarts_the_stack` was the queue's own 5 s limit
+  ("database is locked"). `test_cancel_before_the_portainer_create_wins` ran out too, but the
+  measuring plugin failed at that point, so its cause is not recorded.
+- An earlier pair of runs (178557b, load about 10) also passed: 1333 and 1296 tests.
+- py-lint clean on d2e6f35. Not run: py-test without restic, web, Go, e2e.
+
+Still open:
+- The restore of an installation from the catalog rebuilds the database in one write transaction
+  (6.9 s in one loaded run): three background checks gave up after 5 s with "database is locked",
+  logged it and go on at their next turn. The test passed.
+- Under this load the event loop still stops for up to 1.6 s (CPU shared by about 20 processes).
+- A GET that writes answers 500 (`ReadOnlyTransactionError`): new GET routes must use
+  `write_session` to record something. `v0-notices` conflicts with this branch in `dev`.
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
@@ -391,7 +448,8 @@ Failures in the first runs:
   it waited for the copy to turn ok, but the operation's metadata and close steps are set right
   after in their own transaction; it now waits for the close step too, as the data-copy test
   already did.
-- **Open:** `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files` on
+- **Probably explained, not reproduced** (22 Dec, above: full collections of up to 6 s on PostgreSQL):
+  `test_stacks_api.py::test_moved_definition_and_failed_helper_keep_files` on
   PostgreSQL: `wait_operation` timed out after 5 s with a single `GET /operations/...` in the log.
   Investigated about 55 min: only a freeze of the whole event-loop thread (GIL held, GC pause, or
   the process not scheduled) reproduces the signature; no lock, missed wake-up, connection or DNS
@@ -400,12 +458,12 @@ Failures in the first runs:
   average 5–9, wall-clock times): the heap of each worker process grows during the run (0.25 to
   1.27 million objects; not in step with the number of tests) and full collections late in a
   worker took 1–2 s, at most 3.4 s (PostgreSQL run); 35–39 tests per suite had one over 1 s.
-  A single-process run was not measured. Next: measure it there and find what each test leaves
-  alive.
-- **Open:** `test_backup.py::test_orphan_scan_after_purge` (parallel SQLite run, 15 Dec): the
+  What each test left alive was found on 22 Dec.
+- **Probably the same causes** (22 Dec, above), not reproduced:
+  `test_backup.py::test_orphan_scan_after_purge` (parallel SQLite run, 15 Dec): the
   second agent session waited 5 s for the backup frame; the backup was accepted (202) but its
-  log has no "sent to node" line. A 1.39 s full collection happened in that test. Cause
-  unknown; 12 runs alone under CPU stress passed.
+  log has no "sent to node" line. A 1.39 s full collection happened in that test. 12 runs
+  alone under CPU stress passed.
 
 ## Overnight plan (10–11 Dec)
 - Wave A (parallel, separate worktrees): stage 5 destinations + data path; stage 7 alerts
@@ -419,10 +477,8 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. The open stalls above (PostgreSQL 15 Dec, real restic 16 Dec): find what each test leaves
-   alive (heap growth across tests, see the probe). The Python suites run in parallel since
-   15 Dec (4 workers: SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of
-   about 50–55 min each).
+1. Full suites and e2e on `p2-integration` after the merges of 22 Dec. The Python suites run in parallel since 15 Dec (4 workers:
+   SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
    codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
@@ -433,7 +489,7 @@ Failures in the first runs:
 5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
    e2e scenarios on the final images.
 
-## Owner questions (defaults adopted, 14–16 Dec)
+## Owner questions (defaults adopted, 14–22 Dec)
 Questions 1–3 of 15 Dec are decided (owner decisions of 15 Dec): the inherited in-place
 restore leaves the stack stopped; "Delete these copies" deletes the copies kept on an old
 destination; an emptied destination takes its copy history with it.
@@ -446,6 +502,10 @@ New (16 Dec):
 2. "Delete these copies" on a disabled or failing old destination: the API refuses it before
    the step-up code is spent (and the job checks again before rclone or restic), pointing to
    "Remove from catalog". Default: refused. Alternative: run it anyway.
+
+New (22 Dec):
+3. The last use of a web session is written at most once a minute, so the 30-minute idle end can
+   come up to a minute early, never late. Default: accepted.
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the
@@ -510,8 +570,8 @@ Still open from 14–15 Dec:
   can be deleted, its repository rows with it. Open: copy and verify speeds on remote
   destinations not measured; the one-sided CA list was not run against a TLS destination with
   rclone 1.76.1.
-- Test suites (15 Dec): the PostgreSQL unclosed `AsyncConnection` and the 5 s stall in
-  `test_stacks_api.py` ("Final test results"). Likely fixed (15 Dec): a subprocess
+- Test suites (15 Dec): the PostgreSQL unclosed `AsyncConnection` (fixed) and the 5 s stall in
+  `test_stacks_api.py` ("Slowness under load"). Likely fixed (15 Dec): a subprocess
   garbage-collected while running (seen in `test_destinations_api.py` and in the first parallel
   run, the leaking test not identified): a cancelled restic call left restic running and a
   cancelled `rclone.run` did not wait for rclone; the same warnings come from both without the

@@ -66,7 +66,8 @@ these columns.
 - `ExternalIdentity`: user_id, provider, subject (unique together) – empty, reserved for OIDC.
 - `LoginState`: user_id, failed_count, locked_until.
 - `MfaChallenge`: id, user_id, purpose (`login` | `enrol`), expires_at (5 min), attempts (max 5).
-- `Session`: id, user_id, token_hash (sha256, unique), created_at, last_used_at, idle timeout 30 min,
+- `Session`: id, user_id, token_hash (sha256, unique), created_at, last_used_at (written at most
+  once a minute, so the idle end can come up to a minute early), idle timeout 30 min,
   absolute max 12 h, ip, user_agent, revoked_at.
 - `Setting`: key (pk), value (JSON).
 - `AuditEntry`: id, at, actor (user id or `system`), actor_name, action (dotted, e.g. `user.create`),
@@ -179,7 +180,12 @@ Deviations from and additions to the contract above, as implemented in
   If setup is completed and the key file is missing, startup fails (`StartupError`).
 - Lease lost during heartbeat → the process sends itself SIGTERM.
 - SQLite: data dir created 0700; database file and `-wal`/`-shm`/`-journal` set to 0600.
-  Connections use `BEGIN IMMEDIATE` and `busy_timeout=5000`; the engine uses
+  Connections use `BEGIN IMMEDIATE` and `busy_timeout=5000`, in order of arrival within the
+  process; transactions that only read (every GET request, lookups, the first look of a periodic
+  check) use `read_session` (`db/engine.py`): a deferred `BEGIN` that neither takes nor waits for
+  the write lock, and a write in it is an error. A decision made on such a read is checked again
+  in the transaction that writes. A GET that must record something opens `write_session`
+  (`deps.py`). The engine uses
   `hide_parameters=True` so statement values never reach error messages.
 - PostgreSQL: no automatic copy before migrating; a warning is logged.
 - Backup file name: `{data_dir}/backups/ferryway-<UTC stamp>-<revision>.sqlite`, mode 0600,
