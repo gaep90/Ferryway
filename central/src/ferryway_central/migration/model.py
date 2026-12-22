@@ -85,7 +85,16 @@ STEPS: dict[str, tuple[str, ...]] = {
         "close",
         "rollback",
     ),
-    TYPE_RETURN: ("recheck", "copy", "stop_new", "switch_back", "start_old", "close"),
+    TYPE_RETURN: (
+        "recheck",
+        "stop_new",
+        "copy",
+        "data",
+        "switch_back",
+        "start_old",
+        "close",
+        "rollback",
+    ),
     TYPE_CLEANUP: ("recheck", "portainer", "remove", "close"),
 }
 
@@ -113,6 +122,13 @@ CLEANUP_QUEUE = timedelta(days=3650)
 """The cleanup waits for the old node as long as it takes (state ``cleaning``)."""
 ORIGIN_LOST = timedelta(days=1)
 """"Close without cleaning up": the old node unreachable for more than this."""
+ARRIVAL_LOST = timedelta(days=1)
+"""The new node counts as lost after this (owner question 55, as the old one)."""
+CENTRAL_UP = timedelta(minutes=15)
+"""How long the central must have been running before a node away counts as lost: after the
+central's own stop every node was last seen long ago."""
+PATIENT_START = timedelta(hours=12)
+"""How long the start that ends a rollback, or a return's way back, waits for its node."""
 INVENTORY_FRESH = timedelta(minutes=3)
 REQUEST_INVENTORY = timedelta(seconds=45)
 """Longest wait of a request (confirm, "start on the old node anyway") for a node's inventory,
@@ -152,6 +168,21 @@ FAILURE_REASONS = frozenset(
         "remnant_running",
         "queue_expired",
         "expired",
+        "final_copy_incomplete",
+        "origin_stop_unknown",
+        "items_changed",
+        "old_stack_running",
+        "origin_unreachable",
+        "origin_gone",
+        "origin_key_taken",
+        "arrival_unreachable",
+        "arrival_back",
+        "return_stop_failed",
+        "return_stop_unknown",
+        "return_copy_failed",
+        "return_data_failed",
+        "origin_start_failed",
+        "remove_failed",
     }
 )
 
@@ -161,7 +192,10 @@ CAN_FLAGS = (
     "switch",
     "confirm",
     "return",
+    "return_lost",
+    "start_new",
     "start_origin",
+    "start_origin_lost",
     "arrival_stop",
     "remove_prepared",
     "close",

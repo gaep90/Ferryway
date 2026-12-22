@@ -1913,6 +1913,11 @@ const it: MessageSchema = {
       portainer_deploy_unknown: "Alla fine dell'attesa Portainer stava ancora distribuendo lo stack sul nuovo nodo: potrebbe ancora partire lì, quindi Ferryway non lo ha avviato su {node}. Controlla lo stack in Portainer, poi usa la pagina della migrazione.",
       stop_outcome_unknown: "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
       start_origin_not_healthy: "Lo stack è stato avviato su {node} dalla pagina della migrazione, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+      return_stop_unknown: "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto, mentre lo stack tornava sul vecchio nodo. Lo stack potrebbe essere fermo su entrambi i nodi: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
+      arrival_not_healthy: "Il ritorno sul vecchio nodo non è riuscito. Lo stack è stato riavviato su {node}, ma non tutti i container sono diventati sani. Controllali lì; dalla pagina della migrazione puoi avviarlo di nuovo.",
+      origin_waiting: "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
+      arrival_waiting: "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
+      recovery_hold: "Il catalogo è stato ripristinato mentre una migrazione di questo stack era in corso, quindi Ferryway ha chiuso quel passo senza toccare i nodi. Lo stack potrebbe essere fermo su {node}: controllalo lì, poi usa la pagina della migrazione.",
     },
     checkReasons: {
       check_errors: "Il controllo ha trovato {num_errors} errori nei dati del repository. Vedi il repository nella pagina Destinazioni.",

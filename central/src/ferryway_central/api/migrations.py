@@ -71,6 +71,12 @@ class NameIn(Input):
 class ReturnIn(Input):
     name: str = Field(max_length=255)
     copy_first: bool = True
+    arrival_lost: bool = False
+
+
+class StartOriginIn(Input):
+    name: str = Field(max_length=255)
+    arrival_lost: bool = False
 
 
 class RemoveIn(Input):
@@ -264,11 +270,44 @@ async def go_back(
     await _check_name(db, mig, body.name)
     step_up = await require_step_up(request, db, admin, keys)
     await db.commit()
-    confirm = _Confirm(request, admin, "migration.return", step_up, copy_first=body.copy_first)
+    confirm = _Confirm(
+        request,
+        admin,
+        "migration.return",
+        step_up,
+        copy_first=body.copy_first,
+        arrival_lost=body.arrival_lost,
+    )
     op_id = await service.start_stretch(
-        migration_id, m.TYPE_RETURN, str(admin.id), copy_first=body.copy_first, confirm=confirm
+        migration_id,
+        m.TYPE_RETURN,
+        str(admin.id),
+        copy_first=body.copy_first,
+        arrival_lost=body.arrival_lost,
+        confirm=confirm,
     )
     return Started(operation_id=op_id)
+
+
+@router.post("/migrations/{migration_id}/start-new", status_code=status.HTTP_202_ACCEPTED)
+async def start_new(
+    migration_id: UUID,
+    body: NameIn,
+    request: Request,
+    admin: AdminUser,
+    db: Db,
+    service: Migrations,
+    keys: Keys,
+) -> Started:
+    """Start the stack on the new node again after a return that left it stopped there."""
+    mig = await _row(db, migration_id)
+    await _check_name(db, mig, body.name)
+    step_up = await require_step_up(request, db, admin, keys)
+    await db.commit()
+    confirm = _Confirm(request, admin, "migration.start_new", step_up)
+    return Started(
+        operation_id=await service.start_new(migration_id, str(admin.id), confirm=confirm)
+    )
 
 
 @router.post("/migrations/{migration_id}/confirm", status_code=status.HTTP_202_ACCEPTED)
@@ -341,7 +380,7 @@ async def close_without_cleanup(
 @router.post("/migrations/{migration_id}/start-origin", status_code=status.HTTP_202_ACCEPTED)
 async def start_origin(
     migration_id: UUID,
-    body: NameIn,
+    body: StartOriginIn,
     request: Request,
     admin: AdminUser,
     db: Db,
@@ -352,9 +391,13 @@ async def start_origin(
     await _check_name(db, mig, body.name)
     step_up = await require_step_up(request, db, admin, keys)
     await db.commit()
-    confirm = _Confirm(request, admin, "migration.start_origin", step_up)
+    confirm = _Confirm(
+        request, admin, "migration.start_origin", step_up, arrival_lost=body.arrival_lost
+    )
     return Started(
-        operation_id=await service.start_origin(migration_id, str(admin.id), confirm=confirm)
+        operation_id=await service.start_origin(
+            migration_id, str(admin.id), confirm=confirm, arrival_lost=body.arrival_lost
+        )
     )
 
 

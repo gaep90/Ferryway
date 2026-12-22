@@ -508,7 +508,7 @@ class ChildLifecycle:
                 op.params = {
                     **(op.params or {}),
                     "retry_at": (now + m.BUSY_RETRY).isoformat(),
-                    "queue_deadline": (now + m.BUSY_RETRY + m.DELIVERY).isoformat(),
+                    "queue_deadline": self._queue_until(op, now + m.BUSY_RETRY + m.DELIVERY),
                 }
                 await data_grants.end_for_operation(db, op.id, GrantEndReason.CANCELLED, now)
                 await db.commit()
@@ -739,6 +739,12 @@ class ChildLifecycle:
         """A hold reported by the agent (released by itself, or found running)."""
 
     @staticmethod
+    def _queue_until(op: Operation, until: datetime) -> str:
+        """The new queue deadline: never earlier than the one the child was made with."""
+        text = (op.params or {}).get("queue_deadline")
+        return max(until, datetime.fromisoformat(text) if text else until).isoformat()
+
+    @staticmethod
     def _admission_over(op: Operation, now: datetime) -> bool:
         return op.deadline_at is not None and now > op.deadline_at + m.ADMISSION_GRACE
 
@@ -748,7 +754,7 @@ class ChildLifecycle:
         op.sent_at = None
         op.unknown_since = None
         op.detail = "resent: the node had not received it"
-        op.params = {**(op.params or {}), "queue_deadline": (now + m.DELIVERY).isoformat()}
+        op.params = {**(op.params or {}), "queue_deadline": self._queue_until(op, now + m.DELIVERY)}
         op.deadline_at = now + m.DELIVERY
         if op.parent_id is None:
             await locks.release(db, op.id)

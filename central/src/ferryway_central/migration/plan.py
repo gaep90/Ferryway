@@ -138,6 +138,36 @@ def prepared(ledger: list[dict[str, Any]] | None) -> dict[str, Any] | None:
     return out
 
 
+def hold_of(result: dict[str, Any] | None, operation_id: Any) -> str:
+    """The hold a RELOCATE stop left: the first one's id when the stack was already held (the
+    agent stops it again under that hold), else the operation's own."""
+    return str((result or {}).get("hold_operation_id") or operation_id)
+
+
+def policies_of(result: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """The restart policies a stop replaced with "no", as a start wants them back."""
+    return [
+        {k: p.get(k) for k in ("container", "name", "max_retries")}
+        for p in (result or {}).get("previous_policies") or []
+    ]
+
+
+def containers_in(inventory: dict[str, Any], keys: set[str]) -> list[dict[str, Any]]:
+    return [
+        c
+        for s in inventory.get("stacks") or []
+        if s.get("key") in keys
+        for c in s.get("containers") or []
+    ]
+
+
+def runs(inventory: dict[str, Any], keys: set[str]) -> bool:
+    """A container of one of ``keys`` runs on the node."""
+    return any(
+        str(c.get("state")) in ("running", "restarting") for c in containers_in(inventory, keys)
+    )
+
+
 # --- can flags --------------------------------------------------------------------------------
 
 
@@ -152,6 +182,9 @@ def can_flags(
     create_sent: bool = False,
     has_prepared: bool = False,
     origin_lost: bool = False,
+    arrival_lost: bool = False,
+    origin_down: bool = False,
+    arrival_down: bool = False,
     cleanup_failed: bool = False,
     unknown_child: bool = False,
     standalone_open: bool = False,
@@ -159,10 +192,13 @@ def can_flags(
     """The actions the page offers (computed here, never by the web). False for observers;
     while the central is held after a recovery, only "start on the old node anyway" (the
     stack on the new node may then be the live one: never stopped from here).
-    ``standalone_open``: a "start on the old node" or "retry the stop on the new node" of
-    this migration has no outcome yet."""
+    ``standalone_open``: a start or a stop asked for by an administrator (old or new node) has
+    no outcome yet; ``origin_down`` / ``arrival_down``: the last start on that node did not end
+    well (:data:`origin_healthy <ferryway_central.migration.back>`); ``arrival_lost``: the new
+    node is revoked, deleted or away for more than a day."""
     idle = state in (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value)
     waiting_portainer = phase == "waiting_portainer"
+    waiting = state == S.PENDING_CONFIRMATION.value and not stretch_open and not standalone_open
     flags = {
         "cancel": (
             state in (S.CHECKING.value, S.SWITCH_CHECKING.value, S.PRECOPYING.value)
@@ -175,17 +211,31 @@ def can_flags(
                 )
             )
         ),
-        "precopy": idle and not stretch_open,
-        "switch": state in (S.PRECOPIED.value, S.ROLLED_BACK.value) and not stretch_open,
-        "confirm": state == S.PENDING_CONFIRMATION.value and not stretch_open,
-        "return": state == S.PENDING_CONFIRMATION.value and not stretch_open,
-        "start_origin": state == S.ROLLBACK_FAILED.value and not standalone_open,
+        "precopy": idle and not stretch_open and not origin_down and not standalone_open,
+        "switch": state in (S.PRECOPIED.value, S.ROLLED_BACK.value)
+        and not stretch_open
+        and not origin_down
+        and not standalone_open,
+        "confirm": waiting and not arrival_lost,
+        "return": waiting and not arrival_lost,
+        "return_lost": waiting and arrival_lost,
+        "start_new": waiting and arrival_down and not arrival_lost,
+        "start_origin": not standalone_open
+        and not stretch_open
+        and (
+            state == S.ROLLBACK_FAILED.value
+            or (state in (S.ROLLED_BACK.value, S.RETURNED.value) and origin_down)
+        ),
+        "start_origin_lost": state == S.ROLLBACK_FAILED.value
+        and arrival_lost
+        and not standalone_open,
         "arrival_stop": state == S.ROLLBACK_FAILED.value and not standalone_open,
         "remove_prepared": has_prepared
         and not stretch_open
         and (state in FINAL_STATES or state == S.ROLLED_BACK.value)
         and state != S.CLOSED.value,
-        "close": state in (S.PENDING_CONFIRMATION.value, S.CLEANING.value) and origin_lost,
+        "close": state in (S.PENDING_CONFIRMATION.value, S.CLEANING.value, S.ROLLBACK_FAILED.value)
+        and origin_lost,
         "retry": state in (S.CANCELLED.value, S.FAILED.value, S.RETURNED.value),
         "retry_cleanup": state == S.CLEANING.value and cleanup_failed and not stretch_open,
         "portainer_retry": waiting_portainer,

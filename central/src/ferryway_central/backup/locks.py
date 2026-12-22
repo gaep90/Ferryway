@@ -90,11 +90,16 @@ async def try_acquire(
 
 
 async def release(
-    db: AsyncSession, operation_id: UUID, resource: LockResource | None = None
+    db: AsyncSession,
+    operation_id: UUID,
+    resource: LockResource | None = None,
+    resource_id: UUID | None = None,
 ) -> None:
     stmt = delete(ResourceLock).where(ResourceLock.operation_id == operation_id)
     if resource is not None:
         stmt = stmt.where(ResourceLock.resource_type == resource.value)
+    if resource_id is not None:
+        stmt = stmt.where(ResourceLock.resource_id == resource_id)
     await db.execute(stmt)
 
 
