@@ -367,7 +367,7 @@ def go_rows(root: Path, licence: Callable[[str, str], str]) -> list[Row]:
 # --- libraries inside the programs and the wheels --------------------------------------------
 
 # Python packages whose wheels hold native libraries under other licences than their own.
-NATIVE_WHEELS = ("cryptography", "psycopg-binary")
+NATIVE_WHEELS = ("argon2-cffi-bindings", "cryptography", "psycopg-binary")
 # Pinned image of each Go program, as in the Dockerfiles, and its main package.
 PROGRAMS = {
     "restic": ("restic/restic:{}", "github.com/restic/restic/"),
@@ -856,9 +856,10 @@ def render(
         "no dev extra).\n",
         _table(python_rows(root, python_licence)),
         "## Native libraries inside the Python wheels (central)\n",
-        "Libraries that `psycopg-binary` carries in `site-packages/psycopg_binary.libs/` and "
-        "`cryptography` in its extension module, with the platform where the two image "
-        f"architectures differ. `{DOC_DIR}/third-party/<package>-<version>/LIBRARIES` gives the "
+        "Libraries that `psycopg-binary` carries in `site-packages/psycopg_binary.libs/`, and "
+        "`cryptography` and `argon2-cffi-bindings` in their extension modules, with the platform "
+        "where the two image architectures differ. "
+        f"`{DOC_DIR}/third-party/<package>-<version>/LIBRARIES` gives the "
         "files, where each version comes from and the texts. **Not listed one by one**: the "
         "Rust crates compiled into `cryptography` and `pydantic-core`; the SBOM in the "
         "`.dist-info/sboms/` folder of each names them with their licences, without the texts.\n",

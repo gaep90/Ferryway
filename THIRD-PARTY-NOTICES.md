@@ -79,10 +79,11 @@ The packages of `central/uv.lock` installed in the central image (Linux, CPython
 
 ## Native libraries inside the Python wheels (central)
 
-Libraries that `psycopg-binary` carries in `site-packages/psycopg_binary.libs/` and `cryptography` in its extension module, with the platform where the two image architectures differ. `/usr/share/doc/ferryway/third-party/<package>-<version>/LIBRARIES` gives the files, where each version comes from and the texts. **Not listed one by one**: the Rust crates compiled into `cryptography` and `pydantic-core`; the SBOM in the `.dist-info/sboms/` folder of each names them with their licences, without the texts.
+Libraries that `psycopg-binary` carries in `site-packages/psycopg_binary.libs/`, and `cryptography` and `argon2-cffi-bindings` in their extension modules, with the platform where the two image architectures differ. `/usr/share/doc/ferryway/third-party/<package>-<version>/LIBRARIES` gives the files, where each version comes from and the texts. **Not listed one by one**: the Rust crates compiled into `cryptography` and `pydantic-core`; the SBOM in the `.dist-info/sboms/` folder of each names them with their licences, without the texts.
 
 | Component | Version | Licence | Where |
 | --- | --- | --- | --- |
+| Argon2 reference implementation | commit f57e61e | CC0-1.0 OR Apache-2.0 | `argon2-cffi-bindings` wheel |
 | OpenSSL | 4.1.1 | Apache-2.0 | `cryptography` wheel |
 | PostgreSQL libpq | 18.7 | PostgreSQL | `psycopg-binary` wheel |
 | OpenSSL | 3.5.10 | Apache-2.0 | `psycopg-binary` wheel |

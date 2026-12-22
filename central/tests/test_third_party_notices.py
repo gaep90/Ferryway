@@ -251,7 +251,9 @@ def test_images_carry_the_library_texts(notices: ModuleType) -> None:
     agent = (ROOT / "deploy/agent/Dockerfile").read_text()
     for dockerfile in (central, agent):
         assert f"COPY deploy/licenses/texts {doc}/texts\n" in dockerfile
-    for name, version in notices.wheel_pins(ROOT).items():
+    pins = notices.wheel_pins(ROOT)
+    assert set(pins) == {"argon2-cffi-bindings", "cryptography", "psycopg-binary"}
+    for name, version in pins.items():
         folder = f"{name}-{version}"
         assert f"COPY deploy/licenses/{folder} {doc}/{folder}\n" in central
 

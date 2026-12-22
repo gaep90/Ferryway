@@ -54,7 +54,7 @@ Both images carry Ferryway's `LICENSE` and `THIRD-PARTY-NOTICES.md` (repository 
 | Image | Folder | Content |
 | --- | --- | --- |
 | central | `restic-0.20.0/`, `rclone-1.76.1/` | from `deploy/licenses/`; `MODULES` lists the Go libraries inside the program |
-| central | `psycopg-binary-3.3.10/`, `cryptography-51.0.1/` | `LIBRARIES`: the native libraries inside the wheel |
+| central | `psycopg-binary-3.3.10/`, `cryptography-51.0.1/`, `argon2-cffi-bindings-26.2.0/` | `LIBRARIES`: the native libraries inside the wheel |
 | both | `texts/` | licence texts named by the `MODULES` and `LIBRARIES` files, each stored once |
 | central | `web/<package>@<version>/` | licence files of the npm packages of the interface (`tools/notices/web-licences.mjs`); a package that publishes none takes it from `deploy/licenses/npm/` |
 | agent | `restic-0.20.0/`, `compose-5.8.0/` | from `deploy/licenses/`, `MODULES` included |
@@ -77,8 +77,8 @@ npm package that publishes no licence file: the image build stops when one is mi
 `./dev notices-collect` reads the module list from the pinned programs themselves (`go version
 -m`, amd64 and arm64), takes the licence files of each module from the Go module proxy at the
 checksum recorded in the program, and rewrites `MODULES` and `texts/`. It stops at a licence it
-does not know. `LIBRARIES` is kept by hand: when the lock file moves `psycopg-binary` or
-`cryptography`, a test fails until a new folder lists what the new wheels hold (file names in
+does not know. `LIBRARIES` is kept by hand: when the lock file moves
+`psycopg-binary`, `cryptography` or `argon2-cffi-bindings`, a test fails until a new folder lists what the new wheels hold (file names in
 `psycopg_binary.libs/`, versions from the SBOM in the wheel's `.dist-info/sboms/` and from the
 build scripts of that release, as each `evidence` line says); `./dev notices-collect` then
 fetches the new texts.
