@@ -27,13 +27,15 @@ from tests.fake_portainer import CreatingPortainer, stack_record
 from tests.helpers import step_up
 from tests.migration_fixtures import copy_answer
 from tests.restore_fixtures import default_answer
-from tests.stage6 import call, runtime_of
+from tests.stage6 import META, call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     Env,
     Nodes,
     _unhealthy,
+    accept_all,
     c,
     env,
+    plan,
     post_pumping,
     precopied,
     pump,
@@ -461,6 +463,42 @@ def test_frame_routing_does_not_wait_for_the_write_gate(env: Env) -> None:
             await db.rollback()
 
     call(env.client, go)
+
+
+# --- the recreate asked before the stop ------------------------------------------------------
+
+
+def test_the_checks_ask_the_new_node_about_the_recreate(env: Env) -> None:
+    """Agent route: a definition the agent refuses to recreate is a red row while the stack
+    still runs, not a rollback after its stop. Other answers (an image the pre-copy will bring)
+    are not rows."""
+    answer = pb.RESTORE_FAILURE_IMAGE_UNAVAILABLE
+
+    def check(op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            restore_stack_check=pb.RestoreStackRecreateResult(failure=answer),
+        )
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={"restore.stack.check": check})
+        mid = plan(env, n)
+        [first] = n.b.of_type("restore.stack.check")
+        params = first.restore_stack_check
+        assert params.meta_snapshot_id == META and params.repository.password
+        assert not params.pull
+        recreate = [c for c in env.get(mid)["checks"] if c["check"] == "recreate"]
+        assert recreate and all(c["level"] != "red" for c in recreate), recreate
+        answer = pb.RESTORE_FAILURE_UNSAFE_SETTING
+        r = env.client.post(f"/api/v1/migrations/{mid}/check")
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: len(n.b.of_type("restore.stack.check")) == 2)
+        pump(n.agents, lambda: env.get(mid)["state"] == "ready")
+        red = [c for c in env.get(mid)["checks"] if c["level"] == "red"]
+        assert [(c["check"], c["outcome"]) for c in red] == [("recreate", "unsafe_setting")]
+        accept_all(env, mid)
+        r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
+        assert r.status_code == 409, r.text
 
 
 # --- a step whose end could not be stored ---------------------------------------------------

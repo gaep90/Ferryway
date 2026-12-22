@@ -32,6 +32,7 @@ moves from node F to node G (two node engines of their own, ``mnode`` and ``mnod
 Both nodes are environments of one Portainer CE (the server in node G's engine, local
 environment; a Portainer Agent in node F's engine, agent environment), as migration requires.
 The stack is created through Portainer on node F, so the switch takes the Portainer route.
+A second stack that Portainer cannot express only goes through the checks (agent route).
 """
 
 import json
@@ -45,6 +46,7 @@ from backup import (
     STEP_UP,
     Ctx,
     Node,
+    back_up,
     enrol,
     in_volume,
     prepare_stack,
@@ -52,12 +54,13 @@ from backup import (
     restic,
     stack_containers,
     started_at,
+    wait_final,
 )
 from fwe2e import BUSYBOX_IMAGE, ApiError, E2EError, Engine, ensure_images, env, log, sh, wait_for
 from fwportainer import Portainer, start_agent
 from restore import Tree, assert_same, folder_tree, healthy, volume_tree
 from rounds import ALL_DAYS, RUN_FINAL, round_time
-from stage4 import detail, run_inventory, wait_read_done
+from stage4 import detail, install_compose, run_inventory, wait_read_done
 
 MAPP = "fw-e2e-mapp"
 KEY = f"compose:{MAPP}"
@@ -74,6 +77,21 @@ MACVLAN_SUBNET = "192.0.2.0/24"  # RFC 5737
 FIXED_IP = "192.0.2.10"
 CONTROL = "fw-e2e-control"  # restart policy "always", stopped by hand (M5 positive control)
 PORTAINER_INSTANCE = "portainer-example-g"
+AAPP = "fw-e2e-aapp"
+AAPP_DIR = "/srv/fw-e2e/aapp"
+AAPP_COMPOSE = f"""# Ferryway end-to-end fixture (invented values): not expressible in Portainer.
+services:
+  app:
+    image: {BUSYBOX_IMAGE}
+    command: ["sleep", "86400"]
+    restart: always
+    stop_grace_period: 1s
+    env_file: app.env
+    volumes:
+      - adata:/data
+volumes:
+  adata:
+"""
 SETTLED = ("pending_confirmation", "rolled_back", "rollback_failed", "failed", "cancelled")
 
 
@@ -611,6 +629,39 @@ def check_confirm(
     log("M8: after the confirmation the old containers, volume and Portainer stack are gone")
 
 
+def check_agent_route(ctx: Ctx, f: Node, g: Node) -> None:
+    """A Compose stack Portainer cannot express (``env_file``): the checks ask node G what the
+    recreate would refuse (``restore.stack.check``) and it finds nothing. Checks only."""
+    key = f"compose:{AAPP}"
+    install_compose(f.engine, ctx.stack.project)
+    f.engine.write_file(f"{AAPP_DIR}/compose.yaml", AAPP_COMPOSE)
+    f.engine.write_file(f"{AAPP_DIR}/app.env", "GREETING=hello\n")
+    f.engine.exec("sh", "-c", f"cd {AAPP_DIR} && /usr/local/bin/docker-compose up -d --wait")
+    found = wait_for(
+        f"{AAPP} in node F's inventory",
+        lambda: (stacks := run_inventory(ctx.api, f.id)).get(key) and stacks,
+        90,
+        every=3,
+    )
+    stack_id = str(found[key]["id"])
+    prepare_stack(ctx, key, stack_id, ctx.destination)
+    wait_read_done(ctx.api, stack_id)
+    done = wait_final(ctx, back_up(ctx, key))
+    assert done["state"] == "succeeded", done
+    body = {"stack_id": stack_id, "target_node_id": g.id}
+    mid = str(ctx.api.call("POST", "/migrations", body)["migration_id"])
+    m = wait_state(ctx, mid, ("ready",), 300, stop=("failed", "cancelled"))
+    ids = rows(m)
+    assert ids.get("recreate.agent_route") == "yellow", ids
+    assert not [i for i, lvl in ids.items() if i.startswith("recreate.") and lvl == "red"], ids
+    checks = [c for c in m["children"] if c["type"] == "restore.stack.check"]
+    assert [(c["node_id"], c["state"]) for c in checks] == [(g.id, "succeeded")], brief(m)
+    ctx.api.call("POST", f"/migrations/{mid}/cancel")
+    assert get(ctx, mid)["state"] == "cancelled"
+    assert key not in run_inventory(ctx.api, g.id), "the checks created something on node G"
+    log("agent route: restore.stack.check ran on node G during the checks, nothing refused")
+
+
 def test_migration(ctx: Ctx, work: Path) -> None:
     t0 = time.monotonic()
     f, g, portainer, env_f, env_g = start_nodes(ctx, work)
@@ -659,4 +710,13 @@ def test_migration(ctx: Ctx, work: Path) -> None:
     check_m7(ctx, g, str(schedule["id"]), repo, before)
     check_m8_before(ctx, f, mid, ids, vol, portainer, env_f)
     check_confirm(ctx, f, g, mid, name, portainer, env_f)
+    check_agent_route(ctx, f, g)
+    # The snapshots of the exports and copies are the migration's, whenever an orphan scan (every
+    # 10 minutes) met them.
+    unknown = [
+        a
+        for a in ctx.api.call("GET", "/alerts?limit=100")["items"]
+        if a["event"] == "unknown_copy" and a["stack_id"] == stack_id
+    ]
+    assert not unknown, [a["params"] for a in unknown]
     log(f"migration checks took {time.monotonic() - t0:.0f}s")

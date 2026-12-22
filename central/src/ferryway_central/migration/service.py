@@ -98,6 +98,12 @@ _STRETCH_STATE = {
 }
 _FORWARD = frozenset({"stop", "final_copy", "data", "address_probe", "recreate", "health"})
 """Switch steps after which a central restart rolls back (design "Central restart")."""
+_CHECK_FACTS = {
+    m.TYPE_SOURCE_CHECK: "source",
+    m.TYPE_CHECK: "arrival",
+    rm.TYPE_STACK_CHECK: "stack",
+}
+"""The checks of phase A, in the order they run, and where their facts are kept."""
 _RECREATE_NOTHING = rm.RECREATE_NOTHING_CODES
 
 
@@ -670,8 +676,13 @@ class MigrationService(ChildLifecycle):
             facts = dict(pre.get("facts") or {})
             res = op.result or {}
             ok = op.status == OperationStatus.SUCCEEDED.value
-            key = "source" if op.type == m.TYPE_SOURCE_CHECK else "arrival"
-            if ok:
+            key = _CHECK_FACTS[op.type]
+            if key == "stack":
+                code = "none" if ok else failure_code(res)
+                facts[key] = {"failure": code}
+                if not ok:
+                    log.info("migration %s: stack check on the new node: %s", mid, code)
+            elif ok:
                 facts[key] = self._safe_facts(op.type, res)
             else:
                 code = (
@@ -682,12 +693,79 @@ class MigrationService(ChildLifecycle):
                     facts.setdefault("agent_too_old", []).append(str(op.node_id))
             pre["facts"] = facts
             mig.preflight = pre
-            next_check = key == "source" and ok
             await db.commit()
-        if next_check:
+        if key == "source" and ok:
             await self._arrival_check(mid)
-        else:
+        elif not (key == "arrival" and ok and await self._stack_check(mid)):
             await self.evaluate(mid)
+
+    async def _stack_check(self, mid: UUID) -> bool:
+        """``restore.stack.check`` on the arrival node, on the agent route: what the recreate
+        (C4) will refuse, asked while the stack still runs (design, checks table, ``recreate``).
+        It reads the definition from a copy's metadata snapshot, so it needs a copy of the
+        current version. False when there is none (before the first pre-copy of a stack never
+        copied) or on the Portainer route: nothing was sent.
+
+        Before the pre-copy it can stop at an image the node does not have yet; only
+        ``unsafe_setting`` and ``stack_exists`` become rows, every other answer is one the
+        other checks report or the pre-copy provides for. The checks after the pre-copy run
+        it again with everything in place."""
+        await self._stack_of(mid)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
+                return False
+            stack = await db.get(Stack, mig.stack_id)
+            repo = await self._repository(db, mig.stack_id)
+            version = await bundles.latest(db, mig.stack_id)
+            if repo is None or repo.status != RepositoryStatus.READY.value or version is None:
+                return False
+            bundle = await self._bundle(db, mig.stack_id)
+            kind = stack.kind if stack else "compose"
+            if rplan.portainer_route(bundle, kind)[0]:
+                return False
+            source = rplan.agent_route(bundle)
+            del bundle
+            snapshot = await db.scalar(
+                select(BackupCopy.meta_snapshot_id)
+                .where(
+                    BackupCopy.stack_id == mig.stack_id,
+                    BackupCopy.repository_id == repo.id,
+                    BackupCopy.status == CopyStatus.OK.value,
+                    BackupCopy.meta_snapshot_id.is_not(None),
+                    BackupCopy.definition_version_id == version.id,
+                )
+                .order_by(BackupCopy.created_at.desc())
+                .limit(1)
+            )
+            if not snapshot:
+                return False
+            op = await self.create_child(
+                db,
+                type_=rm.TYPE_STACK_CHECK,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=SYSTEM,
+                params={
+                    "generation": mig.generation,
+                    "repository_id": str(repo.id),
+                    "meta_snapshot_id": snapshot,
+                    "source": source,
+                    "pull": False,
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            pre = dict(mig.preflight or {})
+            pre["children"] = {**(pre.get("children") or {}), "stack": str(op.id)}
+            mig.preflight = pre
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return True
 
     def _safe_facts(self, type_: str, res: dict[str, Any]) -> dict[str, Any]:
         """The stored part of a check result: names, paths, ports, sizes, interfaces."""
@@ -920,6 +998,7 @@ class MigrationService(ChildLifecycle):
         mig.recreate_route = f["route"]
         mig.route_reason = f.get("route_reason")
         f["names_taken"] = taken
+        f["stack_check"] = (facts.get("stack") or {}).get("failure")
         f["drift"] = bool(stack and stack.definition_drift)
         f["platforms"] = (
             origin.architecture if origin else None,
@@ -4120,7 +4199,7 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
         if op is None or mig is None:
             return
-        if op.type in (m.TYPE_SOURCE_CHECK, m.TYPE_CHECK):
+        if op.type in _CHECK_FACTS:
             await self._check_done(mid, op)
         elif op.type == rm.TYPE_STACK_START and (op.params or {}).get("start_origin"):
             res = op.result or {}
@@ -4208,7 +4287,7 @@ class MigrationService(ChildLifecycle):
                     select(Operation).where(
                         Operation.migration_id == mig.id,
                         Operation.parent_id.is_(None),
-                        Operation.type.in_((m.TYPE_SOURCE_CHECK, m.TYPE_CHECK)),
+                        Operation.type.in_(tuple(_CHECK_FACTS)),
                         Operation.status.in_(ACTIVE),
                     )
                 ):
