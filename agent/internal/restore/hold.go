@@ -82,6 +82,11 @@ type holdRecord struct {
 	Running        []string        `json:"running,omitempty"` // relocate: found running (started by hand)
 	Containers     []holdContainer `json:"containers"`
 	HealthTimeoutS uint32          `json:"health_timeout_s,omitempty"`
+	// PolicyNo: the stop was asked to set every restart policy to "no" (finishRelocateStop).
+	PolicyNo bool `json:"policy_no,omitempty"`
+	// Undo: the start under way (State "starting") undoes a stop that did not end; it is not a
+	// stack.start of the central.
+	Undo bool `json:"undo,omitempty"`
 }
 
 func holdOf(en *backup.Entry) *holdRecord {
@@ -264,6 +269,7 @@ type releaseOutcome struct {
 func (e *Executor) releaseHold(ctx context.Context, en *backup.Entry, h *holdRecord, by string, restorePolicies bool,
 	fallback []*agentv1.RestoreContainerPolicy, health time.Duration, logf func(string, ...any)) releaseOutcome {
 	var out releaseOutcome
+	h.Undo = h.State == holdStopping || h.Undo && by != releasedByStart
 	h.State = holdStarting
 	if err := e.saveHold(en, h); err != nil {
 		e.log().Warn("hold not written", "operation_id", en.OperationID, "error", err.Error())
@@ -472,10 +478,13 @@ func (e *Executor) pruneRelocate(ctx context.Context, en *backup.Entry, h *holdR
 	}
 }
 
-// recoverHolds runs at agent start (before the channel opens): a stop the agent did not
-// finish is undone (what was stopped is started again, the policies put back) and fails;
+// recoverHolds runs at agent start (before the channel opens): an in-place stop the agent did
+// not finish is undone (what was stopped is started again, the policies put back) and fails;
 // an in-place hold is released at once (guaranteed restart); a start the agent did not
-// finish is completed; a relocate hold stays, its containers checked.
+// finish is completed; a relocate hold stays, its containers checked. A relocate stop the
+// agent did not finish, or was undoing (a node going down first refuses the Engine calls of
+// the stop), is finished, never undone: the stack may run on the other node, so an agent or
+// node restart never starts it here (docs/dev/phase2-agent-design.md, "Open points closed").
 func (e *Executor) recoverHolds(ctx context.Context) {
 	for _, en := range e.holdEntries() {
 		h := holdOf(en)
@@ -484,7 +493,10 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 		}
 		health := e.holdHealth(h)
 		switch {
-		case h.State == holdStopping:
+		case h.Purpose == purposeRelocate && (h.State == holdStopping || h.State == holdStarting && h.Undo) &&
+			en.Result == nil && e.finishRelocateStop(ctx, en, h):
+			e.finishHeldStop(en)
+		case h.State == holdStopping || h.State == holdStarting && h.Undo:
 			e.log().Warn("the agent restarted during a stack stop: starting it again", "operation_id", en.OperationID)
 			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: it is started again")
 			e.releaseHold(ctx, en, h, releasedByAgentStart, true, nil, health, nil)
@@ -504,6 +516,63 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 			e.pruneRelocate(ctx, en, h)
 		}
 	}
+}
+
+// finishRelocateStop completes a relocate stop an agent or node restart cut: the policies the
+// stop had not set yet, then every container that was running before it. After a node restart
+// Docker may have started those whose policy was not "no" yet; the others are down already and
+// count as stopped by the hold, so a later stack.start HELD starts them again. It reports false
+// when the Engine refuses a step: the caller then undoes the stop, which fails, and the central
+// starts nothing on the other node.
+func (e *Executor) finishRelocateStop(ctx context.Context, en *backup.Entry, h *holdRecord) bool {
+	e.log().Warn("the agent restarted during a relocate stop: finishing it", "operation_id", en.OperationID, "stack", en.StackKey)
+	e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: the stop is finished, nothing is started")
+	policyNo := h.PolicyNo
+	order := make([]*holdContainer, 0, len(h.Containers))
+	for i := range h.Containers {
+		c := &h.Containers[i]
+		policyNo = policyNo || c.PolicySet // an entry written before the field existed
+		if c.WasRunning {
+			order = append(order, c)
+		}
+	}
+	if policyNo {
+		for i := range h.Containers {
+			c := &h.Containers[i]
+			if !c.PolicySet {
+				c.PolicySet = true
+				if err := e.saveHold(en, h); err != nil {
+					c.PolicySet = false
+					return false
+				}
+			}
+			want := container.RestartPolicy{Name: container.RestartPolicyDisabled}
+			if _, err := e.API.ContainerUpdate(ctx, c.ID, client.ContainerUpdateOptions{RestartPolicy: &want}); err != nil && !cerrdefs.IsNotFound(err) {
+				e.log().Warn("restart policy not set", "operation_id", en.OperationID, "container", c.Name, "error_class", errClass(err))
+				return false
+			}
+		}
+	}
+	slices.SortStableFunc(order, func(a, b *holdContainer) int { return b.Order - a.Order }) // reverse start order
+	for _, c := range order {
+		if !c.StoppedByAgent {
+			c.StoppedByAgent = true
+			if err := e.saveHold(en, h); err != nil {
+				c.StoppedByAgent = false
+				return false
+			}
+		}
+		if h.StoppedAt.IsZero() {
+			h.StoppedAt = e.now()
+		}
+		// A container that is already stopped answers 304, no error.
+		if _, err := e.API.ContainerStop(ctx, c.ID, client.ContainerStopOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
+			e.log().Warn("container not stopped", "operation_id", en.OperationID, "container", c.Name, "error_class", errClass(err))
+			return false
+		}
+	}
+	h.State, h.Undo, h.HeldAt = holdHeld, false, e.now()
+	return e.saveHold(en, h) == nil
 }
 
 // finishHeldStop gives a stop that reached "held" without a journaled result (the agent

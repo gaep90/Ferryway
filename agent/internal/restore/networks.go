@@ -127,13 +127,18 @@ func runNetworkCreate(ctx context.Context, e *Executor, r *run, op *agentv1.Oper
 				opts.IPAM.Config = append(opts.IPAM.Config, cfg)
 			}
 		}
-		if _, err := e.API.NetworkCreate(ctx, p.GetName(), opts); err != nil {
+		made, err := e.API.NetworkCreate(ctx, p.GetName(), opts)
+		if err != nil {
 			if cerrdefs.IsConflict(err) || cerrdefs.IsAlreadyExists(err) {
 				return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_CONFLICT, "network: "+p.GetName())
 			}
 			return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_DOCKER, "network_create: "+p.GetName())
 		}
 		res.Created = true
+		if err := e.recordNetwork(made.ID); err != nil {
+			// Only the removal of leftovers needs the record: without it the network stays.
+			e.log().Warn("created network not recorded", "operation_id", r.id, "network", p.GetName(), "error", err.Error())
+		}
 		return out, nil
 	case err != nil:
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_DOCKER, "network_inspect: "+p.GetName())

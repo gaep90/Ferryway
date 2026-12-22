@@ -256,7 +256,7 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_HELD, "")
 	}
 	h := &holdRecord{Purpose: purposeName(p.GetPurpose()), State: holdStopping, IdleTimeoutS: p.GetHoldIdleTimeoutS(),
-		Containers: e.holdContainers(st)}
+		Containers: e.holdContainers(st), PolicyNo: p.GetSetRestartPolicyNo()}
 	if h.IdleTimeoutS == 0 {
 		h.IdleTimeoutS = uint32(defaultHoldIdle / time.Second)
 	}
@@ -272,6 +272,13 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_JOURNAL, "")
 	}
 	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "hold of %s written (%s)", st.Key, h.Purpose)
+	if relocate {
+		// From here an agent shutdown (docker stop, a node reboot) lets the stop go on, and what
+		// it does not finish the next start does (finishRelocateStop). A cancel by the central
+		// still undoes it.
+		e.keepOnShutdown(r.id)
+		defer e.keepOnShutdown("")
+	}
 	health := 5 * time.Minute
 	undo := func(code agentv1.StackFailure, what string) error {
 		r.logf(agentv1.LogLevel_LOG_LEVEL_WARN, "stop failed (%s): starting again what was stopped", strings.ToLower(code.String()))
