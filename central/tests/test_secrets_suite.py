@@ -275,6 +275,7 @@ def _harvest(body: Any, found: dict[str, list[str]]) -> None:
 
 # Required query parameters of GET routes; ``{name}`` takes an id the crawl has seen.
 CRAWL_QUERY = {
+    "/api/v1/migrations/targets": {"stack_id": "{stack_id}"},
     "/api/v1/restores/targets": {"stack_id": "{stack_id}", "mode": "new_volumes"},
     "/api/v1/schedules/preview": {"time": "02:30", "weekdays": "1"},
     "/api/v1/stacks/{stack_id}/definitions/{version}/diff": {"against": "{version}"},
@@ -934,7 +935,7 @@ REVEAL_RULE = rule(
 # GET routes the round flow has no ids for.
 ROUND_UNREACHED = {
     "/api/v1/portainer-instances/{instance_id}/environments",
-    # Phase 2: no migration in this flow (tests/test_migration_flow.py checks their secrets).
+    # Phase 2: no migration in this flow (tests/test_migration_secrets.py crawls with one).
     "/api/v1/migrations/{migration_id}",
 }
 
