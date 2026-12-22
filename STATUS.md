@@ -2,6 +2,20 @@
 
 Last updated: 2026-12-22
 
+## Where phase 2 stands (paused 22 Dec, 21:20 UTC)
+Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
+- Merged here: open points of central, agent and web; `fix-stall`.
+- Not merged, each ending with an untested "WIP" commit: `p2-fix-central` (return to the old node with
+  its data, ways out of a lost new node, second look at the old stack before the switch; other central
+  defects open), `p2-fix-agent` (nine defects closed), `p2-fix-web` (pages, manual, e2e steps, never run).
+- Next, in order: 1. finish the central defects; 2. merge the three branches and check every defect of
+  the review; 3. routes for plain Docker and Portainer; 4. backup of Portainer's configuration;
+  5. merge `main`; 6. one review; 7. full suites and e2e, once.
+- Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
+  two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
+  updates are suspended before the stop and restored at the end, else no switch; from Portainer to plain
+  Docker the agent recreates the stack and writes no Compose file.
+
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12
