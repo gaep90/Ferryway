@@ -21,7 +21,8 @@ import (
 // restart policy. stack.start releases it. A hold of purpose restore_in_place follows the
 // guaranteed-restart rule: the agent starts the stack by itself after hold_idle_timeout_s
 // with no long operation running, and at once when the agent starts. A relocate hold never
-// restarts by itself (a stack never runs on two nodes): its containers keep policy "no".
+// restarts by itself (a stack never runs on two nodes): its containers keep policy "no". A
+// relocate stop of a stack that runs again under such a hold stops it again (restop.go).
 
 const (
 	holdStopping = "stopping"
@@ -413,8 +414,13 @@ func (e *Executor) TickHolds(ctx context.Context) {
 			continue
 		}
 		if h.Purpose == purposeRelocate {
-			if prune {
-				e.pruneRelocate(ctx, en, h)
+			// With the slot, on a fresh read: a stack.stop or stack.start may have changed the
+			// hold since the list was read, and must not run while it is written here.
+			if slotID := "hold-prune:" + en.OperationID; prune && e.Slot.Acquire(slotID) {
+				if cur, ch := e.loadHold(en.OperationID); cur != nil && ch.State == holdHeld {
+					e.pruneRelocate(ctx, cur, ch)
+				}
+				e.Slot.Release(slotID)
 			}
 			continue
 		}
@@ -652,6 +658,9 @@ func (e *Executor) finishHeldStop(en *backup.Entry) {
 	}
 	res := &agentv1.StackStopResult{Failure: agentv1.StackFailure_STACK_FAILURE_NONE, Held: h.State != holdReleased,
 		PreviousPolicies: h.policies()}
+	if res.Held {
+		res.HoldOperationId = en.OperationID
+	}
 	for _, c := range h.Containers {
 		if c.StoppedByAgent {
 			res.Stopped = append(res.Stopped, c.Name)

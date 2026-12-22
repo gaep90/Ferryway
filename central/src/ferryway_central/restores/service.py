@@ -1867,8 +1867,11 @@ class RestoreService(ChildLifecycle):
             await self._fail(restore_id, reason, step_failed=True)
             return
         if step == "stop":
-            if ok:
-                held = bool(res.get("held"))
+            held = bool(res.get("held"))
+            if ok or held:
+                # Not ok but held: a relocate stop that failed partway under an earlier relocate
+                # hold (the agent starts nothing again there); the failure path below starts
+                # the origin through that hold.
                 stopped = list(res.get("stopped") or [])
                 policies = [
                     {
@@ -1883,7 +1886,7 @@ class RestoreService(ChildLifecycle):
                     r2 = await db.get(Restore, restore_id, with_for_update=True)
                     assert r2 is not None
                     if held:
-                        r2.stop_operation_id = child.id
+                        r2.stop_operation_id = _uuid(res.get("hold_operation_id") or "") or child.id
                     r2.previous_policies = {**(r2.previous_policies or {}), str(node): policies}
                     r2.stopped_containers = stopped
                     stopped_at = res.get("stopped_at_unix_ms")
@@ -1897,9 +1900,16 @@ class RestoreService(ChildLifecycle):
                             if stopped
                             else OriginAction.ALREADY_STOPPED.value
                         )
-                    await self._goto(db, r2, "data", done="stop")
+                    if ok:
+                        await self._goto(db, r2, "data", done="stop")
                     await db.commit()
-                if restarted or state.get("cancel_handled"):
+                if not ok:
+                    if restarted:
+                        reason = "central_restarted"
+                    else:
+                        reason = "cancelled" if cancelled else "origin_stop_failed"
+                    await self._fail_path(restore_id, reason, step_failed=True)
+                elif restarted or state.get("cancel_handled"):
                     await self._fail_path(
                         restore_id, "central_restarted" if restarted else "cancelled"
                     )
@@ -2969,6 +2979,8 @@ class RestoreService(ChildLifecycle):
         return frame
 
     def child_final(self, op_id: UUID, parent_id: UUID | None, restore_id: UUID | None) -> None:
+        if parent_id is None:
+            self.spawn(self._after_remnant_stop(op_id))  # its restore may be purged
         if restore_id is None:
             return
         if parent_id is None:
@@ -3001,6 +3013,49 @@ class RestoreService(ChildLifecycle):
             if not c.get("up")
         ]
         await alerts.stack_not_restarted(ref, down, "start_anyway_not_healthy")
+
+    async def _after_remnant_stop(self, op_id: UUID) -> None:
+        """The outcome of a remnant's stop (:meth:`stop_remnant`): anything but a success, an
+        outcome unknown for an hour included, raises the critical "may be running on two nodes";
+        a success closes it. No alert when the claim was closed meanwhile (the alert worker
+        closes an open one), nor for a stop the recovery hold never sent (stage 11: that central
+        leaves the stack running and says so)."""
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, op_id)
+            claim_id = _uuid(str((op.params or {}).get("remnant_claim") or "")) if op else None
+            if op is None or op.type != m.TYPE_STACK_STOP or claim_id is None:
+                return
+            claim = await db.get(StackKeyClaim, claim_id, with_for_update=True)
+            if (
+                claim is None
+                or claim.closed_at is not None
+                or (op.failure_reason == "central_restarted" and op.sent_at is None)
+            ):
+                return
+            stopped = op.status == OperationStatus.SUCCEEDED.value
+            if stopped:
+                claim.stopped_at = op.finished_at
+            ref = await self._claim_ref(db, claim, op_id)
+            await db.commit()
+        if stopped:
+            await self.runtime.restore_alerts.stack_stopped_on_left_node(ref)
+        else:
+            await self.runtime.restore_alerts.stack_running_on_two_nodes(ref)
+
+    @staticmethod
+    async def _claim_ref(
+        db: AsyncSession, claim: StackKeyClaim, operation_id: UUID | None = None
+    ) -> StackRef:
+        stack = await db.get(Stack, claim.stack_id)
+        node = await db.get(Node, claim.node_id)
+        return StackRef(
+            stack_id=claim.stack_id,
+            stack_name=stack.name if stack else None,
+            node_id=claim.node_id,
+            node_name=node.name if node else None,
+            restore_id=claim.restore_id,
+            operation_id=operation_id,
+        )
 
     async def child_accepted(self, op_id: UUID) -> None:
         """``restore.data`` accepted: from now on the volumes may be partly written."""
@@ -3295,6 +3350,7 @@ class RestoreService(ChildLifecycle):
             await self.purge(now)
         alerts = await self.sweep_children(now)
         for op, since in alerts:
+            await self._after_remnant_stop(op.id)
             async with self.runtime.session_factory() as db:
                 r = await db.get(Restore, op.restore_id) if op.restore_id else None
                 if r is None:
@@ -3583,15 +3639,7 @@ class RestoreService(ChildLifecycle):
                 if last is not None and now - last < m.REMNANT_RETRY:
                     return
                 self._held_remnants[claim_id] = now
-                stack = await db.get(Stack, claim.stack_id)
-                node = await db.get(Node, claim.node_id)
-                held_ref = StackRef(
-                    stack_id=claim.stack_id,
-                    stack_name=stack.name if stack else None,
-                    node_id=claim.node_id,
-                    node_name=node.name if node else None,
-                    restore_id=claim.restore_id,
-                )
+                held_ref = await self._claim_ref(db, claim)
                 await db.rollback()
                 await self.runtime.restore_alerts.stack_running_on_left_node(
                     held_ref, stopped=False
@@ -3643,17 +3691,7 @@ class RestoreService(ChildLifecycle):
                 },
                 now=now,
             )
-            claim.stopped_at = now
-            stack = await db.get(Stack, claim.stack_id)
-            node = await db.get(Node, claim.node_id)
-            ref = StackRef(
-                stack_id=claim.stack_id,
-                stack_name=stack.name if stack else None,
-                node_id=claim.node_id,
-                node_name=node.name if node else None,
-                restore_id=claim.restore_id,
-                operation_id=op.id,
-            )
+            ref = await self._claim_ref(db, claim, op.id)
             await audit.record(
                 db,
                 action="restore.remnant_stopped",

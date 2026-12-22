@@ -47,6 +47,7 @@ class EventId(enum.StrEnum):
     OPERATION_UNKNOWN = "operation_unknown"
     UNKNOWN_COPY = "unknown_copy"
     STACK_RUNNING_ON_LEFT_NODE = "stack_running_on_left_node"
+    STACK_RUNNING_ON_TWO_NODES = "stack_running_on_two_nodes"
     RESTORE_DATA_FAILED = "restore_data_failed"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
     RECOVERY_HOLD = "recovery_hold"
@@ -73,6 +74,10 @@ class Event:
 
 _TABLE = (
     Event(EventId.STACK_NOT_RESTARTED, Severity.CRITICAL),
+    # Not in the specification's table (stage 10, design point 31): the stop of a stack found
+    # running on the node it left did not succeed. Critical and lasting: "a stack never runs on
+    # two nodes" may be broken, with two diverging data sets, until somebody stops it.
+    Event(EventId.STACK_RUNNING_ON_TWO_NODES, Severity.CRITICAL),
     Event(EventId.INTEGRITY_CHECK_FAILED, Severity.CRITICAL),
     Event(EventId.RESTORE_TEST_FAILED, Severity.CRITICAL),
     Event(EventId.BACKUP_FAILED, Severity.HIGH),

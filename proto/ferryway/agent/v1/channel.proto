@@ -867,12 +867,12 @@ enum StackFailure {
   STACK_FAILURE_STACK_UNKNOWN = 2;    // no container of that key on the node
   STACK_FAILURE_DOCKER = 3;
   STACK_FAILURE_JOURNAL = 4;          // journal not written: nothing stopped
-  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again
+  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again (unless still held)
   STACK_FAILURE_POLICY = 6;           // restart policy not changed: nothing stopped
   STACK_FAILURE_START = 7;
   STACK_FAILURE_NOT_HEALTHY = 8;
   STACK_FAILURE_HOLD_NOT_FOUND = 9;   // HELD start with an unknown hold id (and no LISTED fallback)
-  STACK_FAILURE_HELD = 10;            // another hold already holds this stack
+  STACK_FAILURE_HELD = 10;            // another hold holds this stack (not RELOCATE under RELOCATE)
   STACK_FAILURE_CANCELLED = 11;
 }
 
@@ -890,9 +890,13 @@ message StackStopResult {
   repeated string stopped = 2;                          // stopped by this operation
   repeated string already_stopped = 3;
   repeated RestoreContainerPolicy previous_policies = 4;  // before SET_NO
-  bool held = 5;                                        // a hold now exists (id = this operation id)
+  bool held = 5;                                        // a hold exists: hold_operation_id, else this operation id
   repeated RestoreContainerState containers = 6;        // state at the end
   int64 stopped_at_unix_ms = 7;                         // first stop request, 0 when none
+  // The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
+  // it again under that first hold (its id, its previous policies), also when it fails partway.
+  // Empty from an older agent: this operation's id.
+  string hold_operation_id = 8;
 }
 
 enum StackStartMode {

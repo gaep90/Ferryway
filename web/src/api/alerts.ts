@@ -19,6 +19,7 @@ export type AlertEventId =
   | "catalog_copy_failed"
   | "recovery_hold"
   | "stack_running_on_left_node"
+  | "stack_running_on_two_nodes"
   | "restore_data_failed"
   | "copy_incomplete"
   | "destination_almost_full"

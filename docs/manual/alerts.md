@@ -27,6 +27,7 @@ the channels tab).
 | Event | Severity | When |
 | --- | --- | --- |
 | **Stack not running after an operation** | Critical | A stack did not come back healthy after a backup or a restore |
+| **Stack may be running on two nodes** | Critical | A stack was started again on a node it had left and Ferryway could not stop it there (or does not know whether it did). Stop it by hand on that node; Ferryway tries again after an hour. Closes when the stack no longer runs there |
 | **Integrity check failed** | Critical | A repository (or a catalog copy) failed its integrity check |
 | **Backup failed** | High | A backup of a stack failed (the reason is in the message) |
 | **Round skipped** | High | A round did not run at its time (central off or not working, rounds suspended, internal error) |

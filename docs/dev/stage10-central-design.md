@@ -337,6 +337,15 @@ owner decides otherwise.
     claim may be one the old central closed after the catalog copy. The alert is raised with the
     variant `held` ("left running until an administrator confirms that the old central is off"),
     at most once an hour per claim; no audit row, `stopped_at` stays empty.
+
+    **When that stop does not succeed** (fix of 22 Dec): failed, refused, never delivered, or its
+    outcome unknown for an hour. The central raises `stack_running_on_two_nodes` (critical,
+    lasting, one per stack and node left), also when the claim has no `restore_id`: the notice
+    "it is being stopped again" alone would be false. It is closed by a later stop that succeeds,
+    or by the alert worker once the node's last inventory shows nothing of the key running and
+    every policy "no", or the claim is closed ("Forget" closes it as no longer monitored). The
+    stop is tried again at the first inventory an hour after the failure. `stopped_at` is set
+    only when a stop succeeded.
 32. **Central restart.** At start, a `restore` parent left `running` waits until its current child
     has a final outcome (Resync or admin close), then takes the failure path of that step with
     reason `central_restarted`. It never moves forward on its own after a restart. The failure path
@@ -681,8 +690,9 @@ message StackStopResult {
   repeated string stopped = 2;                          // stopped by this operation
   repeated string already_stopped = 3;
   repeated RestoreContainerPolicy previous_policies = 4;  // before SET_NO
-  bool held = 5;                                        // a hold now exists (id = this operation id)
+  bool held = 5;                                        // a hold exists: hold_operation_id, else this operation id
   repeated RestoreContainerState containers = 6;        // state at the end
+  string hold_operation_id = 8;                         // the hold the stack is under (rule 1)
 }
 
 enum StackStartMode {
@@ -730,7 +740,18 @@ message StackHoldState {               // Resync, for every hold not yet release
    - An unknown `stack_key` on `stack.stop` is `STACK_UNKNOWN`. It is a successful "nothing to
      stop" when `purpose = RELOCATE` and `set_restart_policy_no` finds no container: the rollback
      gate and remnants rely on that.
-   - A stack with an active hold of another id fails `HELD`.
+   - A stack with an active hold of another id fails `HELD`, except a `RELOCATE` stop of a stack
+     under a `RELOCATE` hold (fix of 22 Dec). The stack was started again on a node it left
+     (`docker start`, a redeploy), and answering `HELD` left it running on two nodes. The agent
+     stops what runs under the first hold (`restop.go`):
+     - the policies the first stop saved stay; containers the hold does not know join it; one
+       created again is known by its name; every policy is set to "no";
+     - the merged hold is written before the first change and stays `held`: an agent or node
+       restart in the middle starts nothing, and the operation ends failed (`interrupted`);
+     - nothing is started again on an error or a cancel, and one container that cannot be stopped
+       does not keep the others running (`STOP`, with the names);
+     - the result has `held` and `hold_operation_id`, the first hold's id: a later `stack.start`
+       must name that one.
    - A `backup` of a held stack is refused `INVALID` (`stack_held`): a backup would start it again.
 2. **Stop.**
    - The journal entry `/state/journal/<id>.json` (kind `stack.hold`, state `stopping`) is written
@@ -739,7 +760,7 @@ message StackHoldState {               // Resync, for every hold not yet release
    - `set_restart_policy_no` is applied before the first stop, through the restore-policies record.
    - Then the stage 6 stop order runs.
    - A stop error starts again what was stopped, puts the policies back, releases the hold and
-     fails `STOP`.
+     fails `STOP` (not for a stop under an earlier `RELOCATE` hold, rule 1).
    - The state becomes `held` once all running containers are stopped. With nothing running, the
      hold is still created: it carries the policies and blocks backups.
 3. **Hold idle timeout (`RESTORE_IN_PLACE`).** The timer runs only while the agent's long-operation
@@ -764,6 +785,8 @@ message StackHoldState {               // Resync, for every hold not yet release
    - `HELD` reads the hold, puts back the policies when asked (journal first, `policies` as the
      fallback), and starts only the `stopped_by_agent` containers, in stage 6 order. It then waits
      for health on every non-one-off container of the stack and releases the hold.
+   - A hold that is gone (pruned: every container was created again) while a later `RELOCATE`
+     stop holds the key: that hold is used and released, so it does not outlive the start.
    - A missing hold with `containers` given behaves as `LISTED`. Without them it fails
      `HOLD_NOT_FOUND` and starts nothing.
    - `CHECK` changes nothing and waits for health.
@@ -1348,6 +1371,9 @@ and the web UI track. Decisions taken there:
    - `stack_running_on_left_node`: new stage 7 event, high, one-shot, key `stack:<id>`, node =
      the node the stack left, operation = the new `stack.stop`. Not in the specification's event
      table (owner question in the integration report; default: added).
+   - `stack_running_on_two_nodes` (22 Dec): critical, lasting, key `stack:<id>:node:<id>`, node =
+     the node the stack left, operation = the `stack.stop` that did not succeed (point 31).
+     `stack_stopped_on_left_node` closes it.
 3. **Stage 9:** `Runtime.copies_in_use = OpenRestoreCopies()` (`restores/service.py`), the set
    of `open_copies`. A started restore's copy is refused by a forget (`copy_in_use`) until its
    parent is final; a draft protects nothing.
