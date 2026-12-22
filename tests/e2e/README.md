@@ -331,3 +331,22 @@ even one whose key is built at run time), and in Italian on any text node or lab
 (code, the lines of an operation's log and the audit table's action codes excepted). The screens before sign-in (every setup wizard
 step, the "restore an existing installation" form, both sign-in steps) are checked the same way
 in Italian and English through the page's language switcher, without reloading the wizard.
+
+The walk also opens the migration pages: the list, the arrival node page (no other node here) and
+`/migrations/{id}` in every state of `web/e2e/migration-mock.ts` (checks with red and yellow rows,
+pre-copy, ready to switch, switching, rolled back, rollback failed, waiting for the confirmation,
+returned, closed...). Only the answer of that one route is invented: a real migration needs a
+second node, and `./dev e2e` makes it (`migration.py`).
+
+The same examples give the migration screenshots, without a central (not part of `./dev e2e-ui`):
+every state and the whole way from the stack page to the confirmation and to the return, on a
+desktop and a phone, in both languages. Each screen is also checked for missing texts, browser
+errors and a page wider than the window.
+
+```sh
+./dev web-build
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e FW_SHOTS_DIR=/shots \
+  -v <output directory>:/shots -v "$PWD:/src" -w /src/web \
+  mcr.microsoft.com/playwright:v1.65.2-noble \
+  npx playwright test --config e2e/migration-shots.config.ts
+```

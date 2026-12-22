@@ -5,7 +5,7 @@ import { Ban, Check } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 
-const props = defineProps<{ step: number; stopped?: boolean }>();
+const props = defineProps<{ step: number; stopped?: boolean; /** Every step is done. */ finished?: boolean }>();
 const { t } = useI18n();
 const NAMES = ["target", "checks", "precopy", "switch", "confirm"] as const;
 const current = computed(() => t(`migration.wizard.${NAMES[props.step - 1] ?? "target"}`));
@@ -23,15 +23,15 @@ const current = computed(() => t(`migration.wizard.${NAMES[props.step - 1] ?? "t
         :key="name"
         :class="[
           'inline-flex items-center gap-1 rounded-full px-3 py-1',
-          step === i + 1 ? (stopped ? 'bg-warning-soft text-warning-ink ring-1 ring-warning-line' : 'bg-primary text-primary-foreground') : 'bg-muted',
+          step === i + 1 && !finished ? (stopped ? 'bg-warning-soft text-warning-ink ring-1 ring-warning-line' : 'bg-primary text-primary-foreground') : 'bg-muted',
         ]"
-        :aria-current="step === i + 1 ? 'step' : undefined"
+        :aria-current="step === i + 1 && !finished ? 'step' : undefined"
         :data-testid="`migration-step-${name}`"
       >
-        <Check v-if="i + 1 < step" class="size-3.5" aria-hidden="true" />
+        <Check v-if="i + 1 < step || finished" class="size-3.5" aria-hidden="true" />
         <Ban v-if="stopped && step === i + 1" class="size-3.5" aria-hidden="true" />
         {{ i + 1 }}. {{ t(`migration.wizard.${name}`) }}
-        <span v-if="i + 1 < step" class="sr-only">({{ t("migration.wizard.done") }})</span>
+        <span v-if="i + 1 < step || finished" class="sr-only">({{ t("migration.wizard.done") }})</span>
         <span v-if="stopped && step === i + 1">({{ t("migration.wizard.stopped") }})</span>
       </li>
     </ol>

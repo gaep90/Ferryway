@@ -148,7 +148,7 @@ def test_portainer_rollback_deletes_the_stack_and_leaks_nothing(
         assert not (body["prepared"] or {}).get("portainer_stack")
         assert ("rolled_back", "not_healthy") in env.alerts.events
         # The create's body carries the definition's environment values: never stored,
-        # answered or logged (the generic crawl does not reach a migration).
+        # answered or logged (tests/test_migration_secrets.py scans everything else too).
         assert portainer.created[0]["env"][0]["value"] == sx.PORTAINER_ENV_SECRET
         texts = [
             env.client.get(f"/api/v1/migrations/{mid}").text,

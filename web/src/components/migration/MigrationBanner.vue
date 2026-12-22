@@ -32,14 +32,16 @@ const names = computed(() => ({
 }));
 const look = computed<{ variant: "info" | "success" | "warning" | "error"; text: string }>(() => {
   const s = props.migration.state;
-  if (!detail.value) return { variant: "info", text: t("migration.banner.attention") };
+  if (!detail.value) return { variant: s === "rollback_failed" ? "error" : "info", text: t(s === "rollback_failed" ? "migration.banner.stopped" : "migration.banner.opened") };
   if (s === "pending_confirmation") {
     return waitingLong(detail.value)
       ? { variant: "warning", text: t("migration.banner.pendingLong", names.value) }
       : { variant: "info", text: t("migration.banner.pending", names.value) };
   }
   if (s === "rollback_failed") return { variant: "error", text: t("migration.banner.stopped") };
-  if (s === "rolled_back") return { variant: "warning", text: t("migration.banner.attention") };
+  if (s === "rolled_back") return { variant: "warning", text: t("migration.banner.attention", names.value) };
+  // Nothing runs: the migration waits for the user.
+  if (s === "ready" || s === "precopied") return { variant: "info", text: t("migration.banner.toContinue", names.value) };
   return { variant: "info", text: t("migration.banner.running", names.value) };
 });
 </script>
