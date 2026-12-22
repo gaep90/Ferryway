@@ -4,6 +4,7 @@ stall under load, December 2026). Checked by what runs where, never by elapsed t
 import asyncio
 import gc
 import os
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from ferryway_central.config import Settings
 from ferryway_central.db.engine import is_sqlite
 from ferryway_central.db.models import UserSession
 from ferryway_central.schedule.times import known_zones
+from ferryway_central.security import keys
 from ferryway_central.setup import wizard
 from tests.helpers import complete_setup, install_clock, login, running, session_of
 
@@ -50,6 +52,46 @@ def test_key_files_are_synced_off_the_loop(
         complete_setup(client, code, c)
     assert len(calls) >= 4  # setup key and master key: file and directory each
     assert not any(calls), "fsync on the event loop"
+
+
+@pytest.mark.parametrize("cancels", [1, 2])
+async def test_a_cancelled_master_key_write_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancels: int
+) -> None:
+    """The state that goes with the file is not saved: a file left behind would make the next
+    try answer that a master key already exists. A second cancellation (an outer scope repeats
+    it) changes nothing."""
+    path = tmp_path / "master.key"
+    started, go, ended = threading.Event(), threading.Event(), threading.Event()
+    write = keys.write_master_key_file
+
+    def slow(target: Path, key: bytes) -> None:
+        started.set()
+        go.wait(10)
+        write(target, key)
+
+    unlink = Path.unlink
+
+    def removed(self: Path, missing_ok: bool = False) -> None:
+        unlink(self, missing_ok=missing_ok)
+        if self == path:
+            ended.set()
+
+    monkeypatch.setattr(keys, "write_master_key_file", slow)
+    monkeypatch.setattr(Path, "unlink", removed)
+    task = asyncio.ensure_future(wizard._write_key_file(path, keys.generate_master_key()))
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        for _ in range(cancels):
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+    finally:
+        go.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await asyncio.to_thread(ended.wait, 10), "the written file was not removed"
+    assert not path.exists()
 
 
 def test_time_zone_check_reads_the_zone_files_once(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -445,7 +445,7 @@ class PortainerSync:
         """The stack's node is not linked to Portainer (checked again in this transaction)."""
         async with self.runtime.session_factory() as db:
             found = await self._stack_place(db, stack_id)
-            if found is None or found[1] is not None:
+            if found is None or found[1] is not None or found[0].portainer_stack_id is None:
                 return
             stack = found[0]
             stack.kind = StackKind.COMPOSE.value

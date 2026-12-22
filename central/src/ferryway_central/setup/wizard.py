@@ -28,6 +28,7 @@ import ipaddress
 import logging
 import re
 import secrets
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -158,15 +159,28 @@ def _setup_key(settings: Settings, *, create: bool) -> bytes | None:
 
 
 async def _write_key_file(path: Path, master: bytes) -> None:
-    """Write the master key file in a thread (fsync). Cancelled, it waits for the thread and
-    removes the file: the state that goes with it is not saved."""
-    writing = asyncio.ensure_future(asyncio.to_thread(keys.write_master_key_file, path, master))
+    """Write the master key file in a thread (fsync). Cancelled, at any point and any number of
+    times, no file is left behind: the state that goes with it is not saved. The thread itself
+    removes a file it finishes writing after the cancellation, so nothing waits for it."""
+    guard = threading.Lock()
+    written = abandoned = False
+
+    def write() -> None:
+        nonlocal written
+        keys.write_master_key_file(path, master)
+        with guard:
+            if abandoned:
+                path.unlink(missing_ok=True)
+            else:
+                written = True
+
     try:
-        await asyncio.shield(writing)
+        await asyncio.to_thread(write)
     except asyncio.CancelledError:
-        await asyncio.wait({writing})
-        if not writing.cancelled() and writing.exception() is None:
-            path.unlink(missing_ok=True)
+        with guard:
+            abandoned = True
+            if written:
+                path.unlink(missing_ok=True)
         raise
 
 
