@@ -31,10 +31,10 @@ WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
 
 class GcProbe:
     """Probe for the stall under load (STATUS.md, 22 Dec): with ``FW_TEST_GC_PROBE=<file>``
-    (relative to the repository root) every full (generation 2) collection longer than :attr:`LIMIT` seconds is
-    appended to that file with the test it happened in and the heap size; every
-    :attr:`EVERY` tests a heap line is added too. Off by default; never a warning (warnings
-    fail the tests)."""
+    (relative to the repository root) every full (generation 2) collection longer than
+    :attr:`LIMIT` seconds is appended to that file with the test it happened in and the heap
+    size; every :attr:`EVERY` tests a heap line is added too. Off by default; never a warning
+    (warnings fail the tests)."""
 
     LIMIT = 1.0
     EVERY = 100
@@ -109,12 +109,17 @@ def forget_compiled_statements() -> Iterator[None]:
     to 150 per class). The central has one engine for its whole life, so the cache is small
     there; here every test makes an engine and each entry would keep its dialect, compiled
     statements and identifiers alive: about 3,700 objects per test, over a million in a worker,
-    and full collections that stop the process for seconds."""
+    and full collections that stop the process for seconds. The application of the test (about
+    60,000 objects in cycles) is collected here too, between tests and not in a later wait."""
     yield
+    used = False
     for mapper in Base.registry.mappers:
         cache = mapper.__dict__.get("_compiled_cache")
-        if cache is not None:
+        if cache:
+            used = True
             cache.clear()
+    if used:
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)
