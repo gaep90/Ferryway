@@ -16,6 +16,7 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import {
   backupErrorKey,
+  backupWarning,
   isActive,
   operationReasonKey,
   stepNameKey,
@@ -422,7 +423,9 @@ async function onClosed() {
           </div>
           <div v-if="result.warnings?.length">
             <p class="font-medium">{{ t("activity.result.warnings") }}</p>
-            <p class="font-mono text-xs">{{ result.warnings.join(", ") }}</p>
+            <ul class="mt-1 list-inside list-disc" data-testid="result-warnings">
+              <li v-for="w in result.warnings" :key="w">{{ t(backupWarning(w).key, backupWarning(w).params) }}</li>
+            </ul>
           </div>
         </div>
       </section>

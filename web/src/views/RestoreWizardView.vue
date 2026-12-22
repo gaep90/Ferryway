@@ -79,7 +79,7 @@ async function load() {
       void poll();
     }
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   }
 }
 void load();
@@ -131,7 +131,7 @@ async function createPlan() {
     step.value = 4;
     void poll();
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   } finally {
     busy.value = false;
   }
@@ -145,7 +145,7 @@ async function saveItems() {
     });
     void poll();
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   }
 }
 
@@ -226,7 +226,7 @@ async function start() {
   try {
     await doStart();
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   } finally {
     busy.value = false;
   }
@@ -367,6 +367,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       v-model:open="stepUpOpen"
       :summary="t('restore.wizard.startSummary', { stack: stack?.name ?? '', mode: t(`restore.modes.${plan.mode}`) })"
       :action="(code: string) => doStart(code)"
+      error-context="restore"
       danger
     />
   </section>

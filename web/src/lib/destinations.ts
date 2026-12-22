@@ -231,6 +231,8 @@ const CODES: Record<string, string> = {
   name_mismatch: "destinations.errors.nameMismatch",
   stack_has_no_destination: "destinations.errors.stackHasNoDestination",
   repository_busy: "destinations.errors.repositoryBusy",
+  repository_locked: "destinations.errors.repositoryLocked",
+  restic_failed: "destinations.errors.resticFailed",
   destination_disabled: "destinations.errors.disabled",
   secrets_required: "destinations.errors.secretsRequired",
   path_reserved: "destinations.errors.pathReserved",

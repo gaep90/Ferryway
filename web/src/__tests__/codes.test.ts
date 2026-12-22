@@ -8,10 +8,17 @@ import { describe, expect, it } from "vitest";
 import codes from "@/i18n/codes.json";
 import en from "@/i18n/locales/en";
 import it_ from "@/i18n/locales/it";
-import { operationReasonKey, stepNameKey, stepTexts, typeKey } from "@/lib/activity";
-import { deliveryErrorKey } from "@/lib/alerts";
+import { ApiError } from "@/api/client";
+import { backupErrorKey, backupWarning, operationReasonKey, stepNameKey, stepTexts, typeKey } from "@/lib/activity";
+import { apiErrorKey, deliveryErrorKey } from "@/lib/alerts";
+import { destinationErrorKey, oldCopiesErrorKey } from "@/lib/destinations";
+import { type ErrorContext, errorKey } from "@/lib/errors";
+import { maintenanceErrorKey, reasonCodeKey, reasonMessage } from "@/lib/maintenance";
 import { nodeWarnings } from "@/lib/nodes";
-import { pingErrorKey, reasonText } from "@/lib/schedules";
+import { catalogCopyErrorKey, installationErrorKey } from "@/lib/recovery";
+import { portainerErrorKey, refusalKey } from "@/lib/restores";
+import { pingErrorKey, reasonText, scheduleErrorKey } from "@/lib/schedules";
+import { resumePoint } from "@/lib/setupSteps";
 import { isKnownWarning } from "@/lib/stacks";
 
 type Tree = { [key: string]: string | Tree };
@@ -24,6 +31,14 @@ const has = (key: string) => typeof lookup(catalogs.en!, key) === "string";
 // A run-time "http_{}" code: one value is enough to reach its branch.
 const sample = (code: string) => code.replace("{}", "503");
 const prefix = (p: string) => (code: string) => `${p}.${code}`;
+// An API error code through the helper its screens use. The status is one no helper knows, so a
+// code without a text of its own comes out as "errors.unknown" (never as the message of a
+// status, which would hide the gap).
+const apiError = (helper: (err: unknown) => string) => (code: string) => {
+  const key = helper(new ApiError(418, sample(code)));
+  return key === "errors.unknown" ? null : key;
+};
+const inContext = (context: ErrorContext) => apiError((err) => errorKey(err, context));
 
 // namespace -> the message key the interface uses for a code (null: shown as it came).
 const LOOKUP: Record<string, (code: string) => string | null> = {
@@ -73,10 +88,71 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   pass_states: prefix("maintenance.settings.states"),
   roles: prefix("roles"),
   audit_outcomes: prefix("audit.outcome"),
+  // API errors, by the area of the central that raises them (API_AREAS in ui_codes.py).
+  api_errors_access: inContext("generic"),
+  api_errors_nodes: inContext("generic"),
+  api_errors_portainer: inContext("portainer"),
+  api_errors_stacks: inContext("nodeOperation"),
+  // ChannelsPanel, ChannelDialog, AlertsView: apiErrorKey, then errorKey.
+  api_errors_alerts: (c) => apiErrorKey(c) ?? inContext("generic")(c),
+  api_errors_destinations: apiError((err) => destinationErrorKey(err)),
+  api_errors_old_copies: apiError(oldCopiesErrorKey),
+  api_errors_backup: apiError((err) => backupErrorKey(err)),
+  api_errors_schedules: apiError(scheduleErrorKey),
+  api_errors_maintenance: apiError(maintenanceErrorKey),
+  api_errors_restores: inContext("restore"),
+  api_errors_recovery: apiError(installationErrorKey),
+  backup_warnings: (c) => {
+    const { key } = backupWarning(c);
+    return key.endsWith(".other") ? null : key;
+  },
+  delivery_kinds: prefix("alerts.list.deliveryKind"),
+  // AlertCard and the channel messages: REASON_GROUPS (alerts.ts).
+  alert_check_reasons: prefix("alerts.checkReasons"),
+  alert_restore_reasons: prefix("alerts.restoreReasons"),
+  catalog_copy_errors: (c) => (has(`alerts.catalogReasons.${c}`) ? catalogCopyErrorKey(c) : null),
+  // CatalogCopySettings, RestoreInstallation.
+  recovery_differences: prefix("recovery.difference"),
+  maintenance_reasons: reasonCodeKey,
+  retention_rules: (c) => {
+    const { key } = reasonMessage({ rule: c } as Parameters<typeof reasonMessage>[0]);
+    return key.endsWith(".other") ? null : key;
+  },
+  unknown_snapshot_states: prefix("maintenance.unknown.states"),
+  // RestoreProgressView, RestoresView, RestoreWizardView, CheckList.
+  restore_states: prefix("restore.states"),
+  restore_routes: prefix("restore.wizard.routes"),
+  restore_route_reasons: prefix("restore.routeReasons"),
+  restore_checks: prefix("restore.checks"),
+  restore_refusals: refusalKey,
+  restore_portainer_errors: portainerErrorKey,
+  // StackKindLabel, DefinitionPanel, StackComponents.
+  stack_kinds: prefix("stacks.kind"),
+  definition_sources: prefix("stack.definition.sources"),
+  locked_reasons: prefix("stack.components.locked"),
+  // TestSteps, DestinationsView.
+  destination_test_steps: prefix("destinations.test.steps"),
+  destination_processes: prefix("destinations.process"),
+  // SetupView: the wizard page a server step resumes at (an unknown step starts again at admin).
+  setup_steps: (c) => {
+    const { step } = resumePoint({ step: c } as Parameters<typeof resumePoint>[0]);
+    return step === "admin" && c !== "admin" ? null : `setup.steps.${step}`;
+  },
 };
 
 // Codes that are never shown to a user, with the reason (each must still be in codes.json).
-const NOT_SHOWN: Record<string, Record<string, string>> = {};
+const NOT_SHOWN: Record<string, Record<string, string>> = {
+  api_errors_destinations: {
+    grant_mismatch: "refuses an agent's grant while an operation is prepared; the operation shows it as its reason",
+    repository_not_ready: "same: the grant of an operation, not a route of the API",
+    invalid_snapshot: "a snapshot id the central itself passes to restic",
+  },
+  api_errors_restores: {
+    repository_not_ready: "raised while a child operation is prepared; the restore shows its own failure",
+  },
+  restore_route_reasons: { chosen: "the user chose the route: the wizard shows no reason (RestoreWizardView)" },
+  catalog_copy_errors: { catalog_too_new: "raised only when a catalog is read, never when one is written" },
+};
 
 describe("[P18] codes from the central", () => {
   const generated = codes as Record<string, string[]>;
@@ -84,7 +160,7 @@ describe("[P18] codes from the central", () => {
   it("has a lookup for every namespace of codes.json and no stale one", () => {
     expect(Object.keys(generated).filter((ns) => !(ns in LOOKUP))).toEqual([]);
     expect(Object.keys(LOOKUP).filter((ns) => !(ns in generated))).toEqual([]);
-    expect(Object.values(generated).flat().length).toBeGreaterThan(250);
+    expect(Object.values(generated).flat().length).toBeGreaterThan(600);
   });
 
   it("turns every code into a message of both catalogs", () => {
@@ -118,5 +194,21 @@ describe("[P18] codes from the central", () => {
     expect(pingErrorKey("something_new").key).toBe("schedules.ping.errors.other");
     expect(operationReasonKey("destination.change", "interrupted", has)).toBe("activity.changeReasons.interrupted");
     expect(operationReasonKey("backup", "interrupted", has)).toBe("activity.reasons.interrupted");
+  });
+
+  it("names an unknown code in a sentence and keeps the names a warning carries", () => {
+    expect(backupWarning("dependency_cycle:web,db")).toEqual({
+      key: "activity.result.warningTexts.dependency_cycle",
+      params: { names: "web, db", code: "dependency_cycle:web,db" },
+    });
+    expect(backupWarning("something_new").key).toBe("activity.result.warningTexts.other");
+    expect(refusalKey("node_not_connected")).toBe("activity.reasons.node_not_connected");
+    expect(refusalKey(null)).toBe("restore.refusals.unknown");
+    expect(portainerErrorKey("key_refused")).toBe("errors.portainerKeyRejected");
+    expect(portainerErrorKey("http_500")).toBe("restore.portainerErrors.other");
+    expect(portainerErrorKey("something_new")).toBe("restore.portainerErrors.other");
+    // The same code has another text in a restore than in the nodes' pages.
+    expect(errorKey(new ApiError(422, "name_mismatch"), "restore")).toBe("errors.stackNameMismatch");
+    expect(errorKey(new ApiError(422, "name_mismatch"))).toBe("errors.nodeNameMismatch");
   });
 });

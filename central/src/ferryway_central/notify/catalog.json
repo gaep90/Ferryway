@@ -220,7 +220,9 @@
         "catalog_export_failed": "The database could not be exported. The central's log has the details.",
         "catalog_unknown_table": "The database could not be exported: it holds a table the catalog does not know.",
         "catalog_no_schema": "The database could not be exported: it has no schema revision.",
-        "catalog_copy_failed": "The catalog copy failed. The central's log has the details."
+        "catalog_copy_failed": "The catalog copy failed. The central's log has the details.",
+        "catalog_invalid": "The database could not be exported in the catalog's format. The central's log has the details.",
+        "host_key_required": "The server's host key is not confirmed. Test the destination on the Destinations page and confirm it."
       },
       "check": {
         "check_errors": "The check found {num_errors} errors in the repository's data. See the repository on the Destinations page.",
@@ -459,7 +461,9 @@
         "catalog_export_failed": "Non è stato possibile esportare il database. I dettagli sono nel log del centrale.",
         "catalog_unknown_table": "Non è stato possibile esportare il database: contiene una tabella che il catalogo non conosce.",
         "catalog_no_schema": "Non è stato possibile esportare il database: non ha una revisione dello schema.",
-        "catalog_copy_failed": "La copia del catalogo non è riuscita. I dettagli sono nel log del centrale."
+        "catalog_copy_failed": "La copia del catalogo non è riuscita. I dettagli sono nel log del centrale.",
+        "catalog_invalid": "Non è stato possibile esportare il database nel formato del catalogo. Il log del centrale ha i dettagli.",
+        "host_key_required": "La chiave del server non è confermata. Prova la destinazione nella pagina Destinazioni e confermala."
       },
       "check": {
         "check_errors": "Il controllo ha trovato {num_errors} errori nei dati del repository. Vedi il repository nella pagina Destinazioni.",
