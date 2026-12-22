@@ -1,9 +1,18 @@
+/** One formatter per language: building one costs far more than using it, and a long list
+ * formats several dates per row. */
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
 /** Date and time in the user's language. Unparseable input is returned unchanged. */
 export function formatDateTime(value: string | null | undefined, locale: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(date);
+  let format = dateTimeFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
+    dateTimeFormats.set(locale, format);
+  }
+  return format.format(date);
 }
 
 export function formatNumber(value: number, locale: string): string {
