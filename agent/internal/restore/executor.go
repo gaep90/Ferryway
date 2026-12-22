@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
@@ -112,10 +113,11 @@ type Executor struct {
 	// HoldTick is how often the holds are checked (idle timeout, pruning): 30 s.
 	HoldTick time.Duration
 
-	holdMu    sync.Mutex
-	memHolds  map[string]*backup.Entry // holds without a journal (unit tests)
-	lastBusy  time.Time                // the slot was last seen busy
-	lastPrune time.Time
+	holdMu     sync.Mutex
+	memHolds   map[string]*backup.Entry // holds without a journal (unit tests)
+	lastBusy   time.Time                // the slot was last seen busy
+	lastPrune  time.Time
+	unfinished []string // relocate stops cut by a restart, still to finish (recoverHolds)
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
@@ -130,6 +132,7 @@ type Executor struct {
 	running  string
 	cancel   context.CancelFunc
 	stopping bool          // Shutdown called: no new operation, short stop grace
+	keep     string        // operation id Shutdown does not cancel (a relocate stop past its hold)
 	idle     chan struct{} // closed when the running operation ends
 	seen     map[string]bool
 	order    []string
@@ -335,19 +338,31 @@ func (e *Executor) Shutdown(ctx context.Context) {
 	e.mu.Lock()
 	e.stopping = true
 	id, idle := e.running, e.idle
-	if e.cancel != nil {
+	keep := id != "" && e.keep == id
+	if e.cancel != nil && !keep {
 		e.cancel()
 	}
 	e.mu.Unlock()
 	if idle == nil {
 		return
 	}
-	e.log().Warn("agent stopping: restore operation cancelled", "operation_id", id)
+	if keep {
+		e.log().Warn("agent stopping: the stack stop goes on; the next start finishes what is left", "operation_id", id)
+	} else {
+		e.log().Warn("agent stopping: restore operation cancelled", "operation_id", id)
+	}
 	select {
 	case <-idle:
 	case <-ctx.Done():
 		e.log().Warn("agent stopping: restore operation still ending", "operation_id", id)
 	}
+}
+
+// keepOnShutdown marks the running operation id as one Shutdown must not cancel ("" clears).
+func (e *Executor) keepOnShutdown(id string) {
+	e.mu.Lock()
+	e.keep = id
+	e.mu.Unlock()
 }
 
 func (e *Executor) isStopping() bool {
@@ -367,6 +382,7 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var failed error
 	for _, it := range list.Items {
 		c, err := e.API.ContainerInspect(ctx, it.ID, client.ContainerInspectOptions{})
 		if err != nil || c.Container.Config == nil {
@@ -377,12 +393,15 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 			continue
 		}
 		if _, err := e.API.ContainerRemove(ctx, it.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
-			return n, err
+			if !cerrdefs.IsNotFound(err) {
+				failed = errors.Join(failed, err)
+			}
+			continue
 		}
 		e.log().Warn("leftover restore service container removed", "operation_id", l[LabelOperation])
 		n++
 	}
-	return n, nil
+	return n, failed
 }
 
 // Cancel cancels the running operation with that id; other ids are ignored.
@@ -464,7 +483,7 @@ func (e *Executor) finishExt(ctx context.Context, x Extension, res *agentv1.Oper
 // is kept for the Resync frames of the retention window either way.
 func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
 	frame := &agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}}
-	ok := send(frame) == nil
+	ok := send != nil && send(frame) == nil
 	if !ok {
 		e.mu.Lock()
 		latest := e.latest

@@ -229,6 +229,23 @@ func (o *Ops) runHelper(ctx context.Context, op *restore.Op, s *svcSpec) (*Helpe
 	kctx, cancel := context.WithTimeout(dctx, 10*time.Second)
 	_, _ = o.API.ContainerKill(kctx, id, client.ContainerKillOptions{Signal: "SIGINT"})
 	cancel()
+	select {
+	case <-wait.Result:
+	case <-wait.Error:
+	case <-time.After(o.stopGrace(op)):
+	}
+	// The consumer of the raw stdout (the Engine's image load) ends before the caller cleans up:
+	// otherwise a load still running could tag the image after that.
+	att.Close()
+	<-readDone
+	if rawDone != nil {
+		<-rawDone
+	}
+	return nil, stepEnd(ctx, runCtx)
+}
+
+// stopGrace is the time a service container has between SIGINT and its removal.
+func (o *Ops) stopGrace(op *restore.Op) time.Duration {
 	grace := o.StopGrace
 	if grace <= 0 {
 		grace = 15 * time.Second
@@ -236,12 +253,7 @@ func (o *Ops) runHelper(ctx context.Context, op *restore.Op, s *svcSpec) (*Helpe
 	if op != nil && op.Stopping() {
 		grace = min(grace, 3*time.Second)
 	}
-	select {
-	case <-wait.Result:
-	case <-wait.Error:
-	case <-time.After(grace):
-	}
-	return nil, stepEnd(ctx, runCtx)
+	return grace
 }
 
 func stepEnd(ctx, runCtx context.Context) error {

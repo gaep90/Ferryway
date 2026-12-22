@@ -128,12 +128,19 @@ func runRecreate(ctx context.Context, e *Executor, r *run, op *agentv1.Operation
 			missing = append(missing, im.Reference)
 		}
 	}
+	if check {
+		// The check goes on without the images: in a migration a local image reaches this node
+		// only in the pre-copy, and a refused setting must show before that. Missing images are
+		// reported last (res.Images lists them either way).
+		if err := e.checkRecreate(ctx, r, scan.Own, bd, d, project, compose, p, res); err != nil {
+			return out, err
+		}
+	}
 	if len(missing) > 0 {
 		return out, fail(agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE, strings.Join(missing, ", "))
 	}
-
 	if check {
-		return out, e.checkRecreate(ctx, r, scan.Own, bd, d, project, compose, p, res)
+		return out, nil
 	}
 	health := bounded(p.GetHealthTimeoutS(), defaultHealth, maxHealth)
 	var started []string

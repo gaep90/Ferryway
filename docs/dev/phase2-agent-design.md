@@ -540,3 +540,102 @@ Service containers added to the stage 10 table:
 7. The IDs an Engine 29 container shows for its image after the tag moved were not traced
    further (`.Image` versus `ImageManifestDescriptor` versus the untagged entry). The design
    only relies on the equality check of point 15.
+
+## Open points closed (branch `p2-open-agent`)
+
+`./dev go-it-migration-cross` runs the agent's own code on two Docker-in-Docker engines of
+different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share one repository.
+
+1. **Image export and import across stores.** An image built with `docker build` goes 28 → 29 → 28
+   and 29 → 28 → 29.
+   - The id differs between the stores; the layers (`RootFS.Layers`), command and environment are
+     equal, and the image runs.
+   - The agent asks for an image by its reference and never by the id of the other node. To tell
+     whether a reference already names the tar's image it reads the two ids that image can have
+     from the tar: the digest of its configuration (`manifest.json` `Config`: the id on the
+     classic store) and the digest of its manifest (`index.json`: the id on the containerd store).
+   - When the present id is one of the two, `image.import` answers `loaded` without loading again,
+     without `replace_tag`, also when a container uses the reference. So a repeat after a lost
+     result or a killed agent does not stop on its own earlier load.
+   - **Limit.** An image built on the containerd store that went through a classic one comes back
+     with another manifest digest. On its first node it is taken for another image: `TAG_EXISTS`,
+     or `TAG_IN_USE`. The refusal is the safe side; `replace_tag` loads it.
+   - **By digest.** The tar of `name@sha256:...` carries no name, and after a load neither engine
+     knows that reference (`docker save` and `docker load` on 28.0.4 and 29.10.0, both ways). Such
+     an image reaches the arrival node by a pull only. `image.export` refuses it at once
+     (`STREAM`, detail `by_digest`), so the pre-copy fails and the stack is not touched.
+2. **`restore.stack.check`** exists since stage 10 and creates nothing. It stopped at a missing
+   image, before the host-access rule, and in phase A a local image is always missing on the
+   arrival node. It now goes through the host-access rule and the file comparison first and
+   reports `IMAGE_UNAVAILABLE` last. The first failure wins, in this order: `STACK_EXISTS`,
+   `UNSAFE_SETTING`, `FILES_DIFFER`, `IMAGE_UNAVAILABLE`.
+3. **A restart never brings the stack up on a node a relocate stop left.**
+   - A stop that ended was already safe: policy "no" everywhere, a hold that only `stack.start`
+     releases.
+   - A stop the restart cut was undone: the agent started the containers again and put the
+     policies back, on the arrival node of a rollback, and for a stage 10 remnant while the stack
+     ran on its new node. The next agent start now finishes the stop. The same when the restart cut
+     the undo of a stop the Engine refused, which is what a node going down does.
+   - When the Engine or the journal refuses to finish it, nothing is started either. The hold stays
+     `stopping`, the operation has no result (`running` in `Resync`), and the agent tries again
+     every 30 s while the node is idle and at each start; the result goes out when the stop is
+     done. A `stack.start` `HELD` naming that hold still starts the stack, and the stop then ends
+     `FAILED`. Until the stop is done a new `stack.stop` answers `HELD` and `stack.remove`
+     `HOLD_MISSING`. Unit tests only.
+   - A stop that had ended (failed and undone) and whose hold could not be written any more is
+     closed at the next start; nothing is started.
+   - Before the agent runs again, Docker itself starts the containers whose policy the cut stop had
+     not changed yet; the agent then stops them. The stop has no result until then, so the central
+     starts nothing on the other node.
+   - `docker stop` of the agent cancelled, and so undid, such a stop. It now goes on; what is left
+     is finished at the next start.
+   - A cancel by the central, and a stop the Engine refuses while the agent lives, still undo it.
+   - Proved in the unit tests with a cut before every Engine call, and on both engines: the agent
+     dies between two stops, the engine restarts, nothing of the stack runs (policies `always`,
+     `unless-stopped`, `on-failure`, `no`), a control container with `always` does.
+4. **`stack.remove` stays inside the stack.** Four ways out were closed:
+   - a volume with another project's label (Compose `external: true`) that only this stack mounted
+     was deleted: kept, `outside_stack`;
+   - a network joined by a stopped container of another stack was removed, because the Engine lists
+     only running containers in a network and lets it go (both engines): kept, `attached`;
+   - without a stack key any unused network could be named: only one this agent created now
+     (`created-networks/<network id>` in the state directory), else `outside_stack`. The record
+     says that this agent made it, not for which migration (`restore.network.create` carries no
+     migration id): the central names the networks of its own ledger only;
+   - the Engine resolves a name as the start of a network id: a network of another name is not it.
+
+What each operation leaves when the agent is killed at its worst moment. Every one ends `FAILED`
+(interrupted) in `Resync`, and its id is never run again.
+Tested: `stack.remove` cut before each removal (unit tests), a repeated `image.import` after its load
+(both engines), the start sweep (unit tests, stage 10). The other rows come from reading the code.
+
+| Operation | Left behind | Then |
+| --- | --- | --- |
+| `migration.source.check`, `migration.check` | the probe container (read-only, no network) | removed at the next agent start |
+| `network.address_probe` | the probe container with one address of the network | it ends by itself in seconds; removed at the next start |
+| `migration.copy` | the restic container, which may finish: a snapshot whose id is not known here (`copy_outcome_unknown`); a stale lock when killed | stopped and removed at the next start; no container of the stack is touched |
+| `image.export` | no snapshot when the stream was cut (the relay sees no trailer); one the central does not know (`fw-kind=image`, `fw-op=<id>`) when it was complete | the central's orphan scan |
+| `image.import` | nothing before the load ends; the loaded image with its reference after it | a repeat recognises it (1) |
+| `stack.remove` | the objects not removed yet; the hold, unless its containers are gone (then pruned) | a repeat with a new id reads the journaled plan: it removes the rest, a volume known only by a removed container's mounts included, and keeps an object made again since |
+
+- Cancel and time limit: `stack.remove` runs to its end once the plan is written (at most 30
+  minutes) and reports what it did; before that nothing is removed. A cancelled `image.import`
+  waits for the Engine to end the load, then removes the references it created. Images done before
+  the cancel are in the result of both image operations.
+- One operation at a time: all of them, `migration.copy` and the backups included, take the node's
+  one long-operation slot.
+
+The open technical points above, 22 Dec:
+
+- **3** is built and tested, and the 28 ↔ 29 gap of `phase2-design.md` (points 2 and 10) is closed.
+- **6** closed, tried on 28.0.4 and 29.10.0. A second container on the same UDP port and address is
+  refused by both engines ("port is already allocated"). With `0.0.0.0:5354/udp` taken, a second
+  container on `127.0.0.1:5354/udp` starts on 28 and is refused on 29. `migration.check` reports
+  both as conflicts, since a wildcard overlaps every address (`ports.go`).
+- **7** closed. After the tag moved, `.Image` of the container keeps the old id on both engines, so
+  the equality check of point 15 answers `IMAGE_CHANGED_LOCALLY`. On 29 the old id can no longer be
+  inspected (28 keeps the image without a name), and `ImageManifestDescriptor` holds the platform
+  manifest's digest, which is not the image id.
+- **1** belongs to the central track. **2** needs a physical switch, and a real host reboot
+  (`phase2-design.md` point 6) a real host: both engines above were restarted as containers. **4**
+  is how the classic store works. **5** needs a node with a system containerd.

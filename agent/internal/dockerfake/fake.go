@@ -70,6 +70,18 @@ func (e *Engine) AddImage(raw []byte) {
 	e.mu.Unlock()
 }
 
+// Remove deletes the container, volume or network whose Id or Name is given.
+func (e *Engine) Remove(ref string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	is := func(raw json.RawMessage) bool {
+		return field(raw, "Id") == ref || strings.TrimPrefix(field(raw, "Name"), "/") == ref
+	}
+	e.containers = slices.DeleteFunc(e.containers, is)
+	e.volumes = slices.DeleteFunc(e.volumes, is)
+	e.networks = slices.DeleteFunc(e.networks, is)
+}
+
 func notFound(kind, id string) error {
 	return fmt.Errorf("no such %s: %s: %w", kind, id, cerrdefs.ErrNotFound)
 }

@@ -3,6 +3,7 @@ package migration
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,16 +23,22 @@ import (
 //   - With a key: the stack must be held by hold_operation_id (an active RELOCATE hold) with
 //     nothing of it running. The hold's containers are removed (anonymous volumes kept: no
 //     "-v"), then each listed volume that belongs to the stack (its Compose project label,
-//     mounted by a container of the hold, or labelled with this migration) and that no other
-//     container uses, then the project's own networks with no container attached. The hold
-//     is pruned at the end. A repeat (the result was lost) finds the hold its first run
-//     pruned and reports what is already gone.
+//     mounted by a container of the hold, or labelled with this migration; never one with
+//     another project's label) and that no other container uses, then the project's own
+//     networks no container uses. The hold is pruned at the end.
 //   - Without a key (leftovers of a cancelled or failed pre-copy): only listed volumes
 //     labelled io.ferryway.migration=<migration_id> that no container uses, and listed
-//     networks with no container attached.
+//     networks this agent created (restore.Executor.CreatedNetwork) that no container uses.
 //
 // Never images, bind folders, external networks or predefined networks, nor anything of
-// another stack. The list of objects is journaled before the first removal.
+// another stack. "Uses" counts stopped containers too: the Engine lists only running ones in
+// a network and lets the network of a stopped container go, which then no longer starts.
+//
+// The list of objects is journaled before the first removal, then each removal. A repeat
+// (another operation id: the agent was killed half-way, or the result was lost) reads that
+// plan: a volume known only by the mounts of containers that are gone still counts as the
+// stack's, and an object already removed that exists again was made since and stays. Once the
+// plan is written a cancel or the time limit no longer cuts the removal.
 
 // Reasons of a kept object.
 const (
@@ -76,9 +83,12 @@ func validateRemove(op *agentv1.Operation) error {
 
 type removePlan struct {
 	StackKey   string   `json:"stack_key,omitempty"`
+	Hold       string   `json:"hold,omitempty"`
 	Containers []string `json:"containers,omitempty"`
 	Volumes    []string `json:"volumes,omitempty"`
 	Networks   []string `json:"networks,omitempty"`
+	Mounted    []string `json:"mounted,omitempty"` // volumes the hold's containers mount
+	Done       []string `json:"done,omitempty"`    // "<kind>:<name>" removed so far
 }
 
 func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation) (*agentv1.OperationResult, error) {
@@ -97,6 +107,7 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	}
 	held := map[string]bool{} // container ids of the hold
 	stackVolumes := map[string]bool{}
+	doneBefore := map[string]bool{} // removed by an earlier run for the same hold
 	var members []restore.HoldMember
 	prune := false
 	if key != "" {
@@ -131,6 +142,18 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 				}
 			}
 		}
+		for _, b := range op.PriorPlans(TypeStackRemove) {
+			var pp removePlan
+			if json.Unmarshal(b, &pp) != nil || pp.StackKey != key || pp.Hold != params.GetHoldOperationId() {
+				continue
+			}
+			for _, v := range pp.Mounted {
+				stackVolumes[v] = true
+			}
+			for _, d := range pp.Done {
+				doneBefore[d] = true
+			}
+		}
 	}
 
 	// The networks: the listed ones, plus the project's own when asked.
@@ -147,9 +170,13 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 		}
 	}
 	slices.Sort(nets)
-	plan := removePlan{StackKey: key, Volumes: params.GetVolumes(), Networks: nets}
+	plan := removePlan{StackKey: key, Hold: params.GetHoldOperationId(), Volumes: params.GetVolumes(), Networks: nets,
+		Mounted: slices.Sorted(maps.Keys(stackVolumes)), Done: slices.Sorted(maps.Keys(doneBefore))}
 	for _, m := range members {
 		plan.Containers = append(plan.Containers, m.Name)
+	}
+	if err := ctx.Err(); err != nil {
+		return out, err // cancelled in time: nothing removed
 	}
 	b, _ := json.Marshal(plan)
 	if err := op.SavePlan(b); err != nil {
@@ -157,8 +184,17 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	}
 	add := func(kind, name string, state agentv1.RemovedState, reason string) {
 		res.Objects = append(res.Objects, &agentv1.RemovedObject{Kind: kind, Name: name, State: state, Reason: reason})
+		if state == agentv1.RemovedState_REMOVED_STATE_REMOVED && kind != "container" {
+			plan.Done = append(plan.Done, kind+":"+name)
+			b, _ := json.Marshal(plan)
+			if err := op.SavePlan(b); err != nil {
+				op.Logf(agentv1.LogLevel_LOG_LEVEL_WARN, "removal of %s %s not journaled", kind, name)
+			}
+		}
 	}
-	dctx := context.WithoutCancel(ctx) // a removal started is not cut half-way
+	// A removal started is not cut half-way: from here nothing follows the operation's context.
+	dctx, cancel := boundCtx(context.WithoutCancel(ctx), maxRemove)
+	defer cancel()
 
 	// 1. Containers of the hold; any other container of the project is left (not held).
 	op.Progress("containers", -1)
@@ -196,7 +232,7 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	// 2. Volumes.
 	op.Progress("volumes", -1)
 	for _, v := range params.GetVolumes() {
-		cur, err := o.API.VolumeInspect(ctx, v, client.VolumeInspectOptions{})
+		cur, err := o.API.VolumeInspect(dctx, v, client.VolumeInspectOptions{})
 		if cerrdefs.IsNotFound(err) {
 			add("volume", v, agentv1.RemovedState_REMOVED_STATE_ALREADY_GONE, "")
 			continue
@@ -209,7 +245,11 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 		ownLabel := params.GetMigrationId() != "" && labels[LabelMigration] == params.GetMigrationId()
 		belongs := ownLabel
 		if key != "" {
-			belongs = belongs || project != "" && labels[inventory.LabelProject] == project || stackVolumes[v]
+			// The volume of another project mounted here (Compose "external: true") is that
+			// project's, also when no container uses it now.
+			owner := labels[inventory.LabelProject]
+			belongs = belongs || project != "" && owner == project || stackVolumes[v] && owner == ""
+			belongs = belongs && !doneBefore["volume:"+v]
 		}
 		if !belongs {
 			reason := keptOutside
@@ -244,8 +284,9 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 			add("network", name, agentv1.RemovedState_REMOVED_STATE_KEPT, keptOutside)
 			continue
 		}
-		n, err := o.API.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
-		if cerrdefs.IsNotFound(err) {
+		n, err := o.API.NetworkInspect(dctx, name, client.NetworkInspectOptions{})
+		// The Engine also resolves a name as the start of a network's id: that is another network.
+		if cerrdefs.IsNotFound(err) || err == nil && n.Network.Name != name {
 			add("network", name, agentv1.RemovedState_REMOVED_STATE_ALREADY_GONE, "")
 			continue
 		}
@@ -254,17 +295,23 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 			continue
 		}
 		// With a key only the project's own networks: an external network stays (P27).
-		if key != "" && (project == "" || n.Network.Labels[inventory.LabelProject] != project) {
+		if key != "" && (project == "" || n.Network.Labels[inventory.LabelProject] != project || doneBefore["network:"+name]) {
 			add("network", name, agentv1.RemovedState_REMOVED_STATE_KEPT, keptOutside)
 			continue
 		}
-		if len(n.Network.Containers) > 0 {
+		// Without a key only a network this agent created.
+		if key == "" && !o.R.CreatedNetwork(n.Network.ID) {
+			add("network", name, agentv1.RemovedState_REMOVED_STATE_KEPT, keptOutside)
+			continue
+		}
+		if len(n.Network.Containers) > 0 || networkUser(remaining, n.Network.ID, name) != "" {
 			add("network", name, agentv1.RemovedState_REMOVED_STATE_KEPT, keptAttached)
 			continue
 		}
 		_, err = o.API.NetworkRemove(dctx, n.Network.ID, client.NetworkRemoveOptions{})
 		switch {
 		case err == nil:
+			o.R.ForgetNetwork(n.Network.ID)
 			add("network", name, agentv1.RemovedState_REMOVED_STATE_REMOVED, "")
 			op.Logf(agentv1.LogLevel_LOG_LEVEL_INFO, "removed network %s", name)
 		case cerrdefs.IsNotFound(err):
@@ -293,6 +340,26 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 
 func inProject(c container.InspectResponse, project string) bool {
 	return project != "" && c.Config != nil && c.Config.Labels[inventory.LabelProject] == project
+}
+
+// networkUser names a container, running or not, that joins the network ("" when none).
+func networkUser(cs []container.InspectResponse, id, name string) string {
+	for _, c := range cs {
+		if c.HostConfig != nil {
+			if m := string(c.HostConfig.NetworkMode); m == name || m == id {
+				return ctrName(c)
+			}
+		}
+		if c.NetworkSettings == nil {
+			continue
+		}
+		for n, ep := range c.NetworkSettings.Networks {
+			if n == name || ep != nil && ep.NetworkID == id {
+				return ctrName(c)
+			}
+		}
+	}
+	return ""
 }
 
 // volumeUser names a container that mounts volume v ("" when none).

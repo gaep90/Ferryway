@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +36,9 @@ type fakeAPI struct {
 	dist    map[string]error // DistributionInspect answer per reference
 	volRmEr map[string]error
 	tags    map[string]string // reference -> image id
+	// before runs ahead of a removal, with its call name (outside the lock).
+	before func(call string)
+	loads  int
 }
 
 func (f *fakeAPI) ImageInspect(ctx context.Context, ref string, o ...client.ImageInspectOption) (client.ImageInspectResult, error) {
@@ -44,6 +49,9 @@ func (f *fakeAPI) ImageInspect(ctx context.Context, ref string, o ...client.Imag
 }
 
 func (f *fakeAPI) call(c string) {
+	if f.before != nil {
+		f.before(c)
+	}
 	f.mu.Lock()
 	f.calls = append(f.calls, c)
 	f.mu.Unlock()
@@ -76,8 +84,12 @@ func (f *fakeAPI) ContainerWait(context.Context, string, client.ContainerWaitOpt
 func (f *fakeAPI) ContainerKill(context.Context, string, client.ContainerKillOptions) (client.ContainerKillResult, error) {
 	return client.ContainerKillResult{}, nil
 }
-func (f *fakeAPI) ContainerRemove(_ context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+func (f *fakeAPI) ContainerRemove(ctx context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
+	if _, err := f.ContainerInspect(ctx, id, client.ContainerInspectOptions{}); err != nil {
+		return client.ContainerRemoveResult{}, err
+	}
 	f.call("rm container " + id)
+	f.Remove(id)
 	return client.ContainerRemoveResult{}, nil
 }
 func (f *fakeAPI) ImagePull(context.Context, string, client.ImagePullOptions) (client.ImagePullResponse, error) {
@@ -95,6 +107,9 @@ func (f *fakeAPI) ImageSave(context.Context, []string, ...client.ImageSaveOption
 	return nil, errors.New("unused")
 }
 func (f *fakeAPI) ImageLoad(context.Context, io.Reader, ...client.ImageLoadOption) (client.ImageLoadResult, error) {
+	f.mu.Lock()
+	f.loads++
+	f.mu.Unlock()
 	return nil, errors.New("unused")
 }
 func (f *fakeAPI) ImageRemove(context.Context, string, client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
@@ -105,10 +120,12 @@ func (f *fakeAPI) VolumeRemove(_ context.Context, name string, _ client.VolumeRe
 		return client.VolumeRemoveResult{}, err
 	}
 	f.call("rm volume " + name)
+	f.Remove(name)
 	return client.VolumeRemoveResult{}, nil
 }
 func (f *fakeAPI) NetworkRemove(_ context.Context, name string, _ client.NetworkRemoveOptions) (client.NetworkRemoveResult, error) {
 	f.call("rm network " + name)
+	f.Remove(name)
 	return client.NetworkRemoveResult{}, nil
 }
 
@@ -161,6 +178,23 @@ func (h *harness) do(op *agentv1.Operation) (*agentv1.OperationResult, *agentv1.
 		return nil
 	})
 	return res, rej
+}
+
+// created records networks as made by this agent (restore.network.create does it).
+func (h *harness) created(ids ...string) {
+	h.t.Helper()
+	if h.r.StateDir == "" {
+		h.r.StateDir = h.t.TempDir()
+	}
+	dir := filepath.Join(h.r.StateDir, "created-networks")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	for _, id := range ids {
+		if err := os.WriteFile(filepath.Join(dir, id), nil, 0o600); err != nil {
+			h.t.Fatal(err)
+		}
+	}
 }
 
 func mustJSON(t *testing.T, m *agentv1.OperationResult) string {
@@ -507,9 +541,11 @@ func TestStackRemoveLeftovers(t *testing.T) {
 		Status: "exited", Mounts: []dockerfake.Mount{{Type: "volume", Name: "fw-app_used", Destination: "/d"}}}
 	h.f.AddContainer(user.JSON())
 	h.f.AddNetwork([]byte(`{"Id":"net-free","Name":"fw-lan","Driver":"macvlan","Containers":{}}`))
+	h.f.AddNetwork([]byte(`{"Id":"net-user","Name":"fw-user","Driver":"bridge","Containers":{}}`)) // not made by Ferryway
+	h.created("net-free", "net-busy")
 	h.f.AddNetwork(dockerfake.Network("net-busy", "fw-busy", "bridge", nil, nil, nil))
 	res, rej := h.do(&agentv1.Operation{Type: TypeStackRemove, TypedParams: &agentv1.Operation_StackRemove{StackRemove: &agentv1.StackRemoveParams{
-		Volumes: []string{"fw-app_data", "fw-app_used", "fw-other_data", "fw-app_gone"}, Networks: []string{"fw-lan", "fw-busy", "bridge"},
+		Volumes: []string{"fw-app_data", "fw-app_used", "fw-other_data", "fw-app_gone"}, Networks: []string{"fw-lan", "fw-busy", "fw-user", "bridge"},
 		MigrationId: "mig-1"}}})
 	if rej != nil {
 		t.Fatalf("rejected %v", rej)
@@ -521,7 +557,7 @@ func TestStackRemoveLeftovers(t *testing.T) {
 	want := map[string]string{
 		"volume:fw-app_data": "REMOVED/", "volume:fw-app_used": "KEPT/in_use_outside", "volume:fw-other_data": "KEPT/not_labelled",
 		"volume:fw-app_gone": "ALREADY_GONE/", "network:fw-lan": "REMOVED/", "network:fw-busy": "KEPT/attached",
-		"network:bridge": "KEPT/outside_stack",
+		"network:bridge": "KEPT/outside_stack", "network:fw-user": "KEPT/outside_stack",
 	}
 	for k, w := range want {
 		if got[k] != w {
@@ -570,6 +606,15 @@ func TestExportRefusals(t *testing.T) {
 	}
 	if strings.Contains(mustJSON(t, r), "test-only-pw") {
 		t.Fatal("password in a result")
+	}
+	// Pinned by digest: refused before anything is copied (no service container runs here).
+	pinned := "example/pinned@sha256:" + strings.Repeat("e", 64)
+	h.f.AddContainer(dockerfake.Container{ID: dockerfake.ID("pin"), Name: "fw-app-pin-1", Image: imgWeb, ImageRef: pinned,
+		Labels: map[string]string{inventory.LabelProject: "fw-app", inventory.LabelService: "pin"}}.JSON())
+	h.f.tags[pinned] = imgWeb
+	r = export(pinned)
+	if r.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM || !strings.Contains(r.GetDetail(), "by_digest") {
+		t.Fatalf("got %s", mustJSON(t, r))
 	}
 }
 

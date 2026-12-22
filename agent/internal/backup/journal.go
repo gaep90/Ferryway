@@ -198,6 +198,9 @@ func OpenJournal(dir string, now func() time.Time) (*Journal, error) {
 func (j *Journal) path(id string) string    { return filepath.Join(j.dir, id+".json") }
 func (j *Journal) logPath(id string) string { return filepath.Join(j.dir, id+".log") }
 
+// Dir is the journal's directory.
+func (j *Journal) Dir() string { return j.dir }
+
 // Has reports whether an entry exists for id.
 func (j *Journal) Has(id string) bool {
 	if !ValidID(id) {

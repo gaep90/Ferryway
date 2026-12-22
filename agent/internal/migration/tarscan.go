@@ -21,6 +21,14 @@ import (
 // https://github.com/opencontainers/image-spec/blob/v1.1.1/image-layout.md, annotations:
 // .../annotations.md). Only these three files are read; the rest of the tar is counted and
 // hashed, never stored.
+//
+// The same files name the image itself. Its id on a node depends on the image store: the
+// classic store uses the digest of the image's configuration (manifest.json "Config"), the
+// containerd store the digest of its manifest or index (index.json "manifests[].digest"); both
+// are in the tar of either store (go-it-migration-cross, 28.0.4 and 29.10.0). So an image
+// already on this node is the tar's image when its id is one of the two (ImageIDs). The reverse
+// does not hold: an image built on the containerd store that went through a classic one comes
+// back with another manifest, and counts as another image (it needs replace_tag).
 
 const maxMetaFile = 4 << 20
 
@@ -29,6 +37,9 @@ type TarScan struct {
 	Bytes  uint64
 	SHA256 string
 	Names  []string // familiar references ("example/app:1"), sorted, unique
+	// ImageIDs are the ids this image has on a node, one per image store ("sha256:<hex>").
+	// Empty when the tar holds more than one image.
+	ImageIDs []string
 }
 
 type countingReader struct {
@@ -51,13 +62,24 @@ func (c *countingReader) Read(p []byte) (int, error) {
 func ScanImageTar(r io.Reader) (TarScan, error) {
 	h := sha256.New()
 	cr := &countingReader{r: r, h: h}
-	names, err := tarNames(cr)
+	names, ids, err := tarNames(cr)
 	_, _ = io.Copy(io.Discard, cr) // the end blocks and padding count too
-	out := TarScan{Bytes: cr.n, SHA256: hex.EncodeToString(h.Sum(nil)), Names: names}
+	out := TarScan{Bytes: cr.n, SHA256: hex.EncodeToString(h.Sum(nil)), Names: names, ImageIDs: ids}
 	return out, err
 }
 
-func tarNames(r io.Reader) ([]string, error) {
+// configDigest reads the image id of the classic store from the "Config" path of
+// manifest.json: "blobs/sha256/<hex>" (OCI layout) or "<hex>.json" (older archives).
+func configDigest(path string) string {
+	hx := strings.TrimSuffix(strings.TrimPrefix(path, "blobs/sha256/"), ".json")
+	if !sha256Pattern.MatchString(hx) {
+		return ""
+	}
+	return "sha256:" + hx
+}
+
+func tarNames(r io.Reader) ([]string, []string, error) {
+	var configs, manifests []string
 	tr := tar.NewReader(r)
 	var names []string
 	add := func(raw string) {
@@ -73,7 +95,7 @@ func tarNames(r io.Reader) ([]string, error) {
 			break
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		seen = true
 		name := strings.TrimPrefix(hdr.Name, "./")
@@ -81,21 +103,23 @@ func tarNames(r io.Reader) ([]string, error) {
 			continue
 		}
 		if hdr.Size > maxMetaFile {
-			return nil, errors.New("metadata file too large")
+			return nil, nil, errors.New("metadata file too large")
 		}
 		b, err := io.ReadAll(io.LimitReader(tr, maxMetaFile))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		switch name {
 		case "manifest.json":
 			var m []struct {
+				Config   string   `json:"Config"`
 				RepoTags []string `json:"RepoTags"`
 			}
 			if json.Unmarshal(b, &m) != nil {
-				return nil, errors.New("manifest.json unreadable")
+				return nil, nil, errors.New("manifest.json unreadable")
 			}
 			for _, e := range m {
+				configs = append(configs, configDigest(e.Config))
 				for _, t := range e.RepoTags {
 					add(t)
 				}
@@ -103,13 +127,17 @@ func tarNames(r io.Reader) ([]string, error) {
 		case "index.json":
 			var ix struct {
 				Manifests []struct {
+					Digest      string            `json:"digest"`
 					Annotations map[string]string `json:"annotations"`
 				} `json:"manifests"`
 			}
 			if json.Unmarshal(b, &ix) != nil {
-				return nil, errors.New("index.json unreadable")
+				return nil, nil, errors.New("index.json unreadable")
 			}
 			for _, m := range ix.Manifests {
+				if !slices.Contains(manifests, m.Digest) { // one entry per name of the same image
+					manifests = append(manifests, m.Digest)
+				}
 				if n := m.Annotations["io.containerd.image.name"]; n != "" {
 					add(n)
 				}
@@ -121,7 +149,7 @@ func tarNames(r io.Reader) ([]string, error) {
 		case "repositories":
 			var repos map[string]map[string]string
 			if json.Unmarshal(b, &repos) != nil {
-				return nil, errors.New("repositories unreadable")
+				return nil, nil, errors.New("repositories unreadable")
 			}
 			for repo, tags := range repos {
 				for tag := range tags {
@@ -131,10 +159,18 @@ func tarNames(r io.Reader) ([]string, error) {
 		}
 	}
 	if !seen {
-		return nil, errors.New("empty tar")
+		return nil, nil, errors.New("empty tar")
 	}
 	slices.Sort(names)
-	return names, nil
+	var ids []string
+	if len(configs) == 1 && len(manifests) <= 1 {
+		for _, id := range append(configs, manifests...) {
+			if strings.HasPrefix(id, "sha256:") && imageIDPattern.MatchString(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return names, ids, nil
 }
 
 // normalizeRef gives the familiar form of a reference with its tag ("nginx" ->
