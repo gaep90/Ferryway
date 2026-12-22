@@ -202,7 +202,8 @@ cmd_images() {
 # engine. Every resource, the central and agent images included, is named fw-e2e-<id>-* and
 # removed at the end, also on failure or interrupt. FW_E2E_PART=stage4 skips the stage 3 checks,
 # FW_E2E_PART=backup skips stages 3 and 4, rounds and restore also run only that part of the
-# backup test (development only).
+# backup test, portainer runs stage 4 and the restore only (development only).
+# FW_PORTAINER_VERSION=2.39 (or 2.45, the default, or an exact tag) picks the Portainer line.
 e2e_cleanup() { # e2e_cleanup <project>
   local p=$1
   docker rm -f "$p-runner" >/dev/null 2>&1 || true

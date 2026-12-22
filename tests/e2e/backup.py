@@ -898,12 +898,15 @@ def test_backup(
     extra: list[str],
 ) -> None:
     """Backup, rounds, restore and recovery. ``FW_E2E_PART=rounds``, ``restore`` or
-    ``recovery`` (development only) runs the setup and only that part."""
+    ``recovery`` (development only) runs the setup and only that part; ``portainer`` runs the
+    restore, after stage 4."""
     import recovery  # here: recovery, restore and rounds import this module
     import restore
     import rounds
 
     part = os.environ.get("FW_E2E_PART", "")
+    if part == "portainer":  # stage 4 ran first; of the backup test only the restore (P13)
+        part = "restore"
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
     ctx.hidden.append(DEFINITION_CANARY)

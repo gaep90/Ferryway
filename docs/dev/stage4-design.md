@@ -796,8 +796,8 @@ values.
   (Docker docs, DNS services), and with only the loopback embedded DNS there Docker fell back
   to `8.8.8.8` (observed, Engine 28.0.4). With `--dns` set, the embedded DNS of an inner
   user-defined network did not resolve single-label names (observed), so the engines carry
-  dotted aliases. Portainer 2.45.5 by default; `FW_PORTAINER_VERSION=2.39.9` runs the same
-  checks on the other supported line.
+  dotted aliases. Portainer 2.45.5 by default; `FW_PORTAINER_VERSION=2.39` (2.39.9) runs the
+  same checks on the other supported line, `FW_E2E_PART=portainer` only the Portainer parts.
   Acceptance tests closed: P1 (Portainer part, local-socket and agent environments).
 
 ## Drafting checks (Engine 29.10, busybox 1.37; commands run by hand, not kept as scripts)
