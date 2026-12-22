@@ -96,7 +96,7 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
       return out("warning", cancelled ? "undoing" : "rollingBack", [line("rollingBackHelp"), leave], [], reason);
     case "rolled_back": {
       const down = m.downtime_ms !== null ? [line("wasDown", { duration: fmt.duration(m.downtime_ms) })] : [];
-      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", down, startAgain(), reason);
+      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", [], startAgain(), reason);
       return out("warning", cancelled ? "undone" : "rolledBack", [...down, line("rolledBackKept")], [...(cancelled ? [] : [line("solveCause")]), line("tryAgainOrCancel")], reason);
     }
     case "rollback_failed":
@@ -125,7 +125,7 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
           ...(m.downtime_ms !== null ? [line("wasDown", { duration: fmt.duration(m.downtime_ms) })] : []),
           line("rounds"),
         ],
-        [line("tryIt"), line("updateProxy"), line("confirmOrReturn")],
+        [line("tryIt"), line("updateProxy"), line(m.origin_data === "partial" ? "confirmOrReturnAgain" : "confirmOrReturn")],
       );
     case "returning":
       if (returnUndoing(m)) return out("warning", "returnUndoing", [line("returnUndoingHelp"), leave], [], reason);

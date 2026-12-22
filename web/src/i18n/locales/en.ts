@@ -3224,6 +3224,7 @@ const en = {
       rounds: "Rounds, copies and history go on as before.",
       tryIt: "Try the application on {to}.",
       updateProxy: "Update the reverse proxy or the DNS, if you use them (see below).",
+      confirmOrReturnAgain: "If everything works, confirm: Ferryway deletes the old copy from {from}. If not, go back to {from} again: the data is written there from the start.",
       confirmOrReturn: "If everything works, confirm: Ferryway deletes the old copy from {from}. If not, go back to {from}. There is no hurry: until then the old copy is not touched.",
       returning: "Ferryway is bringing the stack back to {from}",
       returningHelp: "It stops on {to}, its data goes back to {from} if you asked for it, then it starts there. If something goes wrong, it starts again on {to}.",

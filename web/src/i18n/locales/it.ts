@@ -3223,6 +3223,7 @@ const it: MessageSchema = {
       rounds: "Giri, copie e storico continuano come prima.",
       tryIt: "Prova l'applicazione su {to}.",
       updateProxy: "Aggiorna il reverse proxy o il DNS, se li usi (vedi sotto).",
+      confirmOrReturnAgain: "Se tutto funziona, conferma: Ferryway elimina la vecchia copia da {from}. Se no, torna di nuovo a {from}: i dati vengono riscritti lì da capo.",
       confirmOrReturn: "Se tutto funziona, conferma: Ferryway elimina la vecchia copia da {from}. Se no, torna a {from}. Non c'è fretta: fino ad allora la vecchia copia non si tocca.",
       returning: "Ferryway sta riportando lo stack su {from}",
       returningHelp: "Si ferma su {to}, i dati tornano su {from} se l'hai chiesto, poi riparte lì. Se qualcosa va storto, riparte su {to}.",

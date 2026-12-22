@@ -509,13 +509,14 @@ export const childFailureKeys = (code: string): string[] => [`migration.childFai
  * closes every open step as failed, the rollback included: here the failed step is failed at
  * once, and a rollback that brought the stack back is done. A rollback that never started is not
  * listed: it is no step of a switch that works. */
-export function shownSteps(m: Pick<MigrationDetail, "steps" | "state" | "failure_step">): MigrationStep[] {
+export function shownSteps(m: Pick<MigrationDetail, "steps" | "state" | "failure_step"> & Partial<Pick<MigrationDetail, "children" | "from_node_id" | "origin_healthy">>): MigrationStep[] {
   const undoing = m.state === "rolling_back" || returnUndoing(m);
+  const back = m.state === "rolled_back" && !originStartFailed({ children: m.children ?? [], from_node_id: m.from_node_id ?? "", origin_healthy: m.origin_healthy });
   return m.steps
     .filter((s) => s.name !== "rollback" || !["pending", "skipped"].includes(s.state))
     .map((s) => {
       if (undoing && s.name === m.failure_step && s.state === "running") return { ...s, state: "failed" };
-      if (m.state === "rolled_back" && s.name === "rollback" && s.state === "failed") return { ...s, state: "done", message: null };
+      if (back && s.name === "rollback" && s.state === "failed") return { ...s, state: "done", message: null };
       return s;
     });
 }

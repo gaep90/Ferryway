@@ -244,6 +244,12 @@ for (const lang of LANGS) {
         problems.push(...(await check(page, lang, name)));
         await shot(page, `${lang}-${size}-state-${String(i + 1).padStart(2, "0")}-${name}`);
       }
+      // The way out of a lost node: what it costs is said in its dialog.
+      await page.goto(`${base}/migrations/${exampleId("arrival_lost")}`);
+      await page.getByTestId("migration-return-lost").click();
+      await expect(page.getByTestId("dialog-return-lost-name")).toBeVisible();
+      problems.push(...(await check(page, lang, "return-lost-dialog")));
+      await shot(page, `${lang}-${size}-return-lost-dialog`, false);
       // One migration per stack, as the central allows.
       const other = (name: Example, stack: string): MigrationDetail => ({ ...example(name, NOW), stack_id: uid(110 + stack.length), stack_name: stack });
       world.others = [other("precopying", "photos"), other("waiting_long", "mail"), other("rollback_failed", "calendar"), other("closed", "forum"), other("returned", "website-example")];

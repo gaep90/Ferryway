@@ -456,7 +456,7 @@ const showSwitch = computed(() => ["precopied", "switch_checking", "rolled_back"
 /** The steps are open while something runs and where they show what went wrong. */
 const stepsOpen = computed(() => live.value || Boolean(unknownChild.value) || ["failed", "rolled_back", "rollback_failed"].includes(state.value) || Boolean(m.value?.failure_reason && state.value === "cleaning"));
 /** The actions come after the checks where the user works on them, else in the first panel. */
-const actionsBelow = computed(() => ["ready", "precopied", "rolled_back"].includes(state.value));
+const actionsBelow = computed(() => ["ready", "precopied", "rolled_back"].includes(state.value) && !can.value?.start_origin);
 const actionProps = computed(() => ({ migration: m.value!, can: can.value!, ready: ready.value, names: names.value }));
 const hasActions = computed(() => Boolean(can.value) && (state.value === "rollback_failed" || Object.entries(can.value ?? {}).some(([k, v]) => v && !["edit_choices", "portainer_retry"].includes(k))));
 const badge = computed(() => {

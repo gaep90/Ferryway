@@ -79,11 +79,13 @@ describe("F30, F8: the return brings the data back", () => {
   });
 
   it("does not let the data out after an attempt that wrote only part of them", async () => {
-    const { w, send } = await show({ state: "pending_confirmation", failure_reason: "return_data_failed", failure_step: "data", origin_data: "partial", can: { ...NO_CAN, return: true } }, "return");
+    const { w } = await show({ state: "pending_confirmation", failure_reason: "return_data_failed", failure_step: "data", origin_data: "partial", can: { ...NO_CAN, return: true } });
     expect(get(w, "migration-failure").text()).toContain("partly overwritten");
-    const { said, body } = await send("migration-return", "dialog-return");
-    expect(said).toContain("this box stays ticked");
-    expect(body).toEqual({ name: "app-example", copy_first: true });
+    await get(w, "migration-return").trigger("click");
+    await flushPromises();
+    const box = get(w, "return-copy-first").element as HTMLInputElement;
+    expect([box.checked, box.disabled]).toEqual([true, true]);
+    expect(get(w, "return-partial").text()).toContain("this box stays ticked");
     w.unmount();
   });
 
@@ -124,12 +126,17 @@ describe("F30, F8: the return brings the data back", () => {
 });
 
 describe("F29: the new node is lost before the confirmation", () => {
-  it("is what the page opens with, and offers the way out with its price", async () => {
-    const { w, send } = await show({ state: "pending_confirmation", can: { ...NO_CAN, return_lost: true } }, "return");
+  it("is what the page opens with, with the way out", async () => {
+    const { w } = await show({ state: "pending_confirmation", can: { ...NO_CAN, return_lost: true } });
     expect(get(w, "migration-status").attributes("data-tone")).toBe("danger");
     expect(get(w, "migration-status-title").text()).toBe("Node node-example-b no longer answers");
     expect(has(w, "migration-return")).toBe(false);
     expect(get(w, "migration-next").text()).toContain("Restart on node-example-a without node-example-b");
+    w.unmount();
+  });
+
+  it("says what the way out costs, and asks for it with the name and the code", async () => {
+    const { w, send } = await show({ state: "pending_confirmation", can: { ...NO_CAN, return_lost: true } }, "return");
     const { said, body } = await send("migration-return-lost", "dialog-return-lost");
     expect(said).toContain("What was written on node-example-b since then is not on node-example-a");
     expect(said).toContain("as soon as it connects, Ferryway stops the stack there");
@@ -158,6 +165,30 @@ describe("F29: the new node is lost before the confirmation", () => {
     const { body } = await send("migration-start-new", "dialog-start-new");
     expect(body).toEqual({ name: "app-example" });
     w.unmount();
+  });
+});
+
+describe("F34: the page of an old stack that is down", () => {
+  const down: Partial<MigrationDetail> = { state: "rolled_back", switched_at: null, failure_reason: "not_healthy", failure_step: "health", origin_healthy: false, downtime_ms: 292_000 };
+  it("has the start button in the first panel, before the checks", async () => {
+    const { w } = await show({ ...down, can: { ...NO_CAN, start_origin: true } });
+    expect(get(w, "migration-status").find('[data-testid="migration-start-origin"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("does not call the undo done, nor the stop over", () => {
+    const rollback = [{ name: "rollback", state: "failed", started_at: null, finished_at: null, message: "not_healthy" }];
+    const state = (origin_healthy: boolean) => shownSteps(migration({ ...down, origin_healthy, steps: rollback }))[0]!.state;
+    expect(state(true)).toBe("done");
+    expect(state(false)).toBe("failed");
+    expect(keys(status(down).lines)).not.toContain("wasDown");
+    expect(keys(status({ ...down, origin_healthy: true }).lines)).toContain("wasDown");
+  });
+
+  it("does not say that the old copy is untouched after a return that wrote part of the data", () => {
+    const next = (origin_data: "partial" | null) => keys(status({ state: "pending_confirmation", origin_data }).next);
+    expect(next(null)).toContain("confirmOrReturn");
+    expect(next("partial")).toContain("confirmOrReturnAgain");
   });
 });
 
