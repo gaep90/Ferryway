@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel
 from ferryway_central import audit, clock
 from ferryway_central.auth.deps import AdminUser, Db, client_ip, require_admin, require_ready
 from ferryway_central.db.models import Outcome
+from ferryway_central.deps import write_session
 
 router = APIRouter(
     prefix="/audit",
@@ -63,15 +64,16 @@ async def export(
         body, media = await audit.export_csv(db, flt), "text/csv; charset=utf-8"
     else:
         body, media = await audit.export_json(db, flt), "application/json"
-    await audit.record(
-        db,
-        action="audit.export",
-        actor=admin.id,
-        actor_name=admin.username,
-        ip=client_ip(request),
-        detail={"format": format},
-    )
-    await db.commit()
+    async with write_session(request, db) as write:
+        await audit.record(
+            write,
+            action="audit.export",
+            actor=admin.id,
+            actor_name=admin.username,
+            ip=client_ip(request),
+            detail={"format": format},
+        )
+        await write.commit()
     stamp = clock.utcnow().strftime("%Y%m%dT%H%M%SZ")
     return Response(
         body,

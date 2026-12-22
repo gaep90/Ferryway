@@ -21,6 +21,7 @@ Slow Argon2 work (the admin password, recovery codes) runs between transactions;
 are serialised by the API (one at a time), so the state read before it is still current.
 """
 
+import asyncio
 import enum
 import hmac
 import ipaddress
@@ -29,6 +30,7 @@ import re
 import secrets
 import zoneinfo
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -143,6 +145,8 @@ async def _advance(db: AsyncSession, step: Step) -> None:
 
 
 def _setup_key(settings: Settings, *, create: bool) -> bytes | None:
+    """With ``create`` it may write the file (fsync): then run it in a thread, outside
+    transactions."""
     path = settings.setup_key_file
     if path.exists():
         return keys.read_master_key_file(path)
@@ -151,6 +155,19 @@ def _setup_key(settings: Settings, *, create: bool) -> bytes | None:
     key = keys.generate_master_key()
     keys.write_master_key_file(path, key)
     return key
+
+
+async def _write_key_file(path: Path, master: bytes) -> None:
+    """Write the master key file in a thread (fsync). Cancelled, it waits for the thread and
+    removes the file: the state that goes with it is not saved."""
+    writing = asyncio.ensure_future(asyncio.to_thread(keys.write_master_key_file, path, master))
+    try:
+        await asyncio.shield(writing)
+    except asyncio.CancelledError:
+        await asyncio.wait({writing})
+        if not writing.cancelled() and writing.exception() is None:
+            path.unlink(missing_ok=True)
+        raise
 
 
 def drop_setup_key(settings: Settings) -> None:
@@ -175,6 +192,8 @@ async def create_admin(
     await db.commit()
     accounts.check_username(username)
     password_hash = await accounts.new_password_hash(password)  # slow: between transactions
+    key = await asyncio.to_thread(_setup_key, settings, create=True)  # fsync: same
+    assert key is not None
     step = await _expect(db, Step.ADMIN, Step.ADMIN_TOTP)
     if step is Step.ADMIN_TOTP:
         previous = await settings_store.get(db, SETUP_ADMIN_ID)
@@ -184,8 +203,6 @@ async def create_admin(
     user = await accounts.create_user(
         db, username=username, password_hash=password_hash, role=Role.ADMIN, disabled=True
     )
-    key = _setup_key(settings, create=True)
-    assert key is not None
     secret = await mfa.start_enrolment(db, user, key)
     await settings_store.set_value(db, SETUP_ADMIN_ID, user.id)
     await _advance(db, Step.ADMIN_TOTP)
@@ -276,7 +293,7 @@ async def generate_master_key(
     detail = {"regenerated": True} if step is not Step.MASTER_KEY else None
     await _audit(db, "setup.master_key", user, ip, detail=detail)
     try:
-        keys.write_master_key_file(settings.key_file, master)
+        await _write_key_file(settings.key_file, master)
     except FileExistsError:
         raise exists from None
     try:

@@ -38,6 +38,7 @@ from ferryway_central.backup import locks
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import Node, NodeStatus, Operation, OperationStatus
 from ferryway_central.db.models_destinations import GrantEndReason, GrantMode, Repository
 from ferryway_central.db.models_operations import LockMode, LockResource, OperationLog
@@ -155,7 +156,7 @@ class ChildLifecycle:
         """True when ``op_id`` is a restore child (frames are routed here)."""
         if op_id in self._child_ids:
             return True
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
         if type_ in m.CHILD_TYPES:
             self._child_ids.add(op_id)
@@ -692,7 +693,7 @@ class ChildLifecycle:
     async def log_acks(self, node_id: UUID) -> dict[str, int]:
         """``Welcome.log_acks`` for the node's recent children."""
         since = utcnow() - timedelta(days=7)
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             rows = await db.execute(
                 select(OperationLog.operation_id, func.max(OperationLog.seq))
                 .join(Operation, Operation.id == OperationLog.operation_id)
@@ -738,7 +739,7 @@ class ChildLifecycle:
     async def sweep_children(self, now: datetime) -> list[tuple[Operation, datetime]]:
         """Silent or undelivered children become unknown; unsent ones are dispatched again;
         returns the children whose unknown outcome needs its alert."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             active = list(
                 await db.scalars(
                     select(Operation).where(

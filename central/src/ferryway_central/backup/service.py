@@ -53,6 +53,7 @@ from ferryway_central.backup.storage import MIN_FREE_BYTES, RepositoryRef, Stora
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
@@ -273,7 +274,7 @@ class BackupService:
         """True when ``op_id`` is a backup operation (frames are routed here)."""
         if op_id in self._backup_ids:
             return True
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
         if type_ == m.TYPE_BACKUP:
             self._backup_ids.add(op_id)
@@ -1831,7 +1832,7 @@ class BackupService:
         """``Welcome.log_acks``: last stored seq of every recent backup of the node with
         stored lines, so the agent resends only the rest."""
         since = utcnow() - m.ORPHAN_SCAN_WINDOW
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             rows = await db.execute(
                 select(OperationLog.operation_id, func.max(OperationLog.seq))
                 .join(Operation, Operation.id == OperationLog.operation_id)
@@ -1995,7 +1996,7 @@ class BackupService:
 
     async def sweep(self, now: datetime | None = None) -> None:
         now = now or utcnow()
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             active = list(
                 await db.scalars(
                     select(Operation).where(
@@ -2101,7 +2102,7 @@ class BackupService:
         Both wait while the central is held after a recovery (stage 11, Resolved 22): they
         write to and lock the repositories the old central may still be pruning."""
         try:
-            async with self.runtime.session_factory() as db:
+            async with read_session(self.runtime.session_factory) as db:
                 if await self.runtime.recovery_hold.held(db):
                     return
         except Exception as err:

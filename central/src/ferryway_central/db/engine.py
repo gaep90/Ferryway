@@ -7,10 +7,14 @@ https://docs.sqlalchemy.org/en/20/dialects/sqlite.html#serializable-isolation-sa
 ``IMMEDIATE`` takes the write lock when the transaction starts: transactions that read and then
 write are serialised (waiting up to the busy timeout) instead of failing with
 ``SQLITE_BUSY_SNAPSHOT`` when another connection committed in between. Keep slow work (password
-hashing) outside transactions. A long read-only transaction (the catalog export) asks for a
-deferred ``BEGIN`` with the execution option :data:`SQLITE_READ_ONLY` instead: in WAL mode it
-reads one consistent snapshot without holding the write lock
-(https://www.sqlite.org/isolation.html, https://www.sqlite.org/wal.html#concurrency).
+hashing) outside transactions. A read-only transaction asks for a deferred ``BEGIN`` with the
+execution option :data:`SQLITE_READ_ONLY` instead (:func:`read_session`): in WAL mode it reads
+one consistent snapshot of the last commit without holding the write lock nor waiting for it
+(https://www.sqlite.org/isolation.html, https://www.sqlite.org/wal.html#concurrency). Use it for
+every request, lookup or periodic check that only reads: with the write lock each of them waits
+behind every other transaction, and on a loaded machine those queues add up to seconds. An
+INSERT, UPDATE, DELETE or DDL statement in such a transaction is refused
+(:class:`ReadOnlyTransactionError`, also on PostgreSQL, where the option changes nothing else).
 
 A task cancelled while ``aiosqlite`` opens a connection (a service stopped at shutdown) would
 drop the connection the worker thread opened anyway, unclosed (``ResourceWarning`` when it is
@@ -33,18 +37,23 @@ a few tasks that begin their next transaction as soon as the last one commits ca
 one out until its busy timeout ("database is locked"), all the more on a loaded machine where
 each transaction holds the lock longer. The transactions of one engine therefore queue for an
 in-process first-come first-served gate (:class:`_WriteGate`) before ``BEGIN IMMEDIATE``, held
-until they commit or roll back; SQLite's own wait is left for other processes (the ``recover``
-tool). The read-only deferred ``BEGIN`` does not queue.
+until their ``COMMIT`` or ``ROLLBACK`` has run; SQLite's own wait is left for other processes (the
+``recover`` tool). SQLAlchemy's ``commit`` and ``rollback`` events fire before the statement is
+sent (``Connection._commit_impl``), and a ``COMMIT`` includes an fsync: a gate released there
+would let the next transaction in while the lock is still taken, back to SQLite's polling. The
+release is therefore part of the dialect's ``do_commit`` and ``do_rollback``. The read-only
+deferred ``BEGIN`` does not queue.
 
 Statement parameters are never put into exception messages (``hide_parameters``): they can be
 password hashes, encrypted secrets or token hashes, and errors end up in logs.
 """
 
 import asyncio
+import contextlib
 import sqlite3
 import threading
 import weakref
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import aiosqlite
@@ -62,6 +71,10 @@ from sqlalchemy.util import await_only
 SQLITE_BUSY_TIMEOUT_MS = 5000
 SQLITE_READ_ONLY = "ferryway_sqlite_read_only"
 """Execution option: begin the transaction with a deferred ``BEGIN`` (reads only)."""
+
+
+class ReadOnlyTransactionError(RuntimeError):
+    """A write was attempted in a read-only transaction (a bug in the caller)."""
 
 
 def is_sqlite(url: str) -> bool:
@@ -183,19 +196,22 @@ def _release(info: dict[Any, Any]) -> None:
         loop.call_soon_threadsafe(lock.release)
 
 
-def _release_conn(conn: Connection) -> None:
-    try:
-        info = conn.info
-    except exc.SQLAlchemyError:  # invalidated: the pool events below released it
-        return
-    _release(info)
+def _then_release(end: Callable[[Any], None]) -> Callable[[Any], None]:
+    """``do_commit`` or ``do_rollback`` of a dialect, releasing the gate once it has run (see
+    the module doc)."""
+
+    def run(dbapi_connection: Any) -> None:
+        try:
+            end(dbapi_connection)
+        finally:
+            # The dialect's own look at a new connection comes without ``info``: no gate there.
+            with contextlib.suppress(NotImplementedError):
+                _release(dbapi_connection.info)
+
+    return run
 
 
 def _release_record(_dbapi_connection: Any, record: ConnectionPoolEntry) -> None:
-    _release(record.info)
-
-
-def _release_on_reset(_dbapi_connection: Any, record: ConnectionPoolEntry, _state: Any) -> None:
     _release(record.info)
 
 
@@ -205,6 +221,17 @@ def _release_on_invalidate(
     _release(record.info)
 
 
+def _refuse_writes(
+    conn: Connection, _cursor: Any, _statement: str, _parameters: Any, context: Any, _many: bool
+) -> None:
+    if (
+        context is not None
+        and (context.isinsert or context.isupdate or context.isdelete or context.isddl)
+        and conn.get_execution_options().get(SQLITE_READ_ONLY)
+    ):
+        raise ReadOnlyTransactionError("write in a read-only transaction")
+
+
 def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
     """Create the async engine for ``url`` with the per-dialect connection setup."""
     kwargs.setdefault("hide_parameters", True)
@@ -212,16 +239,17 @@ def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
         connect_args = {"async_creator_fn": _sqlite_connect, **kwargs.get("connect_args", {})}
         kwargs["connect_args"] = connect_args
     engine = create_async_engine(url, pool_pre_ping=not is_sqlite(url), **kwargs)
+    event.listen(engine.sync_engine, "before_cursor_execute", _refuse_writes)
     if is_sqlite(url):
         event.listen(engine.sync_engine, "connect", _sqlite_on_connect)
         gate = _WriteGate()
         event.listen(engine.sync_engine, "begin", gate.begin)
-        event.listen(engine.sync_engine, "commit", _release_conn)
-        event.listen(engine.sync_engine, "rollback", _release_conn)
+        dialect: Any = engine.sync_engine.dialect  # this engine's own instance
+        dialect.do_commit = _then_release(dialect.do_commit)
+        dialect.do_rollback = _then_release(dialect.do_rollback)
         # Ends of a transaction without commit or rollback (a terminated connection).
         # Listeners with the exact signature of each event (SQLAlchemy reads their arguments).
         pool = engine.sync_engine.pool
-        event.listen(pool, "reset", _release_on_reset)
         event.listen(pool, "invalidate", _release_on_invalidate)
         event.listen(pool, "soft_invalidate", _release_on_invalidate)
         for name in ("checkin", "close", "detach"):
@@ -232,3 +260,10 @@ def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     """Session factory; objects stay usable after commit (``expire_on_commit=False``)."""
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+def read_session(factory: async_sessionmaker[AsyncSession]) -> AsyncSession:
+    """A session of ``factory`` whose transactions only read: on SQLite they neither take nor
+    wait for the write lock (see the module doc)."""
+    engine: AsyncEngine = factory.kw["bind"]
+    return factory(bind=engine.execution_options(**{SQLITE_READ_ONLY: True}))
