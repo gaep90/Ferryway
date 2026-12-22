@@ -30,6 +30,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
+from ferryway_central import subprocesses
+
 if TYPE_CHECKING:
     from ferryway_central.runtime import Runtime
 
@@ -115,7 +117,7 @@ def safe_line(result: Result, hidden: Sequence[str]) -> str:
 async def run(cmd: Command, *args: str, timeout: float) -> Result:
     """Run ``restic <prefix> <args>`` to completion (see the module doc for the timeout)."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await subprocesses.start(
             cmd.program,
             *cmd.prefix,
             *args,
@@ -128,24 +130,22 @@ async def run(cmd: Command, *args: str, timeout: float) -> Result:
     except (FileNotFoundError, PermissionError):
         return Result(127, b"", "")
 
-    def signal_group(sig: int) -> None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(proc.pid, sig)
-
     task = asyncio.ensure_future(proc.communicate())
     try:
         out, err = await asyncio.wait_for(asyncio.shield(task), timeout)
     except TimeoutError:
-        signal_group(signal.SIGINT)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGINT)
         try:
             await asyncio.wait_for(asyncio.shield(task), STOP_GRACE)
         except TimeoutError:
-            signal_group(signal.SIGKILL)
+            await subprocesses.kill(proc, group=True)
             with contextlib.suppress(Exception):
                 await task
         return Result(proc.returncode if proc.returncode is not None else -1, b"", "", True)
     except asyncio.CancelledError:
-        signal_group(signal.SIGKILL)
+        # Its pipes are closed too, which ends communicate().
+        await subprocesses.kill(proc, group=True)
         with contextlib.suppress(Exception):
             await task
         raise

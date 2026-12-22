@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import os
 import signal
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -12,6 +13,7 @@ from typing import Any
 import pytest
 
 from ferryway_central.destinations import rclone
+from ferryway_central.maintenance import restic as maintenance
 from ferryway_central.recovery.restic import RepositoryLocation
 from ferryway_central.recovery.restic import Restic as RecoveryRestic
 from ferryway_central.restic import ResticError, ResticProcess
@@ -97,11 +99,16 @@ def _callers(program: Path, timeout: float) -> dict[str, Callable[[], Awaitable[
         "recovery": lambda: RecoveryRestic(
             location, "test-only-password", binary=str(program), timeout=timeout
         ).run("snapshots"),
+        "maintenance": lambda: maintenance.run(
+            maintenance.Command(str(program), [], {"PATH": "/usr/bin:/bin"}),
+            "snapshots",
+            timeout=timeout,
+        ),
     }
 
 
 @pytest.mark.parametrize("script", [HELD, FLOOD], ids=["held", "flood"])
-@pytest.mark.parametrize("caller", ["restic", "rclone", "recovery"])
+@pytest.mark.parametrize("caller", ["restic", "rclone", "recovery", "maintenance"])
 async def test_a_cancelled_call_leaves_no_pipe_open(
     tmp_path: Path, caller: str, script: str
 ) -> None:
@@ -115,6 +122,37 @@ async def test_a_cancelled_call_leaves_no_pipe_open(
     before = open_pipes()
     try:
         pid = await cancel_while_running(_callers(program, 60)[caller], pid_file)
+        assert gone(pid)
+        assert open_pipes() <= before
+    finally:
+        _reap_child(tmp_path)
+
+
+@pytest.mark.parametrize("turns", range(2, 10))
+@pytest.mark.parametrize("caller", ["restic", "rclone", "recovery", "maintenance"])
+async def test_a_call_cancelled_while_it_starts_leaves_no_pipe_open(
+    tmp_path: Path, caller: str, turns: int
+) -> None:
+    """The program runs before ``create_subprocess_exec`` returns: asyncio connects its pipes over
+    some passes of the loop, and a cancellation in between closed only those connected so far.
+    (The program starts in the second pass; plain ``create_subprocess_exec`` left a pipe open when
+    cancelled in passes 1 to 4.)"""
+    pid_file = tmp_path / "pid"
+    program = tmp_path / "program"
+    program.write_text(HELD.format(pid=pid_file))
+    program.chmod(0o755)
+    before = open_pipes()
+    try:
+        task = asyncio.create_task(_run(_callers(program, 60)[caller]))
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)  # the loop must not go on
+        pid = int(pid_file.read_text())
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
         assert gone(pid)
         assert open_pipes() <= before
     finally:
@@ -171,6 +209,35 @@ async def test_a_second_cancellation_still_closes_the_pipes(
         with pytest.raises(asyncio.CancelledError):
             await task
         assert open_pipes() <= before
+        async with asyncio.timeout(10):  # nobody waits for it, the loop still reaps it
+            while not gone(int(pid_file.read_text())):
+                await asyncio.sleep(0.01)
+    finally:
+        _reap_child(tmp_path)
+
+
+async def test_a_second_cancellation_while_it_starts_closes_the_pipes(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    program = tmp_path / "program"
+    program.write_text(HELD.format(pid=pid_file))
+    program.chmod(0o755)
+    before = open_pipes()
+    try:
+        task = asyncio.create_task(_run(_callers(program, 60)["restic"]))
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)  # the loop must not go on
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        async with asyncio.timeout(10):
+            while not gone(int(pid_file.read_text())) or not open_pipes() <= before:
+                await asyncio.sleep(0.01)
     finally:
         _reap_child(tmp_path)
 

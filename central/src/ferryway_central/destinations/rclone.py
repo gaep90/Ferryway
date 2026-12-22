@@ -119,7 +119,7 @@ async def run(
 ) -> Result:
     """Run a child to completion (killed with its process group after ``timeout``)."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await subprocesses.start(
             str(program),
             *args,
             env=dict(env),

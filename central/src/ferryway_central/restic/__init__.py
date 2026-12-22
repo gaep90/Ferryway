@@ -135,7 +135,7 @@ class ResticProcess:
         secrets = [v for k, v in self.env.items() if "PASS" in k or "SECRET" in k]
         secrets += [v for v in self.hidden if v]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await subprocesses.start(
                 *argv,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,

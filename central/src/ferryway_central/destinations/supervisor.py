@@ -207,7 +207,7 @@ class RcloneProcess:
         self._clear_socket()
         with rclone.remote(self.tools, self.settings, ca_name=self.id) as r:
             try:
-                self._proc = await asyncio.create_subprocess_exec(
+                self._proc = await subprocesses.start(
                     str(self.tools.rclone),
                     *serve_args(self.socket, r),
                     env=r.env,

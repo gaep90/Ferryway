@@ -176,7 +176,7 @@ class Restic:
             *args,
         ]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await subprocesses.start(
                 *argv,
                 stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
