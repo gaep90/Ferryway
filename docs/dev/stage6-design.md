@@ -73,6 +73,7 @@ States (specification "Modello dei dati"): `waiting`, `sent`, `running`, then on
 | `sent` | `OperationRejected` BUSY | `waiting` (retry in 30 s) | released |
 | `sent` | `OperationRejected` DUPLICATE | `unknown` (the journal has it; resync will tell) | kept |
 | `sent`, `running` | channel closed, or no frame for 90 s | `unknown` | kept |
+| `sent`, `running` | a result arrives and cannot be stored, also at the third retry | `unknown` (`result_not_stored`; still retried while the channel is open) | kept |
 | `running`, `unknown` | `OperationResult` or a `Resync` entry with an outcome | final state from the outcome | released after the result is stored |
 | `unknown` | admin "close as failed" (step-up, typed stack name) | `failed` (detail "closed by an administrator") | released |
 | any final | a late result | unchanged; recorded in the audit log | – |

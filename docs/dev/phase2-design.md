@@ -873,6 +873,57 @@ unless noted.
   central gives them, so a description from an older copy (none) still matches a network that
   has some (Go test `TestNetworkDifferencesAuxAddresses`).
 
+## Open points closed by the central (22 Dec)
+
+- **One frame's error no longer ends the agent's connection** (`channel/contain.py`). It is
+  logged by type and place in the code only (the text of an exception can hold what the frame
+  carried). What the agent sends once per connection is handled again in the background after 2,
+  10 and 30 s, then every minute, until it succeeds or the connection ends: `OperationResult`,
+  `OperationAccepted`, `OperationRejected`, the `Resync` (per service) and each `Resync` entry (one
+  bad entry does not keep the node's queue back). After the third failed retry of a result the
+  operation becomes `unknown` (`result_not_stored`), which the next `Resync` or an administrator
+  resolves; before, containing the error alone would have left it `running` for ever, since the
+  agent resends a result only on a new connection. The other frames are repeated by the agent
+  or not needed. Tests: `test_frame_containment.py`.
+- **A finished step is never forgotten.** `advance` cleared the current child before storing what
+  follows from its result. An error or a restart in between ran the step again: a second copy
+  (the first snapshot had no catalog row), or a second stop on the old node, which finds nothing
+  running, so that a later rollback would not start the stack. A restart right after the stop
+  ended the switch as "nothing changed" with the stack left stopped. The child is now noted with
+  its position (`result.handling`: step, rollback phase) and handled again if the position has
+  not moved. A blocked rollback no longer stores the phase that starts the old node.
+- **Snapshots without a catalog row** (`migration/copies.py`, `BackupService.adopt_orphan`). The
+  snapshot of a finished `migration.copy` becomes that migration's copy: `hot` unless a final
+  copy succeeded, incomplete without the agent's result. The snapshots of a finished
+  `image.export` become image copies; one the result does not name has no reference and goes at
+  the first cleanup after the migration. While the operation is open or unknown they wait: an
+  export writes its first snapshot minutes before its result, and a scan in between raised a
+  false "unknown copy" alert. Retention: kept while the migration is open, then only the copies
+  of `migration_context().regular` count. An adopted backup now keeps its `migration_id` and
+  `restore_id` too.
+- **Purge.** The operations (stretches, children, checks and the backups of a stretch) of a
+  migration final for 180 days are deleted hourly with their steps and logs. An open migration
+  keeps all of its own, however old, and so does one with an operation still open or `unknown`.
+  The `stack_migrations` row stays: retention reads from it which copies count, and it is the
+  stack's history. (The central design planned to expire it too.)
+- **`restore.stack.check` on the agent route** is now sent after `migration.check`, when a copy of
+  the current definition version has its metadata snapshot. `unsafe_setting` and `stack_exists`
+  are red rows before the stop instead of a rollback after it. Before the first pre-copy it can
+  stop at an image the node does not have yet (no row); the checks after the pre-copy run it
+  with everything in place. `stack_exists` looks at containers only (agent `recreate.go`), so the
+  volumes, networks and images prepared by this or an earlier attempt do not trigger it.
+- **Alert `stack_not_restarted`, variant `migration`:** its own texts (`alerts.migrationReasons`,
+  exported as `reasons.migration`), with the new codes `portainer_deploy_unknown` and
+  `return_not_healthy`.
+- **Pipes of a killed restic or rclone** (`subprocesses.py`). `kill` closes them after the exit
+  (`Process.wait()` does not wait for them); `start` lets a cancelled start end first, because
+  asyncio goes on connecting the pipes of a process whose start was cancelled and nobody closes
+  them (CPython 3.13, `asyncio/base_subprocess.py`, `_connect_pipes` and `close`). Every restic
+  and rclone of the central goes through both. Tests: `test_subprocess_cancel.py`.
+- **Not changed:** no remnant claim on the new node after `rollback_failed` (owner question 47,
+  accepted); the generic secrets crawl has no migration in its flow, and the Portainer-route flow
+  test and the e2e check the migration's answers for the definition's values instead.
+
 ## Open points (technical, for the build)
 
 1. The ARP probe was proven across a Linux bridge between dind nodes, not across a physical
@@ -1015,3 +1066,12 @@ Added by the review fixes (16 Dec):
     nulla rimosso; si riprova.
 51. **Eliminazione Portainer fallita o stack ancora acceso nel ritorno indietro.** Default:
     `rollback_failed` invece di riavviare il vecchio nodo.
+
+Added with the open points of the central (22 Dec):
+
+52. **Storico delle migrazioni.** Le operazioni di una migrazione chiusa si eliminano dopo 180
+    giorni, come le altre. Default: la riga della migrazione (nodi, stati, date) resta senza
+    scadenza, perché la conservazione vi legge quali copie contano.
+53. **Definizione che l'agente rifiuterebbe di ricreare** (impostazione non sicura, o stack o
+    container già presente sul nuovo nodo). Default: rosso già nei controlli, a stack acceso,
+    invece di un ritorno indietro dopo il fermo.

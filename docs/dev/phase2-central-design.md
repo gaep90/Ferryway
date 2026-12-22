@@ -760,8 +760,9 @@ answer 409 `migration_open`; destination changes the same.
 ## Data model – Alembic revision 0013
 
 Made with `./dev py-migration` (down revision 0012), tested up and down on SQLite and
-PostgreSQL on a populated database. Every row expires with its operations (180 days) once final,
-except history and claims.
+PostgreSQL on a populated database. The operations of a final migration expire after 180 days;
+its row stays (changed on 22 Dec: retention reads from it which copies count, `phase2-design.md`,
+"Open points closed by the central").
 
 - **`stack_migrations`** (new; model in `db/models_migration.py`; never named `migrations`, which
   is Alembic's package):

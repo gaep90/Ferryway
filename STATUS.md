@@ -1,6 +1,6 @@
 # Ferryway – status
 
-Last updated: 2026-12-16
+Last updated: 2026-12-22
 
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
@@ -253,7 +253,7 @@ integration").
     migration's question first); each was a transaction queued at SQLite's write gate, and
     under load the gate's 5 s wait ran out and "database is locked" ended the agent's channel.
     The lookups now read in a deferred transaction (regression test fails without it). That an
-    exception while routing a frame ends the whole channel stays as it was (open).
+    exception while routing a frame ended the whole channel is fixed too (22 Dec, below).
   - **Open, cause not found: the stall under load.** The restic runs 1–3 each failed a
     different set of tests, nearly all waits running out (5 s setup waits for the definition
     reads, a 20 s restore pump) or a background sweep acting during a slow test, at load average
@@ -269,21 +269,31 @@ integration").
     (CancelledError)" (a query still waiting). Passed alone and in a 4-worker run of three
     modules. Same module and signature as the PostgreSQL stall of 15 Dec; the teardown warning
     suggests a database wait, not only a frozen loop.
-  - **Open, not reproduced:** an unraisable `ResourceWarning` in restic run 1 (an unclosed
-    subprocess transport, `returncode=-9`, both pipes still open) in the setup of an unrelated
-    test. A test that cancels a restic call and ends the loop at once found no open pipe. Not
-    changed.
+  - **Fixed (22 Dec):** the unraisable `ResourceWarning` of restic run 1 (an unclosed subprocess
+    transport, `returncode=-9`, both pipes still open). Two leaks, each reproduced by a test that
+    fails on the old code: `Process.wait()` returns at the exit, not when the pipes close, and
+    after a cancelled or timed out call nobody closed them; and asyncio's own clean-up of a
+    process cancelled while it starts skips the pipes it has not connected yet
+    (`subprocesses.py`). The first gives the warning seen; which call left it is not known.
 - Open for phase 2: the e2e-ui walk does not open the three migration routes yet (needs a
   second engine `ui-b`); no image import across engines of different stores (28 classic and 29
-  containerd); `restore.stack.check` is not sent on the agent route; the orphan scan does not
-  adopt `migration.copy` snapshots; `migration.*` operations are not purged after 180 days
-  (`purge` returns 0); the agent's `RemovedObject` reasons `not_held` and `remove_failed` have
+  containerd); the agent's `RemovedObject` reasons `not_held` and `remove_failed` have
   no web text; the generic secrets crawl still skips `GET /migrations/{id}` (the Portainer-route
-  flow test and the e2e check the create's environment values); no remnant claim is opened on
-  the new node after `rollback_failed` (owner question 47); the `stack_not_restarted` alert of a
-  migration shows the restore's reason texts (they name the restore page), the web's and the
-  central's reason group is the restore's for every variant.
-- Owner questions of phase 2: 1–42 in `docs/dev/phase2-design.md`, plus 43–51 from the review
+  flow test and the e2e check the create's environment values). By decision, no remnant claim is
+  opened on the new node after `rollback_failed` (owner question 47, default accepted).
+- Closed by the central on branch `p2-open-central` (22 Dec; `docs/dev/phase2-design.md`, "Open
+  points closed by the central"; targeted tests only, full suites and e2e still to run): errors
+  contained to one agent frame, with results and Resync handled again in the background; the
+  orphan scan adopts the snapshots of `migration.copy` and `image.export` and no longer raises
+  a false "unknown copy" during an export; operations of migrations final for 180 days are
+  purged; `restore.stack.check` on the agent route; the migration's own reason texts for
+  `stack_not_restarted`; pipes of a killed restic or rclone closed. Found on the way and fixed:
+  a finished step whose record failed (busy database, restart) was run again or, for the stop
+  on the old node, taken for "nothing changed" with the stack left stopped. The restore's step
+  machine (stage 10, `restores/service.py` `_advance_once`) has the same window (seen by reading
+  the code, not reproduced): open.
+- Owner questions of phase 2: 1–42 in `docs/dev/phase2-design.md`, plus 52–53 from the central's
+  open points (migration rows never expire; red `recreate` row) and 43–51 from the review
   (same file, "Owner questions"): incomplete final copy rolls back; the copy before a return is
   kept while the stack stays on the new node; the final copy after a confirmation counts as a
   manual copy; "Stop it again on the new node" without name or 2FA and not during a recovery
