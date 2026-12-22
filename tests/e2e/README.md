@@ -274,7 +274,8 @@ Leak sweep, API test (`sweep.py`, S11), after the recovery and before `check_lea
 - agents: `docker inspect` of every agent container of the backup part (at least two); each
   holds its own enrolment token (the pasted command; positive control) and no other secret;
 - agent state: every file of each agent's state volume except the identity files (`*.pem`):
-  the journal and the restore stores (the agent keeps no log spool on disk);
+  the journal (kept for days after an operation: at least one entry and one log spool,
+  `journal/<id>.log`, must be there) and the restore stores;
 - `restic snapshots --json` of the repositories on the SFTP destination (the local
   destination's are read by `recovery.py`);
 - the crawl: every GET route of `/openapi.json` as the administrator and as an observer created

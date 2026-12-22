@@ -8,8 +8,8 @@
   enrolment token (the pasted command carries it), no other secret and no other node's token.
 - Agent state: every file of each agent's state volume (``/state``: the journal of the backups,
   the restore policy and id stores) except the node's own identity files (``*.pem``: its key
-  and certificates). The agent keeps no log spool on disk: its log goes to the container's
-  standard output, which ``check_leaks`` reads.
+  and certificates). The journal keeps, for days after an operation ended, its entry
+  (``journal/<id>.json``) and its log spool (``journal/<id>.log``): both must be there.
 - Repository metadata: ``restic snapshots --json`` of the repositories on the SFTP destination
   (the local destination's are read by ``recovery.check_stores``).
 - The crawl: every GET route of the central's OpenAPI document as the administrator and as an
@@ -157,11 +157,16 @@ def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
     by_route: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
     anywhere: dict[str, list[str]] = defaultdict(list)
     earlier: dict[str, list[str]] = defaultdict(list)
-    for _where, text in list(api.answers):
+    earlier_by_route: dict[str, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
+    for where, text in list(api.answers):
         try:
-            _harvest(json.loads(text), earlier)
+            body = json.loads(text)
         except ValueError:
             continue
+        _harvest(body, earlier)
+        method, path = where.split(" ", 1)
+        if method == "GET":  # a list route's own ids are named "id"
+            _harvest(body, earlier_by_route["/api/v1" + path.split("?")[0]])
     urls: dict[str, str] = {}
     statuses: dict[str, int] = {}
     for _ in range(4):  # nested routes need the ids of the routes above them
@@ -174,7 +179,11 @@ def crawl(api: Api) -> tuple[dict[str, str], dict[str, int]]:
                 parent = route.split("/{" + param)[0]
                 above = by_route.get(parent, {})
                 candidates = (
-                    above.get(param) or above.get("id") or anywhere.get(param) or earlier.get(param)
+                    above.get(param)
+                    or above.get("id")
+                    or anywhere.get(param)
+                    or earlier.get(param)
+                    or earlier_by_route.get(parent, {}).get("id")
                 )
                 if not candidates:
                     break
@@ -273,11 +282,15 @@ def run(ctx: "Ctx", inspector: ServiceInspector, values: list[str], full_run: bo
             raise E2EError(f"the inspect of {name}'s agent lacks its token: collector not valid")
         others = [v for v in values if v != own]
         check_no_leak(f"the inspect of {name}'s agent", text, others)
-    files = 0
+    files = []
     for name, node in ctx.nodes.items():
         for path, data in agent_state(node.engine, node.agent).items():
             check_no_leak(f"{path} in the state volume of {name}'s agent", data, values)
-            files += 1
+            files.append(path)
+    spools = [p for p in files if "/journal/" in p and p.endswith(".log")]
+    entries = [p for p in files if "/journal/" in p and p.endswith(".json")]
+    if not spools or not entries:
+        raise E2EError("no journal entry or log spool in the agents' state: collector not valid")
     from backup import BSINGLE, RESTIC, restic
 
     sftp_repos = [r for k, r in ctx.repos.items() if k == f"container:{BSINGLE}"]
@@ -287,5 +300,6 @@ def run(ctx: "Ctx", inspector: ServiceInspector, values: list[str], full_run: bo
         check_no_leak(f"the snapshots of SFTP repository {repo}", out, values)
     log(
         f"P17 sweep: {len(inspector.seen)} service containers, {len(inspects)} agents "
-        f"(inspect), {files} state files, {len(sftp_repos)} SFTP repositories: no secret"
+        f"(inspect), {len(files)} state files ({len(entries)} journal entries, {len(spools)} log "
+        f"spools), {len(sftp_repos)} SFTP repositories: no secret"
     )
