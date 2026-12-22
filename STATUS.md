@@ -283,8 +283,8 @@ integration").
   - "Back to the old node" must bring back the data written on the new node (owner decision of
     17 Dec): not built, the stack goes back to the data it had at the switch. Migration without
     Portainer (17 Dec) is not built either.
-  - An image pinned by digest is refused at the pre-copy with detail `by_digest`: no check row
-    before it and no text of its own.
+  - An image pinned by digest is refused at the pre-copy (`BY_DIGEST`, with its own text): no
+    check row before it.
   - The central waits 10 min for `stack.remove`, the agent may take 30.
   - The e2e-ui walk opens the migration pages with invented answers (no second engine); the new
     parts of `./dev e2e` and `./dev e2e-ui` have not run yet.

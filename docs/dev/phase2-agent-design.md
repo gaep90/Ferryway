@@ -176,7 +176,12 @@ reused unchanged.
    - **Renamed parent.** The specification says Ferryway asks which interface to use. The
      central then sends `parent_override` in the check, and changes `options.parent` in
      `restore.network.create`. The agent keeps the VLAN suffix: with override `enp3s0`, the
-     parent `eth0.50` becomes `enp3s0.50`.
+     parent `eth0.50` becomes `enp3s0.50`. An interface that is a VLAN already (`enp3s0.50`, or
+     `vlan50` with `DEVTYPE=vlan`) is the parent as it is. The rule is in the agent only: the
+     check answers the parent it means (`MigrationNetworkState.parent`), and the central sends that
+     one to `restore.network.create`.
+   - `VLAN_CREATED` only for a parent the Engine can create: `<existing interface>.<1..4094>`, one
+     dot. Anything else is `PARENT_MISSING`.
    - A missing undotted parent gets a misleading Engine message (`invalid subinterface vlan
      name`, M2), so the check never relies on the create error.
 6. **Fixed addresses are probed before the arrival start** (M2).
@@ -216,9 +221,11 @@ reused unchanged.
    - **`FINAL`** (phase C):
      - Requires `hold_operation_id` to be the active `RELOCATE` hold of the stack (`hold_missing`
        otherwise), and no container of the stack running. Both are checked before restic and
-       again after it.
-     - A container found running fails `started_during_copy`. The snapshot is reported but must
-       not be used.
+       again after it, each time on a new scan of the stack by its key: a redeploy gives its
+       containers new ids. A scan that fails counts as running (`docker_unreachable`).
+     - A container found running afterwards fails `started_during_copy`. So does one that started
+       and stopped again meanwhile, and one recreated, added or removed. The snapshot is reported
+       but must not be used.
      - Tags are those of stage 6. It is a real cold copy (copy kind `migration`).
    - Volumes and binds come from the stack, as in `BackupParams`.
    - M6 result: the cold copy after a precopy uploaded 4.7 of 30 MB, and the restore over the
@@ -333,6 +340,12 @@ reused unchanged.
       restic then writes no snapshot (M4: exit 130 with `wget` as the command, and the FIFO
       check above). With plain `--stdin`, a cut stream gives a snapshot of a truncated tar, so
       `--stdin` is not used.
+    - restic exits 1 both for a refused stream and for its own errors. `image-relay` therefore
+      leaves `/tmp/fw-image.fifo.cut` when the stream was bad: only then is the failure `stream`,
+      else `restic`, with restic's message in the agent's log.
+    - The container's `/tmp` is 1 GB, as in a backup. With a repository slower than the Engine's
+      stream restic keeps several unfinished packs there, and 64 MB were full ("no space left on
+      device": 150 MB image, repository limited to 5 MB/s).
     - Result per image: ref, source image ID, tar bytes, sha256, snapshot ID, `data_added`.
     - Repeating an export on the containerd store adds almost nothing. On the classic store it
       adds part of the tar again, because the classic export is not byte-stable (M4).
@@ -344,7 +357,12 @@ reused unchanged.
     - **First pass:** the helper runs `restic dump <snap> /images/<id>.tar` and reads only the
       tar's headers and metadata files (`manifest.json`, `index.json`, `repositories`). The
       names a load would apply must all be among the expected refs, else
-      `unexpected_tag` and nothing is loaded. Bytes and sha256 must match.
+      `unexpected_tag` and nothing is loaded. Bytes and sha256 must match. Every expected ref must
+      be among the names, else `image_corrupt` (`not_named`): the load would leave it untagged.
+      - The Engine cleans entry names and follows links. So each of the three files must be there
+        once, as a plain file under its own name; another spelling (`././manifest.json`), a second
+        one, a link or one in a folder is `image_corrupt`, and so is a tar with neither
+        `manifest.json` nor `index.json`.
       - `docker load` applies the names in the tarball.
       - A tar written through a compromised central (full repository access) could otherwise
         retag an image other stacks or Ferryway itself use.
@@ -420,10 +438,10 @@ text: Engine errors are reported as a class, as in stage 10.
 | `migration.source.check` | old | stack_key | probe: bytes and files per volume and bind; network specs (point 4); fixed addresses per container and network; image facts (ref, ID, `RepoDigests`, `Size`, OS/arch/variant, `Identity` when the API has it); node platform; host-network containers | stack_unknown, helper | 30 min / 2 h |
 | `migration.check` | arrival | ports, networks (+ `parent_override`), image refs (+ source digests), source platform, items with bytes (volume, bind, image), names (project key, containers, volumes), `own_volumes` label value, `own_paths`, margin | probe (point 3), Engine reads, registry checks; per check `level` (red/yellow/green), code, names | see points 2, 5, 10–14 | 10 min / 30 min |
 | `migration.copy` | old | `BackupParams` fields + mode `HOT`/`FINAL` + `hold_operation_id` + migration id | copy without stop or start (point 8) | stack_held, hold_missing, running, started_during_copy, + backup failures | 24 h |
-| `image.export` | old | repository (append grant), stack_id, refs | point 15 | image_missing, not_in_stack, image_changed_locally, stream, restic | 30 min / 6 h |
+| `image.export` | old | repository (append grant), stack_id, refs | point 15 | image_missing, not_in_stack, image_changed_locally, by_digest, stream, restic | 30 min / 6 h |
 | `image.import` | arrival | repository (read grant), per image: snapshot, refs, bytes, sha256; replace_tag | point 16 | unexpected_tag, tag_exists, tag_in_use, image_corrupt, load | 30 min / 6 h |
 | `network.address_probe` | arrival | network name, IPv4 addresses (≤ 64), timeout | point 6 | network_missing, not_probeable (ipvlan L3, IPv6); per address `answered` (+ MAC) | 2 min |
-| `stack.remove` | old | stack_key, hold_operation_id, volumes | point 19 | not_held, running, volume_in_use, volume_outside_stack | 10 min |
+| `stack.remove` | old | stack_key, hold_operation_id, volumes | point 19 | not_held, running, volume_in_use, volume_outside_stack, remove_failed | 10 min |
 
 Service containers added to the stage 10 table:
 
@@ -563,7 +581,7 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
    - **By digest.** The tar of `name@sha256:...` carries no name, and after a load neither engine
      knows that reference (`docker save` and `docker load` on 28.0.4 and 29.10.0, both ways). Such
      an image reaches the arrival node by a pull only. `image.export` refuses it at once
-     (`STREAM`, detail `by_digest`), so the pre-copy fails and the stack is not touched.
+     (`BY_DIGEST`), so the pre-copy fails and the stack is not touched.
 2. **`restore.stack.check`** exists since stage 10 and creates nothing. It stopped at a missing
    image, before the host-access rule, and in phase A a local image is always missing on the
    arrival node. It now goes through the host-access rule and the file comparison first and
@@ -601,8 +619,15 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
    - without a stack key any unused network could be named: only one this agent created now
      (`created-networks/<network id>` in the state directory), else `outside_stack`. The record
      says that this agent made it, not for which migration (`restore.network.create` carries no
-     migration id): the central names the networks of its own ledger only;
+     migration id): the central names the networks of its own ledger only, and of those only the
+     ones the migration created;
    - the Engine resolves a name as the start of a network id: a network of another name is not it.
+
+   Two gaps on the other side are closed too. The hold records the named volumes its containers
+   mount: Portainer deletes a stack with its containers before this operation, and a volume without
+   the project's label was then kept as `outside_stack`. An object the Engine refuses to remove
+   (`remove_failed`) no longer ends in a success: the rest is removed, the operation is `FAILED`
+   (`DOCKER`), and a repeat with a new id goes on.
 
 What each operation leaves when the agent is killed at its worst moment. Every one ends `FAILED`
 (interrupted) in `Resync`, and its id is never run again.

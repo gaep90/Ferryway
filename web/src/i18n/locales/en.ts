@@ -3376,6 +3376,7 @@ const en = {
       image_missing: "An image is no longer on the node.",
       not_in_stack: "An image does not belong to the stack any more.",
       image_changed_locally: "An image was rebuilt after its container started. Redeploy the stack, then check again.",
+      by_digest: "An image is pinned by digest: it cannot be copied, the new node must download it itself. Check that the new node can reach its registry.",
       stream: "The transfer of an image was cut off.",
       unexpected_tag: "A saved image carries a name that was not expected: it was not loaded.",
       tag_exists: "The name of an image already belongs to another image on the node.",

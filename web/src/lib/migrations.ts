@@ -255,6 +255,7 @@ export const CHILD_FAILURES = [
   "image_missing",
   "not_in_stack",
   "image_changed_locally",
+  "by_digest",
   "stream",
   "unexpected_tag",
   "tag_exists",

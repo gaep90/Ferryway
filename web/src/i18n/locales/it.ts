@@ -3375,6 +3375,7 @@ const it: MessageSchema = {
       image_missing: "Un'immagine non è più sul nodo.",
       not_in_stack: "Un'immagine non appartiene più allo stack.",
       image_changed_locally: "Un'immagine è stata ricostruita dopo l'avvio del suo container. Aggiorna lo stack, poi ripeti i controlli.",
+      by_digest: "Un'immagine è indicata con il digest: non si può copiare, il nuovo nodo deve scaricarla da solo. Controlla che raggiunga il registro dell'immagine.",
       stream: "Il trasferimento di un'immagine si è interrotto.",
       unexpected_tag: "Un'immagine salvata porta un nome non previsto: non è stata caricata.",
       tag_exists: "Il nome di un'immagine è già di un'altra immagine sul nodo.",
