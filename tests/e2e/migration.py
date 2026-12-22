@@ -19,25 +19,39 @@ moves from node F to node G (two node engines of their own, ``mnode`` and ``mnod
   through both switches, the address is never on two running containers; the address probe
   ran on node G before each create.
 - M6: the image of ``db`` was made on node F (``docker commit``, never pullable); it is copied
-  through the repository, loaded on node G, and the stack starts there.
+  through the repository, loaded on node G, and the stack starts there. It is larger than the
+  64 MB of the service container's /tmp, and after the pre-copy the checks do not call it
+  "another image".
 - M5: node F's engine restarted after the switch (the daemon, so the agent too): the old
   containers stay stopped with policy "no", with no start event since the restart, while a
-  control container with policy ``always`` stopped by hand does start again.
+  control container with policy ``always`` stopped by hand does start again. Old containers
+  started by hand while the migration waits for the confirmation are stopped again.
 - M7: a round made before the migration runs on node G into the same repository; the copies
-  made on node F are still listed.
+  made on node F are still listed. After the confirmation, once the forget it starts has run,
+  the round's copy and a pinned copy made on node F are still there (listed, and their
+  snapshots in the repository), and the round still has the stack.
 - M8: until the confirmation nothing is deleted on node F (same container ids, the volume
-  with its files, the network, the Portainer stack; no ``stack.remove`` sent there); after
-  it the old containers, volume and Portainer stack are gone, the bind folder is kept.
+  and the bind folder with their files, the network, the Portainer stack; no ``stack.remove``
+  sent there); after it the old containers, volume and Portainer stack are gone, the bind
+  folder is kept with every file.
 
 Both nodes are environments of one Portainer CE (the server in node G's engine, local
 environment; a Portainer Agent in node F's engine, agent environment), as migration requires.
 The stack is created through Portainer on node F, so the switch takes the Portainer route.
-A second stack that Portainer cannot express only goes through the checks (agent route).
+A second stack, that Portainer cannot express (agent route), without a database, with a
+container that runs once and ends, walks the rest: a volume added after the pre-copy, a retry
+after a cancelled attempt that had written data, the way back with the data written on the new
+node, what was left there removed, and the confirmation (``check_agent_route``).
 """
 
+import base64
+import binascii
+import contextlib
 import json
+import re
 import threading
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -48,6 +62,8 @@ from backup import (
     Node,
     back_up,
     enrol,
+    hashes_of_folder,
+    hashes_of_volume,
     in_volume,
     prepare_stack,
     repository_of,
@@ -60,7 +76,7 @@ from fwe2e import BUSYBOX_IMAGE, ApiError, E2EError, Engine, ensure_images, env,
 from fwportainer import Portainer, start_agent
 from restore import Tree, assert_same, folder_tree, healthy, volume_tree
 from rounds import ALL_DAYS, RUN_FINAL, round_time
-from stage4 import detail, install_compose, run_inventory, wait_read_done
+from stage4 import detail, install_compose, read_definition, run_inventory, wait_read_done
 
 MAPP = "fw-e2e-mapp"
 KEY = f"compose:{MAPP}"
@@ -77,21 +93,52 @@ MACVLAN_SUBNET = "192.0.2.0/24"  # RFC 5737
 FIXED_IP = "192.0.2.10"
 CONTROL = "fw-e2e-control"  # restart policy "always", stopped by hand (M5 positive control)
 PORTAINER_INSTANCE = "portainer-example-g"
+LOCAL_IMAGE_MB = 80  # more than the 64 MB /tmp of a service container
 AAPP = "fw-e2e-aapp"
+AKEY = f"compose:{AAPP}"
 AAPP_DIR = "/srv/fw-e2e/aapp"
-AAPP_COMPOSE = f"""# Ferryway end-to-end fixture (invented values): not expressible in Portainer.
+AAPP_FILES = "/srv/fw-e2e/aapp-files"
+ANET = "fw-e2e-anet"
+# A credential in a network label (invented): copied to the new node, never in an answer.
+LABEL_CANARY = "fw-e2e-label-canary-5f3a91c7"
+
+
+def aapp_compose(extra: bool = False) -> str:
+    """Not expressible in Portainer (``env_file``). ``once`` runs, writes a file and ends; ``app``
+    appends a line a second, so that a write lost on the way back shows. ``extra``: with a volume
+    that the first pre-copy did not know."""
+    return f"""# Ferryway end-to-end fixture (invented values): not expressible in Portainer.
 services:
+  once:
+    image: {BUSYBOX_IMAGE}
+    command: ["sh", "-c", "echo prepared > /data/once.txt"]
+    restart: "no"
+    volumes:
+      - adata:/data
   app:
     image: {BUSYBOX_IMAGE}
-    command: ["sleep", "86400"]
+    command: ["sh", "-c", "while sleep 1; do cat /proc/uptime >> /data/ticks.log; done"]
     restart: always
     stop_grace_period: 1s
     env_file: app.env
+    depends_on:
+      once:
+        condition: service_completed_successfully
+    networks: [anet]
     volumes:
       - adata:/data
+      - {AAPP_FILES}:/files
+{"      - aextra:/extra" if extra else ""}
 volumes:
   adata:
+{"  aextra:" if extra else ""}
+networks:
+  anet:
+    name: {ANET}
+    external: true
 """
+
+
 SETTLED = ("pending_confirmation", "rolled_back", "rollback_failed", "failed", "cancelled")
 
 
@@ -188,7 +235,8 @@ def deploy(ctx: Ctx, f: Node, portainer: Portainer, agent_env: int) -> str:
     """The stack on node F, created through Portainer; returns its id in Ferryway."""
     e = f.engine
     # A locally made image: a busybox container with a file, committed (never pullable).
-    e.docker("run", "--name", "fw-e2e-build", BUSYBOX_IMAGE, "sh", "-c", "echo made > /made.txt")
+    made = f"echo made > /made.txt && head -c {LOCAL_IMAGE_MB}000000 /dev/urandom > /big.bin"
+    e.docker("run", "--name", "fw-e2e-build", BUSYBOX_IMAGE, "sh", "-c", made)
     e.docker("commit", "fw-e2e-build", LOCAL_IMAGE)
     e.docker("rm", "fw-e2e-build")
     e.docker(
@@ -378,12 +426,43 @@ def removals_on(ctx: Ctx, stack_id: str, node_id: str) -> list[dict[str, Any]]:
     return [op for op in page["items"] if op["node_id"] == node_id]
 
 
-def rolled_back_alert(ctx: Ctx, mid: str) -> dict[str, Any] | None:
+def find_alert(ctx: Ctx, event: str, stack_id: str) -> dict[str, Any] | None:
     for state in ("open", "closed"):
         for a in ctx.api.call("GET", f"/alerts?state={state}&limit=200")["items"]:
-            if a["event"] == "migration_rolled_back" and MAPP in json.dumps(a["params"]):
+            if a["event"] == event and a["stack_id"] == stack_id:
                 return dict(a)
     return None
+
+
+def texts_in(value: Any) -> Iterator[str]:
+    """Every text of an answer, also as what it decodes to when it is base64."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield from texts_in(k)
+            yield from texts_in(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from texts_in(v)
+    elif isinstance(value, str):
+        yield value
+        if len(value) >= 8 and re.fullmatch(r"[A-Za-z0-9+/_-]+={0,2}", value):
+            padded = value.replace("-", "+").replace("_", "/") + "=" * (-len(value) % 4)
+            with contextlib.suppress(binascii.Error, ValueError):
+                yield base64.b64decode(padded).decode("utf-8", "replace")
+
+
+def check_no_label_value(ctx: Ctx, mid: str) -> int:
+    """No answer about the migration or its operations holds the value of a network label, in
+    clear or encoded; returns how many answers were read."""
+    m = get(ctx, mid)
+    answers = {f"migration {mid}": m}
+    for op_id in [c["id"] for c in m["children"]] + [m["operation_id"]]:
+        if op_id:
+            op = ctx.api.call("GET", f"/operations/{op_id}")
+            answers[f"operation {op['type']} {op_id}"] = op
+    for where, answer in answers.items():
+        assert not any(LABEL_CANARY in t for t in texts_in(answer)), f"label value in {where}"
+    return len(answers)
 
 
 # --- scenario ---------------------------------------------------------------------------------
@@ -454,6 +533,9 @@ def check_m4(
     by itself and the stack runs on node F again."""
     policy_before = policies(f.engine)
     assert set(policy_before.values()) == {"always"}, policy_before
+    # The pre-copy loaded the image itself: the checks after it do not warn of a stranger's.
+    after = rows(get(ctx, mid))
+    assert "images.tag_exists" not in after and "images.copy" not in after, after
     accept_yellow(ctx, mid)
     switch(ctx, mid, name)
     m = wait_state(ctx, mid, ("rolled_back",), 900, stop=(*SETTLED, "precopied"))
@@ -465,7 +547,11 @@ def check_m4(
     assert not container_ids(g.engine), container_ids(g.engine)
     assert volume_exists(g.engine, MAPP_VOLUME), "the filled volume on node G was removed"
     assert not portainer_stacks(portainer, env_g), "the Portainer stack on node G was left"
-    alert = wait_for("the migration_rolled_back alert", lambda: rolled_back_alert(ctx, mid), 60)
+    alert = wait_for(
+        "the migration_rolled_back alert",
+        lambda: find_alert(ctx, "migration_rolled_back", ctx.stacks[KEY]),
+        60,
+    )
     assert detail(ctx.api, ctx.stacks[KEY])["node_id"] == f.id
     log(
         f"M4: unhealthy on node G -> rolled back ({m['failure_reason']}), stack healthy on node F"
@@ -561,12 +647,42 @@ def check_m5(ctx: Ctx, f: Node) -> None:
     log("M5: node F restarted -> old containers stopped (policy no, no start event); control up")
 
 
+def check_started_again(ctx: Ctx, f: Node, g: Node, mid: str) -> None:
+    """The old stack started by hand on node F while the migration waits for the confirmation:
+    Ferryway stops it there again, and the stack on node G is not touched. ``edge`` stays off
+    (its fixed address is in use on node G)."""
+    before = started_at(g.engine, KEY)
+    names = [n for n in container_ids(f.engine) if "edge" not in n]
+    assert len(names) == 2, names
+    f.engine.docker("start", *names)
+    assert all(stack_running(f.engine, n) for n in names), names
+    run_inventory(ctx.api, f.id)
+    wait_for(
+        "the old containers stopped again on node F",
+        lambda: not any(s["Running"] for s in stack_containers(f.engine, KEY).values()),
+        120,
+        every=1,
+    )
+    assert set(policies(f.engine).values()) <= {"no", ""}, policies(f.engine)
+    stack_id = ctx.stacks[KEY]
+    alert = wait_for(
+        "the alert about the stack running where it left",
+        lambda: find_alert(ctx, "stack_running_on_left_node", stack_id),
+        60,
+    )
+    assert alert["node_id"] == f.id, alert
+    assert not find_alert(ctx, "stack_running_on_two_nodes", stack_id), "the stop was not done"
+    assert started_at(g.engine, KEY) == before, "the stack on node G was touched"
+    assert get(ctx, mid)["state"] == "pending_confirmation"
+    log(f"started again on node F by hand ({', '.join(names)}) -> stopped again, alert raised")
+
+
 def stack_running(engine: Engine, name: str) -> bool:
     out = engine.docker("inspect", "-f", "{{.State.Running}}", name, check=False)
     return out.stdout.strip() == "true"
 
 
-def check_m7(ctx: Ctx, g: Node, schedule_id: str, repo: str, before: list[str]) -> None:
+def check_m7(ctx: Ctx, g: Node, schedule_id: str, repo: str, before: list[str]) -> dict[str, Any]:
     """M7: the round made before the migration backs the stack up on node G, into the same
     repository; the copies made on node F are still there."""
     at = round_time(20)
@@ -588,16 +704,63 @@ def check_m7(ctx: Ctx, g: Node, schedule_id: str, repo: str, before: list[str]) 
     assert {c["repository_id"] for c in copies} == {repo}, copies
     ids = {c["id"] for c in copies}
     assert set(before) <= ids, (before, ids)
-    assert any(c["operation_id"] == sched[0]["id"] for c in copies), "no copy of the round"
+    made = next((c for c in copies if c["operation_id"] == sched[0]["id"]), None)
+    assert made, "no copy of the round"
     log(f"M7: round ran on node G, same repository, {len(copies)} copies kept (history)")
+    return dict(made)
+
+
+def pin_final_copy(ctx: Ctx, m: dict[str, Any]) -> dict[str, Any]:
+    """The final cold copy, made on node F, pinned: the retention rules alone may forget it for a
+    newer copy of the same day, a clean-up never."""
+    finals = [c["id"] for c in m["children"] if c["type"] == "migration.copy"]
+    copies = ctx.api.call("GET", f"/stacks/{ctx.stacks[KEY]}/copies")
+    copy = next(c for c in copies if c["operation_id"] == finals[-1])
+    ctx.api.call("POST", f"/copies/{copy['id']}/pin", {"note": "fw-e2e"})
+    return dict(copy)
+
+
+def check_m7_after(
+    ctx: Ctx, mid: str, schedule_id: str, repo: str, kept: list[dict[str, Any]]
+) -> None:
+    """M7 after the clean-up: the forget that a closed migration starts has run (the copies that
+    served only the migration are gone), the others are listed and their snapshots are in the
+    repository, and the round still backs the stack up."""
+    wanted = {c["id"] for c in kept}
+
+    def forgotten() -> list[dict[str, Any]] | None:
+        now = ctx.api.call("GET", f"/stacks/{ctx.stacks[KEY]}/copies")
+        extra = [c for c in now if c["kind"] == "migration" and c["id"] not in wanted]
+        return None if extra else now
+
+    now = wait_for("the forget after the migration", forgotten, 600, every=3)
+    assert wanted <= {c["id"] for c in now if c["status"] == "ok"}, (wanted, now)
+    assert {c["repository_id"] for c in now} == {repo}, now
+    snaps = json.loads(restic(ctx, repo, "restic --no-lock --no-cache snapshots --json"))
+    ids = {s["id"] for s in snaps}
+    for c in kept:
+        assert {c["data_snapshot_id"], c["meta_snapshot_id"]} <= ids, (c["id"], sorted(ids))
+    schedule = ctx.api.call("GET", f"/schedules/{schedule_id}")
+    items = [i for i in schedule["items"] if i["stack_id"] == ctx.stacks[KEY]]
+    assert len(items) == 1 and items[0]["node_name"] == "node-example-g", schedule["items"]
+    assert get(ctx, mid)["state"] == "closed"
+    log(f"M7: after the clean-up {len(now)} copies listed, {len(kept)} kept ones in {repo}")
 
 
 def check_m8_before(
-    ctx: Ctx, f: Node, mid: str, ids: dict[str, str], vol: Tree, portainer: Portainer, env_f: int
+    ctx: Ctx,
+    f: Node,
+    mid: str,
+    ids: dict[str, str],
+    trees: tuple[Tree, Tree],
+    portainer: Portainer,
+    env_f: int,
 ) -> None:
-    """M8: nothing deleted on node F before the confirmation."""
+    """M8: nothing deleted on node F before the confirmation. ``trees``: volume and bind folder
+    as they were at the stop."""
     assert container_ids(f.engine) == ids, (container_ids(f.engine), ids)
-    assert_same("the old volume on node F", volume_tree(f.engine, MAPP_VOLUME), vol)
+    assert_same("the old volume on node F", volume_tree(f.engine, MAPP_VOLUME), trees[0])
+    assert_same("the old bind folder on node F", folder_tree(f.engine, MAPP_WWW), trees[1])
     assert f.engine.docker("network", "inspect", MACVLAN, check=False).returncode == 0
     assert len(portainer_stacks(portainer, env_f)) == 1, "the old Portainer stack is gone"
     assert not removals_on(ctx, ctx.stacks[KEY], f.id), "stack.remove sent to node F"
@@ -605,11 +768,11 @@ def check_m8_before(
     assert m["confirmed_at"] is None and m["state"] == "pending_confirmation", brief(m)
     left = m["left"] or {}
     assert left.get("node_id") == f.id and sorted(left.get("containers") or []), left
-    log("M8: before the confirmation, containers, volume, network and Portainer stack intact")
+    log("M8: before the confirmation, containers, data, network and Portainer stack intact")
 
 
 def check_confirm(
-    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_f: int
+    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_f: int, www: Tree
 ) -> None:
     headers = {STEP_UP: ctx.totp.next_code()}
     ctx.api.call("POST", f"/migrations/{mid}/confirm", {"name": name}, headers, expect=202)
@@ -623,43 +786,191 @@ def check_confirm(
     assert not container_ids(f.engine), container_ids(f.engine)
     assert not volume_exists(f.engine, MAPP_VOLUME), "the old volume is still on node F"
     assert not portainer_stacks(portainer, env_f), "the old Portainer stack is still there"
-    kept = f.engine.exec("sh", "-c", f"test -d {MAPP_WWW} && echo kept").stdout.strip()
-    assert kept == "kept", "the bind folder on node F was removed"
+    assert_same("the bind folder kept on node F", folder_tree(f.engine, MAPP_WWW), www)
+    left = [(k["kind"], k["name"]) for k in (m["left"] or {}).get("kept") or []]
+    assert ("bind", MAPP_WWW) in left, f"the kept folder is not listed: {left}"
     assert healthy(g.engine, KEY), stack_containers(g.engine, KEY)
     log("M8: after the confirmation the old containers, volume and Portainer stack are gone")
 
 
-def check_agent_route(ctx: Ctx, f: Node, g: Node) -> None:
-    """A Compose stack Portainer cannot express (``env_file``): the checks ask node G what the
-    recreate would refuse (``restore.stack.check``) and it finds nothing. Checks only."""
-    key = f"compose:{AAPP}"
-    install_compose(f.engine, ctx.stack.project)
-    f.engine.write_file(f"{AAPP_DIR}/compose.yaml", AAPP_COMPOSE)
-    f.engine.write_file(f"{AAPP_DIR}/app.env", "GREETING=hello\n")
-    f.engine.exec("sh", "-c", f"cd {AAPP_DIR} && /usr/local/bin/docker-compose up -d --wait")
+def aapp_up(engine: Engine) -> bool:
+    """``app`` runs and ``once`` ended well: the whole stack is up."""
+    states = stack_containers(engine, AKEY)
+    app = [st for n, st in states.items() if "app-app" in n]
+    once = [st for n, st in states.items() if "once" in n]
+    return (
+        len(app) == 1
+        and bool(app[0]["Running"])
+        and len(once) == 1
+        and once[0]["Status"] == "exited"
+        and once[0]["ExitCode"] == 0
+    )
+
+
+def aapp_data(engine: Engine) -> dict[str, str]:
+    """SHA-256 of the files in the first volume and in the bind folder (the log that grows
+    apart)."""
+    vol = hashes_of_volume(engine, f"{AAPP}_adata")
+    vol.pop("ticks.log", None)
+    out = {f"adata/{k}": v for k, v in vol.items()}
+    return out | {f"files/{k}": v for k, v in hashes_of_folder(engine, AAPP_FILES).items()}
+
+
+def ticks(engine: Engine) -> list[str]:
+    return in_volume(engine, f"{AAPP}_adata", "cat /v/ticks.log").splitlines()
+
+
+def aapp_deploy(ctx: Ctx, f: Node) -> str:
+    e = f.engine
+    install_compose(e, ctx.stack.project)
+    ctx.hidden.append(LABEL_CANARY)
+    e.docker(
+        "network", "create", "--label", f"example.test/token={LABEL_CANARY}",
+        "--label", "example.test/owner=fw-e2e", ANET,
+    )  # fmt: skip
+    e.write_file(f"{AAPP_DIR}/compose.yaml", aapp_compose())
+    e.write_file(f"{AAPP_DIR}/app.env", "GREETING=hello\n")
+    e.write_file(f"{AAPP_FILES}/first.txt", "written on node F\n")
+    e.write_file(f"{AAPP_FILES}/deleted-on-g.txt", "deleted on node G\n")
+    e.exec("sh", "-c", f"cd {AAPP_DIR} && /usr/local/bin/docker-compose up -d")
+    wait_for(f"{AAPP} up on node F", lambda: aapp_up(e), 60, every=1)
     found = wait_for(
         f"{AAPP} in node F's inventory",
-        lambda: (stacks := run_inventory(ctx.api, f.id)).get(key) and stacks,
+        lambda: (stacks := run_inventory(ctx.api, f.id)).get(AKEY) and stacks,
         90,
         every=3,
     )
-    stack_id = str(found[key]["id"])
-    prepare_stack(ctx, key, stack_id, ctx.destination)
+    stack_id = str(found[AKEY]["id"])
+    prepare_stack(ctx, AKEY, stack_id, ctx.destination)
+    settings = {"max_downtime_minutes": 10, "health_timeout_minutes": 1}
+    ctx.api.call("PUT", f"/stacks/{stack_id}/backup-settings", settings)
+    out = ctx.api.call("PATCH", f"/stacks/{stack_id}", {"has_database": False})
+    assert out["has_database"] is False, out
     wait_read_done(ctx.api, stack_id)
-    done = wait_final(ctx, back_up(ctx, key))
+    done = wait_final(ctx, back_up(ctx, AKEY))
     assert done["state"] == "succeeded", done
+    return stack_id
+
+
+def precopy(ctx: Ctx, mid: str) -> dict[str, Any]:
+    accept_yellow(ctx, mid)
+    ctx.api.call("POST", f"/migrations/{mid}/precopy", expect=202)
+    return wait_state(ctx, mid, ("precopied",), 600, stop=("failed", "cancelled", "ready"))
+
+
+def switch_aapp(ctx: Ctx, g: Node, mid: str) -> dict[str, Any]:
+    accept_yellow(ctx, mid)
+    switch(ctx, mid, AAPP)
+    m = wait_state(ctx, mid, ("pending_confirmation",), 600, stop=SETTLED)
+    assert m["route"] == "agent_compose", (m["route"], m["route_reason"])
+    wait_for(f"{AAPP} up on node G", lambda: aapp_up(g.engine), 60, every=1)
+    return m
+
+
+def retry(ctx: Ctx, mid: str) -> dict[str, Any]:
+    new = str(ctx.api.call("POST", f"/migrations/{mid}/retry", expect=201)["migration_id"])
+    return wait_state(ctx, new, ("ready",), 300, stop=("failed", "cancelled"))
+
+
+def check_agent_route(ctx: Ctx, f: Node, g: Node) -> None:
+    """The way of a Compose stack that Portainer cannot express, in five migrations' worth of
+    turns: see the module's text."""
+    stack_id = aapp_deploy(ctx, f)
+    # An empty volume of the same name, left on node G by someone: it is used, not refused.
+    g.engine.docker("volume", "create", f"{AAPP}_adata")
     body = {"stack_id": stack_id, "target_node_id": g.id}
     mid = str(ctx.api.call("POST", "/migrations", body)["migration_id"])
     m = wait_state(ctx, mid, ("ready",), 300, stop=("failed", "cancelled"))
     ids = rows(m)
     assert ids.get("recreate.agent_route") == "yellow", ids
+    assert ids.get("names.reusable") == "green", ids
     assert not [i for i, lvl in ids.items() if i.startswith("recreate.") and lvl == "red"], ids
     checks = [c for c in m["children"] if c["type"] == "restore.stack.check"]
     assert [(c["node_id"], c["state"]) for c in checks] == [(g.id, "succeeded")], brief(m)
+    assert AKEY not in run_inventory(ctx.api, g.id), "the checks created something on node G"
+    log("agent route: restore.stack.check ran on node G during the checks, nothing refused")
+
+    # The pre-copy fills the reused volume: the checks after it know it as this migration's.
+    m = precopy(ctx, mid)
+    red = [i for i, lvl in rows(m).items() if lvl == "red"]
+    assert not red, (red, [c for c in m["checks"] if c["level"] == "red"])
+    label = '{{index .Labels "example.test/token"}}'
+    copied = g.engine.docker("network", "inspect", "-f", label, ANET).stdout.strip()
+    assert copied == LABEL_CANARY, "the network on node G has not the labels of node F's"
+    read = check_no_label_value(ctx, mid)
+    log(f"a network label's value reached node G and none of {read} answers, encoded or not")
+
+    # A volume added after the pre-copy is copied too, once the pre-copy is made again.
+    f.engine.write_file(f"{AAPP_DIR}/compose.yaml", aapp_compose(extra=True))
+    f.engine.exec("sh", "-c", f"cd {AAPP_DIR} && /usr/local/bin/docker-compose up -d")
+    wait_for(f"{AAPP} up again on node F", lambda: aapp_up(f.engine), 60, every=1)
+    in_volume(f.engine, f"{AAPP}_aextra", "echo 'added later' > /v/later.txt")
+    run_inventory(ctx.api, f.id)
+    read_definition(ctx.api, stack_id)
+    check_again(ctx, mid, "precopied")
+    m = precopy(ctx, mid)
+    assert f"{AAPP}_aextra" in m["prepared"]["volumes"], m["prepared"]
+    log("a volume added after the pre-copy is in the next one")
+
+    # A cancelled attempt that had written data, then "Try again".
     ctx.api.call("POST", f"/migrations/{mid}/cancel")
     assert get(ctx, mid)["state"] == "cancelled"
-    assert key not in run_inventory(ctx.api, g.id), "the checks created something on node G"
-    log("agent route: restore.stack.check ran on node G during the checks, nothing refused")
+    m = retry(ctx, mid)
+    ids = rows(m)
+    assert ids.get("names.earlier_attempt") == "yellow", ids
+    assert ids.get("binds.earlier_attempt") == "yellow", ids
+    mid = str(m["id"])
+    precopy(ctx, mid)
+    log("try again after a cancelled attempt that had filled volumes and folder: pre-copy done")
+    f.engine.write_file(f"{AAPP_FILES}/late.txt", "written after the pre-copy\n")
+    switch_aapp(ctx, g, mid)
+    data = aapp_data(g.engine)
+    assert data == aapp_data(f.engine) and "files/late.txt" in data, data
+    assert "later.txt" in hashes_of_volume(g.engine, f"{AAPP}_aextra")
+
+    # Back to node F with what was written on node G, down to its last line.
+    in_volume(g.engine, f"{AAPP}_adata", "echo 'from node G' > /v/written-on-g.txt")
+    g.engine.write_file(f"{AAPP_FILES}/written-on-g.txt", "from node G\n")
+    g.engine.exec("rm", f"{AAPP_FILES}/deleted-on-g.txt")
+    back = {"name": AAPP, "copy_first": True}
+    headers = {STEP_UP: ctx.totp.next_code()}
+    ctx.api.call("POST", f"/migrations/{mid}/return", back, headers, expect=202)
+    m = wait_state(ctx, mid, ("returned",), 900, stop=("pending_confirmation", "rollback_failed"))
+    assert not m["failure_reason"], brief(m)
+    wait_for(f"{AAPP} up on node F again", lambda: aapp_up(f.engine), 60, every=1)
+    assert not any(s["Running"] for s in stack_containers(g.engine, AKEY).values())
+    data, stayed = aapp_data(f.engine), aapp_data(g.engine)
+    assert data == stayed, (sorted(data), sorted(stayed))
+    assert "adata/written-on-g.txt" in data and "files/written-on-g.txt" in data, sorted(data)
+    assert "files/deleted-on-g.txt" not in data, sorted(data)
+    last = ticks(g.engine)
+    assert last and ticks(f.engine)[: len(last)] == last, "lines written on node G are missing"
+    assert detail(ctx.api, stack_id)["node_id"] == f.id
+    log(f"back to node F with the {len(last)} lines and the files written on node G")
+
+    # What was left on node G is removed, folders apart; then a last time, to the confirmation.
+    headers = {STEP_UP: ctx.totp.next_code()}
+    ctx.api.call("POST", f"/migrations/{mid}/remove-prepared", {"name": AAPP}, headers, expect=202)
+    wait_for(
+        "node G without the containers and volumes left there",
+        lambda: (
+            not stack_containers(g.engine, AKEY) and not volume_exists(g.engine, f"{AAPP}_adata")
+        ),
+        180,
+        every=2,
+    )
+    assert aapp_up(f.engine), "the removal on node G touched node F"
+    wait_state(ctx, mid, ("returned",), 60)
+    mid = str(retry(ctx, mid)["id"])
+    precopy(ctx, mid)
+    switch_aapp(ctx, g, mid)
+    # ``once`` has ended on node G too: that is no reason to refuse the confirmation.
+    headers = {STEP_UP: ctx.totp.next_code()}
+    ctx.api.call("POST", f"/migrations/{mid}/confirm", {"name": AAPP}, headers, expect=202)
+    wait_state(ctx, mid, ("closed",), 600, stop=("failed",))
+    assert not stack_containers(f.engine, AKEY), "old containers left on node F"
+    assert aapp_up(g.engine), stack_containers(g.engine, AKEY)
+    log("a stack with a container that runs once is confirmed and cleaned up")
 
 
 def test_migration(ctx: Ctx, work: Path) -> None:
@@ -705,11 +1016,14 @@ def test_migration(ctx: Ctx, work: Path) -> None:
     check_m1_data(ctx, f, g, vol, www)
     repo = repository_of(ctx, KEY)
     before = [c["id"] for c in ctx.api.call("GET", f"/stacks/{stack_id}/copies")]
-    check_m8_before(ctx, f, mid, ids, vol, portainer, env_f)
+    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_f)
     check_m5(ctx, f)
-    check_m7(ctx, g, str(schedule["id"]), repo, before)
-    check_m8_before(ctx, f, mid, ids, vol, portainer, env_f)
-    check_confirm(ctx, f, g, mid, name, portainer, env_f)
+    check_started_again(ctx, f, g, mid)
+    pinned = pin_final_copy(ctx, m)
+    of_round = check_m7(ctx, g, str(schedule["id"]), repo, before)
+    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_f)
+    check_confirm(ctx, f, g, mid, name, portainer, env_f, www)
+    check_m7_after(ctx, mid, str(schedule["id"]), repo, [pinned, of_round])
     check_agent_route(ctx, f, g)
     # The snapshots of the exports and copies are the migration's, whenever an orphan scan (every
     # 10 minutes) met them.
