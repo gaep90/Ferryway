@@ -50,6 +50,7 @@ from ferryway_central.backup import grants, locks, metadata
 from ferryway_central.backup import model as m
 from ferryway_central.backup.alerting import OperationRef
 from ferryway_central.backup.storage import MIN_FREE_BYTES, RepositoryRef, StorageError
+from ferryway_central.channel import contain
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
@@ -1911,6 +1912,23 @@ class BackupService:
             )
         await self._to_unknown(ids, "node_disconnected")
 
+    async def _resync_entry(self, conn: Connection, op_id: UUID, entry: pb.JournalEntry) -> None:
+        if entry.state == "finished" and entry.HasField("backup"):
+            await self._apply_result(conn.node_id, op_id, entry.outcome, entry.detail, entry.backup)
+        elif entry.state == "running":
+            async with self.runtime.session_factory() as db:
+                op = await self._own_op(db, conn, op_id)
+                if op is None or op.status not in m.IN_FLIGHT:
+                    return
+                op.status = OperationStatus.RUNNING.value
+                op.started_at = op.started_at or utcnow()
+                op.unknown_since = None
+                op.unknown_alerted_at = None  # a new unknown period alerts again
+                cancel = op.cancel_requested_at is not None
+                await db.commit()
+            if cancel:
+                await self._send_cancel(conn.node_id, op_id)
+
     async def on_resync(self, conn: Connection, msg: pb.Resync) -> None:
         """Close what the journal says; operations never accepted and absent from the
         journal go back to the queue; then pending cancels and the queue."""
@@ -1919,22 +1937,13 @@ class BackupService:
             op_id = _uuid(text)
             if op_id is None or entry.type not in ("", m.TYPE_BACKUP):
                 continue
-            if entry.state == "finished" and entry.HasField("backup"):
-                await self._apply_result(
-                    conn.node_id, op_id, entry.outcome, entry.detail, entry.backup
-                )
-            elif entry.state == "running":
-                async with self.runtime.session_factory() as db:
-                    op = await self._own_op(db, conn, op_id)
-                    if op is not None and op.status in m.IN_FLIGHT:
-                        op.status = OperationStatus.RUNNING.value
-                        op.started_at = op.started_at or utcnow()
-                        op.unknown_since = None
-                        op.unknown_alerted_at = None  # a new unknown period alerts again
-                        cancel = op.cancel_requested_at is not None
-                        await db.commit()
-                        if cancel:
-                            await self._send_cancel(conn.node_id, op_id)
+            # One entry that cannot be applied never keeps the node's other work back.
+            await contain.entry(
+                self.runtime.channels,
+                conn,
+                f"resync entry of operation {op_id}",
+                partial(self._resync_entry, conn, op_id, entry),
+            )
         now = utcnow()
         async with self.runtime.session_factory() as db:
             stale = list(
