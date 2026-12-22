@@ -233,6 +233,14 @@
         "rollback_blocked": "The restore to another node could not be rolled back because neither node can be reached. The stack may be stopped on both.",
         "stop_outcome_unknown": "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
         "start_anyway_not_healthy": "The stack was started as it is, but not every container became healthy in time."
+      },
+      "migration": {
+        "origin_not_healthy": "The switch was undone and the stack was started again on {node}, but not every container became healthy in time. Check its containers there.",
+        "return_not_healthy": "The stack was brought back to {node} and started, but not every container became healthy in time. Check its containers there.",
+        "rollback_blocked": "The switch could not be undone safely: Ferryway is not sure that the stack is stopped on the new node, so it did not start it on {node}. It may be stopped on both. The migration page has the commands to stop it there again and to start it on {node}.",
+        "portainer_deploy_unknown": "Portainer was still deploying the stack on the new node when the wait ended: it may still start there, so Ferryway did not start it on {node}. Check the stack in Portainer, then use the migration page.",
+        "stop_outcome_unknown": "An administrator closed the stop on {node}, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack on {node}\" on the migration page.",
+        "start_origin_not_healthy": "The stack was started on {node} from the migration page, but not every container became healthy in time. Check its containers there."
       }
     }
   },
@@ -470,6 +478,14 @@
         "rollback_blocked": "Il ripristino su un altro nodo non si può annullare perché nessuno dei due nodi è raggiungibile. Lo stack potrebbe essere fermo su entrambi.",
         "stop_outcome_unknown": "Un amministratore ha chiuso l'arresto sul nodo di origine, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack così com'è» nella pagina del ripristino.",
         "start_anyway_not_healthy": "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo."
+      },
+      "migration": {
+        "origin_not_healthy": "Il passaggio è stato annullato e lo stack è ripartito su {node}, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+        "return_not_healthy": "Lo stack è tornato su {node} ed è stato avviato, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+        "rollback_blocked": "Non è stato possibile annullare il passaggio in sicurezza: Ferryway non è certo che lo stack sia fermo sul nuovo nodo, quindi non lo ha avviato su {node}. Potrebbe essere fermo su entrambi. Nella pagina della migrazione ci sono i comandi per fermarlo di nuovo lì e per avviarlo su {node}.",
+        "portainer_deploy_unknown": "Alla fine dell'attesa Portainer stava ancora distribuendo lo stack sul nuovo nodo: potrebbe ancora partire lì, quindi Ferryway non lo ha avviato su {node}. Controlla lo stack in Portainer, poi usa la pagina della migrazione.",
+        "stop_outcome_unknown": "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
+        "start_origin_not_healthy": "Lo stack è stato avviato su {node} dalla pagina della migrazione, ma non tutti i container sono diventati sani in tempo. Controllali lì."
       }
     }
   }

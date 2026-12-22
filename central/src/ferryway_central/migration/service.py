@@ -2568,7 +2568,7 @@ class MigrationService(ChildLifecycle):
                         mid,
                         "portainer_deploy_unknown",
                         step="recreate",
-                        alert="rollback_blocked",
+                        alert="portainer_deploy_unknown",
                         portainer_error="deploy_unknown",
                     )
                 if settled != "absent":
@@ -2636,7 +2636,7 @@ class MigrationService(ChildLifecycle):
                 mid,
                 "portainer_deploy_unknown",
                 step="recreate",
-                alert="rollback_blocked",
+                alert="portainer_deploy_unknown",
                 portainer_error="deploy_unknown",
             )
         if settled != "deployed":
@@ -3171,7 +3171,7 @@ class MigrationService(ChildLifecycle):
                     mig = await db.get(StackMigration, mid)
                     assert mig is not None
                     ref = await self._ref(db, mig, mig.origin_node_id)
-                await self._alerts().stack_not_restarted(ref, [], "origin_not_healthy")
+                await self._alerts().stack_not_restarted(ref, [], "return_not_healthy")
             else:
                 async with self.runtime.session_factory() as db:
                     mig = await db.get(StackMigration, mid, with_for_update=True)

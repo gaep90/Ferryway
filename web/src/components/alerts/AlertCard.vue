@@ -29,7 +29,7 @@ const title = computed(() => {
 /** What happened (failure code of a backup, a catalog copy or an integrity check), in the
  * user's language. */
 const reason = computed(() => {
-  const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key));
+  const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key), props.alert.params.variant);
   return found ? t(found.key, { ...titleParams(props.alert, (iso) => when(iso)), code: found.code }) : "";
 });
 const closedText = computed(() =>

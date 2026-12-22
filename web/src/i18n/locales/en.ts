@@ -1902,6 +1902,14 @@ const en = {
       stop_outcome_unknown: "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
       start_anyway_not_healthy: "The stack was started as it is, but not every container became healthy in time.",
     },
+    migrationReasons: {
+      origin_not_healthy: "The switch was undone and the stack was started again on {node}, but not every container became healthy in time. Check its containers there.",
+      return_not_healthy: "The stack was brought back to {node} and started, but not every container became healthy in time. Check its containers there.",
+      rollback_blocked: "The switch could not be undone safely: Ferryway is not sure that the stack is stopped on the new node, so it did not start it on {node}. It may be stopped on both. The migration page has the commands to stop it there again and to start it on {node}.",
+      portainer_deploy_unknown: "Portainer was still deploying the stack on the new node when the wait ended: it may still start there, so Ferryway did not start it on {node}. Check the stack in Portainer, then use the migration page.",
+      stop_outcome_unknown: "An administrator closed the stop on {node}, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack on {node}\" on the migration page.",
+      start_origin_not_healthy: "The stack was started on {node} from the migration page, but not every container became healthy in time. Check its containers there.",
+    },
     checkReasons: {
       check_errors: "The check found {num_errors} errors in the repository's data. See the repository on the Destinations page.",
       repository_missing: "The repository is missing at the destination. Check that the destination is mounted.",

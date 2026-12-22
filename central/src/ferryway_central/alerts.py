@@ -115,7 +115,8 @@ async def stack_not_restarted(
 
     Stage 10 passes ``variant="restore"`` (title ``titleRestore``), a fixed ``reason`` code
     (explained under ``alerts.restoreReasons``) and ``node_id``, the node where the stack
-    should run (in a restore to another node it is not yet the stack's node)."""
+    should run (in a restore to another node it is not yet the stack's node). Phase 2 passes
+    ``variant="migration"``, whose codes are explained under ``alerts.migrationReasons``."""
     params: dict[str, Any] = {
         **_stack_params(stack, node_name),
         "operation_id": _id(operation_id),

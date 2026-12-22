@@ -68,19 +68,29 @@ export function titleParams(
 }
 
 /** Events whose `reason` parameter (a fixed failure code) is explained, and where: backup
- * failures with the operation reasons, catalog copies, integrity checks and restores with
- * their own texts. */
+ * failures with the operation reasons, catalog copies, integrity checks, restores and
+ * migrations with their own texts. */
 const REASON_GROUPS: Record<string, string> = {
   backup_failed: "activity.reasons",
   catalog_copy_failed: "alerts.catalogReasons",
   integrity_check_failed: "alerts.checkReasons",
-  // Only a restore (stage 10) sets a reason on it.
+  // A restore, unless the alert's variant says otherwise (below).
   stack_not_restarted: "alerts.restoreReasons",
 };
 
-export function reasonKey(event: string, code: unknown, known: (key: string) => boolean): { key: string; code: string } | null {
+/** Texts of an event's variant, when they differ from the event's own. */
+const VARIANT_REASON_GROUPS: Record<string, string> = {
+  "stack_not_restarted.migration": "alerts.migrationReasons",
+};
+
+export function reasonKey(
+  event: string,
+  code: unknown,
+  known: (key: string) => boolean,
+  variant?: unknown,
+): { key: string; code: string } | null {
   if (typeof code !== "string" || !code) return null;
-  const group = REASON_GROUPS[event];
+  const group = VARIANT_REASON_GROUPS[`${event}.${String(variant)}`] ?? REASON_GROUPS[event];
   if (!group) return null;
   const key = `${group}.${code}`;
   return { key: known(key) ? key : "alerts.message.reasonCode", code };
