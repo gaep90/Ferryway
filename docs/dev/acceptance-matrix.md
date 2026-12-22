@@ -65,10 +65,12 @@ Tests added with the decisions of 11 Dec (not tied to one P row):
 - The delete rule of a destination (`destination_has_copies`, `destination_in_use`):
   `central/tests/test_destinations_api.py`, `test_destination_change_api.py` (the emptied old
   destination deleted after a move).
-- Removal of an unreachable destination from the catalog (owner decision of 15 Dec):
-  `central/tests/test_destinations_api.py::test_an_unreachable_destination_is_removed_from_the_catalog`
-  and `::test_a_disabled_destination_without_repositories_is_removed_from_the_catalog`, web
-  `destinations.test.ts`.
+- Removal of a disabled destination from the catalog, refused while it is enabled, also when
+  failing (owner decisions of 15 and 17 Dec):
+  `central/tests/test_destinations_api.py::test_an_unreachable_destination_is_removed_from_the_catalog`,
+  `::test_a_disabled_destination_without_repositories_is_removed_from_the_catalog` and
+  `::test_a_destination_with_settings_no_longer_accepted_can_be_disabled` (disabling is never
+  blocked by the stored settings), web `destinations.test.ts`.
 - Definition-only copies: `central/tests/test_definition_only_restic.py` (real restic),
   `test_restores.py::test_definition_only_copy_recreates_the_stack`, `test_backup.py`.
 - An incomplete copy fails the round:
