@@ -194,7 +194,8 @@ cmd_go_it_migration() {
 }
 
 cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
-cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test"; }
+# Usage: ./dev web-test [test files]; FW_TEST_WORKERS limits the parallel test files here too.
+cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test -- ${FW_TEST_WORKERS:+--maxWorkers $FW_TEST_WORKERS} ${*:-}"; }
 cmd_web_build() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run build"; }
 
 # Regenerate protocol code for Go and Python from proto/. Output is committed.
