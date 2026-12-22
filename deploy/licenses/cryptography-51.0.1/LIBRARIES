@@ -1,0 +1,12 @@
+# Native library linked into the cryptography wheels that the central image installs. Kept by hand,
+# like ../psycopg-binary-3.3.10/LIBRARIES. The Rust crates in the same file are not here: they are
+# listed in the SBOM of the wheel (cryptography-51.0.1.dist-info/sboms/).
+component: cryptography
+version: 51.0.1
+
+library: OpenSSL
+  version: 4.1.1
+  platforms: linux/amd64 linux/arm64
+  licence: Apache-2.0
+  evidence: SBOM of the wheel (sboms/sbom.json)
+  text: LICENSE.txt 7d5450cb2d142651 https://raw.githubusercontent.com/openssl/openssl/openssl-4.1.1/LICENSE.txt

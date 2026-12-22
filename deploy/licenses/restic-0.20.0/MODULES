@@ -1,0 +1,97 @@
+# Go modules linked into restic 0.20.0, read from the program with go version -m.
+# Written by ./dev notices-collect: do not edit. One line per module, tab separated:
+# module, version, checksum of its source, licences found, its licence files, each
+# with the start of the SHA-256 of its text (../texts/<start>.txt).
+program: restic 0.20.0
+image: linux/amd64 restic/restic:0.20.0@sha256:c6d6b4616e3980854c0cbb929c8a063549d5b61ee5ba422c0a4d3c3724b6ca91
+binary: linux/amd64 sha256:c109579d3a1a4d26094bef5400ac5645fceb1043414c05f51b8fb48272001c72
+image: linux/arm64 restic/restic:0.20.0@sha256:dcff2f682d90d58b58ac3d72cb1d62411943989c266a38d530414bc026afb303
+binary: linux/arm64 sha256:763416877dfa22cd26ac032b9cf45ea3f3363c6dad1070fa97044e4b7cf90e7b
+Go standard library	go1.27.4	-	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+cloud.google.com/go	v0.123.0	h1:2NAUJwPR47q+E35uaJeYoNhuNEM9kM8SjgRgdeOJUSE=	Apache-2.0, BSD-3-Clause	LICENSE=cfc7749b96f63bd3 third_party/pkgsite/LICENSE=14a34c4db2d21bf9
+cloud.google.com/go/auth	v0.24.1-0.20261001053825-dbc26066f70a	h1:jW1ZLFy9oa5ai8LOI40z6s+DL1cO/L1KSm9hVGnibn8=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+cloud.google.com/go/auth/oauth2adapt	v0.3.1	h1:BKLDdbWS7pafd820dsyFDF6fPEzIGqr7ny6hbTzCCgE=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+cloud.google.com/go/compute/metadata	v0.10.0	h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwSA7Ej6LAvvtY=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+cloud.google.com/go/iam	v1.14.0	h1:YRIB1/4xxwJ+NfI6RQr1WaOoHHeV0MizJEj940nBXJA=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+cloud.google.com/go/monitoring	v1.30.0	h1:r/d+JUbyKmJ8b07iznuKfzVzrIXTWxHQ3lBRm3x2LlY=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+cloud.google.com/go/storage	v1.69.0	h1:jAAMC1411HEh78nKsU0Zns+eFj3TnhjAWIhg5Ud/XBM=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/Azure/azure-sdk-for-go/sdk/azcore	v1.23.1	h1:zvXfGJCWvywnCA814d8ZiVyt+fm9nnTE8xSb99zRyfo=	MIT	LICENSE.txt=646f8936b8ddcd14
+github.com/Azure/azure-sdk-for-go/sdk/azidentity	v1.14.1	h1:u93s+zU2JD62im61Bm5CZIc1ZrOJaIAWEg0WOrMVkEo=	MIT	LICENSE.txt=646f8936b8ddcd14
+github.com/Azure/azure-sdk-for-go/sdk/internal	v1.12.0	h1:fhqpLE3UEXi9lPaBRpQ6XuRW0nU7hgg4zlmZZa+a9q4=	MIT	LICENSE.txt=646f8936b8ddcd14
+github.com/Azure/azure-sdk-for-go/sdk/storage/azblob	v1.8.1	h1:gkBLVmB3Z/HnGP/Jo4o12/RDpi0agnKav6sCKsX5Vu0=	MIT	LICENSE.txt=a096a435e19bb6b6
+github.com/AzureAD/microsoft-authentication-library-for-go	v1.8.0	h1:Nljr4q1GRA/5vCrMONS+g4u4LRHNgOXVSh3O43J2CnI=	MIT	LICENSE=9906940f61b1f0b5
+github.com/Backblaze/blazer	v0.9.0	h1:413rZHO8Vnpfjygrfxt8AO56LD6lE4w334MZIpnxdAs=	Apache-2.0	LICENSE=e2851ee2c9388d5f
+github.com/GoogleCloudPlatform/opentelemetry-operations-go/detectors/gcp	v1.35.0	h1:bN1gA3of5bXtbnLsRPrwfmbbe7A5UWFlcTHseujLnpc=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/GoogleCloudPlatform/opentelemetry-operations-go/exporter/metric	v0.57.0	h1:jLdiS1vO+XJFyDSWRHBx56r4s/NNtcl5J6KyCcWUX/w=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/GoogleCloudPlatform/opentelemetry-operations-go/internal/resourcemapping	v0.57.0	h1:RoO5+d7uCmDqovLrHCr2/BuViUXvdcrNxyNM1pN9dDQ=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/ProtonMail/go-crypto	v1.5.2	h1:cucYnvqcY7UOXVD//mSyjeaPY0SSN3v5cDkYPxumINk=	BSD-3-Clause	LICENSE=2d36597f7117c38b PATENTS=96f408bfae65bf13
+github.com/anacrolix/fuse	v0.3.1	h1:oT8s3B5HFkBdLe/WKJO5MNo9iIyEtc+BhvTZYp4jhDM=	BSD-3-Clause	LICENSE=89200a888c16adac
+github.com/apache/arrow-go/v18	v18.7.0	h1:Vw/i+cJyebUofT7JlqFpe65LrmwxULn166jjwStM4HY=	Apache-2.0, BSD-3-Clause	LICENSE.txt=ff2fe52b8dfd2574 NOTICE.txt=c02e3dc1587f49e4
+github.com/cenkalti/backoff/v4	v4.3.0	h1:MyRJ/UdXutAwSAT+s3wNd7MfTIcy71VQueUuFK343L8=	MIT	LICENSE=5c0476add4c38b55
+github.com/cespare/xxhash/v2	v2.3.0	h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=	MIT	LICENSE.txt=f566a9f97bacdaf0
+github.com/cloudflare/circl	v1.6.3	h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg8=	BSD-3-Clause	LICENSE=b0da1764fe4d13d6 ecc/p384/LICENSE=18951c084f68bce7
+github.com/cpuguy83/go-md2man/v2	v2.0.6	h1:XJtiaUW6dEEqVuZiMTn1ldk455QWwEIsMIJlo5vtkx0=	MIT	LICENSE.md=a55959c4e3e8917b
+github.com/dustin/go-humanize	v1.0.1	h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=	MIT	LICENSE=a973b4498c13eb74
+github.com/elithrar/simple-scrypt	v1.4.1	h1:LtAlU7NDhCJN2eUam1yOr9O1XTHb8T+pnDHh/wwlSt0=	MIT	LICENSE=14f774fccaf6cbff
+github.com/felixge/httpsnoop	v1.1.0	h1:3YtUj32ZZkqZtt3sZZsClsymw/QDuVfpNhoA31zeORc=	MIT	LICENSE.txt=8108e14b5cb2b6bc
+github.com/go-logr/logr	v1.4.4	h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=	Apache-2.0	LICENSE=b40930bbcf80744c
+github.com/go-logr/stdr	v1.2.2	h1:hSWxHoqTgW2S2qGc0LTAI563KZ5YKYRhT3MFKZMbjag=	Apache-2.0	LICENSE=c71d239df91726fc
+github.com/goccy/go-json	v0.10.6	h1:p8HrPJzOakx/mn/bQtjgNjdTcN+/S6FcG2CTtQOrHVU=	MIT	LICENSE=a707cd425201945d
+github.com/golang-jwt/jwt/v5	v5.3.1	h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=	MIT	LICENSE=fe26ca41577b9b2b
+github.com/google/flatbuffers	v25.12.19+incompatible	h1:haMV2JRRJCe1998HeW/p0X9UaMTK6SDo0ffLn2+DbLs=	Apache-2.0	LICENSE=cfc7749b96f63bd3 dart/LICENSE=edd9b3459bee4c79 swift/LICENSE=cfc7749b96f63bd3
+github.com/google/s2a-go	v0.1.11	h1:7v1V1TraNGP63WptsAkNqr2w8jgm4vM6A6qx6Lsw9iM=	Apache-2.0	LICENSE.md=cfc7749b96f63bd3
+github.com/google/uuid	v1.6.0	h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=	BSD-3-Clause	LICENSE=0a8d61ed3cbfd531
+github.com/googleapis/enterprise-certificate-proxy	v0.3.25	h1:n/6K8rCcoQQjGZ+o5irYrdwAFZIclQMXq0yeJyK2FaI=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/googleapis/gax-go/v2	v2.27.0	h1:qe2iQOUzxb3fd6x6ewpIEixPQhJ+0Ihc/RRZhKA/2g0=	BSD-3-Clause	LICENSE=b95218cd9607855a
+github.com/hashicorp/golang-lru/v2	v2.0.7	h1:a+bsQ5rvGLjzHuww6tVxozPZFVghXaHOwFs4luLUK2k=	BSD-3-Clause, MPL-2.0	LICENSE=6c7088eb877b5d7e simplelru/LICENSE_list=6d462371baa86494
+github.com/klauspost/compress	v1.20.3	h1:zWNoFqq/lSuYQRim3dUXlXeA0IqwuZGicdG5ZTfY5j4=	Apache-2.0, BSD-3-Clause, MIT	LICENSE=0d9e582ee4bff57b gzhttp/LICENSE=2252a5b1e2b1d366 internal/lz4ref/LICENSE=6a358d2540ca1404 internal/snapref/LICENSE=f69f157b0be75da3 s2/LICENSE=08683b14bda8ae35 s2/cmd/internal/filepathx/LICENSE=8582c87d9a6baa28 s2/cmd/internal/readahead/LICENSE=10fa24a602fde465 snappy/LICENSE=f69f157b0be75da3 snappy/xerial/LICENSE=d4ff111fa30ac75e zstd/internal/xxhash/LICENSE.txt=f566a9f97bacdaf0
+github.com/klauspost/cpuid/v2	v2.4.0	h1:S6Hrbc7+ywsr0r+RLapfGBHfyefhCTwEh3A0tV913Dw=	MIT	LICENSE=5d966570d7a442d4
+github.com/klauspost/crc32	v1.3.0	h1:sSmTt3gUt81RP655XGZPElI0PelVTZ6YwCRnPSupoFM=	BSD-3-Clause	LICENSE=dd26a7abddd02e2d
+github.com/kr/fs	v0.1.0	h1:Jskdu9ieNAYnjxsi0LbQp1ulIKZV1LAFgK1tWhpZgl8=	BSD-3-Clause	LICENSE=dd26a7abddd02e2d
+github.com/kylelemons/godebug	v1.1.0	h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/minio/crc64nvme	v1.1.1	h1:8dwx/Pz49suywbO+auHCBpCtlW1OfpcLN7wYgVR6wAI=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+github.com/minio/md5-simd	v1.1.2	h1:Gdi1DZK69+ZVMoNHRXJyNcxrMA4dSxoYHZSQbirFg34=	Apache-2.0, BSD-3-Clause	LICENSE=cfc7749b96f63bd3 LICENSE.Golang=2d36597f7117c38b
+github.com/minio/minio-go/v7	v7.4.1	h1:PtU/zIOfQRWZ+QydXAZysc+xZYHdG+BBR4Z6TUvy73w=	Apache-2.0	LICENSE=cfc7749b96f63bd3 NOTICE=570af5b6ac7fc91a
+github.com/ncw/swift/v2	v2.0.5	h1:9o5Gsd7bInAFEqsGPcaUdsboMbqf8lnNtxqWKFT9iz8=	MIT	COPYING=8cd2e9e750b90a04
+github.com/peterbourgon/unixtransport	v0.0.7	h1:HhN7nydIDwlXWFzB6mbzQLcl46UdZLHrmF2lFfAgvnY=	Apache-2.0	LICENSE=c71d239df91726fc
+github.com/philhofer/fwd	v1.2.0	h1:e6DnBTl7vGY+Gz322/ASL4Gyp1FspeMvx1RNDoToZuM=	MIT	LICENSE.md=430da36bd967b28f
+github.com/pierrec/lz4/v4	v4.1.28	h1:pPEPwRJ4kybBTfGt28q7lQsRJQHhC08axprdLD5Ppio=	BSD-3-Clause	LICENSE=6a358d2540ca1404
+github.com/pkg/browser	v0.0.0-20240102092130-5ac0b6a4141c	h1:+mdjkGKdHQG3305AYmdv1U2eRNDiU2ErMBj1gwrq8eQ=	BSD-2-Clause	LICENSE=4801bb0c5d70b980
+github.com/pkg/errors	v0.9.1	h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=	BSD-2-Clause	LICENSE=8d427fd87bc9579e
+github.com/pkg/sftp	v1.13.11	h1:0N92SLTB8JqASJB14ZLHHzFnBV8mG9zw4K7jghEFWuE=	BSD-2-Clause	LICENSE=f5b5087b8e596d01
+github.com/pkg/xattr	v0.4.12	h1:rRTkSyFNTRElv6pkA3zpjHpQ90p/OdHQC1GmGh1aTjM=	BSD-2-Clause	LICENSE=2c71fbccf236906a
+github.com/restic/chunker	v0.5.0	h1:1y+ut0MBduzxODJ298rhQCtESoEpj8v1hTydZlKaE1Y=	BSD-2-Clause	LICENSE=9b64cd6b7a148c52
+github.com/rs/xid	v1.6.0	h1:fV591PaemRlL6JfRxGDEPl69wICngIQ3shQtzfy2gxU=	MIT	LICENSE=c480873f0ff2b7e2
+github.com/russross/blackfriday/v2	v2.1.0	h1:JIOH55/0cWyOuilr9/qlrm0BSXldqnqwMsf35Ld67mk=	BSD-2-Clause	LICENSE.txt=75e1ca97a84a9da6
+github.com/spf13/cobra	v1.10.2	h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=	Apache-2.0	LICENSE.txt=5e3400b93bbb099e
+github.com/spf13/pflag	v1.0.10	h1:4EBh2KAYBwaONj6b2Ye1GiHfwjqyROoF4RwYO+vPwFk=	BSD-3-Clause	LICENSE=b8514c577c1c4b46
+github.com/tinylib/msgp	v1.6.4	h1:mOwYbyYDLPj35mkA2BjjYejgJk9BuHxDdvRnb6v2ZcQ=	MIT	LICENSE=17df22e31ef6a84f
+github.com/zeebo/xxh3	v1.1.0	h1:s7DLGDK45Dyfg7++yxI0khrfwq9661w9EN78eP/UZVs=	BSD-2-Clause	LICENSE=f19854b341534d1f
+go.opentelemetry.io/auto/sdk	v1.2.1	h1:jXsnJ4Lmnqd11kwkBV2LgLoFMZKizbCi5fNZ/ipaZ64=	Apache-2.0	LICENSE=c71d239df91726fc
+go.opentelemetry.io/contrib/detectors/gcp	v1.45.0	h1:9jR0ZPRok9ryaOQ2Wx8rg5F7Aon59mxrqbVI60/vlBk=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc	v0.68.0	h1:0Qx7VGBacMm9ZENQ7TnNObTYI4ShC+lHI16seduaxZo=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp	v0.69.0	h1:8tvICD4vSTOOsNrsI4Ljf6C+6UKvpTEH5XY3JMoyPoo=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel	v1.47.0	h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel/log	v1.47.0	h1:cOTS1CcLbSQeZKanGJ+0JpF/+t4PELi3O3bbl2lqCcI=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel/metric	v1.47.0	h1:4PptaldXx3Eat1XjMZ68pPJEs5wrhlemctZE9a3UdWY=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel/sdk	v1.47.0	h1:zWXEr4j2lFefG87TU6Yg8a7ngfohIKFZHKp0Hf5hC6I=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel/sdk/metric	v1.47.0	h1:lfISg2j93VT6yqdk9OfUaZmw/GfcZqCCV3jdXtsPnKw=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.opentelemetry.io/otel/trace	v1.47.0	h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=	Apache-2.0, BSD-3-Clause	LICENSE=1ae07514be1d7bb3
+go.uber.org/automaxprocs	v1.6.0	h1:O3y2/QNTOdbF+e/dpXNNW7Rx2hZ4sTIPyybbxyNqTUs=	MIT	LICENSE=5d7e88625cbc52ce
+go.yaml.in/yaml/v3	v3.0.5	h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=	Apache-2.0, MIT	LICENSE=d18f6323b71b0b76 NOTICE=f6c2dd3a67b576ea
+golang.org/x/crypto	v0.58.0	h1:COkYLr4k7nDI4r6QtMML2AfzeIswWHAJthLS6K/M/54=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/exp	v0.0.0-20260813180055-c1d0aacb2297	h1:YXnL44eJ77R+ji4/ooy8UsXIhz+lbi2Qgdlc8iRN0gY=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/net	v0.62.0	h1:18ELalfM5+XNRwzM2nYqXsZQ9ByS1uhj2O/U7+5jqRY=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/oauth2	v0.38.0	h1:uW7XQbcu1eoiQS7uMJvLOjPMl04bTbmY1VeRPxvbspI=	BSD-3-Clause	LICENSE=911f8f5782931320
+golang.org/x/sync	v0.25.0	h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/sys	v0.49.0	h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/term	v0.47.0	h1:cpyOwQkr2Nzxe2p6KnrTG7Ei2wtzjsuSjhpXXepZ/BM=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/text	v0.43.0	h1:1QivrlhwAsnMOcqgOdl9my7s9OyZl8O5/UGUTJVXoWc=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+golang.org/x/time	v0.16.0	h1:vMb6ptszcQMkcwiRTAuNNU50gom6++Q/6gY2hDM6VDE=	BSD-3-Clause	LICENSE=911f8f5782931320 PATENTS=96f408bfae65bf13
+google.golang.org/api	v0.313.0	h1:RFG2vW3ixs0So6ebkF2IujZlyjKZjJ467oTQJO+XDUg=	BSD-3-Clause	LICENSE=110244b02140866e internal/third_party/uritemplates/LICENSE=fc0a2f71df4e8f04
+google.golang.org/genproto	v0.0.0-20261012220534-4341edf3f941	h1:CXq2XEi5aEyLjjPZIwqrmQH8ZY4ctUwK7uyAx3mjX/U=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+google.golang.org/genproto/googleapis/api	v0.0.0-20261012220534-4341edf3f941	h1:DS/w3N8rsfrwxwgGSj6WhMsPo7aNQGmDx74J81zd0NQ=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+google.golang.org/genproto/googleapis/rpc	v0.0.0-20261104224025-d1e00e9f33ab	h1:8sYjjefPfQ+FZEh1ZwBAqK/NifJVhOxut8nRh3SJzZM=	Apache-2.0	LICENSE=cfc7749b96f63bd3
+google.golang.org/grpc	v1.85.0	h1:BPBCfuVRQ1qvBhKDOq9uvQllMvO59rKsYhXpp7Dd8vw=	Apache-2.0	LICENSE=cfc7749b96f63bd3 NOTICE.txt=693ff28ec216d511
+google.golang.org/protobuf	v1.36.12	h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=	BSD-3-Clause	LICENSE=4835612df0098ca9 PATENTS=96f408bfae65bf13
+gopkg.in/ini.v1	v1.67.3	h1:iM9Lhz5MRSGhHVGGwCuzG9KO8PoirCXj/m/qTmOJJQw=	Apache-2.0	LICENSE=f6918bd93ffe07f4
