@@ -46,6 +46,7 @@ Out:
 | Event id | Specification row | Severity | Kind | Key | Closed when |
 | --- | --- | --- | --- | --- | --- |
 | `stack_not_restarted` | Uno stack non è ripartito dopo un'operazione | critical | lasting | `stack:<id>` | a later operation leaves the stack up (`alerts.stack_restarted`) |
+| `stack_running_on_two_nodes` | – (not in the specification; fix of 22 Dec, stage 10 design point 31) | critical | lasting | `stack:<id>:node:<id>` (the node left) | a stop on that node succeeds, or its last inventory shows nothing of the stack running, or the claim is closed (checked every minute) |
 | `integrity_check_failed` | Controllo di integrità fallito | critical | lasting | `repository:<id>` | the next check passes |
 | `restore_test_failed` | Test di ripristino fallito | critical | lasting | `stack:<id>` | the next restore test passes |
 | `backup_failed` | Backup fallito | high | lasting | `stack:<id>` | the next backup of the stack succeeds |

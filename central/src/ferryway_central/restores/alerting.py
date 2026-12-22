@@ -24,6 +24,11 @@ Events raised (severity from the specification's alert table, stage 7 design):
   integration, design point 31): a stack left stopped on a node by a restore was found running
   and is being stopped again; while the central is held after a recovery (stage 11) it is left
   running and the alert says so (variant ``held``).
+- ``stack_running_on_two_nodes`` (critical, lasting, one per stack and node left; design point
+  31): that stop did not succeed (it failed, was refused or never delivered, or its outcome is
+  unknown for an hour), so the stack may be running on two nodes.
+- ``stack_stopped_on_left_node`` (closes ``stack_running_on_two_nodes``): a later stop on that
+  node succeeded. The alert worker closes it too, from the inventories.
 - ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place
   restore failed partway through a write the agent had begun (also when a cancel or a central
   restart ended it), and the stack was started again on partly restored data (``state``
@@ -74,6 +79,14 @@ class RestoreAlerts(Protocol):
         (``stopped=False``: left running, the central is held after a recovery)."""
         ...
 
+    async def stack_running_on_two_nodes(self, ref: StackRef) -> None:
+        """Critical: the stop of a remnant found running on ``ref.node_id`` did not succeed."""
+        ...
+
+    async def stack_stopped_on_left_node(self, ref: StackRef) -> None:
+        """Closes an open ``stack_running_on_two_nodes`` of the stack on ``ref.node_id``."""
+        ...
+
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         """High: an in-place write failed partway; ``state`` (``running``, ``unhealthy``,
         ``stopped``): what became of the stack on that data."""
@@ -122,6 +135,17 @@ class LogRestoreAlerts:
             _name(ref),
             "stopping it" if stopped else "left running while the central is held",
         )
+
+    async def stack_running_on_two_nodes(self, ref: StackRef) -> None:
+        log.critical(
+            "restore %s: %s was left there by a restore and could not be stopped: it may be "
+            "running on two nodes",
+            ref.restore_id,
+            _name(ref),
+        )
+
+    async def stack_stopped_on_left_node(self, ref: StackRef) -> None:
+        log.info("restore %s: %s is stopped again", ref.restore_id, _name(ref))
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         log.error(

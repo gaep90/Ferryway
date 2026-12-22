@@ -15,6 +15,9 @@ Hook                               Stage 7 event                               S
                                    ``operation_unknown`` for every type
 ``stack_running_on_left_node``     ``stack_running_on_left_node`` (one-shot),   high
                                    key ``stack:<id>``
+``stack_running_on_two_nodes``     ``stack_running_on_two_nodes``, key         critical
+                                   ``stack:<id>:node:<id>``
+``stack_stopped_on_left_node``     closes it                                   -
 ``restore_data_failed``            ``restore_data_failed``, key ``stack:<id>``  high
                                    (variants ``stopped``,
                                    ``unhealthy``), ``targets`` list
@@ -112,6 +115,26 @@ class AlertRestoreHooks:
             )
 
         await self._write("stack running on the node it left", action)
+
+    async def stack_running_on_two_nodes(self, ref: StackRef) -> None:
+        async def action(db: AsyncSession) -> None:
+            stack = await db.get(Stack, ref.stack_id)
+            if stack is None or ref.node_id is None:
+                return
+            await alerts.stack_running_on_two_nodes(
+                db, stack, ref.node_id, ref.node_name, ref.operation_id
+            )
+
+        await self._write("stack running on two nodes", action)
+
+    async def stack_stopped_on_left_node(self, ref: StackRef) -> None:
+        stack_id, node_id = ref.stack_id, ref.node_id
+        if node_id is None:
+            return
+        await self._write(
+            "stack running on two nodes",
+            lambda db: alerts.stack_stopped_on_left_node(db, stack_id, node_id),
+        )
 
     async def restore_data_failed(self, ref: StackRef, targets: list[str], *, state: str) -> None:
         async def action(db: AsyncSession) -> None:

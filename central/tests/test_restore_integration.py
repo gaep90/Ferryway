@@ -5,6 +5,7 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
@@ -17,13 +18,14 @@ from ferryway_central.db.models import Operation
 from ferryway_central.db.models_alerts import Alert
 from ferryway_central.db.models_destinations import Repository
 from ferryway_central.db.models_operations import LockMode, LockResource
-from ferryway_central.db.models_restore import Restore
+from ferryway_central.db.models_restore import Restore, StackKeyClaim
 from ferryway_central.maintenance import locks as maintenance_locks
 from ferryway_central.migration.alerting import NOT_RESTARTED_REASONS, MigrationRef
 from ferryway_central.notify import catalog, service
 from ferryway_central.notify.events import EventId
 from ferryway_central.notify.migration_hooks import AlertMigrationHooks
 from ferryway_central.notify.restore_hooks import AlertRestoreHooks
+from ferryway_central.notify.worker import Notifier
 from ferryway_central.restores.alerting import StackRef
 from ferryway_central.restores.service import OpenRestoreCopies
 from tests.maintenance_fixtures import FakeAccess, World, make_world
@@ -152,6 +154,79 @@ async def test_stack_running_on_the_node_it_left_is_a_one_shot_high_alert(world:
     assert alerts[0].node_id == world.node_id and alerts[0].operation_id == stop
     msg = service.build_message(alerts[0], language="en", resolved=False, web_url=None, zone=ZONE)
     assert "found running on node node-example" in msg.title
+
+
+async def _claim(world: World, state: str) -> UUID:
+    async with world.sessions() as db:
+        claim = StackKeyClaim(
+            node_id=world.node_id,
+            key="compose:example",
+            stack_id=world.stack_id,
+            kind="remnant",
+            detail={"containers": [{"name": "app-1", "state": state, "restart_policy": "no"}]},
+        )
+        db.add(claim)
+        await db.commit()
+        return claim.id
+
+
+async def _set_claim(world: World, claim_id: UUID, **values: Any) -> None:
+    async with world.sessions() as db:
+        claim = await db.get(StackKeyClaim, claim_id)
+        assert claim is not None
+        for name, value in values.items():
+            setattr(claim, name, value)
+        await db.commit()
+
+
+async def test_stack_on_two_nodes_is_a_lasting_critical_alert(world: World) -> None:
+    hooks = AlertRestoreHooks(world.sessions)
+    worker = Notifier(world.sessions, lambda: None)
+    await _claim(world, "running")
+    stop = await _operation(world, "stack.stop", "failed")
+    for _ in range(2):
+        await hooks.stack_running_on_two_nodes(_ref(world, stop))
+    [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert (alert.status, alert.severity, alert.occurrences) == ("open", "critical", 2)
+    assert alert.node_id == world.node_id and alert.operation_id == stop
+    en, it = (
+        service.build_message(alert, language=lang, resolved=False, web_url=None, zone=ZONE).title
+        for lang in ("en", "it")
+    )
+    assert "Stack example may be running on two nodes" in en and "Stop it by hand" in en
+    assert "Lo stack example potrebbe essere in esecuzione su due nodi" in it
+    # It still runs there: the worker keeps the alert. A stop that succeeds closes it.
+    await worker.check_two_nodes()
+    [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert alert.status == "open"
+    await hooks.stack_stopped_on_left_node(_ref(world))
+    [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert (alert.status, alert.closed_by) == ("closed", "system")
+
+
+@pytest.mark.parametrize(
+    ("change", "closed_by"),
+    [
+        # Stopped by hand: the next inventory shows nothing running.
+        ({"detail": {"containers": [{"state": "exited", "restart_policy": "no"}]}}, "system"),
+        # Removed by hand.
+        ({"closed_at": T0, "closed_reason": "gone"}, "system"),
+        # "Forget": it may run still, but it is no longer watched.
+        ({"closed_at": T0, "closed_reason": "forgotten"}, "gone"),
+        # Stopped, but Docker would start it at the next boot of the node.
+        ({"detail": {"containers": [{"state": "exited", "restart_policy": "always"}]}}, None),
+    ],
+)
+async def test_two_nodes_alert_follows_the_node(
+    world: World, change: dict[str, Any], closed_by: str | None
+) -> None:
+    claim = await _claim(world, "running")
+    await AlertRestoreHooks(world.sessions).stack_running_on_two_nodes(_ref(world))
+    await _set_claim(world, claim, **change)
+    await Notifier(world.sessions, lambda: None).check_two_nodes()
+    [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert alert.closed_by == closed_by
+    assert alert.status == ("closed" if closed_by else "open")
 
 
 async def test_partial_in_place_write_is_a_lasting_high_alert(world: World) -> None:

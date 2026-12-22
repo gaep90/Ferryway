@@ -1795,6 +1795,11 @@ const en = {
         titleHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
         resolvedHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
       },
+      stack_running_on_two_nodes: {
+        name: "Stack may be running on two nodes",
+        title: "Stack {stack} may be running on two nodes: it runs again on node {node}, which it left, and Ferryway could not stop it there. Stop it by hand on {node}",
+        resolved: "Stack {stack} is no longer running on node {node}, which it left",
+      },
       restore_data_failed: {
         name: "Restore failed partway through the write",
         title: "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",

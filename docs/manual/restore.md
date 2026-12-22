@@ -134,7 +134,10 @@ node. Check the new node and Portainer before you start anything.
 **Left on the original node.** After a successful move, the old containers and volumes stay on
 the original node, stopped, with restart policy "no". If they are started again, Ferryway stops
 them and sends the notice **Stack running on the node it left**. The same notice is sent for
-containers that a failed restore left stopped on the new node. The restore page lists them under
+containers that a failed restore left stopped on the new node. If the stop does not succeed, the
+critical alert **Stack may be running on two nodes** opens: stop the stack by hand on the node it
+left, because two running copies write two different sets of data. Ferryway notices a container
+started by hand at the node's next inventory (every 10 minutes). The restore page lists them under
 **Left on the original node**, the stack page under **Left on another node**; remove them by hand (or in Portainer) when
 you no longer need them, then **Forget** them in Ferryway.
 
