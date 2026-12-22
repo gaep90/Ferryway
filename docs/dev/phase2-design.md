@@ -532,19 +532,6 @@ Failure reasons (`failure_reason`, text `migration.failures.<code>`): `central_r
 `image_failed`, `node_revoked`, `stack_deleted`, `remnant_running`, `queue_expired`,
 `expired`.
 
-### Fields the web reads when they are there (22 Dec, review fixes)
-
-Optional: while the central does not send one, the page falls back as the last column says.
-
-| Field | Where | Meaning | Without it |
-| --- | --- | --- | --- |
-| `origin_healthy: bool \| null` | detail | the last start on the old node (undo, return, `start-origin`) left the stack healthy | the state of the last `stack.start` child on the old node |
-| `can.start_origin` true outside `rollback_failed` | detail | the page shows "Start the stack on {from}" in any state where the flag is true | the button shows only in `rollback_failed` |
-| `precopy.data_ms` | detail | how long the pre-copy's `data` step took, the estimate of the same step of the switch | the times of the step while the stretch shown is the pre-copy, then no estimate |
-| `items` of `macvlan.addresses_kept` as `{network, ips: [address]}` | check row | the addresses the switch probes | the network names |
-| `items` of `copy_source.items_not_in_copy` as `{name, size (bytes)}` | check row | how much is first copied inside the stop | the names |
-| `migration_id` in the params of `migration_waiting`, `migration_rolled_back`, `stack_not_restarted` (variant `migration`) | alerts | the card links to `/migrations/{id}` | the card links to the stack, whose banner opens the migration |
-
 ## Data model – Alembic revision `0013_stack_migrations`
 
 File `central/src/ferryway_central/db/migrations/versions/0013_stack_migrations.py`
@@ -961,6 +948,19 @@ unless noted.
 
 Closed by the merge: Portainer delete and same-name behaviour (P21), Compose adoption of a
 labelled volume (P22), and the port probe without host networking (P20).
+
+## Fields the web also reads (web track, 22 Dec)
+
+Beside "Fields and codes for the web" of the return's section. Optional: while the central does
+not send one, the page falls back as the last column says.
+
+| Field | Where | Meaning | Without it |
+| --- | --- | --- | --- |
+| `precopy.data_ms` | detail | how long the pre-copy's `data` step took: the estimate of the same step of the switch | the times of the step while the stretch shown is the pre-copy, then no estimate |
+| `items` of `macvlan.addresses_kept` as `{network, ips: [address]}` | check row | the addresses the switch probes | the network names |
+| `items` of `copy_source.items_not_in_copy` as `{name, size (bytes)}` | check row | how much is first copied inside the stop | the names |
+| step `stop_new` in state `skipped` | steps of a return with `arrival_lost` | nothing was stopped on the new node | the page says that the stack is stopped there |
+| `stopped_at` null until C1 of the running switch has ended | detail | when this stop began | a stop time is ignored while the step `stop` is pending or running |
 
 ## Owner questions (defaults adopted)
 

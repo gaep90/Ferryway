@@ -90,7 +90,7 @@ const LEFT = {
 
 const PRECOPY_STEPS = ["recheck", "prepare", "source", "data", "images", "close"];
 const SWITCH_STEPS = ["recheck", "definition", "stop", "final_copy", "data", "address_probe", "recreate", "health", "switch", "close", "rollback"];
-const RETURN_STEPS = ["recheck", "copy", "stop_new", "switch_back", "start_old", "close"];
+const RETURN_STEPS = ["recheck", "stop_new", "copy", "data", "switch_back", "start_old", "close", "rollback"];
 const CLEANUP_STEPS = ["recheck", "portainer", "remove", "close"];
 
 /** Steps up to `current` done (20 s each), `current` in `state`, the rest pending. */
@@ -142,6 +142,11 @@ export const EXAMPLES = [
   "closed",
   "precopy_failed",
   "cancelled",
+  "rolled_back_unhealthy",
+  "return_undone",
+  "arrival_down",
+  "arrival_lost",
+  "returned_lost",
 ] as const;
 export type Example = (typeof EXAMPLES)[number];
 
@@ -331,7 +336,7 @@ export function example(name: Example, now: number): MigrationDetail {
       left: null,
       operation_id: uid(603),
       steps: steps(RETURN_STEPS, "copy", "running", now),
-      children: [child("backup", "running", TO, { step: "copy", progress: progress(22) })],
+      children: [child("stack.stop", "succeeded", TO), child("migration.copy", "running", TO, { step: "copy", progress: progress(22) })],
     }),
     returned: () => ({
       state: "returned",
@@ -340,8 +345,11 @@ export function example(name: Example, now: number): MigrationDetail {
       waiting_days: null,
       operation_id: uid(603),
       prepared: { ...PREPARED, containers: ["compose:notes"], portainer_stack: true },
-      steps: steps(RETURN_STEPS, "close", "done", now - MIN),
-      children: [child("backup", "succeeded", TO), child("stack.stop", "succeeded", TO), child("stack.start", "succeeded", FROM)],
+      origin_healthy: true,
+      origin_data: "returned",
+      return_copy: { copy_id: uid(502), copy_time: ago(3 * MIN) },
+      steps: steps(RETURN_STEPS, "close", "done", now - MIN, null, "skipped"),
+      children: [child("stack.stop", "succeeded", TO), child("migration.copy", "succeeded", TO), child("restore.data", "succeeded", FROM), child("stack.start", "succeeded", FROM)],
       can: can("remove_prepared", "retry"),
     }),
     cleaning: () => ({
@@ -374,7 +382,14 @@ export function example(name: Example, now: number): MigrationDetail {
       operation_id: uid(604),
       confirmed_by: uid(901),
       confirmed_at: ago(10 * MIN),
-      left: { ...LEFT, kept: [{ kind: "bind", name: "/srv/notes/config", reason: "bind" }] },
+      left: {
+        ...LEFT,
+        kept: [
+          { kind: "bind", name: "/srv/notes/config", reason: "bind" },
+          { kind: "network", name: "proxy-example", reason: "external_network" },
+          { kind: "image", name: IMAGE, reason: "image" },
+        ],
+      },
       steps: steps(CLEANUP_STEPS, "close", "done", now - 9 * MIN),
       children: [child("stack.remove", "succeeded", FROM)],
     }),
@@ -396,6 +411,52 @@ export function example(name: Example, now: number): MigrationDetail {
       steps: steps(PRECOPY_STEPS, "close", "done", now - 9 * MIN),
       children: [],
       can: can("remove_prepared", "retry"),
+    }),
+    rolled_back_unhealthy: () => ({
+      ...patch.rolled_back(),
+      origin_healthy: false,
+      children: [child("stack.start", "failed", TO, { failure_reason: "not_healthy" }), child("stack.stop", "succeeded", TO), child("stack.remove", "succeeded", TO), child("stack.start", "failed", FROM, { failure_reason: "not_healthy" })],
+      can: can("start_origin"),
+      expires_at: null,
+    }),
+    return_undone: () => ({
+      state: "pending_confirmation",
+      ...switched,
+      operation_id: uid(603),
+      arrival_healthy: true,
+      origin_data: "partial",
+      return_copy: { copy_id: uid(502), copy_time: ago(8 * MIN) },
+      failure_step: "data",
+      failure_reason: "return_data_failed",
+      steps: steps(RETURN_STEPS, "data", "failed", now - 4 * MIN, "return_data_failed", "skipped").map((s) => (s.name === "rollback" ? { ...s, state: "done", started_at: ago(4 * MIN), finished_at: ago(3 * MIN) } : s)),
+      children: [child("stack.stop", "succeeded", TO), child("migration.copy", "succeeded", TO), child("restore.data", "failed", FROM, { failure_reason: "restic" }), child("stack.start", "succeeded", TO)],
+      can: can("confirm", "return"),
+    }),
+    arrival_down: () => ({
+      state: "pending_confirmation",
+      ...switched,
+      operation_id: uid(603),
+      arrival_healthy: false,
+      failure_step: "stop_new",
+      failure_reason: "return_stop_unknown",
+      steps: steps(RETURN_STEPS, "stop_new", "failed", now - 4 * MIN, "return_stop_unknown", "skipped"),
+      children: [],
+      can: can("return", "start_new"),
+    }),
+    arrival_lost: () => ({ state: "pending_confirmation", ...switched, switched_at: ago(3 * DAY), waiting_days: 3, can: can("return_lost") }),
+    returned_lost: () => ({
+      state: "returned",
+      ...switched,
+      switched_at: ago(3 * DAY),
+      left: null,
+      waiting_days: null,
+      operation_id: uid(603),
+      origin_healthy: true,
+      origin_data: null,
+      prepared: { ...PREPARED, containers: ["compose:notes"], portainer_stack: true },
+      steps: steps(RETURN_STEPS, "close", "done", now - MIN, null, "skipped").map((s) => (["stop_new", "copy", "data"].includes(s.name) ? { ...s, state: "skipped", started_at: null, finished_at: null } : s)),
+      children: [child("stack.start", "succeeded", FROM)],
+      can: can("retry"),
     }),
   };
   return { ...base, ...patch[name]() };

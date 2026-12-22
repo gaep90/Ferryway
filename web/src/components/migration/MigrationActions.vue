@@ -7,7 +7,7 @@ import { useI18n } from "vue-i18n";
 import UiButton from "@/components/ui/UiButton.vue";
 import type { MigrationCan, MigrationDetail, Readiness } from "@/lib/migrations";
 
-export type DialogName = "precopy" | "switch" | "cancel" | "confirm" | "return" | "close" | "startOrigin" | "removePrepared" | "closeChild";
+export type DialogName = "precopy" | "switch" | "cancel" | "confirm" | "return" | "close" | "returnLost" | "startNew" | "startOrigin" | "startOriginLost" | "removePrepared" | "closeChild";
 export type DirectAction = "check" | "retry" | "retryCleanup" | "arrivalStop";
 
 const props = defineProps<{ migration: MigrationDetail; can: MigrationCan; ready: Readiness | null; names: { from: string; to: string } }>();
@@ -26,7 +26,7 @@ const blocked = computed(() => !props.ready?.ok);
 
 <template>
   <div class="space-y-3" data-testid="migration-actions">
-    <p v-if="m.state === 'rollback_failed' && !can.start_origin" id="start-origin-reason" class="text-sm text-warning-ink" data-testid="migration-wait-arrival">
+    <p v-if="m.state === 'rollback_failed' && !can.start_origin && !can.start_origin_lost" id="start-origin-reason" class="text-sm text-warning-ink" data-testid="migration-wait-arrival">
       {{ t("migration.rollback.waitArrival", { to: names.to }) }}
     </p>
     <!-- What blocks is listed at the top of the page ("What to do now"), which describes the button. -->
@@ -34,6 +34,7 @@ const blocked = computed(() => !props.ready?.ok);
       {{ t("migration.blocked", { action: can.switch ? t("migration.switch.start", names) : t("migration.precopy.start") }) }}
     </p>
     <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+      <UiButton v-if="can.start_new" data-testid="migration-start-new" @click="emit('open', 'startNew')">{{ t("migration.back.startNew", names) }}</UiButton>
       <UiButton v-if="can.confirm" data-testid="migration-confirm" @click="emit('open', 'confirm')">{{ t("migration.confirm.action", names) }}</UiButton>
       <UiButton v-if="can.return" variant="secondary" data-testid="migration-return" @click="emit('open', 'return')">{{ t("migration.back.action", names) }}</UiButton>
       <UiButton v-if="can.retry_cleanup" data-testid="migration-retry-cleanup" @click="emit('run', 'retryCleanup')">{{ t("migration.retryCleanup") }}</UiButton>
@@ -68,7 +69,7 @@ const blocked = computed(() => !props.ready?.ok);
         {{ t("migration.rollback.arrivalStop", names) }}
       </UiButton>
       <UiButton
-        v-if="can.start_origin || m.state === 'rollback_failed'"
+        v-if="can.start_origin || (m.state === 'rollback_failed' && !can.start_origin_lost)"
         variant="danger"
         :disabled="!can.start_origin"
         :aria-describedby="!can.start_origin ? 'start-origin-reason' : undefined"
@@ -76,6 +77,10 @@ const blocked = computed(() => !props.ready?.ok);
         @click="emit('open', 'startOrigin')"
       >
         {{ t("migration.rollback.startOrigin", names) }}
+      </UiButton>
+      <UiButton v-if="can.return_lost" variant="danger" data-testid="migration-return-lost" @click="emit('open', 'returnLost')">{{ t("migration.lost.action", names) }}</UiButton>
+      <UiButton v-if="can.start_origin_lost" variant="danger" data-testid="migration-start-origin-lost" @click="emit('open', 'startOriginLost')">
+        {{ t("migration.lost.action", names) }}
       </UiButton>
       <UiButton
         v-if="can.switch"

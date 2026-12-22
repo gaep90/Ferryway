@@ -34,6 +34,7 @@ const look = computed<{ variant: "info" | "success" | "warning" | "error"; text:
   const s = props.migration.state;
   if (!detail.value) return { variant: s === "rollback_failed" ? "error" : "info", text: t(s === "rollback_failed" ? "migration.banner.stopped" : "migration.banner.opened") };
   if (s === "pending_confirmation") {
+    if (detail.value.can.return_lost || detail.value.arrival_healthy === false) return { variant: "error", text: t("migration.banner.newNotWell", names.value) };
     return waitingLong(detail.value)
       ? { variant: "warning", text: t("migration.banner.pendingLong", names.value) }
       : { variant: "info", text: t("migration.banner.pending", names.value) };

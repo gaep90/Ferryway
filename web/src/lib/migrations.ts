@@ -52,7 +52,7 @@ export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
   stack_running: ["not_running"],
   repository: ["missing", "password_mismatch", "unreachable", "none", "check_failed"],
   copy_source: ["recent", "hot", "database_old", "database_none", "items_not_in_copy"],
-  items: ["nothing", "excluded_copied"],
+  items: ["nothing", "excluded_copied", "changed"],
   ports: ["taken", "address_missing", "stopped_container", "not_available", "undeclared", "free"],
   networks: ["conflict", "subnet_overlap", "labels_differ", "create", "same"],
   macvlan: [
@@ -66,7 +66,7 @@ export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
     "vlan_created",
     "addresses_kept",
   ],
-  images: ["unavailable", "changed_locally", "tag_in_use", "copy", "tag_moved", "tag_exists", "pullable", "present"],
+  images: ["unavailable", "digest_unavailable", "changed_locally", "tag_in_use", "copy", "tag_moved", "tag_exists", "pullable", "present"],
   architecture: ["different"],
   disk: ["short", "unknown", "enough"],
   names: ["taken", "earlier_attempt", "own", "reusable"],
@@ -99,6 +99,12 @@ export interface MigrationCan {
   confirm: boolean;
   return: boolean;
   start_origin: boolean;
+  /** The new node is lost: back to the old one without it (from the confirmation, and from a
+   * rollback that failed). */
+  return_lost?: boolean;
+  start_origin_lost?: boolean;
+  /** A return left the stack down on the new node: start it there again. */
+  start_new?: boolean;
   arrival_stop: boolean;
   remove_prepared: boolean;
   close: boolean;
@@ -141,7 +147,7 @@ export interface MigrationDetail extends MigrationSummary {
     hot: boolean;
     finished_at: string | null;
     duration_ms: number | null;
-    /** How long its step "data" took (contract, "Fields the web reads when they are there"). */
+    /** How long its step "data" took (contract, "Fields the web also reads"). */
     data_ms?: number | null;
   } | null;
   operation_id: string | null;
@@ -154,6 +160,12 @@ export interface MigrationDetail extends MigrationSummary {
   /** Whether the last start on the old node (undo, return, "start on the old node") left the stack
    * healthy; null or absent when there was none, or when the central does not say. */
   origin_healthy?: boolean | null;
+  /** The same for the new node (switch, way back of a return, "start it again" there). */
+  arrival_healthy?: boolean | null;
+  /** The old node's data after a return: written in part, or brought back. */
+  origin_data?: "partial" | "returned" | null;
+  /** The copy a return made on the new node. */
+  return_copy?: { copy_id: string; copy_time: string } | null;
   route: "portainer" | "agent_compose" | "agent_description" | null;
   route_reason: string | null;
   addresses: {
@@ -245,6 +257,13 @@ export const FAILURE_REASONS = [
   // The central's codes read together with the step that failed (`failureKey`).
   "return_copy_failed",
   "return_stop_failed",
+  "return_stop_unknown",
+  "return_data_failed",
+  "origin_start_failed",
+  "arrival_not_healthy",
+  "items_changed",
+  "old_stack_running",
+  "remove_failed",
 ] as const;
 
 /** Why one operation on a node failed (`children[].failure_reason`): the agent's failure enums
@@ -324,8 +343,8 @@ export const CHILD_FAILURES = [
 
 /** Why an object stayed on a node after a removal: the agent's `RemovedObject.reason`, and
  * `bind` for the folders the central never asks to remove. */
-export const KEPT_REASONS = ["in_use_outside", "outside_stack", "attached", "not_labelled", "not_held", "remove_failed", "bind"] as const;
-export const OBJECT_KINDS = ["container", "volume", "network", "image", "bind"] as const;
+export const KEPT_REASONS = ["in_use_outside", "outside_stack", "attached", "not_labelled", "not_held", "remove_failed", "bind", "external_network", "image", "compose_folder", "in_use", "other_instance", "not_removed"] as const;
+export const OBJECT_KINDS = ["container", "volume", "network", "image", "bind", "compose_folder", "portainer_stack"] as const;
 
 /** The four stretches (parent operations), named in Activity as `activity.types.<type>`. */
 export const MIGRATION_PARENT_TYPES = ["migration.precopy", "migration.switch", "migration.return", "migration.cleanup"] as const;
@@ -388,6 +407,11 @@ export const MIGRATION_ERROR_CODES = [
   "wrong_state",
   "name_mismatch",
   "outcome_unknown",
+  "origin_data_partial",
+  "arrival_not_lost",
+  "origin_key_taken",
+  "old_stack_running",
+  "items_changed",
 ] as const;
 
 const bg = (background?: boolean) => ({ background });
@@ -417,10 +441,16 @@ export const migrationsApi = {
   portainerRetry: (id: string) => request<unknown>("POST", path(id, "portainer-retry")),
   return: (id: string, name: string, copyFirst: boolean, totp: string) =>
     request<{ operation_id: string }>("POST", path(id, "return"), { body: { name, copy_first: copyFirst }, totp }),
+  /** Back to the old node without the new one, which is lost: nothing is copied from it. */
+  returnLost: (id: string, name: string, totp: string) =>
+    request<{ operation_id: string }>("POST", path(id, "return"), { body: { name, copy_first: false, arrival_lost: true }, totp }),
+  startNew: (id: string, name: string, totp: string) => request<{ operation_id: string }>("POST", path(id, "start-new"), { body: { name }, totp }),
   confirm: (id: string, name: string, totp: string) => request<unknown>("POST", path(id, "confirm"), { body: { name }, totp }),
   close: (id: string, name: string, totp: string) => request<MigrationDetail>("POST", path(id, "close"), { body: { name }, totp }),
   retryCleanup: (id: string) => request<unknown>("POST", path(id, "retry-cleanup")),
   startOrigin: (id: string, name: string, totp: string) => request<unknown>("POST", path(id, "start-origin"), { body: { name }, totp }),
+  startOriginLost: (id: string, name: string, totp: string) =>
+    request<unknown>("POST", path(id, "start-origin"), { body: { name, arrival_lost: true }, totp }),
   arrivalStop: (id: string) => request<{ operation_id: string }>("POST", path(id, "arrival-stop")),
   removePrepared: (id: string, name: string, totp?: string) =>
     request<unknown>("POST", path(id, "remove-prepared"), { body: { name }, totp }),
@@ -478,13 +508,31 @@ export const childFailureKeys = (code: string): string[] => [`migration.childFai
  * once, and a rollback that brought the stack back is done. A rollback that never started is not
  * listed: it is no step of a switch that works. */
 export function shownSteps(m: Pick<MigrationDetail, "steps" | "state" | "failure_step">): MigrationStep[] {
+  const undoing = m.state === "rolling_back" || returnUndoing(m);
   return m.steps
     .filter((s) => s.name !== "rollback" || !["pending", "skipped"].includes(s.state))
     .map((s) => {
-      if (m.state === "rolling_back" && s.name === m.failure_step && s.state === "running") return { ...s, state: "failed" };
+      if (undoing && s.name === m.failure_step && s.state === "running") return { ...s, state: "failed" };
       if (m.state === "rolled_back" && s.name === "rollback" && s.state === "failed") return { ...s, state: "done", message: null };
       return s;
     });
+}
+
+/** A return that could not go on: the stack starts again on the new node. */
+export function returnUndoing(m: Pick<MigrationDetail, "steps" | "state">): boolean {
+  return m.state === "returning" && m.steps.some((s) => s.name === "rollback" && s.state === "running");
+}
+
+/** A return without the new node, which was lost: nothing was stopped there. */
+export function returnedWithoutNew(m: Pick<MigrationDetail, "steps">): boolean {
+  return m.steps.some((s) => s.name === "stop_new" && s.state === "skipped");
+}
+
+/** Text keys of a step, in the order they are tried: the return has two steps with the name of
+ * a step of the switch that work the other way. */
+export function stepNameKeys(name: string, steps: Pick<MigrationStep, "name">[]): string[] {
+  const back = steps.some((s) => s.name === "stop_new");
+  return [...(back ? [`migration.returnStepNames.${name}`] : []), `migration.stepNames.${name}`];
 }
 
 /** The last start of the stack on the old node did not end well, although the migration is
@@ -529,9 +577,11 @@ export function situationOf(m: MigrationDetail): Situation {
       // Without a backup of a database, the pre-copy makes one: it stops the stack for a while.
       return step("source") === "running" && m.checks.some((r) => r.check === "copy_source" && r.outcome === "database_none") ? null : old;
     case "returning":
-      // The copy made first is a normal backup: it stops the stack, too.
-      if (step("copy") === "running") return null;
-      return step("stop_new") === "done" && step("start_old") !== "done" ? "down" : "onNew";
+      if (step("start_old") === "done") return "onOld";
+      if (step("rollback") === "done") return "onNew";
+      // Without the new node Ferryway cannot tell what runs there.
+      if (step("stop_new") === "skipped") return null;
+      return step("stop_new") === "done" || step("rollback") === "running" ? "down" : "onNew";
     case "returned":
       return m.failure_reason ? null : "onOld";
     default:
