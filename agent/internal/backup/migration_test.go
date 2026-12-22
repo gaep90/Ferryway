@@ -2,11 +2,13 @@ package backup
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
@@ -186,6 +188,66 @@ func TestMigrationCopyFinalGates(t *testing.T) {
 			t.Fatalf("got %v", r)
 		}
 	})
+}
+
+// A redeploy during the final copy (Portainer, a GitOps update, compose up --force-recreate)
+// replaces the containers: the gate looks at the stack, not at the ids it knew. A container that
+// ran for a while and stopped wrote during the copy too.
+func TestMigrationCopyFinalStackChangedDuringCopy(t *testing.T) {
+	recreated := func(e *fakeEngine, id string, running bool) {
+		c := *e.ctrs[id]
+		delete(e.ctrs, id)
+		c.id, c.running, c.startedAt = id+"-new", running, c.startedAt.Add(time.Hour)
+		e.ctrs[c.id] = &c
+	}
+	scanFails := false
+	for name, c := range map[string]struct {
+		during func(e *fakeEngine)
+		detail string
+	}{
+		"recreated, running": {func(e *fakeEngine) { recreated(e, "id-db", true); recreated(e, "id-app", true) }, "started_during_copy: wa6-demo-app-1"},
+		"recreated, stopped": {func(e *fakeEngine) { recreated(e, "id-db", false) }, "started_during_copy: wa6-demo-db-1"},
+		"added": {func(e *fakeEngine) {
+			e.ctrs["id-x"] = &fakeCtr{id: "id-x", name: "wa6-demo-job-run-1", service: "job", running: true}
+		}, "started_during_copy: wa6-demo-job-run-1"},
+		"removed":             {func(e *fakeEngine) { delete(e.ctrs, "id-side") }, "started_during_copy: wa6-demo-side-1"},
+		"started and stopped": {func(e *fakeEngine) { e.ctrs["id-db"].startedAt = e.ctrs["id-db"].startedAt.Add(time.Hour) }, "started_during_copy: wa6-demo-db-1"},
+		"scan fails":          {func(*fakeEngine) { scanFails = true }, "started_during_copy: docker_unreachable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scanFails = false
+			e := newFakeStack()
+			stopAll(e)
+			e.script = func(e *fakeEngine, s *fakeService) {
+				if !isProbe(s) {
+					e.mu.Lock()
+					c.during(e)
+					e.mu.Unlock()
+				}
+				okScript(e, s)
+			}
+			h := newHarness(t, e)
+			h.ex.Scan = func(ctx context.Context) (*inventory.Scan, error) {
+				e.mu.Lock()
+				failed := scanFails
+				e.mu.Unlock()
+				if failed {
+					return nil, errors.New("test: engine down")
+				}
+				return e.Scan(ctx)
+			}
+			h.ex.RelocateHold = func(string, string) bool { return true }
+			h.ex.Handle(migOp("op-f4", final, "op-stop", params()), h.send)
+			r := h.result("op-f4")
+			if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED ||
+				r.GetMigrationCopy().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY || r.GetDetail() != c.detail {
+				t.Fatalf("got %v", r)
+			}
+			if got := stopsOrStarts(e.Calls()); len(got) != 0 {
+				t.Fatalf("touched: %v", got)
+			}
+		})
+	}
 }
 
 func TestMigrationCopyDowntimeLimit(t *testing.T) {

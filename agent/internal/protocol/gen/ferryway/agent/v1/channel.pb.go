@@ -1204,7 +1204,7 @@ const (
 	MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY   MigrationFailure = 8  // FINAL: a container started while restic ran
 	MigrationFailure_MIGRATION_FAILURE_COPY                  MigrationFailure = 9  // MigrationCopyResult.copy.failure says why
 	MigrationFailure_MIGRATION_FAILURE_REPOSITORY            MigrationFailure = 10 // missing, wrong password, unreachable
-	MigrationFailure_MIGRATION_FAILURE_RESTIC                MigrationFailure = 11
+	MigrationFailure_MIGRATION_FAILURE_RESTIC                MigrationFailure = 11 // restic failed: its message is in the agent's log
 	MigrationFailure_MIGRATION_FAILURE_IMAGE_MISSING         MigrationFailure = 12 // reference not on the node
 	MigrationFailure_MIGRATION_FAILURE_NOT_IN_STACK          MigrationFailure = 13 // reference is not Config.Image of a container of the stack
 	MigrationFailure_MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY MigrationFailure = 14 // the reference names another image than the containers run
@@ -1212,7 +1212,7 @@ const (
 	MigrationFailure_MIGRATION_FAILURE_UNEXPECTED_TAG        MigrationFailure = 16 // the tar would apply a name not in the expected references
 	MigrationFailure_MIGRATION_FAILURE_TAG_EXISTS            MigrationFailure = 17 // a reference names another image here (replace_tag not set)
 	MigrationFailure_MIGRATION_FAILURE_TAG_IN_USE            MigrationFailure = 18 // ...and a container uses it: never replaced
-	MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT         MigrationFailure = 19 // byte count or sha256 differs
+	MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT         MigrationFailure = 19 // byte count or sha256 differs, or the tar's names are unreadable or missing
 	MigrationFailure_MIGRATION_FAILURE_LOAD                  MigrationFailure = 20 // the Engine's load stream reported an error
 	MigrationFailure_MIGRATION_FAILURE_NETWORK_MISSING       MigrationFailure = 21
 	MigrationFailure_MIGRATION_FAILURE_NOT_PROBEABLE         MigrationFailure = 22 // ipvlan L3 or IPv6 only: no ARP probe possible
@@ -1220,6 +1220,9 @@ const (
 	MigrationFailure_MIGRATION_FAILURE_TIMED_OUT             MigrationFailure = 24
 	MigrationFailure_MIGRATION_FAILURE_JOURNAL               MigrationFailure = 25 // journal not written: nothing changed
 	MigrationFailure_MIGRATION_FAILURE_HOST_VIEW             MigrationFailure = 26 // migration.check: the probe could not run at all
+	// image.export of "name@sha256:...": the tar would carry no name, so the arrival node could not
+	// create the stack from it. The image can only be pulled there. (STREAM from an older agent.)
+	MigrationFailure_MIGRATION_FAILURE_BY_DIGEST MigrationFailure = 27
 )
 
 // Enum value maps for MigrationFailure.
@@ -1252,6 +1255,7 @@ var (
 		24: "MIGRATION_FAILURE_TIMED_OUT",
 		25: "MIGRATION_FAILURE_JOURNAL",
 		26: "MIGRATION_FAILURE_HOST_VIEW",
+		27: "MIGRATION_FAILURE_BY_DIGEST",
 	}
 	MigrationFailure_value = map[string]int32{
 		"MIGRATION_FAILURE_UNSPECIFIED":           0,
@@ -1281,6 +1285,7 @@ var (
 		"MIGRATION_FAILURE_TIMED_OUT":             24,
 		"MIGRATION_FAILURE_JOURNAL":               25,
 		"MIGRATION_FAILURE_HOST_VIEW":             26,
+		"MIGRATION_FAILURE_BY_DIGEST":             27,
 	}
 )
 
@@ -8673,7 +8678,7 @@ func (x *MigrationSourceCheckResult) GetHostNetworkContainers() []string {
 type MigrationNetworkCheck struct {
 	state          protoimpl.MessageState      `protogen:"open.v1"`
 	Spec           *RestoreNetworkCreateParams `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`                                           // as returned by migration.source.check
-	ParentOverride string                      `protobuf:"bytes,2,opt,name=parent_override,json=parentOverride,proto3" json:"parent_override,omitempty"` // the user's interface choice; the VLAN suffix is kept
+	ParentOverride string                      `protobuf:"bytes,2,opt,name=parent_override,json=parentOverride,proto3" json:"parent_override,omitempty"` // the user's interface choice (see MigrationNetworkState.parent)
 	FixedIpv4      []string                    `protobuf:"bytes,3,rep,name=fixed_ipv4,json=fixedIpv4,proto3" json:"fixed_ipv4,omitempty"`                // fixed addresses on this network (probe feasibility)
 	FixedIpv6      []string                    `protobuf:"bytes,4,rep,name=fixed_ipv6,json=fixedIpv6,proto3" json:"fixed_ipv6,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -8985,14 +8990,16 @@ func (x *MigrationPortState) GetContainer() string {
 }
 
 type MigrationNetworkState struct {
-	state              protoimpl.MessageState `protogen:"open.v1"`
-	Name               string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Status             MigrationNetworkStatus `protobuf:"varint,2,opt,name=status,proto3,enum=ferryway.agent.v1.MigrationNetworkStatus" json:"status,omitempty"`
-	Differences        []string               `protobuf:"bytes,3,rep,name=differences,proto3" json:"differences,omitempty"`                       // setting names only
-	OverlapsWith       string                 `protobuf:"bytes,4,opt,name=overlaps_with,json=overlapsWith,proto3" json:"overlaps_with,omitempty"` // network name
-	ParentStatus       MigrationParentStatus  `protobuf:"varint,5,opt,name=parent_status,json=parentStatus,proto3,enum=ferryway.agent.v1.MigrationParentStatus" json:"parent_status,omitempty"`
-	Parent             string                 `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`                                                    // the parent checked (after parent_override)
-	AddressesProbeable bool                   `protobuf:"varint,7,opt,name=addresses_probeable,json=addressesProbeable,proto3" json:"addresses_probeable,omitempty"` // false: ipvlan L3, or fixed IPv6 addresses only
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status       MigrationNetworkStatus `protobuf:"varint,2,opt,name=status,proto3,enum=ferryway.agent.v1.MigrationNetworkStatus" json:"status,omitempty"`
+	Differences  []string               `protobuf:"bytes,3,rep,name=differences,proto3" json:"differences,omitempty"`                       // setting names only
+	OverlapsWith string                 `protobuf:"bytes,4,opt,name=overlaps_with,json=overlapsWith,proto3" json:"overlaps_with,omitempty"` // network name
+	ParentStatus MigrationParentStatus  `protobuf:"varint,5,opt,name=parent_status,json=parentStatus,proto3,enum=ferryway.agent.v1.MigrationParentStatus" json:"parent_status,omitempty"`
+	// The parent to create the network with, after parent_override: the central uses this value and
+	// does not repeat the rule (a VLAN interface is taken as it is, any other gets the VLAN suffix).
+	Parent             string `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`
+	AddressesProbeable bool   `protobuf:"varint,7,opt,name=addresses_probeable,json=addressesProbeable,proto3" json:"addresses_probeable,omitempty"` // false: ipvlan L3, or fixed IPv6 addresses only
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
 }
@@ -10372,11 +10379,13 @@ func (x *StackRemoveParams) GetTimeoutS() uint32 {
 }
 
 type RemovedObject struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // container | volume | network
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	State         RemovedState           `protobuf:"varint,3,opt,name=state,proto3,enum=ferryway.agent.v1.RemovedState" json:"state,omitempty"`
-	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"` // in_use_outside | outside_stack | attached | not_labelled
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // container | volume | network
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	State RemovedState           `protobuf:"varint,3,opt,name=state,proto3,enum=ferryway.agent.v1.RemovedState" json:"state,omitempty"`
+	// in_use_outside | outside_stack | attached | not_labelled | not_held | remove_failed (Docker
+	// refused: the operation is FAILED after the other objects, and can be repeated)
+	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -11468,7 +11477,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1cSTACK_START_MODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15STACK_START_MODE_HELD\x10\x01\x12\x1a\n" +
 	"\x16STACK_START_MODE_CHECK\x10\x02\x12\x1b\n" +
-	"\x17STACK_START_MODE_LISTED\x10\x03*\xab\a\n" +
+	"\x17STACK_START_MODE_LISTED\x10\x03*\xcc\a\n" +
 	"\x10MigrationFailure\x12!\n" +
 	"\x1dMIGRATION_FAILURE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16MIGRATION_FAILURE_NONE\x10\x01\x12\x1c\n" +
@@ -11497,7 +11506,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1bMIGRATION_FAILURE_CANCELLED\x10\x17\x12\x1f\n" +
 	"\x1bMIGRATION_FAILURE_TIMED_OUT\x10\x18\x12\x1d\n" +
 	"\x19MIGRATION_FAILURE_JOURNAL\x10\x19\x12\x1f\n" +
-	"\x1bMIGRATION_FAILURE_HOST_VIEW\x10\x1a*\xdc\x02\n" +
+	"\x1bMIGRATION_FAILURE_HOST_VIEW\x10\x1a\x12\x1f\n" +
+	"\x1bMIGRATION_FAILURE_BY_DIGEST\x10\x1b*\xdc\x02\n" +
 	"\x13MigrationPortHolder\x12%\n" +
 	"!MIGRATION_PORT_HOLDER_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aMIGRATION_PORT_HOLDER_NONE\x10\x01\x12\"\n" +

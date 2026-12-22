@@ -29,6 +29,10 @@ const RelayCommand = "image-relay"
 
 const maxFrame = 1 << 20
 
+// relayCut is added to the FIFO's name for the file image-relay leaves when the stream itself was
+// bad: restic's exit code is 1 both then and when restic fails on its own.
+const relayCut = ".cut"
+
 // Trailer ends a framed stream.
 type Trailer struct {
 	Bytes  uint64 `json:"bytes"`
@@ -137,6 +141,11 @@ func RelayMain(args []string, stdout io.Writer, stderr io.Writer) int {
 	defer f.Close()
 	bw := bufio.NewWriterSize(stdout, 256<<10)
 	if _, err := unframe(f, bw); err != nil {
+		if errors.Is(err, errRelay) {
+			if c, cerr := os.Create(args[0] + relayCut); cerr == nil {
+				_ = c.Close()
+			}
+		}
 		fmt.Fprintln(stderr, "image-relay: "+err.Error())
 		return 1
 	}

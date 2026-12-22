@@ -3,6 +3,7 @@ package migration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -229,6 +230,96 @@ func TestStackRemoveCancel(t *testing.T) {
 	if o := objects(res); o["volume:fw-app_data"] != "REMOVED/" {
 		t.Fatalf("objects %v", o)
 	}
+}
+
+// A removal longer than the operation's time limit goes on to the end (as after a cancel or when
+// the agent stops): never "succeeded" with volumes left behind.
+func TestStackRemovePastItsTimeLimit(t *testing.T) {
+	h, _ := heldStack(t)
+	op := removeOp()
+	op.GetStackRemove().TimeoutS = 1
+	h.f.before = func(c string) {
+		if c == "rm volume fw-app_data" {
+			time.Sleep(1200 * time.Millisecond)
+		}
+	}
+	res, rej := h.do(op)
+	if rej != nil || res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || !res.GetStackRemove().GetHoldReleased() {
+		t.Fatalf("got %v %v", res, rej)
+	}
+	if o := objects(res); o["volume:fw-app_data"] != "REMOVED/" || o["volume:fw-plain"] != "REMOVED/" || o["network:fw-app_default"] != "REMOVED/" {
+		t.Fatalf("objects %v", o)
+	}
+}
+
+// What Docker refuses to remove makes the operation fail, with everything else done and listed:
+// the central then offers the clean-up again, and the repeat removes what is left.
+func TestStackRemoveRefusedByDocker(t *testing.T) {
+	h, _ := heldStack(t)
+	h.f.volRmEr["fw-plain"] = errors.New("test: engine error")
+	res, rej := h.do(removeOp())
+	if rej != nil || res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED ||
+		res.GetStackRemove().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_DOCKER || res.GetDetail() != "docker: remove_failed: volume fw-plain" {
+		t.Fatalf("got %v %v", res, rej)
+	}
+	wantObjects(t, res, map[string]string{
+		"container:fw-app-web-1": "REMOVED/", "volume:fw-app_data": "REMOVED/", "volume:fw-plain": "KEPT/remove_failed",
+		"volume:fw-other_data": "KEPT/outside_stack", "network:fw-app_default": "REMOVED/", "network:fw-app_shared": "REMOVED/",
+	})
+	delete(h.f.volRmEr, "fw-plain")
+	res, _ = h.do(removeOp())
+	if o := objects(res); res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || o["volume:fw-plain"] != "REMOVED/" {
+		t.Fatalf("repeat %v", res)
+	}
+}
+
+// The containers are gone before the first stack.remove (Portainer deleted its stack): the hold
+// still knows the volumes they mounted.
+func TestStackRemoveAfterTheContainersAreGone(t *testing.T) {
+	h, j := heldStack(t)
+	en, err := j.Load(heldOp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.Hold = json.RawMessage(strings.Replace(string(en.Hold), `"state":"held"`, `"state":"held","volumes":["fw-app_data","fw-other_data","fw-plain"]`, 1))
+	if err := j.Save(en); err != nil {
+		t.Fatal(err)
+	}
+	h.f.AddVolume(dockerfake.Volume("fw-stranger", "local", nil, nil))
+	h.f.Remove(dockerfake.ID("web"))
+	op := removeOp()
+	op.GetStackRemove().Volumes = append(op.GetStackRemove().Volumes, "fw-stranger")
+	res, rej := h.do(op)
+	if rej != nil || res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("got %v %v", res, rej)
+	}
+	wantObjects(t, res, map[string]string{
+		"container:fw-app-web-1": "ALREADY_GONE/", "volume:fw-app_data": "REMOVED/", "volume:fw-plain": "REMOVED/",
+		"volume:fw-other_data": "KEPT/outside_stack", "volume:fw-stranger": "KEPT/outside_stack",
+		"network:fw-app_default": "REMOVED/", "network:fw-app_shared": "REMOVED/",
+	})
+}
+
+// A leftover network this agent created that a stopped container of another stack joined since:
+// the Engine lists no container in it, and without it that container would not start again.
+func TestStackRemoveLeftoverNetworkOfAStoppedStack(t *testing.T) {
+	h := newHarness(t)
+	h.f.AddNetwork([]byte(`{"Id":"net-px","Name":"fw-proxy","Driver":"bridge","Containers":{}}`))
+	h.created("net-px")
+	h.f.AddContainer(dockerfake.Container{ID: dockerfake.ID("oth"), Name: "fw-other-web-1", Image: imgWeb, ImageRef: "example/web:1",
+		Status: "exited", Networks: map[string][]string{"fw-proxy": nil}}.JSON())
+	leftovers := func() *agentv1.Operation {
+		return &agentv1.Operation{Type: TypeStackRemove, TypedParams: &agentv1.Operation_StackRemove{StackRemove: &agentv1.StackRemoveParams{
+			Networks: []string{"fw-proxy"}, MigrationId: "mig-1"}}}
+	}
+	res, _ := h.do(leftovers())
+	wantObjects(t, res, map[string]string{"network:fw-proxy": "KEPT/attached"})
+	if len(h.f.calls) != 0 {
+		t.Fatalf("calls %v", h.f.calls)
+	}
+	h.f.Remove(dockerfake.ID("oth"))
+	res, _ = h.do(leftovers())
+	wantObjects(t, res, map[string]string{"network:fw-proxy": "REMOVED/"})
 }
 
 // ---------------------------------------------------------------- image.import on a repeat

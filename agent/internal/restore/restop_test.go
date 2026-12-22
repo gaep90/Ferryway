@@ -181,6 +181,19 @@ func TestRelocateStopAgainCancelledStartsNothing(t *testing.T) {
 	}
 }
 
+// Every container was stopped when the cancel came: that is a success, or the central would say
+// that the stack still runs on two nodes.
+func TestRelocateStopAgainCancelledAtTheEnd(t *testing.T) {
+	h, _ := heldRemnant(t)
+	h.f.status[wbDB] = "running"
+	h.f.onStop = func(string) { h.e.Cancel("c2") }
+	res, _ := h.do(stopOp("c2", relocate))
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || h.f.status[wbDB] != "exited" {
+		t.Fatalf("stop: %v", res)
+	}
+	wantHeldBy(t, res.GetStackStop(), "c1")
+}
+
 // The agent stops while it stops the stack again: at its next start nothing is started, the
 // hold stays and the operation ends as interrupted (never "unknown" for the central).
 func TestRelocateStopAgainInterrupted(t *testing.T) {

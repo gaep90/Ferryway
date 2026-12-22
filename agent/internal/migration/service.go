@@ -43,6 +43,11 @@ type svcSpec struct {
 	timeout   time.Duration
 }
 
+// exportTmp is the room for restic's temporary packs (TMPDIR), as in a backup's container: with a
+// repository slower than the Engine's stream restic keeps several unfinished packs (16 MiB each
+// by default, restic 0.20.0), and 64 MB were full at once ("no space left on device").
+const exportTmp = "1g"
+
 const netAgent = "\x00agent"
 
 func (o *Ops) containerName(opID string) string {
@@ -82,7 +87,11 @@ func (o *Ops) createOptions(own *inventory.Container, s *svcSpec) (client.Contai
 	opts.Config.Labels[restore.LabelRestore] = "true"
 	opts.Config.AttachStderr = true
 	opts.HostConfig.Mounts = append(append([]mount.Mount{}, o.HelperMounts...), s.mounts...)
-	opts.HostConfig.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=64m", "/state": "rw,nosuid,nodev,noexec,size=1m"}
+	tmp := "64m"
+	if s.req != nil && s.req.Action == ActionExport {
+		tmp = exportTmp
+	}
+	opts.HostConfig.Tmpfs = map[string]string{"/tmp": "rw,nosuid,nodev,size=" + tmp, "/state": "rw,nosuid,nodev,noexec,size=1m"}
 	switch s.network {
 	case "":
 	case netAgent:

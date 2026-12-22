@@ -4,6 +4,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/moby/moby/api/types/network"
@@ -20,21 +21,39 @@ import (
 // bridge mode", https://docs.docker.com/engine/network/drivers/macvlan/), and a macvlan and an
 // ipvlan cannot share a parent with a running container on each (M2: "device or resource busy").
 
-// withParent applies the user's interface choice to a spec, keeping the VLAN suffix
-// (override enp3s0 on parent eth0.50 gives enp3s0.50). A spec without a parent is unchanged.
-func withParent(spec *agentv1.RestoreNetworkCreateParams, override string) *agentv1.RestoreNetworkCreateParams {
+// splitVLAN splits a parent the Engine can create by itself: "<base>.<vlan id>", one dot only
+// (it refuses any other: "required interface name format is: name.vlan_id", 28.0.4, 29.10.0).
+func splitVLAN(parent string) (base, vlan string, ok bool) {
+	base, vlan, ok = strings.Cut(parent, ".")
+	id, err := strconv.ParseUint(vlan, 10, 16)
+	if !ok || base == "" || err != nil || id < 1 || id > 4094 {
+		return "", "", false
+	}
+	return base, vlan, true
+}
+
+// withParent applies the user's interface choice to a spec, keeping the VLAN suffix (override
+// enp3s0 on parent eth0.50 gives enp3s0.50). An interface that is a VLAN already (enp3s0.50,
+// vlan50) is the parent as it is: a second suffix would be a VLAN inside the VLAN. A spec
+// without a parent is unchanged.
+func withParent(spec *agentv1.RestoreNetworkCreateParams, override string, view *HostView) *agentv1.RestoreNetworkCreateParams {
 	out := proto.Clone(spec).(*agentv1.RestoreNetworkCreateParams)
 	parent := out.GetOptions()["parent"]
 	if override == "" || parent == "" {
 		return out
 	}
-	if _, vlan, ok := strings.Cut(parent, "."); ok {
+	if _, vlan, ok := splitVLAN(parent); ok && !strings.HasSuffix(override, "."+vlan) && !isVLAN(view, override) {
 		override += "." + vlan
 	}
 	opts := maps.Clone(out.GetOptions())
 	opts["parent"] = override
 	out.Options = opts
 	return out
+}
+
+// isVLAN: the interface is a VLAN link of this node.
+func isVLAN(view *HostView, name string) bool {
+	return view != nil && slices.ContainsFunc(view.Interfaces, func(i Iface) bool { return i.Name == name && i.DevType == "vlan" })
 }
 
 func isL2Driver(d string) bool { return d == "macvlan" || d == "ipvlan" }
@@ -50,7 +69,7 @@ func otherDriver(d string) string {
 // networkState computes the facts of one network to create or reuse. existing are the node's
 // networks; busy names the networks with a running container attached.
 func networkState(chk *agentv1.MigrationNetworkCheck, existing []network.Inspect, view *HostView, busy map[string]bool) *agentv1.MigrationNetworkState {
-	spec := withParent(chk.GetSpec(), chk.GetParentOverride())
+	spec := withParent(chk.GetSpec(), chk.GetParentOverride(), view)
 	st := &agentv1.MigrationNetworkState{Name: spec.GetName(), AddressesProbeable: probeable(spec, chk)}
 	driver := spec.GetDriver()
 	if driver == "" {
@@ -89,7 +108,7 @@ func networkState(chk *agentv1.MigrationNetworkCheck, existing []network.Inspect
 			have[i.Name] = true
 		}
 	}
-	base, _, dotted := strings.Cut(parent, ".")
+	base, _, dotted := splitVLAN(parent)
 	switch {
 	case have[parent]:
 		st.ParentStatus = agentv1.MigrationParentStatus_MIGRATION_PARENT_STATUS_PRESENT

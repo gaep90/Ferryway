@@ -289,8 +289,12 @@ func (h *helper) probe() *HelperResult {
 	return res
 }
 
+// walkDir is replaced by the tests.
+var walkDir = filepath.WalkDir
+
 // measure sums the apparent sizes (st_size of regular files) and counts the entries below p.
-// Symlinks are not followed. An unreadable entry makes the item unmeasured.
+// Symlinks are not followed. The stack may be running: an entry that vanished between the listing
+// of its folder and its lstat is skipped; any other unreadable entry makes the item unmeasured.
 func measure(p string) SizeOut {
 	st, err := os.Lstat(p)
 	if err != nil {
@@ -300,21 +304,27 @@ func measure(p string) SizeOut {
 		return SizeOut{Bytes: uint64(max(st.Size(), 0)), Files: 1, Measured: true, IsFile: st.Mode().IsRegular()}
 	}
 	out := SizeOut{Measured: true}
-	err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+	err = walkDir(p, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
+			if path != p && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if path == p {
 			return nil
 		}
-		out.Files++
 		if d.Type().IsRegular() {
 			info, err := d.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
 			out.Bytes += uint64(max(info.Size(), 0))
 		}
+		out.Files++
 		return nil
 	})
 	if err != nil {
@@ -549,6 +559,7 @@ func (h *helper) export(ctx context.Context) *HelperResult {
 	}
 	fifo := filepath.Join(h.tmp, filepath.Base(exportFIFO))
 	_ = os.Remove(fifo)
+	_ = os.Remove(fifo + relayCut)
 	if err := unix.Mkfifo(fifo, 0o600); err != nil {
 		return &HelperResult{Error: HErrTmpfs, What: "fifo"}
 	}
@@ -621,8 +632,9 @@ func (h *helper) export(ctx context.Context) *HelperResult {
 	}
 	if code != 0 || summary.SnapshotID == "" {
 		r := resticFailure(code, errs)
-		if r.Error == HErrRestic {
-			// The relay refused the stream (cut, or not matching its trailer): no snapshot.
+		if _, err := os.Lstat(fifo + relayCut); err == nil && r.Error == HErrRestic {
+			// The relay refused the stream (cut, or not matching its trailer): no snapshot. Any
+			// other end is restic's own (repository, space for its packs).
 			r.Error = HErrStream
 		}
 		return r

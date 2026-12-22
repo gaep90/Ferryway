@@ -226,6 +226,7 @@ class MigrationFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     MIGRATION_FAILURE_TIMED_OUT: _ClassVar[MigrationFailure]
     MIGRATION_FAILURE_JOURNAL: _ClassVar[MigrationFailure]
     MIGRATION_FAILURE_HOST_VIEW: _ClassVar[MigrationFailure]
+    MIGRATION_FAILURE_BY_DIGEST: _ClassVar[MigrationFailure]
 
 class MigrationPortHolder(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -457,6 +458,7 @@ MIGRATION_FAILURE_CANCELLED: MigrationFailure
 MIGRATION_FAILURE_TIMED_OUT: MigrationFailure
 MIGRATION_FAILURE_JOURNAL: MigrationFailure
 MIGRATION_FAILURE_HOST_VIEW: MigrationFailure
+MIGRATION_FAILURE_BY_DIGEST: MigrationFailure
 MIGRATION_PORT_HOLDER_UNSPECIFIED: MigrationPortHolder
 MIGRATION_PORT_HOLDER_NONE: MigrationPortHolder
 MIGRATION_PORT_HOLDER_LISTENER: MigrationPortHolder

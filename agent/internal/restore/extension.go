@@ -84,6 +84,8 @@ func (o *Op) Stopping() bool { return o.r.e.isStopping() }
 type HoldInfo struct {
 	StackKey   string
 	Containers []HoldMember
+	// Volumes are the named volumes its containers mount, or mounted when they were stopped.
+	Volumes []string
 }
 
 // HoldMember is one container of a hold.
@@ -100,7 +102,7 @@ func (e *Executor) RelocateHold(stackKey, holdID string) (HoldInfo, bool) {
 	if en == nil || h.State != holdHeld || h.Purpose != purposeRelocate || en.StackKey != stackKey {
 		return HoldInfo{}, false
 	}
-	info := HoldInfo{StackKey: en.StackKey}
+	info := HoldInfo{StackKey: en.StackKey, Volumes: h.Volumes}
 	for _, c := range h.Containers {
 		info.Containers = append(info.Containers, HoldMember{ID: c.ID, Name: c.Name})
 	}
@@ -118,7 +120,7 @@ func (e *Executor) HoldRecord(stackKey, holdID string) (info HoldInfo, state, re
 	if en == nil || h.Purpose != purposeRelocate || en.StackKey != stackKey {
 		return HoldInfo{}, "", "", false
 	}
-	info.StackKey = en.StackKey
+	info.StackKey, info.Volumes = en.StackKey, h.Volumes
 	for _, c := range h.Containers {
 		info.Containers = append(info.Containers, HoldMember{ID: c.ID, Name: c.Name})
 	}

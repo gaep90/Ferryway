@@ -25,7 +25,9 @@ import (
 //     "-v"), then each listed volume that belongs to the stack (its Compose project label,
 //     mounted by a container of the hold, or labelled with this migration; never one with
 //     another project's label) and that no other container uses, then the project's own
-//     networks no container uses. The hold is pruned at the end.
+//     networks no container uses. The hold is pruned at the end. The hold recorded the volumes
+//     when it stopped the stack: its containers may be gone already (Portainer deletes a stack
+//     with its containers, before this operation).
 //   - Without a key (leftovers of a cancelled or failed pre-copy): only listed volumes
 //     labelled io.ferryway.migration=<migration_id> that no container uses, and listed
 //     networks this agent created (restore.Executor.CreatedNetwork) that no container uses.
@@ -38,7 +40,9 @@ import (
 // (another operation id: the agent was killed half-way, or the result was lost) reads that
 // plan: a volume known only by the mounts of containers that are gone still counts as the
 // stack's, and an object already removed that exists again was made since and stays. Once the
-// plan is written a cancel or the time limit no longer cuts the removal.
+// plan is written a cancel or the time limit no longer cuts the removal. An object the Engine
+// refuses to remove ("remove_failed") does not stop the others, but the operation then fails: the
+// old data is still there, and the central must offer the clean-up again.
 
 // Reasons of a kept object.
 const (
@@ -123,6 +127,9 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 			return out, fail(agentv1.MigrationFailure_MIGRATION_FAILURE_HOLD_MISSING, params.GetHoldOperationId())
 		}
 		members = info.Containers
+		for _, v := range info.Volumes {
+			stackVolumes[v] = true
+		}
 		for _, m := range members {
 			held[m.ID] = true
 		}
@@ -182,7 +189,11 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	if err := op.SavePlan(b); err != nil {
 		return out, fail(agentv1.MigrationFailure_MIGRATION_FAILURE_JOURNAL, "")
 	}
+	var refused []string
 	add := func(kind, name string, state agentv1.RemovedState, reason string) {
+		if reason == keptFailed {
+			refused = append(refused, kind+" "+name)
+		}
 		res.Objects = append(res.Objects, &agentv1.RemovedObject{Kind: kind, Name: name, State: state, Reason: reason})
 		if state == agentv1.RemovedState_REMOVED_STATE_REMOVED && kind != "container" {
 			plan.Done = append(plan.Done, kind+":"+name)
@@ -334,6 +345,13 @@ func runRemove(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 		if gone {
 			res.HoldReleased = o.R.PruneHold(params.GetHoldOperationId())
 		}
+	}
+	if len(refused) > 0 {
+		code := agentv1.MigrationFailure_MIGRATION_FAILURE_DOCKER
+		if dctx.Err() != nil {
+			code = agentv1.MigrationFailure_MIGRATION_FAILURE_TIMED_OUT
+		}
+		return out, fail(code, keptFailed+": "+strings.Join(refused, ", "))
 	}
 	return out, nil
 }

@@ -37,6 +37,7 @@ func (e *Executor) stopHeldAgain(ctx context.Context, r *run, p *agentv1.StackSt
 	}
 	setNo := p.GetSetRestartPolicyNo()
 	h.Containers = e.mergeHeld(st, h.Containers)
+	h.Volumes = stackVolumes(st, h.Volumes)
 	for i := range h.Containers {
 		c := &h.Containers[i]
 		if _, here := running[c.ID]; here {
@@ -102,7 +103,7 @@ func (e *Executor) stopHeldAgain(ctx context.Context, r *run, p *agentv1.StackSt
 	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "stack held by %s: %d stopped, %d already stopped, %d not stopped",
 		en.OperationID, len(res.Stopped), len(res.AlreadyStopped), len(badStop))
 	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
+	case errors.Is(ctx.Err(), context.Canceled) && len(badStop)+len(badPolicy) > 0:
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_CANCELLED, "")
 	case len(badStop) > 0:
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_STOP, strings.Join(badStop, ", "))

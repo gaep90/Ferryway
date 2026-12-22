@@ -82,6 +82,7 @@ type holdRecord struct {
 	Healthy        bool            `json:"healthy"`
 	Running        []string        `json:"running,omitempty"` // relocate: found running (started by hand)
 	Containers     []holdContainer `json:"containers"`
+	Volumes        []string        `json:"volumes,omitempty"` // named volumes they mount (stack.remove)
 	HealthTimeoutS uint32          `json:"health_timeout_s,omitempty"`
 	// PolicyNo: the stop was asked to set every restart policy to "no" (finishRelocateStop).
 	PolicyNo bool `json:"policy_no,omitempty"`
