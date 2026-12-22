@@ -38,7 +38,7 @@ it "does not relocate the content of any persistent volumes" (documentation sour
 | What moves | The stack's record: same id, Compose file, environment values, access rules, Git link, webhook id. Same for stacks made from text, an uploaded file or Git | S1, S7 |
 | What does not | Volume data (a new empty volume is created), the containers' writable layers, anonymous volumes. External networks and local images must already be there | S1, S2 |
 | Order | `compose up` on the target, then `compose down` (without volumes) on the source, then the record is saved | S1, S2, source |
-| Both nodes at once | **Yes** when the source runs: 1.3 s in S1 for one small container, longer with a health check or a slow stop | S1 |
+| Both nodes at once | **Yes** when the source runs: about 1 s in S1 for one small container, longer with a health check or a slow stop | S1 |
 | Source containers | **Deleted by the same call.** Named volumes stay | S2 |
 | Source held by Ferryway (stopped, policy "no") | Never started again. Deleted all the same | S2 |
 | Source stopped in Portainer | Started on the target, while the record still says "inactive" | S3 |
@@ -47,7 +47,7 @@ it "does not relocate the content of any persistent volumes" (documentation sour
 | Any container of the project already on the target | 409, even a stopped one: the call cannot adopt a stack Ferryway already started there | S9 |
 | Duration, lost answer | Synchronous (as long as `compose up`); it goes on when the client leaves | S6 |
 | Scope | Environments of **one** Portainer only: an id the instance does not know is 404 | M4 |
-| 2.39 against 2.45 | Same behaviour in every scenario. 2.45 also checks the caller's rights on the target environment | logs of both, source diff |
+| 2.39 against 2.45 | Same behaviour in every migrate scenario (S1–S9, M1–M4). 2.45 also checks the caller's rights on the target environment | logs of both, source diff |
 
 ## 1.2 The conflict with the owner's rules
 
@@ -91,6 +91,9 @@ Two limits, stated plainly:
   (`client.SUPPORTED_VERSIONS`), re-proven by the end-to-end test at each new line, and falls back
   to today's create route when `associate` is refused (nothing has changed at that point).
 - It is **not** the call the owner named. This is owner question 1, with this default.
+
+`associate` also writes the record's creation date and author (source): the author becomes the
+user of Ferryway's API key, and later webhook redeploys run with that user's rights.
 
 ## 1.3 Found on the way: Git updates restart a held stack
 
@@ -164,7 +167,8 @@ starts the old containers; the confirmation has nothing to delete in Portainer.
 **Never `DELETE` a moved record.** For an administrator, Portainer treats a `DELETE` whose
 `endpointId` is not the record's as removal of an orphan: it deletes the record and its files,
 and removes the project's containers on the environment named in the call (B5). The step
-`portainer` of today's cleanup (`_portainer_delete_old`) would do exactly that to the live stack.
+`portainer` of today's cleanup (`_portainer_delete_old`), left as it is, would do exactly that to
+the live stack: `origin_portainer_stack_id` and the live stack's id are the same number here.
 
 ## 1.5 The switch on `portainer_move`
 
@@ -194,11 +198,16 @@ whose old stack is a Portainer stack.
   | an HTTP error answer to `start` itself | failed |
   | `Status` 2 and no answer (lost connection, central restarted) | still running **or** failed on 2.39: wait `portainer_deploy_wait`, then `unknown` → `rollback_failed`, `portainer_deploy_unknown` (existing rule) |
 
-- After a failed `start`, 2.45 refuses another one (409, `Status` 4) until `associate` resets the
-  record; leftovers must be removed first (A3). The rollback does both.
+- After a failed `start` (A3): 2.45 sets `Status` 4 and refuses another one (409) until
+  `associate` resets the record; 2.39 leaves `Status` 2. On both the half-made containers must be
+  removed before a new start. The rollback does both.
 - `associate` refused or unknown while the record is still on the old environment: nothing has
   changed, use the create route (`portainer`) when the definition allows it, else roll back.
 - Every step reads the record first, so a central restart resumes it.
+- "Start on the old node" in `rollback_failed` associates the record back first; when Portainer
+  does not answer it is refused with `portainer_unavailable` (as today while Portainer cannot be
+  read). An instance removed from Ferryway no longer counts.
+- After a recovery, updates still suspended are put back only once the recovery hold is confirmed.
 
 **Portainer matching must not interfere.** `PortainerSync._apply_stacks` matches by environment.
 From `associate` to C6 the record is on the new environment and the stack still on the old
@@ -325,17 +334,17 @@ back as a form (`file`, `password`).
 | Encryption | With a password the whole file is encrypted (header `AES256-GCM`; key by Argon2id) | K1, source `api/crypto/aes.go` |
 | Rights | Administrator only, an administrator's API key is enough. A normal user gets 401, and so does a call with no login. A JSON body is required (`{}` at least) | K2 |
 | Size and time | 18.5 kB and 0.2–0.3 s with three small stacks. Git stacks add a clone of their repository each: it can become large | K1, FAQ "Why is my Portainer backup so large?" |
-| Effect on a running Portainer | No container touched, reads never wait. Every other call that writes waits while the backup runs, up to 1 minute, then 408 | K3, source `offlinegate.go`, `server.go` |
+| Effect on a running Portainer | No container touched. Every other call that writes waits while the backup runs, up to 1 minute, then 408. **2.39 closes its database during the copy**: reads with a valid key can get 401 for a moment (18 of 2,253 reads during 13 backups; none without a backup). 2.45 copies it open: no read failed | K3, `reads.py`, source `api/datastore/backup.go`, `offlinegate.go`, `server.go` |
 | **During a deployment** | **The backup waits for every running write call to end, and new ones queue behind it**: with a 12 s health check, the backup took 18.9 s and a small unrelated write 17.9 s | K4 |
 | On Portainer's volume | While it runs, a clear copy is under `/data/backup`; afterwards no file is left | K1, source |
 | Restore conditions | Only an instance **without an administrator**: 400 otherwise. The setup token of its log is needed (403 without it; since 2.39.4 and 2.43). Portainer locks itself 5 minutes after its first start if nothing was set up. Wrong password: 500, nothing changed | K5, FAQ "setup token" |
-| After a restore | Portainer loads it by itself, the container keeps running. Same users, API keys, certificate and agent keys: environments and Ferryway's saved key work at once | K5 |
-| Version | An archive goes into the same version or a newer one. 2.45.5 into 2.39.9: Portainer accepts it, then **does not start any more** ("database schema version does not align") | K6 |
+| After a restore | Portainer loads it by itself within a second, the container keeps running. Same users, API keys, certificate and agent keys: environments and Ferryway's saved key work at once | K5 |
+| Version | An archive goes into the same version or a newer one. 2.45.5 into 2.39.9: Portainer accepts it, then **does not start any more** ("database schema version does not align"). 2.39.9 into 2.45.5 works | K6 |
 | CE against Business | CE: this call and the download only. Scheduled local backup, S3 and Azure are Business features, so CE has no schedule of its own | documentation source, `admin/settings/general.md`, branches 2.45 and 2.39 |
-| 2.39 against 2.45 | Same call, contents, encryption and conditions. 2.45 adds clearer errors in FIPS mode | logs of both, source diff |
+| 2.39 against 2.45 | Same call, contents, encryption and conditions; the closed database above is 2.39 only. 2.45 adds clearer errors in FIPS mode | logs of both, source diff |
 
 Consequences for Ferryway: run it at a quiet hour; read timeout 10 minutes (a deployment may be
-running); never at the same time as Ferryway's own Portainer calls (C6). A wait that already
+running); never at the same time as Ferryway's own Portainer calls (PB6). A wait that already
 started inside Portainer cannot be cancelled from outside.
 
 ## 2.2 What is built
@@ -356,29 +365,32 @@ archive leaves out.
 
 ### Decisions
 
-- **C1 One repository per instance and destination**, `<root>/portainer/<instance-id>`, next to
+- **PB1 One repository per instance and destination**, `<root>/portainer/<instance-id>`, next to
   `catalog/` and `repos/`. The node route reaches `repos/` only, so no agent can read it. The
   recovery comparison lists `repos/` only, so it is not reported as an unknown repository.
-- **C2 restic password:** `repository_password(instance_id)`, the existing label
+- **PB2 restic password:** `repository_password(instance_id)`, the existing label
   `ferryway/v1/repo-password/<uuid>` with the instance's id. Ids are UUIDv7 and never shared with
   a repository. The offline tool opens it with no change.
-- **C3 Archive password:** derived too, never stored: HKDF label
+- **PB3 Archive password:** derived too, never stored: HKDF label
   `ferryway/v1/portainer-backup/<instance-id>`, base64url without padding. New:
   `KeySet.portainer_backup_password(id)`, `ferryway-recover portainer-backup-password --instance
   <uuid>`, and vectors in `testdata/key-derivation-vectors.json`. Always sent: an archive without
   it carries every stack's environment values in clear (K1), and a Portainer in FIPS mode
   refuses one without a password (2.45 source).
-- **C4 The central writes it, like the catalog copy** (`recovery/copier.py`): restic runs on the
+- **PB4 The central writes it, like the catalog copy** (`recovery/copier.py`): restic runs on the
   central, no agent and no grant is involved.
-- **C5 The archive is spooled, not held in memory**, in `<data_dir>/spool/` (0700, file 0600,
+- **PB5 The archive is spooled, not held in memory**, in `<data_dir>/spool/` (0700, file 0600,
   already encrypted by Portainer), deleted at the end and swept at start. It is written to restic
   only after the whole body arrived: a cut `--stdin` stream would leave a valid snapshot of a
   truncated file (spike M4). Checks: status 200, length equal to `Content-Length`, header
   `AES256-GCM`. Limit 2 GiB.
-- **C6 One Portainer write at a time per instance:** `PortainerSync.write_lock(instance_id)`,
+- **PB6 One Portainer write at a time per instance:** `PortainerSync.write_lock(instance_id)`,
   taken by this backup and by every create, start, associate, delete and agent installation of
   Ferryway. See the gate in 2.1.
-- **C7 Nothing is written while the central is held after a recovery**, as for catalog copies: the
+  - The lock covers Ferryway's **reads** of that instance too: on 2.39 a read during the backup can
+    get 401, which `client.py` reports as `key_refused`. A 401 that arrives while a backup of that
+    instance runs is asked again afterwards, never recorded or alerted.
+- **PB7 Nothing is written while the central is held after a recovery**, as for catalog copies: the
   old central may prune the same repository.
 
 ### Schedule, retention, manual run
@@ -462,8 +474,7 @@ guides and does not do it. The "Restore…" page shows:
    data volume, with the same name and ports.
 4. On its first page choose "Restore Portainer from backup": the file, the password, and the setup
    token from its log (`docker logs <container>`, line `setup_token=`), **within five minutes**.
-5. Portainer stops itself after the restore. With a restart policy it comes back by itself;
-   otherwise start it.
+5. Portainer loads the copy by itself; sign in with the old users.
 6. "Test" on the instance in Ferryway: the API key is in the archive, so the saved one works
    again.
 
@@ -484,10 +495,10 @@ Without the central: `ferryway-recover repo-password --repository <instance-id>`
   encryption header, one destination down, alert opened and closed, `moved_since`);
   `test_portainer_backup_api.py` (roles, step-up per call, no secret in answers, audit or logs);
   key vectors in Python and Go; revision 0014 on both databases; catalog export.
-- End to end (`tests/e2e/portainer_backup.py`, both lines): B1 a scheduled and a manual copy; a
-  known environment value is in no file of the destination, of `data/` or of the logs; B2 download,
+- End to end (`tests/e2e/portainer_backup.py`, both lines): PC1 a scheduled and a manual copy; a
+  known environment value is in no file of the destination, of `data/` or of the logs; PC2 download,
   password, restore into an empty Portainer of the same line: the stack, its value, the user and
-  Ferryway's API key are back; B3 Portainer off: alert, then resolved; B4 the offline tool opens
+  Ferryway's API key are back; PC3 Portainer off: alert, then resolved; PC4 the offline tool opens
   the archive without the central.
 
 ---

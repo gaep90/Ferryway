@@ -10,7 +10,7 @@ port of 127.0.0.1. Passwords, keys, tokens, webhook ids and environment values a
 logs; of a backup archive only file names, sizes and yes/no answers are printed.
 
 ```sh
-./run-all.sh                      # both versions, logs in out/ (about 40 minutes)
+./run-all.sh                      # both versions, logs in out/ (over an hour on a busy machine)
 PARTS=backup ./run-all.sh         # one part
 python3 migrate.py 2.45.5 s1 a1   # some scenarios
 ```
@@ -20,6 +20,7 @@ python3 migrate.py 2.45.5 s1 a1   # some scenarios
 | `migrate.py` | S1–S9 `POST /stacks/{id}/migrate`: running, held, stopped, failed deploy, silent source agent, lost answer, Git and uploaded files, name taken; S8 a webhook on a held stack; A1–A4 `associate` + `start` and its rollback; M1 migrate at the confirmation |
 | `sequences.py` | B1 a text stack with the old agent off; B2 Git updates suspended and put back, with a login; B3 the Git poll, each step with a control; B4 several files and `env_file`; B5 `DELETE` after a move; M2–M4 failures of migrate at the confirmation |
 | `backup.py` | K1 contents, K2 rights, K3 load, K4 during a deployment, K5 restore, K6 into the other version |
+| `reads.py` | reads with a valid key while a backup runs |
 | `lab.py`, `gitserver.sh`, `gitserver2.py` | the lab; a small Git server, with and without login |
 
 A PASS line states what the design relies on; lines that start with HAZARD pass when the dangerous
@@ -36,6 +37,12 @@ Checks that failed at first, and why. None was rerun without a change to the cau
 - **Git poll (second run, 2.45.5):** no start in 100 s. Since 2.44 the interval belongs to the Git
   source, not to the stack, so nothing was polling. The check moved to B3, on its own repository,
   with a control that the poll works.
+- **A3 (2.39.9):** the check expected 2.45's error state. 2.39 leaves the record inactive after a
+  failed start, so a new start works once the leftovers are gone. The check now says so per
+  version (`out/migrate-2.39.9-a3.log`; the FAIL in `out/migrate-2.39.9.log` is this one).
+- **K3 (2.39.9, the FAIL in `out/backup-2.39.9.log`):** some reads with a valid key got 401 during a
+  backup. Not chance: 2.39 closes its database for the copy (`api/datastore/backup.go`), 2.45 copies
+  it open. `reads.py` shows it with a control.
 - **K1, K5 (first run, 2.45.5):** wrong expectations. An empty `/data/backup` folder stays (no file
   in it); an initialised instance checks the setup token first (403) and refuses with 400 when it
   is given; after a restore Portainer reloads by itself and its container does not stop.

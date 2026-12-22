@@ -141,7 +141,10 @@ def k3():
     say(f"  10 backups in a row: longest {max(took):.2f}s")
     for name, box in (("reads", reads), ("writes", writes)):
         say(f"  {len(box)} {name} meanwhile: statuses {sorted({s for s, _ in box})}, longest {max(t for _, t in box):.2f}s")
-    check(all(s == 200 for s, _ in reads + writes), "nothing refused")
+    if m.V245:
+        check(all(s == 200 for s, _ in reads + writes), "nothing refused")
+    else:
+        say("  2.39 closes its database for the copy: a few reads may get 401 (reads.py)")
     check([r["id"] for r in lab.ps("a", "k1")] == before, "no container touched")
     head("K4 a backup while a deployment call runs (12s health check)")
     s = lab.create("k4", SLOW, m.ENV)

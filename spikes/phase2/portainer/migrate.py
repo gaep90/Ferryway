@@ -346,10 +346,13 @@ def a3():
     answer(start(sid, "b"))
     lab.d("b", "rm", "-f", *[r["id"] for r in lab.ps("b", "a3")])
     say("  start again after removing the leftovers:")
-    answer(start(sid, "b"))
-    associate(sid, "b")
-    say("  associate again, then start:")
-    check(answer(start(sid, "b")) == 200, "associate resets the error state; start works")
+    again = answer(start(sid, "b"))
+    if V245:
+        check(again == 409, "2.45: still refused, the record is in the error state (4)")
+        associate(sid, "b")
+        say("  associate again, then start:")
+        again = answer(start(sid, "b"))
+    check(again == 200, "the stack starts (2.45 needs an associate first, 2.39 does not)")
     after(sid, "a3")
 
 
