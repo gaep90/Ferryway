@@ -212,7 +212,11 @@ trees are compared entry by entry: type, mode, owner, group, modification time (
 - P13 without Portainer (mode 3, agent Compose route): the stack moves to node-example-e, runs
   healthy there with the same volume and bind folder trees, the old node's containers stay
   stopped, the stack belongs to the new node, a remnant claim is kept on the old one, and the
-  next backup runs on the new node into the same repository.
+  next backup runs on the new node into the same repository. The old stack is then started again
+  on the old node three times (`docker start`; `docker-compose up --force-recreate` with a restart
+  policy; the same with the node's engine killed and started while it runs): each time a
+  `stack.stop` succeeds, nothing runs there and every policy is "no", node-example-e keeps its
+  start times, and `stack_running_on_two_nodes` is never raised.
 - P13 with Portainer (mode 3, Portainer route): a second Compose project `fw-e2e-papp` (one file,
   a named volume only) on node C, backed up; Portainer CE started in node E's engine and
   registered (pinned certificate, step-up), its local environment linked to node E; the plan

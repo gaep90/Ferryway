@@ -43,7 +43,7 @@ from ferryway_central.db.models import (
     StackKind,
     StackStatus,
 )
-from ferryway_central.db.models_restore import StackKeyClaim
+from ferryway_central.db.models_restore import StackKeyClaim, remnant_runs
 from ferryway_central.inventory import system_paths
 from ferryway_central.inventory.assembly import Assembled
 from ferryway_central.nodes import commands
@@ -399,10 +399,7 @@ async def apply(
                 )[:100],
                 "seen_at": now.isoformat(),
             }
-            if claim.kind == "remnant" and any(
-                c.get("state") == "running" or c.get("restart_policy") not in ("no", "")
-                for c in containers
-            ):
+            if claim.kind == "remnant" and remnant_runs(containers):
                 remnants_running.append(claim.id)
             seen_claims.add(key)
             continue

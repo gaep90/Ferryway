@@ -1368,7 +1368,7 @@ class StackStopParams(_message.Message):
     def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., set_restart_policy_no: _Optional[bool] = ..., hold_idle_timeout_s: _Optional[int] = ..., timeout_s: _Optional[int] = ...) -> None: ...
 
 class StackStopResult(_message.Message):
-    __slots__ = ("failure", "stopped", "already_stopped", "previous_policies", "held", "containers", "stopped_at_unix_ms")
+    __slots__ = ("failure", "stopped", "already_stopped", "previous_policies", "held", "containers", "stopped_at_unix_ms", "hold_operation_id")
     FAILURE_FIELD_NUMBER: _ClassVar[int]
     STOPPED_FIELD_NUMBER: _ClassVar[int]
     ALREADY_STOPPED_FIELD_NUMBER: _ClassVar[int]
@@ -1376,6 +1376,7 @@ class StackStopResult(_message.Message):
     HELD_FIELD_NUMBER: _ClassVar[int]
     CONTAINERS_FIELD_NUMBER: _ClassVar[int]
     STOPPED_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    HOLD_OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     failure: StackFailure
     stopped: _containers.RepeatedScalarFieldContainer[str]
     already_stopped: _containers.RepeatedScalarFieldContainer[str]
@@ -1383,7 +1384,8 @@ class StackStopResult(_message.Message):
     held: bool
     containers: _containers.RepeatedCompositeFieldContainer[RestoreContainerState]
     stopped_at_unix_ms: int
-    def __init__(self, failure: _Optional[_Union[StackFailure, str]] = ..., stopped: _Optional[_Iterable[str]] = ..., already_stopped: _Optional[_Iterable[str]] = ..., previous_policies: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., held: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., stopped_at_unix_ms: _Optional[int] = ...) -> None: ...
+    hold_operation_id: str
+    def __init__(self, failure: _Optional[_Union[StackFailure, str]] = ..., stopped: _Optional[_Iterable[str]] = ..., already_stopped: _Optional[_Iterable[str]] = ..., previous_policies: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., held: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[RestoreContainerState, _Mapping]]] = ..., stopped_at_unix_ms: _Optional[int] = ..., hold_operation_id: _Optional[str] = ...) -> None: ...
 
 class StackStartParams(_message.Message):
     __slots__ = ("stack_key", "mode", "hold_operation_id", "restore_restart_policy", "policies", "containers", "health_timeout_s")

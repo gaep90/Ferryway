@@ -1069,12 +1069,12 @@ const (
 	StackFailure_STACK_FAILURE_STACK_UNKNOWN  StackFailure = 2 // no container of that key on the node
 	StackFailure_STACK_FAILURE_DOCKER         StackFailure = 3
 	StackFailure_STACK_FAILURE_JOURNAL        StackFailure = 4 // journal not written: nothing stopped
-	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again
+	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again (unless still held)
 	StackFailure_STACK_FAILURE_POLICY         StackFailure = 6 // restart policy not changed: nothing stopped
 	StackFailure_STACK_FAILURE_START          StackFailure = 7
 	StackFailure_STACK_FAILURE_NOT_HEALTHY    StackFailure = 8
 	StackFailure_STACK_FAILURE_HOLD_NOT_FOUND StackFailure = 9  // HELD start with an unknown hold id (and no LISTED fallback)
-	StackFailure_STACK_FAILURE_HELD           StackFailure = 10 // another hold already holds this stack
+	StackFailure_STACK_FAILURE_HELD           StackFailure = 10 // another hold holds this stack (not RELOCATE under RELOCATE)
 	StackFailure_STACK_FAILURE_CANCELLED      StackFailure = 11
 )
 
@@ -6934,11 +6934,15 @@ type StackStopResult struct {
 	Stopped          []string                  `protobuf:"bytes,2,rep,name=stopped,proto3" json:"stopped,omitempty"` // stopped by this operation
 	AlreadyStopped   []string                  `protobuf:"bytes,3,rep,name=already_stopped,json=alreadyStopped,proto3" json:"already_stopped,omitempty"`
 	PreviousPolicies []*RestoreContainerPolicy `protobuf:"bytes,4,rep,name=previous_policies,json=previousPolicies,proto3" json:"previous_policies,omitempty"`   // before SET_NO
-	Held             bool                      `protobuf:"varint,5,opt,name=held,proto3" json:"held,omitempty"`                                                  // a hold now exists (id = this operation id)
+	Held             bool                      `protobuf:"varint,5,opt,name=held,proto3" json:"held,omitempty"`                                                  // a hold exists: hold_operation_id, else this operation id
 	Containers       []*RestoreContainerState  `protobuf:"bytes,6,rep,name=containers,proto3" json:"containers,omitempty"`                                       // state at the end
 	StoppedAtUnixMs  int64                     `protobuf:"varint,7,opt,name=stopped_at_unix_ms,json=stoppedAtUnixMs,proto3" json:"stopped_at_unix_ms,omitempty"` // first stop request, 0 when none
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
+	// it again under that first hold (its id, its previous policies), also when it fails partway.
+	// Empty from an older agent: this operation's id.
+	HoldOperationId string `protobuf:"bytes,8,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *StackStopResult) Reset() {
@@ -7018,6 +7022,13 @@ func (x *StackStopResult) GetStoppedAtUnixMs() int64 {
 		return x.StoppedAtUnixMs
 	}
 	return 0
+}
+
+func (x *StackStopResult) GetHoldOperationId() string {
+	if x != nil {
+		return x.HoldOperationId
+	}
+	return ""
 }
 
 type StackStartParams struct {
@@ -7855,7 +7866,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\apurpose\x18\x03 \x01(\x0e2#.ferryway.agent.v1.StackHoldPurposeR\apurpose\x121\n" +
 	"\x15set_restart_policy_no\x18\x04 \x01(\bR\x12setRestartPolicyNo\x12-\n" +
 	"\x13hold_idle_timeout_s\x18\x05 \x01(\rR\x10holdIdleTimeoutS\x12\x1b\n" +
-	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\xf2\x02\n" +
+	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\x9e\x03\n" +
 	"\x0fStackStopResult\x129\n" +
 	"\afailure\x18\x01 \x01(\x0e2\x1f.ferryway.agent.v1.StackFailureR\afailure\x12\x18\n" +
 	"\astopped\x18\x02 \x03(\tR\astopped\x12'\n" +
@@ -7865,7 +7876,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\n" +
 	"containers\x18\x06 \x03(\v2(.ferryway.agent.v1.RestoreContainerStateR\n" +
 	"containers\x12+\n" +
-	"\x12stopped_at_unix_ms\x18\a \x01(\x03R\x0fstoppedAtUnixMs\"\xd9\x02\n" +
+	"\x12stopped_at_unix_ms\x18\a \x01(\x03R\x0fstoppedAtUnixMs\x12*\n" +
+	"\x11hold_operation_id\x18\b \x01(\tR\x0fholdOperationId\"\xd9\x02\n" +
 	"\x10StackStartParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x125\n" +
 	"\x04mode\x18\x02 \x01(\x0e2!.ferryway.agent.v1.StackStartModeR\x04mode\x12*\n" +
