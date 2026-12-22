@@ -67,7 +67,8 @@ TIMEOUTS: dict[str, timedelta] = {
     TYPE_IMAGE_EXPORT: timedelta(minutes=60),
     TYPE_IMAGE_IMPORT: timedelta(minutes=60),
     TYPE_ADDRESS_PROBE: timedelta(minutes=2),
-    TYPE_STACK_REMOVE: timedelta(minutes=10),
+    # The agent's own bound for a removal once it began (``maxRemove``): it is not cut half-way.
+    TYPE_STACK_REMOVE: timedelta(minutes=30),
 }
 
 STEPS: dict[str, tuple[str, ...]] = {
@@ -136,6 +137,9 @@ before the new one is created (owner question 56)."""
 REQUEST_INVENTORY = timedelta(seconds=45)
 """Longest wait of a request (confirm, "start on the old node anyway") for a node's inventory,
 as stage 10's "start anyway"."""
+CONFIRM_HEALTH = timedelta(seconds=20)
+"""How long the new node waits for its containers in the check of a confirmation (they must
+stay up for 10 s)."""
 DELIVERY = rm.DELIVERY
 GRANT_MARGIN = rm.GRANT_MARGIN
 SPACE_MARGIN_RATIO = 0.10

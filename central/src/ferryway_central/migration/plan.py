@@ -86,7 +86,9 @@ def file_binds(source: dict[str, Any] | None) -> list[str]:
 def space_items(
     items: list[dict[str, Any]], image_sizes: dict[str, int], copy_refs: list[str]
 ) -> list[dict[str, Any]]:
-    """``MigrationSpaceItem`` values: item sizes, images to copy counted twice (P6)."""
+    """``MigrationSpaceItem`` values: item sizes, images counted twice (P6). Everything is
+    listed, so that the agent says on which file system each goes; what is there already, and
+    the images that are not copied, are taken off its answer (``checks.still_to_write``)."""
     out = [
         {"kind": it["kind"], "name": it["target"], "bytes": int(it.get("size") or 0)}
         for it in items
@@ -131,6 +133,25 @@ def ledger_names(
         for e in ledger or []
         if e.get("kind") == kind and (not filled or e.get("filled"))
     )
+
+
+def written_bytes(ledger: list[dict[str, Any]] | None) -> dict[tuple[str, str], int]:
+    """How much of each volume and folder this ledger's migration wrote (0 is left out)."""
+    return {
+        (str(e.get("kind")), str(e.get("name"))): int(e["bytes"])
+        for e in ledger or []
+        if e.get("filled") and e.get("bytes")
+    }
+
+
+def own_images(ledger: list[dict[str, Any]] | None) -> dict[str, dict[str, str]]:
+    """The images the migration loaded: ``{reference: {source_image_id, image_id}}``, the id on
+    the old node and the one the new node gave it (they differ across image stores)."""
+    return {
+        str(e.get("name")): {k: str(e[k]) for k in ("source_image_id", "image_id")}
+        for e in ledger or []
+        if e.get("kind") == "image" and e.get("source_image_id") and e.get("image_id")
+    }
 
 
 def ledger_remove(

@@ -48,11 +48,28 @@ def filled(rows: list[StackMigration], kind: str) -> list[str]:
     return sorted({n for r in rows for n in mp.ledger_names(r.arrival_objects, kind, filled=True)})
 
 
-def take_over(mig: StackMigration) -> None:
+def written(mig: StackMigration, earlier: list[StackMigration]) -> dict[tuple[str, str], int]:
+    """How much of the data is on the new node already: the last attempt that wrote an item
+    counts."""
+    out: dict[tuple[str, str], int] = {}
+    for row in (*reversed(earlier), mig):
+        out.update(mp.written_bytes(row.arrival_objects))
+    return out
+
+
+def own_images(mig: StackMigration, earlier: list[StackMigration]) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
+    for row in (*reversed(earlier), mig):
+        out.update(mp.own_images(row.arrival_objects))
+    return out
+
+
+def take_over(mig: StackMigration, earlier: list[StackMigration]) -> None:
     """The volumes and folders of the accepted rows "left by an earlier attempt" become this
     migration's: the pre-copy may write over exactly those. Called when the pre-copy is
     accepted, so with every yellow row accepted."""
     now = utcnow()
+    sizes = written(mig, earlier)
     for row in (mig.preflight or {}).get("checks") or []:
         if row["check"] not in ("names", "binds") or row["outcome"] != "earlier_attempt":
             continue
@@ -63,39 +80,53 @@ def take_over(mig: StackMigration) -> None:
                 else ("bind", str(item))
             )
             if kind in ("volume", "bind"):
+                size = sizes.get((kind, name))
                 mig.arrival_objects = mp.ledger_add(
-                    mig.arrival_objects, kind, name, created=False, filled=True, at=now
+                    mig.arrival_objects,
+                    kind,
+                    name,
+                    created=False,
+                    filled=True,
+                    at=now,
+                    **({"bytes": size} if size else {}),
                 )
 
 
 def written_items(child: Operation) -> list[dict[str, Any]]:
-    """The items a finished ``restore.data`` wrote, or began to write. A refusal ("not empty")
+    """The items a finished ``restore.data`` wrote, or began to write, with the ``bytes`` it
+    says are there now (the whole item when it is done, else what was written before it
+    stopped; None: not said). A refusal ("not empty")
     wrote nothing: what is there is somebody else's. All of them when the outcome is not
     known."""
     items = (child.params or {}).get("items") or []
     if child.sent_at is None or (child.result or {}).get("rejected"):
         return []
     result = child.result or {}
-    if child.status == OperationStatus.SUCCEEDED.value or not result.get("from_agent"):
-        return list(items)
-    began = {
-        str(i.get("source"))
+    told = {
+        str(i.get("source")): int(i.get("total_bytes" if i.get("done") else "bytes_restored") or 0)
         for i in result.get("items") or []
         if i.get("write_started") or i.get("done")
     }
-    return [it for it in items if it["source"] in began]
+    if child.status == OperationStatus.SUCCEEDED.value or not result.get("from_agent"):
+        return [{**it, "bytes": told.get(it["source"])} for it in items]
+    return [{**it, "bytes": told[it["source"]]} for it in items if it["source"] in told]
 
 
 async def note_written(svc: "MigrationService", mid: UUID, child: Operation) -> None:
     """Note in the ledger what a ``restore.data`` on the new node filled."""
-    written = written_items(child)
-    if not written:
+    items = written_items(child)
+    if not items:
         return
     now = utcnow()
     async with svc.runtime.session_factory() as db:
         mig = await db.get(StackMigration, mid, with_for_update=True)
         assert mig is not None
-        for it in written:
+        before = mp.written_bytes(mig.arrival_objects)
+        for it in items:
+            size = it["bytes"]
+            if size is not None and child.status != OperationStatus.SUCCEEDED.value:
+                # Stopped partway over what an earlier restore had written: that is still there.
+                size = max(size, before.get((it["kind"], it["target"]), 0))
             mig.arrival_objects = mp.ledger_add(
                 mig.arrival_objects,
                 it["kind"],
@@ -103,6 +134,7 @@ async def note_written(svc: "MigrationService", mid: UUID, child: Operation) -> 
                 created=False,
                 filled=True,
                 at=now,
+                **({"bytes": size} if size is not None else {}),
             )
         await db.commit()
 

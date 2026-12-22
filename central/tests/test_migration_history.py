@@ -120,6 +120,7 @@ async def _stage(world: World, mid: UUID) -> list[dict[str, Any]]:
         world,
         mid,
         "image.export",
+        params={"references": [IMAGE]},
         result={
             "images": [
                 {

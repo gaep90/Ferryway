@@ -73,6 +73,8 @@ Each line names the designs it changes: **A** agent, **C** central, **W** web.
   reference, never by ID, because a save by ID drops the names (A, M4).
 - **P6 Image space** = 2 × the old node's image `Size`, the size after a load on the
   containerd store (A, M4) (C: was 1 × the inventory size).
+  Only the images to copy count, and nothing that is on the new node already (22 Dec, "Last
+  defects of the review").
 - **P7 Space margin** = need + 10 % + 1 GiB, the larger of the two proposals (A). Free space
   that cannot be measured is a yellow to accept (A, C, W agree).
 - **P8 `stack.remove` has two modes** (A: it was the old node only, with a hold):
@@ -264,8 +266,8 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | `stack_running` | `not_running` | yellow | inventory (the stack is created and started on arrival) |
 | `repository` | `missing`, `password_mismatch`, `unreachable`, `none` | red | catalog |
 | `repository` | `check_failed` | yellow | catalog |
-| `copy_source` | `recent` (date), `hot` (a hot copy will be made) | green | copies |
-| `copy_source` | `database_old` (date), `database_none` (a cold backup with stop runs in B, P9), `items_not_in_copy` | yellow | copies, `has_database` |
+| `copy_source` | `recent` (date), `hot` (a hot copy will be made: no fresh copy, or it lacks an item) | green | copies |
+| `copy_source` | `database_old` (date), `database_none` (a cold backup with stop runs in B, P9), `items_not_in_copy` (database stacks only) | yellow | copies, `has_database` |
 | `items` | `nothing` | red | inventory |
 | `items` | `excluded_copied` | green | inventory (items excluded from backups are copied anyway) |
 | `ports` | `taken` (holder `LISTENER`, `CONTAINER_RUNNING`, `CONTAINER_RESTARTS`), `address_missing` | red | `migration.check` |
@@ -279,7 +281,7 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | `macvlan` | `same`, `chosen`, `vlan_created`, `addresses_kept` | green | |
 | `images` | `unavailable`, `changed_locally`, `tag_in_use` | red | both checks |
 | `images` | `copy` (list, sizes), `tag_moved` (copied, not pulled), `tag_exists` (accepting moves the tag) | yellow | |
-| `images` | `pullable`, `present` | green | |
+| `images` | `pullable`, `present` (also: the tag names the old node's image, or the copy this migration loaded) | green | |
 | `architecture` | `different` | red | both platforms |
 | `disk` | `short` (free, need, margin) | red | `migration.check` filesystems |
 | `disk` | `unknown` | yellow | |
@@ -304,6 +306,7 @@ may be missing and then shows empty):
 | `items` | every row with subjects | list of strings, or objects: `{port, protocol}` (ports), `{name}`, `{reference}`, `{path}`, `{network}`; shown joined by ", " |
 | `items` of `macvlan.parent_missing` | the picker | `{network, parent, candidates: [iface]}` per network |
 | `items` of `images.copy` | the image list | `{reference, size (bytes), services: [name]}` per image |
+| `items` of `copy_source.items_not_in_copy` | what is first copied inside the stop | `{name, size (bytes)}`; a new size alone keeps the acceptance |
 | `date` | `copy_source.recent`, `copy_source.database_old`, `names.earlier_attempt`, `binds.earlier_attempt` | ISO 8601 time |
 | `free`, `need`, `margin` | `disk.short`, `disk.enough` | bytes |
 | `from_arch`, `to_arch` | `architecture.different` | `amd64`, `arm64`, ... |
@@ -326,7 +329,7 @@ read: the web reads `GET /migrations/{id}` after each.
 | `image.export` | 403 | old | write | long | 60 min / 6 h |
 | `image.import` | 404 | arrival | read | long | 60 min / 6 h |
 | `network.address_probe` | 405 | arrival | – | long | 2 min |
-| `stack.remove` | 406 | old or arrival | – | long | 10 min |
+| `stack.remove` | 406 | old or arrival | – | long | 30 min (the agent's own bound for a removal once it began) |
 
 The checks take the long slot too, because they run probe containers. The central runs the two
 nodes' checks in parallel, and the checks of one node in sequence.
@@ -588,6 +591,9 @@ SQLite and PostgreSQL. Models in `db/models_migration.py`.
 - **`nodes`:** `agent_operation_types` JSON (from `Hello`, P3).
 - **`stack_node_history.reason`:** values `migration`, `migration_return` (String(16), no
   schema change).
+- `network_specs` (sealed, like the definitions): the exact settings of the stack's networks,
+  labels and driver options included. Read only to build the frames `migration.check` and
+  `restore.network.create`; emptied when the migration is final.
 - Never stored: definition text, environment values, passwords, file names inside a path.
 - Catalog copy (stage 11): the table and new columns are exported. A copy is requested at the
   reserved claim, at C6, at the return's switch back, at confirmation and at the end of the
@@ -985,6 +991,13 @@ inventory that shows the stack running where it must not leads to a stop at ever
 - Check rows: `items.changed` (yellow, `items`: names; pre-copy again before the switch),
   `disk.unknown` with `items` naming what could not be measured, `networks.parent_missing` and
   the other macvlan rows with `candidates` also when a parent is already chosen.
+- `blocked_by` (detail, only in `rollback_failed`, else null): what keeps the old stack stopped.
+  `arrival_running`, `arrival_stop_failed` (it may still run on the new node),
+  `portainer_deploying`, `portainer_stack_left` (Portainer may start it there),
+  `origin_stop_unknown`, `origin_stop_failed` (the old node). Null once "Retry the stop on the new
+  node" worked: only then the stack is known to be stopped there. `failure_reason` is
+  `portainer_deploy_unknown` also when the undo finds Portainer still deploying.
+- `stopped_at` and `downtime_ms` are null from the start of a switch until its own stop.
 - A digest reference that cannot be pulled and is not on the new node: `images.digest_unavailable`
   (red).
 
@@ -1081,6 +1094,39 @@ accepting transaction, with user, name and address: `migration.plan` (also "Try 
 `.arrival_stop`, `.remove_prepared`, `.close_without_cleanup`. `migration.portainer_deleted`
 names who asked for the removal. A refused request writes no such row, spends no code and
 deletes nothing.
+
+## Last defects of the review, on the central's side (22 Dec)
+
+Tests: `test_migration_review.py`, `test_migration_revision.py`.
+
+- **Confirmation with run-once containers (F12, F33).** The gate asked for every container to be
+  `running`. Now it follows the agent's rule. The inventory has no exit code: when some containers
+  are `exited` with policy `no` or `on-failure`, the rest run well and at least one runs, the new
+  node is asked with `stack.start` in `check` mode (it starts nothing), as the switch's step
+  `health` does. The request waits at most 45 s for it. One-off containers do not count.
+- **Network settings (F23).** Labels and driver options reached `operations.result` and `preflight`
+  as base64. The result keeps name, driver, external and containers; the exact settings go
+  sealed into `stack_migrations.network_specs` (`migration/specs.py`). Between the result and
+  that row they are in memory only: a restart in between runs the checks again, as before.
+  Revision 0013 also cleans the results an earlier build of it wrote.
+- **`image.export` is not trusted (F25, `migration/images.py`).** Only requested references count,
+  once each, and all of them must be there. Each snapshot must be listed in the repository with
+  this operation, `fw-kind=image`, the stack and the node, and must not be the data or metadata
+  of any copy. Otherwise the pre-copy fails (`image_failed`), nothing is loaded on the new node,
+  and the alert "unknown copy" is raised.
+- **Disk check (F31).** The agent adds up what it is sent for each file system; the central takes off
+  the images that are not copied, and what this migration or an earlier attempt wrote in a volume
+  or folder that is still filled. That is what the agent said was there after `restore.data`
+  (`total_bytes`; of an item stopped partway, `bytes_restored`), never the size planned.
+- **Items left out of the backups (F35).** For a stack without a database a fresh copy that lacks a
+  volume or folder is not used: the pre-copy makes a hot copy with all of them. A database stack
+  is never copied hot (P9): the yellow row says how much is copied inside the stop.
+- **Loaded images (F38).** The ledger notes the image's id on both nodes. A tag that still names
+  that image is `present`, for the accept and for a second pre-copy, which no longer copies it.
+- **Blocked undo (F40)** and **stop time of a second switch (F43)**: "Fields and codes for the web".
+- **What stays on the old node (F41, `migration/left.py`).** `left.kept` lists bind folders, external
+  networks, images, the Compose folder (not Portainer's own) and each object the agent kept, with
+  its reason. The objects of a removal that failed are kept too, and joined to the repeat's.
 
 ## Open points (technical, for the build)
 

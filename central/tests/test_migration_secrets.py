@@ -37,6 +37,7 @@ from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     pump,
     switched,
 )
+from tests.test_migration_review import LABEL, OPTION, with_network
 from tests.test_migration_safety import (  # noqa: F401  (fixtures)
     PORTAINER_API_KEY,
     CreatingPortainer,
@@ -109,6 +110,7 @@ def test_migration_secrets(
     canaries = Canaries()
     canaries.add("definition_value", *sx.ALL)
     canaries.add("portainer_key", PORTAINER_API_KEY)
+    canaries.add("network_setting", LABEL, OPTION)
     add_admin(canaries, client, env.admin)
     rec = Recorder()
     rec.attach(client)
@@ -130,7 +132,9 @@ def test_migration_secrets(
 
     with ExitStack() as stack:
         answers = {"stack.start": start, "restore.stack.recreate": recreate}
-        n = Nodes(env, stack, b={**answers, "migration.check": check, "stack.remove": remove})
+        source = {"migration.source.check": with_network}
+        answers = {**answers, "migration.check": check, "stack.remove": remove}
+        n = Nodes(env, stack, a=source, b=answers)
         assert runtime.keys is not None
         password = runtime.keys.repository_password(env.rows(select(BackupCopy.repository_id))[0])
         canaries.add("repository_password", password)
@@ -152,11 +156,11 @@ def test_migration_secrets(
             f"/api/v1/migrations/{mid}/switch", json={"name": "example"}, headers=env.up()
         )
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         get_all(obs, mid, "pending_confirmation")
         r = post_pumping(env, n.agents, f"/api/v1/migrations/{mid}/confirm", {"name": "example"})
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "closed", 40)
+        pump(n.agents, lambda: env.state(mid) == "closed", 40)
         get_all(obs, mid, "closed", crawl=False)
 
         # Each secret reached the one that needs it.

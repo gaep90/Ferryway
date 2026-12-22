@@ -1706,6 +1706,10 @@ class BackupService:
         if new:
             await self.runtime.backup_alerts.unknown_copy(repository_id, snapshot_id, tag)
 
+    async def unknown_copy(self, repository_id: UUID, snapshot_id: str, tag: str) -> None:
+        """The same alert for a snapshot another part of the central refused (phase 2)."""
+        await self._alert_unknown_copy(repository_id, {"id": snapshot_id}, tag)
+
     # --- stale locks ------------------------------------------------------------------------
 
     @staticmethod
