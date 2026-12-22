@@ -103,6 +103,33 @@ def test_get_requests_do_not_wait_for_a_writer(
         assert client.get("/api/v1/auth/me").status_code == 200
 
 
+def test_idle_sweeps_do_not_take_the_write_lock(
+    settings: Settings, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The checks that run every few seconds read first: with nothing to do they neither wait
+    for a writer nor hold the write lock."""
+    if not is_sqlite(settings.database_url):
+        pytest.skip("SQLite's write lock")
+    c = install_clock(monkeypatch)
+    with running(settings, caplog) as (client, code):
+        complete_setup(client, code, c)
+        runtime = client.app.state.runtime  # type: ignore[attr-defined]
+        portal = client.portal
+        assert portal is not None
+        for service in (runtime.backups, runtime.restores):  # the hourly purges are not idle
+            service._last_purge = c.now
+        writer = runtime.session_factory()
+        portal.call(writer.execute, text("SELECT 1"))  # BEGIN IMMEDIATE: the write lock
+        try:
+            portal.call(runtime.ops.sweep, c.now)
+            portal.call(runtime.backups.sweep, c.now)
+            portal.call(runtime.restores.sweep, c.now)
+            portal.call(runtime.schedules.engine.advance_all, c.now)
+            portal.call(client.app.state.notifier.deliver_due, c.now)  # type: ignore[attr-defined]
+        finally:
+            portal.call(writer.close)
+
+
 def test_startup_resolves_the_routes_and_freezes_the_heap(settings: Settings) -> None:
     app = create_app(settings)
     before = gc.get_freeze_count()

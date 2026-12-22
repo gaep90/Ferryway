@@ -2017,6 +2017,50 @@ class BackupService:
             elif op.status == OperationStatus.PENDING.value:
                 nodes.add(op.node_id)
         await self._to_unknown(silent, "node_silent")
+        if await self._sweep_needed():
+            alerts = await self._sweep_waiting(now, nodes)
+        for ref, since in alerts:
+            await self.runtime.backup_alerts.operation_unknown(ref, since)
+        for node_id in nodes:
+            self.kick(node_id)
+        if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
+            self._last_meta_retry = now
+            self.spawn(self._meta_round())
+        if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
+
+    async def _sweep_needed(self) -> bool:
+        """Something for :meth:`_sweep_waiting`; read first, so that an idle sweep never takes
+        SQLite's write lock."""
+        async with read_session(self.runtime.session_factory) as db:
+            waiting = await db.scalar(
+                select(Operation.id)
+                .where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status.in_(
+                        (OperationStatus.UNKNOWN.value, OperationStatus.PENDING.value)
+                    ),
+                )
+                .limit(1)
+            )
+            if waiting is not None:
+                return True
+            left = await db.scalar(
+                select(ResourceLock.id)
+                .join(Operation, Operation.id == ResourceLock.operation_id)
+                .where(Operation.status.in_(m.FINAL))
+                .limit(1)
+            )
+        return left is not None
+
+    async def _sweep_waiting(
+        self, now: datetime, nodes: set[UUID]
+    ) -> list[tuple[OperationRef, datetime]]:
+        """Unknown backups the node never got are queued again (their node added to
+        ``nodes``), expired ones skipped, locks left by finished ones freed; returns the
+        unknown ones that need their alert."""
+        alerts: list[tuple[OperationRef, datetime]] = []
         async with self.runtime.session_factory() as db:
             # Sent, never accepted, absent from the Resync of the node's current connection
             # and past the admission window: the agent never got it; send it again.
@@ -2086,16 +2130,7 @@ class BackupService:
                 await self._audit_end(db, op)
             await self._release_final_locks(db)
             await db.commit()
-        for ref, since in alerts:
-            await self.runtime.backup_alerts.operation_unknown(ref, since)
-        for node_id in nodes:
-            self.kick(node_id)
-        if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
-            self._last_meta_retry = now
-            self.spawn(self._meta_round())
-        if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
-            self._last_purge = now
-            await self.purge(now)
+        return alerts
 
     async def _meta_round(self) -> None:
         """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan.

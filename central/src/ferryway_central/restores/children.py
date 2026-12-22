@@ -760,6 +760,31 @@ class ChildLifecycle:
                 pending.append(op.id)
         await self.to_unknown(silent, "node_silent")
         alerts: list[tuple[Operation, datetime]] = []
+        if await self._any_unknown_child():
+            alerts = await self._sweep_unknown(now, pending)
+        for op_id in pending:
+            await self.dispatch(op_id)
+        return alerts
+
+    async def _any_unknown_child(self) -> bool:
+        """Read first: an idle sweep never takes SQLite's write lock."""
+        async with read_session(self.runtime.session_factory) as db:
+            found = await db.scalar(
+                select(Operation.id)
+                .where(
+                    Operation.type.in_(m.CHILD_TYPES),
+                    Operation.status == OperationStatus.UNKNOWN.value,
+                )
+                .limit(1)
+            )
+        return found is not None
+
+    async def _sweep_unknown(
+        self, now: datetime, pending: list[UUID]
+    ) -> list[tuple[Operation, datetime]]:
+        """Unknown children the node never got are queued again (added to ``pending``); returns
+        those whose unknown outcome needs its alert."""
+        alerts: list[tuple[Operation, datetime]] = []
         async with self.runtime.session_factory() as db:
             for op in await db.scalars(
                 select(Operation)
@@ -788,8 +813,6 @@ class ChildLifecycle:
                 assert op.unknown_since is not None
                 alerts.append((op, op.unknown_since))
             await db.commit()
-        for op_id in pending:
-            await self.dispatch(op_id)
         return alerts
 
     async def _expire_check(self, op_id: UUID, now: datetime) -> None:

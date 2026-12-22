@@ -264,6 +264,7 @@ def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSessi
 
 def read_session(factory: async_sessionmaker[AsyncSession]) -> AsyncSession:
     """A session of ``factory`` whose transactions only read: on SQLite they neither take nor
-    wait for the write lock (see the module doc)."""
+    wait for the write lock (see the module doc). Queries do not flush, so values a view fills
+    in on loaded rows (missing retention times) stay in memory."""
     engine: AsyncEngine = factory.kw["bind"]
-    return factory(bind=engine.execution_options(**{SQLITE_READ_ONLY: True}))
+    return factory(bind=engine.execution_options(**{SQLITE_READ_ONLY: True}), autoflush=False)
