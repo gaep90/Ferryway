@@ -77,7 +77,7 @@ def test_vendored_licences_match_the_pinned_tools(notices: ModuleType) -> None:
                     (ROOT / "deploy/licenses" / f"{tool}-{version}" / f).read_bytes()
                 ).hexdigest()
                 assert re.search(rf"file: {re.escape(f)}\n(  .*\n)*?  sha256: {digest}\n", source)
-    dirs = {p.name for p in (ROOT / "deploy/licenses").iterdir()}
+    dirs = {p.name for p in (ROOT / "deploy/licenses").iterdir()} - {"npm"}
     pinned = {f"{t}-{v}" for tools in pins.values() for t, v in tools.items()}
     assert dirs == pinned, "deploy/licenses/ holds texts of versions no longer pinned"
     # Each image copies the texts of the programs it holds, at the pinned version.
@@ -89,6 +89,28 @@ def test_vendored_licences_match_the_pinned_tools(notices: ModuleType) -> None:
                 f"/usr/share/doc/ferryway/third-party/{tool}-{version}\n"
             ) in dockerfile
         assert "COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ferryway/\n" in dockerfile
+
+
+def test_npm_texts_kept_here_match_the_lock(notices: ModuleType) -> None:
+    """Texts of packages that publish none (``web-licences.mjs`` stops the build without)."""
+    base = ROOT / "deploy/licenses/npm"
+    locked = {f"{r.component}@{r.version}" for r in notices.npm_rows(ROOT)}
+    sources = list(base.rglob("SOURCE"))
+    assert sources
+    for source in sources:
+        package = str(source.parent.relative_to(base))
+        assert package in locked, f"{package} is no longer in package-lock.json"
+        digest = hashlib.sha256((source.parent / "LICENSE").read_bytes()).hexdigest()
+        tag = re.escape("v" + package.rsplit("@", 1)[1])
+        text = source.read_text()
+        assert re.search(rf"source: https://github\.com/\S+/blob/{tag}/LICENSE\n", text)
+        assert f"  sha256: {digest}\n" in text
+
+
+def test_the_libraries_inside_the_go_programs_are_declared_as_missing() -> None:
+    assert (
+        "**Not listed here yet**: the Go libraries" in (ROOT / "THIRD-PARTY-NOTICES.md").read_text()
+    )
 
 
 def test_licence_classifier(notices: ModuleType) -> None:

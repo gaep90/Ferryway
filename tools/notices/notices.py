@@ -392,7 +392,9 @@ _LOCATIONS = [
     ),
     (
         f"`{DOC_DIR}/third-party/web/<package>@<version>/`",
-        "central: the licence files of the npm packages below, as published in each package",
+        "central: the licence files of the npm packages below, as published in each package "
+        "(`@vue/devtools-api` 6.6.4 publishes none: the text of its upstream repository at the "
+        "release tag, kept in `deploy/licenses/npm/`)",
     ),
     (
         "`/opt/ferryway/venv/lib/python3.13/site-packages/<package>.dist-info/`",
@@ -421,6 +423,14 @@ Where the licence texts are in the images:
 """ + "".join(f"| {path} | {content} |\n" for path, content in _LOCATIONS)
 
 
+_TOOL_LIBRARIES = (
+    "restic, rclone, Docker Compose and Caddy are Go programs, copied or used as their projects "
+    "release them. **Not listed here yet**: the Go libraries compiled into them, whose own "
+    "licences and notices apply too. `go version -m <program>` prints the exact list from each "
+    "binary; the list and the licence texts are added before any Ferryway image is published.\n"
+)
+
+
 def _table(rows: Iterable[Row]) -> str:
     lines = ["| Component | Version | Licence | Where |", "| --- | --- | --- | --- |"]
     lines += [f"| {r.component} | {r.version} | {r.licence} | {r.where} |" for r in rows]
@@ -435,6 +445,7 @@ def render(
     parts = [
         _HEADER,
         "## Programs and base images\n",
+        _TOOL_LIBRARIES,
         _table(tool_rows(root) + base_rows(root)),
         "## Python packages (central)\n",
         "The packages of `central/uv.lock` installed in the central image (Linux, CPython 3.13, "

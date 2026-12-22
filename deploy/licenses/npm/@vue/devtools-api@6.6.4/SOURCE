@@ -1,0 +1,7 @@
+component: @vue/devtools-api
+version: 6.6.4
+licence: MIT
+fetched: 2026-12-22
+file: LICENSE
+  source: https://github.com/vuejs/devtools-v6/blob/v6.6.4/LICENSE
+  sha256: 050bbca6960784db52ff387271bf2ecc5cbed7cf8581b415d528a6ecb6585015

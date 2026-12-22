@@ -12,7 +12,8 @@ COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 # Licence files of the npm packages in the built interface (THIRD-PARTY-NOTICES.md).
 COPY tools/notices/web-licences.mjs /src/tools/notices/
-RUN node /src/tools/notices/web-licences.mjs package-lock.json /out/licenses/web
+COPY deploy/licenses/npm /src/deploy/licenses/npm
+RUN node /src/tools/notices/web-licences.mjs package-lock.json /out/licenses/web /src/deploy/licenses/npm
 COPY web/ ./
 RUN npm run build
 

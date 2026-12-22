@@ -12,11 +12,13 @@ Where the licence texts are in the images:
 | --- | --- |
 | `/usr/share/doc/ferryway/LICENSE`, `/usr/share/doc/ferryway/THIRD-PARTY-NOTICES.md` | Ferryway's licence and this file (both images) |
 | `/usr/share/doc/ferryway/third-party/<tool>-<version>/` | restic, rclone (central) and restic, Docker Compose (agent): texts from the upstream repositories at the release tag, kept in `deploy/licenses/` with their source address and checksum |
-| `/usr/share/doc/ferryway/third-party/web/<package>@<version>/` | central: the licence files of the npm packages below, as published in each package |
+| `/usr/share/doc/ferryway/third-party/web/<package>@<version>/` | central: the licence files of the npm packages below, as published in each package (`@vue/devtools-api` 6.6.4 publishes none: the text of its upstream repository at the release tag, kept in `deploy/licenses/npm/`) |
 | `/opt/ferryway/venv/lib/python3.13/site-packages/<package>.dist-info/` | central: the licence files of the Python packages below, as published in each wheel (in `licenses/` or at the top of the folder) |
 | `/usr/share/doc/ferryway/third-party/go/<module>@<version>/` | agent: the licence files of the Go modules linked into the agent binary, and of the Go standard library (`go/std/`) |
 
 ## Programs and base images
+
+restic, rclone, Docker Compose and Caddy are Go programs, copied or used as their projects release them. **Not listed here yet**: the Go libraries compiled into them, whose own licences and notices apply too. `go version -m <program>` prints the exact list from each binary; the list and the licence texts are added before any Ferryway image is published.
 
 | Component | Version | Licence | Where |
 | --- | --- | --- | --- |
