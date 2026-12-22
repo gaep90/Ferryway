@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ferryway_central.db.engine import create_engine, create_session_factory
 from ferryway_central.db.migrate import run_command
+from ferryway_central.db.models import Base
 from ferryway_central.portainer import sync
 from ferryway_central.security import passwords
 
@@ -89,6 +90,31 @@ def pytest_runtest_protocol(
     finally:
         if GC_PROBE is not None:
             GC_PROBE.after(item.nodeid)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """The modules and collected tests (about 300,000 objects) stay until the process ends:
+    full collections skip them from here on (:func:`gc.freeze`), or each would pause every
+    thread, the event loop's too, for a large part of a second on a loaded machine."""
+    gc.collect()
+    gc.freeze()
+
+
+@pytest.fixture(autouse=True)
+def forget_compiled_statements() -> Iterator[None]:
+    """Drop what the test's engine left in the process-wide mappers.
+
+    SQLAlchemy keeps the INSERT, UPDATE and DELETE statements it compiles for a mapped class on
+    the class's mapper, keyed by the engine's dialect instance (``Mapper._compiled_cache``, up
+    to 150 per class). The central has one engine for its whole life, so the cache is small
+    there; here every test makes an engine and each entry would keep its dialect, compiled
+    statements and identifiers alive: about 3,700 objects per test, over a million in a worker,
+    and full collections that stop the process for seconds."""
+    yield
+    for mapper in Base.registry.mappers:
+        cache = mapper.__dict__.get("_compiled_cache")
+        if cache is not None:
+            cache.clear()
 
 
 @pytest.fixture(autouse=True)

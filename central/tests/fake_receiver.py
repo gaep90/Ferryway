@@ -79,7 +79,8 @@ def fake_receiver(telegram_token: str | None = None) -> Iterator[FakeReceiver]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     server.daemon_threads = True
     state.url = f"http://127.0.0.1:{server.server_address[1]}"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # Short poll: ``shutdown`` waits for it, blocking the test's event loop meanwhile.
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield state
