@@ -12,7 +12,14 @@ from sqlalchemy import select, update
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack
 from ferryway_central.db.models_migration import StackMigration
-from ferryway_central.db.models_operations import BackupCopy, CopyKind, CopyStatus
+from ferryway_central.db.models_operations import (
+    BackupCopy,
+    CopyKind,
+    CopyStatus,
+    LockMode,
+    LockResource,
+    OperationStep,
+)
 from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim
 from tests.migration_fixtures import snap
 from tests.stage6 import call, runtime_of
@@ -20,6 +27,8 @@ from tests.stage6 import call, runtime_of
 KEY = "compose:example"
 VOLUME = "example_pgdata"
 BIND = "/srv/example/config"
+DATA = "/srv/example/app/data"
+"""The bind folder the default inventory really shows: a running switch asks about it."""
 ITEMS = [
     {"kind": "volume", "source": VOLUME, "target": VOLUME, "size": 2000},
     {"kind": "bind", "source": BIND, "target": BIND, "size": 1000},
@@ -142,6 +151,146 @@ def seed(env: Any, n: Any, state: str = "pending_confirmation", **values: Any) -
     return result
 
 
+def seed_running(
+    env: Any, n: Any, step: str, *, bag: dict[str, Any] | None = None, **values: Any
+) -> str:
+    """A switch that runs, at ``step``: its parent operation, steps and locks. Nothing moves
+    until :func:`go_on`. From ``recreate`` on the final copy has its metadata; at
+    ``definition`` and ``stop`` the old stack runs. Returns the migration's id."""
+    before_stop = step in ("definition", "stop")
+    mid = seed(
+        env,
+        n,
+        "switching",
+        **{
+            "step": step,
+            "items": [
+                {"kind": "bind", "source": DATA, "target": DATA, "size": 1000},
+                {"kind": "volume", "source": VOLUME, "target": VOLUME, "size": 2000},
+            ],
+            "preflight": {"facts": {"source": {}, "arrival": {}}, "checks": []},
+            **(
+                {"stop_operation_id": None, "stopped_containers": None, "previous_policies": None}
+                | {"origin_was_running": None, "origin_action": None, "first_stop_at": None}
+                | {"final_copy_id": None}
+                if before_stop
+                else {}
+            ),
+            **values,
+        },
+    )
+    if before_stop:
+        from tests import inventory_fixtures as fx
+
+        n.a.inventory = fx.default_inventory(inventory_id="inv-a-running")
+    runtime = runtime_of(env.client)
+
+    async def go() -> None:
+        from ferryway_central.backup import locks
+        from ferryway_central.definitions import bundle as bundles
+        from ferryway_central.migration import model as m
+
+        now = utcnow()
+        async with runtime.session_factory() as db:
+            mig = await db.get(StackMigration, UUID(mid))
+            assert mig is not None
+            parent = Operation(
+                type=m.TYPE_SWITCH,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                status=OperationStatus.RUNNING.value,
+                requested_by="test",
+                params={},
+                deadline_at=now + timedelta(hours=12),
+                created_at=now - timedelta(minutes=11),
+                started_at=now - timedelta(minutes=11),
+                migration_id=mig.id,
+            )
+            db.add(parent)
+            await db.flush()
+            for position, name in enumerate(m.STEPS[m.TYPE_SWITCH]):
+                db.add(OperationStep(operation_id=parent.id, name=name, position=position))
+            source = await db.scalar(
+                select(BackupCopy).where(BackupCopy.kind != CopyKind.MIGRATION.value)
+            )
+            assert source is not None
+            assert await locks.try_acquire(
+                db,
+                parent.id,
+                [
+                    (LockResource.NODE, mig.origin_node_id, LockMode.EXCLUSIVE),
+                    (LockResource.NODE, mig.target_node_id, LockMode.EXCLUSIVE),
+                    (LockResource.REPOSITORY, source.repository_id, LockMode.SHARED),
+                ],
+            )
+            mig.source_copy_id = source.id
+            mig.switch_operation_id = parent.id
+            version = await bundles.latest(db, mig.stack_id)
+            if mig.final_copy_id is not None:
+                final = await db.get(BackupCopy, mig.final_copy_id)
+                assert final is not None
+                final.meta_snapshot_id = snap("metadata of the final copy")
+                final.definition_version_id = version.id if version else None
+            mig.result = {
+                "stretch": str(parent.id),
+                "children": [],
+                "repository_id": str(source.repository_id),
+                "after_checks": "precopied",
+                "precopy": {"definition_version_id": str(version.id) if version else None},
+                **({} if before_stop else {"stopped": True}),
+                **(bag or {}),
+            }
+            await db.commit()
+
+    call(env.client, go)
+    return mid
+
+
+def go_on(env: Any, mid: str) -> None:
+    """The migration continues from where it was seeded."""
+    migrations = runtime_of(env.client).migrations
+    assert migrations is not None
+
+    async def go() -> None:
+        migrations.spawn(migrations.advance(UUID(mid)))
+
+    call(env.client, go)
+
+
+def add_child(env: Any, mid: str, type_: str, node_id: str, **values: Any) -> str:
+    """A child operation of the running switch as an earlier pass of the step left it."""
+    runtime = runtime_of(env.client)
+
+    async def go() -> str:
+        now = utcnow()
+        async with runtime.session_factory() as db:
+            mig = await db.get(StackMigration, UUID(mid))
+            assert mig is not None
+            op = Operation(
+                type=type_,
+                node_id=UUID(node_id),
+                stack_id=mig.stack_id,
+                parent_id=mig.switch_operation_id,
+                migration_id=mig.id,
+                requested_by="system",
+                **{
+                    "status": OperationStatus.SUCCEEDED.value,
+                    "params": {},
+                    "deadline_at": now,
+                    "created_at": now - timedelta(minutes=2),
+                    "sent_at": now - timedelta(minutes=2),
+                    "finished_at": now - timedelta(minutes=1),
+                    **values,
+                },
+            )
+            db.add(op)
+            await db.commit()
+            return str(op.id)
+
+    result: str = call(env.client, go)
+    return result
+
+
 def lose(env: Any, monkeypatch: pytest.MonkeyPatch, node_id: str, days: float = 2) -> set[str]:
     """The node is not connected and was last seen ``days`` ago. Returns the set of the nodes
     kept away: removing the id from it connects the node again."""
@@ -178,6 +327,9 @@ __all__ = [
     "POLICIES",
     "STOPPED",
     "VOLUME",
+    "add_child",
+    "go_on",
     "lose",
     "seed",
+    "seed_running",
 ]

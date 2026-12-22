@@ -130,6 +130,9 @@ central's own stop every node was last seen long ago."""
 PATIENT_START = timedelta(hours=12)
 """How long the start that ends a rollback, or a return's way back, waits for its node."""
 INVENTORY_FRESH = timedelta(minutes=3)
+ORIGIN_SILENT = timedelta(minutes=3)
+"""How long the switch waits for the old node to say that its stack is still stopped, right
+before the new one is created (owner question 56)."""
 REQUEST_INVENTORY = timedelta(seconds=45)
 """Longest wait of a request (confirm, "start on the old node anyway") for a node's inventory,
 as stage 10's "start anyway"."""

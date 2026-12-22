@@ -36,12 +36,14 @@ from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Component, ComponentKind, Operation, OperationStatus, Stack
 from ferryway_central.db.models_migration import MigrationState, StackMigration
 from ferryway_central.db.models_operations import BackupCopy, LockResource, StepState
+from ferryway_central.migration import guard
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.restores import model as rm
 from ferryway_central.restores.children import failure_code
 
 if TYPE_CHECKING:
+    from ferryway_central.migration.alerting import MigrationRef
     from ferryway_central.migration.service import MigrationService
 
 S = MigrationState
@@ -376,6 +378,29 @@ async def _stay(
         ref = await svc._ref(db, mig, mig.target_node_id)
         await db.commit()
     await svc._alerts().stack_not_restarted(ref, down, alert)
+
+
+async def closed_by_hold(
+    svc: "MigrationService", db: AsyncSession, mig: StackMigration, parent: Operation
+) -> tuple[str, tuple["MigrationRef", list[str]] | None]:
+    """The state of a return closed by the recovery hold, and whom the alert "not started
+    again" is about: a stack stopped by the return is started nowhere while held."""
+    stack = await db.get(Stack, mig.stack_id)
+    if stack is not None and stack.node_id == mig.origin_node_id:
+        mig.result = {**(mig.result or {}), "origin_healthy": False}
+        ref = await svc._ref(db, mig, mig.origin_node_id)
+        return S.RETURNED.value, (ref, list(mig.stopped_containers or []))
+    sent = await guard.earlier_stop(db, parent.id, mig.target_node_id)
+    if sent is None:
+        return S.PENDING_CONFIRMATION.value, None
+    bag = dict(mig.result or {})
+    bag.setdefault("return_stop", str(sent.id))
+    mig.result = {**bag, "way_back": None, "arrival_healthy": False}
+    ref = await svc._ref(db, mig, mig.target_node_id)
+    return S.PENDING_CONFIRMATION.value, (
+        ref,
+        list((bag.get("return_state") or {}).get("stopped") or []),
+    )
 
 
 async def switch_back(svc: "MigrationService", mid: UUID, *, lost: bool) -> bool:

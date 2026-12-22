@@ -58,6 +58,23 @@ def with_sizes(items: list[dict[str, Any]], source: dict[str, Any] | None) -> li
     return out
 
 
+def item_keys(items: list[dict[str, Any]]) -> list[str]:
+    return sorted(f"{i['kind']}:{i['source']}" for i in items)
+
+
+def keep_sizes(items: list[dict[str, Any]], known: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``items`` with the size an earlier check measured, where there is one."""
+    sizes = {(i["kind"], i["source"]): i.get("size") for i in known}
+    return [{**it, "size": it.get("size") or sizes.get((it["kind"], it["source"]))} for it in items]
+
+
+def added_items(items: list[dict[str, Any]], keys: list[str] | None) -> list[str]:
+    """Volumes and folders of ``items`` that are not among ``keys`` (None: not recorded)."""
+    if keys is None:
+        return []
+    return [i["source"] for i in items if f"{i['kind']}:{i['source']}" not in set(keys)]
+
+
 def file_binds(source: dict[str, Any] | None) -> list[str]:
     return sorted(
         str(i.get("name"))
@@ -188,6 +205,7 @@ def can_flags(
     cleanup_failed: bool = False,
     unknown_child: bool = False,
     standalone_open: bool = False,
+    items_changed: bool = False,
 ) -> dict[str, bool]:
     """The actions the page offers (computed here, never by the web). False for observers;
     while the central is held after a recovery, only "start on the old node anyway" (the
@@ -195,7 +213,8 @@ def can_flags(
     ``standalone_open``: a start or a stop asked for by an administrator (old or new node) has
     no outcome yet; ``origin_down`` / ``arrival_down``: the last start on that node did not end
     well (:data:`origin_healthy <ferryway_central.migration.back>`); ``arrival_lost``: the new
-    node is revoked, deleted or away for more than a day."""
+    node is revoked, deleted or away for more than a day; ``items_changed``: the stack has a
+    volume or folder the pre-copy did not prepare (a new pre-copy opens the switch again)."""
     idle = state in (S.READY.value, S.PRECOPIED.value, S.ROLLED_BACK.value)
     waiting_portainer = phase == "waiting_portainer"
     waiting = state == S.PENDING_CONFIRMATION.value and not stretch_open and not standalone_open
@@ -215,7 +234,8 @@ def can_flags(
         "switch": state in (S.PRECOPIED.value, S.ROLLED_BACK.value)
         and not stretch_open
         and not origin_down
-        and not standalone_open,
+        and not standalone_open
+        and not items_changed,
         "confirm": waiting and not arrival_lost,
         "return": waiting and not arrival_lost,
         "return_lost": waiting and arrival_lost,

@@ -67,7 +67,7 @@ from ferryway_central.db.models_operations import (
 from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNodeHistory
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.inventory.plain import plain
-from ferryway_central.migration import back
+from ferryway_central.migration import back, guard
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
@@ -321,6 +321,10 @@ class MigrationService(ChildLifecycle):
                 return str(status) if status is not None else None
             await asyncio.sleep(0.1)
         return None
+
+    def stop_if_closing(self) -> None:
+        if self._closing:
+            raise _ClosingError
 
     async def _fresh_inventory(self, node_id: UUID, wait: timedelta = m.INVENTORY_FRESH) -> bool:
         ops = self.runtime.ops
@@ -664,6 +668,7 @@ class MigrationService(ChildLifecycle):
             mig.preflight = pre
             stack = await db.get(Stack, mig.stack_id)
             assert stack is not None
+            mig.items = await guard.items_now(db, mig)
             volumes = [i["source"] for i in mig.items if i["kind"] == "volume"]
             binds = [i["source"] for i in mig.items if i["kind"] == "bind"]
             op = await self.create_child(
@@ -996,6 +1001,7 @@ class MigrationService(ChildLifecycle):
             f["repository"] = "ready"
         f["copy"], f["not_in_copy"] = await self._copy_fact(db, mig, stack, repo)
         f["items"] = mig.items
+        f["items_added"] = self._items_added(mig)
         f["has_definition"] = await bundles.latest(db, mig.stack_id) is not None
         _items, system, _network = mp.items_of(comps)
         f["system_binds"] = system
@@ -1035,6 +1041,12 @@ class MigrationService(ChildLifecycle):
             target.architecture if target else None,
         )
         return f
+
+    @staticmethod
+    def _items_added(mig: StackMigration) -> list[str]:
+        """Volumes and folders the last pre-copy did not prepare."""
+        prepared = ((mig.result or {}).get("precopy") or {}).get("items")
+        return mp.added_items(list(mig.items), prepared)
 
     async def _portainer_of(self, db: AsyncSession, node_id: UUID) -> tuple[Any, int] | None:
         from ferryway_central.portainer.sync import access_of
@@ -1172,6 +1184,11 @@ class MigrationService(ChildLifecycle):
                     raise MigrationRefusedError(
                         "the stack did not start on the old node: start it there first",
                         code="wrong_state",
+                    )
+                if type_ == m.TYPE_SWITCH and self._items_added(mig):
+                    raise MigrationRefusedError(
+                        "the stack has volumes or folders the pre-copy did not prepare",
+                        code="items_changed",
                     )
                 await self._check_gate(mig)
                 if await db.scalar(
@@ -1806,7 +1823,7 @@ class MigrationService(ChildLifecycle):
         ):
             # Never forward after a restart (design "Central restart"): the rollback.
             await self._patch(mid, restart_handled=True)
-            if step == "recreate" and not self._recreate_created(child):
+            if step == "recreate" and await guard.created_nothing(self, child):
                 await self._patch(mid, arrival_touched=False)
             await self._rollback(mid, "central_restarted")
             return
@@ -1839,6 +1856,11 @@ class MigrationService(ChildLifecycle):
         if step == "prepare":
             queue = state.get("queue")
             if queue is None:
+                async with self.runtime.session_factory() as db:
+                    mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig2 is not None
+                    items = mig2.items = await guard.items_now(db, mig2)
+                    await db.commit()
                 queue = []
                 arrival = facts.get("arrival") or {}
                 absent = {
@@ -2162,6 +2184,7 @@ class MigrationService(ChildLifecycle):
                 "finished_at": now.isoformat(),
                 "duration_ms": int((now - (parent.started_at or now)).total_seconds() * 1000),
                 "definition_version_id": str(version.id) if version else None,
+                "items": mp.item_keys(mig.items),
             }
             mig.result = {
                 **(mig.result or {}),
@@ -2284,6 +2307,12 @@ class MigrationService(ChildLifecycle):
                 if version is not None and planned and str(version.id) != planned:
                     await db.rollback()
                     return await self._fail(mid, "definition_changed", step="definition")
+                items = await guard.items_now(db, mig2)
+                if mp.item_keys(items) != mp.item_keys(mig2.items):
+                    # Changed since the checks: the final copy would leave them out.
+                    mig2.items = items
+                    await db.commit()
+                    return await self._fail(mid, "items_changed", step="definition")
                 repo = await self._repository(db, mig2.stack_id)
                 source = (
                     await db.get(BackupCopy, mig2.source_copy_id) if mig2.source_copy_id else None
@@ -2373,6 +2402,9 @@ class MigrationService(ChildLifecycle):
                 return await self._portainer_create(mid)
             if final is None or not final.meta_snapshot_id:
                 return await self._rollback(mid, "final_copy_meta")
+            problem = await guard.old_stack_problem(self, mid, wait=m.ORIGIN_SILENT)
+            if problem is not None:
+                return await self._rollback(mid, problem)
             # The rollback treats the arrival as touched unless the recreate's answer shows
             # it created nothing (``_recreate_created``).
             await self._patch(mid, arrival_touched=True)
@@ -2397,6 +2429,11 @@ class MigrationService(ChildLifecycle):
             )
             return False
         if step == "switch":
+            problem = await guard.old_stack_problem(
+                self, mid, wait=m.REQUEST_INVENTORY, must_answer=False
+            )
+            if problem is not None:
+                return await self._rollback(mid, problem)
             return await self._identity_switch(mid)
         if step == "close":
             return await self._switch_close(mid)
@@ -2409,18 +2446,21 @@ class MigrationService(ChildLifecycle):
         cancelled = child.status == OperationStatus.CANCELLED.value
         restarted = (child.failure_reason or "") == "central_restarted"
         if step == "stop":
-            if ok and res.get("held", True):
+            held = bool(res.get("held", ok))
+            if held:
                 now = utcnow()
-                stopped = [str(x) for x in res.get("stopped") or []]
                 async with self.runtime.session_factory() as db:
                     mig = await db.get(StackMigration, mid, with_for_update=True)
                     assert mig is not None
-                    mig.stop_operation_id = child.id
+                    hold_id = UUID(mp.hold_of(res, child.id))
+                    stopped = [str(x) for x in res.get("stopped") or []]
+                    if mig.stop_operation_id == hold_id:
+                        # Stopped again under the same hold: what the first stop found
+                        # running is still what a start has to start.
+                        stopped = sorted({*stopped, *(mig.stopped_containers or [])})
+                    mig.stop_operation_id = hold_id
                     mig.stopped_containers = stopped
-                    mig.previous_policies = [
-                        {k: p.get(k) for k in ("container", "name", "max_retries")}
-                        for p in res.get("previous_policies") or []
-                    ]
+                    mig.previous_policies = mp.policies_of(res)
                     mig.origin_was_running = bool(stopped)
                     mig.origin_action = "stopped" if stopped else "already_stopped"
                     # The node's time only when it lies within the stop's window on the
@@ -2429,26 +2469,56 @@ class MigrationService(ChildLifecycle):
                     sent = child.sent_at or now
                     mig.first_stop_at = told if told is not None and sent <= told <= now else now
                     mig.result = {**(mig.result or {}), "stopped": True}
-                    await self._goto(db, mig, "final_copy", done="stop")
+                    if ok:
+                        await self._goto(db, mig, "final_copy", done="stop")
                     await self._audit(db, "migration.origin_stopped", mig, operation=str(child.id))
                     await db.commit()
+                if not ok:
+                    # Held stopped, and yet not a success (cancelled as it ended, a lost
+                    # journal write): the undo starts the stack again under that hold.
+                    await self._rollback(mid, "cancelled" if cancelled else "origin_stop_failed")
                 return
-            if code == "closed_by_admin":
+            earlier: Operation | None = None
+            if code == "held" and child.parent_id is not None:
+                async with self.runtime.session_factory() as db:
+                    earlier = await guard.earlier_stop(db, child.parent_id, child.node_id, child.id)
+            if ok or code == "closed_by_admin" or earlier is not None:
                 # The stop's outcome stays unknown: the agent may hold the stack stopped with
                 # its policy "no", and a RELOCATE hold never ends by itself (as stage 10's
                 # ``stop_unknown``). Kept as a possible hold for "Start on the old node".
+                # "Held" after an earlier stop of this switch: that one may have worked.
+                possible = earlier.id if earlier is not None else child.id
                 async with self.runtime.session_factory() as db:
                     mig = await db.get(StackMigration, mid, with_for_update=True)
                     assert mig is not None
-                    mig.stop_operation_id = child.id
+                    mig.stop_operation_id = possible
                     mig.origin_was_running = True
-                    mig.result = {**(mig.result or {}), "stop_unknown": str(child.id)}
+                    mig.result = {**(mig.result or {}), "stop_unknown": str(possible)}
                     await db.commit()
                 await self._block(
                     mid,
                     "origin_stop_unknown",
                     step="stop",
                     alert="stop_outcome_unknown",
+                )
+                return
+            down = back.down_containers(res)
+            if down:
+                # The agent starts again what it had stopped, and could not start all of it.
+                async with self.runtime.session_factory() as db:
+                    mig = await db.get(StackMigration, mid, with_for_update=True)
+                    assert mig is not None
+                    mig.stopped_containers = [
+                        str(ct.get("name")) for ct in res.get("containers") or []
+                    ]
+                    mig.origin_was_running = True
+                    await db.commit()
+                await self._block(
+                    mid,
+                    "origin_stop_failed",
+                    step="stop",
+                    alert="origin_not_healthy",
+                    containers=down,
                 )
                 return
             reason = (
@@ -2510,7 +2580,7 @@ class MigrationService(ChildLifecycle):
                     await db.commit()
                 return
             reason = "not_healthy" if code == "not_healthy" else "recreate_failed"
-            if not self._recreate_created(child):
+            if await guard.created_nothing(self, child):
                 await self._patch(mid, arrival_touched=False)
             await self._rollback(mid, reason)
             return
@@ -2723,6 +2793,10 @@ class MigrationService(ChildLifecycle):
             if existing:
                 created = existing[0].id
             else:
+                problem = await guard.old_stack_problem(self, mid, wait=m.ORIGIN_SILENT)
+                if problem is not None:
+                    del body
+                    return await self._rollback(mid, problem)
                 async with self.runtime.session_factory() as db:
                     mig2 = await db.get(StackMigration, mid, with_for_update=True)
                     assert mig2 is not None
@@ -3192,7 +3266,16 @@ class MigrationService(ChildLifecycle):
             mid, "rollback_blocked", step=step, alert="rollback_blocked", first_failure=reason
         )
 
-    async def _block(self, mid: UUID, reason: str, *, step: str, alert: str, **bag: Any) -> bool:
+    async def _block(
+        self,
+        mid: UUID,
+        reason: str,
+        *,
+        step: str,
+        alert: str,
+        containers: list[str] | None = None,
+        **bag: Any,
+    ) -> bool:
         """The switch ends ``rollback_failed``: nothing is started on the old node because the
         stack might run (or start later) on the new one, or its stop's outcome is unknown.
         "Start on the old node anyway" (and "Retry the stop on the new node") decide."""
@@ -3214,7 +3297,7 @@ class MigrationService(ChildLifecycle):
             ref = await self._ref(db, mig, mig.origin_node_id)
             await self._audit(db, "migration.rollback_blocked", mig, reason=reason)
             await db.commit()
-        await self._alerts().stack_not_restarted(ref, [], alert)
+        await self._alerts().stack_not_restarted(ref, containers or [], alert)
         return False
 
     async def _rollback_finish(
@@ -4423,11 +4506,20 @@ class MigrationService(ChildLifecycle):
                 await self.finalize_child(
                     db, child, OperationStatus.FAILED, "central_restarted", now
                 )
-            if (
-                parent.type == m.TYPE_SWITCH
-                and mig.stop_operation_id is not None
-                and mig.switched_at is None
-            ):
+            down: tuple[MigrationRef, list[str]] | None = None
+            if parent.type == m.TYPE_SWITCH and mig.switched_at is None:
+                sent = await guard.earlier_stop(db, parent.id, mig.origin_node_id)
+                if mig.stop_operation_id is None and sent is not None:
+                    # Its answer never reached this catalog: it may have stopped the stack.
+                    mig.stop_operation_id = sent.id
+                    mig.origin_was_running = True
+                    mig.result = {**(mig.result or {}), "stop_unknown": str(sent.id)}
+                if mig.stop_operation_id is not None:
+                    down = (
+                        await self._ref(db, mig, mig.origin_node_id),
+                        list(mig.stopped_containers or []),
+                    )
+            if down is not None:
                 state = S.ROLLBACK_FAILED.value
             elif parent.type == m.TYPE_PRECOPY:
                 state = str((mig.result or {}).get("after_checks") or S.READY.value)
@@ -4435,8 +4527,12 @@ class MigrationService(ChildLifecycle):
                 state = S.PENDING_CONFIRMATION.value if mig.switched_at else S.PRECOPIED.value
             else:
                 state = self._back_state(mig, parent.type)
+            if parent.type == m.TYPE_RETURN:
+                state, down = await back.closed_by_hold(self, db, mig, parent)
             await self._end(db, mig, parent, OperationStatus.FAILED, hold.REASON, state)
             await db.commit()
+        if down is not None:
+            await self._alerts().stack_not_restarted(*down, hold.REASON)
         log.warning(
             "migration %s was open in the restored catalog: its step closed (recovery hold)", mid
         )
@@ -4652,6 +4748,7 @@ class MigrationService(ChildLifecycle):
             cleanup_failed=bool((mig.result or {}).get("cleanup_failed")),
             unknown_child=unknown,
             standalone_open=await self._standalone_open(db, mig),
+            items_changed=bool(self._items_added(mig)),
         )
 
     async def summary(self, db: AsyncSession, mig: StackMigration) -> dict[str, Any]:
@@ -4765,7 +4862,7 @@ class MigrationService(ChildLifecycle):
                     "precopy": {
                         k: v
                         for k, v in (bag.get("precopy") or {}).items()
-                        if k != "definition_version_id"
+                        if k not in ("definition_version_id", "items")
                     }
                     or None,
                     "operation_id": str(parent.id) if parent is not None else None,

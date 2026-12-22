@@ -141,7 +141,8 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
       ``unreachable`` or ``none``;
     - ``copy``: ``{outcome: recent|hot|database_old|database_none, date}``,
       ``not_in_copy`` (item names);
-    - ``items`` (``[{kind, source, excluded}]``);
+    - ``items`` (``[{kind, source, excluded}]``); ``items_added`` (names the pre-copy did not
+      prepare: the switch waits for a new one);
     - ``source`` / ``arrival``: the plain ``migration.source.check`` / ``migration.check``
       results (None while not run, ``{"failure": code}`` when the check failed);
     - ``choices`` (``{macvlan_parents}``); ``own_ids`` and ``retry_ids`` (migration ids);
@@ -186,6 +187,8 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
         for it in items:
             if it.get("excluded"):
                 rows.add("items", "excluded_copied", GREEN, it.get("source"))
+    for name in f.get("items_added") or []:
+        rows.add("items", "changed", YELLOW, name)
     _agent_rows(rows, f)
     route = f.get("route")
     if route in ("agent_compose", "agent_description"):
