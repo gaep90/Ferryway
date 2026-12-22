@@ -496,7 +496,7 @@ class RestoreService(ChildLifecycle):
         while loop.time() < deadline:
             if self._closing:
                 raise _ClosingError
-            async with self.runtime.session_factory() as db:
+            async with read_session(self.runtime.session_factory) as db:  # a poll never queues
                 status: str | None = await db.scalar(
                     select(Operation.status).where(Operation.id == op_id)
                 )
@@ -2999,7 +2999,7 @@ class RestoreService(ChildLifecycle):
 
     async def _after_start_anyway(self, op_id: UUID) -> None:
         """The outcome of "start anyway" closes or keeps the ``stack_not_restarted`` alert."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             if op is None or op.type != m.TYPE_STACK_START or op.restore_id is None:
                 return
