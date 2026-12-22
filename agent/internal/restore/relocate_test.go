@@ -215,7 +215,9 @@ func TestCutRelocateStopIsRetriedNotUndone(t *testing.T) {
 				n := len(h.f.stopped)
 				h.e.TickHolds(context.Background())
 				if es := h.e.ResyncEntries(nil); len(h.f.stopped) != n || h.e.Held("compose:wb10-app") ||
-					slices.ContainsFunc(es, func(e *agentv1.JournalEntry) bool { return e.GetState() == "running" }) {
+					!slices.ContainsFunc(es, func(e *agentv1.JournalEntry) bool {
+						return e.GetOperationId() == "cut-1" && e.GetOutcome() == agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+					}) {
 					t.Fatalf("cut %d: after the start: %v", i, es)
 				}
 				continue

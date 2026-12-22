@@ -519,10 +519,7 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: it is started again")
 			e.releaseHold(ctx, en, h, releasedByAgentStart, true, nil, health, nil)
 			if en.Result == nil {
-				e.journalFinish(TypeStackStop, &agentv1.OperationResult{OperationId: en.OperationID,
-					Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, Detail: "stop: " + interruptedDetail,
-					TypedResult: &agentv1.OperationResult_StackStop{StackStop: &agentv1.StackStopResult{
-						Failure: agentv1.StackFailure_STACK_FAILURE_STOP}}})
+				e.failCutStop(en.OperationID)
 			}
 		case h.State == holdStarting || h.Purpose == purposeInPlace:
 			e.log().Warn("the agent started with a stack held: starting it again", "operation_id", en.OperationID)
@@ -629,6 +626,14 @@ func (e *Executor) finishRelocateStop(ctx context.Context, en *backup.Entry, h *
 	return e.saveHold(en, h) == nil
 }
 
+// failCutStop journals the result of a stop a restart cut and that did not end held.
+func (e *Executor) failCutStop(id string) {
+	e.journalFinish(TypeStackStop, &agentv1.OperationResult{OperationId: id,
+		Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, Detail: "stop: " + interruptedDetail,
+		TypedResult: &agentv1.OperationResult_StackStop{StackStop: &agentv1.StackStopResult{
+			Failure: agentv1.StackFailure_STACK_FAILURE_STOP}}})
+}
+
 // finishHeldStop gives a stop that reached "held" without a journaled result (the agent
 // stopped between the two writes) its successful result.
 func (e *Executor) finishHeldStop(en *backup.Entry) {
@@ -637,6 +642,12 @@ func (e *Executor) finishHeldStop(en *backup.Entry) {
 	}
 	cur, h := e.loadHold(en.OperationID)
 	if cur == nil {
+		return
+	}
+	if h.Purpose == purposeRelocate && h.State == holdReleased {
+		// Started by a stack.start before the cut stop could be finished: never a success, which
+		// would let the central go on with the other node.
+		e.failCutStop(en.OperationID)
 		return
 	}
 	res := &agentv1.StackStopResult{Failure: agentv1.StackFailure_STACK_FAILURE_NONE, Held: h.State != holdReleased,

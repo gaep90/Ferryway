@@ -347,6 +347,16 @@ func testImages(t *testing.T, env *itEnv, platform string) {
 	if r := imp(bad); failure(r) != agentv1.MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT {
 		t.Fatalf("corrupt: %v", r)
 	}
+	// The image itself, in use: recognised by content, nothing to do.
+	ok(t, imp(item(ref)))
+	// Another image under the reference: never moved while a container uses it, else only with
+	// replace_tag.
+	keep := env.prefix + "/keep:1"
+	for _, tg := range []client.ImageTagOptions{{Source: ref, Target: keep}, {Source: itBusy, Target: ref}} {
+		if _, err := dc.ImageTag(ctx, tg); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if r := imp(item(ref)); failure(r) != agentv1.MigrationFailure_MIGRATION_FAILURE_TAG_IN_USE {
 		t.Fatalf("in use: %v", r)
 	}
@@ -355,8 +365,10 @@ func testImages(t *testing.T, env *itEnv, platform string) {
 		t.Fatalf("exists: %v", r)
 	}
 	// The arrival node: the image is gone; the import loads it and it runs.
-	if _, err := dc.ImageRemove(ctx, ref, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{ref, keep} {
+		if _, err := dc.ImageRemove(ctx, name, client.ImageRemoveOptions{Force: true, PruneChildren: true}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := imp(item(ref))
 	ok(t, r)

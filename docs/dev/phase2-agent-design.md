@@ -579,7 +579,9 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
    - When the Engine or the journal refuses to finish it, nothing is started either. The hold stays
      `stopping`, the operation has no result (`running` in `Resync`), and the agent tries again
      every 30 s while the node is idle and at each start; the result goes out when the stop is
-     done. A `stack.start` `HELD` naming that hold still starts the stack. Unit tests only.
+     done. A `stack.start` `HELD` naming that hold still starts the stack, and the stop then ends
+     `FAILED`. Until the stop is done a new `stack.stop` answers `HELD` and `stack.remove`
+     `HOLD_MISSING`. Unit tests only.
    - A stop that had ended (failed and undone) and whose hold could not be written any more is
      closed at the next start; nothing is started.
    - Before the agent runs again, Docker itself starts the containers whose policy the cut stop had
@@ -604,6 +606,8 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
 
 What each operation leaves when the agent is killed at its worst moment. Every one ends `FAILED`
 (interrupted) in `Resync`, and its id is never run again.
+Tested: `stack.remove` cut before each removal (unit tests), a repeated `image.import` after its load
+(both engines), the start sweep (unit tests, stage 10). The other rows come from reading the code.
 
 | Operation | Left behind | Then |
 | --- | --- | --- |
