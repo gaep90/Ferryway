@@ -146,7 +146,7 @@ def setup_node(
         env.stacks = {s["key"]: s for s in r.json()}
         return len(env.stacks) >= 2 and all(s["definition_read_at"] for s in env.stacks.values())
 
-    wait_until(ready, 30.0)  # stored in tasks: slow on a loaded machine
+    wait_until(ready)
 
 
 def plan(env: Env, agents: list[FakeAgent], **body: Any) -> str:

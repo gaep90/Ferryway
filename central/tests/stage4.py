@@ -145,8 +145,7 @@ def answer_reads(
     """Answer one ``definition.read`` per key of ``results`` (any order)."""
     seen: dict[str, pb.Operation] = {}
     while len(seen) < len(results):
-        # Reads follow the first inventory in tasks of their own: slow on a loaded machine.
-        op = expect_operation(ws, timeout=30.0)
+        op = expect_operation(ws)
         assert op.type == "definition.read", op
         key = op.read_definition.stack_key
         assert key in results and key not in seen, key
