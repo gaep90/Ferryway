@@ -135,7 +135,15 @@ export interface MigrationDetail extends MigrationSummary {
   checks_pending: boolean;
   checked_at: string | null;
   choices: MigrationChoices;
-  precopy: { copy_id: string | null; copy_time: string | null; hot: boolean; finished_at: string | null; duration_ms: number | null } | null;
+  precopy: {
+    copy_id: string | null;
+    copy_time: string | null;
+    hot: boolean;
+    finished_at: string | null;
+    duration_ms: number | null;
+    /** How long its step "data" took (contract, "Fields the web reads when they are there"). */
+    data_ms?: number | null;
+  } | null;
   operation_id: string | null;
   steps: MigrationStep[];
   children: MigrationChild[];
@@ -143,6 +151,9 @@ export interface MigrationDetail extends MigrationSummary {
   downtime_ms: number | null;
   max_downtime_minutes: number | null;
   failure_step: string | null;
+  /** Whether the last start on the old node (undo, return, "start on the old node") left the stack
+   * healthy; null or absent when there was none, or when the central does not say. */
+  origin_healthy?: boolean | null;
   route: "portainer" | "agent_compose" | "agent_description" | null;
   route_reason: string | null;
   addresses: {
@@ -478,7 +489,8 @@ export function shownSteps(m: Pick<MigrationDetail, "steps" | "state" | "failure
 
 /** The last start of the stack on the old node did not end well, although the migration is
  * `rolled_back`: the central reaches that state whether or not the stack became healthy. */
-export function originStartFailed(m: Pick<MigrationDetail, "children" | "from_node_id">): boolean {
+export function originStartFailed(m: Pick<MigrationDetail, "children" | "from_node_id" | "origin_healthy">): boolean {
+  if (typeof m.origin_healthy === "boolean") return !m.origin_healthy;
   const starts = m.children.filter((c) => c.type === "stack.start" && c.node_id === m.from_node_id);
   return starts.at(-1)?.state === "failed";
 }
@@ -492,17 +504,19 @@ export function arrivalStopState(m: Pick<MigrationDetail, "children" | "to_node_
 
 /** Where the stack is and whether it runs, for the line that opens the page. `null`: the page
  * cannot tell (the stack or a node is gone). */
-export type Situation = "onOld" | "offOld" | "onNew" | "down" | "unsure" | null;
+export type Situation = "onOld" | "offOld" | "onNew" | "down" | "unsure" | "unsureOld" | null;
 export function situationOf(m: MigrationDetail): Situation {
   const step = (name: string) => m.steps.find((s) => s.name === name)?.state ?? "pending";
   const old = m.checks.some((r) => r.check === "stack_running" && r.outcome === "not_running") ? "offOld" : "onOld";
   switch (m.state) {
     case "rollback_failed":
-      return "unsure";
+      // The stop on the old node is what has no outcome: nothing was created on the new one yet.
+      return m.failure_reason === "origin_stop_unknown" ? "unsureOld" : "unsure";
     case "rolling_back":
       return m.stopped_at ? "down" : old;
     case "switching":
-      return m.stopped_at ? "down" : old;
+      // `stopped_at` may still be the one of an earlier switch that was undone.
+      return m.stopped_at && !m.steps.some((s) => s.name === "stop" && ["pending", "running"].includes(s.state)) ? "down" : old;
     case "rolled_back":
       return originStartFailed(m) ? null : "onOld";
     // The title of the page already says that the stack runs on the new node.
@@ -647,7 +661,13 @@ export const keyName = (key: string): string => key.replace(/^(compose|container
 
 /** One subject of a row in the words of the page: who holds a port, which settings of a network
  * differ, what kind of object has the same name. Falls back to `itemText`. */
-export function itemLabel(row: Pick<MigrationCheckRow, "check" | "outcome">, item: unknown, ctx: { from: string; to: string }, t: Translate): string {
+export function itemLabel(
+  row: Pick<MigrationCheckRow, "check" | "outcome">,
+  item: unknown,
+  ctx: { from: string; to: string },
+  t: Translate,
+  bytes: (n: number) => string = String,
+): string {
   const text = itemText(item);
   if (row.check === "nodes" && (item === "origin" || item === "arrival")) return item === "origin" ? ctx.from : ctx.to;
   if (row.check === "names" && typeof item === "string") {
@@ -660,6 +680,8 @@ export function itemLabel(row: Pick<MigrationCheckRow, "check" | "outcome">, ite
     if (str(o.container)) return t("migration.items.portContainer", { name, container: str(o.container) });
     return o.holder === "listener" ? t("migration.items.portListener", { name }) : name;
   }
+  // What the last copy lacks, with its size when the central knows it.
+  if (row.check === "copy_source" && typeof o.size === "number") return `${text} (${bytes(o.size)})`;
   if (row.check === "networks") {
     const settings = Array.isArray(o.settings) ? o.settings.map(String).join(", ") : "";
     if (settings) return t("migration.items.settings", { name: text, settings });
@@ -700,7 +722,7 @@ export function rowParams(
   const out: Record<string, string | number> = { ...ctx, items: "", date: "", reason: "", free: "", need: "", margin: "" };
   for (const [k, v] of Object.entries(row.params ?? {})) {
     if (Array.isArray(v)) {
-      const texts = v.map((x) => (fmt.t ? itemLabel(row, x, ctx, fmt.t) : itemText(x))).filter(Boolean);
+      const texts = v.map((x) => (fmt.t ? itemLabel(row, x, ctx, fmt.t, fmt.bytes) : itemText(x))).filter(Boolean);
       // The central lists at most 200 subjects and counts the rest.
       if (k === "items" && fmt.t && typeof row.params.more === "number") texts.push(fmt.t("migration.items.more", { n: row.params.more }));
       out[k] = texts.join(", ");
@@ -714,18 +736,43 @@ export function rowParams(
 
 type Line = { key: string; params: Record<string, string | number> };
 
+/** How long the pre-copy took to read and write the data, or null: the switch does the same step
+ * again with the stack stopped. The steps are the pre-copy's only until a switch starts. */
+export function precopyDataMs(m: Pick<MigrationDetail, "precopy" | "steps">): number | null {
+  if (typeof m.precopy?.data_ms === "number") return m.precopy.data_ms;
+  if (!m.steps.some((s) => s.name === "prepare")) return null;
+  const data = m.steps.find((s) => s.name === "data" && s.state === "done");
+  return data?.started_at && data.finished_at ? Date.parse(data.finished_at) - Date.parse(data.started_at) : null;
+}
+
+/** The networks where containers keep fixed addresses the switch checks before it creates the
+ * stack (row `macvlan.addresses_kept`), with the addresses when the row carries them. */
+export function probedAddresses(m: Pick<MigrationDetail, "checks">): { networks: string[]; ips: string[] } {
+  const items = m.checks.filter((r) => r.check === "macvlan" && r.outcome === "addresses_kept").flatMap((r) => (Array.isArray(r.params.items) ? r.params.items : []));
+  const ips = items.flatMap((x) => (x && typeof x === "object" && Array.isArray((x as { ips?: unknown }).ips) ? (x as { ips: unknown[] }).ips.map(String) : []));
+  return { networks: items.map(itemText).filter(Boolean), ips };
+}
+
+type SummaryContext = { stack: string; from: string; to: string; date: (s: string) => string; duration?: (ms: number) => string };
+
 /** The switch summary, in order (contract, "Central sequence", phase C). */
-export function summaryLines(m: MigrationDetail, ctx: { stack: string; from: string; to: string; date: (s: string) => string }, now: number): Line[] {
+export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: number): Line[] {
   const p = { stack: ctx.stack, from: ctx.from, to: ctx.to };
   const lines: Line[] = [{ key: "migration.summary.stop", params: p }];
   const copyAt = m.precopy?.copy_time ?? m.precopy?.finished_at ?? null;
   if (copyAt && now - Date.parse(copyAt) > 24 * 3600 * 1000) {
     lines.push({ key: "migration.summary.finalCopyOld", params: { ...p, date: ctx.date(copyAt) } });
   } else lines.push({ key: "migration.summary.finalCopy", params: p });
-  lines.push({ key: "migration.summary.restore", params: p });
-  if (m.addresses?.macvlan.length) {
-    lines.push({ key: "migration.summary.addressProbe", params: { ...p, ips: m.addresses.macvlan.map((x) => x.ip).join(", ") } });
-  }
+  // This step reads every file on the new node, however little changed: with a lot of data it is
+  // the longest part of the stop, and the limit does not count it.
+  const took = precopyDataMs(m);
+  if (took !== null && ctx.duration) lines.push({ key: "migration.summary.restoreEstimate", params: { ...p, duration: ctx.duration(took) } });
+  else lines.push({ key: "migration.summary.restore", params: p });
+  // The central fills `addresses` at the end of the switch: before it, the checks say what is probed.
+  const probed = probedAddresses(m);
+  const ips = m.addresses?.macvlan.length ? m.addresses.macvlan.map((x) => x.ip) : probed.ips;
+  if (ips.length) lines.push({ key: "migration.summary.addressProbe", params: { ...p, ips: ips.join(", ") } });
+  else if (probed.networks.length) lines.push({ key: "migration.summary.addressProbeNetworks", params: { ...p, networks: probed.networks.join(", ") } });
   lines.push({ key: m.route === "portainer" || m.route === null ? "migration.summary.create" : "migration.summary.createAgent", params: p });
   for (const [network, iface] of Object.entries(m.choices.macvlan_parents ?? {})) {
     lines.push({ key: "migration.summary.createMacvlan", params: { ...p, network, iface } });
@@ -757,7 +804,9 @@ export function reminderLines(m: Pick<MigrationDetail, "addresses">, ctx: { from
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 /** Badge tone of a migration state (the badge always carries the text too). */
-export function stateTone(state: string): Tone {
+export function stateTone(state: string, failure?: string | null): Tone {
+  // Back on the old node, but the stack did not start well there.
+  if (state === "returned" && failure) return "danger";
   if (state === "closed" || state === "returned") return "success";
   // Nothing goes on by itself from here: the user has to act.
   if (state === "pending_confirmation") return "warning";

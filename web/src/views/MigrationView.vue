@@ -158,7 +158,7 @@ const rows = computed<MigrationCheckRow[]>(() => (m.value ? sortRows(m.value.che
 watch(m, (next) => {
   if (!next) return;
   if (!next.checks.some((r) => r.level === "red") || !["precopied", "switch_checking", "rolled_back"].includes(next.state)) changedAtSwitch.value = false;
-  if (next.state !== "rollback_failed") startRefused.value = "";
+  if (next.state !== "rollback_failed" && !next.can.start_origin) startRefused.value = "";
 });
 const rowById = computed(() => new Map(rows.value.map((r) => [rowId(r), r])));
 function rowText(r: MigrationCheckRow, params: Record<string, string | number>): string {
@@ -223,6 +223,8 @@ function chosenNetworks(id: string): string[] {
     .map((i) => i.network)
     .filter((n) => m.value?.choices.macvlan_parents[n]);
 }
+/** The pre-copy already created it on that interface: another choice would find it there. */
+const alreadyCreated = (network: string) => Boolean(m.value?.prepared?.networks.includes(network));
 function forgetParent(network: string) {
   if (!m.value) return;
   void patch({ macvlan_parents: Object.fromEntries(Object.entries(m.value.choices.macvlan_parents).filter(([n]) => n !== network)) });
@@ -378,7 +380,7 @@ function percent(c: MigrationChild): number | null {
   if (p.percent >= 0) return Math.min(100, Math.round(p.percent));
   return p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes_done / p.total_bytes) * 100)) : null;
 }
-const summary = computed(() => (m.value ? summaryLines(m.value, { ...ctx.value, date: (s) => when(s) }, now.value) : []));
+const summary = computed(() => (m.value ? summaryLines(m.value, { ...ctx.value, date: (s) => when(s), duration }, now.value) : []));
 /** The summary's last lines are what is guaranteed, not steps. */
 const PROMISES = ["keepOld", "rollback", "maxDowntime"];
 const isPromise = (key: string) => PROMISES.includes(key.split(".").pop() ?? "");
@@ -441,7 +443,7 @@ const hasActions = computed(() => Boolean(can.value) && (state.value === "rollba
 const badge = computed(() => {
   if (live.value) return stateLook("running").icon;
   if (["rolled_back", "cancelled"].includes(state.value)) return stateLook("cancelled").icon;
-  const tone = stateTone(state.value);
+  const tone = stateTone(state.value, m.value?.failure_reason);
   return stateLook(tone === "success" ? "done" : tone === "danger" ? "failed" : "pending").icon;
 });
 </script>
@@ -453,7 +455,7 @@ const badge = computed(() => {
         <h1 class="text-2xl font-semibold break-words" data-testid="migration-title">{{ t("migration.pageTitle", { stack }) }}</h1>
         <p class="flex flex-wrap items-center gap-2 text-sm">
           <span class="break-words">{{ t("migration.fromTo", names) }}</span>
-          <UiBadge :tone="stateTone(m.state)" :icon="badge" data-testid="migration-state">{{ t(`migration.states.${m.state}`) }}</UiBadge>
+          <UiBadge :tone="stateTone(m.state, m.failure_reason)" :icon="badge" data-testid="migration-state">{{ t(`migration.states.${m.state}`) }}</UiBadge>
           <RouterLink :to="{ name: 'stack', params: { id: m.stack_id } }" class="text-primary hover:underline" data-testid="migration-stack">{{ t("migration.result.stackLink") }}</RouterLink>
         </p>
         <MigrationSteps :step="phase.step" :stopped="phase.stopped" :finished="m.state === 'closed'" />
@@ -541,9 +543,12 @@ const badge = computed(() => {
             @choose="chooseParent"
           />
           <template v-if="can?.edit_choices">
-            <UiButton v-for="n in chosenNetworks(row.id)" :key="n" size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
-              {{ t("migration.macvlanChange", { network: n }) }}
-            </UiButton>
+            <template v-for="n in chosenNetworks(row.id)" :key="n">
+              <p v-if="alreadyCreated(n)" class="text-xs text-muted-foreground" :data-testid="`macvlan-created-${n}`">{{ t("migration.macvlanCreated", { network: n, to }) }}</p>
+              <UiButton v-else size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
+                {{ t("migration.macvlanChange", { network: n }) }}
+              </UiButton>
+            </template>
           </template>
           <LocalImages
             v-if="rowById.get(row.id)?.check === 'images' && rowById.get(row.id)?.outcome === 'copy'"
@@ -556,9 +561,12 @@ const badge = computed(() => {
         <CheckList :accepted="[]" class="mt-2" :rows="greenViews" readonly :level-labels="levelLabels" testid="migration-checks-green">
           <template #control="{ row }">
             <template v-if="can?.edit_choices">
-              <UiButton v-for="n in chosenNetworks(row.id)" :key="n" size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
-                {{ t("migration.macvlanChange", { network: n }) }}
-              </UiButton>
+              <template v-for="n in chosenNetworks(row.id)" :key="n">
+                <p v-if="alreadyCreated(n)" class="text-xs text-muted-foreground" :data-testid="`macvlan-created-${n}`">{{ t("migration.macvlanCreated", { network: n, to }) }}</p>
+                <UiButton v-else size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
+                  {{ t("migration.macvlanChange", { network: n }) }}
+                </UiButton>
+              </template>
             </template>
           </template>
         </CheckList>
@@ -658,14 +666,14 @@ const badge = computed(() => {
     <MigrationActionDialog
       v-model:open="opens.precopy"
       :title="t('migration.precopy.confirmTitle')"
-      :description="t('migration.precopy.confirm', { from, to })"
+      :description="t(hasDatabaseNone ? 'migration.precopy.confirmStops' : 'migration.precopy.confirm', { from, to })"
       :confirm-label="t('migration.precopy.start')"
       :stack="stack"
       :action="doPrecopy"
       @done="focusStatus"
       testid="dialog-precopy"
     >
-      <p v-if="hasDatabaseNone">{{ t("migration.precopy.confirmDatabase") }}</p>
+      <p v-if="hasDatabaseNone && m.max_downtime_minutes">{{ t("migration.precopy.confirmStopsLimit", { minutes: m.max_downtime_minutes }) }}</p>
     </MigrationActionDialog>
     <MigrationActionDialog
       v-model:open="opens.switch"

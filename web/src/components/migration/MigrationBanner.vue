@@ -7,7 +7,7 @@ import { useI18n } from "vue-i18n";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import { useLocale } from "@/i18n";
 import { formatDateTime } from "@/lib/format";
-import { migrationsApi, waitingLong, type MigrationDetail } from "@/lib/migrations";
+import { migrationsApi, originStartFailed, waitingLong, type MigrationDetail } from "@/lib/migrations";
 
 const props = defineProps<{ migration: { id: string; state: string } }>();
 const { t } = useI18n();
@@ -39,6 +39,7 @@ const look = computed<{ variant: "info" | "success" | "warning" | "error"; text:
       : { variant: "info", text: t("migration.banner.pending", names.value) };
   }
   if (s === "rollback_failed") return { variant: "error", text: t("migration.banner.stopped") };
+  if (s === "rolled_back" && originStartFailed(detail.value)) return { variant: "error", text: t("migration.banner.notStarted", names.value) };
   if (s === "rolled_back") return { variant: "warning", text: t("migration.banner.attention", names.value) };
   // Nothing runs: the migration waits for the user.
   if (s === "ready" || s === "precopied") return { variant: "info", text: t("migration.banner.toContinue", names.value) };

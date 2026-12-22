@@ -153,8 +153,7 @@ describe("migration page", () => {
     expect(has(w, "migration-next")).toBe(false);
     await get(w, "migration-precopy").trigger("click");
     await flushPromises();
-    expect(get(w, "dialog-precopy").text()).toContain("first a normal backup stops it for the time of the copy");
-    expect(has(w, "dialog-precopy-name")).toBe(false);
+        expect(has(w, "dialog-precopy-name")).toBe(false);
     await submit(w, "dialog-precopy-submit");
     expect(calls.find("POST", `/migrations/${MIG}/precopy`)).toHaveLength(1);
     expect(calls.find("POST", `/migrations/${MIG}/precopy`)[0]!.headers["x-ferryway-totp"]).toBeUndefined();

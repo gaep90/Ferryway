@@ -68,7 +68,7 @@ const blocked = computed(() => !props.ready?.ok);
         {{ t("migration.rollback.arrivalStop", names) }}
       </UiButton>
       <UiButton
-        v-if="m.state === 'rollback_failed'"
+        v-if="can.start_origin || m.state === 'rollback_failed'"
         variant="danger"
         :disabled="!can.start_origin"
         :aria-describedby="!can.start_origin ? 'start-origin-reason' : undefined"

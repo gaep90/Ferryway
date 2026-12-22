@@ -66,6 +66,9 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
     ...(r.stale && !r.red.length && !r.unaccepted.length ? [line("solveStale")] : []),
   ];
 
+  /** The stack did not come back up on the old node: start it from here when the central offers it. */
+  const startAgain = (): Line[] => (m.can.start_origin ? [line("startOldNow"), line("checkOldStackAfter")] : [line("checkOldStack")]);
+
   switch (m.state) {
     case "checking":
       return out("info", "checking", [line("checkingHelp"), leave]);
@@ -91,7 +94,7 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
       return out("warning", cancelled ? "undoing" : "rollingBack", [line("rollingBackHelp"), leave], [], reason);
     case "rolled_back": {
       const down = m.downtime_ms !== null ? [line("wasDown", { duration: fmt.duration(m.downtime_ms) })] : [];
-      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", down, [line("checkOldStack")], reason);
+      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", down, startAgain(), reason);
       return out("warning", cancelled ? "undone" : "rolledBack", [...down, line("rolledBackKept")], [...(cancelled ? [] : [line("solveCause")]), line("tryAgainOrCancel")], reason);
     }
     case "rollback_failed":
@@ -99,7 +102,10 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
         "danger",
         "rollbackFailed",
         [line("rollbackFailedHelp")],
-        [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
+        // Without a known outcome of the stop on the old node nothing was created on the new one.
+        m.failure_reason === "origin_stop_unknown"
+          ? [line("startOldNow")]
+          : [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
         reason,
       );
     case "pending_confirmation":
@@ -116,7 +122,7 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
     case "returning":
       return out("info", "returning", [line("returningHelp"), leave]);
     case "returned":
-      if (m.failure_reason) return out("danger", "returnedUnhealthy", [line("returnedKept")], [line("checkOldStack")], reason);
+      if (m.failure_reason || originStartFailed(m)) return out("danger", "returnedUnhealthy", [line("returnedKept")], startAgain(), reason);
       return out("success", "returned", [line("returnedKept")]);
     case "cleaning":
       if (m.failure_reason) return out("warning", "cleanupFailed", [line("cleanupFailedHelp")], [line("retryCleanup")], reason);
