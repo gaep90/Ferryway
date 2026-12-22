@@ -1,0 +1,5 @@
+Portainer CE 2.39.9
+  3158675 bytes, 4 blocks, opened in 0.08s
+  PASS: the database and the key are inside
+  PASS: wrong password: refused
+  PASS: cut in a block: refused

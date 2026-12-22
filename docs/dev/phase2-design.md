@@ -9,6 +9,10 @@ and the evidence behind it:
   recovery hold, with the Portainer spike `spikes/phase2/p2-portainer-names.sh`;
 - `docs/dev/phase2-web-design.md`: wizard, entry points, texts (en, it), accessibility, tests.
 
+Extended on 22 Dec by `docs/dev/phase2-portainer-design.md` (migration to and from nodes without
+Portainer, moving a stack inside one Portainer, Git updates suspended during the switch, backup of
+Portainer's configuration). Where the two differ, that document wins.
+
 Where this document and a track design differ, **this document wins**. The decisions that
 settle the differences are listed under "Decisions" (P1–P34), so each track can see what
 changed in its own design.

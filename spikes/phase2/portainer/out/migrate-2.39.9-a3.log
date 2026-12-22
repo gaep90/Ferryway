@@ -1,0 +1,18 @@
+Portainer CE 2.39.9, agents 2.39.9, node a Engine 28.0.4, node b 29.10.0
+
+== A3 associate + start when the deploy fails, then again
+  created: id=1 name=a3 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 8.8s Unable to start stack / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint a3-app-1 (afcf9a4f3b2803914f867eb373ef726acdc99b35e48b0ddf9ae8d69942d5cbba): B
+  PASS: start answers 500
+  record: id=1 name=a3 node=b status=2 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('a3-app-1', 'exited')] volumes=['a3_data'] networks=['a3_default'] | b: containers=[('a3-app-1', 'created')] volumes=['a3_data'] networks=['a3_default']
+  PASS: the old containers are intact
+  start again without cleaning up:
+  answer: HTTP 409 after 0.1s A stack with the name 'a3' is already running / A stack with the name 'a3' is already running
+  start again after removing the leftovers:
+  answer: HTTP 200 after 2.0s 
+  PASS: the stack starts (2.45 needs an associate first, 2.39 does not)
+  record: id=1 name=a3 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('a3-app-1', 'exited')] volumes=['a3_data'] networks=['a3_default'] | b: containers=[('a3-app-1', 'running')] volumes=['a3_data'] networks=['a3_default']
+
+3 PASS, 0 FAIL, script errors: none
