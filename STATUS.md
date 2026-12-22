@@ -254,6 +254,22 @@ Still open:
   `restores/children.py`. A GET that writes now answers 500
   (`ReadOnlyTransactionError`): new GET routes must use `write_session` to record something.
 
+## Merged `main` (22 Dec, 8b09298)
+- py-lint and go-test clean, web-test 289 passed; the generated files (notices, `codes.json`,
+  alert catalog) are up to date. Not run on the merged tree: the full Python suites, images, e2e,
+  e2e-ui.
+- The touched Python test files, with the secrets and inventory files (real restic, 2 workers,
+  load 6–10): 281 passed, 2 skipped, 2 failed.
+  - `test_db_engine.py::test_connection_of_a_cancelled_open_is_closed`: a race of the test's own
+    timers (a 0.2 s stop of the loop fails it every time, and the connection is closed one loop turn
+    later). Now driven by events; the file passes.
+  - **Open, cause not proven:** in
+    `test_restores.py::test_lost_portainer_create_waits_before_the_arrival_stop` the first
+    definition read did not arrive within 5 s; nothing measured that run. With the stall probe the
+    test then passed 4 of 4 on `main` (that wait: about 1 s). In turns with `fix-stall`
+    it cost the same (28–38 s on `main`, 29–35 s on `fix-stall`), so the merge did not make it
+    slower. Limit unchanged; `test_restores.py` has no fully green run on the merged tree yet.
+
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
 workers for the Python suites. Load average 8–12 during the Python runs (other work on the
