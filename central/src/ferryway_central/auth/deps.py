@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ferryway_central import audit, clock
 from ferryway_central.auth import lockout, mfa, sessions
 from ferryway_central.db.models import Outcome, Role, TotpCredential, User, UserSession
-from ferryway_central.deps import get_db, get_keys, get_runtime
+from ferryway_central.deps import get_db, get_keys, get_runtime, write_session
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -67,8 +67,11 @@ async def current_context(
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "not logged in or session expired")
     session, user = found
     if request.headers.get(BACKGROUND_HEADER) != "1":
-        session.last_used_at = now
-        await db.commit()
+        await db.commit()  # no transaction stays open for the route
+        if sessions.touch_due(session, now=now):
+            async with write_session(request, db) as write:
+                await sessions.touch(write, session, now=now)
+                await write.commit()
     return AuthContext(user, session)
 
 
@@ -77,16 +80,17 @@ async def current_user(ctx: Annotated[AuthContext, Depends(current_context)]) ->
 
 
 async def _deny(db: AsyncSession, request: Request, user: User, action: str, reason: str) -> None:
-    await audit.record(
-        db,
-        action=action,
-        outcome=Outcome.DENIED,
-        actor=user.id,
-        actor_name=user.username,
-        ip=client_ip(request),
-        detail={"path": request.url.path, "method": request.method, "reason": reason},
-    )
-    await db.commit()
+    async with write_session(request, db) as write:
+        await audit.record(
+            write,
+            action=action,
+            outcome=Outcome.DENIED,
+            actor=user.id,
+            actor_name=user.username,
+            ip=client_ip(request),
+            detail={"path": request.url.path, "method": request.method, "reason": reason},
+        )
+        await write.commit()
 
 
 async def require_admin(

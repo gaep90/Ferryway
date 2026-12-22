@@ -32,6 +32,7 @@ from sqlalchemy import select, update
 from ferryway_central import audit, settings_store
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Node,
     NodeStatus,
@@ -157,7 +158,7 @@ class Dispatcher:
                 await store.finish(
                     self.runtime, op, node_id, OperationStatus.FAILED, "inventory_incomplete"
                 )
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             late = list(
                 await db.scalars(
                     select(Operation.id).where(
@@ -182,7 +183,7 @@ class Dispatcher:
     # --- requests -------------------------------------------------------------------------
 
     async def _live_node(self, node_id: UUID) -> Node:
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             node = await db.get(Node, node_id)
         if node is None or node.deleted_at is not None:
             raise OperationRefusedError("node not found", code="not_found", status=404)
@@ -214,7 +215,7 @@ class Dispatcher:
     ) -> tuple[UUID, bool]:
         """Ask for a definition read of the stack: (operation id, created). At most one read
         per stack is open: when one is, its id is returned with ``created`` False."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise OperationRefusedError("stack not found", code="not_found", status=404)
@@ -263,7 +264,7 @@ class Dispatcher:
     async def _prepare_read(self, op_id: UUID) -> None:
         """Match the stack with Portainer (outside any transaction), decide whether the agent
         reads the Compose files, then send."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             stack = await db.get(Stack, op.stack_id) if op and op.stack_id else None
             if op is None or stack is None:
@@ -293,7 +294,7 @@ class Dispatcher:
 
     async def send(self, op_id: UUID) -> None:
         """Send a pending operation to its node."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
         if op is None or op.status != OperationStatus.PENDING.value:
             log.info(
@@ -455,7 +456,7 @@ class Dispatcher:
         if self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_result(conn, msg)
             return
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
         if op is None or op.node_id != conn.node_id or op.status not in store.OPEN:
             log.debug("node %s: result for an unknown or finished operation", conn.node_name)

@@ -9,7 +9,10 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
+import aiosqlite
 import pytest
+from sqlalchemy import column, event, insert, table, text
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ferryway_central.db import engine as db_engine
 
@@ -145,28 +148,100 @@ async def test_a_waiting_transaction_is_not_starved(tmp_path: Path) -> None:
     """Every transaction takes the write lock (``BEGIN IMMEDIATE``). Busy tasks that begin
     their next transaction as soon as the last one commits must not keep a waiting one out
     until the busy timeout ("database is locked"): it gets its turn after the transactions
-    already begun (in-process order, not SQLite's busy polling)."""
-    eng = db_engine.create_engine(f"sqlite+aiosqlite:///{tmp_path / 'busy.sqlite'}")
-    async with eng.begin() as conn:
-        await conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+    already begun (in-process order, not SQLite's busy polling). Checked by how many
+    transactions pass it, not by seconds: those depend on the disk (each commit is synced)."""
+    eng = await _table(tmp_path / "busy.sqlite")
     stop = False
+    done = 0
 
     async def busy() -> None:
+        nonlocal done
         while not stop:
             async with eng.begin() as conn:
                 await conn.exec_driver_sql("INSERT INTO t VALUES (1)")
                 await asyncio.sleep(0.02)  # a slow event loop between two statements
+            done += 1
 
+    passed: list[int] = []
     loopers = [asyncio.ensure_future(busy()) for _ in range(2)]
     try:
-        await asyncio.sleep(0.2)
-        loop = asyncio.get_running_loop()
-        started = loop.time()
-        async with eng.begin() as conn:
-            await conn.exec_driver_sql("INSERT INTO t VALUES (2)")
-        waited = loop.time() - started
+        for _ in range(5):
+            await asyncio.sleep(0.1)
+            before = done
+            async with eng.begin() as conn:
+                await conn.exec_driver_sql("INSERT INTO t VALUES (2)")
+                passed.append(done - before)
     finally:
         stop = True
         await asyncio.gather(*loopers, return_exceptions=True)
         await eng.dispose()
-    assert waited < 1.0, f"waited {waited:.2f} s for the write lock"
+    # One finishing, one per looper already in the queue.
+    assert max(passed) <= 3, f"transactions let through before the waiting one: {passed}"
+
+
+async def _table(path: Path) -> AsyncEngine:
+    eng = db_engine.create_engine(f"sqlite+aiosqlite:///{path}")
+    async with eng.begin() as conn:
+        await conn.exec_driver_sql("CREATE TABLE t (x INTEGER)")
+    return eng
+
+
+@pytest.mark.parametrize("end", ["commit", "rollback"])
+async def test_the_gate_opens_after_the_end_of_the_transaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """The next transaction begins only when the ``COMMIT`` or ``ROLLBACK`` of the last one has
+    run: let in while a commit still syncs, it would poll SQLite's lock instead of queueing."""
+    eng = await _table(tmp_path / "order.sqlite")
+    steps: list[str] = []
+    original = getattr(aiosqlite.Connection, end)
+
+    async def slow(self: aiosqlite.Connection) -> None:
+        await asyncio.sleep(0.05)
+        await original(self)
+        steps.append(end)
+
+    monkeypatch.setattr(aiosqlite.Connection, end, slow)
+
+    def sent(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+        if statement == "BEGIN IMMEDIATE":
+            steps.append("begin")
+
+    async def second() -> None:
+        async with eng.connect() as conn:
+            await conn.exec_driver_sql("INSERT INTO t VALUES (2)")
+
+    first = await eng.connect()
+    try:
+        await first.exec_driver_sql("INSERT INTO t VALUES (1)")
+        event.listen(eng.sync_engine, "before_cursor_execute", sent)
+        task = asyncio.ensure_future(second())
+        await asyncio.sleep(0.05)
+        assert steps == []
+        await getattr(first, end)()
+        await task
+    finally:
+        await first.close()
+        await eng.dispose()
+    assert steps[:2] == [end, "begin"]
+
+
+async def test_read_session_neither_waits_for_a_writer_nor_writes(tmp_path: Path) -> None:
+    """A read-only session reads the last commit while a write transaction is open, in every
+    transaction of the session, and refuses to write."""
+    eng = await _table(tmp_path / "reads.sqlite")
+    factory = db_engine.create_session_factory(eng)
+    count = text("SELECT count(*) FROM t")
+    row = table("t", column("x"))
+    try:
+        async with factory() as writer, db_engine.read_session(factory) as reader:
+            await writer.execute(insert(row).values(x=1))
+            for _ in range(2):  # the second transaction of the session reads only as well
+                assert await asyncio.wait_for(reader.scalar(count), 2) == 0
+                await reader.commit()
+            await writer.commit()
+            assert await reader.scalar(count) == 1
+            with pytest.raises(db_engine.ReadOnlyTransactionError):
+                await reader.execute(insert(row).values(x=2))
+    finally:
+        await eng.dispose()

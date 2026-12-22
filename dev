@@ -48,7 +48,9 @@ if [ -z "$w" ]; then w=$(( $(nproc) * 2 / 3 )); if [ "$w" -gt 4 ]; then w=4; fi;
 if [ "$w" -lt 1 ]; then w=1; fi
 if [ "$w" -gt 1 ]; then xdist="-n $w --dist worksteal"; else xdist="-p no:xdist"; fi
 echo "pytest workers: $w" >&2'
-cmd_py_test() { py "uv sync --frozen --extra dev -q && $PY_WORKERS && uv run --frozen pytest -q \$xdist ${*:-}"; }
+# /tmp (the tests' SQLite files and repositories) is in memory, like the PostgreSQL of py-test-pg:
+# every commit is an fsync, and suites sharing one disk made each other wait up to a second for it.
+cmd_py_test() { PY_ARGS+=(--tmpfs /tmp:exec); py "uv sync --frozen --extra dev -q && $PY_WORKERS && uv run --frozen pytest -q \$xdist ${*:-}"; }
 cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format --check src tests ../tests/e2e ../tools/notices && uv run --frozen mypy src ../tools/notices"; }
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {

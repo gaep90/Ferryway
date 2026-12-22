@@ -52,6 +52,7 @@ from starlette.websockets import WebSocket
 from ferryway_central.channel import identity, protocol, renewal
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import Certificate, CertificateStatus, Node, NodeStatus
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.runtime import Runtime
@@ -182,7 +183,7 @@ class ChannelSession:
 
     async def _run(self) -> None:
         await self.websocket.accept()
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             found = await identity.identify(db, self.fingerprint, utcnow())
             await db.commit()
         if isinstance(found, identity.Refusal):

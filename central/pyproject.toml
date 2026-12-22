@@ -43,6 +43,8 @@ packages = ["src/ferryway_central"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# The temporary directories of passed tests are removed at once (/tmp is in memory in ./dev).
+tmp_path_retention_policy = "failed"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 # Slow simulations are left out by default; "-m slow" (given after these options) runs them.
