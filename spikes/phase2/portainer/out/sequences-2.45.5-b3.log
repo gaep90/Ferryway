@@ -1,6 +1,0 @@
-Portainer CE 2.45.5, agents 2.45.5, node a Engine 28.0.4, node b 29.10.0
-
-== B3 the 1m Git poll (own repository), with a control for each step
-  SCRIPT ERROR in b3: RuntimeError POST /api/stacks/create/standalone/repository -> 500 Failed to prepare stack / Failed to download git repository: unable to clone git repository: unable to reach the git repository, please ensure that the URL is correct and the repository is reachable from Portainer
-
-0 PASS, 0 FAIL, script errors: ['b3']

@@ -153,7 +153,7 @@ def k3():
     t = time.time()
     th, _ = background(lambda: m.start(s["Id"], "a"))
     time.sleep(1)
-    bt, box = background(lambda: backup(PASSWORD))
+    bt, box = background(lambda: lab.call("POST", "/api/backup", {"password": PASSWORD}, raw=True))
     time.sleep(1)
     st, _, w = lab.call("POST", "/api/tags", {"name": "t-wait"})
     say(f"  a small write sent after the backup call: {st} after {w:.1f}s")

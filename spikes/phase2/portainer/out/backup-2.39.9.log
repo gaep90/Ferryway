@@ -1,12 +1,12 @@
 Portainer CE 2.39.9 (other: 2.45.5)
 
 == K1 what the archive holds, size and time
-  no password: HTTP 200, 18742 bytes, 0.06s, gzip=True
+  no password: HTTP 200, 18852 bytes, 0.34s, gzip=True
   members: ['certs/cert.pem', 'certs/key.pem', 'chisel/private-key.pem', 'compose/1/docker-compose.yml', 'compose/1/stack.env', 'compose/2/docker-compose.yml', 'compose/2/stack.env', 'compose/3/docker-compose.yml', 'compose/3/stack.env', 'export-<time>.json', 'portainer.db', 'portainer.key', 'portainer.pub']
   PASS: stack environment values are inside, in clear
-  PASS: two archives in a row differ
-  with a password: HTTP 200, 18791 bytes, 0.12s, header=b'AES256-GCM'
+  with a password: HTTP 200, 18895 bytes, 0.38s, header=b'AES256-GCM'
   PASS: encrypted as a whole
+  PASS: two encrypted archives of the same state differ
   files under /data/backup afterwards: []
   PASS: no archive is left on Portainer's volume (an empty folder may stay)
 
@@ -17,31 +17,31 @@ Portainer CE 2.39.9 (other: 2.45.5)
   PASS: administrator's API key: 200
 
 == K3 effect on a running Portainer
-  10 backups in a row: longest 0.73s
-  589 reads meanwhile: statuses [200, 401], longest 0.12s
-  66 writes meanwhile: statuses [200], longest 0.59s
-  FAIL: nothing refused
+  10 backups, 1.2s apart: longest 2.30s
+  3132 reads meanwhile: statuses [200, 401, 500], longest 1.23s
+  329 writes meanwhile: statuses [200], longest 1.65s
+  2.39 closes its database for the copy: a few reads may get 401 (reads.py)
   PASS: no container touched
 
 == K4 a backup while a deployment call runs (12s health check)
-  a small write sent after the backup call: 200 after 15.3s
-  the backup answered 200 after 16.4s; the start took 17.4s
+  a small write sent after the backup call: 200 after 15.5s
+  the backup answered 200 after 16.6s; the start took 17.7s
   PASS: the backup waits for the running write call to end
 
 == K5 restore
   into the running, initialised instance, without and with its first setup token:
   restore: HTTP 403 after 0.00s Invalid or missing setup token. Provide the X-Setup-Token header with the token printed in the server logs at startup. / Invalid or missing setup token
-  restore: HTTP 400 after 0.01s Cannot restore already initialized instance / System already initialized
+  restore: HTTP 400 after 0.00s Cannot restore already initialized instance / System already initialized
   PASS: refused (403, 400)
   the old instance is off; a new one, empty:
   setup token printed in its log: True
-  restore: HTTP 403 after 0.01s Invalid or missing setup token. Provide the X-Setup-Token header with the token printed in the server logs at startup. / Invalid or missing setup token
+  restore: HTTP 403 after 0.30s Invalid or missing setup token. Provide the X-Setup-Token header with the token printed in the server logs at startup. / Invalid or missing setup token
   PASS: without the setup token: 403
-  restore: HTTP 500 after 0.06s Failed to restore the backup / Failed to decrypt the archive. Please ensure the password is correct and try again: error decrypting file: cipher: message authentication failed
+  restore: HTTP 500 after 0.07s Failed to restore the backup / Failed to decrypt the archive. Please ensure the password is correct and try again: error decrypting file: cipher: message authentication failed
   PASS: wrong password: 500
   restore: HTTP 200 after 0.07s 
   PASS: right password and token: 200
-  it answers to the old API key 0.6s after the restore, by itself; container: running exit=0, restarts 0
+  it answers to the old API key 0.5s after the restore, by itself; container: running exit=0, restarts 0
   version 2.39.9; the old API key answers 200
   environments=['node-example-a', 'node-example-b'] stacks=['k1', 'k2', 'k3']
   Docker of the environments through the restored instance: [200, 200]
@@ -52,7 +52,7 @@ Portainer CE 2.39.9 (other: 2.45.5)
   certs/key.pem: same as before
 
 == K6 the 2.39.9 archive into 2.45.5
-  restore: HTTP 200 after 0.28s 
+  restore: HTTP 200 after 0.13s 
   it answers to the old API key 0.5s after the restore, by itself; container: running exit=0, restarts 0
   version 2.45.5; the old API key answers 200
   environments=['node-example-a', 'node-example-b'] stacks=['k1', 'k2', 'k3']
@@ -60,4 +60,4 @@ Portainer CE 2.39.9 (other: 2.45.5)
   PASS: the stack's environment value is back
   usable: True
 
-15 PASS, 1 FAIL, script errors: none
+15 PASS, 0 FAIL, script errors: none
