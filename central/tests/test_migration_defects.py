@@ -33,7 +33,7 @@ from tests.test_migration_flow import (  # noqa: F401  (fixtures)
 
 
 def ended(env: Env, mid: str) -> bool:
-    return env.get(mid)["state"] not in ("switching", "rolling_back")
+    return env.state(mid) not in ("switching", "rolling_back")
 
 
 def the_row(env: Env) -> StackMigration:
@@ -202,7 +202,7 @@ def test_no_create_while_the_old_node_does_not_answer(
         away = {n.na.node_id}
         monkeypatch.setattr(runtime.channels, "get", lambda w: None if str(w) in away else real(w))
         go_on(env, mid)
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolling_back", 40)
+        pump(n.agents, lambda: env.state(mid) == "rolling_back", 40)
         assert env.get(mid)["failure_reason"] == "origin_unreachable"
         assert not n.b.of_type("restore.stack.recreate")
         away.clear()
@@ -361,7 +361,7 @@ def test_the_checks_name_a_volume_added_after_the_precopy(env: Env) -> None:
         def check() -> dict[str, Any]:
             r = env.client.post(f"/api/v1/migrations/{mid}/check")
             assert r.status_code == 202, r.text
-            pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+            pump(n.agents, lambda: env.state(mid) == "precopied", 30)
             return accept_all(env, mid)
 
         body = check()
@@ -375,7 +375,7 @@ def test_the_checks_name_a_volume_added_after_the_precopy(env: Env) -> None:
         assert (r.status_code, r.json()["code"]) == (409, "items_changed"), r.text
         r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 40)
+        pump(n.agents, lambda: env.state(mid) == "precopied", 40)
         body = env.get(mid)
         assert "items.changed" not in {f"{r['check']}.{r['outcome']}" for r in body["checks"]}
         assert body["can"]["switch"]

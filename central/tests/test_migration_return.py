@@ -92,7 +92,7 @@ def test_the_return_brings_the_data_back(env: Env) -> None:
         assert env.get(mid)["can"]["return"]
         r = go_back(env, mid)
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 40)
+        pump(n.agents, lambda: env.state(mid) == "returned", 40)
         assert order(env, n, mid) == [
             "b:stack.stop",
             "b:migration.copy",
@@ -137,7 +137,7 @@ def test_the_return_without_the_data(env: Env) -> None:
         mid = seed(env, n)
         r = go_back(env, mid, copy_first=False)
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 40)
+        pump(n.agents, lambda: env.state(mid) == "returned", 40)
         assert order(env, n, mid) == ["b:stack.stop", "a:stack.start"]
         body = env.get(mid)
         assert body["origin_data"] is None and body["return_copy"] is None
@@ -158,7 +158,7 @@ def test_a_failed_copy_starts_the_new_node_again(env: Env, complete: bool | None
         n = Nodes(env, stack, b={"migration.copy": answer})
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         body = env.get(mid)
         assert body["failure_reason"] == "return_copy_failed" and body["failure_step"] == "copy"
         assert order(env, n, mid) == ["b:stack.stop", "b:migration.copy", "b:stack.start"]
@@ -179,7 +179,7 @@ def test_a_failed_restore_starts_the_new_node_again_and_marks_the_old_data(env: 
         n = Nodes(env, stack, a={"restore.data": data_fails})
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         body = env.get(mid)
         assert body["failure_reason"] == "return_data_failed" and body["origin_data"] == "partial"
         assert not n.a.of_type("stack.start") and len(n.b.of_type("stack.start")) == 1
@@ -188,7 +188,7 @@ def test_a_failed_restore_starts_the_new_node_again_and_marks_the_old_data(env: 
         assert r.status_code == 409 and r.json()["code"] == "origin_data_partial", r.text
         n.a.answers["restore.data"] = default_answer
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 40)
+        pump(n.agents, lambda: env.state(mid) == "returned", 40)
         assert env.get(mid)["origin_data"] == "returned"
 
 
@@ -200,7 +200,7 @@ def test_a_start_that_never_reached_the_old_node_goes_back(env: Env) -> None:
         n.a.reject = {"stack.start"}
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         body = env.get(mid)
         assert body["failure_reason"] == "origin_start_failed", body
         assert order(env, n, mid)[-1] == "b:stack.start"
@@ -223,7 +223,7 @@ def test_an_unhealthy_start_on_the_old_node_can_be_repeated(env: Env) -> None:
         n = Nodes(env, stack, a={"stack.start": unhealthy})
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 40)
+        pump(n.agents, lambda: env.state(mid) == "returned", 40)
         body = env.get(mid)
         assert body["origin_healthy"] is False and body["failure_reason"] == "origin_not_healthy"
         assert ("not_restarted", "return_not_healthy") in env.alerts.events
@@ -263,7 +263,7 @@ def test_a_stop_without_an_outcome_leaves_a_way_to_start_again(env: Env) -> None
             headers=step_up(env.c, env.admin.secret),
         )
         assert r.status_code == 200, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 20)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 20)
         body = env.get(mid)
         assert body["failure_reason"] == "return_stop_unknown"
         assert ("not_restarted", "return_stop_unknown") in env.alerts.events
@@ -295,7 +295,7 @@ def test_a_held_stop_that_failed_partway_goes_back(env: Env) -> None:
         n = Nodes(env, stack, b={"stack.stop": partway})
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         assert env.get(mid)["failure_reason"] == "return_stop_failed"
         assert order(env, n, mid) == ["b:stack.stop", "b:stack.start"]
 
@@ -315,7 +315,7 @@ def test_the_new_node_is_lost(env: Env, monkeypatch: pytest.MonkeyPatch) -> None
         assert r.status_code == 409 and r.json()["code"] == "arrival_unreachable", r.text
         r = go_back(env, mid, arrival_lost=True)
         assert r.status_code == 202, r.text
-        pump([n.a], lambda: env.get(mid)["state"] == "returned", 40)
+        pump([n.a], lambda: env.state(mid) == "returned", 40)
         assert order(env, n, mid) == ["a:stack.start"]
         assert where(env) == n.na.node_id
         [claim] = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))
@@ -339,11 +339,11 @@ def test_the_new_node_is_lost_after_a_partial_restore(
         n = Nodes(env, stack, a={"restore.data": data_fails})
         mid = seed(env, n)
         assert go_back(env, mid).status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         lose(env, monkeypatch, n.nb.node_id)
         n.a.answers["restore.data"] = default_answer
         assert go_back(env, mid, arrival_lost=True).status_code == 202
-        pump([n.a], lambda: env.get(mid)["state"] == "returned", 40)
+        pump([n.a], lambda: env.state(mid) == "returned", 40)
         [copy] = n.b.of_type("migration.copy")
         last = n.a.of_type("restore.data")[-1].restore_data
         assert last.snapshot_id == snap("copy" + copy.operation_id) != FINAL_SNAPSHOT
@@ -368,7 +368,7 @@ def test_the_new_node_is_lost_while_stopped_on_both(
         env.c.advance(seconds=31)
         r = post_pumping(env, [n.a], url, {"name": "example", "arrival_lost": True})
         assert r.status_code == 202, r.text
-        pump([n.a], lambda: env.get(mid)["state"] == "rolled_back", 20)
+        pump([n.a], lambda: env.state(mid) == "rolled_back", 20)
         assert open_claims(env) == [(n.nb.node_id, "remnant")]
         away.clear()
         send(n.wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-b-back")))

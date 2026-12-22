@@ -40,7 +40,7 @@ LEDGER = [
 
 
 def ended(env: Env, mid: str) -> bool:
-    return env.get(mid)["state"] not in ("switching", "rolling_back", "precopying", "cleaning")
+    return env.state(mid) not in ("switching", "rolling_back", "precopying", "cleaning")
 
 
 def rows_of(env: Env, mid: str) -> dict[str, dict[str, Any]]:
@@ -65,7 +65,7 @@ def planned(env: Env, n: Nodes, start: Any) -> str:
     """The migration of ``start``'s answer, its checks done and its warnings accepted."""
     assert start.status_code == 201, start.text
     mid = str(start.json()["migration_id"])
-    pump(n.agents, lambda: env.get(mid)["state"] == "ready", 30)
+    pump(n.agents, lambda: env.state(mid) == "ready", 30)
     accept_all(env, mid)
     return mid
 
@@ -73,7 +73,7 @@ def planned(env: Env, n: Nodes, start: Any) -> str:
 def precopy(env: Env, n: Nodes, mid: str) -> str:
     r = env.client.post(f"{URL}/{mid}/precopy")
     assert r.status_code == 202, r.text
-    pump(n.agents, lambda: env.get(mid)["state"] in ("precopied", "failed"), 40)
+    pump(n.agents, lambda: env.state(mid) in ("precopied", "failed"), 40)
     return str(env.get(mid)["state"])
 
 
@@ -125,7 +125,7 @@ def test_a_folder_somebody_filled_is_never_taken_over(env: Env) -> None:
         assert not (env.get(one)["prepared"] or {}).get("binds")
         r = env.client.post(f"{URL}/{one}/retry")
         two = str(r.json()["migration_id"])
-        pump(n.agents, lambda: env.get(two)["state"] == "ready", 30)
+        pump(n.agents, lambda: env.state(two) == "ready", 30)
         assert rows_of(env, two)["binds.not_empty"]["params"]["items"] == [DATA]
 
 
@@ -157,7 +157,7 @@ def test_a_folder_first_written_by_the_switch_is_its_own_after_the_undo(env: Env
         assert (body["prepared"] or {}).get("binds") == [DATA]
 
         assert env.client.post(f"{URL}/{mid}/check").status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 30)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 30)
         found = rows_of(env, mid)
         assert "binds.not_empty" not in found
         assert found["binds.own"]["params"]["items"] == [DATA]
@@ -460,7 +460,7 @@ def test_every_action_is_written_down_with_name_and_address(env: Env) -> None:
         accepted = env.get(mid)["choices"]["accepted"]
         assert accepted
         assert env.client.post(f"{URL}/{mid}/check").status_code == 202
-        pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+        pump(n.agents, lambda: env.state(mid) == "precopied", 30)
         accept_all(env, mid)
         r = env.client.post(f"{URL}/{mid}/switch", json={"name": "example"}, headers=env.up())
         assert r.status_code == 202, r.text
