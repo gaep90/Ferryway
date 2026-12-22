@@ -43,3 +43,164 @@ Portainer CE 2.45.5, agents 2.45.5, node a Engine 28.0.4, node b 29.10.0
   PASS: old anonymous volume no longer attached
 
 == S3 stop in Portainer, then migrate
+  created: id=3 name=s3 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 200 after 1.2s 
+  PASS: Portainer's stop REMOVES the containers (compose down)
+  answer: HTTP 200 after 1.4s 
+    +  0.88s node b: create s3-app-1
+    +  1.38s node b: start s3-app-1
+  record: id=3 name=s3 node=b status=2 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[] volumes=['s3_data'] networks=[] | b: containers=[('s3-app-1', 'running')] volumes=['s3_data'] networks=['s3_default']
+  PASS: a stopped stack is STARTED on b
+  PASS: its record still says 2 (inactive) while it runs
+
+== S4 the deploy on the target fails (port taken on b)
+  created: id=4 name=s4 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 2.3s failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint s4-app-1 (bb092e48d35f8bdadff405fdf1bcb45b36b5eec6650cd8b2c354a63a4758e880): Bind for 0.0.0.0:8088 failed: port is already allocated / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint s4-app-1 (bb092e48d35f8bdadff405fdf1bcb45b36b5eec6650cd8b2c354a63a4758e880): B
+  PASS: migrate answers 500
+    +  1.06s node b: create s4-app-1
+  record: id=4 name=s4 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('s4-app-1', 'exited')] volumes=['s4_data'] networks=['s4_default'] | b: containers=[('s4-app-1', 'created')] volumes=['s4_data'] networks=['s4_default']
+  PASS: the record stays on a
+  PASS: the old containers are untouched
+  PASS: Portainer leaves the half-made stack on b
+  answer: HTTP 409 after 0.1s A stack with the name 's4' is already running on endpoint 'node-example-b' / A stack with the name 's4' is already running on endpoint 'node-example-b'
+  PASS: a retry is refused while those are there
+
+== S5 the source agent does not answer (source stack running)
+  created: id=5 name=s5 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 2.0s failed to remove a stack: compose down operation failed: Error response from daemon: Proxy failure / Failed to remove a stack: compose down operation failed: Error response from daemon: Proxy failure
+  PASS: migrate answers 500
+    +  0.99s node b: create s5-app-1
+    +  1.95s node b: start s5-app-1
+  record: id=5 name=s5 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('s5-app-1', 'running')] volumes=['s5_data'] networks=['s5_default'] | b: containers=[('s5-app-1', 'running')] volumes=['s5_data'] networks=['s5_default']
+  PASS: the stack RUNS ON BOTH nodes, with no end: a=1 b=1
+  PASS: the record still points to a
+  answer: HTTP 409 after 0.1s A stack with the name 's5' is already running on endpoint 'node-example-b' / A stack with the name 's5' is already running on endpoint 'node-example-b'
+  PASS: a retry is refused
+
+== S6 how long the call takes; an answer lost by the client
+  create answered after 0.1s, status 3
+  settled after 17.9s
+  during the call: id=6 name=s6 node=a status=1 env=[] access(users=0,adminOnly=True) git=False webhook=False interval=-
+  PASS: the client gave up after 5s
+  Portainer went on by itself and finished after 16.6s
+  PASS: the call is synchronous and survives a lost client
+
+== S7 git and uploaded-file stacks through migrate
+  created: id=7 name=s7 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  answer: HTTP 200 after 2.0s 
+  PASS: git stack: migrate answers 200
+  record: id=7 name=s7 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  a: containers=[] volumes=['s7_data'] networks=[] | b: containers=[('s7-app-1', 'running')] volumes=['s7_data'] networks=['s7_default']
+  PASS: git link kept
+  PASS: webhook kept
+  answer: HTTP 204 after 0.0s 
+    +  3.17s node b: create 4c6d342220e7_s7-app-1
+    +  3.94s node b: die s7-app-1
+    +  4.04s node b: destroy s7-app-1
+    +  4.42s node b: start s7-app-1
+  PASS: after a commit the webhook redeploys on b, nothing on a
+  answer: HTTP 200 after 4.3s 
+  PASS: uploaded-file stack: migrate answers 200
+  record: id=8 name=s7up node=b status=1 env=['GREETING'] access(users=0,adminOnly=True) git=False webhook=False interval=-
+  a: containers=[] volumes=['s7up_data'] networks=[] | b: containers=[('s7up-app-1', 'running')] volumes=['s7up_data'] networks=['s7up_default']
+
+== S8 a held stack whose Portainer record stays on the old node: Git updates
+  created: id=9 name=s8 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  answer: HTTP 204 after 0.0s 
+    +  3.28s node a: create a3fe2a874135_s8-app-1
+    +  3.32s node a: destroy s8-app-1
+    +  4.12s node a: start s8-app-1
+  record: id=9 name=s8 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  a: containers=[('s8-app-1', 'running')] volumes=['s8_data'] networks=['s8_default'] | b: containers=[] volumes=[] networks=[]
+  PASS: HAZARD: the webhook STARTS the held stack on a again
+  created: id=10 name=s8p node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=False interval=1m
+  no start within 100s
+  FAIL: HAZARD: the 1m Git poll STARTS the held stack on a again
+
+== S9 migrate while a stopped container of that project is on the target
+  created: id=11 name=s9 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 409 after 0.2s A stack with the name 's9' is already running on endpoint 'node-example-b' / A stack with the name 's9' is already running on endpoint 'node-example-b'
+  PASS: refused: any container, even stopped, counts
+  so the call cannot adopt a stack that already runs on b
+
+== A1 associate + start instead of migrate (held stack, git with webhook)
+  created: id=12 name=a1 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  answer: HTTP 200 after 0.0s 
+  PASS: associate answers 200 on a live, known environment
+  PASS: associate touched no container on either node
+  record: id=12 name=a1 node=b status=2 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  answer: HTTP 200 after 4.7s 
+  PASS: start answers 200
+    +  3.35s node b: create a1-app-1
+    +  5.39s node b: start a1-app-1
+  record: id=12 name=a1 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  a: containers=[('a1-app-1', 'exited')] volumes=['a1_data'] networks=['a1_default'] | b: containers=[('a1-app-1', 'running')] volumes=['a1_data'] networks=['a1_default']
+  PASS: the old containers are INTACT on a
+  PASS: runs on b only
+  PASS: the filled volume was adopted on b
+  PASS: access control kept
+  PASS: git, webhook kept
+    +  4.07s node b: create 31fc36c2e230_a1-app-1
+    +  5.54s node b: die a1-app-1
+    +  5.57s node b: destroy a1-app-1
+    +  6.56s node b: start a1-app-1
+  PASS: after a commit the webhook redeploys on b, nothing on a
+
+== A2 rollback of A1
+  answer: HTTP 200 after 0.0s 
+  PASS: associate back answers 200
+  record: id=12 name=a1 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=True webhook=True interval=-
+  a: containers=[('a1-app-1', 'running')] volumes=['a1_data'] networks=['a1_default'] | b: containers=[] volumes=['a1_data'] networks=['a1_default']
+  PASS: the SAME old containers run again
+  PASS: container layer kept
+  PASS: anonymous volume kept
+  PASS: the record says active on a
+  answer: HTTP 200 after 2.5s 
+  PASS: Portainer manages it
+
+== A3 associate + start when the deploy fails, then again
+  created: id=13 name=a3 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 5.2s Unable to start stack / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint a3-app-1 (09cc88ebebd8b779489c72103a8f257b08d7d53418b8adb3904214b62947bed5): B
+  PASS: start answers 500
+  record: id=13 name=a3 node=b status=4 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('a3-app-1', 'exited')] volumes=['a3_data'] networks=['a3_default'] | b: containers=[('a3-app-1', 'created')] volumes=['a3_data'] networks=['a3_default']
+  PASS: the old containers are intact
+  start again without cleaning up:
+  answer: HTTP 409 after 0.0s Unable to start stack / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint a3-app-1 (09cc88ebebd8b779489c72103a8f257b08d7d53418b8adb3904214b62947bed5): B
+  start again after removing the leftovers:
+  answer: HTTP 409 after 0.0s Unable to start stack / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint a3-app-1 (09cc88ebebd8b779489c72103a8f257b08d7d53418b8adb3904214b62947bed5): B
+  associate again, then start:
+  answer: HTTP 200 after 3.0s 
+  PASS: associate resets the error state; start works
+  record: id=13 name=a3 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('a3-app-1', 'exited')] volumes=['a3_data'] networks=['a3_default'] | b: containers=[('a3-app-1', 'running')] volumes=['a3_data'] networks=['a3_default']
+
+== A4 a lost start answer; associate back while the start still runs
+  answer: HTTP 0 after 4.0s 
+  PASS: the client gave up after 4s
+  during the start: id=14 name=a4 node=b status=2 env=[] access(users=0,adminOnly=True) git=False webhook=False interval=-
+  associated back at once: id=14 name=a4 node=a status=2 env=[] access(users=0,adminOnly=True) git=False webhook=False interval=-
+  the start finished after 25.2s: id=14 name=a4 node=b status=1 env=[] access(users=0,adminOnly=None) git=False webhook=False interval=-
+  PASS: HAZARD: a running start overwrites the record: settle it before associating back
+
+== M1 migrate only at the final confirmation (temporary stack on b until then)
+  created: id=15 name=m1 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  PASS: before the confirmation a is intact
+  answer: HTTP 200 after 4.5s 
+  PASS: migrate answers 200
+    +  1.23s node b: die m1-app-1
+    +  1.33s node b: destroy m1-app-1
+    +  3.74s node b: create m1-app-1
+    +  4.93s node b: start m1-app-1
+    +  5.14s node a: destroy m1-app-1
+  second stop at the confirmation: 3.7s (one small container)
+  record: id=15 name=m1 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[] volumes=['m1_data'] networks=[] | b: containers=[('m1-app-1', 'running')] volumes=['m1_data'] networks=['m1_default']
+  PASS: named volume kept
+  PASS: the new node's container layer is LOST
+  PASS: its anonymous volume is detached
+
+61 PASS, 1 FAIL, script errors: none

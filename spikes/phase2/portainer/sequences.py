@@ -13,19 +13,19 @@ lab = m.lab
 USERPASS = secret("lab-git-" + uuid.uuid4().hex)
 
 
-def push(files, text):
+def push(files, text, work="work"):
     """Commit ``files`` ({path: content}) and a changed note."""
     for path, content in {**files, "note": text}.items():
         run("docker", "exec", "-i", f"{lab.p}-git", "sh", "-c",
-            f"mkdir -p /srv/work/$(dirname {path}) && cat > /srv/work/{path}",
+            f"mkdir -p /srv/{work}/$(dirname {path}) && cat > /srv/{work}/{path}",
             stdin=content.encode())  # fmt: skip
     run("docker", "exec", f"{lab.p}-git", "sh", "-c",
-        "cd /srv/work && git add -A && git commit -qm lab && git push -q origin HEAD:main")  # fmt: skip
+        f"cd /srv/{work} && git add -A && git commit -qm lab && git push -q origin HEAD:main")  # fmt: skip
 
 
-def git(name, auto, locked=False, **extra):
+def git(name, auto, locked=False, repo="app", **extra):
     body = {
-        "Name": name, "RepositoryURL": f"http://{lab.p}-git{':81' if locked else ''}/cgi-bin/git/app.git",
+        "Name": name, "RepositoryURL": f"http://{lab.p}-git{':81' if locked else ''}/cgi-bin/git/{repo}.git",
         "RepositoryReferenceName": "refs/heads/main", "ComposeFile": "docker-compose.yml",
         "Env": [{"name": "GREETING", "value": "invented-value-one"}], "AutoUpdate": auto, **extra,
     }  # fmt: skip
@@ -47,8 +47,9 @@ def webhook(hook):
 
 
 def set_auto(sid, auto):
-    """``POST /stacks/{id}/git`` with everything as read, only AutoUpdate changed. The saved
-    password is not readable: it is sent empty, Portainer keeps the one it has."""
+    """``POST /stacks/{id}/git`` with everything as read, only AutoUpdate changed. 2.45: the
+    Git source is named by id, its login is not touched. 2.39: the saved password is not
+    readable, it is sent empty and Portainer keeps the one it has."""
     s = lab.stack(sid)
     g = s["GitConfig"]
     login = g.get("Authentication") or {}
@@ -58,6 +59,9 @@ def set_auto(sid, auto):
         "RepositoryAuthentication": bool(login), "RepositoryUsername": login.get("Username", ""),
         "RepositoryPassword": "",
     }  # fmt: skip
+    if s.get("GitSourceId"):
+        body |= {"SourceID": s["GitSourceId"]}
+    say(f"  named by source id: {bool(s.get('GitSourceId'))}")
     return m.answer(lab.call("POST", f"/api/stacks/{sid}/git?endpointId={s['EndpointId']}", body))
 
 
@@ -121,15 +125,45 @@ def b2():
 
 
 def b3():
-    head("B3 the 1m Git poll, suspended")
-    push({"docker-compose.yml": m.git_compose("b3-one")}, "b3-one")
-    sid = git("b3", {"Interval": "1m"})
-    check(set_auto(sid, None) == 200, "suspend answers 200")
+    head("B3 the 1m Git poll (own repository), with a control for each step")
+    run("docker", "exec", f"{lab.p}-git", "sh", "-c",
+        "cd /srv && git init -q --bare git/poll.git && git clone -q git/poll.git workpoll 2>/dev/null")  # fmt: skip
+
+    def commit(text):
+        push({"docker-compose.yml": m.git_compose(text)}, text, work="workpoll")
+        return time.time()
+
+    def started(node, since, seconds=130):
+        end = time.time() + seconds
+        while time.time() < end:
+            if any(e == node and a == "start" for _, e, a, _ in lab.timeline("b3", since)):
+                return True
+            time.sleep(2)
+        return False
+
+    commit("b3-one")
+    sid = git("b3", {"Interval": "1m"}, repo="poll")
+    src = lab.stack(sid).get("GitSourceId")
+    if src:
+        check(not started("a", commit("b3-zero")),
+              "2.45: an interval sent with the stack starts no poll (the source has none)")  # fmt: skip
+        lab.must("PUT", f"/api/gitops/sources/{src}", {"interval": "1m"})
+        say("  interval set on the Git source")
+    check(started("a", commit("b3-two")), "control: the poll redeploys a running stack after a commit")
     lab.hold("a", "b3")
-    push({"docker-compose.yml": m.git_compose("b3-two")}, "b3-two")
-    t = time.time()
-    time.sleep(100)
-    check(not lab.timeline("b3", t), "no start within 100s")
+    check(started("a", commit("b3-three")), "HAZARD: the poll STARTS a held stack on the old node")
+    lab.hold("a", "b3")
+    set_auto(sid, None)
+    if src:
+        check(started("a", commit("b3-four")),
+              "2.45: AutoUpdate null alone does NOT stop the poll (it belongs to the source)")  # fmt: skip
+        lab.hold("a", "b3")
+    old = [r["id"] for r in lab.ps("a", "b3")]
+    check(m.answer(m.associate(sid, "a")) == 200, "associate to its OWN environment, not running: 200")
+    say(f"  record: {lab.show(lab.stack(sid))}")
+    check([r["id"] for r in lab.ps("a", "b3")] == old, "that call touched no container")
+    t = commit("b3-five")
+    check(not started("a", t) and not started("b", t, 1), "AutoUpdate null + inactive record: no start in 130s")
 
 
 def b4():
@@ -145,6 +179,20 @@ def b4():
     check(lab.running("b", "b4") == 2, "both files' services run on b")
     out = lab.d("b", "exec", "b4-app-1", "printenv", "FROM_FILE", ok=False)
     check(out == "yes", "the env_file was read")
+
+
+def b5():
+    head("B5 after a move: DELETE of the stack with the OLD node's environment id")
+    sid = m.new("b5")
+    old = lab.hold("a", "b5")
+    m.associate(sid, "b")
+    check(m.answer(m.start(sid, "b")) == 200, "start on b answers 200")
+    m.answer(lab.call("DELETE", f"/api/stacks/{sid}?endpointId={lab.env['a']}"))
+    say(f"  record: {lab.stack(sid)}" if "gone" in lab.stack(sid) else f"  record: {lab.show(lab.stack(sid))}")
+    say(f"  {lab.states('b5')}")
+    check("gone" in lab.stack(sid), "HAZARD: the live stack's record is deleted")
+    check(lab.running("b", "b5") == 1, "its containers still run on b, now unknown to Portainer")
+    check(not [r for r in lab.ps("a", "b5") if r["id"] in old], "the old containers are deleted on a")
 
 
 def m2():
@@ -201,7 +249,7 @@ if __name__ == "__main__":
             "python:3.13-alpine", "sh", "/gitserver.sh", "/gitserver2.py")  # fmt: skip
         wait(lambda: run("docker", "exec", f"{lab.p}-git", "ls", "/srv/ready"), 90, "git server")
         only = sys.argv[2:]
-        for fn in (b1, b2, b3, b4, m2, m3, m4):
+        for fn in (b1, b2, b3, b4, b5, m2, m3, m4):
             if only and fn.__name__ not in only:
                 continue
             try:

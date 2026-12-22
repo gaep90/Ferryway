@@ -269,16 +269,7 @@ def s8():
     lab.say_timeline("s8", t)
     after(sid, "s8")
     check(lab.running("a", "s8") == 1, "HAZARD: the webhook STARTS the held stack on a again")
-    sid = git_stack("s8p", {"Interval": "1m"})
-    lab.hold("a", "s8p")
-    git_push("four")
-    t = time.time()
-    try:
-        wait(lambda: lab.running("a", "s8p") == 1, 100, "the poll")
-    except RuntimeError:
-        say("  no start within 100s")
-    lab.say_timeline("s8p", t)
-    check(lab.running("a", "s8p") == 1, "HAZARD: the 1m Git poll STARTS the held stack on a again")
+    say("  the Git poll: sequences.py, B3")
 
 
 def s9():

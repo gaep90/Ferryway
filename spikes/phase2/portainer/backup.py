@@ -61,16 +61,13 @@ def restore(archive, password="", token=""):
 
 
 def restored(name, version):
-    """The restored instance: it stopped by itself; started again it must be the old one."""
+    """The restored instance, without touching its container: does it answer as the old one?"""
     c = f"{lab.p}-{name}"
+    t = time.time()
     try:
-        wait(lambda: state(name).startswith("exited"), 40, "Portainer to stop")
-        say(f"  after the restore the container is: {state(name)}")
-        run("docker", "start", c)
-    except RuntimeError:
-        say(f"  the container did not stop: {state(name)}")
-    try:
-        lab.attach(name)
+        wait(lambda: lab.call("GET", "/api/endpoints")[0] == 200, 40, "the old API key")
+        say(f"  it answers to the old API key {time.time() - t:.1f}s after the restore, by itself; "
+            f"container: {state(name)}, restarts {run('docker', 'inspect', '-f', '{{.RestartCount}}', c)}")  # fmt: skip
     except RuntimeError:
         say(f"  it does not come up: {state(name)}")
         for line in run("docker", "logs", "--tail", "3", c, ok=False).splitlines():
@@ -103,9 +100,10 @@ def k1():
     st, enc, took = backup(PASSWORD)
     say(f"  with a password: HTTP {st}, {len(enc)} bytes, {took:.2f}s, header={enc[:10]!r}")
     check(enc[:2] != bytes([31, 139]) and m.ENV["GREETING"].encode() not in enc, "encrypted as a whole")
-    left = run("docker", "run", "--rm", "-v", f"{lab.p}-portainer-data:/d", "alpine:3.22", "ls", "/d")
-    say(f"  /data afterwards: {left.split()}")
-    check("backup" not in left.split(), "no archive is left on Portainer's volume")
+    left = run("docker", "run", "--rm", "-v", f"{lab.p}-portainer-data:/d", "alpine:3.22",
+               "find", "/d/backup", "-type", "f")  # fmt: skip
+    say(f"  files under /data/backup afterwards: {left.split()}")
+    check(not left, "no archive is left on Portainer's volume (an empty folder may stay)")
     return enc
 
 
@@ -163,8 +161,10 @@ def k3():
 
 def k5(archive):
     head("K5 restore")
-    say("  into the running, initialised instance:")
-    check(restore(archive, PASSWORD) == 400, "refused with 400")
+    say("  into the running, initialised instance, without and with its first setup token:")
+    first = restore(archive, PASSWORD)
+    second = restore(archive, PASSWORD, lab.token("portainer"))
+    check(first in (400, 403) and second == 400, f"refused ({first}, {second})")
     run("docker", "stop", f"{lab.p}-portainer")
     say("  the old instance is off; a new one, empty:")
     token = lab.portainer("fresh")
