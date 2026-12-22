@@ -14,11 +14,13 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
+from ferryway_central.api import destinations as destinations_api
 from ferryway_central.db.models import AuditEntry
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.destinations import supervisor
 from tests import fake_tools
 from tests.agents import add_node, wait_until
+from tests.conftest import PG_URL
 from tests.destinations_fixtures import (
     Env,
     add_stack,
@@ -1278,4 +1280,57 @@ def test_a_disabled_destination_without_repositories_is_removed_from_the_catalog
     )
     assert r.status_code == 200, r.text
     assert r.json()["repositories"] == 0 and r.json()["copies"] == 0
+    assert env.client.get("/api/v1/destinations").json() == []
+
+
+@pytest.mark.skipif(not PG_URL, reason="SQLite runs one writing request at a time")
+def test_a_destination_enabled_meanwhile_is_not_removed_from_the_catalog(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another administrator enables it after the removal read the row: the removal looks at
+    the row again once it holds it."""
+    dest = create_destination(env, local_form(env.work / "nas"))
+    url = f"/api/v1/destinations/{dest['id']}"
+    r = env.client.patch(url, json={"enabled": False}, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 200, r.text
+    locked = destinations_api._locked_repositories
+
+    async def enabled_first(db: Any, row: Destination) -> list[uuid.UUID]:
+        async with env.runtime.session_factory() as other:
+            other_row = await other.get(Destination, row.id)
+            assert other_row is not None
+            other_row.enabled = True
+            await other.commit()
+        return await locked(db, row)
+
+    monkeypatch.setattr(destinations_api, "_locked_repositories", enabled_first)
+    r = env.client.post(
+        f"{url}/forget",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert (r.status_code, r.json().get("code")) == (409, "destination_not_disabled"), r.text
+    assert [d["enabled"] for d in env.client.get("/api/v1/destinations").json()] == [True]
+
+
+def test_a_change_of_a_destination_removed_meanwhile_is_not_found(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The destination goes while the change's test runs: a 404, nothing saved."""
+    dest = create_destination(env, local_form(env.work / "nas"))
+    url = f"/api/v1/destinations/{dest['id']}"
+    r = env.client.patch(url, json={"enabled": False}, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 200, r.text
+    tested = destinations_api.probe.probe
+
+    async def removed_first(*args: Any) -> Any:
+        async with env.runtime.session_factory() as other:
+            row = await other.get(Destination, uuid.UUID(dest["id"]))
+            await other.delete(row)
+            await other.commit()
+        return await tested(*args)
+
+    monkeypatch.setattr(destinations_api.probe, "probe", removed_first)
+    r = env.client.patch(url, json={"enabled": True}, headers=step_up(env.c, env.admin.secret))
+    assert r.status_code == 404, r.text
     assert env.client.get("/api/v1/destinations").json() == []

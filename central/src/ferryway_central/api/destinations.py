@@ -255,6 +255,20 @@ async def _get(db: Db, destination_id: UUID) -> Destination:
     return row
 
 
+async def _get_locked(db: Db, destination_id: UUID) -> Destination:
+    """The row as it is now, locked (PostgreSQL) until the commit: another request may have
+    changed or removed it since :func:`_get`. Taken after the repositories' row locks."""
+    row = await db.scalar(
+        select(Destination)
+        .where(Destination.id == destination_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise DestinationError("destination not found", code="not_found", status=404)
+    return row
+
+
 async def _name_free(db: Db, name: str, own: UUID | None) -> None:
     other = await db.scalar(select(Destination).where(Destination.name == name))
     if other is not None and other.id != own:
@@ -544,7 +558,7 @@ async def update_destination(
             "the destination's repositories are not found with the new settings; nothing was saved",
             code=code,
         )
-    row = await _get(db, destination_id)
+    row = await _get_locked(db, destination_id)
     if restart_needed:
         try:
             await _in_use(db, row.id)  # again, after the test
@@ -794,7 +808,8 @@ async def forget_destination(
     catalogue is linked to it and while work uses it."""
     target = f"destination:{destination_id}"
     try:
-        row = await _get(db, destination_id)
+        repo_ids = await _locked_repositories(db, await _get(db, destination_id))
+        row = await _get_locked(db, destination_id)  # another request may have enabled it
         if body.name != row.name:
             raise DestinationError(
                 "type the destination name exactly to confirm", code="name_mismatch", status=422
@@ -804,7 +819,6 @@ async def forget_destination(
                 "only a disabled destination can be removed from the catalog: disable it first",
                 code="destination_not_disabled",
             )
-        repo_ids = await _locked_repositories(db, row)
         await _no_linked_stack(db, row)
         await _not_busy(db, row.id, repo_ids)
     except DestinationError as err:
