@@ -29,7 +29,7 @@ import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
-import { MIGRATION_PARENT_TYPES } from "@/lib/migrations";
+import { childFailureKeys, failureKey, MIGRATION_PARENT_TYPES, migrationsApi } from "@/lib/migrations";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
@@ -60,6 +60,15 @@ let emptyAfterEnd = 0;
 const level = ref<LogLevel>("info");
 const follow = ref(true);
 const logBox = ref<HTMLElement | null>(null);
+
+/** The two nodes of the operation's migration, for the texts that name them (read once). */
+const migrationNodes = ref<{ id: string; from: string; to: string } | null>(null);
+async function loadMigrationNodes() {
+  const mid = op.value?.migration_id;
+  if (!mid || !op.value?.failure_reason || migrationNodes.value?.id === mid) return;
+  const m = await migrationsApi.get(mid, { background: true }).catch(() => null);
+  migrationNodes.value = { id: mid, from: m?.from_node_name ?? "–", to: m?.to_node_name ?? "–" };
+}
 
 const active = computed(() => !!op.value && isActive(op.value.state));
 // The agent's result makes a backup final; the central's own steps (metadata snapshot, close)
@@ -95,6 +104,7 @@ async function load(run: PollRun = { background: false }) {
     op.value = await activityApi.get(id.value, { background: run.background });
     loadError.value = "";
     stale.value = false;
+    void loadMigrationNodes();
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) notFound.value = true;
     else if (op.value) stale.value = true;
@@ -156,7 +166,10 @@ const steps = computed(() => {
   );
 });
 /** A step message: the central's codes translated, a node's own detail shown as it came. */
-function stepMessage(message: string | null): string {
+function stepMessage(message: string | null, step = ""): string {
+  if (message && isMigrationStretch(op.value?.type) && te(failureKey(message, step))) {
+    return t(failureKey(message, step), { from: migrationNodes.value?.from ?? "–", to: migrationNodes.value?.to ?? "–" });
+  }
   return stepTexts(message)
     .map((p) => {
       if (p.kind === "step") return t(`activity.steps.messages.${p.key}`, { value: p.value });
@@ -190,9 +203,22 @@ const reason = computed(() => {
   if (op.value?.type === "destination.change" && te(`activity.changeReasons.${code}`)) {
     return t(`activity.changeReasons.${code}`);
   }
+  // A stretch of a migration and the operations it sends to the nodes have their own codes; an
+  // operation of a restore shares the agent's (phase 2). A backup keeps the backup's texts.
+  if (op.value?.migration_id && op.value.type !== "backup") {
+    const names = { from: migrationNodes.value?.from ?? "–", to: migrationNodes.value?.to ?? "–" };
+    if (isMigrationStretch(op.value.type)) {
+      const failed = op.value.steps.find((s) => s.state === "failed")?.name;
+      const key = failureKey(code, failed);
+      if (te(key)) return t(key, names);
+    }
+    const key = childFailureKeys(code).find((k) => te(k));
+    if (key) return t(key, names);
+  }
   const maintenanceKey = reasonCodeKey(code);
   if (maintenanceKey && !isKnownReason(code)) return t(maintenanceKey);
-  return isKnownReason(code) ? t(`activity.reasons.${code}`) : code;
+  if (isKnownReason(code)) return t(`activity.reasons.${code}`);
+  return te(`migration.childFailures.${code}`) ? t(`migration.childFailures.${code}`) : code;
 });
 const result = computed(() => op.value?.result ?? null);
 const unreadable = computed(() => result.value?.unreadable ?? []);
@@ -360,7 +386,7 @@ async function onClosed() {
             <span class="w-40 font-medium">{{ stepLabel(s.name) }}</span>
             <UiBadge :tone="stateLook(s.state).tone" :icon="stateLook(s.state).icon">{{ t(`activity.steps.states.${s.state}`) }}</UiBadge>
             <span v-if="s.duration_s !== null" class="text-muted-foreground">{{ shortDuration(s.duration_s) }}</span>
-            <span v-if="s.message" class="w-full text-foreground-soft sm:w-auto">{{ stepMessage(s.message) }}</span>
+            <span v-if="s.message" class="w-full text-foreground-soft sm:w-auto">{{ stepMessage(s.message, s.name) }}</span>
           </li>
         </ol>
       </section>

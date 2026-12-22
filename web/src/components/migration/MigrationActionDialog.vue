@@ -25,9 +25,11 @@ const props = withDefaults(
     stepUp?: boolean;
     stepUpSummary?: string;
     danger?: boolean;
+    /** The button that closes the dialog without doing anything ("Cancel" by default). */
+    dismissLabel?: string;
     testid?: string;
   }>(),
-  { typedName: false, stepUp: false, stepUpSummary: "", danger: false, testid: "migration-action" },
+  { typedName: false, stepUp: false, stepUpSummary: "", danger: false, dismissLabel: "", testid: "migration-action" },
 );
 const emit = defineEmits<{ done: [] }>();
 const { t } = useI18n();
@@ -89,8 +91,9 @@ const withCode = (code: string) => props.action(typed.value.trim(), code);
         spellcheck="false"
         :data-testid="`${testid}-name`"
       />
+      <p v-if="stepUp" class="text-xs text-muted-foreground">{{ t("migration.codeNext") }}</p>
       <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-        <UiButton variant="secondary" @click="open = false">{{ t("common.cancel") }}</UiButton>
+        <UiButton variant="secondary" @click="open = false">{{ dismissLabel || t("common.cancel") }}</UiButton>
         <UiButton type="submit" :variant="danger ? 'danger' : 'primary'" :loading="busy" :data-testid="`${testid}-submit`">
           {{ confirmLabel }}
         </UiButton>

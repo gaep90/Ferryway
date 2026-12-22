@@ -46,9 +46,8 @@ const notMigratable = computed(() => {
 });
 function reasonText(n: MigrationTarget): string {
   const code = n.reason ?? "";
-  if (code === "architecture") return `${t("migration.target.reasons.architecture")} (${n.architecture ?? ""})`;
   const key = `migration.target.reasons.${code}`;
-  return te(key) ? t(key) : t("migration.target.reasons.other", { reason: code });
+  return te(key) ? t(key, { architecture: n.architecture ?? "" }) : t("migration.target.reasons.other", { reason: code });
 }
 
 async function submit() {
@@ -75,7 +74,7 @@ async function submit() {
         <h1 class="text-2xl font-semibold break-all" data-testid="migration-target-title">{{ t("migration.pageTitle", { stack: stack?.name ?? "" }) }}</h1>
         <MigrationSteps :step="1" />
       </div>
-      <BrandIllustration name="migration" class="hidden w-48 shrink-0 md:block" />
+      <BrandIllustration name="migration" class="hidden w-40 shrink-0 md:block" />
     </header>
     <UiAlert v-if="error" variant="error" data-testid="migration-target-error">{{ error }}</UiAlert>
     <p v-if="!stack && !error" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
@@ -94,9 +93,15 @@ async function submit() {
       <UiAlert v-else-if="notMigratable" variant="warning" data-testid="migration-target-not-migratable">{{ notMigratable }}</UiAlert>
 
       <section v-else-if="answer" class="space-y-3" data-testid="migration-targets">
+        <div class="space-y-2 rounded-xl border border-border bg-card p-4 text-sm" data-testid="migration-how">
+          <h2 class="text-base font-semibold">{{ t("migration.target.how.title") }}</h2>
+          <ol class="list-decimal space-y-1 pl-5">
+            <li v-for="part in ['target', 'checks', 'precopy', 'switch', 'confirm']" :key="part">{{ t(`migration.target.how.${part}`) }}</li>
+          </ol>
+        </div>
         <p class="text-sm">{{ t("migration.target.intro", { stack: stack.name }) }}</p>
         <UiAlert v-if="!anyEligible" variant="warning" data-testid="migration-target-none">
-          {{ t("migration.target.none") }}
+          {{ answer.targets.length ? t("migration.target.none") : t("migration.target.noOther") }}
           <RouterLink :to="{ name: 'nodes' }" class="font-medium text-primary hover:underline">{{ t("migration.target.nodesLink") }}</RouterLink>
         </UiAlert>
         <fieldset class="space-y-2">
@@ -104,13 +109,13 @@ async function submit() {
           <label
             v-for="n in targets"
             :key="n.node_id"
-            :class="['flex min-h-11 items-start gap-3 rounded-lg border border-border p-3 text-sm', n.eligible ? 'cursor-pointer' : 'opacity-70']"
+            :class="['flex min-h-11 items-start gap-3 rounded-lg border border-border p-3 text-sm', n.eligible ? 'cursor-pointer bg-card has-checked:border-primary' : '']"
             :data-testid="`target-card-${n.name}`"
           >
             <input v-model="chosen" class="mt-1" type="radio" name="target" :value="n.node_id" :disabled="!n.eligible" :data-testid="`target-${n.name}`" />
             <span class="min-w-0 space-y-1">
               <span class="flex flex-wrap items-center gap-2">
-                <span class="font-medium break-all">{{ n.name }}</span>
+                <span :class="['font-medium break-all', n.eligible ? '' : 'text-muted-foreground']">{{ n.name }}</span>
                 <UiBadge v-if="n.portainer" tone="info">{{ t("migration.target.portainer", { environment: n.portainer.environment_name ?? "" }) }}</UiBadge>
                 <UiBadge v-if="n.architecture">{{ n.architecture }}</UiBadge>
                 <UiBadge :tone="n.connected ? 'success' : 'neutral'">{{ n.connected ? t("migration.target.connected") : t("migration.target.notConnected") }}</UiBadge>

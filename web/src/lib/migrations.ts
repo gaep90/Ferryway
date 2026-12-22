@@ -225,7 +225,96 @@ export const FAILURE_REASONS = [
   "remnant_running",
   "queue_expired",
   "expired",
+  // Reasons of the fast checks at the start of a stretch and of the clean-up's own step.
+  "arrival_unreachable",
+  "origin_unreachable",
+  "origin_gone",
+  "failed",
+  "closed_without_cleanup",
+  // The central's codes read together with the step that failed (`failureKey`).
+  "return_copy_failed",
+  "return_stop_failed",
 ] as const;
+
+/** Why one operation on a node failed (`children[].failure_reason`): the agent's failure enums
+ * of phase 2 and of the restore operations a migration reuses, lower case, and the codes the
+ * central gives an operation it could not send or finish. Each has its text
+ * `migration.childFailures.<code>`; a backup inside a migration uses `activity.reasons`. */
+export const CHILD_FAILURES = [
+  // MigrationFailure
+  "docker",
+  "helper",
+  "stack_unknown",
+  "stack_held",
+  "hold_missing",
+  "running",
+  "started_during_copy",
+  "copy",
+  "repository",
+  "restic",
+  "image_missing",
+  "not_in_stack",
+  "image_changed_locally",
+  "stream",
+  "unexpected_tag",
+  "tag_exists",
+  "tag_in_use",
+  "image_corrupt",
+  "load",
+  "network_missing",
+  "not_probeable",
+  "cancelled",
+  "timed_out",
+  "journal",
+  "host_view",
+  // RestoreFailure
+  "conflict",
+  "volume_missing",
+  "volume_not_local",
+  "in_use",
+  "used_outside_stack",
+  "target_not_empty",
+  "source_missing",
+  "system_path",
+  "unsupported_path",
+  "definition_missing",
+  "definition_invalid",
+  "stack_exists",
+  "image_unavailable",
+  "files_differ",
+  "compose",
+  "start",
+  "not_healthy",
+  "own_container",
+  "unsafe_setting",
+  "target_outside_stack",
+  "state",
+  // StackFailure
+  "stop",
+  "policy",
+  "hold_not_found",
+  "held",
+  // The central: never sent, refused by the node, or closed by hand.
+  "agent_outdated",
+  "central_restarted",
+  "closed_by_admin",
+  "expired",
+  "failed",
+  "invalid",
+  "node_busy",
+  "node_not_connected",
+  "node_revoked",
+  "parent_not_running",
+  "plan_invalid",
+  "rejected",
+  "repository_not_ready",
+  "unknown",
+] as const;
+
+/** Why an object stayed on a node after a removal: the agent's `RemovedObject.reason`, and
+ * `bind` for the folders the central never asks to remove. */
+export const KEPT_REASONS = ["in_use_outside", "outside_stack", "attached", "not_labelled", "not_held", "remove_failed", "bind"] as const;
+export const OBJECT_KINDS = ["container", "volume", "network", "image", "bind"] as const;
 
 /** The four stretches (parent operations), named in Activity as `activity.types.<type>`. */
 export const MIGRATION_PARENT_TYPES = ["migration.precopy", "migration.switch", "migration.return", "migration.cleanup"] as const;
@@ -351,9 +440,89 @@ export function sortRows(rows: MigrationCheckRow[]): MigrationCheckRow[] {
 /** True while something runs on the central or the nodes: the page polls every 2 s then. */
 export function isLive(m: MigrationDetail | null): boolean {
   if (!m) return true;
-  if (RUNNING_STATES.includes(m.state) || m.checks_pending) return true;
+  // A clean-up that stopped stays in `cleaning` and waits for "Try the clean-up again".
+  const stopped = m.state === "cleaning" && m.can.retry_cleanup;
+  if ((RUNNING_STATES.includes(m.state) && !stopped) || m.checks_pending) return true;
   if (m.steps.some((s) => s.state === "running")) return true;
-  return m.children.some((c) => ["waiting", "sent", "running"].includes(c.state));
+  return m.children.some((c) => ["waiting", "sent", "running"].includes(childState(c.state)));
+}
+
+/** State of an operation as Activity names it: the detail carries the stored state, where a
+ * queued operation is `pending`. */
+export const childState = (state: string): string => (state === "pending" ? "waiting" : state);
+
+/** Text key of a migration's failure. Two codes mean something else on the way back: there the
+ * copy is made and the stack stopped on the new node. */
+export function failureKey(code: string, step?: string | null): string {
+  if (step === "copy" && code === "final_copy_failed") return "migration.failures.return_copy_failed";
+  if (step === "stop_new" && code === "origin_stop_failed") return "migration.failures.return_stop_failed";
+  return `migration.failures.${code}`;
+}
+
+/** Text keys of an operation's failure, in the order they are tried. */
+export const childFailureKeys = (code: string): string[] => [`migration.childFailures.${code}`, `migration.failures.${code}`, `activity.reasons.${code}`];
+
+/** The steps as they went. The central leaves the step that failed open while it rolls back, then
+ * closes every open step as failed, the rollback included: here the failed step is failed at
+ * once, and a rollback that brought the stack back is done. A rollback that never started is not
+ * listed: it is no step of a switch that works. */
+export function shownSteps(m: Pick<MigrationDetail, "steps" | "state" | "failure_step">): MigrationStep[] {
+  return m.steps
+    .filter((s) => s.name !== "rollback" || !["pending", "skipped"].includes(s.state))
+    .map((s) => {
+      if (m.state === "rolling_back" && s.name === m.failure_step && s.state === "running") return { ...s, state: "failed" };
+      if (m.state === "rolled_back" && s.name === "rollback" && s.state === "failed") return { ...s, state: "done", message: null };
+      return s;
+    });
+}
+
+/** The last start of the stack on the old node did not end well, although the migration is
+ * `rolled_back`: the central reaches that state whether or not the stack became healthy. */
+export function originStartFailed(m: Pick<MigrationDetail, "children" | "from_node_id">): boolean {
+  const starts = m.children.filter((c) => c.type === "stack.start" && c.node_id === m.from_node_id);
+  return starts.at(-1)?.state === "failed";
+}
+
+/** Whether the last "stop it again on the new node" ended (`rollback_failed`). */
+export function arrivalStopState(m: Pick<MigrationDetail, "children" | "to_node_id">): string | null {
+  const stops = m.children.filter((c) => c.type === "stack.stop" && c.node_id === m.to_node_id);
+  const last = stops.at(-1);
+  return last ? childState(last.state) : null;
+}
+
+/** Where the stack is and whether it runs, for the line that opens the page. `null`: the page
+ * cannot tell (the stack or a node is gone). */
+export type Situation = "onOld" | "offOld" | "onNew" | "down" | "unsure" | null;
+export function situationOf(m: MigrationDetail): Situation {
+  const step = (name: string) => m.steps.find((s) => s.name === name)?.state ?? "pending";
+  const old = m.checks.some((r) => r.check === "stack_running" && r.outcome === "not_running") ? "offOld" : "onOld";
+  switch (m.state) {
+    case "rollback_failed":
+      return "unsure";
+    case "rolling_back":
+      return m.stopped_at ? "down" : old;
+    case "switching":
+      return m.stopped_at ? "down" : old;
+    case "rolled_back":
+      return originStartFailed(m) ? null : "onOld";
+    // The title of the page already says that the stack runs on the new node.
+    case "pending_confirmation":
+    case "closed":
+      return null;
+    case "cleaning":
+      return "onNew";
+    case "precopying":
+      // Without a backup of a database, the pre-copy makes one: it stops the stack for a while.
+      return step("source") === "running" && m.checks.some((r) => r.check === "copy_source" && r.outcome === "database_none") ? null : old;
+    case "returning":
+      // The copy made first is a normal backup: it stops the stack, too.
+      if (step("copy") === "running") return null;
+      return step("stop_new") === "done" && step("start_old") !== "done" ? "down" : "onNew";
+    case "returned":
+      return m.failure_reason ? null : "onOld";
+    default:
+      return ["node_revoked", "stack_deleted"].includes(m.failure_reason ?? "") ? null : old;
+  }
 }
 
 /** Check results older than 30 minutes must be run again (contract, "Checks"). */
@@ -469,6 +638,46 @@ export function imageItems(row: MigrationCheckRow): ImageItem[] {
   });
 }
 
+/** Translates a key; the pages pass `t`. */
+export type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+/** A stack key ("compose:notes", "container:tool") as its name. */
+export const keyName = (key: string): string => key.replace(/^(compose|container|portainer):/, "");
+
+/** One subject of a row in the words of the page: who holds a port, which settings of a network
+ * differ, what kind of object has the same name. Falls back to `itemText`. */
+export function itemLabel(row: Pick<MigrationCheckRow, "check" | "outcome">, item: unknown, ctx: { from: string; to: string }, t: Translate): string {
+  const text = itemText(item);
+  if (row.check === "nodes" && (item === "origin" || item === "arrival")) return item === "origin" ? ctx.from : ctx.to;
+  if (row.check === "names" && typeof item === "string") {
+    return t(item.startsWith("portainer:") ? "migration.items.portainerStack" : "migration.items.stack", { name: keyName(item) });
+  }
+  if (!item || typeof item !== "object") return text;
+  const o = item as Record<string, unknown>;
+  if (row.check === "ports" && o.port !== undefined) {
+    const name = o.host_ip ? `${str(o.host_ip)}:${text}` : text;
+    if (str(o.container)) return t("migration.items.portContainer", { name, container: str(o.container) });
+    return o.holder === "listener" ? t("migration.items.portListener", { name }) : name;
+  }
+  if (row.check === "networks") {
+    const settings = Array.isArray(o.settings) ? o.settings.map(String).join(", ") : "";
+    if (settings) return t("migration.items.settings", { name: text, settings });
+    if (str(o.with)) return t("migration.items.overlaps", { name: text, other: str(o.with) });
+  }
+  if (row.check === "macvlan" && str(o.parent)) {
+    if (["chosen", "same", "parent_busy", "parent_shared_idle", "vlan_created"].includes(row.outcome)) {
+      return t("migration.items.parent", { name: text, parent: str(o.parent) });
+    }
+  }
+  if (row.check === "names") {
+    const kind = (OBJECT_KINDS as readonly string[]).includes(str(o.kind)) ? t(`migration.kinds.${str(o.kind)}`) : t("migration.kinds.other");
+    const status = ["volume_not_empty", "volume_differs"].includes(str(o.status)) ? str(o.status) : "";
+    return t(status ? `migration.items.${status}` : "migration.items.kind", { name: keyName(text), kind });
+  }
+  return text;
+}
+
 /** One subject of a row as text: a string as it is, a port as "8080/tcp", an object by its
  * name, reference, path or network. */
 export function itemText(item: unknown): string {
@@ -486,11 +695,16 @@ const BYTE_PARAMS = ["free", "need", "margin", "size"];
 export function rowParams(
   row: MigrationCheckRow,
   ctx: { from: string; to: string; stack: string },
-  fmt: { bytes: (n: number) => string; date: (s: string) => string },
+  fmt: { bytes: (n: number) => string; date: (s: string) => string; t?: Translate },
 ): Record<string, string | number> {
   const out: Record<string, string | number> = { ...ctx, items: "", date: "", reason: "", free: "", need: "", margin: "" };
   for (const [k, v] of Object.entries(row.params ?? {})) {
-    if (Array.isArray(v)) out[k] = v.map(itemText).filter(Boolean).join(", ");
+    if (Array.isArray(v)) {
+      const texts = v.map((x) => (fmt.t ? itemLabel(row, x, ctx, fmt.t) : itemText(x))).filter(Boolean);
+      // The central lists at most 200 subjects and counts the rest.
+      if (k === "items" && fmt.t && typeof row.params.more === "number") texts.push(fmt.t("migration.items.more", { n: row.params.more }));
+      out[k] = texts.join(", ");
+    }
     else if (typeof v === "number") out[k] = BYTE_PARAMS.includes(k) ? fmt.bytes(v) : v;
     else if (k === "date" && typeof v === "string") out[k] = fmt.date(v);
     else out[k] = v === null || v === undefined ? "" : String(v);
@@ -544,7 +758,9 @@ export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 /** Badge tone of a migration state (the badge always carries the text too). */
 export function stateTone(state: string): Tone {
-  if (state === "closed" || state === "returned" || state === "pending_confirmation") return "success";
+  if (state === "closed" || state === "returned") return "success";
+  // Nothing goes on by itself from here: the user has to act.
+  if (state === "pending_confirmation") return "warning";
   if (state === "failed" || state === "rollback_failed") return "danger";
   if (state === "rolled_back" || state === "cancelled") return "warning";
   if (RUNNING_STATES.includes(state)) return "info";

@@ -190,7 +190,7 @@ async function onRemove(typed: string) {
       <DriftExplanation :stack="stack" />
 
       <div>
-        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 border-b border-border">
+        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
           <button
             v-for="(tb, i) in tabs"
             :id="`tab-${tb.id}`"
@@ -202,7 +202,7 @@ async function onRemove(typed: string) {
             :tabindex="tab === tb.id ? 0 : -1"
             :data-testid="`tab-${tb.id}`"
             :class="[
-              '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
+              'shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap focus-visible:-outline-offset-2',
               tab === tb.id
                 ? 'border-primary text-primary-ink'
                 : 'border-transparent text-muted-foreground hover:text-foreground',

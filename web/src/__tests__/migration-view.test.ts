@@ -62,7 +62,7 @@ describe("arrival node page", () => {
     const { wrapper: w, router } = await mountAs(MigrationTargetView, ADMIN, `/stacks/${STACK}/migrate`);
     expect(api.find("GET", "/migrations/targets")[0]!.query.get("stack_id")).toBe(STACK);
     expect(get(w, "target-node-example-c").attributes("disabled")).toBeDefined();
-    expect(get(w, "target-reason-node-example-c").text()).toBe("Not in a registered Portainer");
+    expect(get(w, "target-reason-node-example-c").text()).toBe("The node is not in a registered Portainer.");
     expect(get(w, "target-card-node-example-b").text()).toContain("Portainer: env-example-b");
     expect(get(w, "migration-target-submit").attributes("disabled")).toBeDefined();
     await get(w, "target-node-example-b").setValue(true);
@@ -79,7 +79,15 @@ describe("arrival node page", () => {
       "GET /migrations/targets": { body: { ...TARGETS, targets: [TARGETS.targets[1]] } },
     });
     let { wrapper: w } = await mountAs(MigrationTargetView, ADMIN, `/stacks/${STACK}/migrate`, "it");
-    expect(get(w, "migration-target-none").text()).toContain("Nessun altro nodo può ricevere questo stack.");
+    expect(get(w, "migration-target-none").text()).toContain("Per ora nessun altro nodo può ricevere questo stack.");
+    w.unmount();
+    // With no other node at all there is no reason to read next to a node.
+    mockApi({
+      [`GET /stacks/${STACK}`]: { body: COMPOSE_DETAIL },
+      "GET /migrations/targets": { body: { ...TARGETS, targets: [] } },
+    });
+    ({ wrapper: w } = await mountAs(MigrationTargetView, ADMIN, `/stacks/${STACK}/migrate`));
+    expect(get(w, "migration-target-none").text()).toContain("There are no other nodes: to migrate this stack, add one.");
     w.unmount();
     mockApi({
       [`GET /stacks/${STACK}`]: { body: { ...COMPOSE_DETAIL, migration: { id: MIG, state: "precopied" } } },
@@ -112,16 +120,19 @@ describe("migration page", () => {
     } as never);
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
     const levels = w.findAll('[data-testid="migration-checks"] > li').map((li) => li.attributes("data-level"));
-    expect(levels).toEqual(["red", "yellow", "green"]);
+    expect(levels).toEqual(["red", "yellow"]);
+    // The checks that are fine are folded, and still in the page.
+    expect(get(w, "migration-checks-ok").text()).toContain("Checks that are fine: 1");
     expect(get(w, "check-macvlan.parent_missing").text()).toContain("Blocking:");
-    expect(get(w, "check-ports.free").text()).toContain("The published ports are free on node-example-b: 8080/tcp.");
+    expect(get(w, "check-ports.free").text()).toContain("The published ports are free on node-example-b.");
     expect(get(w, "local-images").text()).toContain("registry.example.test/app:1");
     expect(get(w, "check-images.copy").text()).toContain("Copy these images to node-example-b");
     // Step 2 of 5, the pre-copy blocked with the reasons as text.
     expect(get(w, "migration-step-checks").attributes("aria-current")).toBe("step");
     expect(get(w, "migration-precopy").attributes("disabled")).toBeDefined();
-    expect(get(w, "migration-blockers").text()).toContain("Choose the interface for each macvlan network first.");
-    expect(get(w, "migration-blockers").text()).toContain("Accept every warning first.");
+    expect(get(w, "migration-precopy").attributes("aria-describedby")).toBe("migration-next");
+    expect(w.get("#migration-next").text()).toContain("Choose the network interface to use on node-example-b.");
+    expect(w.get("#migration-next").text()).toContain("Read the warnings and accept them one by one.");
 
     const select = get(w, "macvlan-select-lan-example");
     expect((select.element as HTMLSelectElement).value).toBe("");
@@ -138,10 +149,11 @@ describe("migration page", () => {
     const m = migration({ checks: [row("copy_source", "database_none", "yellow")], choices: { accepted: ["copy_source.database_none"], macvlan_parents: {} } });
     const calls = api(m, { [`POST /migrations/${MIG}/precopy`]: { status: 202, body: { operation_id: OP } } });
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
-    expect(has(w, "migration-blockers")).toBe(false);
+    expect(has(w, "migration-blocked")).toBe(false);
+    expect(has(w, "migration-next")).toBe(false);
     await get(w, "migration-precopy").trigger("click");
     await flushPromises();
-    expect(get(w, "dialog-precopy").text()).toContain("a normal backup stops it for a moment first");
+    expect(get(w, "dialog-precopy").text()).toContain("first a normal backup stops it for the time of the copy");
     expect(has(w, "dialog-precopy-name")).toBe(false);
     await submit(w, "dialog-precopy-submit");
     expect(calls.find("POST", `/migrations/${MIG}/precopy`)).toHaveLength(1);
@@ -157,11 +169,11 @@ describe("migration page", () => {
     });
     api(m);
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
-    expect(get(w, "migration-precopying").text()).toContain("The stack keeps running on node-example-a during the pre-copy.");
+    expect(get(w, "migration-status").text()).toContain("The stack is running on node-example-a.");
     const bar = w.get('[role="progressbar"]');
     expect(bar.attributes("aria-valuenow")).toBe("42");
     expect(get(w, `migration-child-${CHILD}`).find("a").attributes("href")).toBe(`/activity/${CHILD}`);
-    expect(get(w, "migration-cancel").text()).toBe("Cancel the pre-copy");
+    expect(get(w, "migration-cancel").text()).toBe("Cancel the migration");
     w.unmount();
   });
 
@@ -181,14 +193,14 @@ describe("migration page", () => {
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
     expect(get(w, "migration-step-switch").attributes("aria-current")).toBe("step");
     const summary = get(w, "migration-summary").text();
-    expect(summary).toContain("restart policy is set to “no”");
-    expect(summary).toContain("If the final copy is not done 30 minutes after the stop, the switch is undone.");
+    expect(summary).toContain("Its restart policy becomes “no”");
+    expect(summary).toContain("If the final copy is not done within 30 minutes from the stop, Ferryway goes back to node-example-a by itself.");
     expect(get(w, "migration-precopy").text()).toBe("Pre-copy again");
     await get(w, "migration-switch-start").trigger("click");
     await flushPromises();
     await get(w, "dialog-switch-name").setValue("app-other");
     await submit(w, "dialog-switch-submit");
-    expect(get(w, "dialog-switch").text()).toContain("The name does not match app-example.");
+    expect(get(w, "dialog-switch").text()).toContain("The name does not match “app-example”.");
     await get(w, "dialog-switch-name").setValue("app-example");
     await submit(w, "dialog-switch-submit");
     expect(get(w, "stepup-summary").text()).toBe("Stop app-example on node-example-a and start it on node-example-b");
@@ -196,7 +208,7 @@ describe("migration page", () => {
     const sent = calls.find("POST", `/migrations/${MIG}/switch`)[0]!;
     expect(sent.body).toEqual({ name: "app-example" });
     expect(sent.headers["x-ferryway-totp"]).toBe("123456");
-    expect(get(w, "migration-changed").text()).toContain("Something changed on node-example-b since the checks");
+    expect(get(w, "migration-changed").text()).toContain("something changed on the nodes since the checks");
     expect(get(w, "check-ports.taken").attributes("data-level")).toBe("red");
     expect(get(w, "migration-switch-start").attributes("disabled")).toBeDefined();
     w.unmount();
@@ -214,7 +226,9 @@ describe("migration page", () => {
     });
     const calls = api(m, { [`POST /migrations/${MIG}/portainer-retry`]: { status: 202, body: {} } });
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
-    expect(get(w, "migration-stopped-for").text()).toBe("Stack stopped for 90 seconds");
+    expect(get(w, "migration-situation").text()).toBe("The stack has been stopped for 90 seconds.");
+    // A rollback that never started is no step of a switch that works.
+    expect(has(w, "stretch-step-rollback")).toBe(false);
     expect(get(w, "stretch-step-recreate").text()).toContain("Create the stack on the new node");
     // Cancel is offered because the central says so (P12).
     expect(has(w, "migration-cancel")).toBe(true);
@@ -227,10 +241,11 @@ describe("migration page", () => {
   it("after a failed rollback keeps the start on the old node disabled while the new node does not answer", async () => {
     api(migration({ state: "rollback_failed", failure_step: "health", failure_reason: "rollback_blocked", can: { ...NO_CAN } }));
     let { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
-    expect(get(w, "migration-rollback-failed").text()).toContain("It is stopped on both nodes.");
+    expect(get(w, "migration-status").text()).toContain("Ferryway cannot tell whether it runs on node-example-b.");
+    expect(get(w, "migration-next").text()).toContain("Press “Stop it again on node-example-b”");
     expect(get(w, "migration-start-origin").attributes("disabled")).toBeDefined();
     expect(get(w, "migration-start-origin").attributes("aria-describedby")).toBe("start-origin-reason");
-    expect(get(w, "migration-wait-arrival").text()).toContain("Waiting for node node-example-b to answer");
+    expect(get(w, "migration-wait-arrival").text()).toContain("so that the stack never runs on two nodes");
     w.unmount();
 
     const calls = api(migration({ state: "rollback_failed", can: { ...NO_CAN, start_origin: true } }), {
@@ -253,7 +268,8 @@ describe("migration page", () => {
       [`POST /migrations/${MIG}/arrival-stop`]: { status: 202, body: { operation_id: "op-example" } },
     });
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
-    expect(w.text()).toContain("Portainer was still deploying the stack on the new node");
+    expect(get(w, "migration-reason").text()).toContain("Portainer was still deploying the stack on node-example-b");
+    expect(get(w, "migration-next").text()).toContain("Look at the stack in the Portainer of node-example-b");
     expect(get(w, "migration-arrival-stop").text()).toBe("Stop it again on node-example-b");
     await get(w, "migration-arrival-stop").trigger("click");
     await flushPromises();
@@ -283,17 +299,17 @@ describe("migration page", () => {
     });
     const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
     expect(get(w, "migration-step-confirm").attributes("aria-current")).toBe("step");
-    expect(get(w, "migration-result").text()).toContain("app-example now runs on node-example-b.");
+    expect(get(w, "migration-status-title").text()).toBe("app-example now runs on node-example-b");
     expect(get(w, "proxy-line-reminder").text()).toBe("If a reverse proxy or a DNS record points at 192.0.2.10, point it at 192.0.2.20.");
     expect(get(w, "proxy-new").text()).toContain("same ports");
     expect(get(w, "migration-left").text()).toContain("app-example_data");
-    expect(get(w, "migration-left").text()).toContain("proxy-example (network)");
-    expect(get(w, "migration-waiting-long").text()).toContain("kept for 8 days");
+    expect(get(w, "migration-kept").text()).toContain("proxy-example (network)");
+    expect(get(w, "migration-waiting-long").text()).toContain("waiting for 8 days");
 
     await get(w, "migration-return").trigger("click");
     await flushPromises();
     expect((get(w, "return-copy-first").element as HTMLInputElement).checked).toBe(true);
-    expect(get(w, "return-copy-text").text()).toContain("stay in the repository copy made now, not on node-example-a");
+    expect(get(w, "return-copy-text").text()).toContain("The copy goes into the stack's repository");
     await get(w, "return-copy-first").setValue(false);
     await get(w, "dialog-return-name").setValue("app-example");
     await submit(w, "dialog-return-submit");
@@ -379,6 +395,96 @@ describe("migration page", () => {
   });
 });
 
+describe("migration page: what stops it and what to do", () => {
+  const show = async (detail: ReturnType<typeof migration>, extra: object = {}) => {
+    const calls = mockApi({ [`GET /migrations/${MIG}`]: { body: detail }, ...extra });
+    const { wrapper: w } = await mountAs(MigrationView, ADMIN, `/migrations/${MIG}`);
+    return { w, calls };
+  };
+  const child = (type: string, state: string, node_id: string, failure_reason: string | null = null) => ({ id: CHILD, type, state, node_id, step: null, progress: null, failure_reason });
+
+  it("names a queued operation, which the central sends as pending, and why one failed", async () => {
+    const { w } = await show(migration({ state: "checking", checks: [], checks_pending: true, children: [child("migration.check", "pending", NODE_B)] }));
+    expect(get(w, `migration-child-${CHILD}`).text()).toContain("Waiting");
+    expect(get(w, `migration-child-${CHILD}`).text()).toContain("on node-example-b");
+    w.unmount();
+    const failed = await show(migration({ state: "failed", failure_reason: "image_failed", failure_step: "images", children: [child("image.export", "failed", NODE_A, "stream")] }));
+    expect(get(failed.w, `migration-child-${CHILD}`).text()).toContain("The transfer of an image was cut off.");
+    expect(get(failed.w, "migration-reason").text()).toBe("An image could not be copied to node-example-b.");
+    failed.w.unmount();
+  });
+
+  it("does not say the stack runs when it came back unhealthy, after an undo or after a return", async () => {
+    const undone = await show(migration({ state: "rolled_back", failure_reason: "not_healthy", failure_step: "health", children: [child("stack.start", "failed", NODE_A, "not_healthy")] }));
+    expect(get(undone.w, "migration-status").attributes("data-tone")).toBe("danger");
+    expect(get(undone.w, "migration-status-title").text()).toContain("on node-example-a the stack did not start well");
+    expect(has(undone.w, "migration-situation")).toBe(false);
+    undone.w.unmount();
+    const returned = await show(migration({ state: "returned", switched_at: "2026-12-15T10:00:00Z", failure_reason: "origin_not_healthy", failure_step: "start_old" }));
+    expect(get(returned.w, "migration-status-title").text()).toContain("did not start well");
+    expect(get(returned.w, "migration-next").text()).toContain("containers on node-example-a now");
+    returned.w.unmount();
+  });
+
+  it("says why a return was refused, about the right node, and keeps the stack where it is", async () => {
+    const { w } = await show(
+      migration({ state: "pending_confirmation", switched_at: "2026-12-15T10:00:00Z", failure_reason: "final_copy_failed", failure_step: "copy", can: { ...NO_CAN, confirm: true, return: true } }),
+    );
+    expect(get(w, "migration-failure").text()).toContain("The copy of the data on node-example-b did not succeed: the stack stays on node-example-b.");
+    w.unmount();
+  });
+
+  it("shows a stopped clean-up as stopped, not as running", async () => {
+    const { w } = await show(migration({ state: "cleaning", switched_at: "2026-12-15T10:00:00Z", failure_reason: "remnant_running", can: { ...NO_CAN, retry_cleanup: true } }));
+    expect(get(w, "migration-status").attributes("data-tone")).toBe("warning");
+    expect(get(w, "migration-status").find(".animate-spin").exists()).toBe(false);
+    expect(get(w, "migration-next").text()).toContain("Try the clean-up again");
+    w.unmount();
+  });
+
+  it("says which checks could not run on which node, and never leaves a wrong macvlan choice without a way out", async () => {
+    const m = migration({
+      checks: [
+        row("nodes", "unreachable", "red", { items: ["arrival"], failure: "host_view" }),
+        row("macvlan", "parent_busy", "red", { items: [{ network: "lan-example", parent: "enp2s0" }] }),
+      ],
+      choices: { accepted: [], macvlan_parents: { "lan-example": "enp2s0" } },
+    });
+    const { w, calls } = await show(m, { [`PATCH /migrations/${MIG}`]: { body: { ...m, state: "checking", checks_pending: true } } });
+    expect(get(w, "check-nodes.unreachable").text()).toContain("The check on node node-example-b could not run. The agent could not read ports");
+    expect(get(w, "check-macvlan.parent_busy").text()).toContain("lan-example on enp2s0");
+    await get(w, "macvlan-change-lan-example").trigger("click");
+    await flushPromises();
+    expect(calls.find("PATCH", `/migrations/${MIG}`)[0]!.body).toEqual({ choices: { macvlan_parents: {} } });
+    w.unmount();
+  });
+
+  it("lists what the clean-up left on the old node with the agent's reason", async () => {
+    const kept = [
+      { kind: "container", name: "app-example-extra-1", reason: "not_held" },
+      { kind: "volume", name: "app-example_data", reason: "remove_failed" },
+      { kind: "network", name: "app-example_default", reason: "a_new_reason" },
+    ];
+    const { w } = await show(migration({ state: "closed", switched_at: "2026-12-15T10:00:00Z", left: { node_id: NODE_A, node_name: "node-example-a", containers: [], volumes: [], binds: [], kept } }));
+    const text = get(w, "migration-kept").text();
+    expect(text).toContain("app-example-extra-1 (container)");
+    expect(text).toContain("it was added later");
+    expect(text).toContain("Docker refused to remove it.");
+    expect(text).not.toContain("a_new_reason");
+    w.unmount();
+  });
+
+  it("offers to remove what was prepared only while something can be removed, and another node after the end", async () => {
+    const images = { containers: [], volumes: [], networks: [], images: ["registry.example.test/app:1"], binds: ["/srv/app-example"], portainer_stack: false };
+    const { w } = await show(migration({ state: "cancelled", failure_reason: "expired", prepared: images, can: { ...NO_CAN, remove_prepared: true, retry: true } }));
+    expect(has(w, "migration-remove-prepared")).toBe(false);
+    expect(get(w, "migration-prepared").text()).toContain("registry.example.test/app:1");
+    expect(get(w, "migration-other-node").attributes("href")).toBe(`/stacks/${STACK}/migrate`);
+    expect(get(w, "migration-reason").text()).toContain("cancelled by itself");
+    w.unmount();
+  });
+});
+
 describe("migration page in every state", () => {
   const WIZARD = ["target", "checks", "precopy", "switch", "confirm"];
   for (const locale of ["en", "it"] as const) {
@@ -400,7 +506,8 @@ describe("migration page in every state", () => {
         const catalog = locale === "en" ? en : it_;
         expect(get(w, "migration-state").text()).toBe(catalog.migration.states[state]);
         const { step } = phaseOf(m);
-        expect(get(w, `migration-step-${WIZARD[step - 1]}`).attributes("aria-current")).toBe("step");
+        // Once closed no step is the current one: all are done.
+        expect(get(w, `migration-step-${WIZARD[step - 1]}`).attributes("aria-current")).toBe(state === "closed" ? undefined : "step");
         expect(w.text()).not.toMatch(/\{[a-z_]+\}/i);
         expect(warn).not.toHaveBeenCalled();
         expect(error).not.toHaveBeenCalled();
@@ -446,7 +553,7 @@ describe("migration entries elsewhere", () => {
     expect(get(w, "stack-migrate").attributes("disabled")).toBeDefined();
     expect(get(w, "stack-migrate").attributes("aria-describedby")).toBe("migrate-reason");
     expect(get(w, "stack-migrate-reason").text()).toBe("A migration of this stack is already open.");
-    expect(get(w, "migration-banner").text()).toContain("Its old copy is still stopped on node node-example-a.");
+    expect(get(w, "migration-banner").text()).toContain("Its old copy is still on node node-example-a, stopped, until you confirm.");
     expect(get(w, "migration-banner-link").attributes("href")).toBe(`/migrations/${MIG}`);
     w.unmount();
 
@@ -601,8 +708,8 @@ describe("migration entries elsewhere", () => {
     });
     let { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
     expect(get(w, "operation-title").text()).toContain("Migration: switch");
-    expect(get(w, "step-address_probe").text()).toContain("Check the fixed addresses");
-    expect(get(w, "step-stop").text()).toContain("Stop on the old node");
+    expect(get(w, "step-address_probe").text()).toContain("Check that the fixed addresses are free");
+    expect(get(w, "step-stop").text()).toContain("Stop the stack on the old node");
     expect(get(w, "operation-migration").attributes("href")).toBe(`/migrations/${MIG}`);
     w.unmount();
     mockApi({
