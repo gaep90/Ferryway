@@ -54,7 +54,7 @@ from ferryway_central.channel import contain
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
-from ferryway_central.db.engine import SQLITE_READ_ONLY
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
@@ -277,9 +277,8 @@ class BackupService:
         """True when ``op_id`` is a backup operation (frames are routed here)."""
         if op_id in self._backup_ids:
             return True
-        async with self.runtime.session_factory() as db:
-            # Asked for every frame of an agent: a read that never queues at SQLite's write gate.
-            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+        # Asked for every frame of an agent: a read that never queues at SQLite's write gate.
+        async with read_session(self.runtime.session_factory) as db:
             type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
         if type_ == m.TYPE_BACKUP:
             self._backup_ids.add(op_id)
@@ -645,7 +644,7 @@ class BackupService:
         if conn is None or self._resynced.get(node_id) != conn.id:
             return False
         now = utcnow()
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             # A restore's safety copy runs under its parent's node lock (stage 10).
             holder_ids = {
                 lk.operation_id for lk in await locks.holders(db, LockResource.NODE, node_id)
@@ -800,7 +799,7 @@ class BackupService:
         deadline = loop.time() + timeout.total_seconds()
         pause = 0.05  # reads usually end within a second; then one query per second
         while loop.time() < deadline:
-            async with self.runtime.session_factory() as db:
+            async with read_session(self.runtime.session_factory) as db:
                 status = await db.scalar(select(Operation.status).where(Operation.id == op_id))
             if status is None or status not in m.OPEN:
                 return status
@@ -815,7 +814,7 @@ class BackupService:
         ops = self.runtime.ops
         if ops is None:
             raise PrepareFailedError("operations are not available", code="unavailable")
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             assert op is not None and op.stack_id is not None
             node_id, stack_id = op.node_id, op.stack_id
@@ -828,7 +827,7 @@ class BackupService:
                 "the node did not send a fresh inventory; check that its agent runs",
                 code="inventory_failed",
             )
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
             assert op is not None
             problem = await self._recheck(db, op)
@@ -842,7 +841,7 @@ class BackupService:
         except OperationRefusedError:
             read_ok = False
         notes: list[str] = []
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
             assert stack is not None
             version = await bundles.latest(db, stack_id)
@@ -1865,7 +1864,7 @@ class BackupService:
         """``Welcome.log_acks``: last stored seq of every recent backup of the node with
         stored lines, so the agent resends only the rest."""
         since = utcnow() - m.ORPHAN_SCAN_WINDOW
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             rows = await db.execute(
                 select(OperationLog.operation_id, func.max(OperationLog.seq))
                 .join(Operation, Operation.id == OperationLog.operation_id)
@@ -2037,7 +2036,7 @@ class BackupService:
 
     async def sweep(self, now: datetime | None = None) -> None:
         now = now or utcnow()
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             active = list(
                 await db.scalars(
                     select(Operation).where(
@@ -2058,6 +2057,50 @@ class BackupService:
             elif op.status == OperationStatus.PENDING.value:
                 nodes.add(op.node_id)
         await self._to_unknown(silent, "node_silent")
+        if await self._sweep_needed():
+            alerts = await self._sweep_waiting(now, nodes)
+        for ref, since in alerts:
+            await self.runtime.backup_alerts.operation_unknown(ref, since)
+        for node_id in nodes:
+            self.kick(node_id)
+        if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
+            self._last_meta_retry = now
+            self.spawn(self._meta_round())
+        if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
+
+    async def _sweep_needed(self) -> bool:
+        """Something for :meth:`_sweep_waiting`; read first, so that an idle sweep never takes
+        SQLite's write lock."""
+        async with read_session(self.runtime.session_factory) as db:
+            waiting = await db.scalar(
+                select(Operation.id)
+                .where(
+                    Operation.type == m.TYPE_BACKUP,
+                    Operation.status.in_(
+                        (OperationStatus.UNKNOWN.value, OperationStatus.PENDING.value)
+                    ),
+                )
+                .limit(1)
+            )
+            if waiting is not None:
+                return True
+            left = await db.scalar(
+                select(ResourceLock.id)
+                .join(Operation, Operation.id == ResourceLock.operation_id)
+                .where(Operation.status.in_(m.FINAL))
+                .limit(1)
+            )
+        return left is not None
+
+    async def _sweep_waiting(
+        self, now: datetime, nodes: set[UUID]
+    ) -> list[tuple[OperationRef, datetime]]:
+        """Unknown backups the node never got are queued again (their node added to
+        ``nodes``), expired ones skipped, locks left by finished ones freed; returns the
+        unknown ones that need their alert."""
+        alerts: list[tuple[OperationRef, datetime]] = []
         async with self.runtime.session_factory() as db:
             # Sent, never accepted, absent from the Resync of the node's current connection
             # and past the admission window: the agent never got it; send it again.
@@ -2127,23 +2170,14 @@ class BackupService:
                 await self._audit_end(db, op)
             await self._release_final_locks(db)
             await db.commit()
-        for ref, since in alerts:
-            await self.runtime.backup_alerts.operation_unknown(ref, since)
-        for node_id in nodes:
-            self.kick(node_id)
-        if self._last_meta_retry is None or now - self._last_meta_retry >= m.META_RETRY_EVERY:
-            self._last_meta_retry = now
-            self.spawn(self._meta_round())
-        if self._last_purge is None or now - self._last_purge >= m.PURGE_EVERY:
-            self._last_purge = now
-            await self.purge(now)
+        return alerts
 
     async def _meta_round(self) -> None:
         """Every 10 minutes and at start: pending metadata snapshots, then the orphan scan.
         Both wait while the central is held after a recovery (stage 11, Resolved 22): they
         write to and lock the repositories the old central may still be pruning."""
         try:
-            async with self.runtime.session_factory() as db:
+            async with read_session(self.runtime.session_factory) as db:
                 if await self.runtime.recovery_hold.held(db):
                     return
         except Exception as err:

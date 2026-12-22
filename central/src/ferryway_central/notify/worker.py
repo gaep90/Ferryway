@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import audit, loops, settings_store
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack
 from ferryway_central.db.models_alerts import (
     Alert,
@@ -119,7 +120,7 @@ class Notifier:
                 stmt = stmt.where(AlertDelivery.channel_id.not_in(slow))
             if seen:
                 stmt = stmt.where(AlertDelivery.id.not_in(seen))
-            async with self.session_factory() as db:
+            async with read_session(self.session_factory) as db:
                 due = list(await db.execute(stmt))
             if not due:
                 break

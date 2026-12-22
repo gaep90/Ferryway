@@ -314,3 +314,18 @@ async def test_a_purge_with_nothing_to_do_takes_no_write_lock(world: World) -> N
         await db.connection()  # BEGIN IMMEDIATE: holds the write lock
         assert await service.purge(T0 + timedelta(days=400)) == 0
         await db.rollback()
+
+
+@pytest.mark.parametrize("type_", ["stack.remove", "image.import", "restore.data"])
+async def test_the_sweep_sees_every_unknown_child_of_a_migration(world: World, type_: str) -> None:
+    """The sweep reads first whether any child is unknown: the migration's own types count for
+    the migration service, a restore's child does not."""
+    world.runtime.channels = SimpleNamespace(get=lambda _node_id: None)
+    service = MigrationService(world.runtime)  # type: ignore[arg-type]
+    unknown: dict[str, Any] = {"status": "unknown", "finished_at": None, "unknown_since": T0}
+    await operation(world, None, "restore.data", **unknown)
+    now = T0 + timedelta(hours=2)
+    assert await service.sweep_children(now) == []
+    child = await operation(world, await migration(world, "cleaning"), type_, **unknown)
+    assert [op.id for op, _since in await service.sweep_children(now)] == [child]
+    assert await service.sweep_children(now) == []

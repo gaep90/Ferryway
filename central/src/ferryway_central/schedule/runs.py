@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit
 from ferryway_central.backup import model as bm
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Node,
     NodeStatus,
@@ -410,7 +411,7 @@ class RunEngine:
     # --- advance ----------------------------------------------------------------------------
 
     async def advance_all(self, now: datetime) -> None:
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             run_ids = list(
                 await db.scalars(
                     select(ScheduleRun.id)
@@ -726,18 +727,21 @@ class RunEngine:
     async def follow_late(self, now: datetime) -> None:
         """Results that arrive after their run closed update the item (``late``); the run's
         status, summary and ping are not sent again."""
-        async with self.runtime.session_factory() as db:
-            rows = list(
-                await db.execute(
-                    select(ScheduleRunItem, ScheduleRun)
-                    .join(ScheduleRun, ScheduleRun.id == ScheduleRunItem.run_id)
-                    .where(
-                        ScheduleRun.status != RunStatus.RUNNING.value,
-                        ScheduleRunItem.state.in_(FOLLOWED),
-                        ScheduleRunItem.operation_id.is_not(None),
-                    )
-                )
+        late = (
+            select(ScheduleRunItem, ScheduleRun)
+            .join(ScheduleRun, ScheduleRun.id == ScheduleRunItem.run_id)
+            .where(
+                ScheduleRun.status != RunStatus.RUNNING.value,
+                ScheduleRunItem.state.in_(FOLLOWED),
+                ScheduleRunItem.operation_id.is_not(None),
             )
+        )
+        # Read first: an idle tick never takes SQLite's write lock.
+        async with read_session(self.runtime.session_factory) as db:
+            if (await db.execute(late.limit(1))).first() is None:
+                return
+        async with self.runtime.session_factory() as db:
+            rows = list(await db.execute(late))
             for item, run in rows:
                 op = await db.get(Operation, item.operation_id, populate_existing=True)
                 await self._mirror(db, _Ctx(run, None), item, op, now, late=True)

@@ -40,7 +40,7 @@ from ferryway_central.channel import contain
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
-from ferryway_central.db.engine import SQLITE_READ_ONLY
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import Node, NodeStatus, Operation, OperationStatus
 from ferryway_central.db.models_destinations import GrantEndReason, GrantMode, Repository
 from ferryway_central.db.models_operations import LockMode, LockResource, OperationLog
@@ -193,11 +193,9 @@ class ChildLifecycle:
         """True when ``op_id`` is a child of this service (frames are routed here)."""
         if op_id in self._child_ids:
             return True
-        async with self.runtime.session_factory() as db:
-            # Asked for every frame of an agent: a read that never queues at SQLite's write
-            # gate (a busy gate would otherwise end the agent's channel with "database is
-            # locked", seen under load).
-            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+        # Asked for every frame of an agent: a read that never queues at SQLite's write gate (a
+        # busy gate would otherwise fail the frame with "database is locked", seen under load).
+        async with read_session(self.runtime.session_factory) as db:
             row = (
                 await db.execute(
                     select(Operation.type, Operation.migration_id).where(Operation.id == op_id)
@@ -759,7 +757,7 @@ class ChildLifecycle:
     async def log_acks(self, node_id: UUID) -> dict[str, int]:
         """``Welcome.log_acks`` for the node's recent children."""
         since = utcnow() - timedelta(days=7)
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             rows = await db.execute(
                 select(OperationLog.operation_id, func.max(OperationLog.seq))
                 .join(Operation, Operation.id == OperationLog.operation_id)
@@ -805,7 +803,7 @@ class ChildLifecycle:
     async def sweep_children(self, now: datetime) -> list[tuple[Operation, datetime]]:
         """Silent or undelivered children become unknown; unsent ones are dispatched again;
         returns the children whose unknown outcome needs its alert."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             active = list(
                 await db.scalars(
                     select(Operation).where(self._scope(), Operation.status.in_(ACTIVE))
@@ -823,6 +821,28 @@ class ChildLifecycle:
             elif op.status == OperationStatus.PENDING.value:
                 pending.append(op.id)
         await self.to_unknown(silent, "node_silent")
+        alerts: list[tuple[Operation, datetime]] = []
+        if await self._any_unknown_child():
+            alerts = await self._sweep_unknown(now, pending)
+        for op_id in pending:
+            await self.dispatch(op_id)
+        return alerts
+
+    async def _any_unknown_child(self) -> bool:
+        """Read first: an idle sweep never takes SQLite's write lock."""
+        async with read_session(self.runtime.session_factory) as db:
+            found = await db.scalar(
+                select(Operation.id)
+                .where(self._scope(), Operation.status == OperationStatus.UNKNOWN.value)
+                .limit(1)
+            )
+        return found is not None
+
+    async def _sweep_unknown(
+        self, now: datetime, pending: list[UUID]
+    ) -> list[tuple[Operation, datetime]]:
+        """Unknown children the node never got are queued again (added to ``pending``); returns
+        those whose unknown outcome needs its alert."""
         alerts: list[tuple[Operation, datetime]] = []
         async with self.runtime.session_factory() as db:
             for op in await db.scalars(
@@ -852,8 +872,6 @@ class ChildLifecycle:
                 assert op.unknown_since is not None
                 alerts.append((op, op.unknown_since))
             await db.commit()
-        for op_id in pending:
-            await self.dispatch(op_id)
         return alerts
 
     async def _expire_check(self, op_id: UUID, now: datetime) -> None:

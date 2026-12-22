@@ -34,7 +34,7 @@ from ferryway_central.backup import model as bm
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.clock import utcnow
-from ferryway_central.db.engine import SQLITE_READ_ONLY
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
@@ -458,7 +458,7 @@ class MigrationService(ChildLifecycle):
         return None
 
     async def targets(self, stack_id: UUID) -> dict[str, Any]:
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise MigrationRefusedError("stack not found", code="not_found", status=404)
@@ -4397,8 +4397,7 @@ class MigrationService(ChildLifecycle):
         sweep has nothing to do. One read-only transaction (on SQLite a deferred ``BEGIN``
         that does not queue at the engine's write gate): the sweep runs every 2 s next to
         the restore service's, and every gated transaction delays the others."""
-        async with self.runtime.session_factory() as db:
-            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+        async with read_session(self.runtime.session_factory) as db:
             if await db.scalar(
                 select(StackMigration.id).where(StackMigration.state.notin_(FINAL_STATES)).limit(1)
             ):
@@ -4507,8 +4506,7 @@ class MigrationService(ChildLifecycle):
             )
             .exists(),
         )
-        async with self.runtime.session_factory() as db:
-            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+        async with read_session(self.runtime.session_factory) as db:
             if await db.scalar(select(Operation.id).where(*gone).limit(1)) is None:
                 return 0
         async with self.runtime.session_factory() as db:
@@ -4601,7 +4599,7 @@ class MigrationService(ChildLifecycle):
         }
 
     async def detail(self, mid: UUID, *, admin: bool) -> dict[str, Any]:
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)

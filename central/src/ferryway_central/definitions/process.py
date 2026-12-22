@@ -26,6 +26,7 @@ from typing import Any
 from uuid import UUID
 
 from ferryway_central.channel.protocol import clean_text
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     DefinitionDrift,
     DefinitionSource,
@@ -129,7 +130,7 @@ def _strip_nul(value: Any) -> Any:
 async def _snapshot(runtime: Runtime, op_id: UUID, node_id: UUID, stack_key: str) -> _Snapshot:
     keys = runtime.keys
     assert keys is not None
-    async with runtime.session_factory() as db:
+    async with read_session(runtime.session_factory) as db:
         op = await db.get(Operation, op_id)
         if (
             op is None

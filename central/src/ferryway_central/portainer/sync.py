@@ -32,9 +32,11 @@ from uuid import UUID
 
 import httpx2 as httpx
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.audit import SYSTEM
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     Node,
@@ -183,7 +185,7 @@ class PortainerSync:
         keys = self.runtime.keys
         if keys is None:
             raise PortainerError("the central is not set up", code="unavailable", status=503)
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             row = await db.get(PortainerInstance, instance_id)
             if row is None:
                 raise PortainerError("Portainer instance not found", code="not_found", status=404)
@@ -249,7 +251,7 @@ class PortainerSync:
         keys = self.runtime.keys
         if keys is None:
             return
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             rows = list(await db.scalars(select(PortainerInstance)))
             accesses = [access_of(row, keys.db_secrets) for row in rows]
         found: dict[UUID, list[EnvironmentView]] = {}
@@ -427,28 +429,47 @@ class PortainerSync:
             await db.commit()
         return result
 
+    @staticmethod
+    async def _stack_place(db: AsyncSession, stack_id: UUID) -> tuple[Stack, Node | None] | None:
+        """The stack and its node, None instead of a node not linked to an environment; None
+        when the stack is gone."""
+        stack = await db.get(Stack, stack_id)
+        if stack is None:
+            return None
+        node = await db.get(Node, stack.node_id)
+        if node is None or node.portainer_instance_id is None or node.portainer_endpoint_id is None:
+            return stack, None
+        return stack, node
+
+    async def _unlink_stack(self, stack_id: UUID) -> None:
+        """The stack's node is not linked to Portainer (checked again in this transaction)."""
+        async with self.runtime.session_factory() as db:
+            found = await self._stack_place(db, stack_id)
+            if found is None or found[1] is not None or found[0].portainer_stack_id is None:
+                return
+            stack = found[0]
+            stack.kind = StackKind.COMPOSE.value
+            stack.portainer_instance_id = None
+            stack.portainer_stack_id = None
+            await db.commit()
+
     async def match_stack(self, stack_id: UUID) -> bool:
         """Match one stack now (before its definition read). An unreachable Portainer keeps
         the earlier match."""
-        async with self.runtime.session_factory() as db:
-            stack = await db.get(Stack, stack_id)
-            if stack is None:
-                return False
-            node = await db.get(Node, stack.node_id)
-            if (
-                node is None
-                or node.portainer_instance_id is None
-                or node.portainer_endpoint_id is None
-            ):
-                if stack.portainer_stack_id is not None:
-                    stack.kind = StackKind.COMPOSE.value
-                    stack.portainer_instance_id = None
-                    stack.portainer_stack_id = None
-                    await db.commit()
-                return False
-            instance_id, endpoint_id = node.portainer_instance_id, node.portainer_endpoint_id
-            node_id = node.id
-            previously = stack.portainer_stack_id is not None
+        # Read first: before every definition read, and most stacks have nothing to change.
+        async with read_session(self.runtime.session_factory) as db:
+            found = await self._stack_place(db, stack_id)
+        if found is None:
+            return False
+        stack, node = found
+        previously = stack.portainer_stack_id is not None
+        if node is None:
+            if previously:
+                await self._unlink_stack(stack_id)
+            return False
+        assert node.portainer_instance_id is not None and node.portainer_endpoint_id is not None
+        node_id = node.id
+        instance_id, endpoint_id = node.portainer_instance_id, node.portainer_endpoint_id
         try:
             access = await self.access(instance_id)
             async with self.client(access) as client:

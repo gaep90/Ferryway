@@ -26,6 +26,7 @@ from ferryway_central.backup import locks
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     DefinitionVersion,
@@ -3302,7 +3303,17 @@ class RestoreService(ChildLifecycle):
             await self.runtime.restore_alerts.operation_unknown(
                 StackRef(**{**ref.__dict__, "operation_id": op.id}), since
             )
-        async with self.runtime.session_factory() as db:
+        expired = (
+            Restore.state.in_(
+                (
+                    RestoreState.DRAFT.value,
+                    RestoreState.READY.value,
+                    RestoreState.CHECKING.value,
+                )
+            ),
+            Restore.expires_at <= now,
+        )
+        async with read_session(self.runtime.session_factory) as db:
             open_ids = list(
                 await db.scalars(
                     select(Restore.id)
@@ -3319,23 +3330,16 @@ class RestoreService(ChildLifecycle):
                     select(Restore.id).where(Restore.state == RestoreState.CHECKING.value)
                 )
             )
-            # Drafts expire after 24 h.
-            await db.execute(
-                update(Restore)
-                .where(
-                    Restore.state.in_(
-                        (
-                            RestoreState.DRAFT.value,
-                            RestoreState.READY.value,
-                            RestoreState.CHECKING.value,
-                        )
-                    ),
-                    Restore.expires_at <= now,
+            late = await db.scalar(select(Restore.id).where(*expired).limit(1))
+        if late is not None:  # drafts expire after 24 h
+            async with self.runtime.session_factory() as db:
+                await db.execute(
+                    update(Restore)
+                    .where(*expired)
+                    .values(state=RestoreState.DISCARDED.value)
+                    .execution_options(synchronize_session=False)
                 )
-                .values(state=RestoreState.DISCARDED.value)
-                .execution_options(synchronize_session=False)
-            )
-            await db.commit()
+                await db.commit()
         # Each run in its own task: one that waits (an inventory, Portainer) never holds up
         # the others or the next sweep; ``advance`` skips a run that is already moving.
         for rid in open_ids:

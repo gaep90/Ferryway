@@ -1,13 +1,17 @@
 """FastAPI dependencies shared by routers: database session, keys, settings."""
 
+import contextlib
 from collections.abc import AsyncIterator
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.config import Settings
+from ferryway_central.db.engine import read_session
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
+
+READ_METHODS = frozenset({"GET", "HEAD"})
 
 
 def get_runtime(request: Request) -> Runtime:
@@ -17,7 +21,21 @@ def get_runtime(request: Request) -> Runtime:
 
 
 async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
-    """A session per request. Commit explicitly; uncommitted work is rolled back."""
+    """A session per request. Commit explicitly; uncommitted work is rolled back. In a GET
+    request its transactions are read-only and never wait for a writer
+    (:func:`ferryway_central.db.engine.read_session`): a GET that has something to record opens
+    a session of its own for it (:func:`write_session`)."""
+    factory = get_runtime(request).session_factory
+    async with read_session(factory) if request.method in READ_METHODS else factory() as session:
+        yield session
+
+
+@contextlib.asynccontextmanager
+async def write_session(request: Request, db: AsyncSession) -> AsyncIterator[AsyncSession]:
+    """The request's session ``db`` where it may write, else (GET) a separate session."""
+    if request.method not in READ_METHODS:
+        yield db
+        return
     async with get_runtime(request).session_factory() as session:
         yield session
 
