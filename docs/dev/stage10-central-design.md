@@ -756,7 +756,8 @@ message StackHoldState {               // Resync, for every hold not yet release
    - A `RELOCATE` hold stays held. Its containers have policy "no", so Docker did not start them.
    - A `RELOCATE` stop the restart cut is finished, not undone (phase 2, `phase2-agent-design.md`,
      "Open points closed", 3): the policies still to set, then the containers still running. Its
-     result is a normal held stop. A `RESTORE_IN_PLACE` stop is undone, as before.
+     result is a normal held stop. If the Engine refuses, the operation stays without a result and
+     the agent tries again. A `RESTORE_IN_PLACE` stop is undone, as before.
    - A container of a `RELOCATE` hold found running (started by hand) is left alone and reported
      in `StackHoldState`. The central applies point 31.
 5. **Start.**

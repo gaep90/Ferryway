@@ -389,6 +389,7 @@ func runStackStart(ctx context.Context, e *Executor, r *run, op *agentv1.Operati
 		if en != nil && h.State != holdReleased && en.StackKey == p.GetStackKey() {
 			r.progress("start", -1)
 			rel := e.releaseHold(wctx, en, h, releasedByStart, p.GetRestoreRestartPolicy(), p.GetPolicies(), health, logf)
+			e.finishHeldStop(en) // a stop cut by a restart and not finished yet has no result
 			res.Started, res.AlreadyRunning, res.Missing = rel.started, rel.alreadyRunning, rel.missing
 			res.PoliciesRestored, res.HoldReleased, res.Healthy, res.Containers = rel.policiesRestored, true, rel.healthy, rel.states
 			if rel.healthy {

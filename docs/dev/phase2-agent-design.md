@@ -560,8 +560,10 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
    - **Limit.** An image built on the containerd store that went through a classic one comes back
      with another manifest digest. On its first node it is taken for another image: `TAG_EXISTS`,
      or `TAG_IN_USE`. The refusal is the safe side; `replace_tag` loads it.
-   - A reference by digest (`name@sha256:...`) of an image the arrival node cannot pull was not
-     tried.
+   - **By digest.** The tar of `name@sha256:...` carries no name, and after a load neither engine
+     knows that reference (`docker save` and `docker load` on 28.0.4 and 29.10.0, both ways). Such
+     an image reaches the arrival node by a pull only. `image.export` refuses it at once
+     (`STREAM`, detail `by_digest`), so the pre-copy fails and the stack is not touched.
 2. **`restore.stack.check`** exists since stage 10 and creates nothing. It stopped at a missing
    image, before the host-access rule, and in phase A a local image is always missing on the
    arrival node. It now goes through the host-access rule and the file comparison first and
@@ -574,6 +576,15 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
      policies back, on the arrival node of a rollback, and for a stage 10 remnant while the stack
      ran on its new node. The next agent start now finishes the stop. The same when the restart cut
      the undo of a stop the Engine refused, which is what a node going down does.
+   - When the Engine or the journal refuses to finish it, nothing is started either. The hold stays
+     `stopping`, the operation has no result (`running` in `Resync`), and the agent tries again
+     every 30 s while the node is idle and at each start; the result goes out when the stop is
+     done. A `stack.start` `HELD` naming that hold still starts the stack. Unit tests only.
+   - A stop that had ended (failed and undone) and whose hold could not be written any more is
+     closed at the next start; nothing is started.
+   - Before the agent runs again, Docker itself starts the containers whose policy the cut stop had
+     not changed yet; the agent then stops them. The stop has no result until then, so the central
+     starts nothing on the other node.
    - `docker stop` of the agent cancelled, and so undid, such a stop. It now goes on; what is left
      is finished at the next start.
    - A cancel by the central, and a stop the Engine refuses while the agent lives, still undo it.
@@ -586,7 +597,9 @@ different image stores, 28.0.4 (classic) and 29.10.0 (containerd), that share on
    - a network joined by a stopped container of another stack was removed, because the Engine lists
      only running containers in a network and lets it go (both engines): kept, `attached`;
    - without a stack key any unused network could be named: only one this agent created now
-     (`created-networks/<network id>` in the state directory), else `outside_stack`;
+     (`created-networks/<network id>` in the state directory), else `outside_stack`. The record
+     says that this agent made it, not for which migration (`restore.network.create` carries no
+     migration id): the central names the networks of its own ledger only;
    - the Engine resolves a name as the start of a network id: a network of another name is not it.
 
 What each operation leaves when the agent is killed at its worst moment. Every one ends `FAILED`
@@ -607,5 +620,18 @@ What each operation leaves when the agent is killed at its worst moment. Every o
   the cancel are in the result of both image operations.
 - One operation at a time: all of them, `migration.copy` and the backups included, take the node's
   one long-operation slot.
-- Open technical points 3 (built and tested) and the 28 ↔ 29 gap of `phase2-design.md` (points 2
-  and 10) are closed; 1, 2, 4, 5, 6 and 7 above stay.
+
+The open technical points above, 22 Dec:
+
+- **3** is built and tested, and the 28 ↔ 29 gap of `phase2-design.md` (points 2 and 10) is closed.
+- **6** closed, tried on 28.0.4 and 29.10.0. A second container on the same UDP port and address is
+  refused by both engines ("port is already allocated"). With `0.0.0.0:5354/udp` taken, a second
+  container on `127.0.0.1:5354/udp` starts on 28 and is refused on 29. `migration.check` reports
+  both as conflicts, since a wildcard overlaps every address (`ports.go`).
+- **7** closed. After the tag moved, `.Image` of the container keeps the old id on both engines, so
+  the equality check of point 15 answers `IMAGE_CHANGED_LOCALLY`. On 29 the old id can no longer be
+  inspected (28 keeps the image without a name), and `ImageManifestDescriptor` holds the platform
+  manifest's digest, which is not the image id.
+- **1** belongs to the central track. **2** needs a physical switch, and a real host reboot
+  (`phase2-design.md` point 6) a real host: both engines above were restarted as containers. **4**
+  is how the classic store works. **5** needs a node with a system containerd.

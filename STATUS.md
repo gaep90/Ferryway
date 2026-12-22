@@ -292,6 +292,11 @@ integration").
   `rollback_failed`; "Remove what was left" refused when Portainer does not delete; a failed
   Portainer delete or a stack still running blocks the rollback.
 - Not merged into `main` and not pushed: the owner reviews phase 2 first.
+- Agent open points (22 Dec, branch `p2-open-agent`; `docs/dev/phase2-agent-design.md`, "Open points
+  closed"): image export and import pass between 28.0.4 (classic store) and 29.10.0 (containerd) in
+  both directions (`./dev go-it-migration-cross`); a restart never undoes a relocate stop;
+  `stack.remove` stays inside its stack; `restore.stack.check` goes on without the images. Not
+  tried: a physical switch, a real host reboot, a node with a system containerd.
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
@@ -440,7 +445,9 @@ Still open from 14–15 Dec:
 
 ## Open points
 - Message format: Protocol Buffers (spec proposal) adopted.
-- Docker Engine 28 as minimum: not tested yet (only 29.10).
+- Docker Engine 28 as minimum: the node engines of the e2e harness are 28.0.4 (`tests/e2e/README.md`),
+  and the agent's phase 2 integration tests run on 28.0.4 and 29.10.0; no 28 node outside
+  Docker-in-Docker yet.
 - Apprise: not assigned to any phase.
 - C7 (macvlan) tested on one host only.
 - SECURITY.md: response time and supported versions to define before the first release.

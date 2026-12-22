@@ -87,8 +87,15 @@ func momentsOf(t *testing.T, prepare func(*fakeEngine)) []moment {
 // restart brings the state of m up under a new executor. reboot: the whole node went down, and
 // Docker started again the containers whose policy asks for it.
 func restart(t *testing.T, m moment, reboot bool) (*harness, *backup.Journal) {
+	return restartWith(t, m, reboot, nil)
+}
+
+func restartWith(t *testing.T, m moment, reboot bool, prepare func(*fakeEngine)) (*harness, *backup.Journal) {
 	h := newHarness(t)
 	holdStack(h)
+	if prepare != nil {
+		prepare(h.f)
+	}
 	for n, s := range m.status {
 		h.f.status[n] = s
 	}
@@ -176,6 +183,69 @@ func TestRelocateStopCutByARestartIsFinished(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// The Engine refuses the end of a cut stop at the agent start: nothing is started, no result is
+// invented, and the stop is finished as soon as the Engine allows it.
+func TestCutRelocateStopIsRetriedNotUndone(t *testing.T) {
+	ms := momentsOf(t, nil)
+	refused := errors.New("engine: not now")
+	for i, m := range ms {
+		for _, start := range []bool{false, true} { // a stack.start arrives before the retry
+			h, j := restartWith(t, m, true, func(f *fakeEngine) { f.stopErr["wb10-app-db-1"] = refused })
+			if len(h.f.started) != 0 {
+				t.Fatalf("cut %d: started %v", i, h.f.started)
+			}
+			h.e.TickHolds(context.Background())
+			en, err := j.Load("cut-1")
+			if err != nil || en.Result != nil || len(h.f.started) != 0 || !h.e.Held("compose:wb10-app") {
+				t.Fatalf("cut %d: %v, result %t, started %v", i, err, en.Result != nil, h.f.started)
+			}
+			es := h.e.ResyncEntries(nil)
+			if len(es) != 1 || es[0].GetState() != "running" || es[0].GetStackHold().GetState() != "stopping" {
+				t.Fatalf("cut %d: resync %v", i, es)
+			}
+			delete(h.f.stopErr, "wb10-app-db-1")
+			if start {
+				res, _ := h.do(startOp("start-cut", "cut-1", agentv1.StackStartMode_STACK_START_MODE_HELD))
+				if !res.GetStackStart().GetHoldReleased() {
+					t.Fatalf("cut %d: start %v", i, res)
+				}
+				n := len(h.f.stopped)
+				h.e.TickHolds(context.Background())
+				if es := h.e.ResyncEntries(nil); len(h.f.stopped) != n || h.e.Held("compose:wb10-app") ||
+					slices.ContainsFunc(es, func(e *agentv1.JournalEntry) bool { return e.GetState() == "running" }) {
+					t.Fatalf("cut %d: after the start: %v", i, es)
+				}
+				continue
+			}
+			var sent []*agentv1.OperationResult
+			h.e.ResyncEntries(func(f *agentv1.Frame) error { sent = append(sent, f.GetOperationResult()); return nil })
+			h.e.TickHolds(context.Background())
+			h.e.TickHolds(context.Background())
+			wantHeldDown(t, h, "cut-1")
+			if len(sent) != 1 || !sent[0].GetStackStop().GetHeld() || sent[0].GetOperationId() != "cut-1" {
+				t.Fatalf("cut %d: sent %v", i, sent)
+			}
+		}
+	}
+}
+
+// A stop that failed and was undone, whose hold could not be written any more: the next agent
+// start only closes the record.
+func TestUndoneRelocateStopIsNotStartedAgain(t *testing.T) {
+	ms := momentsOf(t, nil)
+	m := ms[len(ms)-1]
+	j, err := backup.OpenJournal(m.journal, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	(&Executor{Journal: j}).journalFinish(TypeStackStop, &agentv1.OperationResult{OperationId: "cut-1",
+		Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED})
+	h, _ := restart(t, m, false)
+	if len(h.f.started) != 0 || h.e.Held("compose:wb10-app") {
+		t.Fatalf("started %v, held %t", h.f.started, h.e.Held("compose:wb10-app"))
 	}
 }
 
@@ -300,6 +370,25 @@ func TestStackCheckWithoutTheImage(t *testing.T) {
 	h, r := check("c2", nil)
 	if r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE || len(r.GetImages()) != 1 || len(h.f.created) != 0 {
 		t.Fatalf("image: %v", r)
+	}
+	// The same from the Docker description.
+	desc := func(id string, hostConfig map[string]any) *agentv1.RestoreStackRecreateResult {
+		h := newHarness(t)
+		h.f.distErr["docker.io/example/local-app:1"] = errors.New("denied")
+		h.answer = dumpAnswer(bundleJSON(t, nil, descContainer("wb10-app-web-1", "example/local-app:1", projectLabels("wb10-app", "web", ""), hostConfig, nil)))
+		res, rej := h.do(&agentv1.Operation{OperationId: id, Type: TypeStackCheck, TypedParams: &agentv1.Operation_RestoreStackCheck{
+			RestoreStackCheck: &agentv1.RestoreStackRecreateParams{Repository: repo(), MetaSnapshotId: snap,
+				Source: agentv1.RestoreDefinitionSource_RESTORE_DEFINITION_SOURCE_DOCKER_DESCRIPTION}}})
+		if rej != nil || len(h.f.created) != 0 {
+			t.Fatalf("%v, created %v", rej, h.f.created)
+		}
+		return res.GetRestoreStackCheck()
+	}
+	if r := desc("d1", map[string]any{"NetworkMode": "bridge", "Privileged": true}); r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_UNSAFE_SETTING || len(r.GetUnsafeSettings()) != 1 {
+		t.Fatalf("unsafe description: %v", r)
+	}
+	if r := desc("d2", nil); r.GetFailure() != agentv1.RestoreFailure_RESTORE_FAILURE_IMAGE_UNAVAILABLE || len(r.GetImages()) != 1 {
+		t.Fatalf("image, description: %v", r)
 	}
 }
 

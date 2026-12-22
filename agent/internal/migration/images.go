@@ -216,6 +216,13 @@ func (o *Ops) exportOne(ctx context.Context, op *restore.Op, ref string, runs []
 		return setFail(dockerFail("image_inspect", err))
 	}
 	ex.ImageId = im.InspectResponse.ID
+	// The tar of "name@sha256:..." carries no name, and a load gives that reference to nothing
+	// (28.0.4 and 29.10.0, both directions): the arrival node could not create the stack from it.
+	if n, err := reference.ParseNormalizedNamed(ref); err == nil {
+		if _, byDigest := n.(reference.Digested); byDigest {
+			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM, "by_digest: "+ref))
+		}
+	}
 	// The reference must still name the image the containers run (M4: a rebuilt tag would
 	// carry the newer build; on Engine 29 the old one cannot be exported by ID).
 	for _, id := range runs {

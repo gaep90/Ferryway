@@ -269,7 +269,7 @@ type releaseOutcome struct {
 func (e *Executor) releaseHold(ctx context.Context, en *backup.Entry, h *holdRecord, by string, restorePolicies bool,
 	fallback []*agentv1.RestoreContainerPolicy, health time.Duration, logf func(string, ...any)) releaseOutcome {
 	var out releaseOutcome
-	h.Undo = h.State == holdStopping || h.Undo && by != releasedByStart
+	h.Undo = by != releasedByStart && (h.State == holdStopping || h.Undo)
 	h.State = holdStarting
 	if err := e.saveHold(en, h); err != nil {
 		e.log().Warn("hold not written", "operation_id", en.OperationID, "error", err.Error())
@@ -366,8 +366,9 @@ func (e *Executor) putBackPolicies(ctx context.Context, h *holdRecord, fallback 
 // ---------------------------------------------------------------- idle timeout, pruning, recovery
 
 // RunHolds checks the holds every HoldTick until ctx ends: an in-place hold idle for its
-// timeout (no long operation running) is released, and once a day relocate holds whose
-// containers are all gone are pruned.
+// timeout (no long operation running) is released, a relocate stop cut by a restart that could
+// not be finished at the start is tried again, and once a day relocate holds whose containers
+// are all gone are pruned.
 func (e *Executor) RunHolds(ctx context.Context) {
 	tick := e.HoldTick
 	if tick <= 0 {
@@ -394,6 +395,7 @@ func (e *Executor) TickHolds(ctx context.Context) {
 		e.lastBusy = now
 	}
 	lastBusy := e.lastBusy
+	unfinished := slices.Clone(e.unfinished)
 	prune := now.Sub(e.lastPrune) >= holdPruneEvery
 	if prune {
 		e.lastPrune = now
@@ -401,6 +403,9 @@ func (e *Executor) TickHolds(ctx context.Context) {
 	e.holdMu.Unlock()
 	if busy {
 		return
+	}
+	for _, id := range unfinished {
+		e.retryRelocateStop(ctx, id)
 	}
 	for _, en := range e.holdEntries() {
 		h := holdOf(en)
@@ -493,9 +498,22 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 		}
 		health := e.holdHealth(h)
 		switch {
-		case h.Purpose == purposeRelocate && (h.State == holdStopping || h.State == holdStarting && h.Undo) &&
-			en.Result == nil && e.finishRelocateStop(ctx, en, h):
-			e.finishHeldStop(en)
+		case h.cutRelocateStop(en):
+			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: the stop is finished, nothing is started")
+			if e.finishRelocateStop(ctx, en, h) {
+				e.finishHeldStop(en)
+			} else {
+				e.holdMu.Lock()
+				e.unfinished = append(e.unfinished, en.OperationID) // TickHolds tries again
+				e.holdMu.Unlock()
+			}
+		case h.Purpose == purposeRelocate && (h.State == holdStopping || h.State == holdStarting && h.Undo):
+			// The stop ended (its result is written) and was undone; only the last write of the
+			// hold is missing. Nothing is started now: the stack may run on the other node.
+			h.State, h.ReleasedBy, h.ReleasedAt = holdReleased, releasedByStopFailed, e.now()
+			if err := e.saveHold(en, h); err != nil {
+				e.log().Warn("hold not written", "operation_id", en.OperationID, "error", err.Error())
+			}
 		case h.State == holdStopping || h.State == holdStarting && h.Undo:
 			e.log().Warn("the agent restarted during a stack stop: starting it again", "operation_id", en.OperationID)
 			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: it is started again")
@@ -518,15 +536,51 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 	}
 }
 
+// cutRelocateStop reports a relocate stop, or its undo, that an agent or node restart cut: it has
+// no result yet. (A stop under way in this process looks the same: only recoverHolds asks, and
+// TickHolds for the stops recoverHolds found.)
+func (h *holdRecord) cutRelocateStop(en *backup.Entry) bool {
+	return h.Purpose == purposeRelocate && en.Result == nil && (h.State == holdStopping || h.State == holdStarting && h.Undo)
+}
+
+// retryRelocateStop is finishRelocateStop later than the agent start: with the node's slot, on
+// the hold as it is now, and with the result sent to the central.
+func (e *Executor) retryRelocateStop(ctx context.Context, id string) {
+	slotID := "hold-finish:" + id
+	if !e.Slot.Acquire(slotID) {
+		return
+	}
+	defer e.Slot.Release(slotID)
+	en, h := e.loadHold(id)
+	open := en != nil && h.cutRelocateStop(en) // not started by a stack.start since
+	if open && !e.finishRelocateStop(ctx, en, h) {
+		return
+	}
+	e.holdMu.Lock()
+	e.unfinished = slices.DeleteFunc(e.unfinished, func(u string) bool { return u == id })
+	e.holdMu.Unlock()
+	if !open {
+		return
+	}
+	e.finishHeldStop(en)
+	if en, _ = e.loadHold(id); en == nil {
+		return
+	}
+	if res, err := en.LoadResult(); err == nil && res != nil {
+		e.deliver(res, nil)
+	}
+}
+
 // finishRelocateStop completes a relocate stop an agent or node restart cut: the policies the
 // stop had not set yet, then every container that was running before it. After a node restart
 // Docker may have started those whose policy was not "no" yet; the others are down already and
 // count as stopped by the hold, so a later stack.start HELD starts them again. It reports false
-// when the Engine refuses a step: the caller then undoes the stop, which fails, and the central
-// starts nothing on the other node.
+// when the Engine or the journal refuses a step. The stop then stays without a result (the
+// central starts nothing on the other node) and TickHolds, or the next agent start, tries again;
+// it is never undone.
 func (e *Executor) finishRelocateStop(ctx context.Context, en *backup.Entry, h *holdRecord) bool {
 	e.log().Warn("the agent restarted during a relocate stop: finishing it", "operation_id", en.OperationID, "stack", en.StackKey)
-	e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: the stop is finished, nothing is started")
+	h.State, h.Undo = holdStopping, false
 	policyNo := h.PolicyNo
 	order := make([]*holdContainer, 0, len(h.Containers))
 	for i := range h.Containers {

@@ -607,6 +607,15 @@ func TestExportRefusals(t *testing.T) {
 	if strings.Contains(mustJSON(t, r), "test-only-pw") {
 		t.Fatal("password in a result")
 	}
+	// Pinned by digest: refused before anything is copied (no service container runs here).
+	pinned := "example/pinned@sha256:" + strings.Repeat("e", 64)
+	h.f.AddContainer(dockerfake.Container{ID: dockerfake.ID("pin"), Name: "fw-app-pin-1", Image: imgWeb, ImageRef: pinned,
+		Labels: map[string]string{inventory.LabelProject: "fw-app", inventory.LabelService: "pin"}}.JSON())
+	h.f.tags[pinned] = imgWeb
+	r = export(pinned)
+	if r.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM || !strings.Contains(r.GetDetail(), "by_digest") {
+		t.Fatalf("got %s", mustJSON(t, r))
+	}
 }
 
 func TestFinishAndInterrupted(t *testing.T) {

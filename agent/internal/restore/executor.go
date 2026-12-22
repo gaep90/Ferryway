@@ -113,10 +113,11 @@ type Executor struct {
 	// HoldTick is how often the holds are checked (idle timeout, pruning): 30 s.
 	HoldTick time.Duration
 
-	holdMu    sync.Mutex
-	memHolds  map[string]*backup.Entry // holds without a journal (unit tests)
-	lastBusy  time.Time                // the slot was last seen busy
-	lastPrune time.Time
+	holdMu     sync.Mutex
+	memHolds   map[string]*backup.Entry // holds without a journal (unit tests)
+	lastBusy   time.Time                // the slot was last seen busy
+	lastPrune  time.Time
+	unfinished []string // relocate stops cut by a restart, still to finish (recoverHolds)
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
@@ -482,7 +483,7 @@ func (e *Executor) finishExt(ctx context.Context, x Extension, res *agentv1.Oper
 // is kept for the Resync frames of the retention window either way.
 func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
 	frame := &agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}}
-	ok := send(frame) == nil
+	ok := send != nil && send(frame) == nil
 	if !ok {
 		e.mu.Lock()
 		latest := e.latest
