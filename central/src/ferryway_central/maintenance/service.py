@@ -118,7 +118,8 @@ FINAL_OPS = (
 
 async def old_copies_destination_problem(db: AsyncSession, repository_id: UUID) -> str | None:
     """Why the copies on this repository's destination cannot be deleted now: the destination
-    is disabled or failing (``Remove from catalog`` takes such copies out of the catalog)."""
+    is disabled or failing (``Remove from catalog``, once it is disabled, takes such copies
+    out of the catalog)."""
     repo = await db.get(Repository, repository_id)
     destination = await db.get(Destination, repo.destination_id) if repo is not None else None
     if (

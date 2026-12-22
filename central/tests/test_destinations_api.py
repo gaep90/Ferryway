@@ -978,10 +978,11 @@ def test_an_emptied_destination_is_removed_once_nothing_is_left_on_it(env: Env) 
 
 
 def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> None:
-    """Owner decision of 15 Dec: an unreachable (or disabled) destination leaves the catalog
-    with every copy row of its repositories (any state), its unknown snapshots and its
-    repositories, then goes itself. Nothing on it is read or written. Admins only, typed name,
-    step-up code, audited; refused while a stack is linked to it or work uses it."""
+    """Owner decisions of 15 and 17 Dec: a destination leaves the catalog only once disabled (a
+    failing one is disabled by hand first, also with copies and stacks on it), with every copy
+    row of its repositories (any state), its unknown snapshots and its repositories, then goes
+    itself. Nothing on it is read or written. Admins only, typed name, step-up code, audited;
+    refused while a stack is linked to it or work uses it."""
     from datetime import timedelta
 
     from sqlalchemy import delete, update
@@ -1108,16 +1109,25 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
         secret, _ = enrol_user(obs, env.c, "observer-example", "observer-pass-12345")
         r = obs.post(url, json={"name": "nas-example"}, headers=step_up(env.c, secret))
         assert r.status_code == 403
-    # A reachable destination is emptied by moves or retention, which remove the files too.
-    refused("destination_reachable")
+    # Only a disabled destination: neither a working one nor a failing one.
+    refused("destination_not_disabled")
     env.call(
         change,
         update(Destination)
         .where(Destination.id == uuid.UUID(dest["id"]))
         .values(status="failing", last_error="unreachable"),
     )
+    refused("destination_not_disabled")
+    # A failing destination can be disabled with copies on it and a stack linked to it.
+    r = env.client.patch(
+        f"/api/v1/destinations/{dest['id']}",
+        json={"enabled": False},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
+    assert (r.json()["enabled"], r.json()["status"]) == (False, "disabled")
     refused("destination_has_stacks")
-    # The stack moves on keeping its copies on the unreachable destination: nothing is read
+    # The stack moves on keeping its copies on the disabled destination: nothing is read
     # there, the copies are forgotten with it.
     r = env.client.put(
         f"/api/v1/stacks/{stack_id}/destination",
@@ -1202,7 +1212,8 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
     }
     assert [e.detail.get("reason") for e in audit][:-1] == [
         "name_mismatch",
-        "destination_reachable",
+        "destination_not_disabled",
+        "destination_not_disabled",
         "destination_has_stacks",
         "destination_in_use",
         "destination_in_use",
@@ -1210,6 +1221,43 @@ def test_an_unreachable_destination_is_removed_from_the_catalog(env: Env) -> Non
         "destination_in_use",
     ]
     assert forget().status_code == 404
+
+
+def test_a_destination_with_settings_no_longer_accepted_can_be_disabled(env: Env) -> None:
+    """A folder reserved since it was saved (the central's own folders changed) refuses an edit,
+    but never the disable that "Remove from catalog" needs first."""
+    from sqlalchemy import update
+
+    dest = create_destination(env, local_form(env.work / "nas"))
+
+    async def reserve() -> None:
+        async with env.runtime.session_factory() as db:
+            await db.execute(
+                update(Destination)
+                .where(Destination.id == uuid.UUID(dest["id"]))
+                .values(params={"path": str(env.settings.data_dir)}, status="failing")
+            )
+            await db.commit()
+
+    env.call(reserve)
+    url = f"/api/v1/destinations/{dest['id']}"
+
+    def patch(body: dict[str, Any]) -> Any:
+        return env.client.patch(url, json=body, headers=step_up(env.c, env.admin.secret))
+
+    for body in ({"name": "nas-new"}, {"enabled": False, "name": "nas-new"}):
+        r = patch(body)
+        assert r.status_code == 422 and r.json()["code"] == "path_reserved", r.text
+    r = patch({"enabled": False})
+    assert r.status_code == 200 and r.json()["status"] == "disabled", r.text
+    r = patch({"enabled": True})
+    assert r.status_code == 422 and r.json()["code"] == "path_reserved", r.text
+    r = env.client.post(
+        f"{url}/forget",
+        json={"name": "nas-example"},
+        headers=step_up(env.c, env.admin.secret),
+    )
+    assert r.status_code == 200, r.text
 
 
 def test_a_disabled_destination_without_repositories_is_removed_from_the_catalog(

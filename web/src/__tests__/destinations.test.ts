@@ -247,19 +247,25 @@ describe("destinations page", () => {
     w.unmount();
   });
 
-  it("removes an unreachable or disabled destination from the catalog, admins only", async () => {
-    const LOST: Destination = { ...FTP, repository_count: 3 };
+  it("removes a disabled destination from the catalog; a failing one must be disabled first", async () => {
+    const FAILING: Destination = { ...FTP, id: "0190a0b2-0000-7000-8000-0000000000d5", name: "ftp-failing", enabled: true, status: "failing" };
+    const LOST: Destination = { ...FTP, repository_count: 3, enabled: false, status: "disabled" };
     const OFF: Destination = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d4", name: "nas-off", enabled: false, status: "disabled" };
     const api = mockApi({
-      "GET /destinations": [{ body: [NAS, LOST, OFF] }, { body: [NAS, OFF] }],
+      "GET /destinations": [{ body: [NAS, FAILING, LOST, OFF] }, { body: [NAS, FAILING, OFF] }],
       [`POST /destinations/${LOST.id}/forget`]: {
         body: { id: LOST.id, name: LOST.name, repositories: 3, copies: 12, unknown_snapshots: 1 },
       },
       [`POST /destinations/${OFF.id}/forget`]: { status: 409, body: { detail: "x", code: "destination_in_use" } },
     });
     const { wrapper: w } = await mountAs(ADMIN);
-    // Only while it cannot be reached or is disabled.
+    // Only while it is disabled; a failing one says to disable it first.
     expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-hint-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-ftp-failing"]').exists()).toBe(false);
+    expect(w.get('[data-testid="destination-forget-hint-ftp-failing"]').text()).toContain("disable it first");
+    expect(w.find('[data-testid="destination-toggle-ftp-failing"]').text()).toBe("Disable");
+    expect(w.find('[data-testid="destination-forget-hint-nas-off"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-nas-off"]').exists()).toBe(true);
     await w.get('[data-testid="destination-forget-ftp-plain"]').trigger("click");
     expect(w.text()).toContain("pinned ones too");
@@ -287,9 +293,13 @@ describe("destinations page", () => {
   });
 
   it("offers no removal from the catalog to observers", async () => {
-    mockApi({ "GET /destinations": { body: [FTP] } });
+    const OFF: Destination = { ...NAS, enabled: false, status: "disabled" };
+    const FAILING: Destination = { ...FTP, enabled: true, status: "failing" };
+    mockApi({ "GET /destinations": { body: [OFF, FAILING] } });
     const { wrapper: w } = await mountAs(OBSERVER);
+    expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-ftp-plain"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-hint-ftp-plain"]').exists()).toBe(false);
     w.unmount();
   });
 });
@@ -499,8 +509,8 @@ describe("stack destination change with copies", () => {
       false,
     );
     for (const [code, text] of [
-      ["111111", "The old destination is disabled"],
-      ["222222", "The old destination cannot be reached now"],
+      ["111111", "Enable it to delete these copies, or remove it from the catalog"],
+      ["222222", "disable it first, then remove it from the catalog"],
     ] as const) {
       if (!w.find('[data-testid="old-copies-confirm"]').exists()) {
         await w.get('[data-testid="old-copies-delete"]').trigger("click");
@@ -655,7 +665,7 @@ describe("destination helpers", () => {
   it("maps the refusals of a destination change to messages", () => {
     expect(destinationErrorKey(new ApiError(422, "secrets_required"))).toBe("destinations.errors.secretsRequired");
     expect(destinationErrorKey(new ApiError(422, "path_reserved"))).toBe("destinations.errors.pathReserved");
-    expect(destinationErrorKey(new ApiError(409, "destination_reachable"))).toBe("destinations.errors.reachable");
+    expect(destinationErrorKey(new ApiError(409, "destination_not_disabled"))).toBe("destinations.errors.notDisabled");
     expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
       "destinations.errors.repositoriesNotFound",
     );

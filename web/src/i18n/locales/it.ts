@@ -1125,7 +1125,7 @@ const it: MessageSchema = {
       summary: "Eliminare la destinazione {name}.",
       done: "Destinazione {name} eliminata.",
     },
-    // Owner decision of 15 Dec: a destination that can no longer be reached.
+    // Owner decisions of 15 and 17 Dec: a destination that will not come back, once disabled.
     forget: {
       title: "Togli {name} dal catalogo",
       intro:
@@ -1134,6 +1134,7 @@ const it: MessageSchema = {
       mismatch: "Il nome non corrisponde a {name}.",
       summary: "Togliere dal catalogo {name} e tutte le copie elencate su di essa. I file su di essa non vengono toccati.",
       done: "Destinazione {name} tolta dal catalogo: {copies} copie dimenticate.",
+      disableFirst: "Se questa destinazione non tornerà più, prima disattivala: poi potrai toglierla dal catalogo.",
     },
     toggle: {
       disableSummary: "Disattivare {name}. Il suo servizio dati si ferma e nessun backup può raggiungerla.",
@@ -1193,7 +1194,7 @@ const it: MessageSchema = {
         outcomeUnknown: "Un'operazione sul repository dello stack su questa destinazione ha un esito sconosciuto. Prima chiudila nella pagina Attività.",
         recoveryHold: "Questo centrale è stato ricostruito da una copia del catalogo: non si cancella nulla finché un amministratore non conferma che il vecchio centrale è spento.",
         destinationDisabled: "La vecchia destinazione è disattivata, quindi Ferryway non la tocca. Attivala per cancellare queste copie, oppure toglila dal catalogo nella pagina Destinazioni (i file su di essa non vengono toccati).",
-        destinationFailing: "Ora la vecchia destinazione non è raggiungibile. Riprova quando risponde, oppure toglila dal catalogo nella pagina Destinazioni (i file su di essa non vengono toccati).",
+        destinationFailing: "Ora la vecchia destinazione non è raggiungibile. Riprova quando risponde. Se non tornerà più, prima disattivala, poi toglila dal catalogo nella pagina Destinazioni (i file su di essa non vengono toccati).",
       },
     },
     change: {
@@ -1250,8 +1251,8 @@ const it: MessageSchema = {
       pathReserved: "Questa cartella si sovrappone ai dati del centrale. Scegli un altro percorso.",
       repositoriesNotFound: "Con le nuove impostazioni i repository di questa destinazione non si trovano, quindi non è stato salvato nulla. Controlla server, porta e utente.",
       disabled: "La destinazione di questo stack è disattivata. Prima attivala.",
-      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione. Copie lasciate qui da un cambio di destinazione: cancellale dalla pagina dello stack (sezione Destinazione). Una destinazione non più raggiungibile si può invece togliere dal catalogo.",
-      reachable: "Questa destinazione è raggiungibile: sposta le sue copie o lascia che la conservazione le rimuova. Per toglierla comunque dal catalogo, prima disattivala.",
+      hasCopies: "Ci sono copie di stack collegate a questa destinazione: restano ripristinabili da lì. Prima spostale su un'altra destinazione. Copie lasciate qui da un cambio di destinazione: cancellale dalla pagina dello stack (sezione Destinazione). Se la destinazione non è più raggiungibile, prima disattivala, poi toglila dal catalogo.",
+      notDisabled: "Solo una destinazione disattivata si può togliere dal catalogo. Prima disattivala, poi riprova.",
     },
   },
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.

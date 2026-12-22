@@ -464,7 +464,8 @@ def test_old_copies_delete_refusals(env: Env) -> None:
     assert r.status_code == 409 and r.json()["code"] == "no_old_copies"
     # A copy chosen for removal by a deletion that stopped halfway is still there: listed, and
     # a new request may finish it. Never against a disabled or failing destination: the code
-    # stays unspent and the refusal points to "Remove from catalog".
+    # stays unspent and the refusal points to "Remove from catalog", for a failing destination
+    # only after it is disabled.
     env.call(_set_copy, env.runtime, copy_id, {"status": "forget_pending"})
     kept = env.client.get(f"/api/v1/stacks/{stack_id}/destination").json()["kept_elsewhere"]
     assert [(k["destination_id"], k["copies"]) for k in kept] == [(old["id"], 1)]
@@ -476,6 +477,8 @@ def test_old_copies_delete_refusals(env: Env) -> None:
         env.call(_set_destination, env.runtime, UUID(old["id"]), values)
         r = env.client.post(url, json=body, headers=code)
         assert r.status_code == 409 and r.json()["code"] == reason, r.text
+        assert "remove it from the catalog" in r.json()["detail"]
+        assert ("disable it first" in r.json()["detail"]) == (reason == "destination_failing")
     with session_of(env.client) as db:
         assert not db(select(Operation).where(Operation.type == "forget"))
         refusals = db(
