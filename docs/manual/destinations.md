@@ -64,7 +64,8 @@ before the stack is stopped when the destination has less than 1 GiB free.
 
 Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test again),
 **Repositories**, **Delete**, and **Remove from catalog**, only while the destination is disabled.
-Changing, disabling, deleting and removing from the catalog ask for a fresh code; deleting and removing from the catalog also ask you to type the destination name.
+Changing, disabling, deleting and removing from the catalog ask for a fresh code;
+deleting and removing from the catalog also ask you to type the destination name.
 
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
 held copies that were moved away or removed: its empty repositories are removed from Ferryway
@@ -73,9 +74,9 @@ snapshots not deleted yet) the delete is refused; **Disable** it instead, delete
 destination change left there (see
 [Delete the copies kept on an old destination](#delete-the-copies-kept-on-an-old-destination)),
 or, when it can no longer be reached, disable it, then remove it from the catalog (below).
-While work still uses it (a move from or to it, a backup, a restore, maintenance) the delete is refused too: try again when it has
-finished. Deleting a destination never deletes the data on it; the history of its removed
-copies goes with it, the audit log keeps the delete.
+While work still uses it (a move from or to it, a backup, a restore, maintenance) the
+delete is refused too: try again when it has finished. Deleting a destination never deletes the
+data on it; the history of its removed copies goes with it, the audit log keeps the delete.
 
 ### Remove an unreachable destination from the catalog
 
