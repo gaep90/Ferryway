@@ -10,9 +10,9 @@ proofs). The five owner decisions of 11 Dec that change code are merged and revi
 Final runs: SQLite, Go, web, images, e2e and e2e-ui passed on 34fbf19; PostgreSQL and real
 restic passed in full on 7cdb07b after three test-only fixes, now merged.
 The owner decisions of 15 Dec are built and reviewed (16 Dec): "Remove from catalog" for a
-destination that can no longer be reached, "Delete these copies" for the copies a destination
-change left on an old destination, the copy history leaving with an emptied destination, the
-licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
+destination that can no longer be reached (since 17 Dec only once disabled), "Delete these
+copies" for the copies a destination change left on an old destination, the copy history
+leaving with an emptied destination, the licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
 **Pushed** (16 Dec) after the fix below for starved SQLite write transactions. Also on `main`:
 the brand kit from the owner's designer (`branding/`), the top navigation bar with group menus,
 the Space Grotesk and Inter fonts, the sign-in picture and the access-denied page.
@@ -168,9 +168,10 @@ part selector passed on the default 2.45.5.
 - Owner decisions of 15 Dec built (16 Dec, from `t15-forget`, `t15-oldcopies`, `t15-pyfast`,
   then the review fixes on `main`):
   - **Remove from catalog** (`POST /destinations/{id}/forget`): admin, destination name typed,
-    step-up code, audited (success and every refusal). Only while the destination is disabled or
-    not `ok`, no stack links to it and no work uses it. Its copies (any state), unknown
-    snapshots and repositories leave the catalog; no restic or rclone command runs. The answer
+    step-up code, audited (success and every refusal). Only while the destination is disabled
+    (owner decision of 17 Dec: a failing one is disabled by hand first), no stack links
+    to it and no work uses it. Its copies (any state), unknown snapshots and repositories
+    leave the catalog; no restic or rclone command runs. The answer
     and audit count only copies that were not already forgotten.
   - **Delete these copies** (`POST /stacks/{id}/old-copies/delete`): admin, stack name typed,
     step-up code, audited. Forgets every copy of the stack on an old destination (the
@@ -311,7 +312,8 @@ New (16 Dec):
    the prune when no live copy and no unknown snapshot is left there.
 2. "Delete these copies" on a disabled or failing old destination: the API refuses it before
    the step-up code is spent (and the job checks again before rclone or restic), pointing to
-   "Remove from catalog". Default: refused. Alternative: run it anyway.
+   "Remove from catalog" (a failing one is disabled first). Default: refused.
+   Alternative: run it anyway.
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the

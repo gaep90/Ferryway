@@ -307,8 +307,13 @@ that holds repository rows is still refused with `destination_has_repositories`.
 ## Removal from the catalog
 
 `POST /destinations/{id}/forget` (owner decision of 15 Dec) is the way out for a destination
-that will not come back, whose copies can neither be moved nor forgotten with restic. Body
-`{name}` (typed again), admin role, step-up code (`X-Ferryway-Totp`), audit action
+that will not come back, whose copies can neither be moved nor forgotten with restic. Only a
+disabled destination is accepted (owner decision of 17 Dec): one whose connection fails is
+disabled by hand first. A `PATCH` with only `enabled: false` checks no stored setting, needs no
+connection and ignores copies and linked stacks; it is refused only while a grant is in force on
+the destination (`destination_in_use`).
+
+Body `{name}` (typed again), admin role, step-up code (`X-Ferryway-Totp`), audit action
 `destination.forget` (failures with `{reason}`, success with `{name, repositories, copies,
 unknown_snapshots}`; it is a configuration change, so the catalog copy is rewritten).
 
@@ -320,7 +325,7 @@ are not clearer. Refusals, in this order:
 | Code | Condition |
 | --- | --- |
 | `name_mismatch` (422) | typed name differs |
-| `destination_reachable` | enabled and its last state is `ok` (stored state, no new test): a reachable destination is emptied by moves or retention, which remove the files too; disabling it first is the administrator's explicit choice |
+| `destination_not_disabled` | enabled, whatever its last state (`ok` or `failing`): disabling it first is the administrator's explicit choice |
 | `destination_has_stacks` | a stack in the catalogue is linked to it |
 | `destination_in_use` | as for the delete (`_not_busy`), plus a started restore (parent operation unfinished or unknown) of one of its copies, also while it waits with its locks released and its operation names no repository |
 
@@ -332,8 +337,8 @@ repositories deleted, in any state (`ok`, `meta_pending`, pinned, `forget_pendin
 rows deleted (unknown snapshots, grants and maintenance state by cascade); links of stacks
 removed from the catalogue; the destination; then the supervisor stops its rclone. No restic
 or rclone command runs. The answer carries the counts. Web: the button shows only for
-administrators and only while the destination is disabled or not `ok`; typed name, then
-step-up.
+administrators and only while the destination is disabled; a failing one shows a hint to
+disable it first; typed name, then step-up.
 
 ## Deleting the copies left on an old destination
 
@@ -353,7 +358,7 @@ current one. Refused (409 unless noted), each refusal in the audit log
 | `name_mismatch` (422) | typed name differs |
 | `current_destination` | the destination is the stack's current one (its copies follow retention) |
 | `no_old_copies` | no live, `missing` or `forget_pending` copy of the stack there (`forget_pending`: chosen by a deletion that stopped halfway; a new request finishes it) |
-| `destination_disabled`, `destination_failing` | the old destination is disabled or failing: restic never runs against it; "Remove from catalog" takes such copies out of the catalog |
+| `destination_disabled`, `destination_failing` | the old destination is disabled or failing: restic never runs against it; "Remove from catalog" takes such copies out of the catalog, for a failing destination after it is disabled (the message says so) |
 | `copy_pinned` | a copy there is pinned: unpin it first |
 | `copy_in_use` | a started restore uses one of them (stage 10 `open_copies`) |
 | `copy_meta_pending` | a copy's metadata snapshot may still be written (as for a delete by hand) |

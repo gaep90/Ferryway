@@ -677,10 +677,12 @@ async def delete_old_copies(
         unreachable = await old_copies_destination_problem(db, repo.id)
         if unreachable is not None:
             # Restic never runs against a disabled or failing destination: such copies leave
-            # the catalog with "Remove from catalog" on the destination instead.
+            # the catalog with "Remove from catalog" on the destination, once it is disabled.
             raise StackError(
-                "the old destination is disabled or cannot be reached; remove it from the "
-                "catalog instead",
+                "the old destination is disabled: enable it, or remove it from the catalog"
+                if unreachable == "destination_disabled"
+                else "the old destination cannot be reached: try again when it answers, or "
+                "disable it first, then remove it from the catalog",
                 code=unreachable,
             )
         pinned = sum(1 for c in rows if c.pinned and c.status in LIVE_COPY_STATES)

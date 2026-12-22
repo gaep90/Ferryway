@@ -1126,7 +1126,7 @@ const en = {
       summary: "Delete the destination {name}.",
       done: "Destination {name} deleted.",
     },
-    // Owner decision of 15 Dec: a destination that can no longer be reached.
+    // Owner decisions of 15 and 17 Dec: a destination that will not come back, once disabled.
     forget: {
       title: "Remove {name} from the catalog",
       intro:
@@ -1135,6 +1135,7 @@ const en = {
       mismatch: "The name does not match {name}.",
       summary: "Remove {name} and every copy listed on it from the catalog. The files on it are not touched.",
       done: "Destination {name} removed from the catalog: {copies} copies forgotten.",
+      disableFirst: "If this destination will not come back, disable it first: then you can remove it from the catalog.",
     },
     toggle: {
       disableSummary: "Disable {name}. Its data service stops and no backup can reach it.",
@@ -1194,7 +1195,7 @@ const en = {
         outcomeUnknown: "An operation on the stack's repository on this destination has an unknown outcome. Close it on the Activity page first.",
         recoveryHold: "This central was rebuilt from a catalog copy: nothing is deleted until an administrator confirms that the old central is off.",
         destinationDisabled: "The old destination is disabled, so Ferryway does not touch it. Enable it to delete these copies, or remove it from the catalog on the Destinations page (the files on it are not touched).",
-        destinationFailing: "The old destination cannot be reached now. Try again when it answers, or remove it from the catalog on the Destinations page (the files on it are not touched).",
+        destinationFailing: "The old destination cannot be reached now. Try again when it answers. If it will not come back, disable it first, then remove it from the catalog on the Destinations page (the files on it are not touched).",
       },
     },
     change: {
@@ -1251,8 +1252,8 @@ const en = {
       pathReserved: "This folder overlaps the central's own data. Choose another path.",
       repositoriesNotFound: "The repositories of this destination are not found with the new settings, so nothing was saved. Check the server, port and user.",
       disabled: "The destination of this stack is disabled. Enable it first.",
-      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination first. Copies kept here by a destination change: delete them from the stack's page (Destination section). A destination that can no longer be reached can be removed from the catalog instead.",
-      reachable: "This destination can be reached: move its copies or let retention remove them. To remove it from the catalog anyway, disable it first.",
+      hasCopies: "Copies of stacks are linked to this destination: they stay restorable from it. Move them to another destination first. Copies kept here by a destination change: delete them from the stack's page (Destination section). If the destination can no longer be reached, disable it first, then remove it from the catalog instead.",
+      notDisabled: "Only a disabled destination can be removed from the catalog. Disable it first, then try again.",
     },
   },
   // Stage 6: the Activity page (long operations) and backups.

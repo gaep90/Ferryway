@@ -126,8 +126,8 @@ export const destinationsApi = {
   update: (id: string, body: DestinationPatch, totp: string) =>
     request<Destination>("PATCH", path(id), { body, totp }),
   remove: (id: string, name: string, totp: string) => request<unknown>("DELETE", path(id), { body: { name }, totp }),
-  /** Removes an unreachable or disabled destination from the catalog with every copy listed on
-   * it (owner decision of 15 Dec); the files on it are not touched. */
+  /** Removes a disabled destination from the catalog with every copy listed on it (owner
+   * decisions of 15 and 17 Dec); the files on it are not touched. */
   forget: (id: string, name: string, totp: string) =>
     request<ForgetResult>("POST", `${path(id)}/forget`, { body: { name }, totp }),
   test: (id: string) => request<TestResult>("POST", `${path(id)}/test`),

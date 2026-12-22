@@ -32,9 +32,9 @@ import { useAuthStore } from "@/stores/auth";
 import RepositoryMaintenance from "@/components/maintenance/RepositoryMaintenance.vue";
 
 /** Destinations page: list, connection test, space, repositories; admins add, edit, disable and
- * delete (step-up for each change, typed name for delete), and remove an unreachable or disabled
- * destination from the catalog with its copies (owner decision of 15 Dec: typed name and
- * step-up). Observers see everything but forms. */
+ * delete (step-up for each change, typed name for delete), and remove a disabled destination
+ * from the catalog with its copies (owner decisions of 15 and 17 Dec: typed name and step-up; a
+ * failing destination shows a hint to disable it first). Observers see everything but forms. */
 const { t } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();
@@ -185,12 +185,15 @@ function onDeleteTyped(typed: string) {
   });
 }
 
-// Remove from the catalog: only offered while the destination cannot be reached or is disabled
-// (the central refuses it otherwise).
+// Remove from the catalog: only offered while the destination is disabled (the central refuses
+// it otherwise). A failing one must be disabled by hand first: a hint says so.
 const forgetting = ref<Destination | null>(null);
 const forgetOpen = ref(false);
 function canForget(d: Destination): boolean {
-  return !d.enabled || d.status !== "ok";
+  return !d.enabled;
+}
+function disableFirst(d: Destination): boolean {
+  return d.enabled && d.status === "failing";
 }
 function askForget(d: Destination) {
   success.value = "";
@@ -286,6 +289,9 @@ async function onStepUpDone() {
             </dl>
             <p class="text-xs text-muted-foreground" data-testid="destination-process">{{ t(`destinations.process.${d.process}`) }}</p>
             <p v-if="d.last_error" class="font-mono text-xs break-all text-danger">{{ d.last_error }}</p>
+            <p v-if="auth.isAdmin && disableFirst(d)" class="max-w-prose text-xs text-muted-foreground" :data-testid="`destination-forget-hint-${d.name}`">
+              {{ t("destinations.forget.disableFirst") }}
+            </p>
           </div>
           <div class="flex flex-wrap gap-1.5">
             <template v-if="auth.isAdmin">

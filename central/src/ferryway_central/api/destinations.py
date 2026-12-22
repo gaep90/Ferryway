@@ -475,15 +475,21 @@ async def update_destination(
     try:
         row = await _get(db, destination_id)
         current = store.settings_of(keys, row)
-        s = kinds.validate(
-            row.kind,
-            body.root if body.root is not None else row.root,
-            body.params if body.params is not None else row.params,
-            body.secrets or {},
-            stored_secrets=current.secrets,
-        )
-        _require_pinned(s)
-        _check_reserved(runtime, s)
+        if given == {"enabled"} and body.enabled is False:
+            # Turning it off checks no stored setting: one that no longer passes (a folder
+            # reserved since the central's own folders changed) must not keep it enabled, as
+            # "Remove from catalog" needs it disabled first.
+            s = current
+        else:
+            s = kinds.validate(
+                row.kind,
+                body.root if body.root is not None else row.root,
+                body.params if body.params is not None else row.params,
+                body.secrets or {},
+                stored_secrets=current.secrets,
+            )
+            _require_pinned(s)
+            _check_reserved(runtime, s)
         if _changed(s, current, SECRET_BOUND_PARAMS) and current.secrets:
             # Every stored secret must be typed again: one kept from before would go to the
             # new server (a kind whose secrets are optional validates without them).
@@ -738,7 +744,7 @@ async def delete_destination(
                 f"{left} copies or snapshots are linked to this destination; move them to "
                 "another destination first (copies kept here by a destination change: delete "
                 "them from the stack's page, Destination section); a destination that can no "
-                "longer be reached can be removed from the catalog instead",
+                "longer be reached can be removed from the catalog instead, once disabled",
                 code="destination_has_copies",
             )
         await _no_linked_stack(db, row)
@@ -780,12 +786,12 @@ async def forget_destination(
     db: Db,
     runtime: RuntimeDep,
 ) -> ForgetOut:
-    """Remove a destination that can no longer be reached from the catalog (owner decision of
-    15 Dec): its copies in any state, the snapshots the catalog does not know and its
-    repositories leave Ferryway's lists, then the destination itself, in one step. Nothing is
-    read from or written to the destination. Refused while it is enabled and its last state is
-    ``ok`` (a reachable destination is emptied by moves or retention, which also remove the
-    files), while a stack in the catalogue is linked to it and while work uses it."""
+    """Remove a disabled destination from the catalog, for one that will not come back (owner
+    decisions of 15 and 17 Dec): its copies in any state, the snapshots the catalog does not
+    know and its repositories leave Ferryway's lists, then the destination itself, in one step.
+    Nothing is read from or written to the destination. Refused while it is enabled, also when
+    it is failing: an administrator disables it by hand first. Refused too while a stack in the
+    catalogue is linked to it and while work uses it."""
     target = f"destination:{destination_id}"
     try:
         row = await _get(db, destination_id)
@@ -793,11 +799,10 @@ async def forget_destination(
             raise DestinationError(
                 "type the destination name exactly to confirm", code="name_mismatch", status=422
             )
-        if row.enabled and row.status == DestinationStatus.OK.value:
+        if row.enabled:
             raise DestinationError(
-                "the destination is reachable: move its copies or let retention remove them; "
-                "to remove it from the catalog anyway, disable it first",
-                code="destination_reachable",
+                "only a disabled destination can be removed from the catalog: disable it first",
+                code="destination_not_disabled",
             )
         repo_ids = await _locked_repositories(db, row)
         await _no_linked_stack(db, row)
