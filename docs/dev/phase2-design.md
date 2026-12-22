@@ -101,10 +101,13 @@ Each line names the designs it changes: **A** agent, **C** central, **W** web.
   as in the specification (A Q12 said yellow for both; C kept).
 - **P12 Cancel during the switch** is allowed from C1 to C3b and while C4 waits for Portainer:
   it rolls back (C). The web shows "Cancel" whenever `can.cancel` is true (W).
-- **P13 "Back to the old node"** sends `copy_first` (default true): a stage 6 backup on the new
-  node first. Nothing is copied back. The web dialog gets a checkbox, checked by default, and
-  its text says the data written since the switch "stay in the repository copy of {date}, not on
-  {from}" when the box is ticked (W).
+- **P13 "Back to the old node" brings the data back** (owner decision of 17 Dec, replaces the
+  first version, which copied nothing back). `copy_first` (default true, the ticked box of the
+  dialog) now means "bring the data written on the new node back to the old one": the new node is
+  stopped first, a final cold copy is made there, it is restored on the old node, and only then
+  the stack starts there. With the box off the old node starts with the data it had at the switch,
+  and what was written since stays only in the volumes left on the new node. Sequence, failures
+  and the exit when the new node is lost: "Back to the old node, with its data" below.
 - **P14 Switch steps** (one list for the API, the Activity steps and the texts): `recheck`,
   `definition`, `stop`, `final_copy`, `data`, `address_probe`, `recreate`, `health`, `switch`,
   `close`, plus `rollback` on the failure path (A's probe step added to C; W's
@@ -206,6 +209,8 @@ switching -> rolling_back -> rolled_back -> (switch_checking | precopying | canc
 rolling_back -> rollback_failed -> rolled_back      (start on the old node, healthy; "retry the arrival stop" first when needed)
 switching (C1 stop closed by an admin, Portainer deploy unknown) -> rollback_failed
 pending_confirmation -> returning -> returned
+returning -> pending_confirmation                   (way back: the stack runs on the new node again, or `start_new` is offered)
+rollback_failed -> rolled_back                      (also with the new node lost: `start-origin` with `arrival_lost`)
 pending_confirmation -> closed                      (close without cleaning up: old node lost)
 switching (C0 red, C1 failed) -> precopied
 precopying -> failed;  any non-final state before C6 -> cancelled (cancel, expiry)
@@ -221,7 +226,7 @@ Steps of each stretch (`operation_steps`, shown on the page and in Activity):
 | --- | --- |
 | `migration.precopy` | `recheck`, `prepare`, `source`, `data`, `images`, `close` |
 | `migration.switch` | `recheck`, `definition`, `stop`, `final_copy`, `data`, `address_probe`, `recreate`, `health`, `switch`, `close`, `rollback` |
-| `migration.return` | `recheck`, `copy`, `stop_new`, `switch_back`, `start_old`, `close` |
+| `migration.return` | `recheck`, `stop_new`, `copy`, `data`, `switch_back`, `start_old`, `close`, `rollback` |
 | `migration.cleanup` | `recheck`, `portainer`, `remove`, `close` |
 
 The failure tables of the central design (phase C, return, cleanup) apply, without the return's
@@ -230,10 +235,14 @@ central point 22 without the arrival stop (nothing was created as a stack there)
 `rolled_back`, reason `address_in_use` or `address_probe_failed`.
 
 The `can` flags (computed by the central, never by the web): `cancel`, `precopy`, `switch`,
-`confirm`, `return`, `start_origin`, `arrival_stop`, `remove_prepared`, `close`, `retry`,
-`retry_cleanup`, `portainer_retry`, `check`, `edit_choices`. Each is false for observers, and
-false while the central is held after a recovery, except `start_origin` (central point 34).
-`start_origin` and `arrival_stop` are false while one of them has no outcome yet.
+`confirm`, `return`, `return_lost`, `start_new`, `start_origin`, `start_origin_lost`,
+`arrival_stop`, `remove_prepared`, `close`, `retry`, `retry_cleanup`, `portainer_retry`, `check`,
+`edit_choices`. Each is false for observers, and false while the central is held after a
+recovery, except `start_origin` (central point 34). `start_origin`, `start_new` and
+`arrival_stop` are false while one of them has no outcome yet. `start_origin` is true in
+`rollback_failed`, and also in `rolled_back` and `returned` while `origin_healthy` is false (the
+stack is on the old node but its start did not end well); `switch` and `precopy` are false in
+that case.
 
 ## Checks (phase A and `switch_checking`)
 
@@ -443,12 +452,14 @@ operations: the grant of the operation decides read or write access.
   2. on the Portainer route Portainer `DELETE`, then (both routes) `stack.remove{key, hold}`
      without volumes, which also prunes the arrival stop's hold (integration fix);
   3. `stack.start{HELD, restore_restart_policy}` on the old node.
-- **Return:**
-  1. optional `backup` (new node);
-  2. `stack.stop{RELOCATE}` (new node);
-  3. the identity switch back;
-  4. `stack.start{HELD}` (old node);
-  5. nothing removed on the new node (P31); "Remove what was left" does it later.
+- **Return** (details in "Back to the old node, with its data"):
+  1. `stack.stop{RELOCATE, set_restart_policy_no: true}` (new node);
+  2. `migration.copy{FINAL, hold: that stop}` (new node), with `copy_first`;
+  3. `restore.data{stack_key: the old node's key, overwrite_nonempty: true}` (old node), with
+     `copy_first`;
+  4. the identity switch back;
+  5. `stack.start{HELD, hold: C1's stop, restore policies}` (old node);
+  6. nothing removed on the new node (P31); "Remove what was left" does it later.
 - **D:** Portainer `DELETE` of the old stack, then `stack.remove{key, hold: C1's stop, volumes,
   remove_project_networks: true}` (old).
 
@@ -473,11 +484,12 @@ name is the body field `name`, compared with the stack name (`name_mismatch`).
 | `POST /migrations/{id}/switch` | admin, step-up | `{name}` | 202 `{operation_id}` | `precopied`, `rolled_back`; 409 `checks_failed` (body carries the new `checks`), `checks_stale`, `warnings_not_accepted`, `name_mismatch`, `node_busy`, `recovery_hold` |
 | `POST /migrations/{id}/cancel` | admin | – | `MigrationDetail` | `can.cancel`; `wrong_state` |
 | `POST /migrations/{id}/portainer-retry` | admin | – | 202 | while C4 or the cleanup waits for Portainer |
-| `POST /migrations/{id}/return` | admin, step-up | `{name, copy_first: bool = true}` | 202 `{operation_id}` | `pending_confirmation`; `arrival_unreachable`, `origin_unreachable`, `origin_gone`, `recovery_hold` |
+| `POST /migrations/{id}/return` | admin, step-up | `{name, copy_first: bool = true, arrival_lost: bool = false}` | 202 `{operation_id}` | `pending_confirmation`; `arrival_unreachable`, `origin_unreachable`, `origin_gone`, `recovery_hold`, `origin_data_partial` (`copy_first` false while the old data are partly overwritten), `arrival_not_lost` (`arrival_lost` without `can.return_lost`), `origin_key_taken` |
+| `POST /migrations/{id}/start-new` | admin, step-up | `{name}` | 202 `{operation_id}` | `can.start_new`; `arrival_unreachable`, `origin_unreachable`, `old_stack_running`, `outcome_unknown`, `recovery_hold` |
 | `POST /migrations/{id}/confirm` | admin, step-up | `{name}` | 202 | `pending_confirmation`; `arrival_not_running`, `remnant_running`, `outcome_unknown`, `recovery_hold` |
-| `POST /migrations/{id}/close` | admin, step-up | `{name}` | `MigrationDetail` | `pending_confirmation`, `cleaning`; old node revoked, deleted or unreachable for over 1 day; `wrong_state` |
+| `POST /migrations/{id}/close` | admin, step-up | `{name}` | `MigrationDetail` | `pending_confirmation`, `cleaning`, `rollback_failed`; old node revoked, deleted or unreachable for over 1 day; `wrong_state` |
 | `POST /migrations/{id}/retry-cleanup` | admin | – | 202 | after a failed cleanup stretch |
-| `POST /migrations/{id}/start-origin` | admin, step-up | `{name}` | 202 | `rollback_failed`; `arrival_unreachable`, `arrival_running`, `arrival_restart_policy`, `portainer_deploying`, `outcome_unknown` |
+| `POST /migrations/{id}/start-origin` | admin, step-up | `{name, arrival_lost: bool = false}` | 202 | `can.start_origin`, or `can.start_origin_lost` with `arrival_lost`; `arrival_not_lost`, `arrival_unreachable`, `arrival_running`, `arrival_restart_policy`, `portainer_deploying`, `outcome_unknown` |
 | `POST /migrations/{id}/arrival-stop` | admin | – | 202 | `rollback_failed` (not while held after a recovery); `arrival_unreachable`, `recovery_hold` |
 | `POST /migrations/{id}/remove-prepared` | admin (+ step-up after a return) | `{name}` | 202 | final states and `rolled_back` with ledger objects on the arrival node; the migration's Portainer stack there is deleted first (`portainer_unavailable` when Portainer does not) |
 | `POST /migrations/{id}/retry` | admin | – | 201 `{migration_id}` | final states |
@@ -500,8 +512,13 @@ route: portainer | agent_compose | agent_description, route_reason
 addresses: {old_address | null, new_address | null, ports: [{port, protocol}], macvlan: [{network, ip}]}
 left: {node_id, node_name, containers: [], volumes: [{name, size}], binds: [], kept: [{kind, name, reason}]} | null
 prepared: {containers: [], volumes: [], networks: [], images: [], binds: [], portainer_stack: bool} | null   # arrival node
-can: {cancel, precopy, switch, confirm, return, start_origin, remove_prepared, close, retry,
-      retry_cleanup, portainer_retry, check, edit_choices}
+can: {cancel, precopy, switch, confirm, return, return_lost, start_new, start_origin,
+      start_origin_lost, arrival_stop, remove_prepared, close, retry, retry_cleanup,
+      portainer_retry, check, edit_choices}
+origin_healthy: bool | null      # the last start on the old node (rollback, return, start-origin)
+arrival_healthy: bool | null     # the last start on the new node (switch, way back, start-new)
+origin_data: null | "partial" | "returned"   # see "Back to the old node, with its data"
+return_copy: {copy_id, copy_time} | null     # the final copy of the new node made by a return
 confirmed_by | null, confirmed_at | null, retry_of | null, expires_at | null
 ```
 
@@ -522,7 +539,8 @@ Error codes (web `CODE_KEYS`, context `migration`): `migration_open`, `migration
 `warnings_not_accepted`, `macvlan_choice_missing`, `node_busy`, `round_running`,
 `destination_change_running`, `recovery_hold`, `arrival_running`, `arrival_unreachable`,
 `arrival_not_running`, `origin_unreachable`, `origin_gone`, `remnant_running`, `wrong_state`,
-`name_mismatch`, `outcome_unknown`.
+`name_mismatch`, `outcome_unknown`, `origin_data_partial`, `arrival_not_lost`,
+`origin_key_taken`, `old_stack_running`, `items_changed`.
 
 Failure reasons (`failure_reason`, text `migration.failures.<code>`): `central_restarted`,
 `recovery_hold`, `checks_failed`, `checks_stale`, `definition_changed`, `origin_stop_failed`,
@@ -530,7 +548,11 @@ Failure reasons (`failure_reason`, text `migration.failures.<code>`): `central_r
 `address_in_use`, `address_probe_failed`, `recreate_failed`, `portainer_unavailable`,
 `not_healthy`, `rollback_blocked`, `origin_not_healthy`, `precopy_failed`, `arrival_changed`,
 `image_failed`, `node_revoked`, `stack_deleted`, `remnant_running`, `queue_expired`,
-`expired`.
+`expired`; from the review fixes `items_changed` (volumes or folders of the stack changed after
+the pre-copy: pre-copy again), `old_stack_running` (the stack was started on the old node during
+the switch), `origin_unreachable` (the old node did not answer just before the creation),
+`return_stop_failed`, `return_stop_unknown`, `return_copy_failed`, `return_data_failed`,
+`origin_start_failed` (the return's way back), `arrival_not_healthy`, `remove_failed` (cleanup).
 
 ## Data model – Alembic revision `0013_stack_migrations`
 
@@ -877,6 +899,94 @@ unless noted.
   central gives them, so a description from an older copy (none) still matches a network that
   has some (Go test `TestNetworkDifferencesAuxAddresses`).
 
+## Back to the old node, with its data
+
+Owner decision of 17 Dec: "back to the old node" copies the data written on the new node back to
+the old one, box ticked by default. Two rules hold at every point: the stack never runs on both
+nodes, and the last write is never the only copy at risk: the new node's volumes stay untouched
+until "Remove what was left", and the copy of them is in the repository before the old node's
+data are overwritten.
+
+### Sequence
+
+| Step | Node | What | Why it is safe |
+| --- | --- | --- | --- |
+| `recheck` | both | both connected; a fresh inventory of the old node has the stack, not running; no other stack of Ferryway uses that key there | nothing changed yet |
+| `stop_new` | new | `stack.stop{RELOCATE, policy no}` | from here the stack runs nowhere; the hold keeps it stopped, also after a reboot |
+| `copy` | new | `migration.copy{FINAL}` under that hold; it must be complete; limit: the stack's maximum downtime less the time since the stop | every write is in it: nothing runs |
+| `data` | old | `restore.data` of that copy over the old volumes and folders, files deleted on the new node included | the old stack is still held by C1's stop; the final copy of the switch is the old state |
+| `switch_back` | - | identity to the old node, the new node's key becomes a `remnant` claim; backups waiting for the new node go to the old one | a start of the stack on the new node from now on is stopped again |
+| `start_old` | old | `stack.start{HELD}` with the restart policies it had before the switch | the new node is held |
+
+With `copy_first` false, `copy` and `data` are skipped.
+
+### Way back
+
+A failure of `copy`, `data`, or a start on the old node that was never delivered undoes the
+return: the identity goes back to the new node if it had moved, and the stack starts there again
+from its own volumes, which nobody touched. The state is `pending_confirmation` with
+`failure_reason`. This is the step `rollback` of the stretch.
+
+| Failure | Behaviour | State after |
+| --- | --- | --- |
+| Recheck refused | nothing changed | `pending_confirmation` |
+| `stop_new` failed, nothing held | the agent started again what it had stopped | `pending_confirmation`, `return_stop_failed` |
+| `stop_new` failed, but held | way back | `pending_confirmation`, `return_stop_failed` |
+| `stop_new` unknown, closed by an administrator | no automatic start; critical `stack_not_restarted` (`return_stop_unknown`); `can.start_new` | `pending_confirmation`, `arrival_healthy` false |
+| `copy` failed, incomplete or over the downtime limit | way back | `pending_confirmation`, `return_copy_failed` |
+| `data` failed | way back; the old node's data are partly overwritten: `origin_data = "partial"` | `pending_confirmation`, `return_data_failed` |
+| `start_old` never delivered (old node offline) | identity back to the new node, way back | `pending_confirmation`, `origin_start_failed` |
+| `start_old` not healthy | the stack is on the old node; critical `stack_not_restarted`; `can.start_origin` | `returned`, `origin_healthy` false |
+| The way back's start not healthy | critical `stack_not_restarted` (`arrival_not_healthy`); `can.start_new` | `pending_confirmation`, `arrival_healthy` false |
+| Central restarted | the stretch goes on from its last finished step | – |
+
+`origin_data = "partial"` is stored when the `data` operation is sent, not when it fails. While
+it is set, a return with `copy_first` false is refused (`origin_data_partial`): the old node
+would start with half of one state and half of another. A new return with the data is allowed. The
+copy made by the return and the switch's final copy are kept as long as the migration is open.
+
+### The new node is lost
+
+The new node counts as lost when it is revoked, deleted, or has not been connected for more than
+one day (the rule of the old node, question 20), and this central has itself been up for 15
+minutes. The user has two ways out of `pending_confirmation`, both to the old node:
+
+- **`return` with `arrival_lost: true`** (flag `can.return_lost`): no stop, copy or data step on
+  the new node. The dialog must say plainly that what was written there since `switched_at` is
+  not on the old node, and that the new node must not come back with the stack running: Ferryway
+  stops the stack there as soon as the node connects again. Only the old node is locked. The
+  new node's key becomes a `remnant` claim marked "not reachable", which is what stops it. When
+  `origin_data` is `partial`, the old data are first written again from the return's copy. The
+  end state is `returned`.
+- **Then a restore from a copy** of the stack, as any restore: `returned` is final, so restores
+  are allowed again. The copies made on the new node since the switch are in the stack's list.
+
+From `rollback_failed` the same exit is `start-origin` with `arrival_lost: true` (flag
+`can.start_origin_lost`): the stop on the new node is not asked for, and its key becomes such a
+`remnant` claim if something may have been created there.
+
+"Close without cleaning up" keeps its meaning (the **old** node is lost) and is also possible in
+`rollback_failed`.
+
+Which claims are open: in `pending_confirmation` the old node's key; after `switch_back` the new
+node's key; after a way back that had moved the identity, the old node's key again. So an
+inventory that shows the stack running where it must not leads to a stop at every point.
+
+### Fields and codes for the web
+
+- Alert `stack_not_restarted`, variant `migration`, new reason codes: `return_stop_unknown`,
+  `arrival_not_healthy`, `origin_waiting` (the start on the old node waits for the node to
+  connect: it is sent for up to 12 hours), `recovery_hold`, `central_restarted`. The params of
+  the three migration alerts carry `migration_id`, `from_node` and `to_node` (names).
+- `left` and `prepared` stay filled in final states: what was kept and why. `kept[].reason`:
+  `bind`, `external_network`, `image`, `compose_folder`, `in_use`, `other_instance` (a Portainer
+  stack left alone because the node is now an environment of another Portainer), `not_removed`.
+- Check rows: `items.changed` (yellow, `items`: names; pre-copy again before the switch),
+  `disk.unknown` with `items` naming what could not be measured, `networks.parent_missing` and
+  the other macvlan rows with `candidates` also when a parent is already chosen.
+- A digest reference that cannot be pulled and is not on the new node: `images.digest_unavailable`
+  (red).
+
 ## Open points closed by the central (22 Dec)
 
 - **One frame's error no longer ends the agent's connection** (`channel/contain.py`). It is
@@ -986,8 +1096,8 @@ Each default is in force in this contract.
     nuovo nodo viene acceso.
 16. **Ripristini durante una migrazione aperta** (C16). Default: rifiutati finché non si
     conferma o si torna indietro.
-17. **Copia dei dati del nuovo nodo prima di «torna al vecchio nodo»** (C17). Default: sì, casella
-    attiva di serie; nulla torna indietro da solo.
+17. **Dati del nuovo nodo con «torna al vecchio nodo»** (C17). Deciso il 17 dic: tornano sul
+    vecchio nodo, casella attiva di serie.
 18. **Nuovo avviso `migration_rolled_back`** (C18). Default: aggiunto, gravità alta.
 19. **Portainer irraggiungibile al passo C4** (C19). Default: attesa massima 30 minuti, poi
     ritorno indietro.
@@ -1078,3 +1188,17 @@ Added with the open points of the central (22 Dec):
 53. **Definizione che l'agente rifiuterebbe di ricreare** (impostazione non sicura, o stack o
     container già presente sul nuovo nodo). Default: rosso già nei controlli, a stack acceso,
     invece di un ritorno indietro dopo il fermo.
+
+Added with the review fixes (22 Dec):
+
+54. **Ritorno con i dati che non riesce** (copia o ripristino falliti). Default: lo stack riparte
+    da solo sul nuovo nodo, che non è stato toccato; si può ritentare.
+55. **Nuovo nodo perso prima della conferma.** Default: perso se revocato, eliminato o
+    irraggiungibile da più di un giorno (come la 20); «Riavvia sul vecchio nodo» con nome e 2FA;
+    al suo rientro lo stack sul nuovo nodo viene fermato.
+56. **Vecchio nodo che non risponde subito prima della creazione sul nuovo.** Default: entro 3
+    minuti, poi ritorno indietro: non si crea lo stack senza sapere che l'altro è fermo.
+57. **Attesa del vecchio nodo per il riavvio** (ritorno indietro con il nodo scollegato). Default:
+    l'avvio resta in attesa fino a 12 ore, con un avviso dopo 5 minuti.
+58. **Ambiente passato a un altro Portainer durante la migrazione.** Default: lo stack nel vecchio
+    Portainer non si tocca, la pulizia prosegue e lo elenca tra le cose rimaste.

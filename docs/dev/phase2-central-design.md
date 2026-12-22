@@ -350,6 +350,9 @@ and is repeated under "Owner questions".
 26. **"Back to the old node"** (specification), allowed from `pending_confirmation` until
     `confirmed_at`, typed name and step-up, with the warning that data written on the new node
     since the switch will not be on the old one. Refused while the central is held (point 34).
+    **Replaced** by the owner's decision of 17 Dec: the data come back. The sequence, the way back
+    and the exit when the new node is lost are in `phase2-design.md`, "Back to the old node, with
+    its data"; the steps and the table below are the first version, kept for its reasons.
     Steps:
     1. locks: both nodes, repository shared; recheck: both nodes connected (refused with
        `arrival_unreachable` / `origin_unreachable` otherwise, decision of 15 Dec), a fresh
