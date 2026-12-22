@@ -30,8 +30,8 @@ WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
 
 
 class GcProbe:
-    """Probe for the open stall in STATUS.md: with ``FW_TEST_GC_PROBE=<file>`` (relative to the
-    repository root) every full (generation 2) collection longer than :attr:`LIMIT` seconds is
+    """Probe for the stall under load (STATUS.md, 22 Dec): with ``FW_TEST_GC_PROBE=<file>``
+    (relative to the repository root) every full (generation 2) collection longer than :attr:`LIMIT` seconds is
     appended to that file with the test it happened in and the heap size; every
     :attr:`EVERY` tests a heap line is added too. Off by default; never a warning (warnings
     fail the tests)."""
@@ -67,7 +67,7 @@ class GcProbe:
         line = (
             f"{time.strftime('%H:%M:%S')} {WORKER} test={self.tests} {nodeid} "
             f"gen2_pauses_over_1s={pauses} longest_gen2={self.longest:.3f}s "
-            f"objects={len(gc.get_objects())} maxrss_kb="
+            f"objects={len(gc.get_objects())} frozen={gc.get_freeze_count()} maxrss_kb="
             f"{resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}\n"
         )
         self.pauses.clear()

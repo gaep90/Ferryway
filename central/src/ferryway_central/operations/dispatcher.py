@@ -215,7 +215,7 @@ class Dispatcher:
     ) -> tuple[UUID, bool]:
         """Ask for a definition read of the stack: (operation id, created). At most one read
         per stack is open: when one is, its id is returned with ``created`` False."""
-        async with self.runtime.session_factory() as db:
+        async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise OperationRefusedError("stack not found", code="not_found", status=404)
