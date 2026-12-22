@@ -126,10 +126,12 @@ class _Confirm:
         self.ip = client_ip(request)
         self.action, self.step_up, self.detail = action, step_up, detail
 
-    async def __call__(self, tx: AsyncSession, mig: StackMigration | None = None) -> None:
+    async def __call__(
+        self, tx: AsyncSession, mig: StackMigration | None = None, **more: Any
+    ) -> None:
         if self.step_up is not None:
             await self.step_up.spend(tx)
-        detail = {**self.detail}
+        detail = {**self.detail, **more}
         target = None
         if mig is not None:
             detail["migration"] = str(mig.id)
@@ -191,32 +193,41 @@ async def get_migration(
 
 @router.post("/migrations", status_code=status.HTTP_201_CREATED)
 async def create_migration(
-    body: CreateIn, admin: AdminUser, db: Db, service: Migrations
+    body: CreateIn, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> Created:
     await db.commit()
-    mid = await service.create(body.stack_id, body.target_node_id, str(admin.id))
+    confirm = _Confirm(request, admin, "migration.plan", None)
+    mid = await service.create(body.stack_id, body.target_node_id, str(admin.id), confirm=confirm)
     return Created(migration_id=mid)
 
 
 @router.patch("/migrations/{migration_id}")
 async def patch_migration(
-    migration_id: UUID, body: PatchIn, admin: AdminUser, db: Db, service: Migrations
+    migration_id: UUID,
+    body: PatchIn,
+    request: Request,
+    admin: AdminUser,
+    db: Db,
+    service: Migrations,
 ) -> dict[str, Any]:
     await _row(db, migration_id)
     await db.commit()
     await service.update_choices(
-        migration_id, accepted=body.choices.accepted, parents=body.choices.macvlan_parents
+        migration_id,
+        accepted=body.choices.accepted,
+        parents=body.choices.macvlan_parents,
+        confirm=_Confirm(request, admin, "migration.choices", None),
     )
     return await service.detail(migration_id, admin=_admin(admin))
 
 
 @router.post("/migrations/{migration_id}/check", status_code=status.HTTP_202_ACCEPTED)
 async def check_again(
-    migration_id: UUID, _admin_user: AdminUser, db: Db, service: Migrations
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> dict[str, str]:
     await _row(db, migration_id)
     await db.commit()
-    await service.request_checks(migration_id)
+    await service.request_checks(migration_id, _Confirm(request, admin, "migration.check", None))
     return {"state": "checking"}
 
 
@@ -250,8 +261,9 @@ async def switch(
     mig = await _row(db, migration_id)
     await _check_name(db, mig, body.name)
     step_up = await require_step_up(request, db, admin, keys)
+    accepted = (mig.choices or {}).get("accepted") or []
     await db.commit()
-    confirm = _Confirm(request, admin, "migration.switch", step_up)
+    confirm = _Confirm(request, admin, "migration.switch", step_up, accepted=accepted)
     op_id = await service.start_stretch(migration_id, m.TYPE_SWITCH, str(admin.id), confirm=confirm)
     return Started(operation_id=op_id)
 
@@ -331,30 +343,32 @@ async def confirm_migration(
 
 @router.post("/migrations/{migration_id}/retry-cleanup", status_code=status.HTTP_202_ACCEPTED)
 async def retry_cleanup(
-    migration_id: UUID, admin: AdminUser, db: Db, service: Migrations
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> Started:
     await _row(db, migration_id)
     await db.commit()
-    return Started(operation_id=await service.retry_cleanup(migration_id, str(admin.id)))
+    confirm = _Confirm(request, admin, "migration.retry_cleanup", None)
+    return Started(operation_id=await service.retry_cleanup(migration_id, str(admin.id), confirm))
 
 
 @router.post("/migrations/{migration_id}/cancel")
 async def cancel(
-    migration_id: UUID, admin: AdminUser, db: Db, service: Migrations
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> dict[str, Any]:
     await _row(db, migration_id)
     await db.commit()
-    await service.cancel(migration_id, str(admin.id))
+    await service.cancel(migration_id, _Confirm(request, admin, "migration.cancel", None))
     return await service.detail(migration_id, admin=True)
 
 
 @router.post("/migrations/{migration_id}/portainer-retry", status_code=status.HTTP_202_ACCEPTED)
 async def portainer_retry(
-    migration_id: UUID, _admin_user: AdminUser, db: Db, service: Migrations
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> dict[str, str]:
     await _row(db, migration_id)
     await db.commit()
-    await service.portainer_retry(migration_id)
+    confirm = _Confirm(request, admin, "migration.portainer_retry", None)
+    await service.portainer_retry(migration_id, confirm)
     return {"state": "retrying"}
 
 
@@ -403,12 +417,15 @@ async def start_origin(
 
 @router.post("/migrations/{migration_id}/arrival-stop", status_code=status.HTTP_202_ACCEPTED)
 async def arrival_stop(
-    migration_id: UUID, admin: AdminUser, db: Db, service: Migrations
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
 ) -> Started:
     """ "Retry the stop on the new node" (``rollback_failed``): a stop, so no step-up."""
     await _row(db, migration_id)
     await db.commit()
-    return Started(operation_id=await service.retry_arrival_stop(migration_id, str(admin.id)))
+    confirm = _Confirm(request, admin, "migration.arrival_stop", None)
+    return Started(
+        operation_id=await service.retry_arrival_stop(migration_id, str(admin.id), confirm)
+    )
 
 
 @router.post("/migrations/{migration_id}/remove-prepared", status_code=status.HTTP_202_ACCEPTED)
@@ -434,10 +451,13 @@ async def remove_prepared(
 
 
 @router.post("/migrations/{migration_id}/retry", status_code=status.HTTP_201_CREATED)
-async def retry(migration_id: UUID, admin: AdminUser, db: Db, service: Migrations) -> Created:
+async def retry(
+    migration_id: UUID, request: Request, admin: AdminUser, db: Db, service: Migrations
+) -> Created:
     await _row(db, migration_id)
     await db.commit()
-    return Created(migration_id=await service.retry(migration_id, str(admin.id)))
+    confirm = _Confirm(request, admin, "migration.plan", None, retry_of=str(migration_id))
+    return Created(migration_id=await service.retry(migration_id, str(admin.id), confirm))
 
 
 @router.post("/migrations/{migration_id}/children/{operation_id}/close")

@@ -107,18 +107,19 @@ def ledger_add(
     created: bool,
     filled: bool,
     at: datetime,
+    **facts: Any,
 ) -> list[dict[str, Any]]:
-    """Add or update one object of the arrival node."""
+    """Add or update one object of the arrival node; ``facts``: more to note about it."""
     out = [dict(e) for e in ledger or []]
     for e in out:
         if e["kind"] == kind and e["name"] == name:
             e["created"] = bool(e.get("created")) or created
             e["filled"] = bool(e.get("filled")) or filled
             e["at"] = at.isoformat()
+            e.update(facts)
             return out
-    out.append(
-        {"kind": kind, "name": name, "created": created, "filled": filled, "at": at.isoformat()}
-    )
+    new = {"kind": kind, "name": name, "created": created, "filled": filled}
+    out.append({**new, "at": at.isoformat(), **facts})
     return out
 
 

@@ -251,7 +251,15 @@ def test_remove_what_was_left_deletes_the_portainer_stack(
             json={"name": "example"},
             headers=env.up(),
         )
-        assert r.status_code == 409 and r.json()["code"] == "portainer_unavailable", r.text
+        assert r.status_code == 202, r.text
+        refused = UUID(r.json()["operation_id"])
+
+        def failure() -> str | None:
+            [op] = env.rows(select(Operation).where(Operation.id == refused))
+            return op.failure_reason if op.status == "failed" else None
+
+        pump(n.agents, lambda: failure() is not None, 20)
+        assert failure() == "portainer_unavailable"
         assert not n.b.of_type("stack.remove")
         portainer.delete_error = False
         env.c.advance(seconds=31)
@@ -261,8 +269,8 @@ def test_remove_what_was_left_deletes_the_portainer_stack(
             headers=env.up(),
         )
         assert r.status_code == 202, r.text
-        assert portainer.deleted == [77]
         pump(n.agents, lambda: bool(n.b.of_type("stack.remove")), 20)
+        assert portainer.deleted == [77]
         assert not (env.get(mid)["prepared"] or {}).get("portainer_stack")
 
 

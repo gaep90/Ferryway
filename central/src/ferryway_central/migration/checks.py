@@ -146,8 +146,9 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
     - ``source`` / ``arrival``: the plain ``migration.source.check`` / ``migration.check``
       results (None while not run, ``{"failure": code}`` when the check failed);
     - ``choices`` (``{macvlan_parents}``); ``own_ids`` and ``retry_ids`` (migration ids);
-      ``own_paths`` and ``retry_paths`` (bind paths written by this migration / the retried
-      one); ``retry_at`` (date of the retried attempt);
+      ``own_paths`` / ``own_volumes`` and ``retry_paths`` / ``retry_volumes`` (folders and
+      volumes filled by this migration / by the attempts it repeats: a volume that was there
+      before has no label to tell it); ``retry_at`` (date of the last of them);
     - ``names_taken`` (claims of other stacks, Portainer stack names: names);
     - ``route``, ``route_reason``, ``drift`` (bool), ``stack_check`` (failure code or None);
     - ``platforms`` (origin, arrival); ``system_binds`` (paths on the system list);
@@ -340,10 +341,17 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     own_ids = {str(i) for i in f.get("own_ids") or []}
     retry_ids = {str(i) for i in f.get("retry_ids") or []}
     retry_at = f.get("retry_at")
+    own_volumes = {str(v) for v in f.get("own_volumes") or []}
+    retry_volumes = {str(v) for v in f.get("retry_volumes") or []}
     for n in arrival.get("names") or []:
         status = str(n.get("status") or "unspecified")
         subject = {"kind": str(n.get("kind")), "name": str(n.get("name"))}
-        if status in ("taken", "volume_not_empty", "volume_differs"):
+        filled = subject["kind"] == "volume" and status in ("volume_not_empty", "volume_own")
+        if filled and subject["name"] in own_volumes:
+            rows.add("names", "own", GREEN, subject)
+        elif filled and status == "volume_not_empty" and subject["name"] in retry_volumes:
+            rows.add("names", "earlier_attempt", YELLOW, subject, date=retry_at)
+        elif status in ("taken", "volume_not_empty", "volume_differs"):
             rows.add("names", "taken", RED, {**subject, "status": status})
         elif status == "volume_empty":
             rows.add("names", "reusable", GREEN, subject)

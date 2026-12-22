@@ -67,7 +67,7 @@ from ferryway_central.db.models_operations import (
 from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNodeHistory
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.inventory.plain import plain
-from ferryway_central.migration import back, guard
+from ferryway_central.migration import arrival, back, guard
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
@@ -108,6 +108,11 @@ _CHECK_FACTS = {
 }
 """The checks of phase A, in the order they run, and where their facts are kept."""
 _RECREATE_NOTHING = rm.RECREATE_NOTHING_CODES
+
+
+Confirm = Callable[..., Awaitable[None]]
+"""``confirm(db, row, **detail)`` of an accepted request: spends its step-up code, when it has
+one, and writes the audit row with the user, the name and the address (api/migrations.py)."""
 
 
 class MigrationRefusedError(StackError):
@@ -552,6 +557,7 @@ class MigrationService(ChildLifecycle):
         *,
         retry_of: UUID | None = None,
         choices: dict[str, Any] | None = None,
+        confirm: Confirm | None = None,
     ) -> UUID:
         now = utcnow()
         async with self.runtime.session_factory() as db:
@@ -602,14 +608,20 @@ class MigrationService(ChildLifecycle):
                 raise MigrationRefusedError(
                     "a migration of this stack is open", code="migration_open"
                 ) from None
-            await self._audit(db, "migration.plan", mig, user, to_node=str(target.id))
+            if confirm is not None:
+                await confirm(db, mig, to_node=str(target.id))
             mid = mig.id
             await db.commit()
         await self._start_checks(mid)
         return mid
 
     async def update_choices(
-        self, mid: UUID, *, accepted: list[str] | None, parents: dict[str, str] | None
+        self,
+        mid: UUID,
+        *,
+        accepted: list[str] | None,
+        parents: dict[str, str] | None,
+        confirm: Confirm | None = None,
     ) -> None:
         rerun = False
         async with self.runtime.session_factory() as db:
@@ -634,13 +646,20 @@ class MigrationService(ChildLifecycle):
                 }
                 rerun = clean != (choices.get("macvlan_parents") or {})
                 choices["macvlan_parents"] = clean
+            if confirm is not None and choices != (mig.choices or {}):
+                await confirm(
+                    db,
+                    mig,
+                    accepted=choices.get("accepted") or [],
+                    macvlan_parents=choices.get("macvlan_parents") or {},
+                )
             mig.choices = choices
             mig.updated_at = utcnow()
             await db.commit()
         if rerun:
             await self.request_checks(mid)
 
-    async def request_checks(self, mid: UUID) -> None:
+    async def request_checks(self, mid: UUID, confirm: Confirm | None = None) -> None:
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
             if mig is None:
@@ -650,6 +669,8 @@ class MigrationService(ChildLifecycle):
             mig.result = {**(mig.result or {}), "after_checks": mig.state}
             mig.state = S.CHECKING.value if mig.state == S.READY.value else S.SWITCH_CHECKING.value
             mig.updated_at = utcnow()
+            if confirm is not None:
+                await confirm(db, mig)
             await db.commit()
         await self._start_checks(mid)
 
@@ -826,13 +847,11 @@ class MigrationService(ChildLifecycle):
                 await db.scalars(select(Component).where(Component.stack_id == mig.stack_id))
             )
             _items, system, _network = mp.items_of(comps)
-            ledger_paths = mp.ledger_names(mig.arrival_objects, "bind")
-            retry_ids: list[str] = []
-            if mig.retry_of is not None:
-                prev = await db.get(StackMigration, mig.retry_of)
-                if prev is not None:
-                    retry_ids.append(str(prev.id))
-                    ledger_paths += mp.ledger_names(prev.arrival_objects, "bind")
+            earlier = await arrival.attempts(db, mig)
+            own_paths = {
+                *mp.ledger_names(mig.arrival_objects, "bind"),
+                *arrival.filled(earlier, "bind"),
+            }
             nets = []
             for n in source.get("networks") or []:
                 spec = n.get("spec") or {}
@@ -862,8 +881,8 @@ class MigrationService(ChildLifecycle):
                 "binds": sorted({*(i["target"] for i in items if i["kind"] == "bind"), *system}),
                 "image_refs": sorted(sizes),
                 "space": mp.space_items(items, sizes, sorted(sizes)),
-                "own_migration_ids": [str(mig.id), *retry_ids],
-                "own_paths": sorted(set(ledger_paths)),
+                "own_migration_ids": [str(mig.id), *(str(e.id) for e in earlier)],
+                "own_paths": sorted(own_paths),
                 "timeout_s": int(m.TIMEOUTS[m.TYPE_CHECK].total_seconds()),
             }
             op = await self.create_child(
@@ -1008,12 +1027,13 @@ class MigrationService(ChildLifecycle):
         f["file_binds"] = mp.file_binds(facts.get("source"))
         f["own_ids"] = [str(mig.id)]
         f["own_paths"] = mp.ledger_names(mig.arrival_objects, "bind")
-        if mig.retry_of is not None:
-            prev = await db.get(StackMigration, mig.retry_of)
-            if prev is not None:
-                f["retry_ids"] = [str(prev.id)]
-                f["retry_paths"] = mp.ledger_names(prev.arrival_objects, "bind")
-                f["retry_at"] = prev.created_at.isoformat()
+        f["own_volumes"] = mp.ledger_names(mig.arrival_objects, "volume", filled=True)
+        earlier = await arrival.attempts(db, mig)
+        if earlier:
+            f["retry_ids"] = [str(e.id) for e in earlier]
+            f["retry_paths"] = arrival.filled(earlier, "bind")
+            f["retry_volumes"] = arrival.filled(earlier, "volume")
+            f["retry_at"] = earlier[0].created_at.isoformat()
         # Claims of other stacks on the key, Portainer stacks of that name on the arrival.
         taken: list[str] = []
         claim = await db.scalar(
@@ -1156,7 +1176,7 @@ class MigrationService(ChildLifecycle):
         *,
         copy_first: bool = True,
         arrival_lost: bool = False,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]] | None = None,
+        confirm: Confirm | None = None,
     ) -> UUID:
         """Create the parent of a stretch (``waiting``); ``confirm(db, row)`` runs in the
         accepting transaction (the API spends the step-up code and audits there)."""
@@ -1231,6 +1251,8 @@ class MigrationService(ChildLifecycle):
                     )
             if confirm is not None:
                 await confirm(db, mig)
+            if type_ == m.TYPE_PRECOPY:
+                arrival.take_over(mig)
             node_id = (
                 mig.origin_node_id
                 if type_ == m.TYPE_CLEANUP or arrival_lost
@@ -1811,6 +1833,8 @@ class MigrationService(ChildLifecycle):
             assert parent is not None
             type_, step = parent.type, mig.step or ""
             state = dict(mig.result or {})
+        if child.type == rm.TYPE_DATA and type_ in (m.TYPE_PRECOPY, m.TYPE_SWITCH):
+            await arrival.note_written(self, mid, child)
         if state.get("rollback"):
             await self._rollback_done(mid, child)
             return
@@ -2128,15 +2152,6 @@ class MigrationService(ChildLifecycle):
             async with self.runtime.session_factory() as db:
                 mig = await db.get(StackMigration, mid, with_for_update=True)
                 assert mig is not None
-                for it in (child.params or {}).get("items") or []:
-                    mig.arrival_objects = mp.ledger_add(
-                        mig.arrival_objects,
-                        it["kind"],
-                        it["target"],
-                        created=False,
-                        filled=True,
-                        at=now,
-                    )
                 await self._goto(db, mig, "images", done="data")
                 await db.commit()
             return
@@ -2664,13 +2679,16 @@ class MigrationService(ChildLifecycle):
             await db.commit()
         return False
 
-    async def portainer_retry(self, mid: UUID) -> None:
+    async def portainer_retry(self, mid: UUID, confirm: Confirm | None = None) -> None:
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)
             if mig.phase != "waiting_portainer":
                 raise MigrationRefusedError("nothing waits for Portainer", code="wrong_state")
+            if confirm is not None:
+                await confirm(db, mig)
+                await db.commit()
         await self._patch(mid, retry_now=True, retry_at=None)
         self.spawn(self.advance(mid))
 
@@ -2730,11 +2748,18 @@ class MigrationService(ChildLifecycle):
             stack = await db.get(Stack, mig.stack_id)
             found = await self._portainer_of(db, mig.target_node_id)
             created, name = mig.portainer_stack_id_created, self._portainer_name(mig)
+            elsewhere = await arrival.other_instance(
+                db, mig.target_node_id, arrival.arrival_instance(mig)
+            )
+        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
+        wait = rm.portainer_deploy_wait(health)
+        if elsewhere:
+            # The Portainer that got the create cannot be asked, and the one the node has now
+            # knows nothing of it: only the time a deploy can take tells.
+            return "absent" if utcnow() - sent_at >= wait else "unknown"
         if found is None:
             return "unknown"
         access, endpoint = found
-        health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
-        wait = rm.portainer_deploy_wait(health)
         if now_only:
             return await self._settle(
                 access, endpoint, name, created, timedelta(0), sent_at=sent_at, trust_after=wait
@@ -2805,6 +2830,7 @@ class MigrationService(ChildLifecycle):
                         **(mig2.result or {}),
                         "arrival_touched": True,
                         "portainer_name": name,
+                        "portainer_instance_id": str(inst_id) if inst_id else None,
                     }
                     await db.commit()
                 sent_now = True
@@ -2840,6 +2866,7 @@ class MigrationService(ChildLifecycle):
                 created=True,
                 filled=False,
                 at=utcnow(),
+                instance=str(inst_id) if inst_id else None,
             )
             mig2.result = {
                 **(mig2.result or {}),
@@ -3119,21 +3146,23 @@ class MigrationService(ChildLifecycle):
             if route == "portainer" and not rb.get("portainer_done"):
                 async with self.runtime.session_factory() as db:
                     found = await self._portainer_of(db, target)
+                    mig = await db.get(StackMigration, mid)
+                    assert mig is not None
+                    elsewhere = await arrival.other_instance(
+                        db, target, arrival.arrival_instance(mig)
+                    )
                 left: list[str] = []
                 if not sent and created is None:
                     pass  # no create of this run went out: a stack of that name is not ours
+                elif elsewhere:
+                    left.append(f"portainer_stack:{arrival.OTHER_INSTANCE}")
                 elif found is None or self.runtime.portainer is None:
                     left.append("portainer_stack:unreachable")
                 else:
                     access, endpoint = found
                     try:
                         async with self.runtime.portainer.client(access) as client:
-                            if created is None:
-                                for s in await client.stacks(endpoint):
-                                    if s.name == name:
-                                        created = s.id
-                            if created is not None:
-                                await client.delete_stack(created, endpoint)
+                            await arrival.delete_stack(client, endpoint, created, name)
                     except PortainerError as err:
                         left.append(f"portainer_stack:{err.code}")
                 async with self.runtime.session_factory() as db:
@@ -3382,21 +3411,43 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
             assert mig is not None
             stack_id = mig.origin_portainer_stack_id
+            key = mig.expected_key or ""
+            project = key.split(":", 1)[1] if ":" in key else key
             found = (
                 await self._portainer_of(db, mig.origin_node_id) if stack_id is not None else None
             )
+            elsewhere = await arrival.other_instance(
+                db, mig.origin_node_id, mig.origin_portainer_instance_id
+            )
         if stack_id is None:
             return await self._go(mid, "remove", done="portainer")
+        if elsewhere:
+            async with self.runtime.session_factory() as db:
+                mig2 = await db.get(StackMigration, mid, with_for_update=True)
+                assert mig2 is not None
+                mig2.removed = {
+                    **(mig2.removed or {}),
+                    "elsewhere": [
+                        {
+                            "kind": "portainer_stack",
+                            "name": project,
+                            "reason": arrival.OTHER_INSTANCE,
+                        }
+                    ],
+                }
+                await self._goto(db, mig2, "remove", done="portainer")
+                await db.commit()
+            return True
         if found is None or self.runtime.portainer is None:
             return await self._wait_portainer(mid, m.PORTAINER_CLEANUP_WAIT)
         access, endpoint = found
         try:
             async with self.runtime.portainer.client(access) as client:
-                await client.delete_stack(stack_id, endpoint)
+                await arrival.delete_stack(client, endpoint, stack_id, project)
         except PortainerError as err:
             if err.code in ("unreachable", "timeout"):
                 return await self._wait_portainer(mid, m.PORTAINER_CLEANUP_WAIT)
-            return await self._fail(mid, "portainer_unavailable", step="portainer")
+            return await self._fail(mid, arrival.refusal(err), step="portainer")
         async with self.runtime.session_factory() as db:
             mig2 = await db.get(StackMigration, mid, with_for_update=True)
             assert mig2 is not None
@@ -3449,7 +3500,7 @@ class MigrationService(ChildLifecycle):
                 {"kind": "bind", "name": i["source"], "reason": "bind"}
                 for i in mig.items
                 if i["kind"] == "bind"
-            ]
+            ] + list((mig.removed or {}).get("elsewhere") or [])
             mig.removed = {**(mig.removed or {}), "kept": kept}
             await self._end(db, mig, parent, OperationStatus.SUCCEEDED, None, S.CLOSED.value)
             await self._audit(
@@ -3476,7 +3527,7 @@ class MigrationService(ChildLifecycle):
         mid: UUID,
         user: str,
         *,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+        confirm: Confirm,
     ) -> UUID:
         """Phase D (design point 24): gates, then ``confirmed_at`` in the accepting transaction
         before the cleanup stretch exists (M8)."""
@@ -3540,16 +3591,16 @@ class MigrationService(ChildLifecycle):
         await self._alerts().settled(ref)
         return op_id
 
-    async def retry_cleanup(self, mid: UUID, user: str) -> UUID:
+    async def retry_cleanup(self, mid: UUID, user: str, confirm: Confirm | None = None) -> UUID:
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)
             if mig.state != S.CLEANING.value or not (mig.result or {}).get("cleanup_failed"):
                 raise MigrationRefusedError("not possible in this state", code="wrong_state")
-        return await self.start_stretch(mid, m.TYPE_CLEANUP, user)
+        return await self.start_stretch(mid, m.TYPE_CLEANUP, user, confirm=confirm)
 
-    async def cancel(self, mid: UUID, user: str) -> None:
+    async def cancel(self, mid: UUID, confirm: Confirm | None = None) -> None:
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -3575,7 +3626,8 @@ class MigrationService(ChildLifecycle):
                 mig.failure_reason = "cancelled"
                 mig.updated_at = now
                 await self._settle_final(db, mig, now)
-                await self._audit(db, "migration.cancel", mig, user)
+                if confirm is not None:
+                    await confirm(db, mig)
                 await db.commit()
                 for op_id in checks:
                     await self.cancel_child(op_id)
@@ -3583,7 +3635,8 @@ class MigrationService(ChildLifecycle):
                 return
             assert parent is not None
             parent.cancel_requested_at = parent.cancel_requested_at or now
-            await self._audit(db, "migration.cancel", mig, user)
+            if confirm is not None:
+                await confirm(db, mig)
             if parent.status == OperationStatus.PENDING.value:
                 state = (
                     S.CANCELLED.value
@@ -3602,7 +3655,7 @@ class MigrationService(ChildLifecycle):
         mid: UUID,
         user: str,
         *,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+        confirm: Confirm,
     ) -> None:
         now = utcnow()
         async with self.runtime.session_factory() as db:
@@ -3626,7 +3679,6 @@ class MigrationService(ChildLifecycle):
             mig.confirmed_by = mig.confirmed_by or user
             await self._settle_final(db, mig, now)
             await confirm(db, mig)
-            await self._audit(db, "migration.close_without_cleanup", mig, user)
             ref = await self._ref(db, mig, mig.target_node_id)
             await db.commit()
         await self._alerts().settled(ref)
@@ -3656,7 +3708,7 @@ class MigrationService(ChildLifecycle):
         mid: UUID,
         user: str,
         *,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+        confirm: Confirm,
     ) -> UUID:
         return await back.start_new(self, mid, user, confirm=confirm)
 
@@ -3665,7 +3717,7 @@ class MigrationService(ChildLifecycle):
         mid: UUID,
         user: str,
         *,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+        confirm: Confirm,
         arrival_lost: bool = False,
     ) -> UUID:
         """ "Start on the old node" from ``rollback_failed`` (stage 10 point 57 rules):
@@ -3712,7 +3764,6 @@ class MigrationService(ChildLifecycle):
                     )
                     if c.kind == ComponentKind.CONTAINER.value and c.present
                 )
-            await confirm(db, mig)
             if arrival_lost:
                 await self._lost_arrival_claim(db, mig, now)
             op = await self.create_child(
@@ -3740,7 +3791,7 @@ class MigrationService(ChildLifecycle):
             )
             mig.result = {**(mig.result or {}), "start_origin": str(op.id)}
             mig.updated_at = now
-            await self._audit(db, "migration.start_origin", mig, user, operation=str(op.id))
+            await confirm(db, mig, operation=str(op.id))
             op_id = op.id
             await db.commit()
         self.kick_child(op_id)
@@ -3821,7 +3872,9 @@ class MigrationService(ChildLifecycle):
             )
         )
 
-    async def retry_arrival_stop(self, mid: UUID, user: str) -> UUID:
+    async def retry_arrival_stop(
+        self, mid: UUID, user: str, confirm: Confirm | None = None
+    ) -> UUID:
         """ "Retry the stop on the new node" from ``rollback_failed`` (design, state machine):
         ``stack.stop`` RELOCATE with the restart policy "no" on the new node. Not while the
         central is held after a recovery (the stack there may be the live one)."""
@@ -3858,7 +3911,8 @@ class MigrationService(ChildLifecycle):
             )
             mig.result = {**(mig.result or {}), "arrival_stop_retry": str(op.id)}
             mig.updated_at = now
-            await self._audit(db, "migration.arrival_stop", mig, user, operation=str(op.id))
+            if confirm is not None:
+                await confirm(db, mig, operation=str(op.id))
             op_id = op.id
             await db.commit()
         self.kick_child(op_id)
@@ -3869,13 +3923,13 @@ class MigrationService(ChildLifecycle):
         mid: UUID,
         user: str,
         *,
-        confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+        confirm: Confirm,
     ) -> UUID:
         """ "Remove what was prepared / left" on the arrival node: after a return, the held
         stack with its key (P31), otherwise only the labelled leftovers (P8, no key). A
-        Portainer stack this migration created there is deleted first (P31), outside any
-        transaction: otherwise a start or redeploy in Portainer would run it on both nodes."""
-        await self._delete_arrival_portainer(mid)
+        Portainer stack this migration created there is deleted first (P31), as part of the
+        accepted operation: otherwise a start or redeploy in Portainer would run it on both
+        nodes."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -3887,7 +3941,16 @@ class MigrationService(ChildLifecycle):
                 raise MigrationRefusedError(
                     "the arrival node is not connected", code="arrival_unreachable"
                 )
-            await confirm(db, mig)
+            in_portainer = bool(mp.ledger_names(mig.arrival_objects, "portainer_stack"))
+            if in_portainer and await arrival.other_instance(
+                db, mig.target_node_id, arrival.arrival_instance(mig)
+            ):
+                # With its containers gone the remnant claim closes: nothing would stop a stack
+                # that Portainer, which Ferryway cannot ask, starts there again.
+                raise MigrationRefusedError(
+                    "the new node is not linked any more to the Portainer that has the stack",
+                    code="portainer_other_instance",
+                )
             returned = mig.state == S.RETURNED.value
             key = ""
             hold_id = ""
@@ -3906,16 +3969,28 @@ class MigrationService(ChildLifecycle):
                     "stack_key": key,
                     "hold_operation_id": hold_id,
                     "volumes": mp.ledger_names(mig.arrival_objects, "volume"),
-                    "networks": mp.ledger_names(mig.arrival_objects, "network"),
+                    "networks": [
+                        str(e["name"])
+                        for e in mig.arrival_objects or []
+                        if e.get("kind") == "network" and e.get("created")
+                    ],
                     "remove_project_networks": returned,
                     "remove_prepared": True,
+                    "portainer_first": in_portainer,
                     "timeout_s": int(m.TIMEOUTS[m.TYPE_STACK_REMOVE].total_seconds()),
                 },
                 now=now,
                 migration_id=mig.id,
             )
-            mig.result = {**(mig.result or {}), "remove_prepared": str(op.id)}
-            await self._audit(db, "migration.remove_prepared", mig, user, operation=str(op.id))
+            mig.result = {
+                **(mig.result or {}),
+                "remove_prepared": str(op.id),
+                "remove_by": {
+                    "name": getattr(confirm, "actor_name", None),
+                    "ip": getattr(confirm, "ip", None),
+                },
+            }
+            await confirm(db, mig, operation=str(op.id))
             op_id = op.id
             await db.commit()
         self.kick_child(op_id)
@@ -3943,51 +4018,7 @@ class MigrationService(ChildLifecycle):
                 return mp.hold_of(op.result, op.id)
         return ""
 
-    async def _delete_arrival_portainer(self, mid: UUID) -> None:
-        """The ``portainer_stack`` of the arrival ledger, deleted by id (or by name when its
-        id was lost); refused (``portainer_unavailable``) when Portainer does not do it."""
-        from ferryway_central.portainer.client import PortainerError
-
-        async with self.runtime.session_factory() as db:
-            mig = await db.get(StackMigration, mid)
-            if mig is None:
-                raise MigrationRefusedError("migration not found", code="not_found", status=404)
-            if not (await self._flags(db, mig, admin=True))["remove_prepared"]:
-                raise MigrationRefusedError("nothing to remove in this state", code="wrong_state")
-            names = mp.ledger_names(mig.arrival_objects, "portainer_stack")
-            if not names:
-                return
-            created = mig.portainer_stack_id_created
-            found = await self._portainer_of(db, mig.target_node_id)
-        refused = MigrationRefusedError(
-            "Portainer did not delete the stack on the new node; try again",
-            code="portainer_unavailable",
-        )
-        if found is None or self.runtime.portainer is None:
-            raise refused
-        access, endpoint = found
-        try:
-            async with self.runtime.portainer.client(access) as client:
-                ids = (
-                    [created]
-                    if created is not None
-                    else [s.id for s in await client.stacks(endpoint) if s.name in names]
-                )
-                for stack_id in ids:
-                    await client.delete_stack(stack_id, endpoint)
-        except PortainerError:
-            raise refused from None
-        async with self.runtime.session_factory() as db:
-            mig2 = await db.get(StackMigration, mid, with_for_update=True)
-            assert mig2 is not None
-            mig2.arrival_objects = [
-                e for e in mig2.arrival_objects or [] if e.get("kind") != "portainer_stack"
-            ]
-            mig2.portainer_stack_id_created = None
-            await self._audit(db, "migration.portainer_deleted", mig2, stack=names[0])
-            await db.commit()
-
-    async def retry(self, mid: UUID, user: str) -> UUID:
+    async def retry(self, mid: UUID, user: str, confirm: Confirm | None = None) -> UUID:
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
@@ -3999,7 +4030,9 @@ class MigrationService(ChildLifecycle):
                 "accepted": [],
                 "macvlan_parents": (mig.choices or {}).get("macvlan_parents") or {},
             }
-        return await self.create(stack_id, target, user, retry_of=mid, choices=choices)
+        return await self.create(
+            stack_id, target, user, retry_of=mid, choices=choices, confirm=confirm
+        )
 
     async def close_unknown_child(
         self,
@@ -4166,6 +4199,8 @@ class MigrationService(ChildLifecycle):
                 )
             )
         elif t == m.TYPE_STACK_REMOVE:
+            if params.get("portainer_first"):
+                return None  # its Portainer stack is still there (arrival.remove_portainer_first)
             frame.stack_remove.CopyFrom(
                 pb.StackRemoveParams(
                     stack_key=str(params.get("stack_key") or ""),
@@ -4317,6 +4352,15 @@ class MigrationService(ChildLifecycle):
             self.spawn(self._standalone_done(mid, op_id))
         else:
             self.spawn(self.advance(mid))
+
+    async def dispatch(self, op_id: UUID) -> None:
+        try:
+            async with self._locks.setdefault(op_id, asyncio.Lock()):
+                go_on = await arrival.remove_portainer_first(self, op_id)
+        finally:
+            self._locks.pop(op_id, None)
+        if go_on:
+            await super().dispatch(op_id)
 
     async def _standalone_done(self, mid: UUID, op_id: UUID) -> None:
         async with self.runtime.session_factory() as db:

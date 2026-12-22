@@ -593,7 +593,7 @@ async def start_new(
     mid: UUID,
     user: str,
     *,
-    confirm: Callable[[AsyncSession, StackMigration], Awaitable[None]],
+    confirm: Callable[..., Awaitable[None]],
 ) -> UUID:
     """Start the stack on the new node again after a return that left it stopped there. Refused
     while the old node shows it running; an old node that does not answer is no obstacle (its
