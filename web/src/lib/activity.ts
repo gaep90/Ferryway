@@ -3,6 +3,7 @@ import type { Component } from "vue";
 import { ApiError } from "@/api/client";
 import type { ActivityState, ActivityStepState } from "@/api/types";
 import { type ErrorContext, errorKey } from "@/lib/errors";
+import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
 
 /** Activity list refresh (design: every 5 s, as a background request). */
 export const ACTIVITY_POLL_MS = 5000;
@@ -169,11 +170,40 @@ export const KNOWN_REASONS = [
   "verify_failed",
   "snapshot_conflict",
   "internal_error",
+  // Found by the codes.json check (P18).
+  "definition_conflict",
+  "inventory_incomplete",
+  "inventory_invalid",
+  "node_busy",
+  "node_disconnected",
+  "plan_invalid",
+  "recheck",
+  "restore_in_progress",
 ] as const;
 export type KnownReason = (typeof KNOWN_REASONS)[number];
 
 export function isKnownReason(code: string | null | undefined): code is KnownReason {
   return !!code && (KNOWN_REASONS as readonly string[]).includes(code);
+}
+
+/**
+ * Message key of an operation's failure reason, or null when the code has no text (shown as it
+ * came). `te` tells whether a key exists in the current catalog.
+ */
+export function operationReasonKey(type: string | null | undefined, code: string, te: (key: string) => boolean): string | null {
+  // A destination change has its own text for some shared codes (and codes of its own).
+  if (type === "destination.change" && te(`activity.changeReasons.${code}`)) return `activity.changeReasons.${code}`;
+  const maintenanceKey = reasonCodeKey(code);
+  if (maintenanceKey && !isKnownReason(code)) return maintenanceKey;
+  return isKnownReason(code) ? `activity.reasons.${code}` : null;
+}
+
+/** Message key of a step's name, or null when the name has no text (shown as it came). */
+export function stepNameKey(type: string | null | undefined, name: string, te: (key: string) => boolean): string | null {
+  if (isMaintenanceType(name)) return `maintenance.activity.types.${name}`;
+  // A restore parent (stage 10) has its own steps, named as on its progress page.
+  if (type === "restore" && te(`restore.steps.${name}`)) return `restore.steps.${name}`;
+  return (STEP_NAMES as readonly string[]).includes(name) ? `activity.steps.names.${name}` : null;
 }
 
 /** Step messages the central writes as codes ("<code>" or "<code>:<number>"). */
@@ -238,6 +268,7 @@ const BACKUP_CODES = [
   "finished",
   "outcome_unknown",
   "unavailable",
+  "restore_in_progress",
 ] as const;
 
 /** Message key of an error from a backup or operation route; other codes use `errorKey`. */
@@ -247,6 +278,29 @@ export function backupErrorKey(err: unknown, context: ErrorContext = "generic"):
   }
   if (err instanceof ApiError && err.code === "name_mismatch") return "activity.close.mismatchError";
   return errorKey(err, context);
+}
+
+/** Warnings of a backup result (codes of the central and the agent). */
+export const BACKUP_WARNINGS = [
+  "copy_incomplete",
+  "copy_outcome_unknown",
+  "dependency_cycle",
+  "invalid_snapshot_id",
+  "restart_unhealthy",
+  "snapshot_not_verified",
+  "snapshot_reused",
+] as const;
+
+/**
+ * Message of one backup warning, "<code>" or "<code>:<names>"; an unknown one is named by its
+ * code in a sentence, never shown alone.
+ */
+export function backupWarning(warning: string): { key: string; params: { names: string; code: string } } {
+  const at = warning.indexOf(":");
+  const code = at < 0 ? warning : warning.slice(0, at);
+  const names = at < 0 ? "" : warning.slice(at + 1).split(",").join(", ");
+  const known = (BACKUP_WARNINGS as readonly string[]).includes(code);
+  return { key: `activity.result.warningTexts.${known ? code : "other"}`, params: { names, code: warning } };
 }
 
 /** Seconds as "1 h 05 min" / "3 min 20 s" / "12 s" (short, for tables). */

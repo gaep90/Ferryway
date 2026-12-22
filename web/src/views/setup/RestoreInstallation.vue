@@ -9,27 +9,12 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
-import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { installationErrorKey } from "@/lib/recovery";
 
 const props = defineProps<{ setupCode: string }>();
 const emit = defineEmits<{ back: []; codeRejected: []; restored: []; signIn: [] }>();
 const { t, locale } = useI18n();
-
-/** Machine codes of the central's restore endpoints and their messages. */
-const CODES: Record<string, string> = {
-  master_key_invalid: "recovery.errors.keyInvalid",
-  master_key_wrong: "recovery.errors.keyWrong",
-  master_key_exists: "recovery.errors.keyExists",
-  catalog_not_found: "recovery.errors.notFound",
-  catalog_too_new: "recovery.errors.tooNew",
-  catalog_invalid: "recovery.errors.invalid",
-  destination_unreachable: "recovery.errors.unreachable",
-  destination_invalid: "recovery.errors.destinationInvalid",
-  kind_unsupported: "recovery.errors.kindUnsupported",
-  snapshot_gone: "recovery.errors.snapshotGone",
-  restic_unavailable: "recovery.errors.resticMissing",
-};
 
 // The master key stays in this component only and is wiped when it is left or the restore ends.
 const masterKey = ref("");
@@ -75,8 +60,7 @@ function fail(err: unknown) {
     emit("codeRejected");
     return;
   }
-  const code = err instanceof ApiError ? err.code : null;
-  error.value = t((code && CODES[code]) || errorKey(err, "setup"));
+  error.value = t(installationErrorKey(err));
 }
 
 function check(): boolean {

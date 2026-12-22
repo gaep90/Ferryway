@@ -289,14 +289,19 @@ def test_stage3(
     code = totp.next_code()
     t0 = time.monotonic()
     api.call("POST", f"/nodes/{node_a['id']}/revoke", {"name": "node-example-a"}, {STEP_UP: code})
+    answered = time.monotonic() - t0
+    # Waits past the 2 s budget only to say where the time went when it is missed.
     wait_for(
         "the agent to see the revocation",
         lambda: REFUSED in since_start(stack, agent_a),
-        2 - (time.monotonic() - t0),
+        max(2 - answered, 0) + 5,
         every=0.1,
     )
     took = time.monotonic() - t0
-    assert took <= 2, f"revocation reached the agent after {took:.2f}s"
+    assert took <= 2, (
+        f"revocation reached the agent after {took:.2f}s: the revoke request took "
+        f"{answered:.2f}s, the agent saw the refusal {took - answered:.2f}s after its answer"
+    )
     log(f"revocation reached the agent {took:.2f}s after the request")
     node = node_by_name(api, "node-example-a")
     assert node and node["status"] == "revoked" and not node["connected"], node

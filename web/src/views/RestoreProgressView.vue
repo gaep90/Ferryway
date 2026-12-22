@@ -13,10 +13,10 @@ import { ApiError } from "@/api/client";
 import { errorKey } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import { usePolling } from "@/lib/polling";
-import { canCancel, canSwitchRoute, failureActions, isLive, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
+import { canCancel, canSwitchRoute, failureActions, isLive, portainerErrorKey, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
-const { t, te, locale } = useI18n();
+const { t, locale } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
@@ -39,7 +39,7 @@ const { refresh } = usePolling(async ({ background }) => {
       claims.value = (await restoresApi.claims(restore.value.stack_id)).claims.filter((c) => c.restore_id === restore.value?.id);
     }
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   }
 }, 2000);
 
@@ -48,8 +48,7 @@ const state = computed(() => restore.value?.run_state ?? restore.value?.state ??
 const portainerError = computed(() => {
   const code = restore.value?.result?.portainer_error;
   if (typeof code !== "string" || !code) return "";
-  const key = `restore.portainerErrors.${code}`;
-  return te(key) ? t(key) : t("restore.portainerErrors.other", { code });
+  return t(portainerErrorKey(code), { code });
 });
 const actions = computed(() => (restore.value && auth.isAdmin ? failureActions(restore.value) : []));
 const tone = (s: string) =>
@@ -72,7 +71,7 @@ async function again(kind: "undo" | "retry") {
     const { restore_id } = kind === "undo" ? await restoresApi.undo(restore.value.id) : await restoresApi.retry(restore.value.id);
     await router.push(`/stacks/${restore.value.stack_id}/restore?plan=${restore_id}`);
   } catch (err) {
-    error.value = t(errorKey(err));
+    error.value = t(errorKey(err, "restore"));
   }
 }
 
@@ -187,6 +186,7 @@ async function forget(claim: StackClaim) {
       v-model:open="anywayOpen"
       :summary="t('restore.actions.startAnywaySummary', { stack: restore.stack_name ?? '' })"
       :action="startAnyway"
+      error-context="restore"
       danger
       @done="act(async () => undefined)"
     />

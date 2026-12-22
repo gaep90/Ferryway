@@ -228,6 +228,10 @@ trees are compared entry by entry: type, mode, owner, group, modification time (
   registered (pinned certificate, step-up), its local environment linked to node E; the plan
   takes the Portainer route, the stack is created in Portainer on that environment, runs
   healthy with the same volume tree, and the Ferryway stack is linked to the Portainer stack.
+- P17 definition canaries in the moved stacks: `fw-e2e-bapp` (agent route) and `fw-e2e-papp`
+  (Portainer route) each carry an invented secret in an `environment` value; after the move the
+  recreated containers on node E hold it (`docker inspect`, positive control), and it is
+  scanned for in every other collector of the run (below).
 
 Recovery, API test (`recovery.py`, stage 11), run after the restore. `./dev e2e` builds the
 offline tool `ferryway-recover` from `tools/recover` (static, `.cache/e2e-bin`) for it. The source
@@ -271,6 +275,33 @@ destination ("copy now") and a first comparison.
   both channel tests must arrive, again after the restore, on a full run at least one real alert
   per channel too, and no delivered body or header holds a planted secret or either definition
   value.
+
+Leak sweep, API test (`sweep.py`, S11), after the recovery and before `check_leaks`:
+
+- service containers: a thread polls every node engine of the backup part for containers
+  labelled `io.ferryway.component=service` while they live and keeps each one's `docker
+  inspect`; at least one must have been seen;
+- agents: `docker inspect` of every agent container of the backup part (at least two); each
+  holds its own enrolment token (the pasted command; positive control) and no other secret;
+- agent state: every file of each agent's state volume except the identity files (`*.pem`):
+  the journal (kept for days after an operation: at least one entry and one log spool,
+  `journal/<id>.log`, must be there) and the restore stores;
+- `restic snapshots --json` of the repositories on the SFTP destination (the local
+  destination's are read by `recovery.py`);
+- the crawl: every GET route of `/openapi.json` as the administrator and as an observer created
+  for it, path parameters from ids seen in earlier answers; no 5xx, and on a full run no route
+  left unreached; every answer is scanned by `check_leaks` with the others.
+
+Each is scanned for every planted and derived secret of the run (the canaries, the node keys,
+the repository passwords, the alert channel secrets, the SFTP password, the Portainer keys,
+the master key, the setup password and the enrolment tokens).
+
+Browser test, P17: the setup wizard (password, setup code, TOTP secret, recovery codes, master
+key), the sign-in, the "Add node" dialog (enrolment token), the clear view of a definition and
+the Portainer instance form (API key) are each checked while they show their secret (positive
+control) and again once left: the rendered DOM with the live values of the form fields,
+`localStorage`, `sessionStorage` and every IndexedDB store hold none of them; again at the end
+of the test.
 
 Browser test, stage 8 and 10 pages: a disabled round made in the round editor (time, every day,
 the Compose fixture) appears in the list in English and Italian; the Restore and Activity pages

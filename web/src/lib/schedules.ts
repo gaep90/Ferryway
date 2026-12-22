@@ -57,6 +57,14 @@ export const SCHEDULE_ERRORS = [
 
 export const PING_ERRORS = ["timeout", "unreachable", "tls", "redirect", "other", "unavailable", "not_readable"] as const;
 
+/** Message of a heartbeat ping's error code (`http_<status>` names the status). */
+export function pingErrorKey(code: string | null | undefined): { key: string; params: Record<string, string> } {
+  const http = /^http_(\d{3})$/.exec(code ?? "");
+  if (http) return { key: "schedules.ping.errors.http", params: { status: http[1]! } };
+  const known = (PING_ERRORS as readonly string[]).includes(code ?? "");
+  return { key: `schedules.ping.errors.${known ? code : "other"}`, params: {} };
+}
+
 type T = (key: string, values?: Record<string, unknown>) => string;
 
 /** Message key for an error of a rounds route. */

@@ -1,6 +1,8 @@
 // Stage 10: restore plans, checks and runs (`/api/v1/restores`). Self-contained: types, API
 // calls and the pure helpers of the wizard and the progress page.
-import { request } from "@/api/client";
+import { ApiError, request } from "@/api/client";
+import { isKnownReason } from "@/lib/activity";
+import { codeKey } from "@/lib/errors";
 
 export type RestoreMode = "in_place" | "new_volumes" | "full_stack";
 export type CheckLevel = "red" | "yellow" | "green";
@@ -190,6 +192,60 @@ export function canSwitchRoute(r: RestoreDetail): boolean {
 export function checksStale(r: RestoreDetail, now: number): boolean {
   if (!r.checked_at) return true;
   return now - Date.parse(r.checked_at) > 30 * 60 * 1000;
+}
+
+/** Why the node refused a check (the agent's typed failure, lower case; `unknown` when it sent
+ * none). */
+export const REFUSALS = [
+  "unknown",
+  "unspecified",
+  "docker",
+  "conflict",
+  "volume_missing",
+  "volume_not_local",
+  "in_use",
+  "used_outside_stack",
+  "target_not_empty",
+  "source_missing",
+  "system_path",
+  "unsupported_path",
+  "repository",
+  "restic",
+  "helper",
+  "definition_missing",
+  "definition_invalid",
+  "stack_exists",
+  "network_missing",
+  "image_unavailable",
+  "files_differ",
+  "compose",
+  "start",
+  "not_healthy",
+  "cancelled",
+  "timed_out",
+  "stack_unknown",
+  "own_container",
+  "unsafe_setting",
+  "target_outside_stack",
+  "state",
+] as const;
+
+/** Message key of the code a failed check carries: the node's refusal, else the operation's
+ * failure reason. */
+export function refusalKey(code: unknown): string {
+  if (typeof code === "string") {
+    if ((REFUSALS as readonly string[]).includes(code)) return `restore.refusals.${code}`;
+    if (isKnownReason(code)) return `activity.reasons.${code}`;
+  }
+  return "restore.refusals.unknown";
+}
+
+/** Message key of why the Portainer route failed: the restore's own texts, else the text of
+ * the error Portainer's client reported; an HTTP status is named in the sentence. */
+export function portainerErrorKey(code: string): string {
+  if (/^http_\d{3}$/.test(code)) return "restore.portainerErrors.other";
+  if (code === "deploy" || code === "deploy_unknown") return `restore.portainerErrors.${code}`;
+  return codeKey(new ApiError(502, code), "portainer") ?? "restore.portainerErrors.other";
 }
 
 /** Parameters of a check message, lists joined for display. */

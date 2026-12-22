@@ -291,14 +291,44 @@ Failures in the first runs:
    15 Dec (4 workers: SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of
    about 50–55 min each).
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
-   yet; `master_key_check_due` not built. Acceptance gaps: P17 collectors and crawl (S11), P18
-   codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
+   yet; `master_key_check_due` not built. Acceptance gaps:
+   P17 Python-suite items (write-route crawl, migration flow, Portainer routes, destination
+   change flow, per-stage allow lists); P18 raw-text and pseudo-locale
+   checks (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
 3. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).
 4. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds: out of v0 by owner decision of
    11 Dec (folder form only; other kinds mounted on the central).
 5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
    e2e scenarios on the final images.
+
+## P17/P18 closing (branch `v0-p17p18`, 16 and 22 Dec, not merged)
+- P17 e2e (S11, `tests/e2e/sweep.py`): inspects of service containers (polled while they
+  live) and agents, agent state volumes (journal entries and log spools included), SFTP
+  repository metadata, GET crawl as admin and observer; definition canaries in both stacks the
+  P13 restores move (arrival checked); browser DOM, field values and storages after the wizards
+  and dialogs of the browser test. No leak found.
+- P18: `./dev ui-codes` → `web/src/i18n/codes.json` (67 namespaces, 706 codes, every API error
+  code included) from the central's and the agent's source, checked code by code against both
+  catalogs; Italian-equal-to-English check with an allow list. Texts written for the codes
+  without one: operation failure reasons, restore refusals, backup warnings, the node's refusals
+  in the restore checks, service, repository, Portainer and catalog copy errors, ping
+  `http_<status>`.
+- Vitest per-test budget raised from 5 s to 15 s: two tests (2–3.3 s alone) went over 5 s on
+  the shared machine at load 15–19.
+- Full `./dev e2e` runs: 16 Dec, first failed at the crawl (a bug of the crawl, fixed), second
+  failed at the revocation check (over 2 s: the revoke request alone took over 3 s on the
+  loaded machine; budget unchanged, the check now reports the two times), third cut at P13 when
+  the work stopped. 22 Dec: passed on 5f7b566 (43 min; 57 GET routes, 86 service containers,
+  108 state files, 1502 answers).
+- 22 Dec, same commit: `./dev e2e-ui` passed; `test_ui_codes.py` and `test_alerts_service.py`
+  52 passed; py-lint clean. The full Python suites were not run.
+- web-test, 22 Dec, two runs on the same `web/` tree: 289 passed; later, at load 28 on 6 CPUs
+  (a stall test of another branch keeps every CPU busy), 288 passed and 1 failed: alerts
+  "keeps older pages when the list refreshes in the background" went over the 15 s budget.
+  Alone at load 27 it passed in 5.3 s, 3.2 s of it CPU, spent rendering the 50 and 80 alert
+  cards: no step waits on anything, the time is CPU it did not get. Budget not widened again.
+  Open: the test's own cost (3.2 s of CPU), so it can miss the budget again under such load.
 
 ## Owner questions (defaults adopted, 14–16 Dec)
 Questions 1–3 of 15 Dec are decided (owner decisions of 15 Dec): the inherited in-place
@@ -314,6 +344,10 @@ New (16 Dec):
    the step-up code is spent (and the job checks again before rclone or restic), pointing to
    "Remove from catalog" (a failing one is disabled first). Default: refused.
    Alternative: run it anyway.
+3. Italian interface: technical terms kept in English (Backup, Log, Repository, Container,
+   Database, Stack, Server, Host, Bucket, Password, "Web app", "Prune" as the name of
+   restic's command). Default: kept (listed in `i18n-untranslated.test.ts`). Alternative:
+   Italian words for some (for example "App web", "Pulizia definitiva").
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the

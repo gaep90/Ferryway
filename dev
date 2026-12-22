@@ -217,7 +217,10 @@ e2e_cleanup() { # e2e_cleanup <project>
 }
 e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   local p sock
-  p="fw-e2e-$$-$RANDOM"
+  # FW_E2E_PREFIX (default fw-e2e, must start with it) names the run, for jobs that share the
+  # host's engine: fw-e2e-wa7 gives fw-e2e-wa7-<pid>-<n>-*.
+  case "${FW_E2E_PREFIX:-fw-e2e}" in fw-e2e|fw-e2e-[a-z0-9]*) ;; *) echo "FW_E2E_PREFIX must start with fw-e2e-" >&2; return 1;; esac
+  p="${FW_E2E_PREFIX:-fw-e2e}-$$-$RANDOM"
   sock=/var/run/docker.sock
   # shellcheck disable=SC2064
   trap "e2e_cleanup $p" EXIT
@@ -412,6 +415,12 @@ cmd_py_test_pg_named() {
 # alerts.message) to central/src/ferryway_central/notify/catalog.json, used by the central for
 # channel messages. Generated and committed; a web test fails when it is out of date.
 cmd_alerts_catalog() { node_ "node scripts/export-alert-catalog.mjs ../central/src/ferryway_central/notify/catalog.json"; }
+
+# Codes the central and the agent send that the web interface turns into text (P18), read from
+# the source (central/tests/ui_codes.py) into web/src/i18n/codes.json. Generated and committed;
+# central/tests/test_ui_codes.py fails when it is out of date, web/src/__tests__/codes.test.ts
+# when a code has no message in a catalog.
+cmd_ui_codes() { py "uv sync --frozen --extra dev -q && uv run --frozen python -m tests.ui_codes"; }
 
 
 # Third-party notices (stage 12 design item 18): THIRD-PARTY-NOTICES.md regenerated from

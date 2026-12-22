@@ -18,5 +18,13 @@ export default defineConfig({
   build: { assetsInlineLimit: (file) => (file.endsWith(".svg") ? false : undefined) },
   server: { proxy: { "/api": "http://localhost:8080" } },
   // web/e2e holds the Playwright browser test (./dev e2e-ui), not unit tests.
-  test: { environment: "jsdom", exclude: [...configDefaults.exclude, "e2e/**"] },
+  test: {
+    environment: "jsdom",
+    exclude: [...configDefaults.exclude, "e2e/**"],
+    // A test's budget is its own CPU work (mounting views, rendering lists, fake timers): 2 to
+    // 3.3 s for the slowest ones alone, over the 5 s default when the machine is shared (load
+    // average 15 to 19 on 6 CPUs, 16 Dec: alerts "keeps older pages", nodes "expired command").
+    // A test that waits on something that never comes still fails, at 15 s.
+    testTimeout: 15_000,
+  },
 });

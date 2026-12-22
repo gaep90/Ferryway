@@ -16,8 +16,10 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import {
   backupErrorKey,
+  backupWarning,
   isActive,
-  isKnownReason,
+  operationReasonKey,
+  stepNameKey,
   stepTexts,
   typeKey,
   OPERATION_POLL_MS,
@@ -28,7 +30,6 @@ import {
 import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime, formatNumber } from "@/lib/format";
-import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
@@ -164,10 +165,8 @@ function stepMessage(message: string | null): string {
     .join(" ");
 }
 function stepLabel(name: string): string {
-  if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
-  // A restore parent (stage 10) has its own steps, named as on its progress page.
-  if (op.value?.type === "restore" && te(`restore.steps.${name}`)) return t(`restore.steps.${name}`);
-  return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
+  const key = stepNameKey(op.value?.type, name, te);
+  return key ? t(key) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
 const percent = computed(() => {
@@ -179,13 +178,8 @@ const percent = computed(() => {
 const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
-  // A destination change has its own text for some shared codes (and codes of its own).
-  if (op.value?.type === "destination.change" && te(`activity.changeReasons.${code}`)) {
-    return t(`activity.changeReasons.${code}`);
-  }
-  const maintenanceKey = reasonCodeKey(code);
-  if (maintenanceKey && !isKnownReason(code)) return t(maintenanceKey);
-  return isKnownReason(code) ? t(`activity.reasons.${code}`) : code;
+  const key = operationReasonKey(op.value?.type, code, te);
+  return key ? t(key) : code;
 });
 const result = computed(() => op.value?.result ?? null);
 const unreadable = computed(() => result.value?.unreadable ?? []);
@@ -429,7 +423,9 @@ async function onClosed() {
           </div>
           <div v-if="result.warnings?.length">
             <p class="font-medium">{{ t("activity.result.warnings") }}</p>
-            <p class="font-mono text-xs">{{ result.warnings.join(", ") }}</p>
+            <ul class="mt-1 list-inside list-disc" data-testid="result-warnings">
+              <li v-for="w in result.warnings" :key="w">{{ t(backupWarning(w).key, backupWarning(w).params) }}</li>
+            </ul>
           </div>
         </div>
       </section>
