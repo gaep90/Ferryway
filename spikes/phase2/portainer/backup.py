@@ -29,6 +29,7 @@ SLOW = m.COMPOSE.replace("volumes: [data:/data, /anon]", "volumes: [data:/data]"
 
 
 def backup(password="", **kw):
+    time.sleep(1.2)  # never two in one second: see rapid.py
     return lab.call("POST", "/api/backup", {"password": password}, raw=True, **kw)
 
 
@@ -96,10 +97,10 @@ def k1():
     say(f"  members: {sorted({shape(n) for n in files if n})}")
     everything = b"".join(v for v in files.values() if v)
     check(m.ENV["GREETING"].encode() in everything, "stack environment values are inside, in clear")
-    check(plain != backup()[1], "two archives in a row differ")
     st, enc, took = backup(PASSWORD)
     say(f"  with a password: HTTP {st}, {len(enc)} bytes, {took:.2f}s, header={enc[:10]!r}")
     check(enc[:2] != bytes([31, 139]) and m.ENV["GREETING"].encode() not in enc, "encrypted as a whole")
+    check(enc != backup(PASSWORD)[1], "two encrypted archives of the same state differ")
     left = run("docker", "run", "--rm", "-v", f"{lab.p}-portainer-data:/d", "alpine:3.22",
                "find", "/d/backup", "-type", "f")  # fmt: skip
     say(f"  files under /data/backup afterwards: {left.split()}")
@@ -138,7 +139,7 @@ def k3():
     took = [backup(PASSWORD)[2] for _ in range(10)]
     stop.set()
     [t.join() for t in ts]
-    say(f"  10 backups in a row: longest {max(took):.2f}s")
+    say(f"  10 backups, 1.2s apart: longest {max(took):.2f}s")
     for name, box in (("reads", reads), ("writes", writes)):
         say(f"  {len(box)} {name} meanwhile: statuses {sorted({s for s, _ in box})}, longest {max(t for _, t in box):.2f}s")
     if m.V245:

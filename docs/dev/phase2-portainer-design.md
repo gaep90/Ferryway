@@ -38,7 +38,7 @@ it "does not relocate the content of any persistent volumes" (documentation sour
 | What moves | The stack's record: same id, Compose file, environment values, access rules, Git link, webhook id. Same for stacks made from text, an uploaded file or Git | S1, S7 |
 | What does not | Volume data (a new empty volume is created), the containers' writable layers, anonymous volumes. External networks and local images must already be there | S1, S2 |
 | Order | `compose up` on the target, then `compose down` (without volumes) on the source, then the record is saved | S1, S2, source |
-| Both nodes at once | **Yes** when the source runs: about 1 s in S1 for one small container, longer with a health check or a slow stop | S1 |
+| Both nodes at once | **Yes** when the source runs: 0.9 s and 4.6 s in S1 for one small container, longer with a health check or a slow stop | S1 |
 | Source containers | **Deleted by the same call.** Named volumes stay | S2 |
 | Source held by Ferryway (stopped, policy "no") | Never started again. Deleted all the same | S2 |
 | Source stopped in Portainer | Started on the target, while the record still says "inactive" | S3 |
@@ -123,8 +123,9 @@ Rules for that call, because it rewrites what it is given:
 - `Env` is replaced by the request's: send the values just read, never an empty list.
 - 2.45: send `SourceID` from the stack's `GitSourceId`. The repository address and login are then
   not touched. 2.39: send `RepositoryAuthentication: true`, the user name as read and an **empty
-  password**: Portainer keeps the stored one (B2). Portainer then contacts the Git server; if it
-  does not answer, the call fails and the switch stops before anything is stopped.
+  password**: Portainer keeps the stored one (B2). With a login, Portainer 2.39 then contacts the
+  Git server (source); if that does not answer, the call fails and the switch ends before anything
+  is stopped.
 - On 2.45 reading the stack back still shows `AutoUpdate.Interval` (filled from the source).
   Check `Webhook` empty and `Status` 2, never "`AutoUpdate` is null".
 - A redeploy that Portainer started just before may still be running. After suspending, wait until
@@ -317,6 +318,10 @@ End to end (`tests/e2e/migration.py`, both Portainer lines through `FW_PORTAINER
 | R6 | two instances (a second Portainer CE in node F's engine): new stack there, old record deleted only after the confirmation |
 
 R4 needs a small Git server in the test network: `spikes/phase2/portainer/gitserver.sh` shows one.
+Its stack must use an image that a registry in reach serves: Portainer's Git redeploy always pulls,
+and with a local-only image it fails before starting anything, so the proof would pass for the
+wrong reason (it did once in the spike). Include the control: without the suspension the same push
+does start the old stack.
 
 ---
 
@@ -336,6 +341,7 @@ back as a form (`file`, `password`).
 | Size and time | 18.5 kB and 0.2–0.3 s with three small stacks. Git stacks add a clone of their repository each: it can become large | K1, FAQ "Why is my Portainer backup so large?" |
 | Effect on a running Portainer | No container touched. Every other call that writes waits while the backup runs, up to 1 minute, then 408. **2.39 closes its database during the copy**: reads with a valid key can get 401 for a moment (18 of 2,253 reads during 13 backups; none without a backup). 2.45 copies it open: no read failed | K3, `reads.py`, source `api/datastore/backup.go`, `offlinegate.go`, `server.go` |
 | **During a deployment** | **The backup waits for every running write call to end, and new ones queue behind it**: with a 12 s health check, the backup took 18.9 s and a small unrelated write 17.9 s | K4 |
+| **Is a 200 proof of a good archive?** | **No.** Portainer names its work folder by the second and deletes it after the answer: of 40 backups sent one right after the other to 2.45.5, 3 answered 200 **without `portainer.db`** and 2 failed; 1.1 s apart all 40 were whole. Such an archive restores to an empty Portainer with no error (this is how it was found). Not seen on 2.39.9, whose code names the folder the same way | `rapid.py`, source `api/backup/backup.go` |
 | On Portainer's volume | While it runs, a clear copy is under `/data/backup`; afterwards no file is left | K1, source |
 | Restore conditions | Only an instance **without an administrator**: 400 otherwise. The setup token of its log is needed (403 without it; since 2.39.4 and 2.43). Portainer locks itself 5 minutes after its first start if nothing was set up. Wrong password: 500, nothing changed | K5, FAQ "setup token" |
 | After a restore | Portainer loads it by itself within a second, the container keeps running. Same users, API keys, certificate and agent keys: environments and Ferryway's saved key work at once | K5 |
@@ -355,7 +361,7 @@ destination.
 
 ```text
 central -- POST /api/backup {password} --> Portainer
-central <-- encrypted archive ------------ Portainer     (never opened by Ferryway)
+central <-- encrypted archive ------------ Portainer     (opened in memory only to check it)
 central -- restic (backup --stdin) ------> <root>/portainer/<instance-id>/  on each destination
 ```
 
@@ -382,16 +388,23 @@ archive leaves out.
 - **PB5 The archive is spooled, not held in memory**, in `<data_dir>/spool/` (0700, file 0600,
   already encrypted by Portainer), deleted at the end and swept at start. It is written to restic
   only after the whole body arrived: a cut `--stdin` stream would leave a valid snapshot of a
-  truncated file (spike M4). Checks: status 200, length equal to `Content-Length`, header
-  `AES256-GCM`. Limit 2 GiB.
+  truncated file (spike M4). Limit 2 GiB.
 - **PB6 One Portainer write at a time per instance:** `PortainerSync.write_lock(instance_id)`,
-  taken by this backup and by every create, start, associate, delete and agent installation of
-  Ferryway. See the gate in 2.1.
+  taken by this backup (at least 2 seconds after the previous one) and by every create, start,
+  associate, delete and agent installation of Ferryway. See "During a deployment" in 2.1.
   - The lock covers Ferryway's **reads** of that instance too: on 2.39 a read during the backup can
     get 401, which `client.py` reports as `key_refused`. A 401 that arrives while a backup of that
     instance runs is asked again afterwards, never recorded or alerted.
 - **PB7 Nothing is written while the central is held after a recovery**, as for catalog copies: the
   old central may prune the same repository.
+- **PB8 Every archive is opened and checked before it counts as a copy**, because a 200 is not
+  proof (2.1). `portainer/archive.py` decrypts it block by block in memory, never to disk, reads
+  the tar to its end and requires a non-empty `portainer.db` (or `portainer.edb`) and
+  `portainer.key`; else `archive_incomplete`, one more try after 5 seconds, then the alert. The format and a proven
+  reader with the central's own `cryptography` 51.0.1 are in
+  `spikes/phase2/portainer/open_archive.py` (from Portainer's source, both lines). A header
+  `FIPS-AES256-GCM` or any other: `archive_unknown_format`, the copy is kept and shown as "not
+  checked". Names only are read; nothing of the content is logged.
 
 ### Schedule, retention, manual run
 
@@ -403,7 +416,7 @@ archive leaves out.
   archive is asked for again, not kept.
 - Retention: the installation's default counts at creation (7 daily, 4 weekly, 6 monthly), per
   instance, computed by `retention.plan_retention`; the newest good copy always stays. Forgets
-  name explicit snapshot ids, then prune. Two archives never share data (K1): the space is
+  name explicit snapshot ids, then prune. Two encrypted archives of the same state share nothing (K1): the space is
   copies × size.
 - "Back up now" for administrators.
 - A weekly check of each repository in the maintenance window, beside the catalog's
@@ -414,7 +427,7 @@ archive leaves out.
 New event `portainer_backup_failed`: high, lasting. Key `portainer:<instance>:<destination>`, or
 `portainer:<instance>` when no archive arrived. Raised at the first failure, closed by the next
 good copy, by switching the backup off, or by deleting the instance. Codes: `key_refused`,
-`unreachable`, `timeout`, `certificate_changed`, `archive_incomplete`, `archive_not_encrypted`,
+`unreachable`, `timeout`, `certificate_changed`, `archive_incomplete`, `archive_unknown_format`,
 `archive_too_large`, `destination_unreachable`, `repository_missing`, `repository_locked`,
 `master_key_wrong`, `backup_failed`.
 
@@ -426,7 +439,7 @@ good copy, by switching the backup off, or by deleting the instance. Codes: `key
 `portainer_backups`, one row per snapshot: `id`; `instance_id` (plain column: copies outlive the
 instance), `instance_name`, `portainer_version`; `destination_id` (FK, cascade), `snapshot_id`,
 `size_bytes`, `sha256`; `run_id`; `trigger` (`schedule`, `late`, `manual`); `status` (`ok`,
-`failed`, `forgotten`), `failure_code`; `created_at`, `forgotten_at`.
+`unchecked`, `failed`, `forgotten`), `failure_code`; `created_at`, `forgotten_at`.
 
 Both are exported with the catalog. Neither holds a password. A run is an `operations` row of type
 `portainer.backup` with no node, like the stage 9 jobs, so Activity shows it.
@@ -491,8 +504,8 @@ Without the central: `ferryway-recover repo-password --repository <instance-id>`
 
 ## 2.4 Tests
 
-- Unit: `test_portainer_backup.py` (schedule, late run, retry, retention, hold, lock, cut body, no
-  encryption header, one destination down, alert opened and closed, `moved_since`);
+- Unit: `test_portainer_backup.py` (schedule, late run, retry, retention, hold, lock, cut body, an
+  archive without the database, unknown header, wrong password, one destination down, alert opened and closed, `moved_since`);
   `test_portainer_backup_api.py` (roles, step-up per call, no secret in answers, audit or logs);
   key vectors in Python and Go; revision 0014 on both databases; catalog export.
 - End to end (`tests/e2e/portainer_backup.py`, both lines): PC1 a scheduled and a manual copy; a

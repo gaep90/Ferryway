@@ -415,7 +415,8 @@ if __name__ == "__main__":
         from lab import HERE
         run("docker", "run", "-d", "--name", f"{lab.p}-git", "--network", lab.net, "-v",
             f"{HERE}/gitserver.sh:/gitserver.sh:ro", "python:3.13-alpine", "sh", "/gitserver.sh")  # fmt: skip
-        wait(lambda: run("docker", "exec", f"{lab.p}-git", "ls", "/srv/ready"), 90, "git server")
+        wait(lambda: run("docker", "exec", f"{lab.p}-git", "wget", "-qO-",
+             "http://127.0.0.1/cgi-bin/git/app.git/info/refs?service=git-upload-pack"), 90, "git server")  # fmt: skip
         git_push("one")
         only = sys.argv[2:]
         for fn in (s1, s2, s3, s4, s5, s6, s7, s8, s9, a1, a3, a4, m1):

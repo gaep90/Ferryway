@@ -21,6 +21,8 @@ python3 migrate.py 2.45.5 s1 a1   # some scenarios
 | `sequences.py` | B1 a text stack with the old agent off; B2 Git updates suspended and put back, with a login; B3 the Git poll, each step with a control; B4 several files and `env_file`; B5 `DELETE` after a move; M2–M4 failures of migrate at the confirmation |
 | `backup.py` | K1 contents, K2 rights, K3 load, K4 during a deployment, K5 restore, K6 into the other version |
 | `reads.py` | reads with a valid key while a backup runs |
+| `rapid.py` | backups one right after the other: is every archive whole? |
+| `open_archive.py` | the central's own check of an encrypted archive (needs `cryptography`, run by hand) |
 | `lab.py`, `gitserver.sh`, `gitserver2.py` | the lab; a small Git server, with and without login |
 
 A PASS line states what the design relies on; lines that start with HAZARD pass when the dangerous
@@ -46,3 +48,8 @@ Checks that failed at first, and why. None was rerun without a change to the cau
 - **K1, K5 (first run, 2.45.5):** wrong expectations. An empty `/data/backup` folder stays (no file
   in it); an initialised instance checks the setup token first (403) and refuses with 400 when it
   is given; after a restore Portainer reloads by itself and its container does not stop.
+- **K5, K6 (second run, 2.45.5):** the restored Portainer did not know the old API key. The archive
+  had no database: the script had asked for two backups within one second. A defect of Portainer,
+  shown with a control by `rapid.py`; the scripts now leave 1.2 s between backups.
+- **B3 alone (2.45.5):** Portainer could not reach the Git server, which was marked ready before it
+  listened. The scripts now wait for its answer.

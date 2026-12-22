@@ -247,7 +247,8 @@ if __name__ == "__main__":
             "-e", f"GIT_LAB_LOGIN=lab:{USERPASS}", "-e", "PYTHONWARNINGS=ignore",
             "-v", f"{HERE}/gitserver.sh:/gitserver.sh:ro", "-v", f"{HERE}/gitserver2.py:/gitserver2.py:ro",
             "python:3.13-alpine", "sh", "/gitserver.sh", "/gitserver2.py")  # fmt: skip
-        wait(lambda: run("docker", "exec", f"{lab.p}-git", "ls", "/srv/ready"), 90, "git server")
+        wait(lambda: run("docker", "exec", f"{lab.p}-git", "wget", "-qO-",
+             "http://127.0.0.1/cgi-bin/git/app.git/info/refs?service=git-upload-pack"), 90, "git server")  # fmt: skip
         only = sys.argv[2:]
         for fn in (b1, b2, b3, b4, b5, m2, m3, m4):
             if only and fn.__name__ not in only:
