@@ -1257,6 +1257,7 @@ class RestoreService(ChildLifecycle):
             parent = await db.get(Operation, r.operation_id)
             assert parent is not None
             cancel = parent.cancel_requested_at is not None
+            handling = state.get("handling") or {}
         if r.phase == "waiting_portainer":
             return await self._portainer_wait(restore_id)
         if child is not None and child.status not in FINAL:
@@ -1274,8 +1275,21 @@ class RestoreService(ChildLifecycle):
                     await self.cancel_child(child.id)
             return False
         if child is not None:
-            await self._patch(restore_id, current=None)
+            # The step it ends is noted with the clearing: were its handling to fail halfway
+            # (the database is busy, the central stops), it is done again, never skipped.
+            await self._patch(
+                restore_id, current=None, handling={"child": str(child.id), "step": r.step}
+            )
+        elif handling:
+            if handling.get("step") != r.step:
+                await self._patch(restore_id, handling=None)  # handled: only the note was left
+                return True
+            async with self.runtime.session_factory() as db:
+                child = await db.get(Operation, UUID(str(handling["child"])))
+        if child is not None:
+            # Every handler moves the step or ends the run; the volumes one clears the note.
             await self._on_child_done(restore_id, child)
+            await self._patch(restore_id, handling=None)
             return True
         return await self._next(restore_id)
 
@@ -1814,7 +1828,7 @@ class RestoreService(ChildLifecycle):
                             "name": head.get("volume") or head.get("network"),
                         }
                     )
-                await self._patch(restore_id, created_objects=made)
+                await self._patch(restore_id, created_objects=made, handling=None)
                 if restarted:
                     await self._fail_path(restore_id, "central_restarted")
                 return
@@ -2132,21 +2146,23 @@ class RestoreService(ChildLifecycle):
             await self._patch(restore_id, first_failure="not_healthy_rolled_back")
             await self._rollback(restore_id, step_failed=True)
             return
-        # Point 29: nothing to roll back to; the stack now lives on the arrival node.
+        # Point 29: nothing to roll back to; the stack now lives on the arrival node. The alert
+        # comes before the step moves: an error in between repeats it, never loses it.
         async with self.runtime.session_factory() as db:
-            r2 = await db.get(Restore, restore_id, with_for_update=True)
-            assert r2 is not None
-            r2.recreated_key = str(key)
-            ref = await self._ref(db, r2, r2.target_node_id)
-            r2.result = {**(r2.result or {}), "first_failure": "not_healthy"}
-            await self._goto(db, r2, "switch", done="recreate")
-            await db.commit()
+            ref = await self._ref(db, r, r.target_node_id)
         down = [
             f"{c.get('name')}: {c.get('status') or 'unknown'}/{c.get('health') or '-'}"
             for c in containers
             if not c.get("up")
         ]
         await self.runtime.restore_alerts.stack_not_restarted(ref, down, "not_healthy")
+        async with self.runtime.session_factory() as db:
+            r2 = await db.get(Restore, restore_id, with_for_update=True)
+            assert r2 is not None
+            r2.recreated_key = str(key)
+            r2.result = {**(r2.result or {}), "first_failure": "not_healthy"}
+            await self._goto(db, r2, "switch", done="recreate")
+            await db.commit()
 
     async def _rollback(self, restore_id: UUID, *, step_failed: bool = False) -> None:
         """Mode 3 rollback (point 28): the arrival stop first; the origin is started only after
