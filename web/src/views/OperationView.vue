@@ -179,7 +179,9 @@ const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
   const key = operationReasonKey(op.value?.type, code, te);
-  return key ? t(key) : code;
+  if (!key) return code;
+  const text = t(key); // a node's refusal is written as the end of a sentence
+  return text.charAt(0).toUpperCase() + text.slice(1);
 });
 const result = computed(() => op.value?.result ?? null);
 const unreadable = computed(() => result.value?.unreadable ?? []);

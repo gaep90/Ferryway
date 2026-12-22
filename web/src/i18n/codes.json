@@ -34,6 +34,7 @@
     "origin_not_healthy",
     "rollback_blocked",
     "start_anyway_not_healthy",
+    "start_anyway_not_run",
     "stop_outcome_unknown"
   ],
   "api_errors_access": [
@@ -320,6 +321,17 @@
     "not_run",
     "passed"
   ],
+  "child_problems": [
+    "cancelled",
+    "central_restarted",
+    "claim_closed",
+    "node_not_connected",
+    "node_revoked",
+    "origin_moved",
+    "outcome_lost",
+    "parent_lock",
+    "parent_not_running"
+  ],
   "copy_kinds": [
     "image",
     "manual",
@@ -455,6 +467,7 @@
     "node_not_connected",
     "node_revoked",
     "not_found",
+    "outcome_lost",
     "outcome_unknown",
     "plan_invalid",
     "preflight_failed",
@@ -635,6 +648,37 @@
     "in_place",
     "new_volumes"
   ],
+  "restore_operation_reasons": [
+    "cancelled",
+    "compose",
+    "conflict",
+    "definition_invalid",
+    "definition_missing",
+    "docker",
+    "files_differ",
+    "helper",
+    "image_unavailable",
+    "in_use",
+    "network_missing",
+    "not_healthy",
+    "own_container",
+    "repository",
+    "restic",
+    "source_missing",
+    "stack_exists",
+    "stack_unknown",
+    "start",
+    "state",
+    "system_path",
+    "target_not_empty",
+    "target_outside_stack",
+    "timed_out",
+    "unsafe_setting",
+    "unsupported_path",
+    "used_outside_stack",
+    "volume_missing",
+    "volume_not_local"
+  ],
   "restore_portainer_errors": [
     "deploy",
     "deploy_unknown"
@@ -789,6 +833,18 @@
     "compose",
     "container",
     "portainer"
+  ],
+  "stack_operation_reasons": [
+    "cancelled",
+    "docker",
+    "held",
+    "hold_not_found",
+    "journal",
+    "not_healthy",
+    "policy",
+    "stack_unknown",
+    "start",
+    "stop"
   ],
   "stack_warnings": [
     "additional_files",

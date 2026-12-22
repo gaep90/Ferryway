@@ -48,6 +48,10 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   step_states: prefix("activity.steps.states"),
   // OperationView: a reason of any operation type (a destination change may use its own).
   operation_reasons: (c) => operationReasonKey(null, c, has),
+  // The same page for a restore, its operations on the node, and the stops and starts of a stack.
+  restore_operation_reasons: (c) => operationReasonKey("restore.data", c, has),
+  stack_operation_reasons: (c) => operationReasonKey("stack.stop", c, has),
+  child_problems: (c) => operationReasonKey("stack.stop", c, has),
   step_messages: (c) => {
     const [part] = stepTexts(c);
     return part?.kind === "step" ? `activity.steps.messages.${c}` : part?.kind === "reason" ? `activity.reasons.${c}` : null;
@@ -151,6 +155,7 @@ const NOT_SHOWN: Record<string, Record<string, string>> = {
     repository_not_ready: "raised while a child operation is prepared; the restore shows its own failure",
   },
   restore_route_reasons: { chosen: "the user chose the route: the wizard shows no reason (RestoreWizardView)" },
+  child_problems: { parent_lock: "the child waits for its parent's lock: never a final reason" },
   catalog_copy_errors: { catalog_too_new: "raised only when a catalog is read, never when one is written" },
 };
 
@@ -194,6 +199,16 @@ describe("[P18] codes from the central", () => {
     expect(pingErrorKey("something_new").key).toBe("schedules.ping.errors.other");
     expect(operationReasonKey("destination.change", "interrupted", has)).toBe("activity.changeReasons.interrupted");
     expect(operationReasonKey("backup", "interrupted", has)).toBe("activity.reasons.interrupted");
+    // A stop of a stack left on another node starts nothing again: not the backup's text.
+    expect(operationReasonKey("stack.stop", "stop", has)).toBe("activity.stackReasons.stop");
+    expect(operationReasonKey("backup", "stop", has)).toBe("activity.reasons.stop");
+    for (const tree of Object.values(catalogs)) {
+      expect(lookup(tree, "activity.stackReasons.stop")).not.toMatch(/started again|stato riavviato/);
+    }
+    expect(operationReasonKey("restore", "origin_stop_failed", has)).toBe("restore.failures.origin_stop_failed");
+    expect(operationReasonKey("restore.data", "in_use", has)).toBe("restore.refusals.in_use");
+    expect(operationReasonKey("restore.data", "cancelled", has)).toBe("activity.reasons.cancelled");
+    expect(operationReasonKey("restore.data", "node_revoked", has)).toBe("activity.reasons.node_revoked");
   });
 
   it("names an unknown code in a sentence and keeps the names a warning carries", () => {

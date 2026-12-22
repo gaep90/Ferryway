@@ -211,6 +211,8 @@ class FakeAgent:
     backup_snapshot: str = "3" * 64
     reject: set[str] = field(default_factory=set)
     """Operation types refused (``invalid``) instead of accepted: nothing ran."""
+    busy: set[str] = field(default_factory=set)
+    """Operation types answered ``BUSY``, every time."""
     unaccepted: set[str] = field(default_factory=set)
     """Operation types run without an "accepted" frame (as when it was lost)."""
 
@@ -231,12 +233,13 @@ class FakeAgent:
             return True
         op = frame.operation
         self.ops.append(op)
-        if op.type in self.reject:
+        if op.type in self.reject or op.type in self.busy:
+            reason = pb.REJECT_REASON_BUSY if op.type in self.busy else pb.REJECT_REASON_INVALID
             send(
                 self.ws,
                 pb.Frame(
                     operation_rejected=pb.OperationRejected(
-                        operation_id=op.operation_id, reason=pb.REJECT_REASON_INVALID
+                        operation_id=op.operation_id, reason=reason
                     )
                 ),
             )

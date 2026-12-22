@@ -179,11 +179,25 @@ export const KNOWN_REASONS = [
   "plan_invalid",
   "recheck",
   "restore_in_progress",
+  // Child operations of a restore: why the central did not send one, or lost its outcome.
+  "central_restarted",
+  "claim_closed",
+  "origin_moved",
+  "outcome_lost",
+  "parent_not_running",
 ] as const;
 export type KnownReason = (typeof KNOWN_REASONS)[number];
 
 export function isKnownReason(code: string | null | undefined): code is KnownReason {
   return !!code && (KNOWN_REASONS as readonly string[]).includes(code);
+}
+
+function reasonGroup(type: string | null | undefined, code: string): string | null {
+  if (type === "restore") return "restore.failures";
+  if (type === "stack.stop" || type === "stack.start") return "activity.stackReasons";
+  // The refusals explain a check; its own "cancelled" and the codes without a reason do not fit.
+  if (type?.startsWith("restore.") && !["cancelled", "unknown", "unspecified"].includes(code)) return "restore.refusals";
+  return null;
 }
 
 /**
@@ -193,6 +207,10 @@ export function isKnownReason(code: string | null | undefined): code is KnownRea
 export function operationReasonKey(type: string | null | undefined, code: string, te: (key: string) => boolean): string | null {
   // A destination change has its own text for some shared codes (and codes of its own).
   if (type === "destination.change" && te(`activity.changeReasons.${code}`)) return `activity.changeReasons.${code}`;
+  // So do a restore, its operations on the node and the stops and starts of a stack: the shared
+  // texts speak of a backup ("the stack was started again").
+  const group = reasonGroup(type, code);
+  if (group && te(`${group}.${code}`)) return `${group}.${code}`;
   const maintenanceKey = reasonCodeKey(code);
   if (maintenanceKey && !isKnownReason(code)) return maintenanceKey;
   return isKnownReason(code) ? `activity.reasons.${code}` : null;

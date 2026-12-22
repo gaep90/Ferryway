@@ -1352,20 +1352,22 @@ class RestoreRestartPolicyResult(_message.Message):
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., previous: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., applied: _Optional[_Iterable[_Union[RestoreContainerPolicy, _Mapping]]] = ..., missing: _Optional[_Iterable[str]] = ..., running: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class StackStopParams(_message.Message):
-    __slots__ = ("stack_key", "stack_id", "purpose", "set_restart_policy_no", "hold_idle_timeout_s", "timeout_s")
+    __slots__ = ("stack_key", "stack_id", "purpose", "set_restart_policy_no", "hold_idle_timeout_s", "timeout_s", "keep_stopped")
     STACK_KEY_FIELD_NUMBER: _ClassVar[int]
     STACK_ID_FIELD_NUMBER: _ClassVar[int]
     PURPOSE_FIELD_NUMBER: _ClassVar[int]
     SET_RESTART_POLICY_NO_FIELD_NUMBER: _ClassVar[int]
     HOLD_IDLE_TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
     TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    KEEP_STOPPED_FIELD_NUMBER: _ClassVar[int]
     stack_key: str
     stack_id: str
     purpose: StackHoldPurpose
     set_restart_policy_no: bool
     hold_idle_timeout_s: int
     timeout_s: int
-    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., set_restart_policy_no: _Optional[bool] = ..., hold_idle_timeout_s: _Optional[int] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+    keep_stopped: bool
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., purpose: _Optional[_Union[StackHoldPurpose, str]] = ..., set_restart_policy_no: _Optional[bool] = ..., hold_idle_timeout_s: _Optional[int] = ..., timeout_s: _Optional[int] = ..., keep_stopped: _Optional[bool] = ...) -> None: ...
 
 class StackStopResult(_message.Message):
     __slots__ = ("failure", "stopped", "already_stopped", "previous_policies", "held", "containers", "stopped_at_unix_ms", "hold_operation_id")

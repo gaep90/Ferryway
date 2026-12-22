@@ -1498,6 +1498,11 @@ const en = {
       plan_invalid: "The restore plan no longer fits the node, so this part was not sent. Check the restore again, then start it once more.",
       recheck: "A check failed when the restore started; nothing was changed. Check the restore again.",
       restore_in_progress: "A restore of the stack started, so this backup was skipped. Start it again after the restore.",
+      central_restarted: "The central was rebuilt or restarted before this operation was sent. Nothing was done on the node.",
+      claim_closed: "The stack is no longer watched on that node, so the operation was not sent.",
+      origin_moved: "The stack is no longer on that node, so the operation was not sent.",
+      outcome_lost: "The node restarted and no longer knows how this operation ended. Check the stack on the node.",
+      parent_not_running: "The restore this operation belongs to had already ended, so it was not sent.",
       skipped_stack_missing: "The round skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
       skipped_stack_moved: "The round skipped this backup: the stack moved to another node. The next run backs it up there.",
       skipped_node_revoked: "The round skipped this backup: the node is revoked or removed.",
@@ -1509,6 +1514,20 @@ const en = {
       skipped_queue_expired: "The round skipped this backup: the node stayed busy with other work for too long. Run it now if needed.",
       skipped_central_restarted: "The round skipped this backup: the central restarted before it could start. Run it now if needed.",
       skipped_request_failed: "The round skipped this backup: it could not be queued. The central's log has the details.",
+    },
+    /** Reasons of a stop or start of a stack asked by a restore (never "started again": a stack that moved to another node stays stopped). */
+    stackReasons: {
+      stack_unknown: "The node has no container of this stack.",
+      docker: "Docker on the node reported an error. Look at the log below, then check the stack on the node.",
+      journal: "The node could not write its operation journal, so it did not go on. Check the free space on the node.",
+      stop: "Not every container could be stopped, or the agent restarted during the stop. Look at the log below, then check the stack on the node.",
+      policy: "The restart policy of a container could not be changed, so Docker may start it again by itself. Check the stack on the node.",
+      start: "A container could not be started, or the agent restarted during the start. Check the stack on the node.",
+      not_healthy: "The stack did not become healthy in time. Check its containers on the node.",
+      hold_not_found: "The node no longer knows which containers it had stopped, so it started none. Start the stack by hand on the node.",
+      held: "Another operation keeps this stack stopped on the node, so this stop was refused. Check the stack on the node.",
+      cancelled: "The operation was cancelled. Check the stack on the node.",
+      node_not_connected: "The node was not connected in time, so the operation was not sent.",
     },
     /** Reasons of a destination change whose text differs from the shared one above. */
     changeReasons: {
@@ -1902,6 +1921,7 @@ const en = {
       rollback_blocked: "The restore to another node could not be rolled back because neither node can be reached. The stack may be stopped on both.",
       stop_outcome_unknown: "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
       start_anyway_not_healthy: "The stack was started as it is, but not every container became healthy in time.",
+      start_anyway_not_run: "The node did not start the stack: it was busy or not connected until the time ran out. The stack is still stopped; try again when the node is free.",
     },
     checkReasons: {
       check_errors: "The check found {num_errors} errors in the repository's data. See the repository on the Destinations page.",

@@ -1069,7 +1069,7 @@ const (
 	StackFailure_STACK_FAILURE_STACK_UNKNOWN  StackFailure = 2 // no container of that key on the node
 	StackFailure_STACK_FAILURE_DOCKER         StackFailure = 3
 	StackFailure_STACK_FAILURE_JOURNAL        StackFailure = 4 // journal not written: nothing stopped
-	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again (unless still held)
+	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again (unless held)
 	StackFailure_STACK_FAILURE_POLICY         StackFailure = 6 // restart policy not changed: nothing stopped
 	StackFailure_STACK_FAILURE_START          StackFailure = 7
 	StackFailure_STACK_FAILURE_NOT_HEALTHY    StackFailure = 8
@@ -6852,8 +6852,12 @@ type StackStopParams struct {
 	SetRestartPolicyNo bool                   `protobuf:"varint,4,opt,name=set_restart_policy_no,json=setRestartPolicyNo,proto3" json:"set_restart_policy_no,omitempty"` // SET_NO before the first stop, previous policies journaled
 	HoldIdleTimeoutS   uint32                 `protobuf:"varint,5,opt,name=hold_idle_timeout_s,json=holdIdleTimeoutS,proto3" json:"hold_idle_timeout_s,omitempty"`       // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
 	TimeoutS           uint32                 `protobuf:"varint,6,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"`                                   // stop phase: 0 = 600
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
+	// fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
+	// False (a restore's own stop of the origin): what was stopped is started again.
+	KeepStopped   bool `protobuf:"varint,7,opt,name=keep_stopped,json=keepStopped,proto3" json:"keep_stopped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StackStopParams) Reset() {
@@ -6928,6 +6932,13 @@ func (x *StackStopParams) GetTimeoutS() uint32 {
 	return 0
 }
 
+func (x *StackStopParams) GetKeepStopped() bool {
+	if x != nil {
+		return x.KeepStopped
+	}
+	return false
+}
+
 type StackStopResult struct {
 	state            protoimpl.MessageState    `protogen:"open.v1"`
 	Failure          StackFailure              `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.StackFailure" json:"failure,omitempty"`
@@ -6939,6 +6950,7 @@ type StackStopResult struct {
 	StoppedAtUnixMs  int64                     `protobuf:"varint,7,opt,name=stopped_at_unix_ms,json=stoppedAtUnixMs,proto3" json:"stopped_at_unix_ms,omitempty"` // first stop request, 0 when none
 	// The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
 	// it again under that first hold (its id, its previous policies), also when it fails partway.
+	// A keep_stopped stop leaves its own hold when it fails partway.
 	// Empty from an older agent: this operation's id.
 	HoldOperationId string `protobuf:"bytes,8,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
@@ -7859,14 +7871,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\bprevious\x18\x02 \x03(\v2).ferryway.agent.v1.RestoreContainerPolicyR\bprevious\x12C\n" +
 	"\aapplied\x18\x03 \x03(\v2).ferryway.agent.v1.RestoreContainerPolicyR\aapplied\x12\x18\n" +
 	"\amissing\x18\x04 \x03(\tR\amissing\x12\x18\n" +
-	"\arunning\x18\x05 \x03(\tR\arunning\"\x87\x02\n" +
+	"\arunning\x18\x05 \x03(\tR\arunning\"\xaa\x02\n" +
 	"\x0fStackStopParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
 	"\bstack_id\x18\x02 \x01(\tR\astackId\x12=\n" +
 	"\apurpose\x18\x03 \x01(\x0e2#.ferryway.agent.v1.StackHoldPurposeR\apurpose\x121\n" +
 	"\x15set_restart_policy_no\x18\x04 \x01(\bR\x12setRestartPolicyNo\x12-\n" +
 	"\x13hold_idle_timeout_s\x18\x05 \x01(\rR\x10holdIdleTimeoutS\x12\x1b\n" +
-	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\x9e\x03\n" +
+	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\x12!\n" +
+	"\fkeep_stopped\x18\a \x01(\bR\vkeepStopped\"\x9e\x03\n" +
 	"\x0fStackStopResult\x129\n" +
 	"\afailure\x18\x01 \x01(\x0e2\x1f.ferryway.agent.v1.StackFailureR\afailure\x12\x18\n" +
 	"\astopped\x18\x02 \x03(\tR\astopped\x12'\n" +

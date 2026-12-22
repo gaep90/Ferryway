@@ -46,6 +46,9 @@ def test_codes_are_read_from_the_source() -> None:
     assert "setup_code_wrong" in codes["api_errors_access"]  # class attribute
     assert "url_invalid" in codes["api_errors_portainer"]  # fixed by a subclass
     assert "challenge_gone" in codes["api_errors_access"]  # passed on (PASSED_ON)
+    assert "hold_not_found" in codes["stack_operation_reasons"]  # protocol enum
+    assert "used_outside_stack" in codes["restore_operation_reasons"]
+    assert {"claim_closed", "origin_moved", "outcome_lost"} <= set(codes["child_problems"])
     assert "copy_pinned" in codes["api_errors_maintenance"]  # returned by another function
     assert "repository_missing" in codes["operation_reasons"]  # a StorageError's
     assert "stack_moved" in codes["operation_reasons"]  # returned by _recheck

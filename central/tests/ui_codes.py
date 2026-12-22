@@ -550,6 +550,7 @@ def collect() -> dict[str, list[str]]:
     from ferryway_central.moves import service as moves
     from ferryway_central.notify.events import EventId, Severity
     from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+    from ferryway_central.restores import children as restore_children
     from ferryway_central.restores import model as restore_model
     from ferryway_central.retention import policy as retention
     from ferryway_central.setup import wizard
@@ -629,6 +630,23 @@ def collect() -> dict[str, list[str]]:
         for name in pb.RestoreFailure.DESCRIPTOR.values_by_name
         if name != "RESTORE_FAILURE_NONE"
     ]
+
+    # The reason of a child operation on its own page: the agent's typed failure (NONE and
+    # UNSPECIFIED become ``failed`` or ``timed_out``), or why the central did not send it.
+    codes["restore_operation_reasons"] += [
+        restore_children.failure_code({"failure": name})
+        for name, value in pb.RestoreFailure.items()
+        if value not in (pb.RESTORE_FAILURE_UNSPECIFIED, pb.RESTORE_FAILURE_NONE)
+    ]
+    codes["stack_operation_reasons"] += [
+        restore_children.failure_code({"failure": name})
+        for name, value in pb.StackFailure.items()
+        if value not in (pb.STACK_FAILURE_UNSPECIFIED, pb.STACK_FAILURE_NONE)
+    ]
+    for rel in ("restores/children.py", "restores/service.py"):
+        for fn in _functions(by_rel[rel], "_child_problem"):
+            codes["child_problems"] += _first_returned(fn, values)
+    codes["child_problems"] += [restore_model.OUTCOME_LOST]
 
     # Rounds (stage 8).
     codes["schedule_reasons"] += _section_constants(

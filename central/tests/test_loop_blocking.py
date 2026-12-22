@@ -7,6 +7,7 @@ import os
 import threading
 from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import event, select, text
@@ -158,8 +159,10 @@ def test_idle_sweeps_do_not_take_the_write_lock(
         runtime = client.app.state.runtime  # type: ignore[attr-defined]
         portal = client.portal
         assert portal is not None
-        for service in (runtime.backups, runtime.restores):  # the hourly purges are not idle
-            service._last_purge = c.now
+        notifier = client.app.state.notifier  # type: ignore[attr-defined]
+        for service in (runtime.backups, runtime.restores, notifier):  # the hourly purges
+            service._last_purge = c.now  # are not idle
+        notifier._last_check = None  # the checks of every minute run too
         writer = runtime.session_factory()
         portal.call(writer.execute, text("SELECT 1"))  # BEGIN IMMEDIATE: the write lock
         try:
@@ -167,7 +170,9 @@ def test_idle_sweeps_do_not_take_the_write_lock(
             portal.call(runtime.backups.sweep, c.now)
             portal.call(runtime.restores.sweep, c.now)
             portal.call(runtime.schedules.engine.advance_all, c.now)
-            portal.call(client.app.state.notifier.deliver_due, c.now)  # type: ignore[attr-defined]
+            portal.call(notifier.tick, c.now)
+            # After every child without a parent (a check of a plan, "start anyway").
+            portal.call(runtime.restores._after_remnant_stop, uuid4())
         finally:
             portal.call(writer.close)
 

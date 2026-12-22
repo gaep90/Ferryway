@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ferryway_central import settings_store
 from ferryway_central.backup import locks as backup_locks
 from ferryway_central.db.models import Operation
 from ferryway_central.db.models_alerts import Alert
@@ -24,6 +25,7 @@ from ferryway_central.notify import service
 from ferryway_central.notify.events import EventId
 from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.worker import Notifier
+from ferryway_central.recovery import hold
 from ferryway_central.restores.alerting import StackRef
 from ferryway_central.restores.service import OpenRestoreCopies
 from tests.maintenance_fixtures import FakeAccess, World, make_world
@@ -129,6 +131,7 @@ async def test_stack_not_restarted_after_a_restore_names_the_reason(world: World
         ("rollback_blocked", "neither node can be reached"),
         ("stop_outcome_unknown", "Start the stack as it is"),
         ("start_anyway_not_healthy", "started as it is"),
+        ("start_anyway_not_run", "did not start the stack"),
         ("origin_not_healthy", "original node"),
         ("<b>odd</b>", "Failure code: other"),
     ],
@@ -225,6 +228,99 @@ async def test_two_nodes_alert_follows_the_node(
     [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
     assert alert.closed_by == closed_by
     assert alert.status == ("closed" if closed_by else "open")
+
+
+async def _remnant_stop(
+    world: World, claim_id: UUID, status: str, *, sent: bool = True, **values: Any
+) -> UUID:
+    async with world.sessions() as db:
+        op = Operation(
+            type="stack.stop",
+            node_id=world.node_id,
+            stack_id=world.stack_id,
+            status=status,
+            requested_by="system",
+            params={"remnant_claim": str(claim_id)},
+            deadline_at=T0,
+            created_at=T0,
+            sent_at=T0 if sent else None,
+            **values,
+        )
+        db.add(op)
+        await db.commit()
+        return op.id
+
+
+async def test_the_worker_raises_the_two_nodes_alert_nobody_recorded(world: World) -> None:
+    """The stop failed and the alert of its outcome was lost (a database error, a crash): the
+    periodic check opens it from the claim and its last stop, once."""
+    claim = await _claim(world, "running")
+    stop = await _remnant_stop(world, claim, "failed", failure_reason="stop", finished_at=T0)
+    worker = Notifier(world.sessions, lambda: None)
+    for minute in range(3):
+        await worker.check_two_nodes(T0 + timedelta(minutes=minute))
+    [alert] = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert (alert.status, alert.occurrences, alert.operation_id) == ("open", 1, stop)
+    # Stopped, then found running again within the hour before the next stop: open again.
+    await _set_claim(
+        world, claim, detail={"containers": [{"state": "exited", "restart_policy": "no"}]}
+    )
+    await worker.check_two_nodes(T0 + timedelta(minutes=4))
+    assert [a.status for a in await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)] == [
+        "closed"
+    ]
+    await _set_claim(
+        world, claim, detail={"containers": [{"state": "running", "restart_policy": "no"}]}
+    )
+    await worker.check_two_nodes(T0 + timedelta(minutes=5))
+    alerts = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert sorted(a.status for a in alerts) == ["closed", "open"]
+    # An administrator closes it: the same stop does not open it again.
+    async with world.sessions() as db:
+        opened = await service.find_open(
+            db, EventId.STACK_RUNNING_ON_TWO_NODES, next(a.key for a in alerts)
+        )
+        assert opened is not None
+        await service.close(db, opened, by=str(uuid4()))
+        await db.commit()
+    await worker.check_two_nodes(T0 + timedelta(minutes=6))
+    alerts = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert [a.status for a in alerts] == ["closed", "closed"]
+
+
+@pytest.mark.parametrize(
+    ("status", "values", "raised"),
+    [
+        ("unknown", {"unknown_since": T0 - timedelta(hours=2), "started_at": T0}, True),
+        ("unknown", {"unknown_since": T0 - timedelta(minutes=5), "started_at": T0}, False),
+        ("running", {"started_at": T0}, False),
+        ("succeeded", {"finished_at": T0}, False),
+        ("failed", {"failure_reason": "node_busy", "finished_at": T0, "sent": False}, True),
+        # Never sent because of the recovery, not of the node (stage 11).
+        ("failed", {"failure_reason": "central_restarted", "sent": False}, False),
+    ],
+)
+async def test_two_nodes_alert_from_the_last_stop(
+    world: World, status: str, values: dict[str, Any], raised: bool
+) -> None:
+    claim = await _claim(world, "running")
+    await _remnant_stop(world, claim, status, **values)
+    await _remnant_stop(world, uuid4(), "failed", failure_reason="stop")  # another claim's
+    await Notifier(world.sessions, lambda: None).check_two_nodes(T0)
+    alerts = await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES)
+    assert bool(alerts) is raised
+
+
+async def test_no_two_nodes_alert_from_the_worker_while_held(world: World) -> None:
+    """Stage 11: the held central leaves the stack running and says so with its own alert."""
+    claim = await _claim(world, "running")
+    await _remnant_stop(world, claim, "failed", failure_reason="stop", finished_at=T0)
+    async with world.sessions() as db:
+        value = hold.initial_value(snapshot_id="0" * 16, catalog_created_at=T0, now=T0)
+        await settings_store.set_value(db, hold.HOLD, value)
+        await db.commit()
+    await Notifier(world.sessions, lambda: None).check_two_nodes(T0)
+    assert await _alerts(world, EventId.STACK_RUNNING_ON_TWO_NODES) == []
 
 
 async def test_partial_in_place_write_is_a_lasting_high_alert(world: World) -> None:

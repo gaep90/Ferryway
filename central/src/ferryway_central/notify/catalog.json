@@ -204,6 +204,11 @@
         "plan_invalid": "The restore plan no longer fits the node, so this part was not sent. Check the restore again, then start it once more.",
         "recheck": "A check failed when the restore started; nothing was changed. Check the restore again.",
         "restore_in_progress": "A restore of the stack started, so this backup was skipped. Start it again after the restore.",
+        "central_restarted": "The central was rebuilt or restarted before this operation was sent. Nothing was done on the node.",
+        "claim_closed": "The stack is no longer watched on that node, so the operation was not sent.",
+        "origin_moved": "The stack is no longer on that node, so the operation was not sent.",
+        "outcome_lost": "The node restarted and no longer knows how this operation ended. Check the stack on the node.",
+        "parent_not_running": "The restore this operation belongs to had already ended, so it was not sent.",
         "skipped_stack_missing": "The round skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
         "skipped_stack_moved": "The round skipped this backup: the stack moved to another node. The next run backs it up there.",
         "skipped_node_revoked": "The round skipped this backup: the node is revoked or removed.",
@@ -241,7 +246,8 @@
         "origin_not_healthy": "The restore to another node was rolled back, but the stack did not come back up healthy on its original node.",
         "rollback_blocked": "The restore to another node could not be rolled back because neither node can be reached. The stack may be stopped on both.",
         "stop_outcome_unknown": "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
-        "start_anyway_not_healthy": "The stack was started as it is, but not every container became healthy in time."
+        "start_anyway_not_healthy": "The stack was started as it is, but not every container became healthy in time.",
+        "start_anyway_not_run": "The node did not start the stack: it was busy or not connected until the time ran out. The stack is still stopped; try again when the node is free."
       }
     }
   },
@@ -450,6 +456,11 @@
         "plan_invalid": "Il piano di ripristino non corrisponde più al nodo, quindi questa parte non è stata inviata. Ricontrolla il ripristino, poi avvialo di nuovo.",
         "recheck": "Un controllo è fallito all'avvio del ripristino; non è cambiato niente. Ricontrolla il ripristino.",
         "restore_in_progress": "È partito un ripristino dello stack, quindi questo backup è stato saltato. Avvialo di nuovo dopo il ripristino.",
+        "central_restarted": "Il centrale è stato ricostruito o riavviato prima di inviare questa operazione. Sul nodo non è stato fatto nulla.",
+        "claim_closed": "Lo stack non è più sorvegliato su quel nodo, quindi l'operazione non è stata inviata.",
+        "origin_moved": "Lo stack non è più su quel nodo, quindi l'operazione non è stata inviata.",
+        "outcome_lost": "Il nodo si è riavviato e non sa più come è finita questa operazione. Controlla lo stack sul nodo.",
+        "parent_not_running": "Il ripristino di cui faceva parte questa operazione era già finito, quindi non è stata inviata.",
         "skipped_stack_missing": "Il giro ha saltato questo backup: lo stack non è più presente sul suo nodo. Aggiorna l'inventario del nodo.",
         "skipped_stack_moved": "Il giro ha saltato questo backup: lo stack è passato a un altro nodo. La prossima esecuzione ne fa il backup lì.",
         "skipped_node_revoked": "Il giro ha saltato questo backup: il nodo è revocato o rimosso.",
@@ -487,7 +498,8 @@
         "origin_not_healthy": "Il ripristino su un altro nodo è stato annullato, ma lo stack non è ripartito sano sul nodo di origine.",
         "rollback_blocked": "Il ripristino su un altro nodo non si può annullare perché nessuno dei due nodi è raggiungibile. Lo stack potrebbe essere fermo su entrambi.",
         "stop_outcome_unknown": "Un amministratore ha chiuso l'arresto sul nodo di origine, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack così com'è» nella pagina del ripristino.",
-        "start_anyway_not_healthy": "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo."
+        "start_anyway_not_healthy": "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo.",
+        "start_anyway_not_run": "Il nodo non ha avviato lo stack: è rimasto occupato o non collegato fino alla scadenza. Lo stack è ancora fermo; riprova quando il nodo è libero."
       }
     }
   }

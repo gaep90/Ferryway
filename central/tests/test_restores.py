@@ -2497,6 +2497,7 @@ def test_remnant_stop_after_purge_and_backoff(env: Env) -> None:
         send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-left-1")))
         pump([a, b], lambda: len(a.of_type("stack.stop")) == stops + 1)
         assert a.of_type("stack.stop")[-1].stack_stop.purpose == pb.STACK_HOLD_PURPOSE_RELOCATE
+        assert a.of_type("stack.stop")[-1].stack_stop.keep_stopped  # also without the restore
         remnant_op = UUID(a.of_type("stack.stop")[-1].operation_id)
         wait_until(
             lambda: (
@@ -2580,6 +2581,8 @@ def test_remnant_that_cannot_be_stopped_is_a_critical_alert(env: Env) -> None:
         a, b, rid = _moved_to_b(env, wa, wb, nb.node_id)
         assert env.restore(rid)["run_state"] == "succeeded"
         assert "two_nodes" not in env.alerts.kinds()
+        # The restore's own stop of the origin is undone when it fails.
+        assert not a.of_type("stack.stop")[0].stack_stop.keep_stopped
         a.answers["stack.stop"] = lambda op: pb.OperationResult(
             outcome=pb.OPERATION_OUTCOME_FAILED,
             stack_stop=pb.StackStopResult(failure=pb.STACK_FAILURE_HELD),
@@ -2587,6 +2590,7 @@ def test_remnant_that_cannot_be_stopped_is_a_critical_alert(env: Env) -> None:
         send(wa, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-again-1")))
         pump([a, b], lambda: "two_nodes" in env.alerts.kinds())
         assert ("two_nodes", na.node_id) in env.alerts.events
+        assert a.of_type("stack.stop")[-1].stack_stop.keep_stopped
         claim = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))[0]
         assert claim.stopped_at is None  # it was not stopped
         # An hour later the stop is tried again; it works: the alert is closed.
@@ -2606,6 +2610,189 @@ def test_remnant_that_cannot_be_stopped_is_a_critical_alert(env: Env) -> None:
         assert env.alerts.kinds().count("two_nodes") == 1
         claim = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))[0]
         assert claim.stopped_at is not None
+
+
+def _claim_on(env: Env, node: EnrolledNode) -> UUID:
+    """The example stack left on ``node`` by a restore: an open remnant claim."""
+    runtime = runtime_of(env.client)
+
+    async def add() -> UUID:
+        async with runtime.session_factory() as db:
+            row = StackKeyClaim(
+                node_id=UUID(node.node_id),
+                key="compose:example",
+                stack_id=UUID(env.stack_id()),
+                kind="remnant",
+            )
+            db.add(row)
+            await db.commit()
+            return row.id
+
+    return call(env.client, add)
+
+
+def _remnant_stops(env: Env) -> list[Operation]:
+    return env.rows(
+        select(Operation).where(Operation.type == "stack.stop").order_by(Operation.created_at)
+    )
+
+
+def _sweep(env: Env) -> None:
+    runtime = runtime_of(env.client)
+    assert runtime.restores is not None
+    call(env.client, runtime.restores.sweep, env.c.now)
+
+
+def test_remnant_stop_whose_outcome_the_node_lost_ends_and_is_tried_again(env: Env) -> None:
+    """The agent accepted the stop and lost it (its state is gone): the node's Resync does not
+    know it. The stop must not stay unknown for ever, which would block every later one."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _):
+        setup_node(env, wa)
+    _claim_on(env, nb)
+    with agent_session(env.agent, nb) as (wb, _):
+        b = FakeAgent(wb, answers={"stack.stop": lambda op: None})
+        send(wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-lost-1")))
+        pump([b], lambda: len(b.of_type("stack.stop")) == 1)
+        wait_until(lambda: _remnant_stops(env)[0].status == "running")
+    wait_until(lambda: _remnant_stops(env)[0].status == "unknown")
+    env.c.advance(seconds=60)
+    with agent_session(env.agent, nb) as (wb, _):  # the Resync lists nothing
+        b = FakeAgent(wb)
+        wait_until(lambda: _remnant_stops(env)[0].detail == "not in the node's journal")
+        _sweep(env)
+        assert [o.status for o in _remnant_stops(env)] == ["unknown"], "not before an hour"
+        env.c.advance(seconds=3700)
+        _sweep(env)
+        [stop] = _remnant_stops(env)
+        assert (stop.status, stop.failure_reason) == ("failed", "outcome_lost")
+        locks = env.rows(select(ResourceLock).where(ResourceLock.operation_id == stop.id))
+        assert locks == []
+        wait_until(lambda: ("two_nodes", nb.node_id) in env.alerts.events)
+        # It waited an hour already: the next inventory tries again, without another hour.
+        send(wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-lost-2")))
+        pump([b], lambda: len(b.of_type("stack.stop")) == 1)
+        assert b.of_type("stack.stop")[0].operation_id != str(stop.id)
+        pump([b], lambda: "left_stopped" in env.alerts.kinds())
+
+
+def test_remnant_stop_with_an_unknown_outcome_waits_for_a_resync(env: Env) -> None:
+    """Without a Resync that lacks it, the outcome may still arrive: only the alert."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _):
+        setup_node(env, wa)
+    _claim_on(env, nb)
+    with agent_session(env.agent, nb) as (wb, _):
+        b = FakeAgent(wb, answers={"stack.stop": lambda op: None})
+        send(wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-wait-1")))
+        pump([b], lambda: len(b.of_type("stack.stop")) == 1)
+        wait_until(lambda: _remnant_stops(env)[0].status == "running")
+    wait_until(lambda: _remnant_stops(env)[0].status == "unknown")
+    env.c.advance(seconds=3700)
+    _sweep(env)
+    wait_until(lambda: "two_nodes" in env.alerts.kinds())
+    env.c.advance(seconds=36000)
+    _sweep(env)
+    assert [o.status for o in _remnant_stops(env)] == ["unknown"]
+
+
+def test_remnant_stop_refused_as_busy_for_ever_fails(env: Env) -> None:
+    """An agent that cannot write its state directory answers BUSY every time."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _):
+        setup_node(env, wa)
+    _claim_on(env, nb)
+    with agent_session(env.agent, nb) as (wb, _):
+        b = FakeAgent(wb, busy={"stack.stop"})
+        send(wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-busy-1")))
+        for n in range(1, 4):
+            pump([b], lambda n=n: len(b.of_type("stack.stop")) >= n)  # type: ignore[misc]
+            wait_until(lambda: _remnant_stops(env)[0].status == "pending")
+            assert "two_nodes" not in env.alerts.kinds()
+            env.c.advance(minutes=14)
+            _sweep(env)
+        pump([b], lambda: _remnant_stops(env)[0].status == "failed")
+        [stop] = _remnant_stops(env)
+        assert stop.failure_reason == "node_busy"
+        assert env.rows(select(ResourceLock).where(ResourceLock.operation_id == stop.id)) == []
+        wait_until(lambda: ("two_nodes", nb.node_id) in env.alerts.events)
+        # Tried again after the usual hour, not at once.
+        send(wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-busy-2")))
+        for _ in range(20):
+            b.step(0.05)
+        assert len(_remnant_stops(env)) == 1
+
+
+def test_a_new_claim_does_not_wait_for_the_stop_of_an_older_one(env: Env) -> None:
+    """The hour between two stops counts the stops of the same claim that were sent."""
+    na, nb = two_nodes(env)
+    with agent_session(env.agent, na) as (wa, _):
+        setup_node(env, wa)
+    runtime = runtime_of(env.client)
+    assert runtime.restores is not None
+    claim_id = _claim_on(env, nb)
+
+    async def old(claim: str, reason: str, sent: bool) -> None:
+        async with runtime.session_factory() as db:
+            db.add(
+                Operation(
+                    type="stack.stop",
+                    node_id=UUID(nb.node_id),
+                    stack_id=UUID(env.stack_id()),
+                    status="failed",
+                    failure_reason=reason,
+                    requested_by="system",
+                    params={"remnant_claim": claim},
+                    deadline_at=env.c.now,
+                    sent_at=env.c.now if sent else None,
+                    finished_at=env.c.now,
+                    created_at=env.c.now,
+                )
+            )
+            await db.commit()
+
+    call(env.client, old, str(uuid4()), "stop", True)  # another claim's
+    call(env.client, old, str(claim_id), "central_restarted", False)  # never sent
+    call(env.client, runtime.restores.stop_remnant, claim_id)
+    assert len(_remnant_stops(env)) == 3
+
+
+def test_start_anyway_the_node_never_ran_says_so(env: Env) -> None:
+    """BUSY until the limit: the alert must not say that the stack was started."""
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        copy_id = add_copy(env.client)
+        a = FakeAgent(
+            ws,
+            answers={
+                "stack.start": lambda op: pb.OperationResult(
+                    outcome=pb.OPERATION_OUTCOME_FAILED,
+                    stack_start=pb.StackStartResult(failure=pb.STACK_FAILURE_NOT_HEALTHY),
+                )
+            },
+        )
+        rid = _start_in_place(env, a, copy_id)
+        assert run_to_end(env, [a], rid)["failure_reason"] == "not_healthy"
+        a.busy = {"stack.start"}
+        starts = len(a.of_type("stack.start"))
+        env.c.advance(seconds=31)
+        r = env.client.post(
+            f"/api/v1/restores/{rid}/start-anyway",
+            json={"name": "example"},
+            headers=step_up(env.c, env.admin.secret),
+        )
+        assert r.status_code == 202, r.text
+        for n in range(1, 4):
+            pump([a], lambda n=n: len(a.of_type("stack.start")) >= starts + n)  # type: ignore[misc]
+            op_id = UUID(a.of_type("stack.start")[-1].operation_id)
+            this = select(Operation).where(Operation.id == op_id)
+            # The answer is handled before the clock moves.
+            wait_until(lambda this=this: env.rows(this)[0].status in ("pending", "failed"))  # type: ignore[misc]
+            env.c.advance(minutes=16)
+            _sweep(env)
+        pump([a], lambda: ("not_restarted", "start_anyway_not_run") in env.alerts.events)
+        assert ("not_restarted", "start_anyway_not_healthy") not in env.alerts.events
 
 
 @pytest.mark.parametrize("stopped", [True, False])

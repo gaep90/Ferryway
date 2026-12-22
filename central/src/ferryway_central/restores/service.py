@@ -63,7 +63,7 @@ from ferryway_central.definitions import bundle as bundles
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as m
-from ferryway_central.restores import plan
+from ferryway_central.restores import plan, remnants
 from ferryway_central.restores.alerting import StackRef
 from ferryway_central.restores.children import ACTIVE, FINAL, ChildLifecycle, failure_code
 from ferryway_central.runtime import Runtime
@@ -2827,6 +2827,7 @@ class RestoreService(ChildLifecycle):
                         stack_id=str(op.stack_id),
                         purpose=pb.STACK_HOLD_PURPOSE_RELOCATE,
                         set_restart_policy_no=True,
+                        keep_stopped=True,
                     )
                 )
                 return frame
@@ -2952,6 +2953,8 @@ class RestoreService(ChildLifecycle):
                     else pb.STACK_HOLD_PURPOSE_RESTORE_IN_PLACE,
                     set_restart_policy_no=bool(params.get("set_restart_policy_no")),
                     hold_idle_timeout_s=int(params.get("hold_idle_timeout_s") or 0),
+                    # The stack lives on another node: whatever fails, never started here.
+                    keep_stopped=bool(params.get("remnant_claim")),
                 )
             )
         elif op.type == m.TYPE_STACK_START:
@@ -3008,6 +3011,7 @@ class RestoreService(ChildLifecycle):
             ref = await self._ref(db, r, op.node_id)
             res = op.result or {}
             healthy = op.status == OperationStatus.SUCCEEDED.value and bool(res.get("healthy"))
+            never_ran = op.sent_at is None
         alerts = self.runtime.restore_alerts
         if healthy:
             await alerts.stack_restarted(ref)
@@ -3017,25 +3021,32 @@ class RestoreService(ChildLifecycle):
             for c in res.get("containers") or []
             if not c.get("up")
         ]
+        if never_ran:  # the node stayed busy or away until the limit
+            await alerts.stack_not_restarted(ref, down, "start_anyway_not_run")
+            return
         await alerts.stack_not_restarted(ref, down, "start_anyway_not_healthy")
 
     async def _after_remnant_stop(self, op_id: UUID) -> None:
         """The outcome of a remnant's stop (:meth:`stop_remnant`): anything but a success, an
         outcome unknown for an hour included, raises the critical "may be running on two nodes";
         a success closes it. No alert when the claim was closed meanwhile (the alert worker
-        closes an open one), nor for a stop the recovery hold never sent (stage 11: that central
-        leaves the stack running and says so)."""
+        closes an open one), nor for a withdrawn stop. Should this be lost (a database error, a
+        crash), the alert worker opens the alert from the claim and its last stop."""
+        async with read_session(self.runtime.session_factory) as db:
+            op = await db.get(Operation, op_id)  # called for every child without a parent
+            if (
+                op is None
+                or op.type != m.TYPE_STACK_STOP
+                or not (op.params or {}).get("remnant_claim")
+            ):
+                return
         async with self.runtime.session_factory() as db:
             op = await db.get(Operation, op_id)
             claim_id = _uuid(str((op.params or {}).get("remnant_claim") or "")) if op else None
             if op is None or op.type != m.TYPE_STACK_STOP or claim_id is None:
                 return
             claim = await db.get(StackKeyClaim, claim_id, with_for_update=True)
-            if (
-                claim is None
-                or claim.closed_at is not None
-                or (op.failure_reason == "central_restarted" and op.sent_at is None)
-            ):
+            if claim is None or claim.closed_at is not None or remnants.withdrawn(op):
                 return
             stopped = op.status == OperationStatus.SUCCEEDED.value
             if stopped:
@@ -3661,24 +3672,8 @@ class RestoreService(ChildLifecycle):
             )
             if busy is not None:
                 return
-            # A stop that failed recently is not repeated (nor alerted) on every inventory.
-            prev = await db.scalar(
-                select(Operation)
-                .where(
-                    Operation.type == m.TYPE_STACK_STOP,
-                    Operation.node_id == claim.node_id,
-                    Operation.stack_id == claim.stack_id,
-                    Operation.parent_id.is_(None),
-                )
-                .order_by(Operation.created_at.desc())
-                .limit(1)
-            )
-            if (
-                prev is not None
-                and prev.status != OperationStatus.SUCCEEDED.value
-                and prev.finished_at is not None
-                and now - prev.finished_at < m.REMNANT_RETRY
-            ):
+            prev = await remnants.last_stop(db, claim)
+            if prev is not None and remnants.retry_later(prev, now):
                 return
             op = await self.create_child(
                 db,
