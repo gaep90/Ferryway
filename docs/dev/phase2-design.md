@@ -912,9 +912,9 @@ unless noted.
   stack's history. (The central design planned to expire it too.)
 - **`restore.stack.check` on the agent route** is now sent after `migration.check`, when a copy of
   the current definition version has its metadata snapshot. `unsafe_setting` and `stack_exists`
-  are red rows before the stop instead of a rollback after it. Before the first pre-copy it can
-  stop at an image the node does not have yet (no row); the checks after the pre-copy run it
-  with everything in place. `stack_exists` looks at containers only (agent `recreate.go`), so the
+  are red rows before the stop instead of a rollback after it. Before the first pre-copy an
+  image the node does not have yet is expected: the agent looks for the unsafe setting and the
+  existing stack first, so both are found then too, and a missing image gives no row. `stack_exists` looks at containers only (agent `recreate.go`), so the
   volumes, networks and images prepared by this or an earlier attempt do not trigger it.
 - **Alert `stack_not_restarted`, variant `migration`:** its own texts (`alerts.migrationReasons`,
   exported as `reasons.migration`), with the new codes `portainer_deploy_unknown` and

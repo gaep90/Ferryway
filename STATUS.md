@@ -254,15 +254,17 @@ integration").
     under load the gate's 5 s wait ran out and "database is locked" ended the agent's channel.
     The lookups now read in a deferred transaction (regression test fails without it). That an
     exception while routing a frame ended the whole channel is fixed too (22 Dec, below).
-  - **Open, cause not found: the stall under load.** The restic runs 1–3 each failed a
+  - **The stall under load: fixed on branch `fix-stall`, merged here on 22 Dec** (reads queued at
+    SQLite's write lock, work done on the event loop, heaps that grew from test to test). The
+    setup waits of `aa33401` and the slow-hashing bound of `3a8e0d1` are back to 5 s and 0.3 s;
+    the full suites have not run on the merge yet. What was seen on 16 Dec: the restic runs 1–3 each failed a
     different set of tests, nearly all waits running out (5 s setup waits for the definition
     reads, a 20 s restore pump) or a background sweep acting during a slow test, at load average
     9–13. The two py-test setup timeouts of the first pass are of the same kind: the idle
     migration sweep fix (finding 8) did **not** remove them (they came back in restic run 2,
     after it). The test-only changes (setup waits 5 s → 30 s, the secrets pump 20 s → 60 s, the
     slow-hashing bound 0.3 s → 0.5 s, the node monitor stopped in one alert test, two races with
-    the backup sweep and the "accepted" frame) make the suites pass but hide this slowness; it
-    is open issue number one of phase 2, with the PostgreSQL stall of 15 Dec.
+    the backup sweep and the "accepted" frame) made the suites pass but hid this slowness.
   - **Open, not reproduced:** `test_stacks_api.py::test_requested_inventory_and_operation_states`
     on PostgreSQL (run 1): the requested inventory stayed `running` 5 s after its result, two
     `GET /operations` in those 5 s, and at teardown psycopg's "query cancellation interrupted
@@ -275,12 +277,22 @@ integration").
     after a cancelled or timed out call nobody closed them; and asyncio's own clean-up of a
     process cancelled while it starts skips the pipes it has not connected yet
     (`subprocesses.py`). The first gives the warning seen; which call left it is not known.
-- Open for phase 2: the e2e-ui walk does not open the three migration routes yet (needs a
-  second engine `ui-b`); no image import across engines of different stores (28 classic and 29
-  containerd); the agent's `RemovedObject` reasons `not_held` and `remove_failed` have
-  no web text; the generic secrets crawl still skips `GET /migrations/{id}` (the Portainer-route
-  flow test and the e2e check the create's environment values). By decision, no remnant claim is
-  opened on the new node after `rollback_failed` (owner question 47, default accepted).
+- Open for phase 2 (after the merge of 22 Dec):
+  - "Back to the old node" must bring back the data written on the new node (owner decision of
+    17 Dec): not built, the stack goes back to the data it had at the switch. Migration without
+    Portainer (17 Dec) is not built either.
+  - An image pinned by digest is refused at the pre-copy with detail `by_digest`: no check row
+    before it and no text of its own.
+  - The central waits 10 min for `stack.remove`, the agent may take 30.
+  - The e2e-ui walk opens the migration pages with invented answers (no second engine); the new
+    parts of `./dev e2e` and `./dev e2e-ui` have not run yet.
+  - Many lookups of the migration service (`migration/service.py`) that only read still take
+    SQLite's write lock for a moment; its GET routes, idle sweep and frame routing do not.
+  - By decision, no remnant claim is opened on the new node after `rollback_failed` (owner
+    question 47, default accepted).
+- Closed by the web on branch `p2-open-web` (22 Dec): texts for `not_held`, `remove_failed` and
+  every other code (`migration-codes.test.ts`); the walk of the migration pages; the secrets
+  crawl of the migration routes (`test_migration_secrets.py`).
 - Closed by the central on branch `p2-open-central` (22 Dec; `docs/dev/phase2-design.md`, "Open
   points closed by the central"; targeted tests only, full suites and e2e still to run): errors
   contained to one agent frame, with results and Resync handled again in the background; the
