@@ -218,7 +218,9 @@ ready | precopied | rolled_back -> precopying       (pre-copy again)
 ```
 
 "Retry" from a final state creates a new row with the same target and choices, and with
-`retry_of`, which inherits the ledger (P11).
+`retry_of` (P11). The checks know the volumes and folders of every earlier attempt, through the
+whole chain of `retry_of`, and show them as `earlier_attempt`; the accepted pre-copy takes
+exactly those into the new row's ledger as filled ("What the migration finds of its own").
 
 Steps of each stretch (`operation_steps`, shown on the page and in Activity):
 
@@ -283,8 +285,8 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | `disk` | `unknown` | yellow | |
 | `disk` | `enough` | green | |
 | `names` | `taken` (stack, container, non-empty volume, volume with other settings, claim of another stack, Portainer stack of that name on the arrival environment) | red | `migration.check`, claims, Portainer |
-| `names` | `earlier_attempt` | yellow | ledger of `retry_of` |
-| `names` | `own`, `reusable` (empty volume) | green | |
+| `names` | `earlier_attempt` | yellow | label or ledger of an earlier attempt (`retry_of` chain) |
+| `names` | `own` (label, or a volume in this ledger as filled), `reusable` (empty volume) | green | |
 | `binds` | `not_empty`, `file_bind`, `unsupported` | red | `migration.check` |
 | `binds` | `earlier_attempt`, `system_missing` | yellow | |
 | `binds` | `create`, `own` | green | |
@@ -491,7 +493,7 @@ name is the body field `name`, compared with the stack name (`name_mismatch`).
 | `POST /migrations/{id}/retry-cleanup` | admin | – | 202 | after a failed cleanup stretch |
 | `POST /migrations/{id}/start-origin` | admin, step-up | `{name, arrival_lost: bool = false}` | 202 | `can.start_origin`, or `can.start_origin_lost` with `arrival_lost`; `arrival_not_lost`, `arrival_unreachable`, `arrival_running`, `arrival_restart_policy`, `portainer_deploying`, `outcome_unknown` |
 | `POST /migrations/{id}/arrival-stop` | admin | – | 202 | `rollback_failed` (not while held after a recovery); `arrival_unreachable`, `recovery_hold` |
-| `POST /migrations/{id}/remove-prepared` | admin (+ step-up after a return) | `{name}` | 202 | final states and `rolled_back` with ledger objects on the arrival node; the migration's Portainer stack there is deleted first (`portainer_unavailable` when Portainer does not) |
+| `POST /migrations/{id}/remove-prepared` | admin (+ step-up after a return) | `{name}` | 202 | final states and `rolled_back` with ledger objects on the arrival node; `arrival_unreachable`, `wrong_state`, `portainer_other_instance`. The migration's Portainer stack there is deleted first, by the accepted operation, which ends failed (`portainer_unavailable`, `portainer_ambiguous`) with nothing removed when Portainer does not do it |
 | `POST /migrations/{id}/retry` | admin | – | 201 `{migration_id}` | final states |
 | `POST /migrations/{id}/children/{operation_id}/close` | admin, step-up | `{name}` | `MigrationDetail` | an `unknown` child |
 
@@ -576,7 +578,7 @@ SQLite and PostgreSQL. Models in `db/models_migration.py`.
     `portainer_create_sent_at`; `recreated_key` String(512); `first_stop_at`,
     `switched_at`; `downtime_ms` BigInteger; `confirmed_at`, `confirmed_by` String(64),
     `closed_at`; `failure_step` String(32), `failure_reason` String(64); `arrival_objects`
-    JSON (ledger: kind, name, created, filled, at); `removed` JSON; `result` JSON (safe);
+    JSON (ledger: kind, name, created, filled, at; `portainer_stack` also instance); `removed` JSON; `result` JSON (safe);
   - partial unique index `uq_stack_migrations_open` on `stack_id` where `state` not in
     (`closed`, `returned`, `cancelled`, `failed`); index on `state`.
 - **`operations`:** `migration_id` (FK `stack_migrations`, nullable, indexed).
@@ -880,9 +882,8 @@ unless noted.
   and key is still open (one open claim per node and key), and a remnant claim that outlived a
   later successful switch would make the remnant stop act on the live stack.
 - **"Remove what was left" on the Portainer route** deletes the migration's Portainer stack on
-  the new node (by id, or by name when the id was lost) before `stack.remove`, outside any
-  transaction, and clears the ledger entry; refused `portainer_unavailable` when Portainer does
-  not do it.
+  the new node before `stack.remove`, and clears the ledger entry (since 22 Dec as part of the
+  accepted operation, see "Which Portainer stack is deleted").
 - **Copies kept after a return or a confirmation.** The copy made before "back to the old node"
   is the only copy of what the new node wrote since the switch: it is in use (kept) while the
   returned migration's stack is still on the new node, and it and the final cold copy of a
@@ -1037,6 +1038,49 @@ inventory that shows the stack running where it must not leads to a stop at ever
 - **Not changed:** no remnant claim on the new node after `rollback_failed` (owner question 47,
   accepted); the generic secrets crawl has no migration in its flow, and the Portainer-route flow
   test and the e2e check the migration's answers for the definition's values instead.
+
+## What the migration finds of its own, and what it deletes (22 Dec)
+
+**What the migration finds of its own** (`migration/arrival.py`)
+
+- A volume or folder is noted in the ledger as filled when a `restore.data` of the pre-copy or
+  of the switch ends, also failed or cancelled: every item the agent began to write, or all of
+  them when the outcome is not known. An item refused because it was not empty is never noted:
+  what is there is somebody else's. (The note is made from the result, not when the operation is
+  sent, for this reason.)
+- `overwrite_nonempty` is sent for filled ledger items only. Accepting a pre-copy, which needs
+  every yellow row accepted, takes the items of the `earlier_attempt` rows into the ledger.
+- A volume that was there, empty, has no label of the migration. Once in the ledger as filled it
+  is `own` in the checks (`earlier_attempt` for a later attempt), though the agent says "not
+  empty".
+- Only networks the migration created itself are named in "Remove what was prepared".
+
+**Which Portainer stack is deleted**
+
+The three deletions (phase D, rollback, "Remove what was left") follow one rule:
+
+1. The node must still be linked to the Portainer instance noted for the stack
+   (`origin_portainer_instance_id`; for the new node the `instance` of the ledger entry or of
+   the result). If not, nothing is asked of Portainer. Phase D goes on and lists the stack in
+   `left.kept` with `other_instance` (refusing would leave the migration open for good); "Remove
+   what was left" is refused (`portainer_other_instance`) with nothing removed, because the
+   remnant claim that stops a stack started there again closes with its containers; the rollback
+   stops in `rollback_failed` with its alert, because that stack may start on the new node.
+2. The stack is read by its number, and must have the project's name (any case) and the node's
+   environment. Otherwise, or when the number is gone, it is looked up by name on that
+   environment. None: it is gone. More than one: nothing is deleted, `portainer_ambiguous`.
+
+"Start on the old node" cannot ask an instance the node is no longer linked to whether it still
+deploys: it is refused (`portainer_deploying`) until the longest time a deploy can take has
+passed, then the new node's own inventory decides, as always.
+
+**The administrator's actions in the audit log.** Each accepted action writes one row, in the
+accepting transaction, with user, name and address: `migration.plan` (also "Try again", with
+`retry_of`), `.choices`, `.check`, `.precopy`, `.switch` (with the accepted warnings), `.cancel`,
+`.portainer_retry`, `.confirm`, `.retry_cleanup`, `.return`, `.start_origin`, `.start_new`,
+`.arrival_stop`, `.remove_prepared`, `.close_without_cleanup`. `migration.portainer_deleted`
+names who asked for the removal. A refused request writes no such row, spends no code and
+deletes nothing.
 
 ## Open points (technical, for the build)
 
