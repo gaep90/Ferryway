@@ -153,6 +153,7 @@ type HelperResult struct {
 	Bytes       uint64                      `json:"bytes,omitempty"`
 	SHA256      string                      `json:"sha256,omitempty"`
 	Names       []string                    `json:"names,omitempty"`
+	ImageIDs    []string                    `json:"image_ids,omitempty"`
 	// ResticErrors are restic's fatal messages (no secrets); logged by the agent only.
 	ResticErrors []string `json:"restic_errors,omitempty"`
 
@@ -685,7 +686,7 @@ func (h *helper) scan(ctx context.Context) *HelperResult {
 	if scanErr != nil {
 		return &HelperResult{Error: HErrTar, Bytes: ts.Bytes, SHA256: ts.SHA256}
 	}
-	return &HelperResult{Bytes: ts.Bytes, SHA256: ts.SHA256, Names: ts.Names}
+	return &HelperResult{Bytes: ts.Bytes, SHA256: ts.SHA256, Names: ts.Names, ImageIDs: ts.ImageIDs}
 }
 
 // dump writes the tar to stdout (the agent streams it into the Engine's load).

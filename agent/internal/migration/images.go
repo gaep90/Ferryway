@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/distribution/reference"
@@ -28,12 +29,22 @@ import (
 // snapshot per image (/images/<id hex>.tar, tags fw-stack, fw-op, fw-kind=image). The import
 // reads the tar twice from the repository: pass 1 checks size, sha256 and the names it would
 // apply; pass 2 streams it into "POST /images/load?quiet=1&platform=", whose errors come as
-// errorDetail lines after HTTP 200 (M4), so every line is parsed.
+// errorDetail lines after HTTP 200 (M4), so every line is parsed. A reference that already
+// names the tar's image on the arrival node (TarScan.ImageIDs) is no clash: nothing is moved,
+// and with every reference in that state nothing is loaded (a repeat after a lost result, an
+// agent killed after the load, an image another stack of that node already uses).
 
 var (
 	uuidPattern    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	imageIDPattern = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
 	sha256Pattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+)
+
+// After a cancel the Engine gets this long to end a load whose tar was complete (layers still
+// being written); when the agent stops, what fits its shutdown budget.
+const (
+	loadGrace         = 60 * time.Second
+	loadGraceStopping = 2 * time.Second
 )
 
 func parsePlatform(s string) (ocispec.Platform, error) {
@@ -113,6 +124,20 @@ func validateImport(op *agentv1.Operation) error {
 	return nil
 }
 
+// itemFailure is the code of one image that failed (the operation's end when it was cut).
+func itemFailure(ctx context.Context, err error) agentv1.MigrationFailure {
+	var fe *failErr
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_TIMED_OUT
+	case ctx.Err() != nil:
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_CANCELLED
+	case errors.As(err, &fe):
+		return fe.code
+	}
+	return agentv1.MigrationFailure_MIGRATION_FAILURE_DOCKER
+}
+
 // tarName is the file of an image in its snapshot: /images/<id hex>.tar.
 func tarName(imageID string) string {
 	return "/images/" + strings.TrimPrefix(imageID, "sha256:") + ".tar"
@@ -160,10 +185,10 @@ func runExport(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	for i, ref := range params.GetReferences() {
 		op.Progress(fmt.Sprintf("export %d/%d", i+1, len(params.GetReferences())), -1)
 		ex, err := o.exportOne(ctx, op, ref, runs[ref], platform, repo, node, params.GetStackId())
+		res.Images = append(res.Images, ex) // also when cancelled: a snapshot written is reported
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		res.Images = append(res.Images, ex)
 		if err != nil {
 			op.Logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "export of %s failed: %s", ref, err.Error())
 			if firstFail == nil {
@@ -180,12 +205,7 @@ func (o *Ops) exportOne(ctx context.Context, op *restore.Op, ref string, runs []
 	repo *restore.HelperRepo, node, stackID string) (*agentv1.ImageExported, error) {
 	ex := &agentv1.ImageExported{Reference: ref}
 	setFail := func(err error) (*agentv1.ImageExported, error) {
-		var fe *failErr
-		if errors.As(err, &fe) {
-			ex.Failure = fe.code
-		} else {
-			ex.Failure = agentv1.MigrationFailure_MIGRATION_FAILURE_DOCKER
-		}
+		ex.Failure = itemFailure(ctx, err)
 		return ex, err
 	}
 	im, err := o.API.ImageInspect(ctx, ref)
@@ -259,10 +279,10 @@ func runImport(ctx context.Context, o *Ops, op *restore.Op, p *agentv1.Operation
 	for i, it := range params.GetImages() {
 		op.Progress(fmt.Sprintf("import %d/%d", i+1, len(params.GetImages())), -1)
 		im, err := o.importOne(ctx, op, it, platform, repo)
+		res.Images = append(res.Images, im) // also when cancelled: an image loaded is reported
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		res.Images = append(res.Images, im)
 		if err != nil {
 			op.Logf(agentv1.LogLevel_LOG_LEVEL_ERROR, "import of snapshot %s failed: %s", it.GetSnapshotId()[:12], err.Error())
 			if firstFail == nil {
@@ -279,12 +299,7 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 	repo *restore.HelperRepo) (*agentv1.ImageImported, error) {
 	im := &agentv1.ImageImported{SnapshotId: it.GetSnapshotId(), References: slices.Clone(it.GetReferences())}
 	setFail := func(err error) (*agentv1.ImageImported, error) {
-		var fe *failErr
-		if errors.As(err, &fe) {
-			im.Failure = fe.code
-		} else {
-			im.Failure = agentv1.MigrationFailure_MIGRATION_FAILURE_DOCKER
-		}
+		im.Failure = itemFailure(ctx, err)
 		return im, err
 	}
 	file := tarName(it.GetSourceImageId())
@@ -327,8 +342,9 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 		return setFail(err)
 	}
 	present := map[string]bool{}
+	same := 0
 	for _, r := range it.GetReferences() {
-		_, err := o.API.ImageInspect(ctx, r)
+		cur, err := o.API.ImageInspect(ctx, r)
 		if cerrdefs.IsNotFound(err) {
 			continue
 		}
@@ -336,6 +352,11 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 			return setFail(dockerFail("image_inspect", err))
 		}
 		present[r] = true
+		if slices.Contains(hr.ImageIDs, cur.InspectResponse.ID) {
+			same++
+			im.ImageId = cur.InspectResponse.ID
+			continue
+		}
 		for _, c := range containers {
 			if c.Config != nil && normalizeRef(c.Config.Image) == normalizeRef(r) {
 				return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_TAG_IN_USE, r+" by "+ctrName(c)))
@@ -346,7 +367,24 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 		}
 	}
 
-	// Pass 2: the tar again, into the Engine's load; counted and hashed on the way.
+	if same == len(it.GetReferences()) {
+		op.Logf(agentv1.LogLevel_LOG_LEVEL_INFO, "%s: this image is already on the node, not loaded again", strings.Join(it.GetReferences(), ", "))
+		im.Loaded, im.Failure = true, agentv1.MigrationFailure_MIGRATION_FAILURE_NONE
+		return im, nil
+	}
+
+	// Pass 2: the tar again, into the Engine's load; counted and hashed on the way. On a cancel
+	// the helper's stream ends first, so the Engine ends the load by itself (a cut tar applies
+	// no name); only past the grace is the call itself cut.
+	lctx, cutLoad := context.WithCancel(context.WithoutCancel(ctx))
+	defer cutLoad()
+	defer context.AfterFunc(ctx, func() {
+		grace := loadGrace
+		if op.Stopping() {
+			grace = loadGraceStopping
+		}
+		time.AfterFunc(o.stopGrace(op)+grace, cutLoad)
+	})()
 	var loadErr error
 	var n uint64
 	h := sha256.New()
@@ -366,7 +404,7 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 				n = cr.n
 			}()
 			defer func() { _ = pr.CloseWithError(errors.New("load ended")); <-fed }()
-			lr, err := o.API.ImageLoad(ctx, pr, client.ImageLoadWithQuiet(true), client.ImageLoadWithPlatforms(platform))
+			lr, err := o.API.ImageLoad(lctx, pr, client.ImageLoadWithQuiet(true), client.ImageLoadWithPlatforms(platform))
 			if err != nil {
 				loadErr = fail(agentv1.MigrationFailure_MIGRATION_FAILURE_LOAD, errClass(err))
 				return loadErr
@@ -375,9 +413,6 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 			loadErr = loadStreamError(lr)
 			return loadErr
 		}})
-	if err != nil {
-		return setFail(err)
-	}
 	created := func() []string {
 		var out []string
 		for _, r := range it.GetReferences() {
@@ -386,6 +421,12 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 			}
 		}
 		return out
+	}
+	if err != nil {
+		// Cancelled (or the helper is gone) after the whole tar went in: the load may have
+		// finished. An image the central does not know of is not left behind.
+		o.untag(ctx, op, created())
+		return setFail(err)
 	}
 	corrupt := n != it.GetTarBytes() || hex.EncodeToString(h.Sum(nil)) != it.GetSha256()
 	switch {
@@ -400,7 +441,7 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 		return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT, it.GetSnapshotId()[:12]))
 	}
 	for _, r := range it.GetReferences() {
-		got, err := o.API.ImageInspect(ctx, r)
+		got, err := o.API.ImageInspect(lctx, r)
 		if err != nil {
 			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_LOAD, "not_tagged: "+r))
 		}

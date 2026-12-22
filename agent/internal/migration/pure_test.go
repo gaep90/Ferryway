@@ -319,6 +319,19 @@ func TestScanImageTar(t *testing.T) {
 	if ts, err := ScanImageTar(bytes.NewReader(cd)); err != nil || !slices.Equal(ts.Names, []string{"example/local-app:1"}) {
 		t.Fatalf("containerd %+v %v", ts, err)
 	}
+	// The image's ids: the configuration's digest (classic store) and the manifest's (containerd
+	// store); a tar with two images names none.
+	cfg, man := strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
+	two := `{"digest":"` + man + `","annotations":{"io.containerd.image.name":"docker.io/example/local-app:1"}}`
+	both := buildTar(t, map[string]string{"manifest.json": `[{"Config":"blobs/sha256/` + cfg + `","RepoTags":["example/local-app:1"]}]`,
+		"index.json": `{"manifests":[` + two + `,` + two + `]}`})
+	if ts, err := ScanImageTar(bytes.NewReader(both)); err != nil || !slices.Equal(ts.ImageIDs, []string{"sha256:" + cfg, man}) {
+		t.Fatalf("ids %+v %v", ts, err)
+	}
+	multi := buildTar(t, map[string]string{"manifest.json": `[{"Config":"` + cfg + `.json","RepoTags":["example/a:1"]},{"Config":"` + cfg + `.json","RepoTags":["example/b:1"]}]`})
+	if ts, err := ScanImageTar(bytes.NewReader(multi)); err != nil || len(ts.ImageIDs) != 0 {
+		t.Fatalf("two images %+v %v", ts, err)
+	}
 	// A tar that would retag something else is reported with that name.
 	evil := buildTar(t, map[string]string{"manifest.json": `[{"RepoTags":["example/local-app:1","ferryway/agent:latest"]}]`})
 	if ts, _ := ScanImageTar(bytes.NewReader(evil)); !slices.Equal(ts.Names, []string{"example/local-app:1", "ferryway/agent:latest"}) {

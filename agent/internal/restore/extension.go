@@ -142,6 +142,29 @@ func (o *Op) SavePlan(plan []byte) error {
 	return e.Journal.Save(en)
 }
 
+// PriorPlans returns the plans journaled by the other operations of a type (stack.remove: what
+// an interrupted run was removing), newest first. Without a journal there are none.
+func (o *Op) PriorPlans(opType string) [][]byte {
+	e := o.r.e
+	if e.Journal == nil {
+		return nil
+	}
+	e.holdMu.Lock()
+	entries, _, err := e.Journal.List()
+	e.holdMu.Unlock()
+	if err != nil {
+		e.log().Warn("journal not readable", "error", err.Error())
+		return nil
+	}
+	var out [][]byte
+	for _, en := range slices.Backward(entries) {
+		if en.Kind == opType && en.OperationID != o.r.id && len(en.Plan) > 0 {
+			out = append(out, en.Plan)
+		}
+	}
+	return out
+}
+
 // PruneHold ends the relocate hold holdID because its stack was removed (stack.remove): the
 // hold is released by "pruned", as when its containers are found gone. It reports whether a
 // held hold was released.
