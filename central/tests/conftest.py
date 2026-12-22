@@ -14,6 +14,7 @@ import psycopg
 import pytest
 from argon2 import PasswordHasher
 from psycopg import sql
+from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -92,6 +93,9 @@ def pytest_runtest_protocol(
             GC_PROBE.after(item.nodeid)
 
 
+DIALECT_QUERIES = [q for q in vars(PGDialect).values() if hasattr(q, "cache_clear")]
+
+
 def pytest_collection_finish(session: pytest.Session) -> None:
     """The modules and collected tests (about 300,000 objects) stay until the process ends:
     full collections skip them from here on (:func:`gc.freeze`), or each would pause every
@@ -110,7 +114,11 @@ def forget_compiled_statements() -> Iterator[None]:
     there; here every test makes an engine and each entry would keep its dialect, compiled
     statements and identifiers alive: about 3,700 objects per test, over a million in a worker,
     and full collections that stop the process for seconds. The application of the test (about
-    60,000 objects in cycles) is collected here too, between tests and not in a later wait."""
+    60,000 objects in cycles) is collected here too, between tests and not in a later wait.
+
+    The PostgreSQL dialect keeps the catalog queries of the migrations' reflection in the same
+    way (``functools.lru_cache`` on its methods, 128 entries keyed by the dialect instance):
+    about 4,400 objects per test, up to half a million."""
     yield
     used = False
     for mapper in Base.registry.mappers:
@@ -119,6 +127,9 @@ def forget_compiled_statements() -> Iterator[None]:
             used = True
             cache.clear()
     if used:
+        if PG_URL:
+            for query in DIALECT_QUERIES:
+                query.cache_clear()
         gc.collect()
 
 
