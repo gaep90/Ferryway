@@ -1901,6 +1901,14 @@ const it: MessageSchema = {
       stop_outcome_unknown: "Un amministratore ha chiuso l'arresto sul nodo di origine, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack così com'è» nella pagina del ripristino.",
       start_anyway_not_healthy: "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo.",
     },
+    migrationReasons: {
+      origin_not_healthy: "Il passaggio è stato annullato e lo stack è ripartito su {node}, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+      return_not_healthy: "Lo stack è tornato su {node} ed è stato avviato, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+      rollback_blocked: "Non è stato possibile annullare il passaggio in sicurezza: Ferryway non è certo che lo stack sia fermo sul nuovo nodo, quindi non lo ha avviato su {node}. Potrebbe essere fermo su entrambi. Nella pagina della migrazione ci sono i comandi per fermarlo di nuovo lì e per avviarlo su {node}.",
+      portainer_deploy_unknown: "Alla fine dell'attesa Portainer stava ancora distribuendo lo stack sul nuovo nodo: potrebbe ancora partire lì, quindi Ferryway non lo ha avviato su {node}. Controlla lo stack in Portainer, poi usa la pagina della migrazione.",
+      stop_outcome_unknown: "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
+      start_origin_not_healthy: "Lo stack è stato avviato su {node} dalla pagina della migrazione, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+    },
     checkReasons: {
       check_errors: "Il controllo ha trovato {num_errors} errori nei dati del repository. Vedi il repository nella pagina Destinazioni.",
       repository_missing: "Il repository manca sulla destinazione. Controlla che la destinazione sia montata.",

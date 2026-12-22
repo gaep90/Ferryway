@@ -45,6 +45,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
+from ferryway_central import subprocesses
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models_destinations import Destination, DestinationStatus
 from ferryway_central.destinations import grants, kinds, probe, rclone, store
@@ -206,7 +207,7 @@ class RcloneProcess:
         self._clear_socket()
         with rclone.remote(self.tools, self.settings, ca_name=self.id) as r:
             try:
-                self._proc = await asyncio.create_subprocess_exec(
+                self._proc = await subprocesses.start(
                     str(self.tools.rclone),
                     *serve_args(self.socket, r),
                     env=r.env,
@@ -226,9 +227,9 @@ class RcloneProcess:
             try:
                 code = await self._proc.wait()
             except asyncio.CancelledError:  # stop() raced the start: never leave rclone behind
-                self._kill()
                 ready.cancel()
                 pump.cancel()
+                await subprocesses.kill(self._proc, group=True)
                 raise
             ready.cancel()
             with contextlib.suppress(asyncio.CancelledError):

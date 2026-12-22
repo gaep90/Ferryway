@@ -23,9 +23,10 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ferryway_central import audit, settings_store
 from ferryway_central.backup import locks
@@ -33,6 +34,7 @@ from ferryway_central.backup import model as bm
 from ferryway_central.backup.storage import StorageError
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.clock import utcnow
+from ferryway_central.db.engine import SQLITE_READ_ONLY
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
@@ -56,6 +58,7 @@ from ferryway_central.db.models_operations import (
     CopyStatus,
     LockMode,
     LockResource,
+    OperationLog,
     OperationStep,
     StepState,
 )
@@ -63,6 +66,7 @@ from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNo
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.inventory.plain import plain
 from ferryway_central.migration import checks as ck
+from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.migration.alerting import MigrationRef
@@ -94,6 +98,12 @@ _STRETCH_STATE = {
 }
 _FORWARD = frozenset({"stop", "final_copy", "data", "address_probe", "recreate", "health"})
 """Switch steps after which a central restart rolls back (design "Central restart")."""
+_CHECK_FACTS = {
+    m.TYPE_SOURCE_CHECK: "source",
+    m.TYPE_CHECK: "arrival",
+    rm.TYPE_STACK_CHECK: "stack",
+}
+"""The checks of phase A, in the order they run, and where their facts are kept."""
 _RECREATE_NOTHING = rm.RECREATE_NOTHING_CODES
 
 
@@ -167,6 +177,7 @@ class MigrationService(ChildLifecycle):
         self._sweeping: asyncio.Future[None] | None = None
         self._after_final: set[UUID] = set()
         self._repo_ids: dict[UUID, UUID | None] = {}
+        self._last_purge: datetime | None = None
 
     # --- tasks ----------------------------------------------------------------------------
 
@@ -665,8 +676,13 @@ class MigrationService(ChildLifecycle):
             facts = dict(pre.get("facts") or {})
             res = op.result or {}
             ok = op.status == OperationStatus.SUCCEEDED.value
-            key = "source" if op.type == m.TYPE_SOURCE_CHECK else "arrival"
-            if ok:
+            key = _CHECK_FACTS[op.type]
+            if key == "stack":
+                code = "none" if ok else failure_code(res)
+                facts[key] = {"failure": code}
+                if not ok:
+                    log.info("migration %s: stack check on the new node: %s", mid, code)
+            elif ok:
                 facts[key] = self._safe_facts(op.type, res)
             else:
                 code = (
@@ -677,12 +693,79 @@ class MigrationService(ChildLifecycle):
                     facts.setdefault("agent_too_old", []).append(str(op.node_id))
             pre["facts"] = facts
             mig.preflight = pre
-            next_check = key == "source" and ok
             await db.commit()
-        if next_check:
+        if key == "source" and ok:
             await self._arrival_check(mid)
-        else:
+        elif not (key == "arrival" and ok and await self._stack_check(mid)):
             await self.evaluate(mid)
+
+    async def _stack_check(self, mid: UUID) -> bool:
+        """``restore.stack.check`` on the arrival node, on the agent route: what the recreate
+        (C4) will refuse, asked while the stack still runs (design, checks table, ``recreate``).
+        It reads the definition from a copy's metadata snapshot, so it needs a copy of the
+        current version. False when there is none (before the first pre-copy of a stack never
+        copied) or on the Portainer route: nothing was sent.
+
+        Before the pre-copy it can stop at an image the node does not have yet; only
+        ``unsafe_setting`` and ``stack_exists`` become rows, every other answer is one the
+        other checks report or the pre-copy provides for. The checks after the pre-copy run
+        it again with everything in place."""
+        await self._stack_of(mid)
+        now = utcnow()
+        async with self.runtime.session_factory() as db:
+            mig = await db.get(StackMigration, mid, with_for_update=True)
+            if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
+                return False
+            stack = await db.get(Stack, mig.stack_id)
+            repo = await self._repository(db, mig.stack_id)
+            version = await bundles.latest(db, mig.stack_id)
+            if repo is None or repo.status != RepositoryStatus.READY.value or version is None:
+                return False
+            bundle = await self._bundle(db, mig.stack_id)
+            kind = stack.kind if stack else "compose"
+            if rplan.portainer_route(bundle, kind)[0]:
+                return False
+            source = rplan.agent_route(bundle)
+            del bundle
+            snapshot = await db.scalar(
+                select(BackupCopy.meta_snapshot_id)
+                .where(
+                    BackupCopy.stack_id == mig.stack_id,
+                    BackupCopy.repository_id == repo.id,
+                    BackupCopy.status == CopyStatus.OK.value,
+                    BackupCopy.meta_snapshot_id.is_not(None),
+                    BackupCopy.definition_version_id == version.id,
+                )
+                .order_by(BackupCopy.created_at.desc())
+                .limit(1)
+            )
+            if not snapshot:
+                return False
+            op = await self.create_child(
+                db,
+                type_=rm.TYPE_STACK_CHECK,
+                node_id=mig.target_node_id,
+                stack_id=mig.stack_id,
+                restore_id=None,
+                parent_id=None,
+                requested_by=SYSTEM,
+                params={
+                    "generation": mig.generation,
+                    "repository_id": str(repo.id),
+                    "meta_snapshot_id": snapshot,
+                    "source": source,
+                    "pull": False,
+                },
+                now=now,
+                migration_id=mig.id,
+            )
+            pre = dict(mig.preflight or {})
+            pre["children"] = {**(pre.get("children") or {}), "stack": str(op.id)}
+            mig.preflight = pre
+            op_id = op.id
+            await db.commit()
+        self.kick_child(op_id)
+        return True
 
     def _safe_facts(self, type_: str, res: dict[str, Any]) -> dict[str, Any]:
         """The stored part of a check result: names, paths, ports, sizes, interfaces."""
@@ -915,6 +998,7 @@ class MigrationService(ChildLifecycle):
         mig.recreate_route = f["route"]
         mig.route_reason = f.get("route_reason")
         f["names_taken"] = taken
+        f["stack_check"] = (facts.get("stack") or {}).get("failure")
         f["drift"] = bool(stack and stack.definition_drift)
         f["platforms"] = (
             origin.architecture if origin else None,
@@ -1172,6 +1256,7 @@ class MigrationService(ChildLifecycle):
             cancel = parent.cancel_requested_at is not None
             current = _uuid(state.get("current")) if state.get("current") else None
             child = await db.get(Operation, current) if current else None
+            handling, position = state.get("handling") or {}, self._position(mig)
         if inherited:
             await self._close_inherited(mid)
             return False
@@ -1206,10 +1291,29 @@ class MigrationService(ChildLifecycle):
                     await self.cancel_child(child.id)
             return False
         if child is not None:
-            await self._patch(mid, current=None)
+            # The step it ends is noted with the clearing: were its handling to fail halfway
+            # (the database is busy, the central stops), it is done again, never skipped.
+            await self._patch(
+                mid, current=None, handling={"child": str(child.id), "position": position}
+            )
+        elif handling:
+            if handling.get("position") != position:
+                await self._patch(mid, handling=None)  # handled: only this note was left
+                return True
+            async with self.runtime.session_factory() as db:
+                child = await db.get(Operation, UUID(str(handling["child"])))
+        if child is not None:
             await self._on_child_done(mid, child)
+            await self._patch(mid, handling=None)
             return True
         return await self._next(mid)
+
+    @staticmethod
+    def _position(mig: StackMigration) -> list[str | None]:
+        """Where the stretch is: its step and, during a rollback, the rollback's phase. Every
+        handler of a finished child moves it, or does nothing a repetition would change."""
+        rollback = (mig.result or {}).get("rollback") or {}
+        return [mig.step, rollback.get("phase")]
 
     def _cancellable_child(self, state: dict[str, Any], child: Operation) -> bool:
         if child.type in (rm.TYPE_STACK_START, rm.TYPE_STACK_STOP, m.TYPE_STACK_REMOVE):
@@ -1495,7 +1599,13 @@ class MigrationService(ChildLifecycle):
             mig.failure_step = step or mig.step
             mig.failure_reason = reason
         mig.updated_at = now
-        mig.result = {**(mig.result or {}), "current": None, "queue": None, "head": None}
+        mig.result = {
+            **(mig.result or {}),
+            "current": None,
+            "handling": None,
+            "queue": None,
+            "head": None,
+        }
         if state in FINAL_STATES:
             await self._settle_final(db, mig, now)
 
@@ -1895,7 +2005,7 @@ class MigrationService(ChildLifecycle):
             if child.type == bm.TYPE_BACKUP:
                 copy_id = await self._backup_copy(mid, child) if ok else None
             else:
-                copy_id = await self._record_copy(mid, child, hot=True) if ok else None
+                copy_id = await self._record_copy(child) if ok else None
             if copy_id is None:
                 await self._fail(mid, "precopy_failed")
                 return
@@ -1986,7 +2096,7 @@ class MigrationService(ChildLifecycle):
         await self._start_checks(mid)
         return False
 
-    async def _record_copy(self, mid: UUID, child: Operation, *, hot: bool) -> UUID | None:
+    async def _record_copy(self, child: Operation) -> UUID | None:
         """The copy row of a ``migration.copy`` (kind ``migration``), then its metadata
         snapshot by the backup service (stage 6)."""
         res = child.result or {}
@@ -1997,41 +2107,21 @@ class MigrationService(ChildLifecycle):
         repo_id = _uuid((child.params or {}).get("repository_id"))
         if repo_id is None:
             return None
-        summary = br.get("summary") or {}
         now = utcnow()
         async with self.runtime.session_factory() as db:
-            existing = await db.scalar(
-                select(BackupCopy).where(BackupCopy.operation_id == child.id)
-            )
+            by_operation = select(BackupCopy.id).where(BackupCopy.operation_id == child.id)
+            existing: UUID | None = await db.scalar(by_operation)
             if existing is not None:
-                found: UUID = existing.id
-                return found
-            copy = BackupCopy(
-                stack_id=child.stack_id,
-                repository_id=repo_id,
-                operation_id=child.id,
-                node_id=child.node_id,
-                kind=CopyKind.MIGRATION.value,
-                data_snapshot_id=snapshot,
-                snapshot_time=bm.parse_time(str(summary.get("backup_end") or "")) or now,
-                size_bytes=int(summary.get("total_bytes_processed") or 0),
-                data_added_bytes=int(summary.get("data_added") or 0),
-                file_count=int(summary.get("total_files_processed") or 0),
-                duration_s=float(summary.get("total_duration_s") or 0),
-                complete=bool(br.get("complete", True)),
-                unreadable_count=int(br.get("unreadable_count") or 0),
-                definition_version_id=_uuid((child.params or {}).get("definition_version_id")),
-                status=CopyStatus.META_PENDING.value,
-                created_at=now,
-                migration_id=mid,
-                hot=hot,
-            )
+                return existing
+            copy = mc.data_copy(child, repo_id, snapshot, now)
             try:
                 async with db.begin_nested():
                     db.add(copy)
                     await db.flush()
             except IntegrityError:
-                return None
+                # The orphan scan recorded it meanwhile (or the id is another copy's: None).
+                recorded: UUID | None = await db.scalar(by_operation)
+                return recorded
             copy_id = copy.id
             await db.commit()
         backups = self.runtime.backups
@@ -2051,39 +2141,14 @@ class MigrationService(ChildLifecycle):
 
     async def _record_images(self, mid: UUID, child: Operation) -> None:
         """One ``image`` copy per exported image (P5): ``ok`` at once, no metadata snapshot."""
-        res = child.result or {}
         repo_id = _uuid((child.params or {}).get("repository_id"))
         now = utcnow()
         ids: list[str] = []
         async with self.runtime.session_factory() as db:
-            for img in res.get("images") or []:
-                snapshot = str(img.get("snapshot_id") or "")
-                if repo_id is None or not bm.snapshot_id_ok(snapshot):
-                    continue
-                if img.get("failure") not in (None, "none", "unspecified"):
-                    continue
-                copy = BackupCopy(
-                    stack_id=child.stack_id,
-                    repository_id=repo_id,
-                    operation_id=None,
-                    node_id=child.node_id,
-                    kind=CopyKind.IMAGE.value,
-                    data_snapshot_id=snapshot,
-                    snapshot_time=now,
-                    size_bytes=int(img.get("tar_bytes") or 0),
-                    data_added_bytes=int(img.get("data_added") or 0),
-                    status=CopyStatus.OK.value,
-                    created_at=now,
-                    migration_id=mid,
-                    image_refs=[
-                        {
-                            "reference": str(img.get("reference")),
-                            "image_id": str(img.get("image_id") or ""),
-                            "tar_bytes": int(img.get("tar_bytes") or 0),
-                            "sha256": str(img.get("sha256") or ""),
-                        }
-                    ],
-                )
+            for img in mc.exported_images(child) if repo_id is not None else []:
+                snapshot = str(img["snapshot_id"])
+                assert repo_id is not None
+                copy = mc.image_copy(child, repo_id, snapshot, now)
                 try:
                     async with db.begin_nested():
                         db.add(copy)
@@ -2313,7 +2378,7 @@ class MigrationService(ChildLifecycle):
             await self._fail(mid, reason, step="stop")
             return
         if step == "final_copy":
-            copy_id = await self._record_copy(mid, child, hot=False) if ok else None
+            copy_id = await self._record_copy(child) if ok else None
             if copy_id is not None and not bool((res.get("copy") or {}).get("complete", True)):
                 # Files could not be read (restic exit 3): the restore with ``--delete`` would
                 # remove them on the new node, and the confirmation then the old volumes.
@@ -2568,7 +2633,7 @@ class MigrationService(ChildLifecycle):
                         mid,
                         "portainer_deploy_unknown",
                         step="recreate",
-                        alert="rollback_blocked",
+                        alert="portainer_deploy_unknown",
                         portainer_error="deploy_unknown",
                     )
                 if settled != "absent":
@@ -2636,7 +2701,7 @@ class MigrationService(ChildLifecycle):
                 mid,
                 "portainer_deploy_unknown",
                 step="recreate",
-                alert="rollback_blocked",
+                alert="portainer_deploy_unknown",
                 portainer_error="deploy_unknown",
             )
         if settled != "deployed":
@@ -2972,12 +3037,15 @@ class MigrationService(ChildLifecycle):
                 assert mig is not None
                 before = list((mig.result or {}).get("rollback_left") or [])
             left = (before if rb.get("portainer_done") else []) + ([] if ok else [f"stack:{code}"])
-            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
             if code == "running" or any(x.startswith("portainer_stack:") for x in left):
                 # Something of the stack still runs on the new node, or its Portainer stack
                 # stays there (a start or redeploy in Portainer would run it on both nodes):
-                # the old node is not started (the admin decides).
+                # the old node is not started (the admin decides). The phase that starts it is
+                # never stored: a crash here must not find it.
+                await self._patch(mid, rollback_left=left)
                 await self._rollback_blocked(mid)
+                return
+            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
             return
         if phase == "origin_start":
             healthy = ok and bool(res.get("healthy"))
@@ -3171,7 +3239,7 @@ class MigrationService(ChildLifecycle):
                     mig = await db.get(StackMigration, mid)
                     assert mig is not None
                     ref = await self._ref(db, mig, mig.origin_node_id)
-                await self._alerts().stack_not_restarted(ref, [], "origin_not_healthy")
+                await self._alerts().stack_not_restarted(ref, [], "return_not_healthy")
             else:
                 async with self.runtime.session_factory() as db:
                     mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -4131,7 +4199,7 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
         if op is None or mig is None:
             return
-        if op.type in (m.TYPE_SOURCE_CHECK, m.TYPE_CHECK):
+        if op.type in _CHECK_FACTS:
             await self._check_done(mid, op)
         elif op.type == rm.TYPE_STACK_START and (op.params or {}).get("start_origin"):
             res = op.result or {}
@@ -4219,7 +4287,7 @@ class MigrationService(ChildLifecycle):
                     select(Operation).where(
                         Operation.migration_id == mig.id,
                         Operation.parent_id.is_(None),
-                        Operation.type.in_((m.TYPE_SOURCE_CHECK, m.TYPE_CHECK)),
+                        Operation.type.in_(tuple(_CHECK_FACTS)),
                         Operation.status.in_(ACTIVE),
                     )
                 ):
@@ -4329,8 +4397,6 @@ class MigrationService(ChildLifecycle):
         sweep has nothing to do. One read-only transaction (on SQLite a deferred ``BEGIN``
         that does not queue at the engine's write gate): the sweep runs every 2 s next to
         the restore service's, and every gated transaction delays the others."""
-        from ferryway_central.db.engine import SQLITE_READ_ONLY
-
         async with self.runtime.session_factory() as db:
             await db.connection(execution_options={SQLITE_READ_ONLY: True})
             if await db.scalar(
@@ -4348,6 +4414,9 @@ class MigrationService(ChildLifecycle):
 
     async def sweep(self, now: datetime | None = None) -> None:
         now = now or utcnow()
+        if self._last_purge is None or now - self._last_purge >= bm.PURGE_EVERY:
+            self._last_purge = now
+            await self.purge(now)
         if await self._idle():
             await self._forget_after_final()
             return
@@ -4410,8 +4479,59 @@ class MigrationService(ChildLifecycle):
         for mid in {i for i in open_ids if i is not None}:
             self.spawn(self.advance(mid))
 
-    async def purge(self, now: datetime) -> int:
-        return 0
+    async def purge(self, now: datetime | None = None) -> int:
+        """The operations (stretches, children, checks, backups of a stretch) of the migrations
+        final for more than 180 days, with their steps and logs. Returns how many went.
+
+        An open migration keeps all of its own, however old: a clean-up can wait months for the
+        old node. So does one with an operation still open or ``unknown``, until it is closed.
+        The migration row stays: it is the stack's history (states, times, who confirmed) and
+        tells retention which copies count (``maintenance.plan.migration_context``)."""
+        now = now or utcnow()
+        cutoff = now - bm.RETENTION
+        ended = func.coalesce(StackMigration.closed_at, StackMigration.updated_at)
+        kept = select(StackMigration.id).where(
+            or_(StackMigration.state.notin_(FINAL_STATES), ended >= cutoff)
+        )
+        recent = aliased(Operation)
+        gone = (
+            Operation.migration_id.is_not(None),
+            Operation.migration_id.notin_(kept),
+            ~select(recent.id)
+            .where(
+                recent.migration_id == Operation.migration_id,
+                or_(
+                    recent.status.notin_(FINAL),
+                    func.coalesce(recent.finished_at, recent.created_at) >= cutoff,
+                ),
+            )
+            .exists(),
+        )
+        async with self.runtime.session_factory() as db:
+            await db.connection(execution_options={SQLITE_READ_ONLY: True})
+            if await db.scalar(select(Operation.id).where(*gone).limit(1)) is None:
+                return 0
+        async with self.runtime.session_factory() as db:
+            rows = (
+                await db.execute(select(Operation.id, Operation.migration_id).where(*gone))
+            ).all()
+            ids = [r[0] for r in rows]
+            await db.execute(delete(OperationLog).where(OperationLog.operation_id.in_(ids)))
+            await db.execute(delete(OperationStep).where(OperationStep.operation_id.in_(ids)))
+            await db.execute(
+                update(BackupCopy).where(BackupCopy.operation_id.in_(ids)).values(operation_id=None)
+            )
+            await db.execute(delete(Operation).where(Operation.id.in_(ids)))
+            await audit.record(
+                db,
+                action="maintenance.purge_migrations",
+                detail={"migrations": len({r[1] for r in rows}), "operations": len(ids)},
+            )
+            await db.commit()
+        self._child_ids.difference_update(ids)
+        for op_id in ids:
+            self._log_last.pop(op_id, None)
+        return len(ids)
 
     # --- reading ----------------------------------------------------------------------------
 

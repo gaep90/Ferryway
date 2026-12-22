@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +36,7 @@ from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.backup import locks
+from ferryway_central.channel import contain
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
@@ -670,6 +672,27 @@ class ChildLifecycle:
             )
         await self.to_unknown(ids, "node_disconnected")
 
+    async def _resync_entry(self, conn: Connection, op_id: UUID, entry: pb.JournalEntry) -> None:
+        if entry.HasField("stack_hold"):
+            await self.on_hold_state(conn.node_id, entry.stack_hold)
+        if entry.state == "finished" and entry.HasField("restore_result"):
+            result = pb.OperationResult()
+            result.CopyFrom(entry.restore_result)
+            result.operation_id = str(op_id)
+            if await self.apply_result(conn.node_id, op_id, result):
+                with contextlib.suppress(ConnectionClosedError):
+                    await conn.send(
+                        pb.Frame(
+                            backup_result_ack=pb.BackupResultAck(operation_id=entry.operation_id)
+                        )
+                    )
+        elif entry.state == "running":
+            async with self.runtime.session_factory() as db:
+                op = await self._own(db, conn.node_id, op_id)
+                if op is not None and op.status in IN_FLIGHT:
+                    self._revive(op, utcnow())
+                    await db.commit()
+
     async def on_resync(self, conn: Connection, msg: pb.Resync) -> None:
         """Close what the journal says; children never accepted and absent from it go back
         to the queue; hold states go to :meth:`on_hold_state`."""
@@ -678,23 +701,15 @@ class ChildLifecycle:
             op_id = _uuid(text)
             if op_id is None or (entry.type and entry.type not in self.child_types):
                 continue
-            if entry.HasField("stack_hold"):
-                await self.on_hold_state(conn.node_id, entry.stack_hold)
-            if entry.state == "finished" and entry.HasField("restore_result"):
-                result = pb.OperationResult()
-                result.CopyFrom(entry.restore_result)
-                result.operation_id = text
-                if await self.apply_result(conn.node_id, op_id, result):
-                    with contextlib.suppress(ConnectionClosedError):
-                        await conn.send(
-                            pb.Frame(backup_result_ack=pb.BackupResultAck(operation_id=text))
-                        )
-            elif entry.state == "running":
-                async with self.runtime.session_factory() as db:
-                    op = await self._own(db, conn.node_id, op_id)
-                    if op is not None and op.status in IN_FLIGHT:
-                        self._revive(op, utcnow())
-                        await db.commit()
+            # One entry that cannot be applied never keeps the node's other work back. The
+            # restore and the migration service read the same entries: each its own retry.
+            owner = "migration" if self.owned_by_migration else "restore"
+            await contain.entry(
+                self.runtime.channels,
+                conn,
+                f"resync entry of operation {op_id} ({owner})",
+                partial(self._resync_entry, conn, op_id, entry),
+            )
         now = utcnow()
         requeued: list[UUID] = []
         async with self.runtime.session_factory() as db:

@@ -16,11 +16,11 @@ import logging
 import os
 import re
 import secrets
-import signal
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ferryway_central import subprocesses
 from ferryway_central.config import Settings as AppSettings
 from ferryway_central.destinations import kinds
 
@@ -119,7 +119,7 @@ async def run(
 ) -> Result:
     """Run a child to completion (killed with its process group after ``timeout``)."""
     try:
-        proc = await asyncio.create_subprocess_exec(
+        proc = await subprocesses.start(
             str(program),
             *args,
             env=dict(env),
@@ -133,15 +133,11 @@ async def run(
     try:
         out, err = await asyncio.wait_for(proc.communicate(stdin), timeout)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
+        await subprocesses.kill(proc, group=True)
         return Result(-1, b"", "", timed_out=True)
-    except asyncio.CancelledError:
-        # Reaped before the cancellation goes on: a child left unwaited outlives its pipes.
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
-        await proc.wait()
+    except BaseException:
+        # Cancelled: reaped, its pipes closed, before the cancellation goes on.
+        await subprocesses.kill(proc, group=True)
         raise
     assert proc.returncode is not None
     return Result(proc.returncode, out, err.decode("utf-8", "replace"))

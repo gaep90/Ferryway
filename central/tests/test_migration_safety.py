@@ -27,13 +27,15 @@ from tests.fake_portainer import CreatingPortainer, stack_record
 from tests.helpers import step_up
 from tests.migration_fixtures import copy_answer
 from tests.restore_fixtures import default_answer
-from tests.stage6 import call, runtime_of
+from tests.stage6 import META, call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     Env,
     Nodes,
     _unhealthy,
+    accept_all,
     c,
     env,
+    plan,
     post_pumping,
     precopied,
     pump,
@@ -119,7 +121,7 @@ def test_portainer_still_deploying_blocks_the_switch(
         assert not n.a.of_type("stack.start"), "the old stack stays down"
         assert not n.b.of_type("stack.start"), "no health check before the deployment ends"
         assert not n.b.of_type("stack.stop")
-        assert ("not_restarted", "rollback_blocked") in env.alerts.events
+        assert ("not_restarted", "portainer_deploy_unknown") in env.alerts.events
         r = _start_origin(env, n, mid)
         assert r.status_code == 409 and r.json()["code"] == "portainer_deploying", r.text
         # Portainer reports the deployment failed: the old node may start again.
@@ -461,3 +463,126 @@ def test_frame_routing_does_not_wait_for_the_write_gate(env: Env) -> None:
             await db.rollback()
 
     call(env.client, go)
+
+
+# --- the recreate asked before the stop ------------------------------------------------------
+
+
+def test_the_checks_ask_the_new_node_about_the_recreate(env: Env) -> None:
+    """Agent route: a definition the agent refuses to recreate is a red row while the stack
+    still runs, not a rollback after its stop. Other answers (an image the pre-copy will bring)
+    are not rows."""
+    answer = pb.RESTORE_FAILURE_IMAGE_UNAVAILABLE
+
+    def check(op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            restore_stack_check=pb.RestoreStackRecreateResult(failure=answer),
+        )
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={"restore.stack.check": check})
+        mid = plan(env, n)
+        [first] = n.b.of_type("restore.stack.check")
+        params = first.restore_stack_check
+        assert params.meta_snapshot_id == META and params.repository.password
+        assert not params.pull
+        recreate = [c for c in env.get(mid)["checks"] if c["check"] == "recreate"]
+        assert recreate and all(c["level"] != "red" for c in recreate), recreate
+        answer = pb.RESTORE_FAILURE_UNSAFE_SETTING
+        r = env.client.post(f"/api/v1/migrations/{mid}/check")
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: len(n.b.of_type("restore.stack.check")) == 2)
+        pump(n.agents, lambda: env.get(mid)["state"] == "ready")
+        red = [c for c in env.get(mid)["checks"] if c["level"] == "red"]
+        assert [(c["check"], c["outcome"]) for c in red] == [("recreate", "unsafe_setting")]
+        accept_all(env, mid)
+        r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
+        assert r.status_code == 409, r.text
+
+
+# --- a step whose end could not be stored ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "step", ["stop", "final_copy", "data", "recreate"], ids=lambda s: f"after-{s}"
+)
+def test_a_finished_step_is_handled_again_after_an_error(
+    env: Env, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """The child of a step ended but the central failed before storing what follows (a busy
+    database; a crash leaves the same rows): the step is handled again from the same result.
+    It used to be forgotten and run a second time: a second stop finds nothing running, so a
+    later rollback would leave the old stack down, and a second final copy left the first
+    snapshot without a catalog row."""
+    runtime = runtime_of(env.client)
+    migrations = runtime.migrations
+    assert migrations is not None
+    real = migrations._switch_done
+    failures: list[str] = []
+
+    async def failing(mid: UUID, at: str, child: Operation) -> None:
+        if at == step and len(failures) < 2:
+            failures.append(str(child.id))
+            raise RuntimeError("test-only failure")
+        await real(mid, at, child)
+
+    monkeypatch.setattr(migrations, "_switch_done", failing)
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = switched(env, n)
+        assert env.get(mid)["state"] == "pending_confirmation", env.get(mid)["failure_reason"]
+        assert len(failures) == 2 and failures[0] == failures[1]
+        assert len(n.a.of_type("stack.stop")) == 1
+        finals = [
+            op
+            for op in n.a.of_type("migration.copy")
+            if op.migration_copy.mode == pb.MIGRATION_COPY_MODE_FINAL
+        ]
+        assert len(finals) == 1
+        assert len(n.b.of_type("restore.stack.recreate")) == 1
+        [row] = env.rows(select(StackMigration))
+        assert row.origin_was_running and row.stopped_containers
+        assert not (row.result or {}).get("handling")
+
+
+def test_a_restart_between_the_stop_and_its_record_starts_the_old_stack_again(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The central stops after the old stack was stopped and before it stored that: at the
+    start it still knows, rolls back and starts the stack again. It used to end the switch as
+    "nothing changed" with the stack left stopped."""
+    runtime = runtime_of(env.client)
+    migrations = runtime.migrations
+    assert migrations is not None
+    real = migrations._switch_done
+    down = [True]
+
+    async def crashed(mid: UUID, at: str, child: Operation) -> None:
+        if at == "stop" and down[0]:
+            raise RuntimeError("test-only crash")
+        await real(mid, at, child)
+
+    monkeypatch.setattr(migrations, "_switch_done", crashed)
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = precopied(env, n)
+        _switch(env, mid)
+
+        def stopped() -> bool:
+            [row] = env.rows(select(StackMigration))
+            return bool((row.result or {}).get("handling"))
+
+        pump(n.agents, stopped, 40)
+
+        async def restart() -> None:
+            await migrations.recover()
+            down[0] = False
+
+        call(env.client, restart)
+        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 40)
+        body = env.get(mid)
+        assert body["failure_reason"] == "central_restarted"
+        [start] = n.a.of_type("stack.start")
+        assert start.stack_start.mode == pb.STACK_START_MODE_HELD
+        assert not n.b.of_type("restore.stack.recreate")

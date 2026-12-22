@@ -2,8 +2,9 @@
 
 ``catalog.json`` is generated from the web catalogs (``alerts.events``, ``alerts.severities``,
 ``alerts.message`` of ``web/src/i18n/locales/*.ts``; ``reasons.backup`` from ``activity.reasons``,
-``reasons.catalog`` from ``alerts.catalogReasons`` and ``reasons.check`` from
-``alerts.checkReasons``) by ``./dev alerts-catalog``: the texts
+``reasons.catalog`` from ``alerts.catalogReasons``, ``reasons.check`` from
+``alerts.checkReasons``, ``reasons.restore`` from ``alerts.restoreReasons`` and
+``reasons.migration`` from ``alerts.migrationReasons``) by ``./dev alerts-catalog``: the texts
 are written once, for the web app and the channels. Placeholders use the web syntax ``{name}``.
 """
 
@@ -84,8 +85,9 @@ def text(language: str, key: str, values: dict[str, str] | None = None) -> str:
 
 
 def reason(language: str, group: str, code: str, values: dict[str, str] | None = None) -> str:
-    """The explanation of a failure code (``group``: ``backup``, ``catalog`` or ``check``),
-    filled with the alert's ``values``; an unknown code is shown as itself."""
+    """The explanation of a failure code (``group``: ``backup``, ``catalog``, ``check``,
+    ``restore`` or ``migration``), filled with the alert's ``values``; an unknown code is shown
+    as itself."""
     try:
         return fill(_lookup(language, "reasons", group, code), values or {})
     except KeyError:

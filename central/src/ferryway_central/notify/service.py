@@ -341,16 +341,21 @@ REASON_GROUPS = {
     EventId.BACKUP_FAILED: "backup",
     EventId.CATALOG_COPY_FAILED: "catalog",
     EventId.INTEGRITY_CHECK_FAILED: "check",
-    EventId.STACK_NOT_RESTARTED: "restore",  # only stage 10 sets a reason on it
+    EventId.STACK_NOT_RESTARTED: "restore",
 }
 """Events whose ``reason`` parameter (a fixed code) is explained in the message, and the
 catalog group of the explanations."""
+VARIANT_REASON_GROUPS = {(EventId.STACK_NOT_RESTARTED, "migration"): "migration"}
+"""The group of an event's ``variant``, when its explanations differ from the event's own."""
 
 
 def reason_line(language: str, alert: Alert, values: dict[str, str] | None = None) -> str:
     """What happened, from the alert's failure code (filled with ``values``, the alert's
     displayed parameters); empty when it has none."""
-    group = REASON_GROUPS.get(EventId(alert.event))
+    event = EventId(alert.event)
+    group = VARIANT_REASON_GROUPS.get(
+        (event, str(alert.params.get("variant"))), REASON_GROUPS.get(event)
+    )
     code = alert.params.get("reason")
     if group is None or not isinstance(code, str) or not code:
         return ""

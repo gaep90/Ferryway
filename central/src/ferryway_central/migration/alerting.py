@@ -21,6 +21,20 @@ class MigrationRef:
     operation_id: UUID | None = None
 
 
+NOT_RESTARTED_REASONS = frozenset(
+    {
+        "origin_not_healthy",  # the rollback's start on the old node
+        "return_not_healthy",  # "back to the old node"
+        "rollback_blocked",
+        "portainer_deploy_unknown",
+        "stop_outcome_unknown",
+        "start_origin_not_healthy",  # "Start on the old node" by an administrator
+    }
+)
+"""Reason codes of ``stack_not_restarted``, each with its own text (``alerts.migrationReasons``
+in the web catalogs)."""
+
+
 class MigrationAlerts(Protocol):
     async def rolled_back(self, ref: MigrationRef, reason: str) -> None:
         """A switch rolled back and the stack runs on the old node again (high, one-shot)."""
@@ -28,7 +42,7 @@ class MigrationAlerts(Protocol):
     async def stack_not_restarted(
         self, ref: MigrationRef, containers: list[str], reason: str
     ) -> None:
-        """Critical, variant ``migration``: ``rollback_blocked``, ``origin_not_healthy``..."""
+        """Critical, variant ``migration``; ``reason`` is one of :data:`NOT_RESTARTED_REASONS`."""
 
     async def stack_restarted(self, ref: MigrationRef) -> None: ...
 
