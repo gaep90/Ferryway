@@ -263,6 +263,8 @@ export const FAILURE_REASONS = [
   "arrival_not_healthy",
   "items_changed",
   "old_stack_running",
+  "arrival_back",
+  "origin_key_taken",
   "remove_failed",
 ] as const;
 

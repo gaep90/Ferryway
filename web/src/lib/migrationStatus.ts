@@ -131,7 +131,9 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
       if (returnUndoing(m)) return out("warning", "returnUndoing", [line("returnUndoingHelp"), leave], [], reason);
       return out("info", "returning", [line(returnedWithoutNew(m) ? "returningLostHelp" : "returningHelp"), leave]);
     case "returned": {
-      const lines = [line(m.origin_data === "returned" ? "returnedData" : "returnedOldData"), line(returnedWithoutNew(m) ? "returnedLost" : "returnedKept")];
+      const lost = returnedWithoutNew(m);
+      const data = m.origin_data !== "returned" ? "returnedOldData" : lost ? "returnedCopyData" : "returnedData";
+      const lines = [line(data), line(lost ? "returnedLost" : "returnedKept")];
       if (m.failure_reason || originStartFailed(m)) return out("danger", "returnedUnhealthy", lines, startAgain(), reason);
       return out("success", "returned", lines);
     }

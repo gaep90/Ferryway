@@ -41,7 +41,9 @@ The stack is created through Portainer on node F, so the switch takes the Portai
 A second stack, that Portainer cannot express (agent route), without a database, with a
 container that runs once and ends, walks the rest: a volume added after the pre-copy, a retry
 after a cancelled attempt that had written data, the way back with the data written on the new
-node, what was left there removed, and the confirmation (``check_agent_route``).
+node, what was left there removed, and the confirmation (``check_agent_route``). Then it moves
+once more, its new node is revoked before the confirmation, and it starts again on the node it
+left (``check_lost_node``).
 """
 
 import base64
@@ -873,8 +875,7 @@ def retry(ctx: Ctx, mid: str) -> dict[str, Any]:
 
 
 def check_agent_route(ctx: Ctx, f: Node, g: Node) -> None:
-    """The way of a Compose stack that Portainer cannot express, in five migrations' worth of
-    turns: see the module's text."""
+    """The way of a Compose stack that Portainer cannot express: see the module's text."""
     stack_id = aapp_deploy(ctx, f)
     # An empty volume of the same name, left on node G by someone: it is used, not refused.
     g.engine.docker("volume", "create", f"{AAPP}_adata")
@@ -973,6 +974,49 @@ def check_agent_route(ctx: Ctx, f: Node, g: Node) -> None:
     log("a stack with a container that runs once is confirmed and cleaned up")
 
 
+def check_lost_node(ctx: Ctx, f: Node, g: Node) -> None:
+    """The arrival node lost while the migration waits for the confirmation: the stack, moved
+    from node G to node F, starts again on node G without node F, with the data it had at the
+    switch. Node F is lost by being revoked (the other way, a day without contact, is a test of
+    the central), and stays so: this comes last."""
+    stack_id = ctx.stacks[AKEY]
+    # The confirmation before kept the bind folder on node F, as it must: removed by hand.
+    f.engine.exec("rm", "-rf", AAPP_FILES)
+    body = {"stack_id": stack_id, "target_node_id": f.id}
+    mid = str(ctx.api.call("POST", "/migrations", body)["migration_id"])
+    wait_state(ctx, mid, ("ready",), 300, stop=("failed", "cancelled"))
+    precopy(ctx, mid)
+    m = switch_aapp(ctx, f, mid)
+    assert not m["can"]["return_lost"], m["can"]
+    at_switch = aapp_data(g.engine)
+    in_volume(f.engine, f"{AAPP}_adata", "echo 'lost with node F' > /v/written-on-f.txt")
+    lost = {"name": AAPP, "copy_first": False, "arrival_lost": True}
+    headers = {STEP_UP: ctx.totp.next_code()}
+    refused = ctx.api.call("POST", f"/migrations/{mid}/return", lost, headers, expect=409)
+    assert "arrival_not_lost" in json.dumps(refused), refused
+
+    headers = {STEP_UP: ctx.totp.next_code()}
+    ctx.api.call("POST", f"/nodes/{f.id}/revoke", {"name": f.name}, headers)
+    can = wait_for(
+        "the way out of a lost node",
+        lambda: (c := get(ctx, mid)["can"])["return_lost"] and c,
+        60,
+    )
+    assert not can["return"] and not can["confirm"], can
+    headers = {STEP_UP: ctx.totp.next_code()}
+    ctx.api.call("POST", f"/migrations/{mid}/return", lost, headers, expect=202)
+    m = wait_state(ctx, mid, ("returned",), 300, stop=("pending_confirmation",))
+    assert m["origin_healthy"] is True, brief(m)
+    wait_for(f"{AAPP} up on node G again", lambda: aapp_up(g.engine), 60, every=1)
+    data = aapp_data(g.engine)
+    assert data == at_switch, (sorted(data), sorted(at_switch))
+    assert detail(ctx.api, stack_id)["node_id"] == g.id
+    # Nothing of the migration is in the way any more: the stack is backed up on node G.
+    done = wait_final(ctx, back_up(ctx, AKEY))
+    assert done["state"] == "succeeded" and done["node_id"] == g.id, done
+    log("arrival node lost before the confirmation -> the stack runs on the node it left")
+
+
 def test_migration(ctx: Ctx, work: Path) -> None:
     t0 = time.monotonic()
     f, g, portainer, env_f, env_g = start_nodes(ctx, work)
@@ -1025,6 +1069,7 @@ def test_migration(ctx: Ctx, work: Path) -> None:
     check_confirm(ctx, f, g, mid, name, portainer, env_f, www)
     check_m7_after(ctx, mid, str(schedule["id"]), repo, [pinned, of_round])
     check_agent_route(ctx, f, g)
+    check_lost_node(ctx, f, g)
     # The snapshots of the exports and copies are the migration's, whenever an orphan scan (every
     # 10 minutes) met them.
     unknown = [

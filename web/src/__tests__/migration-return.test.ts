@@ -118,6 +118,8 @@ describe("F30, F8: the return brings the data back", () => {
     expect(returned({ origin_data: null })).toEqual(["returnedOldData", "returnedKept"]);
     const lost = { stop_new: "skipped", copy: "skipped", data: "skipped", rollback: "skipped" };
     expect(returned({ steps: steps("close", "done", lost) })).toEqual(["returnedOldData", "returnedLost"]);
+    // After an attempt that had made a copy, that copy is what the old node starts with.
+    expect(returned({ steps: steps("close", "done", { ...lost, data: "done" }), origin_data: "returned" })).toEqual(["returnedCopyData", "returnedLost"]);
   });
 });
 
@@ -162,14 +164,14 @@ describe("F29: the new node is lost before the confirmation", () => {
 describe("codes added by the review fixes", () => {
   const known = (key: string) => [en, it_].every((c) => typeof text(c, key) === "string");
   it("have a text in both languages", () => {
-    const failures = ["items_changed", "old_stack_running", "origin_unreachable", "return_stop_failed", "return_stop_unknown", "return_copy_failed", "return_data_failed", "origin_start_failed", "arrival_not_healthy", "remove_failed"];
+    const failures = ["items_changed", "old_stack_running", "origin_unreachable", "return_stop_failed", "return_stop_unknown", "return_copy_failed", "return_data_failed", "origin_start_failed", "arrival_not_healthy", "arrival_back", "origin_key_taken", "remove_failed"];
     expect(failures.filter((c) => !known(`migration.failures.${c}`))).toEqual([]);
     const refusals = ["origin_data_partial", "arrival_not_lost", "origin_key_taken", "old_stack_running", "items_changed"];
     expect(refusals.filter((c) => !known(codeKey(new ApiError(409, c), "migration") ?? ""))).toEqual([]);
     const kept = ["bind", "external_network", "image", "compose_folder", "in_use", "other_instance", "not_removed"];
     expect(kept.filter((c) => !known(`migration.keptReasons.${c}`))).toEqual([]);
     expect(["items.changed", "images.digest_unavailable"].filter((c) => !known(`migration.checks.${c}`))).toEqual([]);
-    const alerts = ["return_stop_unknown", "arrival_not_healthy", "origin_waiting", "recovery_hold", "central_restarted"];
+    const alerts = ["return_stop_unknown", "arrival_not_healthy", "origin_waiting", "arrival_waiting", "recovery_hold", "central_restarted"];
     expect(alerts.filter((c) => !known(`alerts.migrationReasons.${c}`))).toEqual([]);
   });
 

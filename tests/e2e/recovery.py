@@ -378,6 +378,7 @@ def check_revoked(ctx: Ctx, before: dict[str, Any], full_run: bool) -> int:
     if full_run:
         assert revoked, "a full run has no revoked node to check"
     by_id = {n["id"]: n for n in ctx.api.call("GET", "/nodes")}
+    tried = 0
     for node in revoked:
         state = by_id[node.id]
         assert state["status"] == "revoked" and not state["connected"], state
@@ -392,11 +393,12 @@ def check_revoked(ctx: Ctx, before: dict[str, Any], full_run: bool) -> int:
             for r in ctx.api.call("GET", f"/repositories?stack_id={sid}")
             if r["node_name"] == node.name
         ]
-        if full_run:
-            assert own, f"no repository of revoked node {node.name} to try"
         for r in own:
             path = f"/repo/{r['destination_id']}/{r['id']}/config"
             assert data_request(node.pem, "GET", path) == 403, (node.name, path)
+        tried += len(own)
+    if full_run:  # node D has one; the node that the migration part revokes has none left
+        assert tried, "no repository of a revoked node to try"
     return len(revoked)
 
 
