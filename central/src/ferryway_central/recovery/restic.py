@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from ferryway_central import subprocesses
+
 EXIT_OK = 0
 EXIT_NO_REPOSITORY = 10
 EXIT_LOCKED = 11
@@ -188,15 +190,12 @@ class Restic:
         try:
             out, err = await asyncio.wait_for(proc.communicate(stdin), self._timeout)
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await subprocesses.kill(proc)
             raise ResticError(
                 f"restic did not finish within {int(self._timeout)} s", exit_code=None
             ) from None
         except BaseException:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+            await subprocesses.kill(proc)
             raise
         code = proc.returncode
         if code == EXIT_OK:
