@@ -877,8 +877,8 @@ unless noted.
 
 1. The ARP probe was proven across a Linux bridge between dind nodes, not across a physical
    switch (agent open point 2). The order of the steps stays the main guarantee.
-2. `image-relay` framing and the two-pass import are built and pass on 28.0.4 and 29.10.0, each
-   engine with itself; a 28 → 29 or 29 → 28 import is not in the Go integration test.
+2. Closed: `image-relay` framing and the two-pass import pass on 28.0.4 and 29.10.0, each engine
+   with itself and across the two stores, both ways (`./dev go-it-migration-cross`).
 3. The classic store's export is not byte-stable: a repeated export re-uploads part of it.
 4. A system containerd under `/var/lib/containerd` was not present in the spikes.
 5. `Endpoint.PublicURL` is read from Portainer source, not from a running instance: build test.
@@ -887,10 +887,9 @@ unless noted.
 8. `restic restore --overwrite if-changed` for C3 is not adopted (`always` stays); a build
    measurement may propose it later.
 9. Anonymous volumes in phase D: the agent tells them apart by the stack containers' mounts.
-10. Image import idempotence by content (the tar's config digest against the present image) is
-    not verified on either store; the contract relies on the central's `replace_tag` for its own
-    references instead. The agent build kept the rule: a repeat with `replace_tag` loads again
-    and passes on both stores; recognising the image by content is not built.
+10. Closed: `image.import` recognises its own image by content (the tar's configuration digest on
+    the classic store, its manifest digest on the containerd store): no `replace_tag`, no second
+    load. One limit in `phase2-agent-design.md`, "Open points closed", 1.
 
 Closed by the merge: Portainer delete and same-name behaviour (P21), Compose adoption of a
 labelled volume (P22), and the port probe without host networking (P20).

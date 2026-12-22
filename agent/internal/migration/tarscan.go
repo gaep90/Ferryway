@@ -26,7 +26,9 @@ import (
 // classic store uses the digest of the image's configuration (manifest.json "Config"), the
 // containerd store the digest of its manifest or index (index.json "manifests[].digest"); both
 // are in the tar of either store (go-it-migration-cross, 28.0.4 and 29.10.0). So an image
-// already on this node is the tar's image exactly when its id is one of the two (ImageIDs).
+// already on this node is the tar's image when its id is one of the two (ImageIDs). The reverse
+// does not hold: an image built on the containerd store that went through a classic one comes
+// back with another manifest, and counts as another image (it needs replace_tag).
 
 const maxMetaFile = 4 << 20
 
