@@ -1172,6 +1172,7 @@ class MigrationService(ChildLifecycle):
             cancel = parent.cancel_requested_at is not None
             current = _uuid(state.get("current")) if state.get("current") else None
             child = await db.get(Operation, current) if current else None
+            handling, position = state.get("handling") or {}, self._position(mig)
         if inherited:
             await self._close_inherited(mid)
             return False
@@ -1206,10 +1207,29 @@ class MigrationService(ChildLifecycle):
                     await self.cancel_child(child.id)
             return False
         if child is not None:
-            await self._patch(mid, current=None)
+            # The step it ends is noted with the clearing: were its handling to fail halfway
+            # (the database is busy, the central stops), it is done again, never skipped.
+            await self._patch(
+                mid, current=None, handling={"child": str(child.id), "position": position}
+            )
+        elif handling:
+            if handling.get("position") != position:
+                await self._patch(mid, handling=None)  # handled: only this note was left
+                return True
+            async with self.runtime.session_factory() as db:
+                child = await db.get(Operation, UUID(str(handling["child"])))
+        if child is not None:
             await self._on_child_done(mid, child)
+            await self._patch(mid, handling=None)
             return True
         return await self._next(mid)
+
+    @staticmethod
+    def _position(mig: StackMigration) -> list[str | None]:
+        """Where the stretch is: its step and, during a rollback, the rollback's phase. Every
+        handler of a finished child moves it, or does nothing a repetition would change."""
+        rollback = (mig.result or {}).get("rollback") or {}
+        return [mig.step, rollback.get("phase")]
 
     def _cancellable_child(self, state: dict[str, Any], child: Operation) -> bool:
         if child.type in (rm.TYPE_STACK_START, rm.TYPE_STACK_STOP, m.TYPE_STACK_REMOVE):
@@ -1495,7 +1515,13 @@ class MigrationService(ChildLifecycle):
             mig.failure_step = step or mig.step
             mig.failure_reason = reason
         mig.updated_at = now
-        mig.result = {**(mig.result or {}), "current": None, "queue": None, "head": None}
+        mig.result = {
+            **(mig.result or {}),
+            "current": None,
+            "handling": None,
+            "queue": None,
+            "head": None,
+        }
         if state in FINAL_STATES:
             await self._settle_final(db, mig, now)
 
@@ -2972,12 +2998,15 @@ class MigrationService(ChildLifecycle):
                 assert mig is not None
                 before = list((mig.result or {}).get("rollback_left") or [])
             left = (before if rb.get("portainer_done") else []) + ([] if ok else [f"stack:{code}"])
-            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
             if code == "running" or any(x.startswith("portainer_stack:") for x in left):
                 # Something of the stack still runs on the new node, or its Portainer stack
                 # stays there (a start or redeploy in Portainer would run it on both nodes):
-                # the old node is not started (the admin decides).
+                # the old node is not started (the admin decides). The phase that starts it is
+                # never stored: a crash here must not find it.
+                await self._patch(mid, rollback_left=left)
                 await self._rollback_blocked(mid)
+                return
+            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
             return
         if phase == "origin_start":
             healthy = ok and bool(res.get("healthy"))
