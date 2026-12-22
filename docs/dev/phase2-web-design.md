@@ -763,6 +763,12 @@ node. Additions:
    gets `/migrations`, `/stacks/{app}/migrate` and `/migrations/{id}`, in English and Italian.
 4. Navigation: the Work menu has "Migration" / "Migrazione" and opens the list page.
 
+As built: points 3 and 4, and `/stacks/{app}/migrate` with the only node of the fixture (no node
+to receive the stack). The second engine of points 1 and 2 is not there: `/migrations/{id}` is
+opened in every state of `web/e2e/migration-mock.ts`, its one request answered in the browser, so
+the walk sees states a plan with checks alone would never reach. The examples follow the web's
+`MigrationDetail` type; no test compares them with an answer of the real central.
+
 The real migration (pre-copy, switch, rollback, return, macvlan, local image, the phase 2 proofs)
 is proved in `./dev e2e` with nodes in Portainer agent environments, in the central and agent
 designs; the browser test checks pages and texts, not the data path.
