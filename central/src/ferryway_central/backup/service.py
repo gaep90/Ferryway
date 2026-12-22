@@ -83,6 +83,8 @@ from ferryway_central.definitions import bundle as bundles
 from ferryway_central.destinations.locks import LOCKS, RepositoryBusyError
 from ferryway_central.inventory import system_paths
 from ferryway_central.maintenance import unknown as unknown_snapshots
+from ferryway_central.migration import copies as migration_copies
+from ferryway_central.migration.model import TYPE_COPY, TYPE_IMAGE_EXPORT
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restic import ResticError
@@ -2179,13 +2181,15 @@ class BackupService:
         """Snapshots without a catalogue copy, in repositories written in the last 7 days
         (B4). Every snapshot is listed; known are the data and metadata snapshot ids of the
         repository's copies. A data snapshot of a finished operation with no copy gets its
-        copy row (metadata follows); a metadata snapshot of a copy still ``meta_pending`` is
-        the central's own write in flight. Anything else (other tags, none, a second data
-        snapshot of an operation, a metadata snapshot nobody recorded) raises the "unknown
-        copy" alert once. Returns the number of copies added.
+        copy row (metadata follows), and so does an image a migration exported; a metadata
+        snapshot of a copy still ``meta_pending`` is the central's own write in flight.
+        Anything else (other tags, none, a second data snapshot of an operation, a metadata
+        snapshot nobody recorded) raises the "unknown copy" alert once. Returns the number of
+        copies added.
 
-        The repositories are those of recent copies and of recent backup operations: a first
-        copy whose result had no snapshot id (agent warning ``copy_outcome_unknown``) has no
+        The repositories are those of recent copies and of recent operations that write
+        snapshots (backups, a migration's copies and image exports): a first copy whose
+        result had no snapshot id (agent warning ``copy_outcome_unknown``) has no
         copy row yet."""
         now = now or utcnow()
         since = now - m.ORPHAN_SCAN_WINDOW
@@ -2210,6 +2214,19 @@ class BackupService:
                 )
                 if r is not None
             )
+            migrated = {
+                migration_copies.repository_of(op)
+                for op in await db.scalars(
+                    select(Operation).where(
+                        Operation.type.in_(migration_copies.SNAPSHOT_TYPES),
+                        Operation.created_at >= since,
+                    )
+                )
+            } - {None}
+            if migrated:  # named in the parameters: one deleted since is left out
+                repos.update(
+                    await db.scalars(select(Repository.id).where(Repository.id.in_(migrated)))
+                )
         added = 0
         for repository_id in sorted(repos):
             try:
@@ -2248,9 +2265,11 @@ class BackupService:
         """Classify one snapshot of ``repository_id`` that is not a known copy id (B4; stage 9
         calls it from its reconcile step): :data:`ORPHAN_ADOPTED` when it is the data
         snapshot of a finished backup of this repository with no copy (the copy row is
-        recorded and its metadata snapshot follows), :data:`ORPHAN_PENDING` when it is the
-        central's own metadata write in flight, a copy recorded meanwhile, or the data
-        snapshot of a backup still running, and :data:`ORPHAN_UNKNOWN` otherwise (other tags,
+        recorded and its metadata snapshot follows), or a snapshot of a finished
+        ``migration.copy`` or ``image.export`` (recorded as that migration's,
+        :mod:`ferryway_central.migration.copies`), :data:`ORPHAN_PENDING` when it is the
+        central's own metadata write in flight, a copy recorded meanwhile, or a
+        snapshot of an operation still running, and :data:`ORPHAN_UNKNOWN` otherwise (other tags,
         none, a second data snapshot of an operation, a host or stack that differ from the
         operation it names). Raises no alert."""
         now = now or utcnow()
@@ -2262,7 +2281,7 @@ class BackupService:
         snapshot_id = str(snap.get("id", ""))
         op_id = _uuid(tag_value("fw-op="))
         kind = tag_value("fw-kind=")
-        if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
+        if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta", "image"):
             return ORPHAN_UNKNOWN
         async with self.runtime.session_factory() as db:
             copy_of_op = (
@@ -2293,11 +2312,17 @@ class BackupService:
                 # The operation's copy holds another data snapshot: a second one.
                 return ORPHAN_UNKNOWN
             op = await db.get(Operation, op_id) if op_id is not None else None
+            wanted, used = m.TYPE_BACKUP, op.repository_id if op is not None else None
+            if op is not None and op.type in migration_copies.SNAPSHOT_TYPES:
+                wanted = TYPE_COPY if kind == "data" else TYPE_IMAGE_EXPORT
+                used = migration_copies.repository_of(op)
+            elif kind == "image":
+                return ORPHAN_UNKNOWN  # only a migration writes images
             ours = (
                 op is not None
-                and op.type == m.TYPE_BACKUP
+                and op.type == wanted
                 and op.stack_id is not None
-                and op.repository_id == repository_id
+                and used == repository_id
                 and str(snap.get("hostname", "")) == str(op.node_id)
                 and tag_value("fw-stack=") == str(op.stack_id)
             )
@@ -2328,33 +2353,14 @@ class BackupService:
             )
             if recorded is not None:
                 return ORPHAN_PENDING
-            assert op.stack_id is not None
-            summary = snap.get("summary") or {}
-            result = op.result or {}
-            params = op.params or {}
-            downtime = result.get("downtime_ms")
-            unreadable = result.get("unreadable_count")
-            copy = BackupCopy(
-                stack_id=op.stack_id,
-                repository_id=repository_id,
-                operation_id=op.id,
-                node_id=op.node_id,
-                kind=op.copy_kind or CopyKind.MANUAL.value,
-                data_snapshot_id=snapshot_id,
-                snapshot_time=m.parse_time(str(snap.get("time", ""))) or now,
-                size_bytes=int(summary.get("total_bytes_processed") or 0),
-                data_added_bytes=int(summary.get("data_added") or 0),
-                file_count=int(summary.get("total_files_processed") or 0),
-                # restic exit 3: some files could not be read. A result that arrives later
-                # corrects these values.
-                complete=result.get("restic_exit_code") != 3,
-                unreadable_count=unreadable if isinstance(unreadable, int) else 0,
-                definition_version_id=_uuid(str(params.get("definition_version_id") or "")),
-                downtime_ms=downtime if isinstance(downtime, int) else None,
-                status=CopyStatus.META_PENDING.value,
-                created_at=now,
-                definition_only=bool(params.get("definition_only")),
-            )
+            if op.stack_id is None:
+                return ORPHAN_UNKNOWN
+            if op.type == TYPE_COPY:
+                copy = migration_copies.data_copy(op, repository_id, snapshot_id, now, listed=snap)
+            elif op.type == TYPE_IMAGE_EXPORT:
+                copy = migration_copies.image_copy(op, repository_id, snapshot_id, now)
+            else:
+                copy = self._orphan_backup(op, repository_id, snap, now)
             try:
                 async with db.begin_nested():
                     db.add(copy)
@@ -2362,13 +2368,50 @@ class BackupService:
             except IntegrityError:
                 # Recorded meanwhile (unique repository and snapshot): nothing to add.
                 return ORPHAN_PENDING
+            is_backup = op.type == m.TYPE_BACKUP
             await db.commit()
-            self.spawn(self._metadata(copy.id, op.id))
+            if copy.status == CopyStatus.META_PENDING.value:
+                # Only a backup has the metadata step to end.
+                self.spawn(self._metadata(copy.id, op.id if is_backup else None))
         return ORPHAN_ADOPTED
+
+    @staticmethod
+    def _orphan_backup(
+        op: Operation, repository_id: UUID, snap: dict[str, Any], now: datetime
+    ) -> BackupCopy:
+        summary = snap.get("summary") or {}
+        result = op.result or {}
+        params = op.params or {}
+        downtime = result.get("downtime_ms")
+        unreadable = result.get("unreadable_count")
+        return BackupCopy(
+            stack_id=op.stack_id,
+            repository_id=repository_id,
+            operation_id=op.id,
+            node_id=op.node_id,
+            kind=op.copy_kind or CopyKind.MANUAL.value,
+            data_snapshot_id=str(snap.get("id", "")),
+            snapshot_time=m.parse_time(str(snap.get("time", ""))) or now,
+            size_bytes=int(summary.get("total_bytes_processed") or 0),
+            data_added_bytes=int(summary.get("data_added") or 0),
+            file_count=int(summary.get("total_files_processed") or 0),
+            # restic exit 3: some files could not be read. A result that arrives later
+            # corrects these values.
+            complete=result.get("restic_exit_code") != 3,
+            unreadable_count=unreadable if isinstance(unreadable, int) else 0,
+            definition_version_id=_uuid(str(params.get("definition_version_id") or "")),
+            downtime_ms=downtime if isinstance(downtime, int) else None,
+            status=CopyStatus.META_PENDING.value,
+            created_at=now,
+            definition_only=bool(params.get("definition_only")),
+            restore_id=op.restore_id,
+            migration_id=op.migration_id,
+        )
 
     async def purge(self, now: datetime | None = None) -> int:
         """Final backup operations older than the retention, with their steps and logs
-        (copies stay: their operation link becomes null)."""
+        (copies stay: their operation link becomes null). The backups of a migration go with it
+        (:meth:`ferryway_central.migration.service.MigrationService.purge`)."""
         now = now or utcnow()
         cutoff = now - m.RETENTION
         async with self.runtime.session_factory() as db:
@@ -2376,6 +2419,7 @@ class BackupService:
                 await db.scalars(
                     select(Operation.id).where(
                         Operation.type == m.TYPE_BACKUP,
+                        Operation.migration_id.is_(None),
                         Operation.status.in_(m.FINAL),
                         Operation.finished_at < cutoff,
                     )
