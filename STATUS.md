@@ -199,7 +199,8 @@ Merged into `main` on 22 Dec, not pushed: `v0-notices`, `v0-portainer239`, `v0-f
   stale hold, which refuses backups and in-place stops until the daily prune or an agent restart.
 
 ## Slowness under load (22 Dec, `fix-stall`)
-The waits that ran out on a loaded machine (the "open" stalls below) had these causes:
+The main causes of the waits that ran out on a loaded machine (the "open" stalls below) were
+found; one failure stays unexplained (`test_cancel_before_the_portainer_create_wins`, below):
 
 - **Tests kept old applications alive.** SQLAlchemy caches compiled statements on the mapped
   classes, and the PostgreSQL dialect its reflection queries, per engine; each test makes an
@@ -212,7 +213,9 @@ The waits that ran out on a loaded machine (the "open" stalls below) had these c
   checks now use `read_session`; the queue opens after the `COMMIT`. A session's last use is
   written at most once a minute.
 - **Idle sweeps took the write lock** every few seconds, and Portainer matching before every
-  definition read (product). They read first and write only when there is something to do.
+  definition read (product). They read first and write only when there is something to do. Three
+  places were missed by the branch and fixed after it: the two alert checks of every minute
+  (stacks on two nodes, operations without an outcome) and the look after each check of a plan.
 - **File work on the event loop** (product): the time zone check read about 500 files at each
   call; the key files were synced there. Now read once at start, and written in a thread.
 
@@ -236,7 +239,8 @@ Full runs, 2 workers, 6 busy processes beside them and other work on the machine
 
 - The load was a little lower in the runs after, and part of the gain on SQLite is not the
   product: `/tmp` of the test container is now in memory, so a commit no longer waits for the
-  disk (1229 s of commits before, 61 s after). The product still syncs every commit.
+  disk (1229 s of commits before, 61 s after). The product still syncs every commit. Open: no
+  run after the fixes with `/tmp` on disk, so the product's own share is not measured.
 - The 10 failures before were all waits that ran out. In the failing wait, 5 had a full
   collection of 3.3 to 7.1 s, 3 had only queues at the write lock (5.9 to 17 s in all) and short
   stops of the loop. `test_in_place_data_failure_restarts_the_stack` was the queue's own 5 s limit
@@ -255,7 +259,8 @@ Still open:
   (`ReadOnlyTransactionError`): new GET routes must use `write_session` to record something.
 
 ## Merged `main` (22 Dec, 8b09298)
-- py-lint and go-test clean, web-test 289 passed; the generated files (notices, `codes.json`,
+- py-lint and go-test clean, web-test 289 passed (`mrg-web-test.log`, this tree; the last run on
+  the branch had 288 passed and 1 failed, below); the generated files (notices, `codes.json`,
   alert catalog) are up to date. Not run on the merged tree: the full Python suites, images, e2e,
   e2e-ui.
 - The touched Python test files, with the secrets and inventory files (real restic, 2 workers,
@@ -268,7 +273,10 @@ Still open:
     definition read did not arrive within 5 s; nothing measured that run. With the stall probe the
     test then passed 4 of 4 on `main` (that wait: about 1 s). In turns with `fix-stall`
     it cost the same (28–38 s on `main`, 29–35 s on `fix-stall`), so the merge did not make it
-    slower. Limit unchanged; `test_restores.py` has no fully green run on the merged tree yet.
+    slower. Limit unchanged; `test_restores.py` had no fully green run on the merged tree then.
+  - Same investigation: on the `fix-remnant` branch (22 Dec, 2 workers), 1 failed, 132 passed, 2
+    skipped: `test_restores.py::test_name_conflict_after_a_lost_create_adopts_the_stack`, which
+    passed alone. Cause not recorded. Both tests lose the answer of a Portainer create.
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
@@ -390,7 +398,7 @@ Failures in the first runs:
   repository metadata, GET crawl as admin and observer; definition canaries in both stacks the
   P13 restores move (arrival checked); browser DOM, field values and storages after the wizards
   and dialogs of the browser test. No leak found.
-- P18: `./dev ui-codes` → `web/src/i18n/codes.json` (67 namespaces, 706 codes, every API error
+- P18: `./dev ui-codes` → `web/src/i18n/codes.json` (70 namespaces, 757 codes, every API error
   code included) from the central's and the agent's source, checked code by code against both
   catalogs; Italian-equal-to-English check with an allow list. Texts written for the codes
   without one: operation failure reasons, restore refusals, backup warnings, the node's refusals
@@ -442,6 +450,14 @@ New (22 Dec):
     Default: added.
 13. Disabling a destination no longer checks its saved settings again, so one whose settings are no
     longer valid can still be disabled and removed. Default: accepted (edits and re-enabling check).
+14. A stack removed from the node it left and created again there under the same name (`compose
+    down`, then `up`) counts as a new stack: no alert that it runs on two nodes. Default proposed:
+    a critical alert, no automatic stop (it may be wanted). Not built.
+15. The Go libraries inside restic, rclone and Docker Compose: declared as not listed. Default: add
+    the list and the licence texts before publishing the images.
+16. An operation the node refuses as busy for 30 minutes (a stop on the old node, the checks of a
+    restore plan, "start anyway") fails with `node_busy`. Default: 30 minutes, the limit already
+    used for the node's lock.
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the
@@ -461,7 +477,9 @@ Still open from 14–15 Dec:
   generated by `./dev notices` from the lock files, stale check in `./dev test`; licence texts
   of restic, rclone, Compose (`deploy/licenses/`), of the npm packages and of the Go modules
   inside both images (`/usr/share/doc/ferryway/`). Open: the native libraries bundled by the
-  `psycopg-binary` wheel ship without licence texts (owner question).
+  `psycopg-binary` wheel ship without licence texts (owner question). Open too, and declared in
+  the notices: the Go libraries compiled into restic, rclone and Docker Compose are not listed;
+  the list (`go version -m`) and their licence texts come before any image is published.
 - README, `docs/` (architecture, security, recovery), user manual, installation guide. Written
   stage by stage, final pass in stage 12.
 - Landing-page content and graphics brief: local only, never pushed.
