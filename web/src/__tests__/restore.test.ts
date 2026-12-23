@@ -307,6 +307,85 @@ describe("restore progress", () => {
   });
 });
 
+describe("restore progress, after the end and on failures of the page itself", () => {
+  const CLAIM = "0190a0b2-0000-7000-8000-0000000000e1";
+  const CHILD = "0190a0b2-0000-7000-8000-0000000000e2";
+  const claim = { id: CLAIM, node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "remnant", restore_id: PLAN, origin_unreachable: false, detail: null, stopped_at: null, created_at: "2026-12-10T10:00:00Z" };
+  const moved = restore({ state: "started", run_state: "succeeded", mode: "full_stack", switched_at: "2026-12-10T10:00:00Z" });
+
+  it("lets an administrator forget what was left on the original node", async () => {
+    const api = mockApi({
+      [`GET /restores/${PLAN}`]: { body: moved },
+      [`GET /stacks/${STACK}/claims`]: { body: { claims: [claim], history: [] } },
+      [`POST /stacks/${STACK}/claims/${CLAIM}/forget`]: { body: { state: "forgotten" } },
+    });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    const button = wrapper.get('[data-testid="forget-remnant"]');
+    expect(button.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="remnants"] input').setValue("app-example");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    await flushPromises();
+    expect(api.find("POST", `/stacks/${STACK}/claims/${CLAIM}/forget`)[0]?.body).toEqual({ name: "app-example" });
+  });
+
+  it("clears a loading error once the page loads again, and asks again for what is still missing", async () => {
+    vi.useFakeTimers();
+    try {
+      let answers = 0;
+      const api = mockApi({
+        [`GET /restores/${PLAN}`]: { body: moved },
+        [`GET /stacks/${STACK}/claims`]: () => (++answers === 1 ? { status: 500, body: {} } : { body: { claims: [claim], history: [] } }),
+      });
+      const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="remnants"]').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(2100);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="remnants"]').exists()).toBe(true);
+      const calls = api.find("GET", `/stacks/${STACK}/claims`);
+      expect(calls[1]?.headers["x-ferryway-background"]).toBe("1");
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(api.find("GET", `/stacks/${STACK}/claims`)).toHaveLength(2);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a node operation with an unknown outcome, with typed name and code; observers cannot", async () => {
+    const stuck = restore({ state: "started", run_state: "running", step: "data",
+      children: [{ id: CHILD, type: "restore.data", state: "unknown", node_id: NODE_A, failure_reason: null, progress: null },
+        { id: COPY, type: "backup", state: "unknown", node_id: NODE_A, failure_reason: null, progress: null }] });
+    const api = mockApi({
+      [`GET /restores/${PLAN}`]: { body: stuck },
+      [`POST /restores/${PLAN}/children/${CHILD}/close`]: { body: { state: "failed" } },
+    });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    // The safety copy is a backup: it is closed from its own Activity page.
+    expect(wrapper.findAll('[data-testid="close-child"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="close-child"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="typed-name"]').setValue("app-example");
+    wrapper.get('[data-testid="typed-submit"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    await wrapper.get('[data-testid="totp-input"]').setValue("123456");
+    wrapper.get('[data-testid="stepup-submit"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    const call = api.find("POST", `/restores/${PLAN}/children/${CHILD}/close`)[0];
+    expect(call?.body).toEqual({ name: "app-example" });
+    expect(call?.headers["x-ferryway-totp"]).toBe("123456");
+    wrapper.unmount();
+    const obs = await mountAs(RestoreProgressView, OBSERVER, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(obs.wrapper.find('[data-testid="close-child"]').exists()).toBe(false);
+  });
+});
+
 describe("restore cancel and route", () => {
   const live = { state: "started" as const, run_state: "running", mode: "full_stack" as const };
 

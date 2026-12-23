@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import StepUpDialog from "@/components/StepUpDialog.vue";
+import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -13,7 +14,7 @@ import { ApiError } from "@/api/client";
 import { errorKey } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import { usePolling } from "@/lib/polling";
-import { canCancel, canSwitchRoute, failureActions, isLive, portainerErrorKey, restoresApi, type RestoreDetail, type StackClaim } from "@/lib/restores";
+import { canCancel, canSwitchRoute, failureActions, isLive, portainerErrorKey, restoresApi, type RestoreChild, type RestoreDetail, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
 const { t, locale } = useI18n();
@@ -22,24 +23,33 @@ const router = useRouter();
 const auth = useAuthStore();
 const restore = ref<RestoreDetail | null>(null);
 const claims = ref<StackClaim[]>([]);
+/** Why an action failed. */
 const error = ref("");
+/** Why the last automatic load failed; gone with the next one that works. */
+const loadError = ref("");
 const typed = ref("");
 const anywayOpen = ref(false);
 /** Why the central refused "start anyway" (the arrival node still runs it, or cannot tell). */
 const anywayRefused = ref("");
 const id = computed(() => String(route.params.id));
 
-let force = false;
+/** Loads go on until a finished restore and what it left behind were both read. */
+let settled = false;
 const { refresh } = usePolling(async ({ background }) => {
-  if (restore.value && !isLive(restore.value) && !force) return;
-  force = false;
+  if (settled && background) return;
+  settled = false;
   try {
-    restore.value = await restoresApi.get(id.value, { background });
-    if (restore.value.mode === "full_stack" && !isLive(restore.value)) {
-      claims.value = (await restoresApi.claims(restore.value.stack_id)).claims.filter((c) => c.restore_id === restore.value?.id);
+    const r = await restoresApi.get(id.value, { background });
+    restore.value = r;
+    if (!isLive(r)) {
+      if (r.mode === "full_stack") {
+        claims.value = (await restoresApi.claims(r.stack_id, { background })).claims.filter((c) => c.restore_id === r.id);
+      }
+      settled = true;
     }
+    loadError.value = "";
   } catch (err) {
-    error.value = t(errorKey(err, "restore"));
+    loadError.value = t(errorKey(err, "restore"));
   }
 }, 2000);
 
@@ -52,13 +62,12 @@ const portainerError = computed(() => {
 });
 const actions = computed(() => (restore.value && auth.isAdmin ? failureActions(restore.value) : []));
 const tone = (s: string) =>
-  s === "done" || s === "succeeded" ? "success" : s === "failed" ? "danger" : s === "running" ? "info" : "neutral";
+  s === "done" || s === "succeeded" ? "success" : s === "failed" ? "danger" : s === "running" ? "info" : s === "unknown" ? "warning" : "neutral";
 
 async function act(fn: () => Promise<unknown>) {
   error.value = "";
   try {
     await fn();
-    force = true;
     await refresh();
   } catch (err) {
     error.value = t(errorKey(err, "restore"));
@@ -89,6 +98,26 @@ async function startAnyway(code: string) {
   }
 }
 
+/** Closing a node operation whose outcome is unknown: typed name, then a code. The safety copy
+ * is a backup and is closed from its own Activity page. */
+const childToClose = ref("");
+const closeTypedOpen = ref(false);
+const closeCodeOpen = ref(false);
+let closeName = "";
+const canCloseChild = (c: RestoreChild) => auth.isAdmin && c.state === "unknown" && c.type !== "backup";
+function askClose(c: RestoreChild) {
+  childToClose.value = c.id;
+  closeTypedOpen.value = true;
+}
+function onCloseTyped(name: string) {
+  closeName = name;
+  closeTypedOpen.value = false;
+  closeCodeOpen.value = true;
+}
+async function closeChild(code: string) {
+  await restoresApi.closeChild(id.value, childToClose.value, closeName, code);
+}
+
 async function forget(claim: StackClaim) {
   if (!restore.value) return;
   await act(() => restoresApi.forgetClaim(restore.value!.stack_id, claim.id, typed.value));
@@ -103,6 +132,7 @@ async function forget(claim: StackClaim) {
     </header>
     <p class="text-sm">{{ t(`restore.modes.${restore.mode}`) }} — {{ restore.target_node_name }}</p>
     <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
+    <UiAlert v-if="loadError" variant="error" data-testid="load-error">{{ loadError }}</UiAlert>
     <UiAlert v-if="restore.failure_reason" variant="error" data-testid="failure">
       {{ t(`restore.failures.${restore.failure_reason}`) }}
       <span v-if="restore.data_written && restore.mode !== 'new_volumes' && restore.failure_reason === 'data_failed'"> {{ t("restore.progress.partial") }}</span>
@@ -141,6 +171,7 @@ async function forget(claim: StackClaim) {
           <UiBadge :tone="tone(c.state)">{{ t(`restore.states.${c.state}`) }}</UiBadge>
           <RouterLink :to="`/activity/${c.id}`" class="text-primary hover:underline">{{ t(`restore.childTypes.${c.type.replaceAll('.', '_')}`) }}</RouterLink>
           <span v-if="c.progress?.percent !== undefined && c.progress.percent >= 0">{{ c.progress.percent }}%</span>
+          <UiButton v-if="canCloseChild(c)" size="sm" variant="danger" data-testid="close-child" @click="askClose(c)">{{ t("restore.progress.closeChild") }}</UiButton>
         </li>
       </ul>
     </section>
@@ -153,17 +184,18 @@ async function forget(claim: StackClaim) {
       <div v-if="claims.length" class="space-y-2" data-testid="remnants">
         <h2 class="text-lg font-semibold">{{ t("restore.progress.remnants") }}</h2>
         <p class="text-sm">{{ t("restore.progress.remnantHelp") }}</p>
+        <UiInput v-if="auth.isAdmin" v-model="typed" :label="t('restore.wizard.typeName')" autocomplete="off" />
         <ul class="text-sm">
           <li v-for="cl in claims" :key="cl.id">
             {{ cl.node_name }}: {{ (cl.detail?.containers ?? []).map((x) => x.name).join(", ") || cl.key }}
-            <UiButton v-if="auth.isAdmin" size="sm" variant="ghost" :disabled="typed !== restore.stack_name" @click="forget(cl)">{{ t("restore.progress.forget") }}</UiButton>
+            <UiButton v-if="auth.isAdmin" size="sm" variant="ghost" data-testid="forget-remnant" :disabled="typed !== restore.stack_name" @click="forget(cl)">{{ t("restore.progress.forget") }}</UiButton>
           </li>
         </ul>
       </div>
     </section>
 
     <section v-if="actions.length || (auth.isAdmin && canCancel(restore))" class="space-y-2" data-testid="restore-actions">
-      <UiInput v-if="actions.includes('startAnyway') || claims.length" v-model="typed" :label="t('restore.wizard.typeName')" autocomplete="off" />
+      <UiInput v-if="actions.includes('startAnyway')" v-model="typed" :label="t('restore.wizard.typeName')" autocomplete="off" />
       <UiAlert v-if="anywayRefused" variant="warning" data-testid="start-anyway-refused">{{ anywayRefused }}</UiAlert>
       <div class="flex flex-wrap gap-2">
         <UiButton v-if="actions.includes('undo')" data-testid="action-undo" @click="again('undo')">{{ t("restore.actions.undo") }}</UiButton>
@@ -190,6 +222,26 @@ async function forget(claim: StackClaim) {
       danger
       @done="act(async () => undefined)"
     />
+    <TypedNameDialog
+      v-if="restore.stack_name"
+      v-model:open="closeTypedOpen"
+      :name="restore.stack_name"
+      :title="t('activity.close.title')"
+      :description="t('restore.progress.closeChildText')"
+      :typed-label="t('activity.close.label', { name: restore.stack_name })"
+      :mismatch-text="t('activity.close.mismatch', { name: restore.stack_name })"
+      :confirm-label="t('restore.progress.closeChild')"
+      @confirm="onCloseTyped"
+    />
+    <StepUpDialog
+      v-model:open="closeCodeOpen"
+      :summary="t('activity.close.summary')"
+      :action="closeChild"
+      :confirm-label="t('restore.progress.closeChild')"
+      error-context="restore"
+      danger
+      @done="act(async () => undefined)"
+    />
   </section>
-  <UiAlert v-else-if="error" variant="error">{{ error }}</UiAlert>
+  <UiAlert v-else-if="loadError" variant="error">{{ loadError }}</UiAlert>
 </template>

@@ -2694,6 +2694,7 @@ const en = {
       createdObjects: "Created on the node: {names}",
       cancel: "Cancel the restore",
       closeChild: "Close as failed",
+      closeChildText: "The node has not reported the outcome of this operation. Close it only if you know it ended (for example the node was reinstalled): the restore then continues as after a failure of this step.",
     },
     actions: {
       undo: "Restore the safety copy",

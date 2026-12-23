@@ -144,6 +144,9 @@ export const restoresApi = {
   route: (id: string) => request<{ state: string }>("POST", `/restores/${encodeURIComponent(id)}/route`, { body: { route: "agent" } }),
   startAnyway: (id: string, name: string, totp: string) =>
     request<{ operation_id: string }>("POST", `/restores/${encodeURIComponent(id)}/start-anyway`, { body: { name }, totp }),
+  /** Closes an operation on a node whose outcome is unknown as failed; the restore goes on from there. */
+  closeChild: (id: string, operationId: string, name: string, totp: string) =>
+    request<{ state: string }>("POST", `/restores/${encodeURIComponent(id)}/children/${encodeURIComponent(operationId)}/close`, { body: { name }, totp }),
   retry: (id: string) => request<{ restore_id: string }>("POST", `/restores/${encodeURIComponent(id)}/retry`),
   undo: (id: string) => request<{ restore_id: string }>("POST", `/restores/${encodeURIComponent(id)}/undo`),
   claims: (stackId: string, opts: { background?: boolean } = {}) =>

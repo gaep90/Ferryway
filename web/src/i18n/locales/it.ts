@@ -2693,6 +2693,7 @@ const it: MessageSchema = {
       createdObjects: "Creati sul nodo: {names}",
       cancel: "Annulla il ripristino",
       closeChild: "Chiudi come fallita",
+      closeChildText: "Il nodo non ha comunicato l'esito di questa operazione. Chiudila solo se sai che è terminata (per esempio il nodo è stato reinstallato): il ripristino prosegue come dopo un errore in questo passo.",
     },
     actions: {
       undo: "Ripristina la copia di sicurezza",
