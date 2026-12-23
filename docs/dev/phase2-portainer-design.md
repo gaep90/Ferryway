@@ -41,8 +41,8 @@ Two builders can start from it: **builder 1** Part 1 (migration routes), **build
 **Built in the central:** the gates and the choice of the route (`migration/routes.py`, tests in
 `test_migration_routes.py`); the Git updates of 1.3 (`portainer/updates.py`, tests in
 `test_portainer_updates.py` and `test_restore_updates.py`); the route `portainer_move` of 1.6
-(`migration/move.py`, tests in `test_migration_move.py`). **Proven end to end** on a real Portainer 2.45.5 and 2.39.9
-(`tests/e2e/routes.py`, 1.8).
+(`migration/move.py`, tests in `test_migration_move.py`). **Proven end to end** on a real
+Portainer 2.45.5 and 2.39.9 (`tests/e2e/routes.py`, 1.8).
 
 ## 1.1 What Portainer's migrate call does
 
