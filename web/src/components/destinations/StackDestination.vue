@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { HardDrive } from "@lucide/vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { ApiError, StepUpError } from "@/api/client";
@@ -12,6 +12,8 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { destinationErrorKey, oldCopiesErrorKey } from "@/lib/destinations";
+import { MAINTENANCE_POLL_MS } from "@/lib/maintenance";
+import { type PollRun, usePolling } from "@/lib/polling";
 
 /** The one destination of a stack (owner decision: several destinations, one per stack), and
  * the state of its repository there. When the stack has copies, a change asks each time
@@ -33,6 +35,7 @@ const copies = ref(0);
 const changeOperation = ref<string | null>(null);
 const keptElsewhere = ref<KeptElsewhere[]>([]);
 const loaded = ref(false);
+const loadError = ref("");
 const busy = ref(false);
 const message = ref<{ ok: boolean; text: string } | null>(null);
 // Nothing chosen beforehand: the administrator chooses each time (owner decision of 11 Dec).
@@ -53,26 +56,30 @@ watch(chosen, () => {
   nameError.value = "";
 });
 
-async function load() {
+async function load(run: PollRun = { background: false }) {
+  const { background } = run;
   try {
     const [list, link, repos] = await Promise.all([
-      destinationsApi.list(),
-      destinationsApi.stackDestination(props.stackId),
-      destinationsApi.repositories({ stack_id: props.stackId }),
+      destinationsApi.list({ background }),
+      destinationsApi.stackDestination(props.stackId, { background }),
+      destinationsApi.repositories({ stack_id: props.stackId }, { background }),
     ]);
     destinations.value = list.filter((d) => d.role === "primary");
+    // A destination picked but not saved yet stays picked while the page refreshes.
+    const picked = background && chosen.value !== (current.value ?? "");
     current.value = link.destination_id;
-    chosen.value = link.destination_id ?? "";
+    if (!picked) chosen.value = link.destination_id ?? "";
     copies.value = link.copies ?? 0;
     changeOperation.value = link.change_operation_id ?? null;
     keptElsewhere.value = link.kept_elsewhere ?? [];
     repository.value = repos.find((r) => r.destination_id === link.destination_id) ?? null;
     loaded.value = true;
+    loadError.value = "";
   } catch (err) {
-    message.value = { ok: false, text: t(destinationErrorKey(err)) };
+    loadError.value = t(destinationErrorKey(err));
   }
 }
-onMounted(load);
+usePolling(load, MAINTENANCE_POLL_MS);
 
 const options = computed(() => [
   ...(current.value ? [] : [{ value: "", label: t("destinations.stack.placeholder") }]),
@@ -306,6 +313,7 @@ async function createRepository() {
         </UiButton>
       </div>
     </template>
+    <UiAlert v-if="loadError && !loaded" variant="error" data-testid="stack-destination-load-error">{{ loadError }}</UiAlert>
     <UiAlert v-if="message" :variant="message.ok ? 'success' : 'error'">{{ message.text }}</UiAlert>
     <StepUpDialog
       v-model:open="stepUpOpen"

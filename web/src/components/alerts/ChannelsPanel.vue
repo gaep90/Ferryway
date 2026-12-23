@@ -85,6 +85,7 @@ async function onSaved() {
 
 async function toggle(channel: AlertChannel, enabled: boolean) {
   busy.value = channel.id;
+  error.value = "";
   try {
     const updated = await channelsApi.update(channel.id, { enabled });
     channels.value = channels.value.map((c) => (c.id === updated.id ? updated : c));

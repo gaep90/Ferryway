@@ -21,6 +21,7 @@ const message = ref<{ ok: boolean; text: string } | null>(null);
 
 const VALUES: Record<DatabaseChoice, boolean | null> = { auto: null, yes: true, no: false };
 
+const choices = ref<HTMLFieldSetElement | null>(null);
 async function choose(next: DatabaseChoice) {
   if (next === choice.value || busy.value) return;
   busy.value = true;
@@ -37,6 +38,8 @@ async function choose(next: DatabaseChoice) {
     message.value = { ok: true, text: t("stack.settings.saved") };
   } catch (err) {
     message.value = { ok: false, text: t(errorKey(err)) };
+    // The browser already moved the mark: put it back on the choice that is still valid.
+    for (const el of choices.value?.querySelectorAll("input") ?? []) el.checked = el.value === choice.value;
   } finally {
     busy.value = false;
   }
@@ -66,7 +69,7 @@ const options = computed(() => [
         {{ t("stack.settings.detected", { value: detected ? t("stack.settings.yes") : t("stack.settings.no") }) }}
       </p>
     </div>
-    <fieldset v-if="admin" class="space-y-2" :disabled="busy">
+    <fieldset v-if="admin" ref="choices" class="space-y-2" :disabled="busy">
       <legend class="sr-only">{{ t("stack.settings.database") }}</legend>
       <label v-for="o in options" :key="o.value" class="flex items-start gap-2 text-sm">
         <input

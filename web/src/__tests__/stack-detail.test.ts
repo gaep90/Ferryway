@@ -219,6 +219,16 @@ describe("stack page: definition state and roles", () => {
     w.unmount();
   });
 
+  it("puts the mark back on the valid choice when a change is refused", async () => {
+    detailApi(COMPOSE_DETAIL, { [`PATCH ${BASE}`]: { status: 500, body: {} } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="tab-settings"]').trigger("click");
+    await w.get('[data-testid="database-no"]').setValue(true);
+    await flushPromises();
+    expect((w.get('[data-testid="database-auto"]').element as HTMLInputElement).checked).toBe(true);
+    w.unmount();
+  });
+
   it("sets the database flag and resets it to automatic", async () => {
     const api = detailApi(COMPOSE_DETAIL, { [`PATCH ${BASE}`]: { status: 204 } });
     const { wrapper: w } = await mountAs(ADMIN);

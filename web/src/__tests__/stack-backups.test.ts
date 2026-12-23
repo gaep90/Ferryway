@@ -93,6 +93,28 @@ describe("stack page: backups", () => {
     w.unmount();
   });
 
+  it("leaves a typed downtime limit alone while the page refreshes", async () => {
+    // The stack is read again every few seconds: a new object each time, with the same values.
+    api({ [`GET ${BASE}`]: () => ({ body: { ...STACK } }) });
+    const { wrapper: w } = await openBackups(ADMIN);
+    await w.get('[data-testid="tab-settings"]').trigger("click");
+    await w.get('[data-testid="backup-downtime"]').setValue("45");
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect((w.get('[data-testid="backup-downtime"]').element as HTMLInputElement).value).toBe("45");
+    w.unmount();
+  });
+
+  it("refreshes in the background only, so an unattended page signs out", async () => {
+    const mock = api({ [`GET ${BASE}`]: () => ({ body: { ...STACK } }) });
+    const { wrapper: w } = await openBackups(ADMIN);
+    const before = mock.calls.length;
+    await vi.advanceTimersByTimeAsync(21_000);
+    const later = mock.calls.slice(before);
+    expect(later.length).toBeGreaterThan(3);
+    expect(later.filter((c) => c.headers["x-ferryway-background"] !== "1").map((c) => c.path)).toEqual([]);
+    w.unmount();
+  });
+
   it("says when the backup is queued and explains a refusal", async () => {
     api({
       [`POST ${BASE}/backup`]: [

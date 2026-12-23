@@ -28,7 +28,7 @@ const loadError = ref("");
 
 async function load(run: PollRun = { background: false }) {
   try {
-    const [r, u] = await Promise.all([maintenanceApi.repositories({ background: run.background }), maintenanceApi.unknown()]);
+    const [r, u] = await Promise.all([maintenanceApi.repositories({ background: run.background }), maintenanceApi.unknown({ background: run.background })]);
     rows.value = r;
     unknown.value = u.filter((x) => x.state === "open" || x.state === "acknowledged");
     loadError.value = "";
@@ -73,15 +73,20 @@ const anyToVerify = computed(() => rows.value?.some((r) => r.to_verify) ?? false
 
 const message = ref("");
 const error = ref("");
-async function run(action: () => Promise<unknown>) {
+const busy = ref(false);
+async function run(action: () => Promise<unknown>, done = "maintenance.repositories.started") {
+  if (busy.value) return;
+  busy.value = true;
   message.value = "";
   error.value = "";
   try {
     await action();
-    message.value = t("maintenance.repositories.started");
+    message.value = done ? t(done) : "";
     await refresh();
   } catch (err) {
     error.value = t(maintenanceErrorKey(err));
+  } finally {
+    busy.value = false;
   }
 }
 
@@ -110,6 +115,8 @@ let typedName = "";
 let refused = false;
 function askDelete(u: UnknownSnapshot) {
   deleteTarget.value = u;
+  error.value = "";
+  message.value = "";
   typedOpen.value = true;
 }
 function onTyped(name: string) {
@@ -172,6 +179,9 @@ const deleteSummary = computed(() =>
             <td class="px-4 py-2.5">{{ title(r) }}</td>
             <td class="px-4 py-2.5">
               <UiBadge v-if="r.to_verify" tone="danger" :icon="ShieldAlert" data-testid="repo-to-verify">{{ t("maintenance.repositories.toVerify") }}</UiBadge>
+              <UiBadge v-else-if="r.status && r.status !== 'ready'" :tone="r.status === 'missing' ? 'warning' : 'danger'" :icon="TriangleAlert">
+                {{ t(`destinations.repositories.statuses.${r.status}`) }}
+              </UiBadge>
               <UiBadge v-else tone="success" :icon="CircleCheck">{{ t("maintenance.repositories.ready") }}</UiBadge>
             </td>
             <td class="px-4 py-2.5">
@@ -190,13 +200,13 @@ const deleteSummary = computed(() =>
             </td>
             <td v-if="admin" class="space-x-1 px-4 py-2.5 whitespace-nowrap">
               <template v-if="r.repository_id">
-                <UiButton size="sm" variant="ghost" :data-testid="`repo-check-${r.stack_name}`" @click="run(() => maintenanceApi.check(r.repository_id!, false))">
+                <UiButton size="sm" variant="ghost" :disabled="busy" :data-testid="`repo-check-${r.stack_name}`" @click="run(() => maintenanceApi.check(r.repository_id!, false))">
                   {{ t("maintenance.repositories.checkNow") }}
                 </UiButton>
-                <UiButton size="sm" variant="ghost" :data-testid="`repo-check-all-${r.stack_name}`" @click="run(() => maintenanceApi.check(r.repository_id!, true))">
+                <UiButton size="sm" variant="ghost" :disabled="busy" :data-testid="`repo-check-all-${r.stack_name}`" @click="run(() => maintenanceApi.check(r.repository_id!, true))">
                   {{ t("maintenance.repositories.checkAll") }}
                 </UiButton>
-                <UiButton size="sm" variant="ghost" :data-testid="`repo-prune-${r.stack_name}`" @click="askPrune(r)">
+                <UiButton size="sm" variant="ghost" :disabled="busy" :data-testid="`repo-prune-${r.stack_name}`" @click="askPrune(r)">
                   {{ t("maintenance.repositories.pruneNow") }}
                 </UiButton>
               </template>
@@ -231,7 +241,7 @@ const deleteSummary = computed(() =>
               <td class="py-1 pr-3 break-all">{{ u.tags.join(", ") }}</td>
               <td class="py-1 pr-3">{{ t(`maintenance.unknown.states.${u.state}`) }}</td>
               <td v-if="admin" class="space-x-1 py-1 whitespace-nowrap">
-                <UiButton v-if="u.state === 'open'" size="sm" variant="ghost" :data-testid="`unknown-ack-${u.id}`" @click="run(() => maintenanceApi.acknowledge(u.id))">
+                <UiButton v-if="u.state === 'open'" size="sm" variant="ghost" :data-testid="`unknown-ack-${u.id}`" :disabled="busy" @click="run(() => maintenanceApi.acknowledge(u.id), '')">
                   {{ t("maintenance.unknown.acknowledge") }}
                 </UiButton>
                 <UiButton size="sm" variant="ghost" :data-testid="`unknown-delete-${u.id}`" @click="askDelete(u)">

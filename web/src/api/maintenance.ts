@@ -168,8 +168,7 @@ export const maintenanceApi = {
     request<OperationStarted>("POST", `/repositories/${repositoryId}/prune`, {
       body: { force, ...(name ? { name } : {}) },
     }),
-  unknown: (repositoryId?: string) =>
-    request<UnknownSnapshot[]>("GET", "/unknown-snapshots", { query: { repository_id: repositoryId } }),
+  unknown: (opts: Bg = {}) => request<UnknownSnapshot[]>("GET", "/unknown-snapshots", { background: opts.background }),
   acknowledge: (id: string) => request<UnknownSnapshot>("POST", `/unknown-snapshots/${id}/acknowledge`),
   deleteUnknown: (id: string, name: string, totp: string) =>
     request<OperationStarted>("DELETE", `/unknown-snapshots/${id}`, { body: { name }, totp }),

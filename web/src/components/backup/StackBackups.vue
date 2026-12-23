@@ -35,7 +35,7 @@ async function load(run: PollRun = { background: false }) {
     loadError.value = "";
     // The estimate goes with "back up now" (admin only).
     if (props.admin && (!run.background || estimate.value === null)) {
-      estimate.value = await backupApi.estimate(props.stack.id).catch(() => null);
+      estimate.value = await backupApi.estimate(props.stack.id, { background: run.background }).catch(() => null);
     }
   } catch (err) {
     loadError.value = t(backupErrorKey(err));
@@ -43,7 +43,8 @@ async function load(run: PollRun = { background: false }) {
 }
 const { refresh } = usePolling(load, BACKUP_POLL_MS);
 watch(
-  () => [props.stack.id, props.stack.max_downtime_minutes],
+  // One getter per value: an array built inside a getter would be new at every refresh.
+  [() => props.stack.id, () => props.stack.max_downtime_minutes],
   () => {
     estimate.value = null;
     void refresh();

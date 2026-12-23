@@ -119,7 +119,7 @@ export interface ForgetResult {
 const path = (id: string) => `/destinations/${encodeURIComponent(id)}`;
 
 export const destinationsApi = {
-  list: () => request<Destination[]>("GET", "/destinations"),
+  list: (opts: { background?: boolean } = {}) => request<Destination[]>("GET", "/destinations", { background: opts.background }),
   /** Runs the add-destination test on a form; nothing is saved. */
   testForm: (body: DestinationForm) => request<TestResult>("POST", "/destinations/test", { body }),
   create: (body: DestinationInput, totp: string) => request<Destination>("POST", "/destinations", { body, totp }),
@@ -131,14 +131,14 @@ export const destinationsApi = {
   forget: (id: string, name: string, totp: string) =>
     request<ForgetResult>("POST", `${path(id)}/forget`, { body: { name }, totp }),
   test: (id: string) => request<TestResult>("POST", `${path(id)}/test`),
-  repositories: (query: { destination_id?: string; stack_id?: string } = {}) =>
-    request<Repository[]>("GET", "/repositories", { query }),
+  repositories: (query: { destination_id?: string; stack_id?: string } = {}, opts: { background?: boolean } = {}) =>
+    request<Repository[]>("GET", "/repositories", { query, background: opts.background }),
   createRepository: (stackId: string) =>
     request<{ repository: Repository; created: boolean; message: string | null }>("POST", "/repositories", {
       body: { stack_id: stackId },
     }),
-  stackDestination: (stackId: string) =>
-    request<StackDestination>("GET", `/stacks/${encodeURIComponent(stackId)}/destination`),
+  stackDestination: (stackId: string, opts: { background?: boolean } = {}) =>
+    request<StackDestination>("GET", `/stacks/${encodeURIComponent(stackId)}/destination`, { background: opts.background }),
   setStackDestination: (stackId: string, destinationId: string, keepCopies = false) =>
     request<StackDestination>("PUT", `/stacks/${encodeURIComponent(stackId)}/destination`, {
       body: keepCopies ? { destination_id: destinationId, keep_copies: true } : { destination_id: destinationId },

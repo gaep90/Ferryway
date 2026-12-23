@@ -128,17 +128,20 @@ type Shown =
 const shown = ref<Shown | null>(null);
 const shownError = ref("");
 const loadingShown = ref(false);
+let shownRun = 0; // only the newest request may answer
 
 async function view(version: number) {
   shown.value = null;
   shownError.value = "";
   loadingShown.value = true;
+  const run = ++shownRun;
   try {
-    shown.value = { mode: "view", version, content: await definitionsApi.view(props.stack.id, version) };
+    const content = await definitionsApi.view(props.stack.id, version);
+    if (run === shownRun) shown.value = { mode: "view", version, content };
   } catch (err) {
-    shownError.value = t(errorKey(err));
+    if (run === shownRun) shownError.value = t(errorKey(err));
   } finally {
-    loadingShown.value = false;
+    if (run === shownRun) loadingShown.value = false;
   }
 }
 
@@ -154,13 +157,15 @@ async function compare(version: number, against: number | null = previousOf(vers
   shown.value = null;
   shownError.value = "";
   loadingShown.value = true;
+  const run = ++shownRun;
   compareAgainst.value = String(against);
   try {
-    shown.value = { mode: "diff", version, against, diff: await definitionsApi.diff(props.stack.id, version, against) };
+    const diff = await definitionsApi.diff(props.stack.id, version, against);
+    if (run === shownRun) shown.value = { mode: "diff", version, against, diff };
   } catch (err) {
-    shownError.value = t(errorKey(err));
+    if (run === shownRun) shownError.value = t(errorKey(err));
   } finally {
-    loadingShown.value = false;
+    if (run === shownRun) loadingShown.value = false;
   }
 }
 

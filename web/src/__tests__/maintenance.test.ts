@@ -210,6 +210,58 @@ const REPOS: RepositoryMaintenance[] = [
   },
 ];
 
+describe("stack page: retention, a stack with its own rules", () => {
+  const own: StackRetention = { ...RETENTION, source: "stack", policy: { keep_last: 3, daily: 0, weekly: 2, monthly: 0, yearly: 0 } };
+
+  it("opens with the stack's rules, not with the installation default", async () => {
+    const { wrapper: w } = await openRetention(ADMIN, { [`GET ${BASE}/retention`]: { body: own } });
+    expect((w.get('[data-testid="retention-use-default"]').element as HTMLInputElement).checked).toBe(false);
+    expect((w.get('[data-testid="retention-keep_last"]').element as HTMLInputElement).value).toBe("3");
+    w.unmount();
+  });
+
+  it("asks for the name when the central wants it although the preview did not", async () => {
+    const { wrapper: w } = await openRetention(ADMIN, {
+      [`GET ${BASE}/retention`]: { body: own },
+      [`PUT ${BASE}/retention`]: { status: 422, body: { code: "typed_name_required" } },
+    });
+    await typeCounts(w, { keep_last: "1" });
+    await submit(w, "retention-save");
+    expect(w.find('[data-testid="typed-name"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("shows a refused pin inside its dialog", async () => {
+    const { wrapper: w } = await openRetention(ADMIN, {
+      [`POST /copies/${COPIES[0]!.id}/pin`]: { status: 409, body: { code: "copy_gone" } },
+    });
+    await w.get(`[data-testid="copy-pin-${COPIES[0]!.id}"]`).trigger("click");
+    await submit(w, "pin-save");
+    expect(w.find('[data-testid="pin-error"]').exists()).toBe(true);
+    w.unmount();
+  });
+});
+
+describe("destinations page: repositories that are not ready", () => {
+  it("names the real state and reads everything in the background", async () => {
+    const mock = mockApi({
+      "GET /destinations": { body: [] },
+      "GET /maintenance/repositories": { body: [{ ...REPOS[0]!, status: "unreachable", to_verify: false }] },
+      "GET /unknown-snapshots": { body: [] },
+    });
+    const { wrapper: w } = await mountApp(DestinationsView, { path: "/destinations" });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    expect(w.get('[data-testid="repo-maintenance-example"]').text()).toContain("Unreachable");
+    expect(w.get('[data-testid="repo-maintenance-example"]').text()).not.toContain("Ready");
+    await vi.advanceTimersByTimeAsync(60_000);
+    const calls = mock.find("GET", "/unknown-snapshots");
+    expect(calls.length).toBeGreaterThan(1);
+    for (const c of calls.slice(1)) expect(c.headers["x-ferryway-background"]).toBe("1");
+    w.unmount();
+  });
+});
+
 describe("destinations page: maintenance of the repositories", () => {
   it("shows to verify with its explanation, the check subset and unknown copies as plain text", async () => {
     const mock = mockApi({
