@@ -12,7 +12,10 @@ round, destination change with move or keep, the recovery hold) and the fixes af
 review. Final runs (15 Dec): py-test (SQLite), Go, web, images, `./dev e2e` and `./dev e2e-ui`
 passed on 34fbf19; py-test-pg and py-test-restic passed in full on 7cdb07b after test-only
 fixes. Two first-run PostgreSQL failures have no fix and no known cause, and `./dev
-py-test-data` was not run in this pass (`STATUS.md`, "Final test results").
+py-test-data` was not run in this pass (`STATUS.md`, "Final test results"). Last full pass:
+23 Dec on 750da7d (Python with real restic, Go, web, images, `./dev e2e`, `./dev e2e-ui`,
+`./dev go-it-restore`; PostgreSQL in full on c5f8cc8 and the restore files on 750da7d), all passed
+after one outdated web test was corrected.
 
 - **Proven**: automated tests cover the whole statement and passed in the last recorded run.
 - **Partial**: automated tests cover part of the statement; the rest is listed under "Gaps".

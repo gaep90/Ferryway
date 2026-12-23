@@ -20,8 +20,10 @@ P1 and P13 proven on the second Portainer line (16 Dec, `v0-portainer239`):
 `FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e` runs stage 4 and the restore on
 Portainer CE and Agent 2.39.9 (latest 2.39 patch) and passed with no product change; the same
 part selector passed on the default 2.45.5.
-Merged into `main` on 22 Dec, not pushed: `v0-notices`, `v0-portainer239`, `v0-forget-disabled`,
-`v0-p17p18`, `fix-remnant` and `fix-stall`.
+Merged into `main` on 22 Dec: `v0-notices`, `v0-portainer239`, `v0-forget-disabled`,
+`v0-p17p18`, `fix-remnant`, `fix-stall`, the fixes of the review of `main` (25 points),
+`v0-bundled-licences` and `v0-restore-step`. Every suite passed (23 Dec, next table); **pushed**
+on 23 Dec.
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -278,6 +280,30 @@ Still open:
     skipped: `test_restores.py::test_name_conflict_after_a_lost_create_adopts_the_stack`, which
     passed alone. Cause not recorded. Both tests lose the answer of a Portainer create.
 
+## Final test results (23 Dec)
+One suite at a time on `main` 750da7d, 2 workers for the Python suites. 80fa3b5 on top of it
+changes one web test only.
+
+| Suite | Result | Wall time |
+| --- | --- | --- |
+| py-lint, go-lint, go-test | clean, passed | under 1 min |
+| py-test-restic (every Python test, SQLite, real restic) | 1424 passed, 8 skipped | 28 min 38 s |
+| PostgreSQL, the three restore test files | 123 passed | 11 min 2 s |
+| web-test | 288 passed, 1 failed (below); 289 passed on 80fa3b5 | 1 min 59 s |
+| web-build, images | built locally (not published) | 1 min 48 s |
+| e2e | passed | 35 min 44 s |
+| e2e-ui | passed (every route in English and Italian) | 4 min 20 s |
+| go-it-restore | passed; `recreate with Compose` skipped (needs `FW_IT_COMPOSE`), e2e P13 covers it | 2 min 28 s |
+
+- The web failure was an outdated test: `maintenance.test.ts` expected a lower-case reason, the
+  page capitalises it on purpose.
+- Before the last two merges, on c5f8cc8: py-test (SQLite) 1350 passed, 43 skipped; PostgreSQL in
+  full 1349 passed, 44 skipped. After them only the restore files ran again on PostgreSQL.
+- `test_lost_portainer_create_waits_before_the_arrival_stop` (22 Dec, above) passed in all of
+  these runs; the cause of its one failure is still not proven.
+- Not run: arm64 images, `py-test-data`, `go-it`, `go-integration-backup`, `go-test-race`, the
+  2.39 Portainer line on this tree (passed on 16 Dec), a real power cut during a restore step.
+
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
 workers for the Python suites. Load average 8–12 during the Python runs (other work on the
@@ -378,8 +404,7 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Full Python, e2e and e2e-ui runs on the merged `main` of 22 Dec. The Python suites run in parallel since 15 Dec (4 workers:
-   SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of about 50–55 min each).
+1. First instance on a real host, with images built locally: the host is the owner's choice.
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps:
    P17 Python-suite items (write-route crawl, migration flow, Portainer routes, destination
@@ -389,7 +414,7 @@ Failures in the first runs:
    downtime-estimate warning (needs size reads).
 4. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds: out of v0 by owner decision of
    11 Dec (folder form only; other kinds mounted on the central).
-5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
+5. Stage 12 closing: before a release, the suites not run in the pass of 23 Dec (above) and the
    e2e scenarios on the final images.
 
 ## Interrupted restore steps (`v0-restore-step`, 22 Dec)
