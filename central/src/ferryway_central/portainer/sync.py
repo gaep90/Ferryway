@@ -115,6 +115,7 @@ class PortainerSync:
         self._lock = asyncio.Lock()
         self._pending = False
         self.trigger_delay = TRIGGER_DELAY
+        self._write_locks: dict[UUID, asyncio.Lock] = {}
 
     # --- plumbing --------------------------------------------------------------------------
 
@@ -127,6 +128,12 @@ class PortainerSync:
             ca_pem=access.ca_pem,
             transport=self.transport(access) if self.transport is not None else None,
         )
+
+    def write_lock(self, instance_id: UUID) -> asyncio.Lock:
+        """Held by a backup of the instance's configuration, and by a migration while it pauses
+        or puts back Git updates: Portainer makes every write wait for the backup. Never taken
+        between the stop of a stack and its start."""
+        return self._write_locks.setdefault(instance_id, asyncio.Lock())
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         task = asyncio.ensure_future(coro)

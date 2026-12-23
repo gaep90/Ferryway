@@ -107,6 +107,12 @@ class StackMigration(Entity):
     retry_of: Mapped[UUID | None] = mapped_column(
         ForeignKey("stack_migrations.id", ondelete="SET NULL")
     )
+    # --- Portainer's Git updates of the old stack (revision 0014) ---
+    origin_auto_update: Mapped[bytes | None] = mapped_column(LargeBinary)
+    """The stack's ``AutoUpdate`` as Portainer had it, sealed: it holds the webhook's id, which
+    is enough to redeploy the stack. Cleared once put back or dropped."""
+    updates_state: Mapped[str | None] = mapped_column(String(16))
+    """``suspended``, ``restore_pending``, ``restored``, ``dropped``; None: nothing to pause."""
     # --- run ---
     source_copy_id: Mapped[UUID | None]
     hot_copy_id: Mapped[UUID | None]

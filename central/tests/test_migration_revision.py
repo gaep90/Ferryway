@@ -3,6 +3,7 @@ survive (no table rebuild), at most one open migration per stack, and the downgr
 the schema of revision 0012 exactly."""
 
 import json
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -108,3 +109,38 @@ async def test_0013_drops_network_settings_stored_in_clear(engine: AsyncEngine) 
     for value in found:
         value = json.loads(value) if isinstance(value, str) else value
         assert value == {"failure": "none", "networks": [network]}
+
+
+async def test_0014_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
+    def columns(conn: Any) -> dict[str, list[str]]:
+        insp = inspect(conn)
+        return {t: sorted(c["name"] for c in insp.get_columns(t)) for t in insp.get_table_names()}
+
+    async def read() -> dict[str, list[str]]:
+        async with engine.connect() as conn:
+            return await conn.run_sync(columns)
+
+    await migrate.run_command(engine, "upgrade", "0012")
+    await _populate(engine)
+    await migrate.run_command(engine, "upgrade", "0013")
+    await _insert(engine, MIG_1, "precopied")
+    at_0013, before = await read(), await _counts(engine)
+
+    await migrate.run_command(engine, "upgrade", "0014")
+    now = await read()
+    assert set(now) - set(at_0013) == {"portainer_backup_settings", "portainer_backups"}
+    for table in ("stack_migrations", "restores"):
+        assert set(now[table]) - set(at_0013[table]) == {"origin_auto_update", "updates_state"}
+    assert await _counts(engine) == before
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT origin_auto_update, updates_state FROM stack_migrations")
+            )
+        ).one()
+    assert tuple(row) == (None, None)
+
+    await migrate.run_command(engine, "downgrade", "0013")
+    assert await read() == at_0013
+    assert await _counts(engine) == before
+    await migrate.run_command(engine, "upgrade", "head")
