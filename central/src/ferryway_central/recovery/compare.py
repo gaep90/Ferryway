@@ -141,7 +141,10 @@ async def _probe_repository(
         return FoundRepository(repo_id, "error", message="not a restic repository")
     except (ResticError, LocationError) as err:
         return FoundRepository(repo_id, "error", message=str(err))
-    return FoundRepository(repo_id, "ok", frozenset(s.id for s in snaps))
+    # The first pass of a backup (stack running) is no copy: no catalog lists it, and the next
+    # forget removes it.
+    copies = frozenset(s.id for s in snaps if "fw-kind=hot" not in s.tags)
+    return FoundRepository(repo_id, "ok", copies)
 
 
 async def probe_destination(

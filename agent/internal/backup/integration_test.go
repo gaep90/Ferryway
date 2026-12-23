@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
+	"google.golang.org/protobuf/proto"
 
 	"ferryway/agent/internal/inventory"
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
@@ -51,6 +53,9 @@ type itEnv struct {
 	work   string
 	frames []*agentv1.Frame
 	mu     sync.Mutex
+	// onStep is called with every step transition, inside the executor's own call: the next
+	// step starts only when it returns.
+	onStep func(op, step, state string)
 }
 
 // runOnce runs a short container to the end and returns its exit code and output.
@@ -118,7 +123,11 @@ func (it *itEnv) running(name string) bool {
 func (it *itEnv) send(f *agentv1.Frame) error {
 	it.mu.Lock()
 	it.frames = append(it.frames, f)
+	hook := it.onStep
 	it.mu.Unlock()
+	if ev := f.GetBackupStepEvent(); ev != nil && hook != nil {
+		hook(ev.GetOperationId(), ev.GetStep(), ev.GetState())
+	}
 	return nil
 }
 
@@ -152,6 +161,129 @@ func (it *itEnv) logText(id string) string {
 		}
 	}
 	return b.String()
+}
+
+// twoPasses proves with real restic that the backup holds what the files held when the
+// stack stopped, also for a file written through a memory map: such a write does not move
+// the file's date while its page is dirty, so the first pass cannot be the reference.
+func (it *itEnv) twoPasses(ex *Executor, p *agentv1.BackupParams, file, parent string) {
+	t := it.t
+	t.Helper()
+	mapped := bytes.Repeat([]byte("0"), 1<<20)
+	if err := os.WriteFile(file, mapped, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := os.OpenFile(file, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fd.Close()
+	page, err := syscall.Mmap(int(fd.Fd()), 0, len(mapped), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = syscall.Munmap(page) }()
+	stamp := func() string {
+		st, err := os.Stat(file)
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		sys := st.Sys().(*syscall.Stat_t)
+		return fmt.Sprint(sys.Mtim, sys.Ctim, sys.Size, sys.Ino)
+	}
+	at := func(id, step string, do func()) {
+		it.mu.Lock()
+		defer it.mu.Unlock()
+		prev := it.onStep
+		it.onStep = func(o, s, state string) {
+			if prev != nil {
+				prev(o, s, state)
+			}
+			if o == id && s == step && state == StepDone {
+				do()
+			}
+		}
+	}
+	env := []string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}
+	head := func(snapshot string) string {
+		code, out := it.runOnce("fw-bit-dump", itResticIm, []string{"sh", "-c",
+			`/usr/bin/restic -q -r "$0" dump "$1" "$2" | head -c 4`, "rest:" + p.GetRepositoryUrl(), snapshot, "/data/binds" + file}, env, nil)
+		if code != 0 {
+			t.Fatalf("dump: %d %s", code, out)
+		}
+		return out
+	}
+	backup := func(id, parent string) *agentv1.BackupResult {
+		q := proto.Clone(p).(*agentv1.BackupParams)
+		q.HotLimitS, q.ParentSnapshotId = 600, parent
+		ex.Handle(op(id, q), it.send)
+		r := it.result(id)
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+			t.Fatalf("result %v\nlog:\n%s", r, it.logText(id))
+		}
+		return r.GetBackup()
+	}
+
+	// A program that writes all the time, until the stack stops. After the copy one more
+	// write: the change the next backup meets.
+	const one, two = "0193a1b2-0000-7000-8000-00000000it05", "0193a1b2-0000-7000-8000-00000000it06"
+	stop, stopped := make(chan struct{}), make(chan string, 1)
+	go func() {
+		for n := 1; ; n++ {
+			v := fmt.Sprintf("%04d", n)
+			copy(page, v)
+			select {
+			case <-stop:
+				stopped <- v
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
+	var last string
+	at(one, StepStop, func() {
+		close(stop)
+		last = <-stopped
+	})
+	var afterMoved bool
+	at(one, StepCopy, func() {
+		before := stamp()
+		copy(page, "last")
+		afterMoved = before != stamp()
+	})
+	b := backup(one, parent)
+	t.Logf("last write before the copy %s; the write after it moved the attributes: %v", last, afterMoved)
+	if hot := head(b.GetHotSnapshotId()); hot == last {
+		t.Errorf("the first pass already holds the last write %q", hot)
+	}
+	if got := head(b.GetSnapshotId()); got != last || b.GetFullCheckReason() != "" {
+		t.Fatalf("the backup holds %q, want %q; full check %q\nlog:\n%s", got, last, b.GetFullCheckReason(), it.logText(one))
+	}
+
+	// The next backup: "last" may have come without a trace. Either way it is copied, and
+	// without a trace only because the first pass compared the content.
+	b2 := backup(two, b.GetSnapshotId())
+	want := fullHiddenChange
+	if afterMoved {
+		want = ""
+	}
+	if got := head(b2.GetSnapshotId()); got != "last" || b2.GetFullCheckReason() != want {
+		t.Fatalf("the backup holds %q, full check %q, want %q\nlog:\n%s", got, b2.GetFullCheckReason(), want, it.logText(two))
+	}
+
+	// A first copy names no parent: restic must not pick the newest snapshot by itself.
+	b3 := backup("0193a1b2-0000-7000-8000-00000000it07", "")
+	if b3.GetFullCheckReason() != fullFirstCopy || b3.GetSummary().GetFilesUnmodified() != 0 {
+		t.Fatalf("first copy %v", b3)
+	}
+	// Only backups carry the tag of the copies.
+	code, out := it.runOnce("fw-bit-hot", itResticIm, []string{"restic", "-r", "rest:" + p.GetRepositoryUrl(), "snapshots", "--json",
+		"--tag", "fw-kind=data"}, env, nil)
+	if code != 0 || strings.Contains(out, b.GetHotSnapshotId()) || !strings.Contains(out, b.GetSnapshotId()) {
+		t.Fatalf("snapshots: %d %s", code, out)
+	}
+	_ = os.Remove(file)
 }
 
 func TestIntegrationBackup(t *testing.T) {
@@ -282,6 +414,8 @@ func TestIntegrationBackup(t *testing.T) {
 			t.Fatalf("ls lacks %q: %d %s", want, code, out)
 		}
 	}
+
+	it.twoPasses(ex, p, filepath.Join(bind, "map.bin"), r2.GetBackup().GetSnapshotId())
 
 	// Wrong password: refused before the stop, stack untouched.
 	p.RepositoryPassword = "wa6-wrong-password"

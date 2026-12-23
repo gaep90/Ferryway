@@ -146,8 +146,9 @@ The stack page explains each note; the most common are:
 ## Settings tab
 
 - **Backup**: the **Downtime limit** (minutes the stack may stay stopped during a backup, 1 to
-  1440, default 30) and the **Health wait** (minutes to wait for the containers to become healthy
-  after the restart, 1 to 60, default 5). See [Backups and rounds](backups-and-rounds.md).
+  1440, default 30), the **Health wait** (minutes to wait for the containers to become healthy
+  after the restart, 1 to 60, default 5) and the safety option **Read everything again while
+  stopped** (off by default). See [Backups and rounds](backups-and-rounds.md).
 - **Destination**: see [Destinations](destinations.md#choose-the-destination-of-a-stack). After a
   destination change that kept the copies, the section lists the copies left on each old
   destination; an administrator can delete them there with **Delete these copies** (see

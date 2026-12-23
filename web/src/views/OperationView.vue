@@ -183,6 +183,10 @@ const reason = computed(() => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 });
 const result = computed(() => op.value?.result ?? null);
+const fullCheckReason = computed(() => {
+  const key = `activity.result.fullCheckReasons.${result.value?.full_check}`;
+  return result.value?.full_check && te(key) ? t(key) : "";
+});
 const unreadable = computed(() => result.value?.unreadable ?? []);
 const unreadableCount = computed(() => result.value?.unreadable_count ?? unreadable.value.length);
 const levelOptions = computed(() =>
@@ -413,6 +417,9 @@ async function onClosed() {
             </div>
           </dl>
           <p v-else data-testid="result-no-copy">{{ t("activity.result.noCopy") }}</p>
+          <p v-if="fullCheckReason" data-testid="result-full-check">
+            <span class="font-medium">{{ t("activity.result.fullCheck") }}.</span> {{ fullCheckReason }}
+          </p>
           <div v-if="unreadableCount > 0" data-testid="result-unreadable">
             <p class="font-medium">{{ t("activity.result.unreadable", { n: formatNumber(unreadableCount, locale) }) }}</p>
             <ul class="mt-1 list-inside list-disc font-mono text-xs break-all">

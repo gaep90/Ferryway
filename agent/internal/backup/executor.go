@@ -27,6 +27,7 @@ const TypeBackup = "backup"
 // Step names and states (design "Steps"; the central adds metadata and close).
 const (
 	StepPrepare = "prepare"
+	StepHot     = "hot"
 	StepStop    = "stop"
 	StepCopy    = "copy"
 	StepStart   = "start"
@@ -97,6 +98,7 @@ func (t *Timing) defaults() {
 var (
 	errCancelled   = errors.New("cancelled by an administrator")
 	errDeadline    = errors.New("downtime limit reached")
+	errHotLimit    = errors.New("first pass longer than its limit")
 	errUnreachable = errors.New("repository unreachable longer than the grace")
 	errJournal     = errors.New("journal write failed")
 )
@@ -164,6 +166,7 @@ type run struct {
 	lastRetryLog  time.Time
 	lastProgress  time.Time
 	progressMark  [2]uint64
+	progressStep  string
 	unreadable    []string
 	unreadableN   uint32
 	lastExitErr   string
@@ -395,7 +398,7 @@ func (e *Executor) refreshPlan(r *run) (agentv1.BackupFailure, string) {
 	}
 	plan, err := BuildPlan(scan, r.p, root)
 	if err != nil {
-		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the stack changed during the repository check: %s", short(err))
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the stack changed before the stop: %s", short(err))
 		return agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed"
 	}
 	fresh := journalContainers(plan)
@@ -408,7 +411,7 @@ func (e *Executor) refreshPlan(r *run) (agentv1.BackupFailure, string) {
 		return out
 	}
 	if !slices.Equal(ids(fresh), ids(r.entry.Containers)) {
-		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "a container of the stack was recreated during the repository check")
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "a container of the stack was recreated before the stop")
 		return agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed"
 	}
 	was := map[string]bool{}
@@ -421,7 +424,7 @@ func (e *Executor) refreshPlan(r *run) (agentv1.BackupFailure, string) {
 			if c.WasRunning {
 				state = "started"
 			}
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "%s was %s during the repository check: following its current state", c.Name, state)
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "%s was %s before the stop: following its current state", c.Name, state)
 		}
 	}
 	for _, w := range plan.Order.Warnings {
@@ -515,7 +518,9 @@ func cause(r *run) error {
 
 // finishEarly ends an operation before any stop.
 func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, journaled bool) {
-	e.step(r, StepPrepare, StepFailed, detail)
+	if !stepDone(r.entry, StepPrepare) {
+		e.step(r, StepPrepare, StepFailed, detail)
+	}
 	for _, s := range []string{StepStop, StepCopy, StepStart, StepHealth} {
 		e.step(r, s, StepSkipped, "")
 	}
@@ -528,6 +533,7 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 	}
 	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: stepsProto(r.entry), Warnings: r.warnings,
 		StaleLockPossible: r.probeKilled}
+	hotOf(r.entry, br)
 	e.finish(r, outcome, detail, br, journaled)
 }
 
@@ -567,8 +573,35 @@ func (e *Executor) execute(r *run) {
 		e.finishEarly(r, f, detail, true)
 		return
 	}
-	plan = r.plan
 	e.step(r, StepPrepare, StepDone, "")
+	switch {
+	case r.p.GetFullCheck():
+		r.entry.FullCheck = fullOption
+	case r.p.GetParentSnapshotId() == "":
+		r.entry.FullCheck = fullFirstCopy
+	}
+
+	// First pass, stack running; it may last hours, so the stack is read again after it.
+	if r.settings.HotLimit > 0 {
+		f, detail := e.hotPass(r)
+		if f == 0 {
+			if f, detail = e.refreshPlan(r); f == agentv1.BackupFailure_BACKUP_FAILURE_NONE {
+				f = 0
+			}
+		}
+		if c := cause(r); c != nil {
+			f, detail = abortFailure(c)
+		}
+		if f == agentv1.BackupFailure_BACKUP_FAILURE_REPOSITORY_UNREACHABLE {
+			// That code tells of a stopped stack; here it still runs.
+			f = agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_UNREACHABLE
+		}
+		if f != 0 {
+			e.finishEarly(r, f, detail, true)
+			return
+		}
+	}
+	plan = r.plan
 
 	// 2. Stop, in reverse dependency order (B1).
 	// The downtime limit counts from here; StoppedAt is stamped with the first
@@ -693,6 +726,8 @@ func abortFailure(c error) (agentv1.BackupFailure, string) {
 		return agentv1.BackupFailure_BACKUP_FAILURE_CANCELLED, "cancelled"
 	case errors.Is(c, errDeadline):
 		return agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_LIMIT, "downtime_limit"
+	case errors.Is(c, errHotLimit):
+		return agentv1.BackupFailure_BACKUP_FAILURE_HOT_PASS, "hot_limit"
 	case errors.Is(c, errUnreachable):
 		return agentv1.BackupFailure_BACKUP_FAILURE_REPOSITORY_UNREACHABLE, "repository_unreachable"
 	default:
@@ -889,115 +924,50 @@ func (e *Executor) preflight(r *run) (agentv1.BackupFailure, string) {
 	return agentv1.BackupFailure_BACKUP_FAILURE_NONE, ""
 }
 
-// copy runs "restic backup" in the service container and records its outcome
-// in the journal before the restart.
+// copy is the second pass, the backup itself, and records its outcome in the journal
+// before the restart. It always names its reference: without --parent restic would pick
+// the newest snapshot by itself, which is the hot one.
 func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	r.entry.State = StateCopying
 	_ = e.save(r) // startService saves again and stops on failure
 	e.step(r, StepCopy, StepRunning, "")
-	node := e.NodeID()
-	tags := strings.Join([]string{"fw-stack=" + r.p.GetStackId(), "fw-op=" + r.id, "fw-kind=data", "fw-node=" + node}, ",")
-	args := []string{"backup", "--json", "--host", node, "--tag", tags}
-	if ps := r.p.GetParentSnapshotId(); ps != "" {
-		args = append(args, "--parent", ps)
-	}
-	args = append(args, DataRoot)
-	svc, err := e.startService(r, "", args, r.plan.Mounts)
-	if errors.Is(err, errJournal) {
-		e.step(r, StepCopy, StepFailed, "journal_write_failed")
-		return agentv1.BackupFailure_BACKUP_FAILURE_JOURNAL, "journal_write_failed"
-	}
-	if err != nil {
-		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "service container not started: %s", short(err))
-		e.step(r, StepCopy, StepFailed, "service_container")
-		return agentv1.BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER, "service_container"
-	}
-	defer e.removeService(svc.ID())
-	r.mu.Lock()
-	r.lastProgress = time.Time{}
-	r.mu.Unlock()
-	outDone := make(chan struct{})
-	go func() {
-		defer close(outDone)
-		e.readStdout(r, svc.Stdout())
-	}()
-	errDone := make(chan struct{})
-	go func() {
-		defer close(errDone)
-		e.readStderr(r, svc.Stderr(), true)
-	}()
-	code, killed, interrupted := -1, false, false
-wait:
-	for {
-		select {
-		case code = <-svc.Done():
-			break wait
-		case <-r.ctx.Done():
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "stopping restic: %s", short(context.Cause(r.ctx)))
-			code, killed = e.stopService(svc)
-			interrupted = true
-			break wait
-		case <-e.Clock.After(e.Timing.Poll):
-			now := e.Clock.Now()
-			r.mu.Lock()
-			// No "retrying" line for a whole grace: the repository answers again,
-			// even when no counter moves (restic repeats the same status line
-			// while it uploads or retries; measured with 0.20.0).
-			if !r.retryingSince.IsZero() && now.Sub(r.lastRetryAt) >= r.settings.UnreachableGrace {
-				r.retryingSince = time.Time{}
-			}
-			since := r.retryingSince
-			r.mu.Unlock()
-			if !since.IsZero() && now.Sub(since) >= r.settings.UnreachableGrace {
-				e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "the repository has been unreachable for %s", r.settings.UnreachableGrace)
-				r.abort(errUnreachable)
-			}
-		}
-	}
-	<-outDone
-	<-errDone
-	rec := &CopyRecord{ExitCode: code, StaleLockPossible: killed || code == ExitKilled}
-	r.mu.Lock()
-	rec.Unreadable, rec.UnreadableCount = slices.Clone(r.unreadable), r.unreadableN
-	sum, lastErr := r.summary, r.lastExitErr
-	r.mu.Unlock()
-	ok, complete := CopyOutcome(code)
-	if ok && sum != nil && sum.SnapshotID != "" {
-		rec.SnapshotID, rec.Summary, rec.Complete = sum.SnapshotID, sum, complete
+	args := e.backupArgs(r, "data")
+	if r.entry.FullCheck == "" {
+		args = append(args, "--parent", r.p.GetParentSnapshotId())
 	} else {
-		ok = false
+		args = append(args, "--force")
 	}
+	p, f, detail := e.runBackup(r, "", StepCopy, append(args, DataRoot))
+	if f != 0 {
+		e.step(r, StepCopy, StepFailed, detail)
+		return f, detail
+	}
+	rec := p.rec
 	r.entry.Copy = rec
 	r.entry.State = StateStarting
 	_ = e.save(r)
-	if killed {
-		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "restic did not stop within %s and was killed: a repository lock may be left", e.Timing.StopGrace)
-	}
 	switch {
-	case ok:
+	case rec.SnapshotID != "":
 		// A copy that finished is valid even when a limit fired meanwhile.
 		r.mu.Lock()
 		r.copyOK = true
 		r.mu.Unlock()
 		msg := "copy done: snapshot " + rec.SnapshotID[:min(12, len(rec.SnapshotID))]
-		if !complete {
+		if !rec.Complete {
 			msg += fmt.Sprintf(", incomplete: %d unreadable files", rec.UnreadableCount)
 			r.warnings = append(r.warnings, "copy_incomplete")
 		}
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "%s", msg)
 		e.step(r, StepCopy, StepDone, "")
 		return 0, ""
-	case interrupted:
+	case p.interrupted:
 		f, d := abortFailure(context.Cause(r.ctx))
 		e.step(r, StepCopy, StepFailed, d)
 		return f, d
 	default:
-		d := fmt.Sprintf("copy_failed: restic exit %d", code)
-		if lastErr != "" {
-			d += ": " + lastErr
-		}
-		e.step(r, StepCopy, StepFailed, clip(d, maxDetail))
-		return agentv1.BackupFailure_BACKUP_FAILURE_COPY, clip(d, maxDetail)
+		d := copyFailedDetail("copy_failed", p)
+		e.step(r, StepCopy, StepFailed, d)
+		return agentv1.BackupFailure_BACKUP_FAILURE_COPY, d
 	}
 }
 
@@ -1022,6 +992,7 @@ func (e *Executor) readStdout(r *run, rd io.Reader) {
 func (e *Executor) onStatus(r *run, st Status) {
 	now := e.Clock.Now()
 	r.mu.Lock()
+	step := r.progressStep
 	mark := [2]uint64{uint64(max(st.BytesDone, 0)), st.FilesDone}
 	if mark != r.progressMark {
 		r.progressMark = mark
@@ -1038,7 +1009,7 @@ func (e *Executor) onStatus(r *run, st Status) {
 	pct := int32(st.PercentDone * 100)
 	pct = min(max(pct, 0), 100)
 	_ = e.link.Send(&agentv1.Frame{Body: &agentv1.Frame_Progress{Progress: &agentv1.Progress{
-		OperationId: r.id, Step: StepCopy, Percent: pct, BytesDone: st.BytesDone, TotalBytes: st.TotalBytes,
+		OperationId: r.id, Step: step, Percent: pct, BytesDone: st.BytesDone, TotalBytes: st.TotalBytes,
 		FilesDone: st.FilesDone, TotalFiles: st.TotalFiles, SecondsRemaining: st.SecondsRemaining,
 	}}})
 }
@@ -1294,6 +1265,7 @@ func (e *Executor) resultOf(en *Entry) *agentv1.BackupResult {
 		br.Summary = c.Summary.Proto()
 		br.Unreadable, br.UnreadableCount, br.StaleLockPossible = c.Unreadable, c.UnreadableCount, c.StaleLockPossible
 	}
+	hotOf(en, br)
 	for _, c := range en.Containers {
 		st, ok := en.lastHealth[c.ID]
 		cs := &agentv1.BackupContainerState{Name: c.Name, WasRunning: c.WasRunning, StartedByAgent: c.StartedByAgent}
@@ -1304,6 +1276,18 @@ func (e *Executor) resultOf(en *Entry) *agentv1.BackupResult {
 		br.Containers = append(br.Containers, cs)
 	}
 	return br
+}
+
+// hotOf adds what the first pass did.
+func hotOf(en *Entry, br *agentv1.BackupResult) {
+	if en.Hot != nil {
+		br.HotSnapshotId, br.HotSummary = en.Hot.SnapshotID, en.Hot.Summary.Proto()
+	}
+	br.FullCheckReason = en.FullCheck
+}
+
+func stepDone(en *Entry, name string) bool {
+	return slices.ContainsFunc(en.Steps, func(s StepRecord) bool { return s.Step == name && s.State == StepDone })
 }
 
 // finish journals the result, then sends it (resent until BackupResultAck).
@@ -1533,7 +1517,9 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 		}
 	}
 	var warnings []string
-	if en.Copy == nil && found && !strings.HasSuffix(en.ServiceContainer, "-probe") {
+	// Only the backup's own container has no suffix: the others (probe, first pass and its
+	// comparison) never write a copy.
+	if en.Copy == nil && found && strings.HasSuffix(en.ServiceContainer, id) {
 		// restic ended while the agent was down: its summary is lost. On exit 0
 		// or 3 a snapshot tagged fw-op=<id> exists; the central completes the
 		// copy from it (design "orphan scan").

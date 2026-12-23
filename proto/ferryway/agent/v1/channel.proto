@@ -492,6 +492,12 @@ message BackupParams {
   uint32 downtime_limit_s = 9;             // 0 = default 1800
   uint32 health_timeout_s = 10;            // 0 = default 300
   uint32 repository_unreachable_grace_s = 11; // 0 = default 300
+  // Longest first pass, with the stack running; the downtime limit counts only from the
+  // stop. 0 = no first pass (a central that does not know it: its grant would be too short).
+  uint32 hot_limit_s = 12;
+  // Read every file again while the stack is stopped, not only the ones touched since the
+  // parent snapshot.
+  bool full_check = 13;
 }
 
 message BackupResult {
@@ -511,6 +517,13 @@ message BackupResult {
   int64 downtime_ms = 14;                  // healthy (or start done) minus first stop
   repeated BackupStepEvent steps = 15;     // every step transition, for steps missed while offline
   repeated string warnings = 16;           // short codes, never secrets
+  // The first pass, stack running: never a backup and never a parent. "" when it did not
+  // end. Its snapshot carries the tag fw-kind=hot.
+  string hot_snapshot_id = 17;
+  BackupResticSummary hot_summary = 18;
+  // Why every file was read again while the stack was stopped: "" (only the touched ones),
+  // "first_copy", "option", "hidden_change" or "check_failed".
+  string full_check_reason = 19;
 }
 
 message BackupResticSummary {
@@ -556,9 +569,10 @@ enum BackupFailure {
   BACKUP_FAILURE_INTERRUPTED = 15;             // agent or node restarted during the operation
   BACKUP_FAILURE_SERVICE_CONTAINER = 16;       // the service container could not be created or run
   BACKUP_FAILURE_PREFLIGHT_FAILED = 17;        // other probe failure before the stop
+  BACKUP_FAILURE_HOT_PASS = 18;                // the first pass failed; nothing was stopped
 }
 
-// A step transition. Steps: prepare, stop, copy, start, health.
+// A step transition. Steps: prepare, hot, stop, copy, start, health.
 // States: running, done, failed, skipped.
 message BackupStepEvent {
   string operation_id = 1;

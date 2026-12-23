@@ -94,6 +94,7 @@ SYSTEM = audit.SYSTEM
 ORPHAN_ADOPTED = "adopted"
 ORPHAN_PENDING = "pending"
 ORPHAN_UNKNOWN = "unknown"
+ORPHAN_HOT = "hot"
 _LEVELS = {
     pb.LOG_LEVEL_DEBUG: "debug",
     pb.LOG_LEVEL_INFO: "info",
@@ -861,6 +862,7 @@ class BackupService:
                 "containers": containers,
                 "parent_snapshot_id": parent or "",
                 "downtime_limit_s": max(60, stack.max_downtime_minutes * 60),
+                "full_check": stack.full_check,
                 "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
                 "definition_version_id": str(version.id),
                 "definition_version": version.version,
@@ -955,7 +957,9 @@ class BackupService:
                         operation=op,
                         repository_id=repo.id,
                         expires_at=grants.backup_expiry(
-                            delivery, timedelta(seconds=int(plan["downtime_limit_s"]))
+                            delivery,
+                            m.HOT_LIMIT,
+                            timedelta(seconds=int(plan["downtime_limit_s"])),
                         ),
                         now=now,
                     )
@@ -990,6 +994,8 @@ class BackupService:
                 repository_password=keys.repository_password(repo.id),
                 parent_snapshot_id=plan["parent_snapshot_id"],
                 downtime_limit_s=int(plan["downtime_limit_s"]),
+                hot_limit_s=int(m.HOT_LIMIT.total_seconds()),
+                full_check=bool(plan["full_check"]),
                 health_timeout_s=int(plan["health_timeout_s"]),
             ),
         )
@@ -1406,7 +1412,7 @@ class BackupService:
                     existing_copy.unreadable_count = br.unreadable_count
                     existing_copy.downtime_ms = br.downtime_ms if br.stack_touched else None
                     existing_copy.size_bytes = br.summary.total_bytes_processed
-                    existing_copy.data_added_bytes = br.summary.data_added
+                    existing_copy.data_added_bytes = m.data_added(br)
                     existing_copy.file_count = br.summary.total_files_processed
                     existing_copy.duration_s = br.summary.total_duration_s
                     existing_copy.definition_version_id = (
@@ -1423,7 +1429,7 @@ class BackupService:
                         data_snapshot_id=clean_text(snapshot, 64),
                         snapshot_time=m.parse_time(br.summary.backup_end) or now,
                         size_bytes=br.summary.total_bytes_processed,
-                        data_added_bytes=br.summary.data_added,
+                        data_added_bytes=m.data_added(br),
                         file_count=br.summary.total_files_processed,
                         duration_s=br.summary.total_duration_s,
                         complete=br.complete,
@@ -2246,7 +2252,9 @@ class BackupService:
         snapshot of a finished backup of this repository with no copy (the copy row is
         recorded and its metadata snapshot follows), :data:`ORPHAN_PENDING` when it is the
         central's own metadata write in flight, a copy recorded meanwhile, or the data
-        snapshot of a backup still running, and :data:`ORPHAN_UNKNOWN` otherwise (other tags,
+        snapshot of a backup still running, :data:`ORPHAN_HOT` when it is the first pass of a
+        finished backup of this repository (read with the stack running: never a copy, the
+        forget step removes it), and :data:`ORPHAN_UNKNOWN` otherwise (other tags,
         none, a second data snapshot of an operation, a host or stack that differ from the
         operation it names). Raises no alert."""
         now = now or utcnow()
@@ -2258,7 +2266,7 @@ class BackupService:
         snapshot_id = str(snap.get("id", ""))
         op_id = _uuid(tag_value("fw-op="))
         kind = tag_value("fw-kind=")
-        if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta"):
+        if not m.snapshot_id_ok(snapshot_id) or kind not in ("data", "meta", "hot"):
             return ORPHAN_UNKNOWN
         async with self.runtime.session_factory() as db:
             copy_of_op = (
@@ -2285,7 +2293,7 @@ class BackupService:
                 ):
                     return ORPHAN_UNKNOWN
                 return ORPHAN_PENDING
-            if copy_of_op is not None:
+            if copy_of_op is not None and kind == "data":
                 # The operation's copy holds another data snapshot: a second one.
                 return ORPHAN_UNKNOWN
             op = await db.get(Operation, op_id) if op_id is not None else None
@@ -2304,6 +2312,8 @@ class BackupService:
             if op.status not in m.FINAL:
                 # Still running or unknown: its result (or Resync) records the copy.
                 return ORPHAN_PENDING
+            if kind == "hot":
+                return ORPHAN_HOT
             # Locked like the result handler does (a late result of a final operation records
             # its copy too), then checked again: the copy may have been recorded meanwhile.
             op = await db.get(Operation, op.id, with_for_update=True, populate_existing=True)

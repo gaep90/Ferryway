@@ -36,7 +36,7 @@ from backup import (
     RESTIC,
     Ctx,
     Node,
-    fresh_data,
+    keep_writing,
     repository_of,
     restic,
     running_since,
@@ -167,7 +167,7 @@ def check_round(ctx: Ctx, c: Node, d: Node, listener: PingListener) -> None:
         if cp["status"] == "ok" and cp["kind"] == "manual"
     )  # fmt: skip
     for key, node in where.items():
-        fresh_data(node.engine, volumes[key], ROUND_BYTES)
+        keep_writing(node.engine, volumes[key], ROUND_BYTES)
     throttle(c.engine)
     throttle(d.engine)
     before = {key: started_at(node.engine, key) for key, node in where.items()}
@@ -202,7 +202,7 @@ def check_round(ctx: Ctx, c: Node, d: Node, listener: PingListener) -> None:
         op = wait_final(ctx, item["operation_id"])  # the central's metadata step may still run
         assert op["state"] == "succeeded" and op["copy_kind"] == "scheduled", (key, op["state"])
         steps = {s["name"]: s["state"] for s in op["steps"]}
-        for step in ("stop", "copy", "start", "health", "metadata"):
+        for step in ("hot", "stop", "copy", "start", "health", "metadata"):
             assert steps.get(step) == "done", (key, steps)
         copy = op["copy"]
         assert copy and copy["status"] == "ok" and copy["complete"], (key, copy, op["steps"])

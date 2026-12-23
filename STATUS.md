@@ -2,6 +2,38 @@
 
 Last updated: 2026-12-23
 
+## Two-pass backup (`hot-pass`, 23 Dec)
+
+Every copy of every stack, databases included, reads the data once with the stack running, then
+stops the stack briefly and copies the differences; only the second pass is a backup (owner
+decisions of 23 Dec). Agent, central, web, manual, migration 0013.
+
+- First pass: `restic backup --force`, tag `fw-kind=hot`, at most 24 h, outside the downtime limit.
+  It is never listed, restored or used as a parent, and the next forget removes it. If it fails
+  the stack is not stopped (new failure code `hot_pass`).
+- Second pass: parent = the last real copy. Everything is read again for a first copy, with the
+  stack's option **Read everything again while stopped** (off by default), when the first pass
+  finds a file changed without a new date, size or inode, and when that comparison fails.
+- Why the hot snapshot is no parent: with restic 0.20.0 a write through a memory map did not move
+  the file's date, and the second pass stored the old content without an error (throwaway
+  volumes, 23 Dec). `go-integration-backup` now copies a file that is being written this way.
+- Speed: measured by the first passes of the node; the fixed 20 MB/s and the wrong calculation
+  (unchanged data counted as sent) are gone. Without a measure the page says so.
+- The comparison after a restore of the central leaves the first passes out (found by the end-to-end
+  run: it called them unknown snapshots).
+- Checked on 23 Dec: linters, agent, web, central on SQLite and PostgreSQL, real restic,
+  `go-integration-backup`, browser end-to-end. API end-to-end passed in parts, not in one run:
+  stages 3 and 4 and the rounds, then faults and restores, then the recovery after its fix.
+- Not checked: a real database under load, a slow remote destination, an older agent or central
+  against this version.
+- Accepted: a file that changes without a sign between the first pass and the stop is copied with
+  its old content; the next copy finds it. The option of the stack closes this.
+- The write grant of a backup now lasts up to a day more; it still ends with the operation.
+- Compatible both ways: an older agent ignores the first pass, an older central does not ask for it.
+- `p2-integration`: its migrations 0013 and 0014 must be renumbered when `main` goes in, and its
+  final migration copy sends no `--parent` when the central gives none, so restic could pick the
+  hot pre-copy by itself; the agent of this branch always names its reference.
+
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12

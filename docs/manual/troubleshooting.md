@@ -59,7 +59,8 @@ The reason of a failed backup is on its operation page under **What happened**. 
 | Destination unreachable, disabled or almost full | Nothing was stopped. Check the destination; free some space (at least 1 GiB) |
 | Repository busy | Maintenance was running on the repository; nothing was stopped. Try again later |
 | A bind folder or volume is a system folder or holds Docker's data | Exclude it on the **Components** tab |
-| Downtime limit reached | The copy stopped and the stack was started again. Raise the stack's limit (tab **Settings**); the first copy takes longest |
+| Downtime limit reached | The copy stopped and the stack was started again. Raise the stack's limit (tab **Settings**); the first copy takes longest, because every file is read again while the stack is stopped |
+| The first pass failed | The part of the backup that runs with the stack up failed; nothing was stopped. The operation's log has restic's message |
 | The stack did not become healthy after the restart | The copy is valid; check the stack now |
 | Outcome unknown | The node stopped reporting. Wait for it to reconnect; if you know the operation ended, **Close as failed** |
 | The node is busy | One long operation runs per node: the backup waits its turn |
