@@ -127,6 +127,7 @@ volumes:
 
 def dapp_compose() -> str:
     return f"""# Ferryway end-to-end fixture (invented values): Portainer can express it.
+name: {DAPP}
 services:
   app:
     image: {BUSYBOX_IMAGE}

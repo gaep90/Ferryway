@@ -111,6 +111,7 @@ def aapp_compose(extra: bool = False) -> str:
     appends a line a second, so that a write lost on the way back shows. ``extra``: with a volume
     that the first pre-copy did not know."""
     return f"""# Ferryway end-to-end fixture (invented values): not expressible in Portainer.
+name: {AAPP}
 services:
   once:
     image: {BUSYBOX_IMAGE}
