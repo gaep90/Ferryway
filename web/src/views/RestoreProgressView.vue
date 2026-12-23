@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The progress page of a restore (`/restores/:id`): the parent's steps, the operations on
 // the nodes (each linked to its Activity page), and the actions that match what happened.
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import StepUpDialog from "@/components/StepUpDialog.vue";
@@ -52,6 +52,12 @@ const { refresh } = usePolling(async ({ background }) => {
     loadError.value = t(errorKey(err, "restore"));
   }
 }, 2000);
+// Another restore opened from this page: start again from its own data.
+watch(id, () => {
+  restore.value = null;
+  claims.value = [];
+  void refresh();
+});
 
 const state = computed(() => restore.value?.run_state ?? restore.value?.state ?? "");
 /** Why the Portainer route failed (a fixed code from the central), as a sentence. */

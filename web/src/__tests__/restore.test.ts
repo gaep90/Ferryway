@@ -472,6 +472,24 @@ describe("restore progress, after the end and on failures of the page itself", (
   });
 });
 
+describe("restore progress, another restore in the same page", () => {
+  it("loads the restore of the new address after a finished one", async () => {
+    const other = "0190a0b2-0000-7000-8000-0000000000f2";
+    const done = (id: string, name: string) => restore({ id, stack_name: name, state: "started", run_state: "succeeded" });
+    mockApi({
+      [`GET /restores/${PLAN}`]: { body: done(PLAN, "app-example") },
+      [`GET /restores/${other}`]: { body: done(other, "db-example") },
+    });
+    const { wrapper, router } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(wrapper.text()).toContain("app-example");
+    await router.push(`/restores/${other}`);
+    await flushPromises();
+    expect(wrapper.text()).toContain("db-example");
+    wrapper.unmount();
+  });
+});
+
 describe("restore cancel and route", () => {
   const live = { state: "started" as const, run_state: "running", mode: "full_stack" as const };
 

@@ -3,7 +3,6 @@ import type { MessageSchema } from "./en";
 const it: MessageSchema = {
   app: {
     name: "Ferryway",
-    tagline: "Backup, ripristino e migrazione di stack Docker",
   },
   common: {
     continue: "Continua",
@@ -222,7 +221,6 @@ const it: MessageSchema = {
       rejectedTitle: "Codice di installazione non accettato",
       resume: "Una configurazione precedente si è interrotta. Dopo il controllo del codice riprendi dal passo {step}.",
       restore: "Ripristina un'installazione esistente",
-      restoreHint: "Arriverà in una versione successiva: ricostruisce Ferryway da una destinazione dei backup e dalla chiave madre.",
     },
     admin: {
       intro: "Crea il primo amministratore. Userai questo account per accedere e gestire Ferryway.",
@@ -735,8 +733,6 @@ const it: MessageSchema = {
       noChanges: "Le due versioni hanno lo stesso contenuto.",
       legendAdded: "Riga aggiunta",
       legendRemoved: "Riga tolta",
-      added: "aggiunta",
-      removed: "tolta",
       reveal: "Mostra in chiaro",
       download: "Scarica",
       revealSummary: "Mostrare in chiaro la versione {version} della definizione di {name}, con password e chiavi. La richiesta resta nel registro.",
@@ -752,32 +748,26 @@ const it: MessageSchema = {
     drift: {
       title: "Stato della definizione",
       none: {
-        title: "Aggiornata",
         text: "I file Compose sul nodo corrispondono a quello che eseguono i container.",
       },
       newer: {
-        title: "File più nuovi dei container",
         text: "I file Compose o il .env sul nodo sono diversi da quello che eseguono i container: qualcuno li ha modificati senza applicare la modifica.",
         todo: "Applica la modifica con docker compose up -d nella cartella del progetto, oppure annullala. Fino ad allora Ferryway salva i file e usa la configurazione letta da Docker per ricreare lo stack.",
       },
       moved: {
-        title: "Definizione spostata",
         text: "Un file Compose non è più nel percorso da cui sono stati avviati i container.",
         todo: "Se il progetto è stato spostato, avvialo di nuovo dalla nuova cartella con docker compose up -d --force-recreate, così ogni container registra il nuovo percorso (un semplice up -d ne ricrea solo alcuni). Fino ad allora Ferryway usa la configurazione letta da Docker.",
       },
       unknown: {
-        title: "Non confrontata",
         text: "Ferryway non è riuscito a confrontare i file con quello che eseguono i container.",
         todo: "Leggi di nuovo la definizione; le note qui sotto spiegano perché il confronto non è stato possibile. Nel frattempo Ferryway usa la configurazione letta da Docker.",
       },
       not_applicable: {
-        title: "Non confrontata",
         portainer: "La definizione arriva da Portainer, che conserva i file dello stack.",
         container: "Questo è un container singolo: la sua definizione è la configurazione letta da Docker, salvata per intero.",
         other: "Per questo stack Ferryway non confronta i file: salva la configurazione letta da Docker.",
       },
       pending: {
-        title: "Non ancora letta",
         text: "L'agente non ha ancora inviato la definizione. Si legge da sola dopo ogni inventario che trova una modifica, e ogni 24 ore.",
       },
       flags: {
@@ -826,10 +816,7 @@ const it: MessageSchema = {
     add: "Aggiungi istanza",
     empty: "Nessuna istanza di Portainer registrata.",
     columns: {
-      name: "Nome",
-      url: "Indirizzo",
       version: "Versione",
-      status: "Ultimo controllo",
     },
     tls: {
       system: "Certificato di un'autorità pubblica",
@@ -837,8 +824,6 @@ const it: MessageSchema = {
       ca: "Autorità di certificazione propria",
       http: "HTTP in chiaro",
     },
-    httpWarning: "HTTP in chiaro: la chiave API viaggia senza cifratura.",
-    ok: "Raggiungibile",
     lastOk: "Raggiungibile {time}",
     neverChecked: "Non ancora controllata",
     versionUnchecked: "Versione non verificata con Ferryway",
@@ -1403,7 +1388,6 @@ const it: MessageSchema = {
       snapshot: "Copia",
       size: "Dimensione",
       added: "Aggiunti alla destinazione",
-      downtime: "Fermo reale",
       complete: "Completa",
       incomplete: "Incompleta",
       unreadable: "File che non è stato possibile leggere ({n})",
@@ -2068,8 +2052,6 @@ const it: MessageSchema = {
     runNowTitle: "Eseguire il giro adesso?",
     runNowText:
       "Si fa subito il backup dei {n} stack del giro. Ognuno viene fermato sul suo nodo mentre si crea la copia, poi riavviato.",
-    runStarted: "Il giro è partito.",
-    openRun: "Apri l'esecuzione",
     status: {
       running: "In corso",
       succeeded: "Riuscito",
@@ -2148,7 +2130,6 @@ const it: MessageSchema = {
       deleteText:
         "Il giro non partirà più. Il suo storico resta. Un'esecuzione in corso prosegue solo con i backup già inviati.",
       deleteName: "Scrivi il nome del giro per confermare",
-      deleted: "Giro eliminato.",
       noRuns: "Questo giro non è ancora stato eseguito.",
       ping: "Battito: successo {success}, errore {failure}",
       pingSet: "impostato",
@@ -2185,7 +2166,6 @@ const it: MessageSchema = {
       },
     },
     run: {
-      title: "Esecuzione del giro",
       of: "Esecuzione di {name}",
       planned: "Prevista per {at}",
       lanes: "Nodi",
@@ -2563,7 +2543,6 @@ const it: MessageSchema = {
       snapshotGone: "La copia non c’è già più.",
       passRunning: "C’è già un passaggio di manutenzione in corso.",
       unavailable: "La manutenzione non è disponibile.",
-      load: "Non è stato possibile caricare lo stato della manutenzione.",
     },
   },
   restore: {
@@ -2645,7 +2624,6 @@ const it: MessageSchema = {
       newName: "Nome del nuovo volume",
       definitionOnly: "Solo definizione",
       definitionOnlyItems: "Questa copia contiene solo la definizione: lo stack viene ricreato con volumi vuoti.",
-      node: "Nodo",
       portainer: "Portainer",
       origin: "Origine",
       routes: {
@@ -2695,7 +2673,6 @@ const it: MessageSchema = {
       forget: "Dimentica",
       proxyReminder: "Se un reverse proxy puntava al nodo {origin}, ora fallo puntare al nodo {node}.",
       newVolumesHelp: "Monta i volumi nuovi in un container a tua scelta per raggiungere i file. Ferryway non li cancella mai.",
-      createdObjects: "Creati sul nodo: {names}",
       cancel: "Annulla il ripristino",
       closeChild: "Chiudi come fallita",
       closeChildText: "Il nodo non ha comunicato l'esito di questa operazione. Chiudila solo se sai che è terminata (per esempio il nodo è stato reinstallato): il ripristino prosegue come dopo un errore in questo passo.",
@@ -2705,7 +2682,6 @@ const it: MessageSchema = {
       retry: "Riprova",
       startAnyway: "Avvia lo stack così com'è",
       startAnywaySummary: "Avvia lo stack {stack} sul suo nodo attuale così com'è ora.",
-      retryStop: "Riprova a fermarlo sul nodo di destinazione",
     },
     steps: {
       recheck: "Ricontrollo",

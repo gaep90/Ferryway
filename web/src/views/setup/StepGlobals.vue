@@ -9,6 +9,7 @@ import UiInput from "@/components/ui/UiInput.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { languageName, SUPPORTED_LOCALES, useLocale } from "@/i18n";
 import { isAgentHost } from "@/lib/policy";
+import { browserZone, timeZones } from "@/lib/schedules";
 import { useSetupError } from "./useSetupError";
 
 const props = defineProps<{ setupCode: string }>();
@@ -17,17 +18,14 @@ const { t } = useI18n();
 const { locale } = useLocale();
 const { error, handle } = useSetupError(() => emit("codeRejected"));
 
-function timeZones(): string[] {
-  const list = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  return list.includes("UTC") ? list : ["UTC", ...list];
-}
-const zones = timeZones().map((z) => ({ value: z, label: z }));
-const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+// UTC is always offered: browsers leave it out of their list.
+const zones = [...new Set(["UTC", ...timeZones()])].map((z) => ({ value: z, label: z }));
+const localZone = browserZone() ?? "UTC";
 
 const form = reactive({
   host: "",
   port: "",
-  timezone: zones.some((z) => z.value === browserZone) ? browserZone : "UTC",
+  timezone: zones.some((z) => z.value === localZone) ? localZone : "UTC",
   language: locale.value as string,
 });
 const errors = reactive({ host: "", port: "" });

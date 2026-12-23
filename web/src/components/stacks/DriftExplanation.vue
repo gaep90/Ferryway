@@ -17,16 +17,15 @@ const kind = computed(() => stackKind(props.stack));
 const text = computed(() => {
   switch (state.value) {
     case "none":
-      return { title: t("stack.drift.none.title"), text: t("stack.drift.none.text"), todo: "" };
+      return { text: t("stack.drift.none.text"), todo: "" };
     case "newer":
-      return { title: t("stack.drift.newer.title"), text: t("stack.drift.newer.text"), todo: t("stack.drift.newer.todo") };
+      return { text: t("stack.drift.newer.text"), todo: t("stack.drift.newer.todo") };
     case "moved":
-      return { title: t("stack.drift.moved.title"), text: t("stack.drift.moved.text"), todo: t("stack.drift.moved.todo") };
+      return { text: t("stack.drift.moved.text"), todo: t("stack.drift.moved.todo") };
     case "unknown":
-      return { title: t("stack.drift.unknown.title"), text: t("stack.drift.unknown.text"), todo: t("stack.drift.unknown.todo") };
+      return { text: t("stack.drift.unknown.text"), todo: t("stack.drift.unknown.todo") };
     case "not_applicable":
       return {
-        title: t("stack.drift.not_applicable.title"),
         text:
           kind.value === "container"
             ? t("stack.drift.not_applicable.container")
@@ -36,7 +35,7 @@ const text = computed(() => {
         todo: "",
       };
     default:
-      return { title: t("stack.drift.pending.title"), text: t("stack.drift.pending.text"), todo: "" };
+      return { text: t("stack.drift.pending.text"), todo: "" };
   }
 });
 

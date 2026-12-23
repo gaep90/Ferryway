@@ -336,15 +336,6 @@ func (e *fakeEngine) Scan(context.Context) (*inventory.Scan, error) {
 	return &inventory.Scan{Stacks: []*inventory.Stack{st}}, nil
 }
 
-func (e *fakeEngine) names() []string {
-	var out []string
-	for _, c := range e.ctrs {
-		out = append(out, c.name)
-	}
-	slices.Sort(out)
-	return out
-}
-
 func (e *fakeEngine) running(name string) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()

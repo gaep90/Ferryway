@@ -10,9 +10,10 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import { saveBlob } from "@/lib/download";
+import { OPERATION_POLL_MS } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import { agentOutdated, diffLineKind, isFinished, OPERATION_POLL_MS, stackKind } from "@/lib/stacks";
+import { agentOutdated, diffLineKind, isFinished, stackKind } from "@/lib/stacks";
 import DriftBadge from "./DriftBadge.vue";
 
 /**
@@ -40,19 +41,6 @@ async function loadVersions() {
   }
 }
 onMounted(loadVersions);
-
-const sourceText = computed(() => {
-  switch (props.stack.definition_source) {
-    case "portainer":
-      return t("stack.definition.sources.portainer");
-    case "compose_files":
-      return t("stack.definition.sources.compose_files");
-    case "docker":
-      return t("stack.definition.sources.docker");
-    default:
-      return t("common.unknown");
-  }
-});
 
 function sourceLabel(source: string | null | undefined): string {
   if (source === "portainer") return t("stack.definition.sources.portainer");
@@ -233,7 +221,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
     <section class="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border bg-card p-4">
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt class="text-muted-foreground">{{ t("stack.definition.source") }}</dt>
-        <dd class="font-medium" data-testid="definition-source">{{ sourceText }}</dd>
+        <dd class="font-medium" data-testid="definition-source">{{ sourceLabel(stack.definition_source) }}</dd>
         <dt class="text-muted-foreground">{{ t("stack.definition.lastRead") }}</dt>
         <dd>{{ stack.definition_read_at ? formatDateTime(stack.definition_read_at, locale) : t("stack.definition.never") }}</dd>
       </dl>

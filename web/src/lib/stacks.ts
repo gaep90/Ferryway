@@ -15,9 +15,6 @@ import type {
 /** Stacks list refresh while the page is visible (design: polling every 5 s). */
 export const STACKS_POLL_MS = 5_000;
 
-/** Interval between status checks of a fast read (inventory, definition read). */
-export const OPERATION_POLL_MS = 2_000;
-
 /** How a unit is labelled: a Compose project, a Portainer stack or a standalone container. */
 export type StackKindLabel = "compose" | "portainer" | "container";
 

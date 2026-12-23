@@ -6,7 +6,6 @@ export type ErrorContext =
   | "setup"
   | "login"
   | "mfa"
-  | "stepUp"
   | "createUser"
   | "createNode"
   | "revokeNode"
@@ -166,7 +165,7 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
   switch (status) {
     case 400:
     case 422:
-      if (context === "mfa" || context === "stepUp") return "errors.codeRejected";
+      if (context === "mfa") return "errors.codeRejected";
       if (context === "revokeNode" || context === "deleteNode") return "errors.nodeNameMismatch";
       if (context === "createNode") return "errors.nodeNameFormat";
       if (context === "deleteStack") return "errors.stackNameMismatch";

@@ -76,8 +76,6 @@ export function maintenanceErrorKey(err: unknown): string {
 }
 
 /** Outcome codes of checks, prunes and passes that have a label. */
-export const CHECK_OUTCOMES = ["passed", "errors", "not_run"] as const;
-export const PRUNE_OUTCOMES = ["done", "failed", "skipped"] as const;
 export const REASON_CODES = [
   "forget_failed",
   "copy_meta_pending",
