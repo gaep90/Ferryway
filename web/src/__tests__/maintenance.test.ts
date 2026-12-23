@@ -388,7 +388,7 @@ describe("operation page: a maintenance job of the central", () => {
     expect(text).toContain("Prune");
     expect(text).toContain("Integrity check");
     expect(text).toContain("central");
-    expect(w.get('[data-testid="operation-reason"]').text()).toContain("errors in the data");
+    expect(w.get('[data-testid="operation-reason"]').text()).toContain("Errors in the data");
     expect(text).not.toContain("maintenance.");
     expect(text).not.toContain("activity.");
     w.unmount();
