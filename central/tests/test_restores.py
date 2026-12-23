@@ -3137,3 +3137,35 @@ def test_a_started_restore_whose_copy_moved_stops_before_the_stack(env: Env) -> 
         body = run_to_end(env, [a], rid)
         assert body["run_state"] == "failed" and body["failure_reason"] == "preflight_stale", body
         assert not a.of_type("stack.stop") and not a.of_type("restore.data")
+
+
+def test_the_projects_own_network_goes_without_the_subnet_docker_chose() -> None:
+    """Docker's choice on the old node is often another network's on the new one: asked for
+    again, the network is refused ("pool overlaps") and the restore fails."""
+    from ferryway_central.restores import plan as rplan
+
+    def spec(subnet: str, *, project: str = "example", fixed: str = "") -> list[str]:
+        ends = {"IPAMConfig": {"IPv4Address": fixed} if fixed else None}
+        desc = {
+            "containers": [
+                {
+                    "Config": {"Labels": {"com.docker.compose.project": "example"}},
+                    "NetworkSettings": {"Networks": {"example_default": ends}},
+                }
+            ],
+            "networks": [
+                {
+                    "Name": "example_default",
+                    "Driver": "bridge",
+                    "Labels": {"com.docker.compose.project": project},
+                    "IPAM": {"Driver": "default", "Config": [{"Subnet": subnet}]},
+                }
+            ],
+        }
+        return [p["subnet"] for p in rplan.network_spec(desc, "example_default")["ipam"]]
+
+    assert spec("172.23.0.0/16") == [] and spec("192.168.48.0/20") == []
+    assert spec("172.23.0.0/16", fixed="172.23.0.10") == ["172.23.0.0/16"]
+    assert spec("10.20.30.0/24") == ["10.20.30.0/24"]
+    assert spec("172.23.4.0/24") == ["172.23.4.0/24"]
+    assert spec("172.23.0.0/16", project="another") == ["172.23.0.0/16"], "an external network"

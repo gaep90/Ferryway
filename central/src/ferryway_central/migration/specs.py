@@ -10,6 +10,7 @@ from typing import Any
 
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
+from ferryway_central.restores import plan as rplan
 from ferryway_central.security import crypto
 
 COLUMN = "network_specs"
@@ -39,6 +40,27 @@ def read(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreatePar
         spec = pb.RestoreNetworkCreateParams()
         spec.ParseFromString(base64.b64decode(raw))
         out[str(name)] = spec
+    return out
+
+
+def wanted(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreateParams]:
+    """The settings for the new node. The project's own network goes without the subnet that
+    Docker had chosen for it (:func:`rplan.docker_chose`), unless a container has a fixed address
+    there: on the new node that subnet is often another network's."""
+    source = ((mig.preflight or {}).get("facts") or {}).get("source") or {}
+    own = {
+        str((n.get("spec") or {}).get("name"))
+        for n in source.get("networks") or []
+        if not n.get("external")
+    }
+    fixed = {str(a.get("network")) for a in source.get("fixed_addresses") or []}
+    out = read(keys, mig)
+    for name in own - fixed:
+        spec = out.get(name)
+        if spec is not None and rplan.docker_chose(
+            spec.driver, [(p.subnet, p.ip_range) for p in spec.ipam]
+        ):
+            del spec.ipam[:]
     return out
 
 
