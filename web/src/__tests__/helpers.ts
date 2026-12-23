@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import { defineComponent, h, type Component } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createAppI18n, type Locale } from "@/i18n";
+import { initialPrefs } from "@/lib/overview";
 import { routes } from "@/router";
 
 export interface Call {
@@ -86,6 +87,7 @@ export const ADMIN = {
   disabled: false,
   created_at: "2026-01-02T03:04:05Z",
   mfa_enrolled: true,
+  overview: initialPrefs(),
 };
 
 /** How the central refuses a missing, wrong or replayed step-up code. */
@@ -103,4 +105,5 @@ export const OBSERVER = {
   disabled: true,
   created_at: "2026-01-03T03:04:05Z",
   mfa_enrolled: false,
+  overview: initialPrefs(),
 };

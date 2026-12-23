@@ -57,25 +57,29 @@ its pages:
 - States are always shown with text and an icon, never by colour alone.
 - Lists that change by themselves (Nodes, Stacks, Activity) refresh every few seconds while the
   page is open. If a refresh fails, a notice says the list may be out of date.
-- **Overview** is the first page after sign-in, for every role. It refreshes every 30 seconds
-  and shows what needs attention, each card with a link to the page that handles it:
-  - the last backup round, its outcome and when it ended (a round missed while the central was
-    off shows as skipped, with the reason; a round deleted since shows its name without a link);
-  - unreachable nodes, with when each was last heard from (or "Never connected");
-  - the number of open alerts by severity;
-  - used and free space on each destination, as last measured;
-  - repository maintenance: repositories to verify, not checked for 14 days, whose last prune
-    failed, and unknown copies to review;
-  - stacks without a recent copy: a stack in an enabled round is listed when its newest
-    complete copy is not newer than one hour before the round's last planned run. While a round
-    runs, its previous run counts. After a round is enabled again or its time changes, and until
-    it runs, the planned time before its newest one counts. A stack never backed up shows "No
-    copy yet". Stacks in no enabled round are listed apart, collapsed: they are not backed up
-    automatically. Stacks the node no longer reports are left out. A copy's time is the node's,
-    checked against the central's clock: when the node's clock is far off, the time the backup
-    started on the central counts instead.
-
-  A card with nothing to report says what is fine.
+- **Overview** is the first page after sign-in, for every role. It refreshes every 30 seconds.
+  At the top: how many stacks have a recent copy, which ones do not, and the next round. Below,
+  its sections:
+  - **Needs attention**, only when there is something: nodes that do not answer, unhealthy
+    stacks, stacks without a recent copy, a last round that failed, succeeded in part or was
+    skipped, open alerts by severity, repositories to look at. Each has a link to its page;
+  - **Stacks**, as a table (type, health, last copy, last 14 days, next copy), as a calendar of
+    the copies (press a day to see its backups) or as docks (the stacks piled on their node);
+  - **Rounds**: the next ones and the outcome of the last one (a round missed while the central
+    was off shows as skipped, with the reason);
+  - **Space on the destinations**, as last measured, and **Repositories**: to verify, not checked
+    for 14 days, last prune failed, unknown copies to review.
+- Each user chooses the view, its options and the order of the sections: user menu, **Customise
+  the Overview**. The choices are saved on the account and hold on every device.
+- What the Overview calls a **recent copy**: a stack in an enabled round lacks one when its newest
+  complete copy is not newer than one hour before the round's last planned run. While a round
+  runs, its previous run counts. After a round is enabled again or its time changes, and until it
+  runs, the planned time before its newest one counts. A stack in no enabled round says "In no
+  round": it is not backed up automatically. Stacks the node no longer reports are left out. A
+  copy's time is the node's, checked against the central's clock: when the node's clock is far
+  off, the time the backup started on the central counts instead.
+- In the calendar, a round that never started (the central was off) counts as skipped for the
+  stacks that are in the round now and already were at that time.
 - The bell on the right of the top bar shows the number of unread alerts and opens **Alerts**
   (on a phone, the number is on the **Alerts** entry of the menu).
 

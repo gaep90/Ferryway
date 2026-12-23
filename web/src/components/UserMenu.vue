@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Check, ChevronsUpDown, Languages, LogOut, Palette, X } from "@lucide/vue";
+import { Check, ChevronsUpDown, Languages, LayoutDashboard, LogOut, Palette, X } from "@lucide/vue";
 import {
   DropdownMenuContent,
   DropdownMenuItem,
@@ -126,6 +126,10 @@ const labelClass = "flex items-center gap-2 px-2 pt-2 pb-1 text-xs font-semibold
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
         <DropdownMenuSeparator class="-mx-1.5 my-1 h-px bg-border" />
+        <DropdownMenuItem :class="itemClass" data-testid="menu-overview" @select="router.push({ name: 'settings-overview' })">
+          <LayoutDashboard class="absolute left-2 size-4" aria-hidden="true" />
+          {{ t("overviewSettings.menu") }}
+        </DropdownMenuItem>
         <DropdownMenuItem :class="itemClass" data-testid="menu-sign-out" @select="signOut">
           <LogOut class="absolute left-2 size-4" aria-hidden="true" />
           {{ t("common.signOut") }}

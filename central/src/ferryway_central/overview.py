@@ -32,18 +32,20 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import exists, func, select
+from sqlalchemy import case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.backup.model import TYPE_BACKUP
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
+    DefinitionSource,
     Node,
     NodeStatus,
     Operation,
     OperationStatus,
     Stack,
+    StackKind,
     StackStatus,
 )
 from ferryway_central.db.models_alerts import Alert, AlertStatus
@@ -187,7 +189,24 @@ async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopySt
     """Every present stack with its newest complete copy and its last planned run."""
     stacks = list(
         await db.execute(
-            select(Stack.id, Stack.name, Stack.kind, Node.id, Node.name)
+            select(
+                Stack.id,
+                Stack.name,
+                # As the Stacks page labels it: a Compose project that Portainer deployed.
+                case(
+                    (
+                        (Stack.kind == StackKind.COMPOSE.value)
+                        & (
+                            Stack.portainer_stack_id.is_not(None)
+                            | (Stack.definition_source == DefinitionSource.PORTAINER.value)
+                        ),
+                        StackKind.PORTAINER.value,
+                    ),
+                    else_=Stack.kind,
+                ),
+                Node.id,
+                Node.name,
+            )
             .join(Node, Node.id == Stack.node_id)
             .where(
                 Stack.deleted_at.is_(None),
@@ -276,13 +295,15 @@ async def stack_history(db: AsyncSession, now: datetime) -> dict[UUID, list[dict
     out: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
 
     def add(
-        stack_id: UUID,
+        stack_id: UUID | None,
         at: datetime,
         outcome: str,
         schedule_id: UUID | None,
         reason: str | None,
         operation_id: UUID | None = None,
     ) -> None:
+        if stack_id is None:  # left out by the queries already
+            return
         out[stack_id].append(
             {
                 "at": at,

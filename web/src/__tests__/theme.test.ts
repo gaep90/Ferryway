@@ -41,6 +41,8 @@ const TEXT: [string, string[]][] = [
     [s, [...surfaces, "accent"]],
     [`${s}-ink`, [`${s}-soft`]],
   ]) as [string, string[]][]),
+  ["cell-foreground", ["cell"]],
+  ["warning-ink", ["warning-soft"]],
   ["code-foreground", ["code"]],
   ["code-muted", ["code"]],
   ["code-danger", ["code"]],
@@ -50,6 +52,7 @@ const NON_TEXT: [string, string[]][] = [
   ["input", [...surfaces, "accent"]],
   ["ring", [...surfaces, "accent", "primary-soft"]],
   ["primary", ["primary-soft", "card"]],
+  ["cell", ["card", "background"]],
 ];
 
 describe.each([":root", ".dark"])("theme tokens (%s)", (selector) => {

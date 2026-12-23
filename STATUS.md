@@ -2,6 +2,16 @@
 
 Last updated: 2026-12-23
 
+## Overview with three views (`overview-views`, 23 Dec, not on `main` yet)
+
+Requirements: `docs/dev/overview-views-design.md`. Table, calendar and docks, chosen by each user
+in **Customise the Overview** (user menu, `/settings/overview`) and stored on the account
+(migration 0014, `PATCH /auth/me`). `GET /overview` has a row per stack with 28 days of outcomes,
+and the next rounds. The dark theme is the blue-grey the owner approved, on every page.
+
+- Looked at in Chromium with invented data: dark, light and 320 px wide, no page overflow.
+- The other pages have the new colours only; their layout has not been looked at again yet.
+
 ## Two-pass backup (`hot-pass`, 23 Dec)
 
 Every copy of every stack, databases included, reads the data once with the stack running, then
