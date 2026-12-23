@@ -521,7 +521,10 @@ class MaintenanceService:
         for repository_id in repos:
             queued = self._queued_forget(repository_id)
             if queued is not None:
-                # One still waits (deferred while the repository is busy): it is the same work.
+                # One still waits (deferred while the repository is busy): it is the same work,
+                # and what made it busy may have just ended.
+                queued.not_before = None
+                self._wake[queued.lane].set()
                 jobs.append(queued)
                 continue
             try:

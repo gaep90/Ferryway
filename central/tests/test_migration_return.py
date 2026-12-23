@@ -4,13 +4,16 @@ way back when a step fails, and the ways out when the new node is lost: at every
 runs on one node at most. Fake agents over the channel; every value is invented."""
 
 from contextlib import ExitStack
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select
 
-from ferryway_central.db.models import Operation, Stack
+from ferryway_central.channel import handler
+from ferryway_central.clock import utcnow
+from ferryway_central.db.models import Node, NodeInventory, Operation, Stack
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_restore import StackKeyClaim, StackNodeHistory
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
@@ -298,6 +301,23 @@ def test_a_held_stop_that_failed_partway_goes_back(env: Env) -> None:
         pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         assert env.get(mid)["failure_reason"] == "return_stop_failed"
         assert order(env, n, mid) == ["b:stack.stop", "b:stack.start"]
+
+
+def test_a_frame_on_its_way_does_not_bring_a_lost_node_back(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tests' lost node keeps its connection: a frame of it that is handled only now must not
+    count as seen (it did when the last write was older than ``LAST_SEEN_FLUSH``)."""
+    monkeypatch.setattr(handler, "LAST_SEEN_FLUSH", timedelta(0))
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        seed(env, n)
+        lose(env, monkeypatch, n.nb.node_id)
+        send(n.wb, pb.Frame(inventory=fx.default_inventory(inventory_id="inv-b-late")))
+        late = select(NodeInventory.node_id).where(NodeInventory.inventory_id == "inv-b-late")
+        wait_until(lambda: bool(env.rows(late)))
+        [seen] = env.rows(select(Node.last_seen_at).where(Node.id == UUID(n.nb.node_id)))
+        assert utcnow() - seen > timedelta(days=1)
 
 
 def test_the_new_node_is_lost(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -498,6 +498,20 @@ async def test_after_round_reuses_a_queued_forget(world: World, clk: Clock) -> N
     assert svc2._queued_forget(world.repository_id) is None
 
 
+async def test_after_round_tries_a_deferred_forget_again_at_once(world: World, clk: Clock) -> None:
+    """A round's forget met an open migration and was put off by 10 minutes; the migration ends
+    and asks for one: it does not wait for the rest of them (e2e of 23 Dec)."""
+    svc = service(world)
+    job = await svc.request_forget(world.repository_id, "system", reason="round")
+    svc._jobs[job.lane].remove(job)
+    await svc._defer(job, "busy")
+    assert job.not_before is not None and job.not_before > clk.now
+    await svc.after_round([world.stack_id])
+    await drain(svc)
+    (op,) = await ops(world, "forget")
+    assert op.status == "succeeded"
+
+
 async def test_after_round_forgets_and_returns(world: World, clk: Clock) -> None:
     svc = service(world)
     await svc.start()

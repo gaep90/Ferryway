@@ -22,8 +22,10 @@ from typing import Any
 
 from fwe2e import AGENT_NETWORK, E2EError, Engine, log, wait_for
 
-# Pinned; FW_PORTAINER_VERSION=2.39.9 runs the same checks against the other supported line.
-PORTAINER_VERSION = os.environ.get("FW_PORTAINER_VERSION") or "2.45.5"
+# Pinned; FW_PORTAINER_VERSION=2.39 (or 2.39.9) runs the same checks against the other line.
+PINS = {"2.45": "2.45.5", "2.39": "2.39.9"}
+_WANTED = os.environ.get("FW_PORTAINER_VERSION") or "2.45"
+PORTAINER_VERSION = PINS.get(_WANTED, _WANTED)
 ADMIN = "admin"  # Portainer's first administrator (Portainer's own default name)
 
 
@@ -162,6 +164,70 @@ class Portainer:
             "POST", f"/api/stacks/create/standalone/string?{query}", body
         )
         return stack
+
+    # --- Git stacks (docs/dev/phase2-portainer-design.md, 1.3) ---------------------------------
+
+    @property
+    def sources(self) -> bool:
+        """Since 2.44 the polling interval belongs to the Git source, not to the stack."""
+        return not self.version.startswith("2.39")
+
+    def stack(self, stack_id: int) -> dict[str, Any]:
+        """The record. It holds the webhook's id and the environment values: never printed."""
+        out: dict[str, Any] = self.call("GET", f"/api/stacks/{stack_id}")
+        return out
+
+    def create_git_stack(self, endpoint_id: int, body: dict[str, Any], poll: str) -> int:
+        """A stack from a repository, polled every ``poll``; returns its id once it is active."""
+        auto = {"Webhook": body.pop("Webhook"), "Interval": poll}
+        query = urllib.parse.urlencode({"endpointId": endpoint_id})
+        path = f"/api/stacks/create/standalone/repository?{query}"
+        sid = int(self.call("POST", path, {**body, "AutoUpdate": auto})["Id"])
+        # 2.45 answers before the deployment has ended.
+        wait_for(f"the Git stack {body['Name']}", lambda: self.stack(sid)["Status"] == 1, 120, 1)
+        if self.sources:
+            source = self.stack(sid)["GitSourceId"]
+            self.call("PUT", f"/api/gitops/sources/{source}", {"interval": poll})
+        return sid
+
+    def use_token(self, stack_id: int, user: str, token: str) -> None:
+        """2.39: the stack signs in to its repository with a token (``RepositoryAuthorizationType``
+        1, sent as ``Bearer``)."""
+        record = self.stack(stack_id)
+        git, auto = record["GitConfig"], record["AutoUpdate"]
+        body = {
+            "AutoUpdate": {"Webhook": auto["Webhook"], "Interval": auto["Interval"]},
+            "Env": record["Env"],
+            "RepositoryReferenceName": git["ReferenceName"],
+            "RepositoryAuthentication": True,
+            "RepositoryUsername": user,
+            "RepositoryPassword": token,
+            "RepositoryAuthorizationType": 1,
+        }
+        path = f"/api/stacks/{stack_id}/git?endpointId={record['EndpointId']}"
+        self.call("POST", path, body)
+
+    def allow_user(self, stack_id: int, name: str) -> int:
+        """Give a new Portainer user access to a stack; returns the user's id."""
+        login = {"Username": name, "Password": "e2e-" + secrets.token_urlsafe(18), "Role": 2}
+        user = int(self.call("POST", "/api/users", login)["Id"])
+        control = self.stack(stack_id)["ResourceControl"]["Id"]
+        body = {"Public": False, "AdministratorsOnly": False, "Users": [user], "Teams": []}
+        self.call("PUT", f"/api/resource_controls/{control}", body)
+        return user
+
+    def webhook(self, hook: str) -> int:
+        """The Git webhook, as a Git server calls it (no login): the HTTP status. The id is
+        enough to redeploy the stack, so no error names it."""
+        url = f"{self.url}/api/stacks/webhooks/{hook}"
+        req = urllib.request.Request(url, data=b"", method="POST")  # noqa: S310
+        try:
+            with urllib.request.urlopen(req, timeout=120, context=self.tls()) as resp:  # noqa: S310
+                return int(resp.status)
+        except urllib.error.HTTPError as err:
+            return int(err.code)
+        except OSError as err:
+            raise E2EError(f"the webhook got no answer ({type(err).__name__})") from None
 
 
 def start_agent(engine: Engine, version: str = PORTAINER_VERSION) -> str:

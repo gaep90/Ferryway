@@ -48,6 +48,20 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   updates are suspended before the stop and restored at the end, else no switch; from Portainer to plain
   Docker the agent recreates the stack and writes no Compose file.
 
+## Routes on a real Portainer (23 Dec, branch `p2-routes`, not merged)
+Paused on 23 Dec at the owner's request; nothing is running.
+- **Proven in separate runs on 2.45.5 and 2.39.9:** move inside one Portainer with Git polling and
+  webhook, rollback, return with the data, Portainer to and from Docker, Docker to Docker, two
+  Portainer instances, Git updates fired on a stopped stack, restore of a Git stack on another node.
+  On 2.45 the secret sweep covered the Docker routes only.
+- Four product or build defects and one intermittent test fixed; the simulated Portainer corrected.
+- **Open:** the complete `migration` e2e part is not green. On 2.45 M1-M8 pass, then the agent-route
+  check stops on `subnet_overlap` (external network `fw-e2e-anet`; probably a subnet chosen by
+  Docker, from reading only; log `migration-245-3.log`). Never run complete on 2.39.
+- **Next:** decide on external networks with a subnet chosen by Docker; failing test, then fix; one
+  complete `migration` pass on each line; the touched Python test files together; `web-test`; merge.
+- **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
+
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12

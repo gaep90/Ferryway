@@ -14,10 +14,13 @@ from sqlalchemy import select, update
 from ferryway_central.db.models import Node, PortainerInstance, Stack
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.ids import uuid7
+from ferryway_central.migration import model as mm
 from ferryway_central.migration import routes
 from ferryway_central.portainer.client import parse_stack
+from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests.fake_portainer import CreatingPortainer, stack_record
+from tests.migration_fixtures import arrival_check, source_check
 from tests.migration_seed import seed
 from tests.stage6 import call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
@@ -233,6 +236,57 @@ def test_portainer_to_docker(env: Env, portainer: CreatingPortainer) -> None:
         assert portainer.deleted == [5]
 
 
+@pytest.mark.parametrize(
+    ("subnet", "fixed", "sent"),
+    [
+        ("172.23.0.0/16", "", []),
+        ("192.168.48.0/20", "", []),
+        ("172.23.0.0/16", "172.23.0.10", ["172.23.0.0/16"]),
+        ("10.20.30.0/24", "", ["10.20.30.0/24"]),
+    ],
+)
+def test_the_projects_own_network_is_made_for_the_description_route(
+    env: Env, portainer: CreatingPortainer, subnet: str, fixed: str, sent: list[str]
+) -> None:
+    """No Compose makes it there (e2e of 23 Dec: ``network_missing: ..._default``). A subnet that
+    Docker chose is not asked for again: on another node it is often taken."""
+    portainer.fake.stacks = [stack_record(5, "example", 1)]
+    own = {"com.docker.compose.project": "example"}
+
+    def source(op: pb.Operation) -> pb.OperationResult:
+        answer = source_check(op)
+        found = answer.migration_source_check
+        spec = pb.RestoreNetworkCreateParams(name="example_default", driver="bridge", labels=own)
+        spec.ipam.add(subnet=subnet)
+        found.networks.add(spec=spec, external=False, containers=["example-app-1"])
+        if fixed:
+            found.fixed_addresses.add(
+                container="example-app-1", network="example_default", ipv4=fixed
+            )
+        return answer
+
+    def check(op: pb.Operation) -> pb.OperationResult:
+        answer = arrival_check(op)
+        for net in op.migration_check.networks:
+            answer.migration_check.networks.add(
+                name=net.spec.name, status=pb.MIGRATION_NETWORK_STATUS_ABSENT
+            )
+        return answer
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, a={mm.TYPE_SOURCE_CHECK: source}, b={mm.TYPE_CHECK: check})
+        in_portainer(env)
+        leave_portainer(env, n.nb)
+        mid = precopied(env, n)
+        assert rows(env, mid)["networks.create"]["params"]["items"] == ["example_default"]
+        [create] = n.b.of_type("restore.network.create")
+        made = create.restore_network_create
+        assert made.name == "example_default" and dict(made.labels) == own
+        assert [p.subnet for p in made.ipam] == sent
+        checked = n.b.of_type(mm.TYPE_CHECK)[-1].migration_check.networks[0].spec
+        assert [p.subnet for p in checked.ipam] == sent
+
+
 def test_two_portainer_instances(env: Env, portainer: CreatingPortainer) -> None:
     raw = stack_record(5, "example", 1, git=GIT)
     portainer.fake.stacks = [raw]
@@ -289,3 +343,18 @@ def test_the_cleanup_never_deletes_a_stack_that_moved_in_portainer(
         confirmed(env, n, mid)
         assert portainer.deleted == [] and portainer.fake.stacks
         assert env.rows(select(StackMigration.state)) == ["closed"]
+
+
+@pytest.mark.parametrize(
+    ("drift", "warned"),
+    [("none", False), ("not_applicable", False), ("newer", True), ("moved", True)],
+)
+def test_the_definition_differs_only_when_it_does(
+    env: Env, portainer: CreatingPortainer, drift: str, warned: bool
+) -> None:
+    """Seen in the e2e of 23 Dec: yellow for every stack whose definition had been read."""
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        statement = update(Stack).where(Stack.key == "compose:example")
+        change(env, statement.values(definition_drift=drift))
+        assert ("recreate.definition_drift" in rows(env, plan(env, n))) is warned

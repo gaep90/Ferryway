@@ -39,6 +39,7 @@ from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
+    DefinitionDrift,
     DefinitionVersion,
     Node,
     NodeInventory,
@@ -867,11 +868,14 @@ class MigrationService(ChildLifecycle):
                 *mp.ledger_names(mig.arrival_objects, "bind"),
                 *arrival.filled(earlier, "bind"),
             }
+            # From the Docker description the agent makes containers only: no Compose there to
+            # make the project's own networks.
+            all_networks = (await self._choose_route(db, mig)).route == routes.AGENT_DESCRIPTION
             nets = []
             for n in source.get("networks") or []:
                 spec = n.get("spec") or {}
                 driver = str(spec.get("driver") or "")
-                if not n.get("external") and driver not in ("macvlan", "ipvlan"):
+                if not (n.get("external") or all_networks or driver in ("macvlan", "ipvlan")):
                     continue
                 name = str(spec.get("name") or "")
                 nets.append(
@@ -919,6 +923,24 @@ class MigrationService(ChildLifecycle):
             await db.commit()
         self.kick_child(op_id)
 
+    async def _choose_route(self, db: AsyncSession, mig: StackMigration) -> routes.Choice:
+        stack = await db.get(Stack, mig.stack_id)
+        target = await db.get(Node, mig.target_node_id)
+        origin = await db.get(Node, mig.origin_node_id)
+        matched = target is not None and target.portainer_match == PortainerMatch.MATCHED.value
+        arrival_in = target.portainer_instance_id if target is not None and matched else None
+        inst = await db.get(PortainerInstance, arrival_in) if arrival_in else None
+        return routes.choose(
+            await self._bundle(db, mig.stack_id),
+            stack.kind if stack else "compose",
+            old_in_portainer=mig.origin_portainer_stack_id is not None,
+            arrival=arrival_in,
+            same_portainer=mig.origin_portainer_instance_id == arrival_in
+            and self._in_instance(origin, arrival_in, stack),
+            checked_version=inst is not None and version_supported(inst.version or ""),
+            name=(mig.expected_key or "").split(":", 1)[-1],
+        )
+
     async def _route(self, mid: UUID) -> dict[str, Any]:
         """The recreate route (:mod:`~ferryway_central.migration.routes`), what Portainer says
         of the old stack, and whether a stack of that name exists on the arrival environment.
@@ -929,24 +951,10 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 return {}
-            stack = await db.get(Stack, mig.stack_id)
-            bundle = await self._bundle(db, mig.stack_id)
             target = await db.get(Node, mig.target_node_id)
             origin = await db.get(Node, mig.origin_node_id)
             matched = target is not None and target.portainer_match == PortainerMatch.MATCHED.value
-            arrival_in = target.portainer_instance_id if target is not None and matched else None
-            inst = await db.get(PortainerInstance, arrival_in) if arrival_in else None
-            choice = routes.choose(
-                bundle,
-                stack.kind if stack else "compose",
-                old_in_portainer=mig.origin_portainer_stack_id is not None,
-                arrival=arrival_in,
-                same_portainer=mig.origin_portainer_instance_id == arrival_in
-                and self._in_instance(origin, arrival_in, stack),
-                checked_version=inst is not None and version_supported(inst.version or ""),
-                name=(mig.expected_key or "").split(":", 1)[-1],
-            )
-            del bundle
+            choice = await self._choose_route(db, mig)
             old_id = mig.origin_portainer_stack_id
             if await arrival.other_instance(
                 db, mig.origin_node_id, mig.origin_portainer_instance_id
@@ -1126,7 +1134,8 @@ class MigrationService(ChildLifecycle):
         mig.route_reason = f.get("route_reason")
         f["names_taken"] = taken
         f["stack_check"] = (facts.get("stack") or {}).get("failure")
-        f["drift"] = bool(stack and stack.definition_drift)
+        same = (None, DefinitionDrift.NONE.value, DefinitionDrift.NOT_APPLICABLE.value)
+        f["drift"] = stack is not None and stack.definition_drift not in same
         f["platforms"] = (
             origin.architecture if origin else None,
             target.architecture if target else None,
@@ -1988,6 +1997,7 @@ class MigrationService(ChildLifecycle):
                 set(await mc.lacking(db, source_copy, items)) if source_copy is not None else set()
             )
             own_images = arrival.own_images(mig, await arrival.attempts(db, mig))
+            described = mig.recreate_route == routes.AGENT_DESCRIPTION
         if step == "prepare":
             queue = state.get("queue")
             if queue is None:
@@ -2004,7 +2014,7 @@ class MigrationService(ChildLifecycle):
                 }
                 for n in (facts.get("source") or {}).get("networks") or []:
                     name = str((n.get("spec") or {}).get("name") or "")
-                    if n.get("external") and name in absent:
+                    if name in absent and (n.get("external") or described):
                         queue.append({"what": "network", "name": name})
                 for it in items:
                     if it["kind"] == "volume":
@@ -4342,7 +4352,7 @@ class MigrationService(ChildLifecycle):
             bundle = await self._bundle(db, mig.stack_id)
             desc = rplan.description(bundle)
             del bundle
-            settings = specs.read(keys, mig)
+            settings = specs.wanted(keys, mig)
             parents = (mig.choices or {}).get("macvlan_parents") or {}
             p = pb.MigrationCheckParams(
                 project_key=mig.expected_key or "",
@@ -4471,7 +4481,7 @@ class MigrationService(ChildLifecycle):
                 self._volume_params(desc, mig, str(params.get("volume")))
             )
         elif t == rm.TYPE_NETWORK_CREATE:
-            spec = specs.read(keys, mig).get(str(params.get("network")))
+            spec = specs.wanted(keys, mig).get(str(params.get("network")))
             if spec is None:
                 return None
             parents = (mig.choices or {}).get("macvlan_parents") or {}

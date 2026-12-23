@@ -2,7 +2,7 @@
 the whole way through the checks, the pre-copy and the switch takes most of a flow test's time.
 Every value is invented."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -293,7 +293,11 @@ def add_child(env: Any, mid: str, type_: str, node_id: str, **values: Any) -> st
 
 def lose(env: Any, monkeypatch: pytest.MonkeyPatch, node_id: str, days: float = 2) -> set[str]:
     """The node is not connected and was last seen ``days`` ago. Returns the set of the nodes
-    kept away: removing the id from it connects the node again."""
+    kept away: removing the id from it connects the node again.
+
+    Its connection stays open in the test, so a frame of it still on its way must not count as
+    seen after this."""
+    from ferryway_central.channel.handler import ChannelSession
     from ferryway_central.migration import model as m
 
     runtime = runtime_of(env.client)
@@ -303,6 +307,13 @@ def lose(env: Any, monkeypatch: pytest.MonkeyPatch, node_id: str, days: float = 
     def get(wanted: UUID) -> Any:
         return None if str(wanted) in away else real(wanted)
 
+    touch = ChannelSession._touch
+
+    async def seen(self: ChannelSession, wanted: UUID, now: datetime) -> None:
+        if str(wanted) not in away:
+            await touch(self, wanted, now)
+
+    monkeypatch.setattr(ChannelSession, "_touch", seen)
     monkeypatch.setattr(runtime.channels, "get", get)
     monkeypatch.setattr(m, "CENTRAL_UP", timedelta(0), raising=False)
 

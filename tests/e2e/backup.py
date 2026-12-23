@@ -898,7 +898,8 @@ def test_backup(
     extra: list[str],
 ) -> None:
     """Backup, rounds, restore, migration and recovery. ``FW_E2E_PART=rounds``, ``restore``,
-    ``migration`` or ``recovery`` (development only) runs the setup and only that part."""
+    ``migration``, ``routes`` or ``recovery`` (development only) runs the setup and only that
+    part."""
     import migration  # here: migration, recovery, restore and rounds import this module
     import recovery
     import restore
@@ -930,22 +931,22 @@ def test_backup(
         ):
             assert key in found, sorted(found)
             prepare_stack(ctx, key, found[key]["id"], dest)
-        if part not in ("restore", "recovery", "migration"):
+        if part not in ("restore", "recovery", "migration", "routes"):
             check_p4(ctx, c)
             # Both nodes still connected: P3 below revokes node D.
             rounds.test_rounds(ctx, c, d)
-        if part not in ("rounds", "restore", "recovery", "migration"):
+        if part not in ("rounds", "restore", "recovery", "migration", "routes"):
             check_p8_p9_p3_p5(ctx, c, d)
             check_p6(ctx, c)
             check_p7(ctx, c)
             check_after_faults(ctx, c)
-        if part not in ("rounds", "recovery", "migration"):
+        if part not in ("rounds", "recovery", "migration", "routes"):
             # Mode 3 moves the Compose stack off node C.
             restore.test_restore(ctx, c, Path(work))
         if part not in ("rounds", "restore", "recovery"):
             # Phase 2, on two nodes of its own (F and G, one Portainer).
             migration.test_migration(ctx, Path(work))
-        if part not in ("rounds", "restore", "migration"):
+        if part not in ("rounds", "restore", "migration", "routes"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx, full_run=not part)
         check_leaks(ctx, full_run=not part)

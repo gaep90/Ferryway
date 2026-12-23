@@ -318,7 +318,8 @@ cmd_images() {
 # network and drive them from a runner container (Docker CLI + host socket). Agents, Portainer
 # and the test stacks run in Docker-in-Docker node engines on that network, never on this host's
 # engine. Every resource, the central and agent images included, is named fw-e2e-<id>-* and
-# removed at the end, also on failure or interrupt. FW_E2E_PART=stage4 skips the stage 3 checks,
+# removed at the end, also on failure or interrupt (FW_E2E_PREFIX=<prefix> replaces "fw-e2e", to
+# tell apart the objects of checkouts that run at the same time). FW_E2E_PART=stage4 skips the stage 3 checks,
 # FW_E2E_PART=backup skips stages 3 and 4, rounds and restore also run only that part of the
 # backup test (development only).
 e2e_cleanup() { # e2e_cleanup <project>
@@ -334,7 +335,7 @@ e2e_cleanup() { # e2e_cleanup <project>
 }
 e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   local p sock
-  p="fw-e2e-$$-$RANDOM"
+  p="${FW_E2E_PREFIX:-fw-e2e}-$$-$RANDOM"
   sock=/var/run/docker.sock
   # shellcheck disable=SC2064
   trap "e2e_cleanup $p" EXIT
