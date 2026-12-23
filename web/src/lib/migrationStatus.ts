@@ -2,7 +2,7 @@
 // where the stack is and whether it runs, and what the user can do next. Pure (keys and
 // parameters only), so every state is checked in a unit test. The buttons themselves follow the
 // central's `can` flags, never this text.
-import { failureKey, originStartFailed, readiness, situationOf, type MigrationDetail, type Tone } from "@/lib/migrations";
+import { failureKey, originStartFailed, readiness, returnedWithoutNew, returnUndoing, situationOf, type MigrationDetail, type Tone } from "@/lib/migrations";
 
 export interface Line {
   key: string;
@@ -66,6 +66,11 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
     ...(r.stale && !r.red.length && !r.unaccepted.length ? [line("solveStale")] : []),
   ];
 
+  /** The stack did not come back up on the old node: start it from here when the central offers it. */
+  const startAgain = (): Line[] => (m.can.start_origin ? [line("startOldNow"), line("checkOldStackAfter")] : [line("checkOldStack")]);
+
+  const switchedAt = m.switched_at ? [line("switchedAt", { date: fmt.date(m.switched_at) })] : [];
+
   switch (m.state) {
     case "checking":
       return out("info", "checking", [line("checkingHelp"), leave]);
@@ -91,7 +96,7 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
       return out("warning", cancelled ? "undoing" : "rollingBack", [line("rollingBackHelp"), leave], [], reason);
     case "rolled_back": {
       const down = m.downtime_ms !== null ? [line("wasDown", { duration: fmt.duration(m.downtime_ms) })] : [];
-      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", down, [line("checkOldStack")], reason);
+      if (originStartFailed(m)) return out("danger", "rolledBackUnhealthy", [], startAgain(), reason);
       return out("warning", cancelled ? "undone" : "rolledBack", [...down, line("rolledBackKept")], [...(cancelled ? [] : [line("solveCause")]), line("tryAgainOrCancel")], reason);
     }
     case "rollback_failed":
@@ -99,25 +104,39 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
         "danger",
         "rollbackFailed",
         [line("rollbackFailedHelp")],
-        [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
+        // Without a known outcome of the stop on the old node nothing was created on the new one.
+        m.can.start_origin_lost
+          ? [line("lostWait"), line("lostRestart")]
+          : m.failure_reason === "origin_stop_unknown"
+            ? [line("startOldNow")]
+            : [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
         reason,
       );
     case "pending_confirmation":
+      if (m.can.return_lost) return out("danger", "arrivalLost", [line("arrivalLostHelp"), ...switchedAt], [line("lostWait"), line("lostRestart")]);
+      if (m.arrival_healthy === false) {
+        return out("danger", "arrivalDown", switchedAt, [line(m.can.start_new ? "startNew" : "checkNewStack"), ...(m.can.return ? [line("orReturn")] : [])], reason);
+      }
       return out(
         "success",
         "switched",
         [
-          ...(m.switched_at ? [line("switchedAt", { date: fmt.date(m.switched_at) })] : []),
+          ...switchedAt,
           ...(m.downtime_ms !== null ? [line("wasDown", { duration: fmt.duration(m.downtime_ms) })] : []),
           line("rounds"),
         ],
-        [line("tryIt"), line("updateProxy"), line("confirmOrReturn")],
+        [line("tryIt"), line("updateProxy"), line(m.origin_data === "partial" ? "confirmOrReturnAgain" : "confirmOrReturn")],
       );
     case "returning":
-      return out("info", "returning", [line("returningHelp"), leave]);
-    case "returned":
-      if (m.failure_reason) return out("danger", "returnedUnhealthy", [line("returnedKept")], [line("checkOldStack")], reason);
-      return out("success", "returned", [line("returnedKept")]);
+      if (returnUndoing(m)) return out("warning", "returnUndoing", [line("returnUndoingHelp"), leave], [], reason);
+      return out("info", "returning", [line(returnedWithoutNew(m) ? "returningLostHelp" : "returningHelp"), leave]);
+    case "returned": {
+      const lost = returnedWithoutNew(m);
+      const data = m.origin_data !== "returned" ? "returnedOldData" : lost ? "returnedCopyData" : "returnedData";
+      const lines = [line(data), line(lost ? "returnedLost" : "returnedKept")];
+      if (m.failure_reason || originStartFailed(m)) return out("danger", "returnedUnhealthy", lines, startAgain(), reason);
+      return out("success", "returned", lines);
+    }
     case "cleaning":
       if (m.failure_reason) return out("warning", "cleanupFailed", [line("cleanupFailedHelp")], [line("retryCleanup")], reason);
       return out("info", "cleaning", [line("cleaningHelp"), leave]);

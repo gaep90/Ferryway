@@ -91,7 +91,7 @@ const when = (v: string | null) => formatDateTime(v, locale.value);
           <li v-for="m in open" :key="m.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm" :data-testid="`migration-row-${m.id}`">
             <RouterLink :to="{ name: 'migration', params: { id: m.id } }" class="font-medium text-primary break-all hover:underline">{{ m.stack_name }}</RouterLink>
             <span class="text-muted-foreground">{{ route(m) }}</span>
-            <UiBadge :tone="stateTone(m.state)">{{ t(`migration.states.${m.state}`) }}</UiBadge>
+            <UiBadge :tone="stateTone(m.state, m.failure_reason)">{{ t(`migration.states.${m.state}`) }}</UiBadge>
             <UiBadge v-if="waitingLong(m)" tone="warning" :data-testid="`migration-days-${m.id}`">{{ t("migration.list.days", { days: m.waiting_days ?? 0 }) }}</UiBadge>
             <span class="text-muted-foreground">{{ when(m.switched_at ?? m.updated_at) }}</span>
           </li>
@@ -117,7 +117,7 @@ const when = (v: string | null) => formatDateTime(v, locale.value);
                   <RouterLink :to="{ name: 'migration', params: { id: m.id } }" class="text-primary hover:underline">{{ m.stack_name }}</RouterLink>
                 </td>
                 <td>{{ route(m) }}</td>
-                <td><UiBadge :tone="stateTone(m.state)">{{ t(`migration.states.${m.state}`) }}</UiBadge></td>
+                <td><UiBadge :tone="stateTone(m.state, m.failure_reason)">{{ t(`migration.states.${m.state}`) }}</UiBadge></td>
                 <td>{{ when(m.updated_at) }}</td>
               </tr>
             </tbody>
@@ -127,7 +127,7 @@ const when = (v: string | null) => formatDateTime(v, locale.value);
               <RouterLink :to="{ name: 'migration', params: { id: m.id } }" class="font-medium text-primary break-all hover:underline">{{ m.stack_name }}</RouterLink>
               <p class="text-muted-foreground">{{ route(m) }}</p>
               <p class="flex flex-wrap items-center gap-2">
-                <UiBadge :tone="stateTone(m.state)">{{ t(`migration.states.${m.state}`) }}</UiBadge>
+                <UiBadge :tone="stateTone(m.state, m.failure_reason)">{{ t(`migration.states.${m.state}`) }}</UiBadge>
                 {{ when(m.updated_at) }}
               </p>
             </li>

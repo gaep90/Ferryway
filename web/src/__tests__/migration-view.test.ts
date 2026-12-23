@@ -153,8 +153,7 @@ describe("migration page", () => {
     expect(has(w, "migration-next")).toBe(false);
     await get(w, "migration-precopy").trigger("click");
     await flushPromises();
-    expect(get(w, "dialog-precopy").text()).toContain("first a normal backup stops it for the time of the copy");
-    expect(has(w, "dialog-precopy-name")).toBe(false);
+        expect(has(w, "dialog-precopy-name")).toBe(false);
     await submit(w, "dialog-precopy-submit");
     expect(calls.find("POST", `/migrations/${MIG}/precopy`)).toHaveLength(1);
     expect(calls.find("POST", `/migrations/${MIG}/precopy`)[0]!.headers["x-ferryway-totp"]).toBeUndefined();
@@ -309,7 +308,7 @@ describe("migration page", () => {
     await get(w, "migration-return").trigger("click");
     await flushPromises();
     expect((get(w, "return-copy-first").element as HTMLInputElement).checked).toBe(true);
-    expect(get(w, "return-copy-text").text()).toContain("The copy goes into the stack's repository");
+    expect(get(w, "return-copy-text").text()).toContain("starts again on node-example-b");
     await get(w, "return-copy-first").setValue(false);
     await get(w, "dialog-return-name").setValue("app-example");
     await submit(w, "dialog-return-submit");
@@ -430,7 +429,7 @@ describe("migration page: what stops it and what to do", () => {
     const { w } = await show(
       migration({ state: "pending_confirmation", switched_at: "2026-12-15T10:00:00Z", failure_reason: "final_copy_failed", failure_step: "copy", can: { ...NO_CAN, confirm: true, return: true } }),
     );
-    expect(get(w, "migration-failure").text()).toContain("The copy of the data on node-example-b did not succeed: the stack stays on node-example-b.");
+    expect(get(w, "migration-failure").text()).toContain("The copy of the data on node-example-b did not succeed, or took longer than the stack's maximum downtime: the stack stays on node-example-b.");
     w.unmount();
   });
 

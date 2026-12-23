@@ -248,7 +248,9 @@ proofs:
   `images.copy` naming the local image), the pre-copy runs a cold stage 6 backup (no
   `migration.copy` child, `precopy.hot` false), creates the macvlan network and the volume on
   node G, fills them, and copies the image through the repository (`image.export`,
-  `image.import`). Files are then written into the volume and the bind folder on node F.
+  `image.import`). The image is 80 MB, more than the 64 MB `/tmp` of a service container; after
+  the pre-copy no row calls it "another image". Files are then written into the volume and the
+  bind folder on node F.
 - M4: the first switch: node G has no marker file, so `web` is unhealthy after the create, and
   the switch rolls back by itself (`rolled_back`, reason `not_healthy`): the stack is healthy on
   node F again with its policies `always`, node G has no container of it and no Portainer
@@ -263,19 +265,44 @@ proofs:
 - M1: the volume and the bind folder on node G are identical to the stopped ones on node F
   (the same tree comparison as the restore test), the late files included; `restic snapshots`
   of the repository has no snapshot tagged `fw-copy=precopy`.
-- M8: before the confirmation, node F keeps the same container ids, the volume with the same
-  tree, the macvlan network and the Portainer stack, and no `stack.remove` was sent there
+- M8: before the confirmation, node F keeps the same container ids, the volume and the bind
+  folder with the trees they had at the stop, the macvlan network and the Portainer stack, and no
+  `stack.remove` was sent there
   (checked again after M5 and M7).
 - M5: node F's engine restarted (`docker restart`: daemon and agent): once its agent is
   connected again and for 20 seconds more, the old containers stay stopped with policy "no" and
   Docker records no start of them, while a control container with policy `always`, stopped by
   hand before, is started by the daemon.
+- While the migration waits, two old containers are started by hand on node F: they are stopped
+  again with policy "no", the alert `stack_running_on_left_node` opens, the stack on node G keeps
+  its start times and `stack_running_on_two_nodes` is not raised.
 - M7: a round created before the migration (disabled) is enabled for the next minute: it
   succeeds, its backup runs on node G into the same repository, and every copy listed before
-  is still listed.
+  is still listed. After the confirmation, once the forget it starts has removed the copies that
+  served only the migration, the round's copy and the pinned final copy (made on node F) are
+  listed and `restic snapshots` has them, and the round still holds the stack, on node G.
 - Confirmation (typed name, step-up): the migration closes; `stack.remove` reached node F only
   after `confirmed_at`; the old containers, the volume and the Portainer stack are gone, the
-  bind folder is kept (it is never removed), and the stack still runs on node G.
+  bind folder is kept with the same tree (it is never removed) and listed as kept, and the stack
+  still runs on node G.
+
+Then the stack `fw-e2e-aapp`, which Portainer cannot express (`env_file`), goes the agent's
+Compose route. It has no database, a service that runs once and ends, a volume to which a line a
+second is appended, a bind folder and an external network whose label holds a canary:
+
+- the network on node G has the label, and no answer about the migration and its operations holds
+  its value, in clear or as base64;
+- an empty volume of the same name on node G is used, also after the pre-copy has filled it;
+- a volume added after the pre-copy is copied by the next one;
+- a migration cancelled after its pre-copy, then "Try again": volumes and folder filled before
+  give yellow rows and the pre-copy succeeds;
+- "Back to the old node" after the switch, with files written and deleted on node G: both nodes
+  have the same files, and node F has every line that node G had written;
+- "Remove what was left" on node G, a new migration, the confirmation: the service that has ended
+  does not prevent it;
+- a last migration from node G to node F, which is revoked before the confirmation: the return
+  with `arrival_lost`, refused before (`arrival_not_lost`), starts the stack on node G with its
+  data as at the switch, and a backup of it succeeds. Node F stays revoked.
 
 Recovery, API test (`recovery.py`, stage 11), run after the migration. `./dev e2e` builds the
 offline tool `ferryway-recover` from `tools/recover` (static, `.cache/e2e-bin`) for it. The source

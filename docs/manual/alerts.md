@@ -38,9 +38,11 @@ the channels tab).
 | **Catalog copy failed** | High | The catalog copy could not be written to a destination |
 | **Restore failed partway through the write** | High | An in-place restore failed after it had written data: a stack that was running runs again on partly restored data, one that was stopped stays stopped. Closes when a later full-stack restore of the stack succeeds, or a later in-place restore that writes again every volume and folder the failed one was writing |
 | **Stack running on the node it left** | High (notice) | Containers that a restore left stopped on a node (the old node after a move, or the new node after a failed restore) were found running and are being stopped again |
+| **Migration rolled back** | High (notice) | The switch of a migration failed and was undone: the stack runs on its old node again (see [Migration](migration.md#when-the-switch-fails)). If a step of a migration leaves the stack stopped, **Stack not running after an operation** opens instead |
 | **Incomplete copy** | Medium | Some files of a stack could not be read during a backup |
 | **Agent certificate not renewed** | Medium | A node's certificate is getting close to its end and was not renewed |
 | **Repeated failed sign-ins** | Medium | A user was locked after repeated failed sign-ins |
+| **Migration waiting for confirmation for 7 days** | Low | A stack was moved to another node over 7 days ago and nobody confirmed or went back. Closes when the migration ends |
 | **End of round summary** | Information (notice) | A round finished: succeeded, failed and skipped stacks, with duration and downtime |
 
 A central rebuilt from its catalog copy also keeps a high-severity alert open, "Central suspended

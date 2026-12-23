@@ -46,6 +46,7 @@ import {
   shownSteps,
   sortRows,
   stateTone,
+  stepNameKeys,
   summaryLines,
   waitingLong,
   type MigrationCheckRow,
@@ -158,7 +159,7 @@ const rows = computed<MigrationCheckRow[]>(() => (m.value ? sortRows(m.value.che
 watch(m, (next) => {
   if (!next) return;
   if (!next.checks.some((r) => r.level === "red") || !["precopied", "switch_checking", "rolled_back"].includes(next.state)) changedAtSwitch.value = false;
-  if (next.state !== "rollback_failed") startRefused.value = "";
+  if (next.state !== "rollback_failed" && !next.can.start_origin) startRefused.value = "";
 });
 const rowById = computed(() => new Map(rows.value.map((r) => [rowId(r), r])));
 function rowText(r: MigrationCheckRow, params: Record<string, string | number>): string {
@@ -166,6 +167,7 @@ function rowText(r: MigrationCheckRow, params: Record<string, string | number>):
   if (r.check === "nodes" && r.outcome === "unreachable" && typeof r.params.failure === "string") {
     return t("migration.checkNotRun", { ...params, reason: childFailure(r.params.failure) });
   }
+  if (r.check === "disk" && r.outcome === "unknown" && params.items) return t("migration.diskNotMeasured", params);
   return te(rowKey(r)) ? t(rowKey(r), params) : `${r.check}: ${r.outcome}`;
 }
 const views = computed<CheckRowView[]>(() =>
@@ -223,6 +225,8 @@ function chosenNetworks(id: string): string[] {
     .map((i) => i.network)
     .filter((n) => m.value?.choices.macvlan_parents[n]);
 }
+/** The pre-copy already created it on that interface: another choice would find it there. */
+const alreadyCreated = (network: string) => Boolean(m.value?.prepared?.networks.includes(network));
 function forgetParent(network: string) {
   if (!m.value) return;
   void patch({ macvlan_parents: Object.fromEntries(Object.entries(m.value.choices.macvlan_parents).filter(([n]) => n !== network)) });
@@ -257,8 +261,11 @@ const opens = ref<Record<DialogName, boolean>>({
   cancel: false,
   confirm: false,
   return: false,
+  returnLost: false,
   close: false,
+  startNew: false,
   startOrigin: false,
+  startOriginLost: false,
   removePrepared: false,
   closeChild: false,
 });
@@ -267,6 +274,8 @@ function openDialog(name: DialogName) {
   opens.value[name] = true;
 }
 const copyFirst = ref(true);
+/** An earlier return wrote only part of the data on the old node: the next must bring them all. */
+const dataPartial = computed(() => m.value?.origin_data === "partial");
 const childToClose = ref<MigrationChild | null>(null);
 
 const mid = () => m.value!.id;
@@ -295,6 +304,18 @@ async function doConfirm(name: string, code?: string) {
 }
 async function doReturn(name: string, code?: string) {
   await migrationsApi.return(mid(), name, copyFirst.value, code ?? "");
+  await reload();
+}
+async function doReturnLost(name: string, code?: string) {
+  await migrationsApi.returnLost(mid(), name, code ?? "");
+  await reload();
+}
+async function doStartNew(name: string, code?: string) {
+  await migrationsApi.startNew(mid(), name, code ?? "");
+  await reload();
+}
+async function doStartOriginLost(name: string, code?: string) {
+  await migrationsApi.startOriginLost(mid(), name, code ?? "");
   await reload();
 }
 async function doClose(name: string, code?: string) {
@@ -348,8 +369,8 @@ function childFailure(code: string): string {
   return key ? t(key, ctx.value) : t("migration.childFailures.other", { code });
 }
 function stepName(name: string): string {
-  const key = `migration.stepNames.${name}`;
-  return te(key) ? t(key) : name;
+  const key = stepNameKeys(name, m.value?.steps ?? []).find((k) => te(k));
+  return key ? t(key) : name;
 }
 function stepState(s: string): string {
   const key = `migration.stepStates.${s}`;
@@ -378,7 +399,7 @@ function percent(c: MigrationChild): number | null {
   if (p.percent >= 0) return Math.min(100, Math.round(p.percent));
   return p.total_bytes > 0 ? Math.min(100, Math.round((p.bytes_done / p.total_bytes) * 100)) : null;
 }
-const summary = computed(() => (m.value ? summaryLines(m.value, { ...ctx.value, date: (s) => when(s) }, now.value) : []));
+const summary = computed(() => (m.value ? summaryLines(m.value, { ...ctx.value, date: (s) => when(s), duration }, now.value) : []));
 /** The summary's last lines are what is guaranteed, not steps. */
 const PROMISES = ["keepOld", "rollback", "maxDowntime"];
 const isPromise = (key: string) => PROMISES.includes(key.split(".").pop() ?? "");
@@ -435,13 +456,13 @@ const showSwitch = computed(() => ["precopied", "switch_checking", "rolled_back"
 /** The steps are open while something runs and where they show what went wrong. */
 const stepsOpen = computed(() => live.value || Boolean(unknownChild.value) || ["failed", "rolled_back", "rollback_failed"].includes(state.value) || Boolean(m.value?.failure_reason && state.value === "cleaning"));
 /** The actions come after the checks where the user works on them, else in the first panel. */
-const actionsBelow = computed(() => ["ready", "precopied", "rolled_back"].includes(state.value));
+const actionsBelow = computed(() => ["ready", "precopied", "rolled_back"].includes(state.value) && !can.value?.start_origin);
 const actionProps = computed(() => ({ migration: m.value!, can: can.value!, ready: ready.value, names: names.value }));
 const hasActions = computed(() => Boolean(can.value) && (state.value === "rollback_failed" || Object.entries(can.value ?? {}).some(([k, v]) => v && !["edit_choices", "portainer_retry"].includes(k))));
 const badge = computed(() => {
   if (live.value) return stateLook("running").icon;
   if (["rolled_back", "cancelled"].includes(state.value)) return stateLook("cancelled").icon;
-  const tone = stateTone(state.value);
+  const tone = stateTone(state.value, m.value?.failure_reason);
   return stateLook(tone === "success" ? "done" : tone === "danger" ? "failed" : "pending").icon;
 });
 </script>
@@ -453,7 +474,7 @@ const badge = computed(() => {
         <h1 class="text-2xl font-semibold break-words" data-testid="migration-title">{{ t("migration.pageTitle", { stack }) }}</h1>
         <p class="flex flex-wrap items-center gap-2 text-sm">
           <span class="break-words">{{ t("migration.fromTo", names) }}</span>
-          <UiBadge :tone="stateTone(m.state)" :icon="badge" data-testid="migration-state">{{ t(`migration.states.${m.state}`) }}</UiBadge>
+          <UiBadge :tone="stateTone(m.state, m.failure_reason)" :icon="badge" data-testid="migration-state">{{ t(`migration.states.${m.state}`) }}</UiBadge>
           <RouterLink :to="{ name: 'stack', params: { id: m.stack_id } }" class="text-primary hover:underline" data-testid="migration-stack">{{ t("migration.result.stackLink") }}</RouterLink>
         </p>
         <MigrationSteps :step="phase.step" :stopped="phase.stopped" :finished="m.state === 'closed'" />
@@ -489,7 +510,7 @@ const badge = computed(() => {
       <p>{{ t("migration.children.unknown", { name: childName(unknownChild), node: nodeOf(unknownChild) }) }}</p>
     </UiAlert>
     <!-- A return or a clean-up that was refused or stopped leaves the migration waiting. -->
-    <UiAlert v-if="m.state === 'pending_confirmation' && m.failure_reason" variant="warning" data-testid="migration-failure">
+    <UiAlert v-if="m.state === 'pending_confirmation' && m.failure_reason && m.arrival_healthy !== false" variant="warning" data-testid="migration-failure">
       {{ t("migration.lastAttempt", { reason: failureText(m.failure_reason, m.failure_step) }) }}
     </UiAlert>
     <UiAlert v-if="waitingLong(m)" variant="warning" data-testid="migration-waiting-long">{{ t("migration.waitingLong", { days: m.waiting_days ?? 0 }) }}</UiAlert>
@@ -541,9 +562,12 @@ const badge = computed(() => {
             @choose="chooseParent"
           />
           <template v-if="can?.edit_choices">
-            <UiButton v-for="n in chosenNetworks(row.id)" :key="n" size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
-              {{ t("migration.macvlanChange", { network: n }) }}
-            </UiButton>
+            <template v-for="n in chosenNetworks(row.id)" :key="n">
+              <p v-if="alreadyCreated(n)" class="text-xs text-muted-foreground" :data-testid="`macvlan-created-${n}`">{{ t("migration.macvlanCreated", { network: n, to }) }}</p>
+              <UiButton v-else size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
+                {{ t("migration.macvlanChange", { network: n }) }}
+              </UiButton>
+            </template>
           </template>
           <LocalImages
             v-if="rowById.get(row.id)?.check === 'images' && rowById.get(row.id)?.outcome === 'copy'"
@@ -556,9 +580,12 @@ const badge = computed(() => {
         <CheckList :accepted="[]" class="mt-2" :rows="greenViews" readonly :level-labels="levelLabels" testid="migration-checks-green">
           <template #control="{ row }">
             <template v-if="can?.edit_choices">
-              <UiButton v-for="n in chosenNetworks(row.id)" :key="n" size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
-                {{ t("migration.macvlanChange", { network: n }) }}
-              </UiButton>
+              <template v-for="n in chosenNetworks(row.id)" :key="n">
+                <p v-if="alreadyCreated(n)" class="text-xs text-muted-foreground" :data-testid="`macvlan-created-${n}`">{{ t("migration.macvlanCreated", { network: n, to }) }}</p>
+                <UiButton v-else size="sm" variant="secondary" :disabled="saving" :data-testid="`macvlan-change-${n}`" @click="forgetParent(n)">
+                  {{ t("migration.macvlanChange", { network: n }) }}
+                </UiButton>
+              </template>
             </template>
           </template>
         </CheckList>
@@ -581,7 +608,7 @@ const badge = computed(() => {
     <!-- What was created on the arrival node and stays there -->
     <section v-if="showPrepared" class="space-y-2 text-sm" data-testid="migration-prepared">
       <h2 class="text-lg font-semibold">{{ m.state === "returned" ? t("migration.back.left", names) : t("migration.prepared.title", names) }}</h2>
-      <p>{{ m.state === "returned" ? t("migration.back.leftHelp") : t("migration.prepared.help", names) }}</p>
+      <p>{{ m.state === "returned" ? t(m.origin_data === "returned" ? "migration.back.leftHelpReturned" : "migration.back.leftHelp", names) : t("migration.prepared.help", names) }}</p>
       <ObjectGroups :groups="prepared" />
       <p v-if="m.prepared?.portainer_stack">{{ t("migration.prepared.portainerStack") }}</p>
     </section>
@@ -658,14 +685,14 @@ const badge = computed(() => {
     <MigrationActionDialog
       v-model:open="opens.precopy"
       :title="t('migration.precopy.confirmTitle')"
-      :description="t('migration.precopy.confirm', { from, to })"
+      :description="t(hasDatabaseNone ? 'migration.precopy.confirmStops' : 'migration.precopy.confirm', { from, to })"
       :confirm-label="t('migration.precopy.start')"
       :stack="stack"
       :action="doPrecopy"
       @done="focusStatus"
       testid="dialog-precopy"
     >
-      <p v-if="hasDatabaseNone">{{ t("migration.precopy.confirmDatabase") }}</p>
+      <p v-if="hasDatabaseNone && m.max_downtime_minutes">{{ t("migration.precopy.confirmStopsLimit", { minutes: m.max_downtime_minutes }) }}</p>
     </MigrationActionDialog>
     <MigrationActionDialog
       v-model:open="opens.switch"
@@ -722,7 +749,7 @@ const badge = computed(() => {
     <MigrationActionDialog
       v-model:open="opens.return"
       :title="t('migration.back.action', { from })"
-      :description="t('migration.back.intro', { from, to, date: when(m.switched_at) })"
+      :description="t('migration.back.intro', { from, to })"
       :confirm-label="t('migration.back.action', { from })"
       :stack="stack"
       :action="doReturn"
@@ -734,11 +761,47 @@ const badge = computed(() => {
       testid="dialog-return"
     >
       <label class="flex min-h-11 items-center gap-2 sm:min-h-0">
-        <input v-model="copyFirst" type="checkbox" data-testid="return-copy-first" />
-        {{ t("migration.back.copyFirst", { to }) }}
+        <input v-model="copyFirst" type="checkbox" :disabled="dataPartial" :aria-describedby="dataPartial ? 'return-partial' : undefined" data-testid="return-copy-first" />
+        {{ t("migration.back.copyFirst", { from, to }) }}
       </label>
-      <p data-testid="return-copy-text">{{ copyFirst ? t("migration.back.copyFirstOn", { from, to }) : t("migration.back.copyFirstOff", { from, to }) }}</p>
+      <p v-if="dataPartial" id="return-partial" data-testid="return-partial">{{ t("migration.back.partial", { from }) }}</p>
+      <p data-testid="return-copy-text">
+        {{ t(copyFirst ? "migration.back.copyFirstOn" : "migration.back.copyFirstOff", { from, to, date: when(m.switched_at) }) }}
+        <template v-if="copyFirst && m.max_downtime_minutes">{{ t("migration.back.copyFirstLimit", { to, minutes: m.max_downtime_minutes }) }}</template>
+      </p>
     </MigrationActionDialog>
+    <MigrationActionDialog
+      v-model:open="opens.returnLost"
+      :title="t('migration.lost.action', { from, to })"
+      :description="t(dataPartial && m.return_copy ? 'migration.lost.introCopy' : 'migration.lost.intro', { from, to, date: when(dataPartial && m.return_copy ? m.return_copy.copy_time : m.switched_at) })"
+      :confirm-label="t('migration.lost.action', { from, to })"
+      :stack="stack"
+      :action="doReturnLost"
+      @done="focusStatus"
+      typed-name
+      step-up
+      :step-up-summary="t('migration.lost.stepUp', { stack, from, to })"
+      danger
+      testid="dialog-return-lost"
+    >
+      <ul class="list-disc space-y-1 pl-5">
+        <li>{{ t("migration.lost.data", { from, to }) }}</li>
+        <li>{{ t("migration.lost.comesBack", { from, to }) }}</li>
+      </ul>
+    </MigrationActionDialog>
+    <MigrationActionDialog
+      v-model:open="opens.startNew"
+      :title="t('migration.back.startNew', { to })"
+      :description="t('migration.back.startNewIntro', { from, to })"
+      :confirm-label="t('migration.back.startNew', { to })"
+      :stack="stack"
+      :action="doStartNew"
+      @done="focusStatus"
+      typed-name
+      step-up
+      :step-up-summary="t('migration.back.startNewStepUp', { stack, to })"
+      testid="dialog-start-new"
+    />
     <MigrationActionDialog
       v-model:open="opens.close"
       :title="t('migration.close.action')"
@@ -767,6 +830,22 @@ const badge = computed(() => {
       danger
       testid="dialog-start-origin"
     />
+    <MigrationActionDialog
+      v-model:open="opens.startOriginLost"
+      :title="t('migration.lost.action', { from, to })"
+      :description="t('migration.lost.introRollback', { from, to })"
+      :confirm-label="t('migration.lost.action', { from, to })"
+      :stack="stack"
+      :action="doStartOriginLost"
+      @done="focusStatus"
+      typed-name
+      step-up
+      :step-up-summary="t('migration.lost.stepUp', { stack, from, to })"
+      danger
+      testid="dialog-start-origin-lost"
+    >
+      <p>{{ t("migration.lost.comesBack", { from, to }) }}</p>
+    </MigrationActionDialog>
     <MigrationActionDialog
       v-model:open="opens.removePrepared"
       :title="m.state === 'returned' ? t('migration.back.remove', { to }) : t('migration.prepared.remove', { to })"

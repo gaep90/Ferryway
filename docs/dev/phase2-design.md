@@ -1152,6 +1152,19 @@ Tests: `test_migration_review.py`, `test_migration_revision.py`.
 Closed by the merge: Portainer delete and same-name behaviour (P21), Compose adoption of a
 labelled volume (P22), and the port probe without host networking (P20).
 
+## Fields the web also reads (web track, 22 Dec)
+
+Beside "Fields and codes for the web" of the return's section. Optional: while the central does
+not send one, the page falls back as the last column says.
+
+| Field | Where | Meaning | Without it |
+| --- | --- | --- | --- |
+| `precopy.data_ms` | detail | how long the pre-copy's `data` step took: the estimate of the same step of the switch | the times of the step while the stretch shown is the pre-copy, then no estimate |
+| `items` of `macvlan.addresses_kept` as `{network, ips: [address]}` | check row | the addresses the switch probes | the network names |
+| `items` of `copy_source.items_not_in_copy` as `{name, size (bytes)}` | check row | how much is first copied inside the stop | the names |
+| step `stop_new` in state `skipped` | steps of a return with `arrival_lost` | nothing was stopped on the new node | the page says that the stack is stopped there |
+| `stopped_at` null until C1 of the running switch has ended | detail | when this stop began | a stop time is ignored while the step `stop` is pending or running |
+
 ## Owner questions (defaults adopted)
 
 One list, merged from the three designs (A = agent, C = central, W = web, with their numbers).
