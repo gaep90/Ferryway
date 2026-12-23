@@ -300,7 +300,13 @@ changes one web test only.
 - Before the last two merges, on c5f8cc8: py-test (SQLite) 1350 passed, 43 skipped; PostgreSQL in
   full 1349 passed, 44 skipped. After them only the restore files ran again on PostgreSQL.
 - `test_lost_portainer_create_waits_before_the_arrival_stop` (22 Dec, above) passed in all of
-  these runs; the cause of its one failure is still not proven.
+  these runs. The same symptom (a definition read not delivered within 5 s) came once on the phase
+  2 branch and was then measured (23 Dec, about 700 starts): normally 0.2–0.5 s; with the machine
+  busy with other work once over 5 s, the central progressing all the time and no frame lost. Not
+  the disk flush of SQLite: without it the waits were as long. The helper `tests/agents.py::recv`
+  took a slow central for a lost frame; now it fails when nothing came **and** the dispatcher has
+  nothing left to do (`test_agents_recv.py`). That the failure of 22 Dec had this cause is likely,
+  not proven.
 - Not run: arm64 images, `py-test-data`, `go-it`, `go-integration-backup`, `go-test-race`, the
   2.39 Portainer line on this tree (passed on 16 Dec), a real power cut during a restore step.
 

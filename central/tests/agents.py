@@ -4,6 +4,7 @@ The internal proxy is simulated by the identity headers it would forward and its
 All values are throwaway test data.
 """
 
+import contextlib
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,6 +31,8 @@ from ferryway_central.security import pki
 from tests.helpers import Admin, Clock, step_up
 
 AGENT_BASE_URL = "http://agent-endpoint.internal:8081"
+BUSY_LIMIT = 60.0
+"""Longest wait of :func:`recv` for a central whose dispatcher still works (seconds)."""
 
 
 def new_csr() -> tuple[ec.EllipticCurvePrivateKey, str]:
@@ -147,11 +150,24 @@ class Closed:
 
 
 def recv(ws: WebSocketTestSession, timeout: float = 5.0) -> pb.Frame | Closed:
-    """Next frame from the central, or :class:`Closed`; fails after ``timeout`` seconds."""
+    """Next frame from the central, or :class:`Closed`. Fails when none came within ``timeout``
+    seconds and the central's dispatcher has nothing left to do: a loaded machine makes the
+    central slower (STATUS.md, 23 Dec), a lost frame is a failure at once."""
 
     async def _next() -> Any:
-        with anyio.fail_after(timeout):
-            return await ws._send_rx.receive()
+        end = anyio.current_time() + BUSY_LIMIT
+        while True:
+            try:
+                with anyio.fail_after(timeout):
+                    return await ws._send_rx.receive()
+            except TimeoutError:
+                runtime = ws.app.state.runtime  # type: ignore[union-attr]
+                working = runtime is not None and runtime.ops is not None and runtime.ops._tasks
+                if working and anyio.current_time() < end:
+                    continue
+                with contextlib.suppress(anyio.WouldBlock):  # came as the last task ended
+                    return ws._send_rx.receive_nowait()
+                raise
 
     message = ws.portal.call(_next)
     if message["type"] == "websocket.close":
