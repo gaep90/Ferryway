@@ -80,6 +80,8 @@ COPY --from=restic /usr/bin/restic /usr/local/bin/restic
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ferryway/
 COPY deploy/licenses/compose-5.8.0 /usr/share/doc/ferryway/third-party/compose-5.8.0
 COPY deploy/licenses/restic-0.20.0 /usr/share/doc/ferryway/third-party/restic-0.20.0
+# Texts of the Go libraries inside Compose and restic (lists: MODULES in the two folders above).
+COPY deploy/licenses/texts /usr/share/doc/ferryway/third-party/texts
 COPY --from=build /out/licenses/go /usr/share/doc/ferryway/third-party/go
 # Empty state dir for the state volume. A named volume mounted here was seen as
 # 0755 (Engine 29.10); the agent sets 0700 at start.

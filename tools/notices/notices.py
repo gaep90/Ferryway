@@ -10,11 +10,18 @@ Sources, all in the repository:
   pull in; dev and optional entries left out, except the dev packages whose output is part of
   the bundle, ``BUNDLED_DEV``); licences from the lock file;
 - deploy/central/Dockerfile, deploy/agent/Dockerfile, deploy/central/compose.yaml: the tool
-  versions, and deploy/licenses/<tool>-<version>/SOURCE: their licences.
+  versions, and deploy/licenses/<tool>-<version>/SOURCE: their licences;
+- deploy/licenses/<tool>-<version>/MODULES: the Go modules linked into restic, rclone and Docker
+  Compose, written by ``--collect`` from the pinned binaries;
+- deploy/licenses/<package>-<version>/LIBRARIES: the native libraries inside a Python wheel, kept
+  by hand;
+- deploy/licenses/texts/: the licence texts of those two lists, each stored once and named after
+  the start of its SHA-256.
 
-Usage (``./dev notices`` runs it in the toolchain containers):
+Usage (``./dev notices`` and ``./dev notices-collect`` run it in the toolchain containers):
     python notices.py [--root DIR] [--go-modcache DIR]   write THIRD-PARTY-NOTICES.md
     python notices.py --check                            exit 1 when the file is stale
+    python notices.py --collect DIR                      write MODULES and texts/ (network)
 
 ``--check`` and the test ``central/tests/test_third_party_notices.py`` take the Go licences
 from the committed file (no module cache there): a new Go module makes them fail until
@@ -24,12 +31,16 @@ from the committed file (no module cache there): a new Go module makes them fail
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import re
+import shutil
 import sys
 import tomllib
+import urllib.request
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -353,6 +364,387 @@ def go_rows(root: Path, licence: Callable[[str, str], str]) -> list[Row]:
     ]
 
 
+# --- libraries inside the programs and the wheels --------------------------------------------
+
+# Python packages whose wheels hold native libraries under other licences than their own.
+NATIVE_WHEELS = ("argon2-cffi-bindings", "cryptography", "psycopg-binary")
+# Pinned image of each Go program, as in the Dockerfiles, and its main package.
+PROGRAMS = {
+    "restic": ("restic/restic:{}", "github.com/restic/restic/"),
+    "rclone": ("rclone/rclone:{}", "github.com/rclone/rclone"),
+    "compose": ("docker/compose-bin:v{}", "github.com/docker/compose/"),
+}
+_PLATFORMS = ("linux/amd64", "linux/arm64")
+_COLLECT = "run ./dev notices-collect"
+
+
+@dataclass(frozen=True)
+class BuildInfo:
+    """What ``go version -m`` prints for one program."""
+
+    go: str
+    path: str
+    main: str
+    main_version: str
+    modules: dict[tuple[str, str], str]  # (path, version) -> h1 checksum
+
+
+@dataclass(frozen=True)
+class Module:
+    path: str
+    version: str
+    checksum: str
+    licences: tuple[str, ...]
+    texts: tuple[tuple[str, str], ...]  # (file in the module, name in texts/)
+
+
+@dataclass
+class Library:
+    name: str
+    version: str = ""
+    platforms: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    licence: str = ""
+    texts: list[tuple[str, str, str]] = field(default_factory=list)  # (file, name in texts/, URL)
+
+
+@dataclass
+class WheelLibraries:
+    wheels: dict[str, str]  # platform -> SHA-256 of the wheel
+    libraries: list[Library]
+
+
+def parse_go_version_m(text: str) -> BuildInfo:
+    lines = text.splitlines()
+    first = re.fullmatch(r"\S+: (go\d\S*)", lines[0]) if lines else None
+    if not first:
+        raise NoticeError(f"not the output of go version -m: {text[:80]!r}")
+    path = main = main_version = ""
+    modules: dict[tuple[str, str], str] = {}
+    previous: tuple[str, str] | None = None
+    pending: str | None = None  # dep line without checksum: valid only when replaced
+    for line in lines[1:]:
+        kind, *cells = line.removeprefix("\t").split("\t")
+        if pending and kind != "=>":
+            raise NoticeError(f"go version -m: no checksum for {pending}")
+        if kind == "path":
+            path = cells[0]
+        elif kind == "mod":
+            main, main_version = cells[0], cells[1]
+        elif kind in ("dep", "=>"):
+            if kind == "=>":
+                if previous is None:
+                    raise NoticeError(f"go version -m: replacement without a module: {line!r}")
+                modules.pop(previous, None)
+                pending = None
+            if len(cells) < 2:
+                raise NoticeError(f"go version -m: cannot read {line!r}")
+            previous = (cells[0], cells[1])
+            checksum = cells[2] if len(cells) > 2 else ""
+            if checksum.startswith("h1:"):
+                modules[previous] = checksum
+            elif kind == "dep":
+                pending = "@".join(previous)
+            else:
+                raise NoticeError(f"go version -m: no checksum for {cells[0]}")
+        elif kind != "build":
+            raise NoticeError(f"go version -m: unknown line {line!r}")
+    if pending:
+        raise NoticeError(f"go version -m: no checksum for {pending}")
+    if not (path and main and modules):
+        raise NoticeError("go version -m: no main module or no dependencies")
+    return BuildInfo(first.group(1), path, main, main_version, modules)
+
+
+def wheel_pins(root: Path) -> dict[str, str]:
+    versions = dict(python_packages(root))
+    return {name: versions[name] for name in NATIVE_WHEELS if name in versions}
+
+
+def _program_file(root: Path, tool: str, version: str) -> list[str]:
+    path = root / "deploy/licenses" / f"{tool}-{version}" / "MODULES"
+    if not path.is_file():
+        raise NoticeError(f"{path} missing: {_COLLECT}")
+    lines = path.read_text().splitlines()
+    if f"program: {tool} {version}" not in lines:
+        raise NoticeError(f"{path} is not the list of {tool} {version}: {_COLLECT}")
+    return lines
+
+
+def program_modules(root: Path, tool: str, version: str) -> list[Module]:
+    """The Go modules linked into a pinned program; the first is the Go standard library."""
+    modules = []
+    for line in _program_file(root, tool, version):
+        cells = line.split("\t")
+        if len(cells) != 5:
+            continue
+        path, mod_version, checksum, licences, texts = cells
+        files = []
+        for item in texts.split(" "):
+            name, _, text = item.rpartition("=")
+            files.append((name, text))
+        modules.append(
+            Module(path, mod_version, checksum, tuple(licences.split(", ")), tuple(files))
+        )
+    if not modules:
+        raise NoticeError(f"no modules listed for {tool} {version}: {_COLLECT}")
+    return modules
+
+
+def wheel_libraries(root: Path, name: str) -> WheelLibraries:
+    version = wheel_pins(root)[name]
+    path = root / "deploy/licenses" / f"{name}-{version}" / "LIBRARIES"
+    if not path.is_file():
+        raise NoticeError(f"{path} missing: list the native libraries of {name} {version}")
+    out = WheelLibraries({}, [])
+    head: dict[str, str] = {}
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        key, sep, value = line.strip().partition(": ")
+        lib = out.libraries[-1] if out.libraries else None
+        if not sep:
+            raise NoticeError(f"{path}:{number}: cannot read {line!r}")
+        if key == "library":
+            out.libraries.append(Library(value))
+        elif lib is None:
+            if key == "wheel":
+                platform, digest = value.split()
+                out.wheels[platform] = digest
+            else:
+                head[key] = value
+        elif key == "text":
+            file, text, url = value.split()
+            lib.texts.append((file, text + ".txt", url))
+        elif key in ("platforms", "files"):
+            setattr(lib, key, value.split())
+        elif key in ("version", "licence"):
+            setattr(lib, key, value)
+        elif key != "evidence":
+            raise NoticeError(f"{path}:{number}: unknown key {key!r}")
+    if (head.get("component"), head.get("version")) != (name, version):
+        raise NoticeError(f"{path} is not the list of {name} {version}")
+    for lib in out.libraries:
+        if not (lib.version and lib.licence and lib.texts and lib.platforms):
+            raise NoticeError(f"{path}: {lib.name}: version, licence, platforms or text missing")
+    lock = tomllib.loads((root / "central/uv.lock").read_text())
+    locked = next(p for p in lock["package"] if p["name"] == name)
+    hashes = {w["hash"].removeprefix("sha256:") for w in locked["wheels"]}
+    if not set(out.wheels.values()) <= hashes:
+        raise NoticeError(f"{path}: the wheels of {name} in uv.lock are other files: check it")
+    return out
+
+
+def check_texts(root: Path) -> None:
+    """Every text named by a list is in the store and unchanged, and none is left over."""
+    store = root / "deploy/licenses/texts"
+    used: set[str] = set()
+    for tool, version in _programs(root):
+        for module in program_modules(root, tool, version):
+            used |= {text + ".txt" for _, text in module.texts}
+    for name in wheel_pins(root):
+        for lib in wheel_libraries(root, name).libraries:
+            used |= {text for _, text, _ in lib.texts}
+    present = {p.name for p in store.iterdir()} if store.is_dir() else set()
+    if used != present:
+        raise NoticeError(
+            f"{store}: missing {sorted(used - present)}, unused {sorted(present - used)}: "
+            + _COLLECT
+        )
+    for name in present:
+        if _text_name((store / name).read_bytes()) + ".txt" != name:
+            raise NoticeError(f"{store / name} was changed: its name is the start of its SHA-256")
+
+
+def _text_name(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def _programs(root: Path) -> list[tuple[str, str]]:
+    pins = tool_pins(root)
+    return sorted({(t, v) for image in ("central", "agent") for t, v in pins[image].items()})
+
+
+def bundled_rows(root: Path) -> list[Row]:
+    where: dict[tuple[str, str], list[str]] = {}
+    licences: dict[tuple[str, str], tuple[str, ...]] = {}
+    for tool, version in _programs(root):
+        for m in program_modules(root, tool, version):
+            where.setdefault((m.path, m.version), []).append(_TOOL_NAMES[tool])
+            licences[(m.path, m.version)] = m.licences
+    return [
+        Row(path, version, ", ".join(licences[(path, version)]), ", ".join(programs))
+        for (path, version), programs in sorted(where.items())
+    ]
+
+
+def wheel_library_rows(root: Path) -> list[Row]:
+    rows = []
+    for name in wheel_pins(root):
+        for lib in wheel_libraries(root, name).libraries:
+            where = f"`{name}` wheel"
+            if tuple(lib.platforms) != _PLATFORMS:
+                where += f", {' '.join(lib.platforms)}"
+            rows.append(Row(lib.name, lib.version, lib.licence, where))
+    return rows
+
+
+# Titles and fixed sentences of the licences found in the collected modules, in one line.
+_LICENCE_MARKS = (
+    ("AGPL-3.0", r"GNU AFFERO GENERAL PUBLIC LICENSE Version 3"),
+    ("GPL-2.0", r"GNU GENERAL PUBLIC LICENSE Version 2"),
+    ("GPL-3.0", r"GNU GENERAL PUBLIC LICENSE Version 3"),
+    ("LGPL-2.1", r"GNU LESSER GENERAL PUBLIC LICENSE Version 2\.1"),
+    ("LGPL-3.0", r"GNU LESSER GENERAL PUBLIC LICENSE Version 3"),
+    ("Apache-2.0", r"Apache License,? Version 2\.0"),
+    ("MPL-2.0", r"Mozilla Public License,? [Vv]ersion 2\.0"),
+    ("CC0-1.0", r"CC0 1\.0"),
+    ("CC-BY-SA-4.0", r"Attribution-ShareAlike 4\.0 International"),
+    ("MIT", r"Permission is hereby granted, free of charge"),
+    ("ISC", r"Permission to use, copy, modify, and(/or)? distribute this software for any purpose"),
+    ("Unlicense", r"This is free and unencumbered software released into the public domain"),
+)
+
+
+def licences_in(text: str) -> list[str]:
+    """Every licence whose wording is in the text: a file may hold those of copied code too."""
+    t = " ".join(text.split())
+    found = {name for name, mark in _LICENCE_MARKS if re.search(mark, t)}
+    if "Redistribution and use in source and binary forms" in t:
+        three = re.search(r"Neither the name|names? of its contributors", t)
+        found.add("BSD-3-Clause" if three else "BSD-2-Clause")
+    if not found:
+        raise NoticeError("licence text not recognised")
+    return sorted(found)
+
+
+# LICENSE, COPYING.md, LICENSE_BSD-2.txt, GO_LICENSE, UNLICENSE. Notices are kept but not
+# classified.
+_LICENCE_FILE = re.compile(r"(.*[-_])?((un)?licen[cs]es?|copying)([-_.].*)?", re.I)
+_NOTICE_FILE = re.compile(
+    r"(third[-_]party.*|(.*[-_])?(notices?|patents|copyright)([-_.].*)?)", re.I
+)
+_CODE = re.compile(r"\.(go|py|js|ts|sh|json|ya?ml|csv|tmpl|tpl|proto|prototext|license)$", re.I)
+_NOT_COMPILED = re.compile(r"\..*|testdata|tests?|_?examples?")
+
+
+def module_texts(directory: Path) -> tuple[list[str], dict[str, bytes]]:
+    """Licences and licence, notice and patent files of a module, subfolders included."""
+    texts: dict[str, bytes] = {}
+    licences: set[str] = set()
+    for folder, subfolders, files in os.walk(directory):
+        subfolders[:] = sorted(d for d in subfolders if not _NOT_COMPILED.fullmatch(d))
+        for name in sorted(files):
+            is_notice = _NOTICE_FILE.fullmatch(name)
+            if _CODE.search(name) or not (is_notice or _LICENCE_FILE.fullmatch(name)):
+                continue
+            path = Path(folder) / name
+            data = path.read_bytes()
+            if not is_notice:
+                try:
+                    licences |= set(licences_in(data.decode(errors="replace")))
+                except NoticeError:
+                    raise NoticeError(f"{path}: licence text not recognised") from None
+            texts[str(path.relative_to(directory)).replace(" ", "_")] = data
+    if not licences:
+        raise NoticeError(f"{directory}: no licence file")
+    return sorted(licences), texts
+
+
+def _fetch(url: str) -> bytes:
+    # A generic name: git.kernel.org refuses the default one of urllib.
+    if not url.startswith("https://"):
+        raise NoticeError(f"{url}: not an https address")
+    request = urllib.request.Request(  # noqa: S310 - https only, checked above
+        url, headers={"User-Agent": "licence-text-fetch/1"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as answer:  # noqa: S310
+            return bytes(answer.read())
+    except OSError as e:
+        raise NoticeError(f"{url}: {e}") from None
+
+
+def collect(root: Path, work: Path) -> None:
+    """Write MODULES of each program and texts/, from what ``./dev notices-collect`` left in
+    ``work``: <tool>-<arch>.image (reference and digest), <tool>-<arch> (the program),
+    <tool>-<arch>.txt (go version -m) and mod/ (the Go module cache with their sources)."""
+    store = root / "deploy/licenses/texts"
+    old = {p.name: p.read_bytes() for p in store.iterdir()} if store.is_dir() else {}
+    texts: dict[str, bytes] = {}
+
+    def keep(data: bytes) -> str:
+        name = _text_name(data)
+        if texts.setdefault(name + ".txt", data) != data:
+            raise NoticeError(f"two texts named {name}")
+        return name
+
+    lists: dict[Path, str] = {}
+    std: dict[str, str] = {}
+    for tool, version in _programs(root):
+        image, main_package = PROGRAMS[tool]
+        out = [
+            f"# Go modules linked into {tool} {version}, read from the program with go version -m.",
+            "# Written by ./dev notices-collect: do not edit. One line per module, tab separated:",
+            "# module, version, checksum of its source, licences found, its licence files, each",
+            "# with the start of the SHA-256 of its text (../texts/<start>.txt).",
+            f"program: {tool} {version}",
+        ]
+        go = ""
+        modules: dict[tuple[str, str], str] = {}
+        for platform in _PLATFORMS:
+            base = work / f"{tool}-{platform.split('/')[1]}"
+            reference, digest = base.with_name(base.name + ".image").read_text().split()
+            if reference != image.format(version):
+                raise NoticeError(f"{base}: from {reference}, not {image.format(version)}")
+            info = parse_go_version_m(base.with_name(base.name + ".txt").read_text())
+            released = info.main_version.removesuffix("+dirty")
+            if not f"{info.path}/".startswith(main_package) or released not in (
+                "(devel)",
+                f"v{version}",
+            ):
+                raise NoticeError(f"{base}: holds {info.path} {info.main_version}")
+            if go not in ("", info.go):
+                raise NoticeError(f"{tool}: built with {go} and {info.go}")
+            go = info.go
+            for key, checksum in info.modules.items():
+                if modules.setdefault(key, checksum) != checksum:
+                    raise NoticeError(f"{tool}: two checksums for {key}")
+            sha256 = hashlib.sha256(base.read_bytes()).hexdigest()
+            out.append(f"image: {platform} {reference}@{digest}")
+            out.append(f"binary: {platform} sha256:{sha256}")
+        if go not in std:
+            address = f"https://raw.githubusercontent.com/golang/go/{go}"
+            files = {f: keep(_fetch(f"{address}/{f}")) for f in ("LICENSE", "PATENTS")}
+            std[go] = " ".join(f"{f}={text}" for f, text in files.items())
+        out.append(f"Go standard library\t{go}\t-\tBSD-3-Clause\t{std[go]}")
+        for (path, mod_version), checksum in sorted(modules.items()):
+            escaped, at = _escape(path), _escape(mod_version)
+            source = work / "mod/cache/download" / escaped / "@v" / f"{at}.ziphash"
+            if source.read_text().strip() != checksum:
+                raise NoticeError(f"{path} {mod_version}: source is not the one in {tool}")
+            licences, files_ = module_texts(work / "mod" / f"{escaped}@{at}")
+            names = " ".join(f"{f}={keep(data)}" for f, data in sorted(files_.items()))
+            cells = (path, mod_version, checksum, ", ".join(licences), names)
+            out.append("\t".join(cells))
+        lists[root / "deploy/licenses" / f"{tool}-{version}" / "MODULES"] = "\n".join(out) + "\n"
+
+    for name in wheel_pins(root):
+        for lib in wheel_libraries(root, name).libraries:
+            for _, text, url in lib.texts:
+                data = old.get(text) or _fetch(url)
+                if keep(data) + ".txt" != text:
+                    raise NoticeError(f"{name}, {lib.name}: {url} is now {_text_name(data)}")
+
+    for path_, content in lists.items():
+        path_.write_text(content)
+    shutil.rmtree(store, ignore_errors=True)
+    store.mkdir()
+    for name, data in texts.items():
+        (store / name).write_bytes(data)
+    check_texts(root)
+
+
 # --- npm -------------------------------------------------------------------------------------
 
 
@@ -391,6 +783,13 @@ _LOCATIONS = [
         "and checksum",
     ),
     (
+        f"`{DOC_DIR}/third-party/texts/`",
+        "both: the texts of the libraries inside those programs and inside the Python wheels, each "
+        "stored once and named after its checksum; the `MODULES` file of each program and the "
+        "`LIBRARIES` file of each wheel, in their folders, say which text belongs to which "
+        "library",
+    ),
+    (
         f"`{DOC_DIR}/third-party/web/<package>@<version>/`",
         "central: the licence files of the npm packages below, as published in each package "
         "(`@vue/devtools-api` 6.6.4 publishes none: the text of its upstream repository at the "
@@ -411,8 +810,9 @@ _LOCATIONS = [
 _HEADER = """# Third-party notices
 
 Generated by `./dev notices` from `central/uv.lock`, `agent/go.mod`, `tools/recover/go.mod`,
-`web/package-lock.json` and the tool versions pinned in `deploy/`. Do not edit by hand: a test
-(`central/tests/test_third_party_notices.py`) fails when this file no longer matches them.
+`web/package-lock.json`, the tool versions pinned in `deploy/` and the lists of
+`deploy/licenses/`. Do not edit by hand: a test (`central/tests/test_third_party_notices.py`)
+fails when this file no longer matches them.
 
 Ferryway itself is licensed under the GNU Affero General Public License v3 (`LICENSE`).
 
@@ -424,10 +824,14 @@ Where the licence texts are in the images:
 
 
 _TOOL_LIBRARIES = (
-    "restic, rclone, Docker Compose and Caddy are Go programs, copied or used as their projects "
-    "release them. **Not listed here yet**: the Go libraries compiled into them, whose own "
-    "licences and notices apply too. `go version -m <program>` prints the exact list from each "
-    "binary; the list and the licence texts are added before any Ferryway image is published.\n"
+    "restic, rclone and Docker Compose are Go programs, copied into the images as their projects "
+    "release them; the libraries compiled into them are listed below. Caddy is not in either "
+    "image: `compose.yaml` pulls its official image.\n\n"
+    "The base image of the central also holds pip, whose licence and those of the packages inside "
+    "it are in `/usr/local/lib/python3.13/site-packages/pip*/`; the licence of CPython is "
+    "`/usr/local/lib/python3.13/LICENSE.txt`. **Not in that file**: the licences of the code of "
+    "other projects inside CPython (Expat, libmpdec, HACL* and others), which its documentation "
+    "lists at https://docs.python.org/3.13/license.html.\n"
 )
 
 
@@ -449,16 +853,35 @@ def render(
         _table(tool_rows(root) + base_rows(root)),
         "## Python packages (central)\n",
         "The packages of `central/uv.lock` installed in the central image (Linux, CPython 3.13, "
-        "no dev extra). The `psycopg-binary` wheel also carries the PostgreSQL client library "
-        "`libpq` and the libraries it links (OpenSSL, Kerberos, OpenLDAP, Cyrus SASL, "
-        "libxcrypt, keyutils) in `site-packages/psycopg_binary.libs/`; the wheel ships no "
-        "licence texts for them.\n",
+        "no dev extra).\n",
         _table(python_rows(root, python_licence)),
+        "## Native libraries inside the Python wheels (central)\n",
+        "Libraries that `psycopg-binary` carries in `site-packages/psycopg_binary.libs/`, and "
+        "`cryptography` and `argon2-cffi-bindings` in their extension modules, with the platform "
+        "where the two image architectures differ. "
+        f"`{DOC_DIR}/third-party/<package>-<version>/LIBRARIES` gives the "
+        "files, where each version comes from and the texts. **Not listed one by one**: the "
+        "Rust crates compiled into `cryptography` and `pydantic-core`; the SBOM in the "
+        "`.dist-info/sboms/` folder of each names them with their licences, without the texts.\n",
+        _table(wheel_library_rows(root)),
+        "Acknowledgements asked for by the licences of Cyrus SASL and of parts of MIT Kerberos: "
+        "This product includes software developed by Computing Services at Carnegie Mellon "
+        "University (http://www.cmu.edu/computing/). This product includes software developed by "
+        "the University of California, Berkeley and its contributors. This product includes "
+        "software developed by the NetBSD Foundation, Inc. and its contributors.\n",
         "## Go modules (agent, ferryway-recover)\n",
         "Every module required in `agent/go.mod` and `tools/recover/go.mod` (some, such as "
         "Windows-only ones, are not linked into the Linux binaries). `ferryway-recover` uses "
         "the standard library only.\n",
         _table(go_rows(root, go_licence)),
+        "## Go libraries inside restic, rclone and Docker Compose\n",
+        "Read from the released programs with `go version -m`, for both image architectures; the "
+        "licences are those whose wording is in the module's licence files, code it copied "
+        f"included. `{DOC_DIR}/third-party/<tool>-<version>/MODULES` gives the texts of each. The "
+        "source of a module is at `https://proxy.golang.org/<module>/@v/<version>.zip` (a capital "
+        "letter is written `!` and the small one). The GPL version 3 text that LGPL-3.0 refers to "
+        "is `/usr/share/common-licenses/GPL-3` in the central image.\n",
+        _table(bundled_rows(root)),
         "## npm packages (web interface)\n",
         "The packages of `web/package-lock.json` reached from `dependencies` (dev and "
         "platform-specific optional entries left out), plus the build tools whose output is "
@@ -491,10 +914,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--go-modcache", type=Path)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--collect", type=Path, metavar="DIR")
     args = parser.parse_args(argv)
     root: Path = args.root
     target = root / NOTICES
     try:
+        if args.collect:
+            collect(root, args.collect)
+            return 0
+        check_texts(root)
         if args.check:
             current = target.read_text() if target.is_file() else ""
             if render(root, go_licences_from(current)) != current:

@@ -433,6 +433,36 @@ cmd_notices() {
   for m in $GO_MODULES; do go_ "cd $m && go mod download"; done
   py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --go-modcache /src/.cache/go-mod"
 }
+# The Go modules inside the pinned restic, rclone and Compose programs, both architectures, with
+# their licence texts: deploy/licenses/<tool>-<version>/MODULES and deploy/licenses/texts/. To run
+# (network, about 3 GB in .cache/notices-collect, removed at the end) after a version bump, then
+# ./dev notices. The programs are read, never run.
+cmd_notices_collect() {
+  local d=.cache/notices-collect c="${NAMED_PREFIX:-fw-bin}-notices-$$" tool image path arch digest
+  rm -rf "$d"; mkdir -p "$d"
+  while read -r tool image path; do
+    for arch in amd64 arm64; do
+      digest=$(docker buildx imagetools inspect "$image" --format \
+        '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{.Digest}}{{"\n"}}{{end}}' \
+        | awk -v p="linux/$arch" '$1 == p && !n++ { print $2 }')
+      [ -n "$digest" ] || { echo "$image: no linux/$arch image" >&2; return 1; }
+      echo "$image $digest" > "$d/$tool-$arch.image"
+      docker create --quiet --platform "linux/$arch" --name "$c" "${image%%:*}@$digest" none >/dev/null
+      docker cp -q "$c:$path" "$d/$tool-$arch" || { docker rm "$c" >/dev/null; return 1; }
+      docker rm "$c" >/dev/null
+    done
+  done <<EOF
+restic restic/restic:$(sed -n 's/^ARG RESTIC_VERSION=//p' deploy/agent/Dockerfile) /usr/bin/restic
+rclone $(sed -n 's/^COPY --from=\(rclone[^ ]*\) .*/\1/p' deploy/central/Dockerfile) /usr/local/bin/rclone
+compose docker/compose-bin:$(sed -n 's/^ARG COMPOSE_VERSION=//p' deploy/agent/Dockerfile) /docker-compose
+EOF
+  go_ "cd /src/$d; export GOMODCACHE=/src/$d/mod
+    for f in *.image; do go version -m \"\${f%.image}\" > \"\${f%.image}.txt\"; done
+    awk -F'\t' '\$2 == \"dep\" || \$2 == \"=>\" { print \$3 \"@\" \$4 }' *.txt | sort -u > modules
+    cd /tmp; xargs -n 40 go mod download < /src/$d/modules"
+  py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --collect /src/$d"
+  rm -rf "$d"
+}
 cmd_notices_check() { py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --check"; }
 
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }

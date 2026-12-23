@@ -57,6 +57,11 @@ COPY --from=web /src/web/dist /opt/ferryway/web
 COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ferryway/
 COPY deploy/licenses/restic-0.20.0 /usr/share/doc/ferryway/third-party/restic-0.20.0
 COPY deploy/licenses/rclone-1.76.1 /usr/share/doc/ferryway/third-party/rclone-1.76.1
+# Libraries inside restic, rclone and three Python wheels: lists above and below, texts here.
+COPY deploy/licenses/psycopg-binary-3.3.10 /usr/share/doc/ferryway/third-party/psycopg-binary-3.3.10
+COPY deploy/licenses/argon2-cffi-bindings-26.2.0 /usr/share/doc/ferryway/third-party/argon2-cffi-bindings-26.2.0
+COPY deploy/licenses/cryptography-51.0.1 /usr/share/doc/ferryway/third-party/cryptography-51.0.1
+COPY deploy/licenses/texts /usr/share/doc/ferryway/third-party/texts
 COPY --from=web /out/licenses/web /usr/share/doc/ferryway/third-party/web
 ENV PATH=/opt/ferryway/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \

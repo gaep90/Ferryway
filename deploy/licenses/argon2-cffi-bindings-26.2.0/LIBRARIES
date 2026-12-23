@@ -1,0 +1,11 @@
+# Native library compiled into the argon2-cffi-bindings wheels that the central image installs. Kept
+# by hand, like ../psycopg-binary-3.3.10/LIBRARIES.
+component: argon2-cffi-bindings
+version: 26.2.0
+
+library: Argon2 reference implementation
+  version: commit f57e61e
+  platforms: linux/amd64 linux/arm64
+  licence: CC0-1.0 OR Apache-2.0
+  evidence: vendored commit named in the metadata of the wheel
+  text: LICENSE ac36638bcfcedb75 https://raw.githubusercontent.com/P-H-C/phc-winner-argon2/f57e61e19229e23c4445b85494dbf7c07de721cb/LICENSE
