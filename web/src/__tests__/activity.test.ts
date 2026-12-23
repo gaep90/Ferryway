@@ -59,8 +59,8 @@ function detail(patch: Partial<ActivityDetail> = {}): ActivityDetail {
     progress: {
       step: "copy",
       percent: 40,
-      bytes_done: 4 * 1024 * 1024,
-      total_bytes: 10 * 1024 * 1024,
+      bytes_done: 4_000_000,
+      total_bytes: 10_000_000,
       files_done: 12,
       total_files: 30,
       seconds_remaining: 75,
@@ -442,6 +442,50 @@ describe("restore operations (stage 10)", () => {
     });
     const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
     expect(w.get('[data-testid="step-safety_copy"]').text()).toContain("Safety copy");
+    w.unmount();
+  });
+});
+
+describe("Activity list, filters and older pages", () => {
+  const row = (n: number): ActivityOperation => ({ ...BASE_OP, id: `0190a0b2-0000-7000-8000-00000000010${n}` });
+  const shownRows = (w: Awaited<ReturnType<typeof mountAs>>["wrapper"]) =>
+    w.findAll('[data-testid^="activity-row-"]').map((r) => Number(r.attributes("data-testid")!.at(-1)));
+
+  it("keeps the rows that a newer operation pushes off the first page", async () => {
+    let first = [row(3), row(2)];
+    mockApi({
+      "GET /operations": (call) => ({
+        body: call.query.get("cursor") ? { items: [row(1)], next_cursor: null } : { items: first, next_cursor: "c1" },
+      }),
+    });
+    const { wrapper: w } = await mountAs(ActivityView, OBSERVER, "/activity");
+    await w.get('[data-testid="activity-more"]').trigger("click");
+    await flushPromises();
+    expect(shownRows(w)).toEqual([3, 2, 1]);
+    first = [row(4), row(3)];
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(shownRows(w)).toEqual([4, 3, 2, 1]);
+    w.unmount();
+  });
+
+  it("clears the stack and the state with one press", async () => {
+    mockApi({ "GET /operations": { body: { items: [], next_cursor: null } } });
+    const { wrapper: w, router } = await mountAs(ActivityView, OBSERVER, `/activity?stack_id=${STACK}&stack=app-example&state=failed`);
+    await w.get('[data-testid="filter-reset"]').trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.query).toEqual({});
+    w.unmount();
+  });
+});
+
+describe("Operation page, other operations", () => {
+  it("shows the log lines of an operation that is not a backup", async () => {
+    mockApi({
+      [`GET /operations/${OP}`]: { body: detail({ type: "repository.prune", copy_kind: null, progress: null, steps: [], state: "failed" }) },
+      [`GET /operations/${OP}/logs`]: [{ body: { lines: [line(1, "repository is locked", "error")], last_seq: 1, finished: true } }, { body: { lines: [], last_seq: 1, finished: true } }],
+    });
+    const { wrapper: w } = await mountAs(OperationView, OBSERVER, `/activity/${OP}`);
+    expect(w.get('[data-testid="operation-log"]').text()).toContain("repository is locked");
     w.unmount();
   });
 });

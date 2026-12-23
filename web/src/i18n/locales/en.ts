@@ -4,7 +4,6 @@
 const en = {
   app: {
     name: "Ferryway",
-    tagline: "Backup, restore and migration of Docker stacks",
   },
   common: {
     continue: "Continue",
@@ -223,7 +222,6 @@ const en = {
       rejectedTitle: "Setup code not accepted",
       resume: "A previous setup was interrupted. After the code is checked, you continue from step {step}.",
       restore: "Restore an existing installation",
-      restoreHint: "Coming in a later version: it rebuilds Ferryway from a backup destination and the master key.",
     },
     admin: {
       intro: "Create the first administrator. You will use this account to sign in and manage Ferryway.",
@@ -736,8 +734,6 @@ const en = {
       noChanges: "The two versions have the same content.",
       legendAdded: "Added line",
       legendRemoved: "Removed line",
-      added: "added",
-      removed: "removed",
       reveal: "Show in clear",
       download: "Download",
       revealSummary: "Show version {version} of the definition of {name} in clear, with passwords and keys. The request is recorded in the audit log.",
@@ -753,32 +749,26 @@ const en = {
     drift: {
       title: "Definition state",
       none: {
-        title: "Up to date",
         text: "The Compose files on the node match what the containers run.",
       },
       newer: {
-        title: "Files newer than containers",
         text: "The Compose files or .env on the node differ from what the containers run: someone changed them without applying the change.",
         todo: "Apply the change with docker compose up -d in the project folder, or undo it. Until then Ferryway saves the files and uses the configuration read from Docker to recreate the stack.",
       },
       moved: {
-        title: "Definition moved",
         text: "A Compose file is no longer at the path the containers were started from.",
         todo: "If the project was moved, start it again from the new folder with docker compose up -d --force-recreate, so every container records the new path (a plain up -d recreates only some of them). Until then Ferryway uses the configuration read from Docker.",
       },
       unknown: {
-        title: "Not compared",
         text: "Ferryway could not compare the files with what the containers run.",
         todo: "Read the definition again; the notes below say why the comparison was not possible. Ferryway uses the configuration read from Docker meanwhile.",
       },
       not_applicable: {
-        title: "Not compared",
         portainer: "The definition comes from Portainer, which keeps the files of the stack.",
         container: "This is a standalone container: its definition is the configuration read from Docker, saved in full.",
         other: "Ferryway does not compare files for this stack: it saves the configuration read from Docker.",
       },
       pending: {
-        title: "Not read yet",
         text: "The agent has not sent the definition yet. It is read automatically after each inventory that finds a change, and every 24 hours.",
       },
       flags: {
@@ -827,10 +817,7 @@ const en = {
     add: "Add instance",
     empty: "No Portainer instance registered.",
     columns: {
-      name: "Name",
-      url: "Address",
       version: "Version",
-      status: "Last check",
     },
     tls: {
       system: "Certificate from a public authority",
@@ -838,8 +825,6 @@ const en = {
       ca: "Own certificate authority",
       http: "Plain HTTP",
     },
-    httpWarning: "Plain HTTP: the API key travels unencrypted.",
-    ok: "Reachable",
     lastOk: "Reachable {time}",
     neverChecked: "Not checked yet",
     versionUnchecked: "Version not checked with Ferryway",
@@ -1404,7 +1389,6 @@ const en = {
       snapshot: "Copy",
       size: "Size",
       added: "Added to the destination",
-      downtime: "Real downtime",
       complete: "Complete",
       incomplete: "Incomplete",
       unreadable: "Files that could not be read ({n})",
@@ -2069,8 +2053,6 @@ const en = {
     runNowTitle: "Run this round now?",
     runNowText:
       "The {n} stacks of this round are backed up now. Each one is stopped on its node while its copy is made, then started again.",
-    runStarted: "The round has started.",
-    openRun: "Open the run",
     status: {
       running: "Running",
       succeeded: "Succeeded",
@@ -2149,7 +2131,6 @@ const en = {
       deleteText:
         "The round will no longer run. Its history stays. A run in progress goes on only with the backups already sent.",
       deleteName: "Type the round name to confirm",
-      deleted: "Round deleted.",
       noRuns: "This round has not run yet.",
       ping: "Heartbeat: success {success}, failure {failure}",
       pingSet: "set",
@@ -2186,7 +2167,6 @@ const en = {
       },
     },
     run: {
-      title: "Round run",
       of: "Run of {name}",
       planned: "Planned for {at}",
       lanes: "Nodes",
@@ -2564,7 +2544,6 @@ const en = {
       snapshotGone: "The copy is already gone.",
       passRunning: "A maintenance pass is already running.",
       unavailable: "Maintenance is not available.",
-      load: "The maintenance state could not be loaded.",
     },
   },
   restore: {
@@ -2593,7 +2572,6 @@ const en = {
     listTitle: "Restores",
     empty: "No restore yet.",
     pickStack: "Choose a stack to restore",
-    nodeLost: "node lost",
     restoreStack: "Restore",
     observerNote: "Only administrators can restore. You can follow the restores here.",
     loadError: "The restore could not be loaded.",
@@ -2612,6 +2590,12 @@ const en = {
       in_place: "Not available: the stack's node is not connected.",
       full_stack: "Not available: no other node is connected.",
       definition_only: "Not available: this copy holds the stack's definition only, with no data.",
+    },
+    targetReasons: {
+      node_not_connected: "Not connected.",
+      node_revoked: "Revoked: it can no longer be used.",
+      not_stack_node: "This mode works only on the stack's own node.",
+      same_node: "The stack is already on this node.",
     },
     states: {
       draft: "Draft",
@@ -2641,7 +2625,6 @@ const en = {
       newName: "New volume name",
       definitionOnly: "Definition only",
       definitionOnlyItems: "This copy holds the definition only: the stack is recreated with empty volumes.",
-      node: "Node",
       portainer: "Portainer",
       origin: "Origin",
       routes: {
@@ -2691,16 +2674,15 @@ const en = {
       forget: "Forget",
       proxyReminder: "If a reverse proxy pointed at node {origin}, point it at node {node} now.",
       newVolumesHelp: "Mount the new volumes in a container of your choice to reach the files. Ferryway never deletes them.",
-      createdObjects: "Created on the node: {names}",
       cancel: "Cancel the restore",
       closeChild: "Close as failed",
+      closeChildText: "The node has not reported the outcome of this operation. Close it only if you know it ended (for example the node was reinstalled): the restore then continues as after a failure of this step.",
     },
     actions: {
       undo: "Restore the safety copy",
       retry: "Retry",
       startAnyway: "Start the stack as it is",
       startAnywaySummary: "Start the stack {stack} on its current node as it is now.",
-      retryStop: "Retry the stop on the arrival node",
     },
     steps: {
       recheck: "Recheck",

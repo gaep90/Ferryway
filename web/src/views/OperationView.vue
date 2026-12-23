@@ -29,9 +29,8 @@ import {
 } from "@/lib/activity";
 import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 /** One operation: steps, progress, live log, result; admins cancel or close it. */
@@ -432,7 +431,7 @@ async function onClosed() {
         </div>
       </section>
 
-      <section v-if="op.type === 'backup'" aria-labelledby="log-title" class="space-y-2">
+      <section v-if="op.type === 'backup' || lines.length" aria-labelledby="log-title" class="space-y-2">
         <div class="flex flex-wrap items-end justify-between gap-3">
           <h2 id="log-title" class="text-lg font-semibold">{{ t("activity.log.title") }}</h2>
           <div class="flex flex-wrap items-end gap-4">

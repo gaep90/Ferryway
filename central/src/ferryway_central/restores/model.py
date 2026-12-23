@@ -33,17 +33,6 @@ READING_TYPES = frozenset(
 )
 """Child types that read the repository: a stage 5 ``read`` grant each (design point 4)."""
 
-NON_REPOSITORY_TYPES = frozenset(
-    {
-        TYPE_RESTORE,
-        TYPE_STACK_STOP,
-        TYPE_STACK_START,
-        TYPE_VOLUME_CREATE,
-        TYPE_NETWORK_CREATE,
-        "restore.restart_policy",
-    }
-)
-"""Types for which stage 5 refuses any grant."""
 
 TIMEOUTS: dict[str, timedelta] = {
     TYPE_VOLUME_CREATE: timedelta(minutes=2),

@@ -74,6 +74,7 @@ async function cancel() {
     notice.value = { text: t("schedules.run.cancelRequested"), operation: null };
     await refresh();
   } catch (err) {
+    cancelOpen.value = false; // the message is on the page, behind the dialog
     actionError.value = t(scheduleErrorKey(err));
   } finally {
     cancelling.value = false;

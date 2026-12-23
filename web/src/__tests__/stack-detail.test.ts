@@ -29,8 +29,8 @@ const CLEAR = {
   parts: [{ name: "/srv/app-example/.env", role: "dotenv", content: `DB_PASSWORD=${PLANTED}\n` }],
 };
 const VERSIONS = [
-  { version: 1, source: "compose_files", drift: "none", size_bytes: 2048, created_at: "2026-12-08T10:00:00Z" },
-  { version: 2, source: "compose_files", drift: "newer", size_bytes: 3072, created_at: "2026-12-10T09:00:00Z" },
+  { version: 1, source: "compose_files", drift: "none", size_bytes: 2000, created_at: "2026-12-08T10:00:00Z" },
+  { version: 2, source: "compose_files", drift: "newer", size_bytes: 3000, created_at: "2026-12-10T09:00:00Z" },
 ];
 const DIFF = {
   version: 2,
@@ -216,6 +216,16 @@ describe("stack page: definition state and roles", () => {
     expect(drift.get('[data-testid="drift"]').text()).toBe("Definizione spostata");
     expect(drift.get('[data-testid="drift-todo"]').text()).toContain("dalla nuova cartella");
     expect(drift.get('[data-flag="portainer_hint"]').text()).toContain("Registra l'istanza di Portainer");
+    w.unmount();
+  });
+
+  it("puts the mark back on the valid choice when a change is refused", async () => {
+    detailApi(COMPOSE_DETAIL, { [`PATCH ${BASE}`]: { status: 500, body: {} } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="tab-settings"]').trigger("click");
+    await w.get('[data-testid="database-no"]').setValue(true);
+    await flushPromises();
+    expect((w.get('[data-testid="database-auto"]').element as HTMLInputElement).checked).toBe(true);
     w.unmount();
   });
 

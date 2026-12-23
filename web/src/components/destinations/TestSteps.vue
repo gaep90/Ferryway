@@ -4,12 +4,15 @@ import { useI18n } from "vue-i18n";
 import type { TestResult } from "@/api/destinations";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import { useLocale } from "@/i18n";
-import { formatDuration } from "@/lib/format";
 
 /** The steps of a destination test, each with text and icon (never colour alone). */
 defineProps<{ result: TestResult }>();
 const { t, te } = useI18n();
 const { locale } = useLocale();
+
+/** Seconds with one decimal: a step usually takes less than one second. */
+const seconds = (ms: number) =>
+  new Intl.NumberFormat(locale.value, { style: "unit", unit: "second", unitDisplay: "long", maximumFractionDigits: 1 }).format(Math.max(0.1, ms / 1000));
 
 function stepLabel(name: string): string {
   const key = `destinations.test.steps.${name}`;
@@ -30,7 +33,7 @@ function stepLabel(name: string): string {
         <span class="min-w-0">
           <span class="font-medium">{{ stepLabel(s.name) }}</span>
           <span class="sr-only">: {{ s.ok ? t("destinations.test.stepPassed") : t("destinations.test.stepFailed") }}</span>
-          <span v-if="s.duration_ms" class="text-muted-foreground"> · {{ formatDuration(s.duration_ms, locale) }}</span>
+          <span v-if="s.duration_ms" class="text-muted-foreground"> · {{ seconds(s.duration_ms) }}</span>
           <span v-if="s.name === 'existing_data' && s.warning" class="block text-warning-ink">
             {{ t("destinations.test.existingData") }}
           </span>

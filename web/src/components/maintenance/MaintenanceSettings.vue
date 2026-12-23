@@ -113,6 +113,7 @@ async function askDefault() {
 async function saveDefault() {
   const policy = parseCounts(form);
   if (!policy) return;
+  error.value = "";
   busy.value = true;
   try {
     defaults.value = await maintenanceApi.saveDefault(policy);
@@ -253,6 +254,7 @@ function stateTone(s: string): "success" | "warning" | "info" | "neutral" {
           <li v-for="s in affected.stacks" :key="s.stack_id">{{ t("maintenance.settings.affectedRow", { stack: s.stack_name, n: s.would_forget }) }}</li>
         </ul>
         <p v-else class="text-sm">{{ t("maintenance.settings.affectedNone") }}</p>
+        <UiAlert v-if="error" variant="error" data-testid="default-error">{{ error }}</UiAlert>
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="affectedOpen = false">{{ t("common.cancel") }}</UiButton>
           <UiButton :loading="busy" data-testid="default-confirm" @click="saveDefault">{{ t("maintenance.settings.affectedConfirm") }}</UiButton>

@@ -193,24 +193,6 @@ export function forgetSecrets(f: FormState): void {
   f.secretAccessKey = "";
 }
 
-/** "12.3 GB" in the user's language (decimal units, like most storage vendors). */
-export function formatBytes(value: number | null | undefined, locale: string): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "";
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"];
-  let v = value;
-  let i = 0;
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1000;
-    i += 1;
-  }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: units[i],
-    unitDisplay: "short",
-    maximumFractionDigits: i === 0 ? 0 : 1,
-  }).format(v);
-}
-
 /** Free space below 10 % or 5 GiB (the "almost full" rule, only when reported). */
 export function almostFull(d: Pick<Destination, "space_total" | "space_free">): boolean {
   if (d.space_free === null || d.space_free === undefined) return false;

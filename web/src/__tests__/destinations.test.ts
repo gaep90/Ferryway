@@ -5,8 +5,9 @@ import type { Destination, TestResult } from "@/api/destinations";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
 import { ApiError } from "@/api/client";
-import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { almostFull, destinationErrorKey, formBody, emptyForm, missingFields } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
+import { formatBytes } from "@/lib/format";
 import { routes } from "@/router";
 import { useAuthStore } from "@/stores/auth";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -375,6 +376,25 @@ describe("stack destination change with copies", () => {
     return { api, w, router };
   }
 
+  it("notices the end of a running change and keeps an unsaved pick", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const { w } = await mountChange(
+        { [`GET /stacks/${stackId}/destination`]: [{ body: { ...linked, change_operation_id: "op-1" } }, { body: linked }] },
+        false,
+      );
+      expect(w.find('[data-testid="stack-destination-change-running"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(w.find('[data-testid="stack-destination-change-running"]').exists()).toBe(false);
+      await w.get('[data-testid="stack-destination-select"]').setValue(OTHER.id);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect((w.get('[data-testid="stack-destination-select"]').element as HTMLSelectElement).value).toBe(OTHER.id);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps the copies on the old destination", async () => {
     const { api, w } = await mountChange({
       [`GET /stacks/${stackId}/destination`]: [
@@ -639,6 +659,76 @@ describe("stack destination change with copies", () => {
     await submit(w, "stepup-submit");
     expect(w.text()).toContain("The name does not match example.");
     expect(w.text()).not.toContain("Type the destination name exactly");
+    w.unmount();
+  });
+});
+
+describe("destination form after the code dialog", () => {
+  const SFTP: Destination = {
+    ...NAS,
+    name: "sftp-example",
+    kind: "sftp",
+    params: { host: "192.0.2.30", user: "backup", host_keys: "ssh-ed25519 OLDKEY" },
+    secrets_set: { password: true },
+    host_key_fingerprint: "SHA256:oldFingerprintOnlyForTests",
+  };
+
+  it("keeps what was typed and says why the save was refused", async () => {
+    mockApi({
+      "GET /destinations": { body: [NAS] },
+      [`PATCH /destinations/${NAS.id}`]: { status: 409, body: { code: "name_taken" } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get(`[data-testid="destination-edit-${NAS.name}"]`).trigger("click");
+    await w.get('[data-testid="dest-name"]').setValue("other-example");
+    await submit(w, "dest-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect((w.get('[data-testid="dest-name"]').element as HTMLInputElement).value).toBe("other-example");
+    expect(w.find('[data-testid="dest-form-error"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("accepts a new host key of a server that was installed again", async () => {
+    const api = mockApi({
+      "GET /destinations": { body: [SFTP] },
+      "POST /destinations/test": { body: PASSED },
+      [`PATCH /destinations/${SFTP.id}`]: { body: SFTP },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get(`[data-testid="destination-edit-${SFTP.name}"]`).trigger("click");
+    await w.get('[data-testid="dest-host-key-reset"]').trigger("click");
+    await flushPromises();
+    // Stored secrets go only to the server they were entered for: the password is asked again.
+    expect(api.find("POST", "/destinations/test")).toHaveLength(0);
+    expect(w.text()).toContain("This field is required.");
+    await w.get('[data-testid="dest-password"]').setValue(PASSWORD);
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    expect((api.find("POST", "/destinations/test")[0]!.body as { params: object }).params).not.toHaveProperty("host_keys");
+    await submit(w, "dest-submit");
+    expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
+    await w.get('[data-testid="dest-trust-key"]').setValue(true);
+    await submit(w, "dest-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect(api.find("PATCH", `/destinations/${SFTP.id}`)[0]!.body).toMatchObject({
+      params: { host_keys: HOST_KEY },
+      secrets: { password: PASSWORD },
+    });
+    w.unmount();
+  });
+});
+
+describe("destinations that cannot be loaded", () => {
+  it("offers to try again", async () => {
+    mockApi({ "GET /destinations": [{ status: 500, body: {} }, { body: [NAS] }] });
+    const { wrapper: w } = await mountApp(DestinationsView, { path: "/destinations" });
+    await flushPromises();
+    await w.get('[data-testid="destinations-retry"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("nas-example");
+    expect(w.find('[data-testid="destinations-retry"]').exists()).toBe(false);
     w.unmount();
   });
 });

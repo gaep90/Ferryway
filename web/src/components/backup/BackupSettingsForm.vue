@@ -26,7 +26,9 @@ function reset() {
   health.value = String(props.stack.health_timeout_minutes ?? DEFAULT_HEALTH);
 }
 reset();
-watch(() => [props.stack.id, props.stack.max_downtime_minutes, props.stack.health_timeout_minutes], reset);
+// One getter per value: an array built inside a getter is new, so "changed", at every refresh of
+// the stack, and what is being typed would be replaced.
+watch([() => props.stack.id, () => props.stack.max_downtime_minutes, () => props.stack.health_timeout_minutes], reset);
 
 function whole(text: string, max: number): number | null {
   if (!/^\d{1,4}$/.test(text.trim())) return null;

@@ -148,15 +148,6 @@ def _clear(root: Path) -> None:
             child.unlink(missing_ok=True)
 
 
-def _tag_value(tags: Any, key: str) -> str | None:
-    if not isinstance(tags, list):
-        return None
-    for tag in tags:
-        if isinstance(tag, str) and tag.startswith(key + "="):
-            return tag.split("=", 1)[1]
-    return None
-
-
 async def write_empty_data(
     runtime: Runtime, repository_id: UUID, *, host: str, stack_id: UUID, op_tag: str
 ) -> dict[str, Any]:

@@ -45,6 +45,12 @@ const loadingMore = ref(false);
 async function load(run: PollRun = { background: false }) {
   try {
     const page = await activityApi.list(filters.value, null, { background: run.background });
+    if (older.value.length > 0) {
+      // Rows that newer operations pushed off the first page stay in the list.
+      const first = new Set(page.items.map((o) => o.id));
+      const known = new Set(older.value.map((o) => o.id));
+      older.value = [...items.value.filter((o) => !first.has(o.id) && !known.has(o.id)), ...older.value];
+    }
     items.value = page.items;
     if (older.value.length === 0) cursor.value = page.next_cursor;
     loaded.value = true;
@@ -65,8 +71,10 @@ const shown = computed(() => {
 async function loadMore() {
   if (!cursor.value) return;
   loadingMore.value = true;
+  const asked = JSON.stringify(filters.value);
   try {
     const page = await activityApi.list(filters.value, cursor.value);
+    if (asked !== JSON.stringify(filters.value)) return; // the filters changed meanwhile
     older.value = [...older.value, ...page.items];
     cursor.value = page.next_cursor;
   } catch (err) {
@@ -95,8 +103,7 @@ watch(() => [q("state"), q("type")], ([s, k]) => {
 });
 
 function clearFilters() {
-  state.value = "";
-  type.value = "";
+  // The fields follow the address (watcher above); emptying them here would navigate twice.
   void router.replace({ query: {} });
 }
 

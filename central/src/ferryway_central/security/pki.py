@@ -293,13 +293,6 @@ def issue_client_cert(
     return _issued(cert)
 
 
-def needs_renewal(cert_pem: str, now: datetime | None = None) -> bool:
-    """True once two thirds of the certificate lifetime have passed."""
-    cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
-    start, end = cert.not_valid_before_utc, cert.not_valid_after_utc
-    return (now or utcnow()) >= start + (end - start) * 2 / 3
-
-
 # --- storage ---------------------------------------------------------------------------
 
 

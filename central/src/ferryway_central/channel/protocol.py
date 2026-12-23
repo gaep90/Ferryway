@@ -15,7 +15,6 @@ MAX_FRAME_BYTES = 4 * 1024 * 1024
 MAX_HELLO_BYTES = 64 * 1024
 """Hello carries a few short strings: a larger first frame closes the connection."""
 HELLO_TIMEOUT = timedelta(seconds=10)
-HEARTBEAT_INTERVAL = timedelta(seconds=30)
 REACHABLE_WINDOW = timedelta(seconds=90)
 """A node is reachable while its channel is open and its last frame is younger than this."""
 UNREACHABLE_ALERT_AFTER = timedelta(minutes=10)

@@ -88,7 +88,7 @@ describe("API client", () => {
     expect((invalid as ApiError).code).toBe("username_invalid");
     expect(errorKey(invalid, "createUser")).toBe("errors.usernameFormat");
     const wrong = await request("POST", "/auth/me/password").catch((e: unknown) => e);
-    expect(errorKey(wrong, "stepUp")).toBe("errors.currentPasswordWrong");
+    expect(errorKey(wrong, "mfa")).toBe("errors.currentPasswordWrong");
     const locked = await request("PATCH", "/users/x", { totp: "000000" }).catch((e: unknown) => e);
     expect(locked).toBeInstanceOf(StepUpError);
     expect(errorKey(locked)).toBe("errors.stepUpLocked");

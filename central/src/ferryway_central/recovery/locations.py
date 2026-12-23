@@ -166,7 +166,6 @@ class CatalogTarget:
         return f"CatalogTarget({self.key!r})"
 
 
-TargetsProvider = Callable[[AsyncSession, KeySet], Awaitable[list[CatalogTarget]]]
 DestinationsProvider = Callable[[AsyncSession, KeySet], Awaitable[list[DestinationAccess]]]
 
 

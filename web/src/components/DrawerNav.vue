@@ -21,6 +21,7 @@ function unread(name: string): number {
   return name === "alerts" ? alerts.unread : 0;
 }
 
+const emit = defineEmits<{ navigate: [] }>();
 </script>
 
 <template>
@@ -40,6 +41,7 @@ function unread(name: string): number {
             :to="item.path"
             :aria-current="currentState(item, route.path)"
             :data-testid="`nav-${item.name}`"
+            @click="emit('navigate')"
             :class="[
               'relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',
               currentState(item, route.path)

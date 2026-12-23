@@ -9,7 +9,8 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import { useLocale } from "@/i18n";
 import { errorKey } from "@/lib/errors";
-import { COMPONENT_KINDS, containerHealth, formatBytes, isChoosable, isIncluded, isOneOff, stackKind } from "@/lib/stacks";
+import { formatBytes } from "@/lib/format";
+import { COMPONENT_KINDS, containerHealth, isChoosable, isIncluded, isOneOff, stackKind } from "@/lib/stacks";
 import HealthLabel from "./HealthLabel.vue";
 
 /** Components of a stack: volumes, binds and images with the include choice (administrators);

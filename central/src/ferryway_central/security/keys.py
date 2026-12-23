@@ -9,7 +9,6 @@ Error messages never contain key material.
 """
 
 import base64
-import hmac
 import os
 import secrets
 import stat
@@ -83,15 +82,6 @@ def encode_master_key(key: bytes) -> str:
 def parse_master_key(text: str) -> bytes:
     """Master key from its text form (case, spaces and dashes ignored)."""
     return decode_grouped(text, MASTER_KEY_BYTES)
-
-
-def master_key_matches(text: str, key: bytes) -> bool:
-    """Constant-time check that ``text`` is the text form of ``key`` (for "verify the key")."""
-    try:
-        candidate = parse_master_key(text)
-    except MasterKeyError:
-        return False
-    return hmac.compare_digest(candidate, key)
 
 
 def key_groups(key: bytes) -> list[str]:

@@ -37,9 +37,6 @@ export const KNOWN_TYPES = [
   "destination.change",
 ] as const;
 
-/** Operations the central runs itself (stage 9): no node, shown as "central". */
-const MAINTENANCE_TYPES = ["maintenance", "forget", "prune", "check"];
-
 /** Operations a restore (stage 10) runs on the nodes, named like on its progress page. */
 const RESTORE_CHILD_TYPES = [
   "restore.volume.create",
@@ -55,7 +52,7 @@ const RESTORE_CHILD_TYPES = [
 
 /** Catalogue key of an operation type, or null for a type without a name. */
 export function typeKey(type: string): string | null {
-  if (MAINTENANCE_TYPES.includes(type)) return `maintenance.activity.types.${type}`;
+  if (isMaintenanceType(type)) return `maintenance.activity.types.${type}`;
   if (type === "restore") return "restore.activityType";
   if (RESTORE_CHILD_TYPES.includes(type)) return `restore.childTypes.${type.replaceAll(".", "_")}`;
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;

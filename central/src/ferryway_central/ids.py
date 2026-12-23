@@ -11,7 +11,6 @@ import secrets
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
 
 _COUNTER_BITS = 42
 _COUNTER_MAX = (1 << _COUNTER_BITS) - 1
@@ -49,10 +48,3 @@ def uuid7() -> uuid.UUID:
         | tail
     )
     return uuid.UUID(int=value)
-
-
-def uuid7_time(value: uuid.UUID) -> datetime:
-    """Creation time embedded in a UUIDv7 (millisecond precision, UTC)."""
-    if value.version != 7:
-        raise ValueError("not a version 7 UUID")
-    return datetime.fromtimestamp((value.int >> 80) / 1000, tz=UTC)

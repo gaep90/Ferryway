@@ -20,8 +20,6 @@ from ferryway_central.db.models_alerts import AlertChannel, ChannelKind
 from ferryway_central.security import crypto
 
 TELEGRAM_API = "https://api.telegram.org"
-METHODS = ("POST", "PUT", "PATCH", "GET")
-BODY_FORMATS = ("json", "form", "text")
 MAX_HEADERS = 20
 MAX_TEMPLATE = 8192
 PLACEHOLDERS = (

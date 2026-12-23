@@ -113,13 +113,6 @@ def test_parse_rejects(text: str) -> None:
         assert text not in str(exc.value)
 
 
-def test_matches() -> None:
-    key = keys.generate_master_key()
-    assert keys.master_key_matches(keys.encode_master_key(key).lower(), key)
-    assert not keys.master_key_matches(keys.encode_master_key(bytes(32)), key)
-    assert not keys.master_key_matches("garbage", key)
-
-
 def test_grouped_setup_code_shape() -> None:
     text = keys.encode_grouped(bytes(16))
     assert len(text.replace("-", "")) == 26

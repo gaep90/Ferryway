@@ -16,10 +16,10 @@ const STACK: StackDetail = { ...COMPOSE_DETAIL, max_downtime_minutes: 30, health
 const FIRST: BackupEstimate = {
   first_copy: true,
   included_bytes: null,
-  throughput_bytes_per_s: 20 * 1024 * 1024,
+  throughput_bytes_per_s: 20_000_000,
   throughput_source: "default",
   limit_s: 1800,
-  covered_bytes: 20 * 1024 * 1024 * 1800,
+  covered_bytes: 20_000_000 * 1800,
   estimate_s: null,
   over_limit: null,
 };
@@ -32,8 +32,8 @@ const COPY: BackupCopy = {
   data_snapshot_id: "a".repeat(64),
   meta_snapshot_id: null,
   snapshot_time: "2026-12-10T09:00:00Z",
-  size_bytes: 3 * 1024 * 1024,
-  data_added_bytes: 1024 * 1024,
+  size_bytes: 3_000_000,
+  data_added_bytes: 1_000_000,
   file_count: 30,
   duration_s: 12,
   complete: false,
@@ -90,6 +90,28 @@ describe("stack page: backups", () => {
     await w.get('[data-testid="backup-started-link"]').trigger("click");
     await flushPromises();
     expect(router.currentRoute.value.fullPath).toBe(`/activity/${OP}`);
+    w.unmount();
+  });
+
+  it("leaves a typed downtime limit alone while the page refreshes", async () => {
+    // The stack is read again every few seconds: a new object each time, with the same values.
+    api({ [`GET ${BASE}`]: () => ({ body: { ...STACK } }) });
+    const { wrapper: w } = await openBackups(ADMIN);
+    await w.get('[data-testid="tab-settings"]').trigger("click");
+    await w.get('[data-testid="backup-downtime"]').setValue("45");
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect((w.get('[data-testid="backup-downtime"]').element as HTMLInputElement).value).toBe("45");
+    w.unmount();
+  });
+
+  it("refreshes in the background only, so an unattended page signs out", async () => {
+    const mock = api({ [`GET ${BASE}`]: () => ({ body: { ...STACK } }) });
+    const { wrapper: w } = await openBackups(ADMIN);
+    const before = mock.calls.length;
+    await vi.advanceTimersByTimeAsync(21_000);
+    const later = mock.calls.slice(before);
+    expect(later.length).toBeGreaterThan(3);
+    expect(later.filter((c) => c.headers["x-ferryway-background"] !== "1").map((c) => c.path)).toEqual([]);
     w.unmount();
   });
 

@@ -81,6 +81,7 @@ async function copy(recreate?: string) {
 
 async function compare() {
   compareBusy.value = true;
+  message.value = null;
   try {
     report.value = (await recoveryApi.compare()).report;
   } catch (err) {

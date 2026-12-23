@@ -497,7 +497,6 @@ def test_reachability_timing_and_alert(
         send(ws, pb.Frame(heartbeat=pb.Heartbeat()))
         wait_until(lambda: node_json(client, node.node_id)["reachable"])
         portal.call(monitor.tick)
-        assert monitor.unreachable_since(uuid.UUID(node.node_id)) is None
     # Reachable again: the condition ended, so the alert closes as resolved.
     (alert,) = rows(client, select(Alert).where(Alert.event == "node_unreachable"))
     assert (alert.status, alert.closed_by) == ("closed", "system")

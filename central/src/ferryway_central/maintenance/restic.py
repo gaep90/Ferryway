@@ -326,8 +326,3 @@ def pair_command(target: Command, source: Command) -> Command:
     env["RESTIC_FROM_PASSWORD"] = source.env.get("RESTIC_PASSWORD", "")
     hidden = [*target.hidden, *source.hidden]
     return Command(target.program, list(target.prefix), env, hidden)
-
-
-def environment_secrets(env: Mapping[str, str]) -> list[str]:
-    """Values of the environment that must never be shown (passwords, keys)."""
-    return [v for k, v in env.items() if v and ("PASS" in k or "SECRET" in k or "KEY" in k)]

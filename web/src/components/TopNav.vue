@@ -178,6 +178,7 @@ watch(
                 :to="item.path"
                 :aria-current="currentState(item, route.path)"
                 :data-testid="`nav-${item.name}`"
+                @click="open = null"
                 :class="[
                   'relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors',
                   currentState(item, route.path)

@@ -10,6 +10,7 @@ import { useAuthStore } from "@/stores/auth";
 import StackRestores from "@/components/restore/StackRestores.vue";
 import { typeKey } from "@/lib/activity";
 import RestoreProgressView from "@/views/RestoreProgressView.vue";
+import RestoresView from "@/views/RestoresView.vue";
 import RestoreWizardView from "@/views/RestoreWizardView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
 
@@ -209,6 +210,91 @@ describe("restore wizard", () => {
   });
 });
 
+describe("restore wizard, plan and checks", () => {
+  const stack = { id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "present" };
+  const base = {
+    [`GET /stacks/${STACK}`]: { body: stack },
+    [`GET /stacks/${STACK}/copies`]: { body: [] },
+    "GET /restores/targets": () => ({ body: [target("any", true)] }),
+  };
+  const open = async (handlers: Parameters<typeof mockApi>[0]) => {
+    const api = mockApi({ ...base, ...handlers });
+    const { wrapper } = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore?plan=${PLAN}`);
+    await flushPromises();
+    return { api, wrapper };
+  };
+  const checkbox = (w: Awaited<ReturnType<typeof open>>["wrapper"], i: number) => w.get('[data-testid="step-checks"]').findAll('input[type="checkbox"]')[i]!;
+
+  it("locks the items while the checks run: the central would refuse the change", async () => {
+    const { wrapper } = await open({ [`GET /restores/${PLAN}`]: { body: restore({ state: "checking" }) } });
+    expect(wrapper.find('[data-testid="checking"]').exists()).toBe(true);
+    expect(checkbox(wrapper, 0).attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("shows why a change failed, puts the plan back and clears the message after the next one", async () => {
+    let refused = true;
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: () => ({ body: restore() }),
+      [`PATCH /restores/${PLAN}`]: () => (refused ? { status: 409, body: { code: "not_draft" } } : { body: restore() }),
+    });
+    await checkbox(wrapper, 0).setValue(false);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(true);
+    expect((checkbox(wrapper, 0).element as HTMLInputElement).checked).toBe(true);
+    refused = false;
+    await checkbox(wrapper, 0).setValue(false);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(false);
+  });
+
+  it("keeps 'create it' available after it was unticked", async () => {
+    const item = { kind: "volume" as const, source: "app_data", target: "app_data", selected: true, create: true };
+    let create = true;
+    const answer = () => ({ body: restore({ items: [{ ...item, create }] }) });
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: answer,
+      [`PATCH /restores/${PLAN}`]: () => ((create = false), answer()),
+    });
+    await checkbox(wrapper, 1).setValue(false);
+    await flushPromises();
+    expect((checkbox(wrapper, 1).element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("reports a failed 'check again' and asks to accept warnings again after new checks", async () => {
+    let fail = true;
+    const warned = restore({ mode: "full_stack", checks: [{ id: "recreate", level: "yellow", key: "restore.checks.portainer_unreachable", params: {} }] });
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: () => ({ body: warned }),
+      [`POST /restores/${PLAN}/check`]: () => (fail ? { status: 500, body: {} } : { body: warned }),
+    });
+    const accept = () => wrapper.get('[data-testid="check-recreate"]').get('input[type="checkbox"]');
+    await accept().setValue(true);
+    await wrapper.get('[data-testid="check-again"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(true);
+    fail = false;
+    await wrapper.get('[data-testid="check-again"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(false);
+    expect((accept().element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("says that the checks are too old while the page stays open, on the last step too", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-10T10:00:00Z") });
+    try {
+      const { wrapper } = await open({ [`GET /restores/${PLAN}`]: () => ({ body: restore({ checked_at: "2026-12-10T10:00:00Z" }) }) });
+      await wrapper.get('[data-testid="next-checks"]').trigger("click");
+      expect(wrapper.find('[data-testid="checks-stale"]').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(wrapper.find('[data-testid="checks-stale"]').exists()).toBe(true);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("restore wizard, definition-only copy", () => {
   it("marks the copy and offers the whole-stack restore only", async () => {
     mockApi({
@@ -307,6 +393,103 @@ describe("restore progress", () => {
   });
 });
 
+describe("restore progress, after the end and on failures of the page itself", () => {
+  const CLAIM = "0190a0b2-0000-7000-8000-0000000000e1";
+  const CHILD = "0190a0b2-0000-7000-8000-0000000000e2";
+  const claim = { id: CLAIM, node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "remnant", restore_id: PLAN, origin_unreachable: false, detail: null, stopped_at: null, created_at: "2026-12-10T10:00:00Z" };
+  const moved = restore({ state: "started", run_state: "succeeded", mode: "full_stack", switched_at: "2026-12-10T10:00:00Z" });
+
+  it("lets an administrator forget what was left on the original node", async () => {
+    const api = mockApi({
+      [`GET /restores/${PLAN}`]: { body: moved },
+      [`GET /stacks/${STACK}/claims`]: { body: { claims: [claim], history: [] } },
+      [`POST /stacks/${STACK}/claims/${CLAIM}/forget`]: { body: { state: "forgotten" } },
+    });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    const button = wrapper.get('[data-testid="forget-remnant"]');
+    expect(button.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-testid="remnants"] input').setValue("app-example");
+    expect(button.attributes("disabled")).toBeUndefined();
+    await button.trigger("click");
+    await flushPromises();
+    expect(api.find("POST", `/stacks/${STACK}/claims/${CLAIM}/forget`)[0]?.body).toEqual({ name: "app-example" });
+  });
+
+  it("clears a loading error once the page loads again, and asks again for what is still missing", async () => {
+    vi.useFakeTimers();
+    try {
+      let answers = 0;
+      const api = mockApi({
+        [`GET /restores/${PLAN}`]: { body: moved },
+        [`GET /stacks/${STACK}/claims`]: () => (++answers === 1 ? { status: 500, body: {} } : { body: { claims: [claim], history: [] } }),
+      });
+      const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(true);
+      expect(wrapper.find('[data-testid="remnants"]').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(2100);
+      await flushPromises();
+      expect(wrapper.find('[data-testid="load-error"]').exists()).toBe(false);
+      expect(wrapper.find('[data-testid="remnants"]').exists()).toBe(true);
+      const calls = api.find("GET", `/stacks/${STACK}/claims`);
+      expect(calls[1]?.headers["x-ferryway-background"]).toBe("1");
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(api.find("GET", `/stacks/${STACK}/claims`)).toHaveLength(2);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("closes a node operation with an unknown outcome, with typed name and code; observers cannot", async () => {
+    const stuck = restore({ state: "started", run_state: "running", step: "data",
+      children: [{ id: CHILD, type: "restore.data", state: "unknown", node_id: NODE_A, failure_reason: null, progress: null },
+        { id: COPY, type: "backup", state: "unknown", node_id: NODE_A, failure_reason: null, progress: null }] });
+    const api = mockApi({
+      [`GET /restores/${PLAN}`]: { body: stuck },
+      [`POST /restores/${PLAN}/children/${CHILD}/close`]: { body: { state: "failed" } },
+    });
+    const { wrapper } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    // The safety copy is a backup: it is closed from its own Activity page.
+    expect(wrapper.findAll('[data-testid="close-child"]')).toHaveLength(1);
+    await wrapper.get('[data-testid="close-child"]').trigger("click");
+    await flushPromises();
+    await wrapper.get('[data-testid="typed-name"]').setValue("app-example");
+    wrapper.get('[data-testid="typed-submit"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    await wrapper.get('[data-testid="totp-input"]').setValue("123456");
+    wrapper.get('[data-testid="stepup-submit"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    const call = api.find("POST", `/restores/${PLAN}/children/${CHILD}/close`)[0];
+    expect(call?.body).toEqual({ name: "app-example" });
+    expect(call?.headers["x-ferryway-totp"]).toBe("123456");
+    wrapper.unmount();
+    const obs = await mountAs(RestoreProgressView, OBSERVER, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(obs.wrapper.find('[data-testid="close-child"]').exists()).toBe(false);
+  });
+});
+
+describe("restore progress, another restore in the same page", () => {
+  it("loads the restore of the new address after a finished one", async () => {
+    const other = "0190a0b2-0000-7000-8000-0000000000f2";
+    const done = (id: string, name: string) => restore({ id, stack_name: name, state: "started", run_state: "succeeded" });
+    mockApi({
+      [`GET /restores/${PLAN}`]: { body: done(PLAN, "app-example") },
+      [`GET /restores/${other}`]: { body: done(other, "db-example") },
+    });
+    const { wrapper, router } = await mountAs(RestoreProgressView, ADMIN, `/restores/${PLAN}`);
+    await flushPromises();
+    expect(wrapper.text()).toContain("app-example");
+    await router.push(`/restores/${other}`);
+    await flushPromises();
+    expect(wrapper.text()).toContain("db-example");
+    wrapper.unmount();
+  });
+});
+
 describe("restore cancel and route", () => {
   const live = { state: "started" as const, run_state: "running", mode: "full_stack" as const };
 
@@ -357,6 +540,32 @@ describe("restore cancel and route", () => {
     for (const reason of ["portainer_not_expressible", "portainer_refused", "single_container", "portainer_additional_files", "compose_files_incomplete"]) {
       expect(Object.keys(enCatalog.restore.routeReasons)).toContain(reason);
     }
+  });
+});
+
+describe("restores list", () => {
+  it("says that the stack is missing, not its node, and 'no restore yet' only once the list was read", async () => {
+    const answers = {
+      "GET /restores": { body: [] },
+      "GET /stacks": { body: [{ id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "missing" }] },
+    };
+    mockApi(answers);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const { wrapper } = await mountAs(RestoresView, ADMIN, "/restores");
+    await vi.advanceTimersByTimeAsync(10_000); // the helper signs the user in after the first load
+    vi.useRealTimers();
+    expect(wrapper.get('[data-testid="restore-stacks"]').text()).toContain("Missing");
+    expect(wrapper.find('[data-testid="restores-empty"]').exists()).toBe(true);
+    wrapper.unmount();
+    mockApi({ "GET /restores": { status: 500, body: {} } });
+    const failed = await mountAs(RestoresView, ADMIN, "/restores");
+    await flushPromises();
+    expect(failed.wrapper.find('[data-testid="restores-empty"]').exists()).toBe(false);
+    failed.wrapper.unmount();
+  });
+
+  it("explains a close refused because the operation has settled", () => {
+    expect(errorKey(new ApiError(409, "not_unknown"), "deleteStack")).toBe("backup.errors.not_unknown");
   });
 });
 

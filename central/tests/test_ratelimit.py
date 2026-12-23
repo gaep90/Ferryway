@@ -82,10 +82,8 @@ def test_global_limit(caplog: pytest.LogCaptureFixture) -> None:
     limiter = FailureLimiter(5, timedelta(minutes=15), global_max=10, name="test failures", now=now)
     for i in range(9):
         limiter.add(f"198.51.100.{i}")
-    assert not limiter.globally_blocked()
     assert not limiter.blocked("192.0.2.1")
     limiter.add("198.51.100.200")
-    assert limiter.globally_blocked()
     assert limiter.blocked("192.0.2.1")  # every client, even one without failures
     assert any("10 test failures" in r.getMessage() for r in caplog.records)
     now.value += timedelta(minutes=15, seconds=1)

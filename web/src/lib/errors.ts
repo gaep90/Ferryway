@@ -6,7 +6,6 @@ export type ErrorContext =
   | "setup"
   | "login"
   | "mfa"
-  | "stepUp"
   | "createUser"
   | "createNode"
   | "revokeNode"
@@ -108,7 +107,7 @@ const CODE_KEYS: Record<string, string> = {
 const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> = {
   portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
   deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
-  deleteStack: { name_mismatch: "errors.stackNameMismatch" },
+  deleteStack: { name_mismatch: "errors.stackNameMismatch", not_unknown: "backup.errors.not_unknown" },
   // Codes of RestoreRefusedError (central/src/ferryway_central/restores/service.py).
   restore: {
     not_cancellable: "errors.restoreNotCancellable",
@@ -166,7 +165,7 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
   switch (status) {
     case 400:
     case 422:
-      if (context === "mfa" || context === "stepUp") return "errors.codeRejected";
+      if (context === "mfa") return "errors.codeRejected";
       if (context === "revokeNode" || context === "deleteNode") return "errors.nodeNameMismatch";
       if (context === "createNode") return "errors.nodeNameFormat";
       if (context === "deleteStack") return "errors.stackNameMismatch";

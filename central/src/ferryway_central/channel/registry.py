@@ -61,7 +61,6 @@ class Connection:
     connection when it has passed)."""
     protocol_version: int = 0
     id: UUID = field(default_factory=uuid.uuid4)
-    opened_at: datetime = field(default_factory=utcnow)
     last_frame_at: datetime = field(default_factory=utcnow)
     _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _closing: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
@@ -182,9 +181,6 @@ class ChannelHub:
             del self._current[conn.node_id]
             return True
         return False
-
-    def is_current(self, conn: Connection) -> bool:
-        return self._current.get(conn.node_id) is conn
 
     def get(self, node_id: UUID) -> Connection | None:
         return self._current.get(node_id)

@@ -11,7 +11,6 @@ from ferryway_central import clock
 from ferryway_central.db.models import Language, PasswordCredential, Role, User
 from ferryway_central.security import passwords
 
-USERNAME_MAX = 64
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
 
 

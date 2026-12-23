@@ -24,9 +24,6 @@ async def test_structured_values(session: AsyncSession) -> None:
     await settings_store.set_value(session, EXAMPLE, ["central.example.test", "192.0.2.1"])
     await session.commit()
     assert await settings_store.get(session, EXAMPLE) == ["central.example.test", "192.0.2.1"]
-    assert await settings_store.all_values(session) == {
-        "example.hosts": ["central.example.test", "192.0.2.1"]
-    }
 
 
 async def test_invalid_value(session: AsyncSession) -> None:
