@@ -1794,6 +1794,11 @@ const it: MessageSchema = {
         titleHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
         resolvedHeld: "Lo stack {stack} è stato trovato in esecuzione sul nodo {node}, dove un ripristino lo aveva lasciato fermo: resta in esecuzione finché un amministratore non conferma che il vecchio centrale è spento",
       },
+      stack_running_on_two_nodes: {
+        name: "Stack forse in esecuzione su due nodi",
+        title: "Lo stack {stack} potrebbe essere in esecuzione su due nodi: è ripartito sul nodo {node}, che aveva lasciato, e Ferryway non è riuscito a fermarlo. Fermalo a mano su {node}",
+        resolved: "Lo stack {stack} non è più in esecuzione sul nodo {node}, che aveva lasciato",
+      },
       restore_data_failed: {
         name: "Ripristino interrotto a metà scrittura",
         title: "Il ripristino di {stack} su {node} si è interrotto a metà scrittura: lo stack è ripartito con dati ripristinati in parte",
@@ -3370,6 +3375,7 @@ const it: MessageSchema = {
       image_missing: "Un'immagine non è più sul nodo.",
       not_in_stack: "Un'immagine non appartiene più allo stack.",
       image_changed_locally: "Un'immagine è stata ricostruita dopo l'avvio del suo container. Aggiorna lo stack, poi ripeti i controlli.",
+      by_digest: "Un'immagine è indicata con il digest: non si può copiare, il nuovo nodo deve scaricarla da solo. Controlla che raggiunga il registro dell'immagine.",
       stream: "Il trasferimento di un'immagine si è interrotto.",
       unexpected_tag: "Un'immagine salvata porta un nome non previsto: non è stata caricata.",
       tag_exists: "Il nome di un'immagine è già di un'altra immagine sul nodo.",

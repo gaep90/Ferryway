@@ -165,7 +165,7 @@ func setupIT(t *testing.T) *itEnv {
 		t.Fatal(err)
 	}
 	ca := testpki.NewCA(t)
-	server := ca.ServerCert(t, env.name("rclone"))
+	server := ca.ServerCert(t, env.name("rclone"), "slow.example.test")
 	serverKey, err := state.EncodeKey(server.PrivateKey.(*ecdsa.PrivateKey))
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +277,7 @@ func TestIntegrationMigration(t *testing.T) {
 	platform := platformOf(info)
 	t.Logf("engine %s, platform %s, driver %s", info.Info.ServerVersion, platform, info.Info.Driver)
 	t.Run("images", func(t *testing.T) { testImages(t, env, platform) })
+	t.Run("slow repository", func(t *testing.T) { testSlowRepository(t, env, platform) })
 	t.Run("networks", func(t *testing.T) { testNetworks(t, env) })
 	t.Run("stack", func(t *testing.T) { testStack(t, env) })
 }
@@ -399,6 +400,55 @@ func testImages(t *testing.T, env *itEnv, platform string) {
 		StackKey: "compose:" + project, StackId: itStack, Repository: env.repo(), References: []string{ref}, Platform: platform}}})
 	if exp.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY {
 		t.Fatalf("rebuilt export %v", exp)
+	}
+}
+
+// An image larger than the scan's 64 MB tmpfs goes to a repository slower than the Engine's
+// stream: restic keeps several unfinished packs in its tmpfs meanwhile.
+func testSlowRepository(t *testing.T, env *itEnv, platform string) {
+	ctx, dc := env.ctx, env.dc
+	const slow = "slow.example.test" // named in the certificate and on the network
+	ref := env.prefix + "/large-app:1"
+	seed, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{Name: env.name("seed-large"),
+		Config:     &container.Config{Image: itBusy, Cmd: []string{"sh", "-c", "head -c 150000000 /dev/urandom > /blob"}},
+		HostConfig: &container.HostConfig{NetworkMode: "none"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := dc.ContainerWait(ctx, seed.ID, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
+	if _, err := dc.ContainerStart(ctx, seed.ID, client.ContainerStartOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	<-wait.Result
+	if _, err := dc.ContainerCommit(ctx, seed.ID, client.ContainerCommitOptions{Reference: ref}); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = dc.ContainerRemove(ctx, seed.ID, client.ContainerRemoveOptions{Force: true})
+	project := env.name("large")
+	appID := env.service(project+"-app-1", &container.Config{Image: ref, Cmd: []string{"sleep", "3600"}, Labels: composeLabels(project, "app")},
+		&container.HostConfig{NetworkMode: "none"}, nil)
+	slowID := env.service(env.name("rclone-slow"), &container.Config{Image: itRclone, Cmd: []string{"serve", "restic", "--bwlimit", "5M",
+		"--addr", ":8443", "--cert", "/pki/server.pem", "--key", "/pki/server.key", "--client-ca", "/pki/ca.pem", "/data"}},
+		&container.HostConfig{NetworkMode: container.NetworkMode(env.net), Binds: []string{env.pki + ":/pki:ro", env.name("repo") + ":/data"}},
+		&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{env.net: {Aliases: []string{slow}}}})
+	defer func() {
+		for _, id := range []string{appID, slowID} {
+			_, _ = dc.ContainerRemove(context.Background(), id, client.ContainerRemoveOptions{Force: true})
+		}
+		_, _ = dc.ImageRemove(context.Background(), ref, client.ImageRemoveOptions{Force: true, PruneChildren: true})
+	}()
+	repo := env.repo()
+	repo.Url = strings.Replace(repo.Url, env.name("rclone"), slow, 1)
+	start := time.Now()
+	res := env.do(&agentv1.Operation{Type: TypeImageExport, TypedParams: &agentv1.Operation_ImageExport{ImageExport: &agentv1.ImageExportParams{
+		StackKey: "compose:" + project, StackId: itStack, Repository: repo, References: []string{ref}, Platform: platform}}})
+	t.Logf("export took %s", time.Since(start).Round(time.Second))
+	ok(t, res)
+	if ex := res.GetImageExport().GetImages()[0]; ex.GetTarBytes() < 150000000 || ex.GetDataAdded() < 150000000 {
+		t.Fatalf("export %v", ex)
+	}
+	if time.Since(start) < 15*time.Second {
+		t.Fatal("the repository was not slower than the stream: nothing proved")
 	}
 }
 
@@ -713,4 +763,26 @@ func testStack(t *testing.T, env *itEnv) {
 		k.Container.HostConfig.RestartPolicy.MaximumRetryCount != 3 {
 		t.Fatalf("after the start: running %t policy %v", k.Container.State.Running, k.Container.HostConfig.RestartPolicy)
 	}
+
+	// Portainer deletes a stack with its containers before stack.remove: a volume without the
+	// project's label (external: true) is still known as the stack's, one it never mounted is not.
+	ext, other := env.name("ext"), env.name("other")
+	for _, v := range []string{ext, other} {
+		if _, err := dc.VolumeCreate(ctx, client.VolumeCreateOptions{Name: v}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := env.name("gone")
+	env.service(gone+"-app-1", &container.Config{Image: itBusy, Cmd: []string{"httpd", "-f", "-p", "80"}, Labels: composeLabels(gone, "app")},
+		&container.HostConfig{NetworkMode: "none", Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: ext, Target: "/data"}}}, nil)
+	stop = env.do(&agentv1.Operation{Type: restore.TypeStackStop, TypedParams: &agentv1.Operation_StackStop{StackStop: &agentv1.StackStopParams{
+		StackKey: "compose:" + gone, Purpose: agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE, SetRestartPolicyNo: true}}})
+	ok(t, stop)
+	if _, err := dc.ContainerRemove(ctx, gone+"-app-1", client.ContainerRemoveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rm = env.do(&agentv1.Operation{Type: TypeStackRemove, TypedParams: &agentv1.Operation_StackRemove{StackRemove: &agentv1.StackRemoveParams{
+		StackKey: "compose:" + gone, HoldOperationId: stop.GetOperationId(), Volumes: []string{ext, other}, RemoveProjectNetworks: true}}})
+	ok(t, rm)
+	wantObjects(t, rm, map[string]string{"container:" + gone + "-app-1": "ALREADY_GONE/", "volume:" + ext: "REMOVED/", "volume:" + other: "KEPT/outside_stack"})
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path"
 	"slices"
 	"strings"
 
@@ -20,7 +21,9 @@ import (
 // reference: https://docs.docker.com/reference/cli/docker/image/save/, OCI image layout:
 // https://github.com/opencontainers/image-spec/blob/v1.1.1/image-layout.md, annotations:
 // .../annotations.md). Only these three files are read; the rest of the tar is counted and
-// hashed, never stored.
+// hashed, never stored. An archive that spells one of them in another way, gives it twice or as a
+// link is refused: the Engine would read names this scan does not see (28.0.4 and 29.10.0 load
+// "././manifest.json").
 //
 // The same files name the image itself. Its id on a node depends on the image store: the
 // classic store uses the digest of the image's configuration (manifest.json "Config"), the
@@ -70,8 +73,8 @@ func ScanImageTar(r io.Reader) (TarScan, error) {
 
 // configDigest reads the image id of the classic store from the "Config" path of
 // manifest.json: "blobs/sha256/<hex>" (OCI layout) or "<hex>.json" (older archives).
-func configDigest(path string) string {
-	hx := strings.TrimSuffix(strings.TrimPrefix(path, "blobs/sha256/"), ".json")
+func configDigest(file string) string {
+	hx := strings.TrimSuffix(strings.TrimPrefix(file, "blobs/sha256/"), ".json")
 	if !sha256Pattern.MatchString(hx) {
 		return ""
 	}
@@ -88,7 +91,7 @@ func tarNames(r io.Reader) ([]string, []string, error) {
 			names = append(names, n)
 		}
 	}
-	seen := false
+	seen := map[string]bool{}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -97,11 +100,17 @@ func tarNames(r io.Reader) ([]string, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		seen = true
-		name := strings.TrimPrefix(hdr.Name, "./")
-		if hdr.Typeflag != tar.TypeReg || (name != "manifest.json" && name != "index.json" && name != "repositories") {
+		// The Engine cleans the names, follows links and lets a later entry replace an earlier one.
+		// So a metadata file counts under any spelling and in any folder (a link can lead back to the
+		// top), and must be exactly one plain file of its own name.
+		name := path.Base(path.Clean("/" + hdr.Name))
+		if name != "manifest.json" && name != "index.json" && name != "repositories" {
 			continue
 		}
+		if hdr.Typeflag != tar.TypeReg || hdr.Name != name && hdr.Name != "./"+name || seen[name] {
+			return nil, nil, errors.New("metadata file not plain, or twice")
+		}
+		seen[name] = true
 		if hdr.Size > maxMetaFile {
 			return nil, nil, errors.New("metadata file too large")
 		}
@@ -158,8 +167,8 @@ func tarNames(r io.Reader) ([]string, []string, error) {
 			}
 		}
 	}
-	if !seen {
-		return nil, nil, errors.New("empty tar")
+	if !seen["manifest.json"] && !seen["index.json"] {
+		return nil, nil, errors.New("no metadata file")
 	}
 	slices.Sort(names)
 	var ids []string

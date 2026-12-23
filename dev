@@ -30,7 +30,8 @@ py() { # py <shell command run in central/ with uv available as "uv">
     uv() { python -m uv \"\$@\"; }
     cd central && $1"
 }
-go_() { run -e GOCACHE=/src/.cache/go-build -e GOMODCACHE=/src/.cache/go-mod -e CGO_ENABLED=0 \
+GO_ARGS=() # extra docker run arguments for go_()
+go_() { run "${GO_ARGS[@]}" -e GOCACHE=/src/.cache/go-build -e GOMODCACHE=/src/.cache/go-mod -e CGO_ENABLED=0 \
            -e GOFLAGS=-modcacherw "$GO_IMG" sh -c "set -e; $1"; }
 node_() { run -e npm_config_cache=/src/.cache/npm "$NODE_IMG" sh -c "set -e; cd web; $1"; }
 
@@ -99,7 +100,9 @@ cmd_py_migration() {
 cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e && uv run --frozen ruff format src tests ../tests/e2e"; }
 
 cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
-cmd_go_test() { for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
+# /tmp in memory as in py-test: the journals sync every write, and with several suites on one disk
+# that alone took longer than the health times of the tests.
+cmd_go_test() { GO_ARGS=(--tmpfs /tmp:exec); for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
 cmd_go_lint() { for m in $GO_MODULES; do go_ "cd $m && go vet ./... && test -z \"\$(gofmt -l .)\""; done; }
 cmd_go_fmt() { for m in $GO_MODULES; do go_ "cd $m && gofmt -w ."; done; }
 # Go integration tests (build tag "integration") against a real engine: a throwaway privileged
@@ -169,6 +172,7 @@ it_restore_cleanup() { # it_restore_cleanup <prefix> <dir>...
 # with docker:29.10.0-dind too): macvlan networks on its eth0, listeners, committed images and restart
 # policies stay inside it. The pinned images are copied in from this host (no pull inside). Every object
 # is named $FW_IT_PREFIX-* (default fw-it-migration); the engine container is removed at the end.
+# FW_IT_RUN=<go test -run pattern> runs only that part, e.g. "TestIntegrationMigration/slow".
 cmd_go_it_migration() {
   local p=${FW_IT_PREFIX:-fw-it-migration} dind=${FW_IT_DIND:-$DIND_IMG} out=.cache/it-migration im i
   local images="restic/restic:0.20.0 rclone/rclone:1.76.1 alpine:3.22 busybox:1.37"
@@ -192,7 +196,7 @@ cmd_go_it_migration() {
   docker exec "$p-engine" docker run --rm --name "$p-runner" --label io.ferryway.component=agent --network "$p-net" \
     -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
     -e FW_IT_WORK=/fw-it/work -e FW_IT_PREFIX="$p" --entrypoint /fw-it/bin/migration.test alpine:3.22 \
-    -test.v -test.count=1 -test.timeout 20m
+    -test.v -test.count=1 -test.timeout 20m -test.run "${FW_IT_RUN:-.}"
 }
 
 # Two engines with different image stores (agent/internal/migration/cross_integration_test.go):

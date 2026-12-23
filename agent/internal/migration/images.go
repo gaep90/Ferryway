@@ -220,7 +220,7 @@ func (o *Ops) exportOne(ctx context.Context, op *restore.Op, ref string, runs []
 	// (28.0.4 and 29.10.0, both directions): the arrival node could not create the stack from it.
 	if n, err := reference.ParseNormalizedNamed(ref); err == nil {
 		if _, byDigest := n.(reference.Digested); byDigest {
-			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM, "by_digest: "+ref))
+			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_BY_DIGEST, ref))
 		}
 	}
 	// The reference must still name the image the containers run (M4: a rebuilt tag would
@@ -257,11 +257,14 @@ func (o *Ops) exportOne(ctx context.Context, op *restore.Op, ref string, runs []
 	if err != nil {
 		return setFail(err)
 	}
+	o.logRestic(op, hr)
+	// The helper knows which side failed. The feed (streamOK) breaks in both cases: when restic
+	// ends early nobody reads the rest of the stream.
 	switch {
 	case hr.Error == "" && streamOK:
 	case hr.Error == HErrRepository:
 		return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_REPOSITORY, hr.What))
-	case !streamOK || hr.Error == HErrStream:
+	case hr.Error == "" || hr.Error == HErrStream:
 		return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM, ref))
 	default:
 		return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_RESTIC, hr.What))
@@ -269,6 +272,13 @@ func (o *Ops) exportOne(ctx context.Context, op *restore.Op, ref string, runs []
 	ex.TarBytes, ex.Sha256, ex.SnapshotId, ex.DataAdded = trailer.Bytes, trailer.SHA256, hr.Snapshot, hr.DataAdded
 	ex.Failure = agentv1.MigrationFailure_MIGRATION_FAILURE_NONE
 	return ex, nil
+}
+
+// logRestic writes restic's fatal messages (no secrets) to the agent's log.
+func (o *Ops) logRestic(op *restore.Op, hr *HelperResult) {
+	for _, m := range hr.ResticErrors {
+		o.log().Warn("restic error", "operation_id", op.ID(), "message", m[:min(len(m), maxDetailLen)])
+	}
 }
 
 // ---------------------------------------------------------------- import
@@ -311,6 +321,7 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 	}
 	file := tarName(it.GetSourceImageId())
 	helperFail := func(hr *HelperResult) error {
+		o.logRestic(op, hr)
 		switch hr.Error {
 		case HErrRepository:
 			return fail(agentv1.MigrationFailure_MIGRATION_FAILURE_REPOSITORY, hr.What)
@@ -339,6 +350,11 @@ func (o *Ops) importOne(ctx context.Context, op *restore.Op, it *agentv1.ImageIm
 	for _, n := range hr.Names {
 		if !expected[n] {
 			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_UNEXPECTED_TAG, strings.TrimPrefix(n, "!")))
+		}
+	}
+	for _, r := range it.GetReferences() {
+		if !slices.Contains(hr.Names, normalizeRef(r)) { // the load would leave an untagged image
+			return setFail(fail(agentv1.MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT, "not_named: "+r))
 		}
 	}
 

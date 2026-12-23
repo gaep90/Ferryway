@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"time"
 
-	cerrdefs "github.com/containerd/errdefs"
-
 	agentv1 "ferryway/agent/internal/protocol/gen/ferryway/agent/v1"
 )
 
@@ -18,8 +16,9 @@ import (
 //   - HOT (phase B): the stack runs; refused when it is held stopped (STACK_HELD). Data tags
 //     are the stage 6 tags plus fw-copy=precopy and fw-migration=<id>.
 //   - FINAL (phase C): the stack is held by hold_operation_id (an active RELOCATE hold) and no
-//     container of it runs. Both are checked before restic and again after it: a container
-//     found running afterwards fails STARTED_DURING_COPY (the snapshot is reported, not to be
+//     container of it runs. Both are checked before restic and again after it, each time on a new
+//     scan of the stack: a container found running afterwards, started and stopped meanwhile,
+//     recreated, added or removed fails STARTED_DURING_COPY (the snapshot is reported, not to be
 //     used). downtime_limit_s is the time left of the stack's limit; past it the copy is
 //     interrupted (BACKUP_FAILURE_DOWNTIME_LIMIT) and the stack stays stopped.
 //
@@ -118,12 +117,11 @@ func (e *Executor) migrationGate(r *run, after bool) (agentv1.MigrationFailure, 
 		}
 		return agentv1.MigrationFailure_MIGRATION_FAILURE_NONE, ""
 	}
-	running := e.runningMembers(r)
-	if len(running) > 0 {
+	if name := e.notCold(r, after); name != "" {
 		if after {
-			return agentv1.MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY, "started_during_copy: " + running[0]
+			return agentv1.MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY, "started_during_copy: " + name
 		}
-		return agentv1.MigrationFailure_MIGRATION_FAILURE_RUNNING, "running: " + running[0]
+		return agentv1.MigrationFailure_MIGRATION_FAILURE_RUNNING, "running: " + name
 	}
 	if e.RelocateHold == nil || !e.RelocateHold(key, m.holdID) {
 		return agentv1.MigrationFailure_MIGRATION_FAILURE_HOLD_MISSING, "hold_missing"
@@ -131,22 +129,50 @@ func (e *Executor) migrationGate(r *run, after bool) (agentv1.MigrationFailure, 
 	return agentv1.MigrationFailure_MIGRATION_FAILURE_NONE, ""
 }
 
-// runningMembers inspects the stack's containers now (a failed inspect counts as running:
-// never copy a stack whose state is unknown as cold).
-func (e *Executor) runningMembers(r *run) []string {
-	var out []string
-	for _, c := range r.entry.Containers {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.DockerCall)
-		st, err := e.Engine.Inspect(ctx, c.ID)
-		cancel()
-		if cerrdefs.IsNotFound(err) {
-			continue
-		}
-		if err != nil || st.Running || st.Restarting {
-			out = append(out, c.Name)
+// notCold scans the stack now, by its key (a redeploy gives its containers new ids), and names a
+// container that runs ("" when none does). After the copy it also names one that is not what the
+// copy began with: started since (also when it stopped again), new, or gone. A failed scan counts
+// as running: a stack whose state is unknown is never copied as cold.
+func (e *Executor) notCold(r *run, after bool) string {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.ScanTimeout)
+	defer cancel()
+	scan, err := e.Scan(ctx)
+	if err != nil {
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_ERROR, "docker not reachable: the state of the stack is unknown")
+		return "docker_unreachable"
+	}
+	began := map[string]Member{}
+	if after {
+		for _, m := range r.plan.Members {
+			began[m.ID] = m
 		}
 	}
-	return out
+	changed := ""
+	if st := scan.Stack(r.p.GetStackKey()); st != nil {
+		for _, c := range st.Containers {
+			s := c.Inspect.State
+			if s == nil || s.Running || s.Restarting {
+				return c.Name
+			}
+			if !after {
+				continue
+			}
+			m, known := began[c.Inspect.ID]
+			delete(began, c.Inspect.ID)
+			startedAt, _ := time.Parse(time.RFC3339Nano, s.StartedAt)
+			if changed == "" && (!known || !startedAt.Equal(m.StartedAt)) {
+				changed = c.Name
+			}
+		}
+	}
+	if changed == "" && len(began) > 0 {
+		for _, m := range r.plan.Members {
+			if _, gone := began[m.ID]; gone {
+				return m.Name
+			}
+		}
+	}
+	return changed
 }
 
 // executeMigration runs a migration.copy: gate, preflight, scan again, gate, copy, gate.

@@ -177,6 +177,38 @@ async def stack_running_on_left_node(
     )
 
 
+def two_nodes_key(stack_id: UUID, node_id: UUID) -> str:
+    return f"{stack_key(stack_id)}:{node_key(node_id)}"
+
+
+async def stack_running_on_two_nodes(
+    db: AsyncSession,
+    stack: Stack,
+    node_id: UUID,
+    node_name: str | None,
+    operation_id: UUID | None,
+) -> Alert:
+    """Stage 10 (design point 31): the stack was found running on ``node_id``, a node it left,
+    and the stop there did not succeed (critical, lasting, one per stack and node left). Closed
+    by :func:`stack_stopped_on_left_node`, or by the alert worker when an inventory no longer
+    shows it running there or the claim on that node is closed."""
+    return await raise_alert(
+        db,
+        EventId.STACK_RUNNING_ON_TWO_NODES,
+        two_nodes_key(stack.id, node_id),
+        {**_stack_params(stack, node_name), "operation_id": _id(operation_id)},
+        node_id=node_id,
+        stack_id=stack.id,
+        operation_id=operation_id,
+    )
+
+
+async def stack_stopped_on_left_node(db: AsyncSession, stack_id: UUID, node_id: UUID) -> bool:
+    return await close_alert(
+        db, EventId.STACK_RUNNING_ON_TWO_NODES, two_nodes_key(stack_id, node_id)
+    )
+
+
 async def restore_data_failed(
     db: AsyncSession,
     stack: Stack,

@@ -1795,6 +1795,11 @@ const en = {
         titleHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
         resolvedHeld: "Stack {stack} was found running on node {node}, where a restore left it stopped: it stays running until an administrator confirms that the old central is off",
       },
+      stack_running_on_two_nodes: {
+        name: "Stack may be running on two nodes",
+        title: "Stack {stack} may be running on two nodes: it runs again on node {node}, which it left, and Ferryway could not stop it there. Stop it by hand on {node}",
+        resolved: "Stack {stack} is no longer running on node {node}, which it left",
+      },
       restore_data_failed: {
         name: "Restore failed partway through the write",
         title: "The restore of {stack} on {node} failed partway through the write: the stack runs again on partly restored data",
@@ -3371,6 +3376,7 @@ const en = {
       image_missing: "An image is no longer on the node.",
       not_in_stack: "An image does not belong to the stack any more.",
       image_changed_locally: "An image was rebuilt after its container started. Redeploy the stack, then check again.",
+      by_digest: "An image is pinned by digest: it cannot be copied, the new node must download it itself. Check that the new node can reach its registry.",
       stream: "The transfer of an image was cut off.",
       unexpected_tag: "A saved image carries a name that was not expected: it was not loaded.",
       tag_exists: "The name of an image already belongs to another image on the node.",

@@ -47,6 +47,13 @@ func (e *Engine) AddContainer(raw []byte) {
 	e.mu.Unlock()
 }
 
+// RemoveContainer drops the container with that ID (removed by hand, or recreated).
+func (e *Engine) RemoveContainer(id string) {
+	e.mu.Lock()
+	e.containers = slices.DeleteFunc(e.containers, func(c json.RawMessage) bool { return field(c, "Id") == id })
+	e.mu.Unlock()
+}
+
 // AddVolume stores a volume inspect document.
 func (e *Engine) AddVolume(raw []byte) {
 	e.mu.Lock()

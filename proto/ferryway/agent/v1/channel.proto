@@ -867,12 +867,12 @@ enum StackFailure {
   STACK_FAILURE_STACK_UNKNOWN = 2;    // no container of that key on the node
   STACK_FAILURE_DOCKER = 3;
   STACK_FAILURE_JOURNAL = 4;          // journal not written: nothing stopped
-  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again
+  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again (unless still held)
   STACK_FAILURE_POLICY = 6;           // restart policy not changed: nothing stopped
   STACK_FAILURE_START = 7;
   STACK_FAILURE_NOT_HEALTHY = 8;
   STACK_FAILURE_HOLD_NOT_FOUND = 9;   // HELD start with an unknown hold id (and no LISTED fallback)
-  STACK_FAILURE_HELD = 10;            // another hold already holds this stack
+  STACK_FAILURE_HELD = 10;            // another hold holds this stack (not RELOCATE under RELOCATE)
   STACK_FAILURE_CANCELLED = 11;
 }
 
@@ -890,9 +890,13 @@ message StackStopResult {
   repeated string stopped = 2;                          // stopped by this operation
   repeated string already_stopped = 3;
   repeated RestoreContainerPolicy previous_policies = 4;  // before SET_NO
-  bool held = 5;                                        // a hold now exists (id = this operation id)
+  bool held = 5;                                        // a hold exists: hold_operation_id, else this operation id
   repeated RestoreContainerState containers = 6;        // state at the end
   int64 stopped_at_unix_ms = 7;                         // first stop request, 0 when none
+  // The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
+  // it again under that first hold (its id, its previous policies), also when it fails partway.
+  // Empty from an older agent: this operation's id.
+  string hold_operation_id = 8;
 }
 
 enum StackStartMode {
@@ -958,7 +962,7 @@ enum MigrationFailure {
   MIGRATION_FAILURE_STARTED_DURING_COPY = 8;  // FINAL: a container started while restic ran
   MIGRATION_FAILURE_COPY = 9;                 // MigrationCopyResult.copy.failure says why
   MIGRATION_FAILURE_REPOSITORY = 10;          // missing, wrong password, unreachable
-  MIGRATION_FAILURE_RESTIC = 11;
+  MIGRATION_FAILURE_RESTIC = 11;              // restic failed: its message is in the agent's log
   MIGRATION_FAILURE_IMAGE_MISSING = 12;       // reference not on the node
   MIGRATION_FAILURE_NOT_IN_STACK = 13;        // reference is not Config.Image of a container of the stack
   MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY = 14; // the reference names another image than the containers run
@@ -966,7 +970,7 @@ enum MigrationFailure {
   MIGRATION_FAILURE_UNEXPECTED_TAG = 16;      // the tar would apply a name not in the expected references
   MIGRATION_FAILURE_TAG_EXISTS = 17;          // a reference names another image here (replace_tag not set)
   MIGRATION_FAILURE_TAG_IN_USE = 18;          // ...and a container uses it: never replaced
-  MIGRATION_FAILURE_IMAGE_CORRUPT = 19;       // byte count or sha256 differs
+  MIGRATION_FAILURE_IMAGE_CORRUPT = 19;       // byte count or sha256 differs, or the tar's names are unreadable or missing
   MIGRATION_FAILURE_LOAD = 20;                // the Engine's load stream reported an error
   MIGRATION_FAILURE_NETWORK_MISSING = 21;
   MIGRATION_FAILURE_NOT_PROBEABLE = 22;       // ipvlan L3 or IPv6 only: no ARP probe possible
@@ -974,6 +978,9 @@ enum MigrationFailure {
   MIGRATION_FAILURE_TIMED_OUT = 24;
   MIGRATION_FAILURE_JOURNAL = 25;             // journal not written: nothing changed
   MIGRATION_FAILURE_HOST_VIEW = 26;           // migration.check: the probe could not run at all
+  // image.export of "name@sha256:...": the tar would carry no name, so the arrival node could not
+  // create the stack from it. The image can only be pulled there. (STREAM from an older agent.)
+  MIGRATION_FAILURE_BY_DIGEST = 27;
 }
 
 // ---- migration.source.check (old node, read-only)
@@ -1037,7 +1044,7 @@ message MigrationSourceCheckResult {
 
 message MigrationNetworkCheck {
   RestoreNetworkCreateParams spec = 1;     // as returned by migration.source.check
-  string parent_override = 2;              // the user's interface choice; the VLAN suffix is kept
+  string parent_override = 2;              // the user's interface choice (see MigrationNetworkState.parent)
   repeated string fixed_ipv4 = 3;          // fixed addresses on this network (probe feasibility)
   repeated string fixed_ipv6 = 4;
 }
@@ -1106,7 +1113,9 @@ message MigrationNetworkState {
   repeated string differences = 3;         // setting names only
   string overlaps_with = 4;                // network name
   MigrationParentStatus parent_status = 5;
-  string parent = 6;                       // the parent checked (after parent_override)
+  // The parent to create the network with, after parent_override: the central uses this value and
+  // does not repeat the rule (a VLAN interface is taken as it is, any other gets the VLAN suffix).
+  string parent = 6;
   bool addresses_probeable = 7;            // false: ipvlan L3, or fixed IPv6 addresses only
 }
 
@@ -1304,7 +1313,9 @@ message RemovedObject {
   string kind = 1;                         // container | volume | network
   string name = 2;
   RemovedState state = 3;
-  string reason = 4;                       // in_use_outside | outside_stack | attached | not_labelled
+  // in_use_outside | outside_stack | attached | not_labelled | not_held | remove_failed (Docker
+  // refused: the operation is FAILED after the other objects, and can be repeated)
+  string reason = 4;
 }
 
 message StackRemoveResult {

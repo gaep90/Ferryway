@@ -376,12 +376,14 @@ operations: the grant of the operation decides read or write access.
   - `HOT` is refused on a held stack. Its data tags are the stage 6 tags plus
     `fw-copy=precopy,fw-migration=<id>`.
   - `FINAL` needs `hold_operation_id` to be the active `RELOCATE` hold, and no container of the
-    key running. Both are checked before restic and again after it. A container found running
-    after the copy gives `STARTED_DURING_COPY`.
+    key running. Both are checked before restic and again after it, on a new scan. A container
+    found running after the copy, started meanwhile, recreated, added or removed gives
+    `STARTED_DURING_COPY`.
   - Neither mode ever stops or starts a container. The central never sends `HOT` for a stack
     with `has_database`.
 - **`image.export`:** only `Config.Image` references of the stack's containers whose `Id`
-  still matches (`IMAGE_CHANGED_LOCALLY` otherwise). The agent streams
+  still matches (`IMAGE_CHANGED_LOCALLY` otherwise), and never one by digest (`BY_DIGEST`). The
+  agent streams
   `GET /images/{ref}/get?platform=` and frames the tar into the helper's stdin. Inside the
   helper, a FIFO feeds `restic backup --stdin-from-command -- ferryway-agent image-relay`. The
   snapshot file is `/images/<id hex>.tar` with tags `fw-stack`, `fw-op`, `fw-kind=image`. A
@@ -728,10 +730,11 @@ added (marked below), and the central's texts need them.
   - `org.opencontainers.image.ref.name`, only when it is a full name.
 - **`stack.remove`.**
   - A container of the project outside the hold is `KEPT` with reason **`not_held`** (new).
-  - An Engine refusal other than "in use" is `KEPT` with reason **`remove_failed`** (new).
+  - An Engine refusal other than "in use" is `KEPT` with reason **`remove_failed`** (new), and the
+    operation is `FAILED` (`DOCKER`) after the other objects.
   - Containers are removed without `-v`, so their anonymous volumes stay. A listed volume
     counts as the stack's when it has the project label, is mounted by a container of the
-    hold, or has the migration label.
+    hold (the hold records them), or has the migration label.
   - A repeat after a lost result is accepted while the hold is `released` by `pruned`. It
     reports `ALREADY_GONE`.
   - The object list is journaled (`Entry.plan`) before the first removal.

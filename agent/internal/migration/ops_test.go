@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +40,7 @@ type fakeAPI struct {
 	// before runs ahead of a removal, with its call name (outside the lock).
 	before func(call string)
 	loads  int
+	save   func() io.ReadCloser // ImageSave's stream
 }
 
 func (f *fakeAPI) ImageInspect(ctx context.Context, ref string, o ...client.ImageInspectOption) (client.ImageInspectResult, error) {
@@ -104,6 +106,9 @@ func (f *fakeAPI) DistributionInspect(_ context.Context, ref string, _ client.Di
 	return r, nil
 }
 func (f *fakeAPI) ImageSave(context.Context, []string, ...client.ImageSaveOption) (client.ImageSaveResult, error) {
+	if f.save != nil {
+		return f.save(), nil
+	}
 	return nil, errors.New("unused")
 }
 func (f *fakeAPI) ImageLoad(context.Context, io.Reader, ...client.ImageLoadOption) (client.ImageLoadResult, error) {
@@ -115,7 +120,24 @@ func (f *fakeAPI) ImageLoad(context.Context, io.Reader, ...client.ImageLoadOptio
 func (f *fakeAPI) ImageRemove(context.Context, string, client.ImageRemoveOptions) (client.ImageRemoveResult, error) {
 	return client.ImageRemoveResult{}, nil
 }
-func (f *fakeAPI) VolumeRemove(_ context.Context, name string, _ client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
+
+// As the real client, the calls of a removal fail once their context ended.
+func (f *fakeAPI) VolumeInspect(ctx context.Context, name string, o client.VolumeInspectOptions) (client.VolumeInspectResult, error) {
+	if err := ctx.Err(); err != nil {
+		return client.VolumeInspectResult{}, err
+	}
+	return f.Engine.VolumeInspect(ctx, name, o)
+}
+func (f *fakeAPI) NetworkInspect(ctx context.Context, name string, o client.NetworkInspectOptions) (client.NetworkInspectResult, error) {
+	if err := ctx.Err(); err != nil {
+		return client.NetworkInspectResult{}, err
+	}
+	return f.Engine.NetworkInspect(ctx, name, o)
+}
+func (f *fakeAPI) VolumeRemove(ctx context.Context, name string, _ client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
+	if err := ctx.Err(); err != nil {
+		return client.VolumeRemoveResult{}, err
+	}
 	if err := f.volRmEr[name]; err != nil {
 		return client.VolumeRemoveResult{}, err
 	}
@@ -613,8 +635,114 @@ func TestExportRefusals(t *testing.T) {
 		Labels: map[string]string{inventory.LabelProject: "fw-app", inventory.LabelService: "pin"}}.JSON())
 	h.f.tags[pinned] = imgWeb
 	r = export(pinned)
-	if r.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM || !strings.Contains(r.GetDetail(), "by_digest") {
+	if r.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_BY_DIGEST ||
+		r.GetImageExport().GetImages()[0].GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_BY_DIGEST || r.GetDetail() != "by_digest: "+pinned {
 		t.Fatalf("got %s", mustJSON(t, r))
+	}
+}
+
+// saveStream is the Engine's image stream: data, then err (nil: a complete stream).
+type saveStream struct {
+	io.Reader
+	err error
+}
+
+func (s *saveStream) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if errors.Is(err, io.EOF) && s.err != nil {
+		err = s.err
+	}
+	return n, err
+}
+func (s *saveStream) Close() error { return nil }
+
+// The export's failure names the side that failed, restic's own message is in the agent's log,
+// and restic has the room for its packs that a backup has: with a repository slower than the
+// Engine, 64 MB were full after a few packs and every export ended with "no space left".
+func TestExportResticFailure(t *testing.T) {
+	const ref = "example/web:1"
+	run := func(streamErr error, reply func(s *svcSpec) *HelperResult) (*harness, *agentv1.OperationResult, string) {
+		h := newHarness(t)
+		addSourceStack(h.f)
+		h.f.save = func() io.ReadCloser { return &saveStream{Reader: strings.NewReader("image tar"), err: streamErr} }
+		h.reply = func(s *svcSpec) (*HelperResult, error) { return reply(s), nil }
+		var logs strings.Builder
+		h.o.Log = slog.New(slog.NewTextHandler(&logs, nil))
+		op := &agentv1.Operation{Type: TypeImageExport, TypedParams: &agentv1.Operation_ImageExport{ImageExport: &agentv1.ImageExportParams{
+			StackKey: "compose:fw-app", StackId: "0193b8a0-0000-7000-8000-00000000000c", References: []string{ref}, Platform: "linux/amd64",
+			Repository: &agentv1.RestoreRepository{Url: "rest:https://central.example.test:8443/repo/0193b8a0-0000-7000-8000-00000000000a/0193b8a0-0000-7000-8000-00000000000b/",
+				Password: "test-only-pw"}}}}
+		res, rej := h.do(op)
+		if rej != nil {
+			t.Fatal(rej)
+		}
+		return h, res, logs.String()
+	}
+	// restic fails without reading its input: the export's pipe breaks too, but restic is the cause.
+	const msg = "Fatal: unable to save snapshot: write /tmp/restic-temp-pack-1: no space left on device"
+	h, res, logs := run(nil, func(*svcSpec) *HelperResult {
+		return &HelperResult{Error: HErrRestic, What: "restic_exit_1", ExitCode: 1, ResticErrors: []string{msg}}
+	})
+	if res.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_RESTIC || res.GetDetail() != "restic: restic_exit_1" {
+		t.Fatalf("got %s", mustJSON(t, res))
+	}
+	if !strings.Contains(logs, "no space left on device") || !strings.Contains(logs, res.GetOperationId()) {
+		t.Fatalf("restic's message is not in the log: %q", logs)
+	}
+	opts, err := h.o.createOptions(nil, &svcSpec{opID: "op-1", req: h.probes[0].req})
+	if err != nil || !strings.Contains(opts.HostConfig.Tmpfs["/tmp"], "size=1g") {
+		t.Fatalf("export tmpfs %v %v", opts.HostConfig, err)
+	}
+	if opts, _ = h.o.createOptions(nil, &svcSpec{opID: "op-1", req: &Request{Action: ActionScan}}); !strings.Contains(opts.HostConfig.Tmpfs["/tmp"], "size=64m") {
+		t.Fatalf("scan tmpfs %v", opts.HostConfig.Tmpfs)
+	}
+	// The Engine's stream breaks: the helper gets the trailer that says so.
+	_, res, _ = run(errors.New("test: engine stream"), func(s *svcSpec) *HelperResult {
+		if _, err := unframe(s.stdin, io.Discard); !errors.Is(err, errRelay) {
+			t.Errorf("relay accepted a failed stream: %v", err)
+		}
+		return &HelperResult{Error: HErrStream, What: "restic_exit_1", ExitCode: 1}
+	})
+	if res.GetImageExport().GetFailure() != agentv1.MigrationFailure_MIGRATION_FAILURE_STREAM {
+		t.Fatalf("got %s", mustJSON(t, res))
+	}
+	_, res, _ = run(nil, func(s *svcSpec) *HelperResult {
+		if _, err := unframe(s.stdin, io.Discard); err != nil {
+			t.Error(err)
+		}
+		return &HelperResult{Snapshot: strings.Repeat("5", 64)}
+	})
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || res.GetImageExport().GetImages()[0].GetTarBytes() != 9 {
+		t.Fatalf("got %s", mustJSON(t, res))
+	}
+}
+
+// Pass 1 of an import: every reference asked must be in the tar, and no other. A tar without one
+// of them would be loaded and leave an untagged image.
+func TestImportNamesMustMatch(t *testing.T) {
+	const ref = "example/local-app:1"
+	for _, c := range []struct {
+		names []string
+		want  agentv1.MigrationFailure
+	}{
+		{nil, agentv1.MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT},
+		{[]string{ref, "ferryway/agent:latest"}, agentv1.MigrationFailure_MIGRATION_FAILURE_UNEXPECTED_TAG},
+	} {
+		h := newHarness(t)
+		h.reply = func(*svcSpec) (*HelperResult, error) {
+			return &HelperResult{Bytes: 5, SHA256: strings.Repeat("0", 64), Names: c.names}, nil
+		}
+		res, rej := h.do(&agentv1.Operation{Type: TypeImageImport, TypedParams: &agentv1.Operation_ImageImport{ImageImport: &agentv1.ImageImportParams{
+			Repository: &agentv1.RestoreRepository{Password: "test-only-pw",
+				Url: "rest:https://central.example.test:8443/repo/0193b8a0-0000-7000-8000-00000000000a/0193b8a0-0000-7000-8000-00000000000b/"},
+			Platform: "linux/amd64", Images: []*agentv1.ImageImportItem{{SnapshotId: strings.Repeat("5", 64), SourceImageId: imgWeb,
+				References: []string{ref}, TarBytes: 5, Sha256: strings.Repeat("0", 64)}}}}})
+		if rej != nil || res.GetImageImport().GetFailure() != c.want {
+			t.Errorf("%v: got %v %v", c.names, res, rej)
+		}
+		if len(h.probes) != 1 {
+			t.Errorf("%v: pass 2 ran", c.names)
+		}
 	}
 }
 

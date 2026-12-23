@@ -244,6 +244,43 @@ func TestNetworkState(t *testing.T) {
 	}
 }
 
+// The user may pick a VLAN interface the arrival node already has: it is the parent itself. The
+// VLAN number is added only to an interface that has none.
+func TestParentOverrideVLAN(t *testing.T) {
+	view := &HostView{SysOK: true, Interfaces: []Iface{{Name: "enp3s0"}, {Name: "enp3s0.50", DevType: "vlan"},
+		{Name: "enp4s0"}, {Name: "vlan50", DevType: "vlan"}, {Name: "bond0.60"}}}
+	const (
+		present = agentv1.MigrationParentStatus_MIGRATION_PARENT_STATUS_PRESENT
+		created = agentv1.MigrationParentStatus_MIGRATION_PARENT_STATUS_VLAN_CREATED
+		missing = agentv1.MigrationParentStatus_MIGRATION_PARENT_STATUS_MISSING
+	)
+	for _, c := range []struct {
+		parent, override, want string
+		status                 agentv1.MigrationParentStatus
+	}{
+		{"eth0.50", "enp3s0", "enp3s0.50", present},
+		{"eth0.50", "enp3s0.50", "enp3s0.50", present},
+		{"eth0.50", "vlan50", "vlan50", present},
+		{"eth0.50", "enp4s0", "enp4s0.50", created},
+		{"eth0.50", "enp4s0.50", "enp4s0.50", created},
+		{"eth0", "vlan50", "vlan50", present},
+		{"eth0", "enp4s0", "enp4s0", present},
+		{"vlan70", "enp4s0", "enp4s0", present},
+		// The Engine refuses a parent it would have to create under a name with two dots, and
+		// one whose suffix is not a VLAN number.
+		{"eth0.60", "bond0.60", "bond0.60", present},
+		{"enp3s0.50.60", "", "enp3s0.50.60", missing},
+		{"enp3s0.lan", "", "enp3s0.lan", missing},
+		{"enp3s0.4095", "", "enp3s0.4095", missing},
+	} {
+		st := networkState(&agentv1.MigrationNetworkCheck{ParentOverride: c.override, Spec: &agentv1.RestoreNetworkCreateParams{
+			Name: "fw-lan", Driver: "macvlan", Options: map[string]string{"parent": c.parent}}}, nil, view, nil)
+		if st.GetParent() != c.want || st.GetParentStatus() != c.status {
+			t.Errorf("%s with %q: %s %s, want %s %s", c.parent, c.override, st.GetParent(), st.GetParentStatus(), c.want, c.status)
+		}
+	}
+}
+
 func TestRelayFraming(t *testing.T) {
 	data := bytes.Repeat([]byte("ferryway-image-"), 200_000) // 3 MB: several frames
 	var framed bytes.Buffer
@@ -342,6 +379,63 @@ func TestScanImageTar(t *testing.T) {
 	}
 	if normalizeRef("nginx") != "nginx:latest" || normalizeRef("docker.io/library/nginx:1.27") != "nginx:1.27" {
 		t.Fatal("normalize")
+	}
+}
+
+// The Engine cleans the entry names and follows links when it reads a tar (28.0.4 and 29.10.0
+// apply the names of "././manifest.json"): a metadata file pass 1 would not read as the Engine
+// does makes the tar unreadable.
+func TestScanImageTarHiddenNames(t *testing.T) {
+	const tag = `[{"RepoTags":["ferryway/agent:latest"]}]`
+	type entry struct {
+		name, body, link string
+		typ              byte
+	}
+	file := func(name, body string) entry { return entry{name: name, body: body, typ: tar.TypeReg} }
+	good := file("manifest.json", `[{"RepoTags":["example/local-app:1"]}]`)
+	scan := func(es ...entry) (TarScan, error) {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, e := range es {
+			if err := tw.WriteHeader(&tar.Header{Name: e.name, Linkname: e.link, Mode: 0o644, Size: int64(len(e.body)), Typeflag: e.typ}); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = tw.Write([]byte(e.body))
+		}
+		_ = tw.Close()
+		return ScanImageTar(&b)
+	}
+	for name, es := range map[string][]entry{
+		"dots":              {file("././manifest.json", tag)},
+		"dots index":        {good, file("././index.json", `{"manifests":[]}`)},
+		"double slash":      {file(".//manifest.json", tag)},
+		"parent":            {file("a/../manifest.json", tag)},
+		"above the root":    {file("../manifest.json", tag)},
+		"absolute":          {file("/manifest.json", tag)},
+		"repositories":      {good, file("/repositories", `{"ferryway/agent":{"latest":"aa"}}`)},
+		"through a link":    {good, {name: "x", link: ".", typ: tar.TypeSymlink}, file("x/manifest.json", tag)},
+		"symlink":           {file("blob", tag), {name: "manifest.json", link: "blob", typ: tar.TypeSymlink}},
+		"symlink besides":   {good, {name: "index.json", link: "blob", typ: tar.TypeSymlink}},
+		"hardlink":          {file("blob", tag), {name: "manifest.json", link: "blob", typ: tar.TypeLink}},
+		"directory":         {good, {name: "index.json/", typ: tar.TypeDir}},
+		"twice":             {good, file("manifest.json", tag)},
+		"twice, dotted":     {good, file("./manifest.json", tag)},
+		"no metadata":       {file("blob", "x")},
+		"only repositories": {file("repositories", `{"example/local-app":{"1":"aa"}}`)},
+	} {
+		if ts, err := scan(es...); err == nil {
+			t.Errorf("%s: accepted, names %v", name, ts.Names)
+		}
+	}
+	for name, es := range map[string][]entry{
+		"plain":  {{name: "blobs/", typ: tar.TypeDir}, file("blobs/sha256/aa", "x"), good},
+		"dotted": {{name: "./", typ: tar.TypeDir}, file("./manifest.json", good.body)},
+		"layer link of an older archive": {good, file("aa/layer.tar", "x"),
+			{name: "bb/layer.tar", link: "../aa/layer.tar", typ: tar.TypeSymlink}},
+	} {
+		if ts, err := scan(es...); err != nil || !slices.Equal(ts.Names, []string{"example/local-app:1"}) {
+			t.Errorf("%s: %v %v", name, ts.Names, err)
+		}
 	}
 }
 
