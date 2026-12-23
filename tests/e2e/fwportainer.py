@@ -190,6 +190,23 @@ class Portainer:
             self.call("PUT", f"/api/gitops/sources/{source}", {"interval": poll})
         return sid
 
+    def use_token(self, stack_id: int, user: str, token: str) -> None:
+        """2.39: the stack signs in to its repository with a token (``RepositoryAuthorizationType``
+        1, sent as ``Bearer``)."""
+        record = self.stack(stack_id)
+        git, auto = record["GitConfig"], record["AutoUpdate"]
+        body = {
+            "AutoUpdate": {"Webhook": auto["Webhook"], "Interval": auto["Interval"]},
+            "Env": record["Env"],
+            "RepositoryReferenceName": git["ReferenceName"],
+            "RepositoryAuthentication": True,
+            "RepositoryUsername": user,
+            "RepositoryPassword": token,
+            "RepositoryAuthorizationType": 1,
+        }
+        path = f"/api/stacks/{stack_id}/git?endpointId={record['EndpointId']}"
+        self.call("POST", path, body)
+
     def allow_user(self, stack_id: int, name: str) -> int:
         """Give a new Portainer user access to a stack; returns the user's id."""
         login = {"Username": name, "Password": "e2e-" + secrets.token_urlsafe(18), "Role": 2}

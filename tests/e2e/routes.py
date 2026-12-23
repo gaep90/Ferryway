@@ -150,6 +150,7 @@ class GitStack:
     lab: "Lab"
     name: str
     port: int | None = None
+    scheme: str = ""  # how Portainer signed in to the Git server when it made the stack
     hook: str = field(default="", repr=False)
     sid: int = 0
     revision: int = 0
@@ -264,6 +265,11 @@ def deploy_git(lab: Lab, name: str, port: int | None) -> GitStack:
         "Webhook": stack.hook,
     }
     stack.sid = lab.portainer.create_git_stack(lab.env_f, body, POLL)
+    if not lab.portainer.sources:
+        # 2.39 has two kinds of login, and only this call sets the one with a token.
+        lab.portainer.use_token(stack.sid, GIT_USER, lab.git.password)
+    stack.scheme = lab.git.schemes[-1]
+    assert stack.scheme == ("Basic" if lab.portainer.sources else "Bearer"), stack.scheme
     lab.portainer.allow_user(stack.sid, f"{name}-user")
     stack.before = stack.facts()
     assert stack.before["webhook"] and stack.before["interval"], "no automatic updates"
@@ -467,11 +473,12 @@ def check_updates_back(lab: Lab, stack: GitStack, mid: str, node: Node, environm
         lambda: runs_revision(node.engine, stack.name, pushed),
         90,
     )
-    assert len(lab.git.schemes) > asked, "nothing was read from the repository"
+    used = set(lab.git.schemes[asked:])
+    assert used == {stack.scheme}, f"signed in with {used or 'nothing'}, before {stack.scheme}"
     wait_for("the record settled", lambda: stack.record()["Status"] == 1, 60)
     env_now = values_on(node.engine, stack.name)
     assert all(env_now.get(k) == v for k, v in stack.values.items()), "environment values changed"
-    log(f"Git updates put back: a push and the webhook redeploy on {node.name}")
+    log(f"Git updates put back: a push and the webhook redeploy on {node.name} ({stack.scheme})")
 
 
 def check_paused(lab: Lab, stack: GitStack, watch: RunWatch, node: str, seconds: float) -> None:
