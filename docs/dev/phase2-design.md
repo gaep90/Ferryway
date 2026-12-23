@@ -994,8 +994,8 @@ inventory that shows the stack running where it must not leads to a stop at ever
 - `blocked_by` (detail, only in `rollback_failed`, else null): what keeps the old stack stopped.
   `arrival_running`, `arrival_stop_failed` (it may still run on the new node),
   `portainer_deploying`, `portainer_stack_left` (Portainer may start it there),
-  `origin_stop_unknown`, `origin_stop_failed` (the old node). Null once "Retry the stop on the new
-  node" worked: only then the stack is known to be stopped there. `failure_reason` is
+  `origin_stop_unknown`, `origin_stop_failed` (the old node). The first two become null once
+  "Retry the stop on the new node" worked: only then the stack is known to be stopped there. `failure_reason` is
   `portainer_deploy_unknown` also when the undo finds Portainer still deploying.
 - `stopped_at` and `downtime_ms` are null from the start of a switch until its own stop.
 - A digest reference that cannot be pulled and is not on the new node: `images.digest_unavailable`

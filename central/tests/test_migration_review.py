@@ -22,6 +22,7 @@ from ferryway_central.migration import checks as ck
 from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as mm
 from ferryway_central.migration import plan as mp
+from ferryway_central.migration.service import MigrationService
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests.arrival_fixtures import Arrival
@@ -532,6 +533,23 @@ def test_a_blocked_undo_says_why(env: Env, monkeypatch: pytest.MonkeyPatch, caus
         assert body["blocked_by"] == ("portainer_deploying" if portainer else "arrival_stop_failed")
         assert ("not_restarted", wanted) in env.alerts.events
         assert not n.a.of_type("stack.start"), "the old stack is not started"
+
+
+def test_a_repeated_stop_settles_only_what_ran_on_the_new_node() -> None:
+    def why(reason: str, blocked_by: str | None = None, **bag: Any) -> str | None:
+        row: Any = SimpleNamespace(
+            state="rollback_failed", failure_reason=reason, result={"blocked_by": blocked_by, **bag}
+        )
+        return MigrationService._blocked_by(row)
+
+    stopped = {"arrival_stopped": "op"}
+    for ran in ("arrival_running", "arrival_stop_failed"):
+        assert why("rollback_blocked", ran) == ran
+        assert why("rollback_blocked", ran, **stopped) is None
+    assert why("rollback_blocked", "portainer_stack_left", **stopped) == "portainer_stack_left"
+    assert why("portainer_deploy_unknown", **stopped) == "portainer_deploying"
+    assert why("origin_stop_unknown", **stopped) == "origin_stop_unknown"
+    assert why("origin_stop_failed", **stopped) == "origin_stop_failed"
 
 
 def test_a_second_switch_forgets_the_first_stop(env: Env) -> None:

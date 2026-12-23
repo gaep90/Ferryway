@@ -3332,16 +3332,20 @@ class MigrationService(ChildLifecycle):
 
     @staticmethod
     def _blocked_by(mig: StackMigration) -> str | None:
-        """Why the old stack was not started, in ``rollback_failed``. None once the stop on the
-        new node was repeated and worked: only then the stack is known to be down there."""
+        """Why the old stack was not started, in ``rollback_failed``. A stop on the new node that
+        was repeated and worked settles what ran there, not what Portainer may start nor what
+        happened on the old node."""
         bag = mig.result or {}
-        if mig.state != S.ROLLBACK_FAILED.value or bag.get("arrival_stopped"):
+        if mig.state != S.ROLLBACK_FAILED.value:
             return None
-        return {
+        why: str | None = {
             "origin_stop_unknown": "origin_stop_unknown",
             "origin_stop_failed": "origin_stop_failed",
             "portainer_deploy_unknown": "portainer_deploying",
         }.get(mig.failure_reason or "", bag.get("blocked_by"))
+        if bag.get("arrival_stopped") and why in ("arrival_running", "arrival_stop_failed"):
+            return None
+        return why
 
     async def _rollback_finish(
         self, mid: UUID, *, healthy: bool, containers: list[Any] | None = None
