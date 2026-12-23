@@ -1,17 +1,17 @@
 import { defineStore } from "pinia";
 import { computed, ref } from "vue";
 import { authApi } from "@/api/endpoints";
-import type { Language, OverviewPrefs, User } from "@/api/types";
+import type { Language, Me, OverviewPrefs } from "@/api/types";
 import { initialPrefs } from "@/lib/overview";
 
 /** Signed-in user. Holds identity only: no password, code or token is ever kept here. */
 export const useAuthStore = defineStore("auth", () => {
-  const user = ref<User | null>(null);
+  const user = ref<Me | null>(null);
   /** True once the session was checked with the central at least once. */
   const checked = ref(false);
   const isAdmin = computed(() => user.value?.role === "admin");
 
-  async function fetchMe(): Promise<User | null> {
+  async function fetchMe(): Promise<Me | null> {
     try {
       user.value = await authApi.me();
     } catch {
@@ -22,7 +22,7 @@ export const useAuthStore = defineStore("auth", () => {
     return user.value;
   }
 
-  function setUser(next: User) {
+  function setUser(next: Me) {
     user.value = next;
     checked.value = true;
   }

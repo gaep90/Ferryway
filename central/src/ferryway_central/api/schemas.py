@@ -62,7 +62,6 @@ class UserOut(BaseModel):
     disabled: bool
     mfa_enrolled: bool
     created_at: datetime
-    overview: OverviewPrefs
 
     @classmethod
     def of(cls, user: User, *, mfa_enrolled: bool) -> "UserOut":
@@ -74,8 +73,18 @@ class UserOut(BaseModel):
             disabled=user.disabled,
             mfa_enrolled=mfa_enrolled,
             created_at=user.created_at,
-            overview=OverviewPrefs.stored(user.overview_prefs),
         )
+
+
+class MeOut(UserOut):
+    """The signed-in user: also what only they need to know."""
+
+    overview: OverviewPrefs
+
+    @classmethod
+    def of(cls, user: User, *, mfa_enrolled: bool) -> "MeOut":
+        shown = UserOut.of(user, mfa_enrolled=mfa_enrolled)
+        return cls(**shown.model_dump(), overview=OverviewPrefs.stored(user.overview_prefs))
 
 
 Username = Annotated[str, Field(min_length=1, max_length=64)]

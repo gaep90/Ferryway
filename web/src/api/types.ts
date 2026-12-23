@@ -15,6 +15,10 @@ export interface User {
   created_at: string;
   /** True once the user confirmed TOTP. */
   mfa_enrolled: boolean;
+}
+
+/** The signed-in user. */
+export interface Me extends User {
   /** How this user wants the Overview. */
   overview: OverviewPrefs;
 }
@@ -81,7 +85,7 @@ export interface LoginResponse {
 }
 
 export interface MfaResponse {
-  user: User;
+  user: Me;
   /** Assumed: returned once after a first-time enrolment. */
   recovery_codes?: string[];
 }
