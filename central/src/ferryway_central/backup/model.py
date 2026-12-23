@@ -1,6 +1,7 @@
 """Constants and small helpers shared by the backup modules: types, steps, states, the
 mapping of agent outcomes and failures, the safe result summary."""
 
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -9,8 +10,8 @@ from ferryway_central.db.models import OperationStatus
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 
 TYPE_BACKUP = "backup"
-STEPS = ("prepare", "stop", "copy", "start", "health", "metadata", "close")
-AGENT_STEPS = frozenset({"prepare", "stop", "copy", "start", "health"})
+STEPS = ("prepare", "hot", "stop", "copy", "start", "health", "metadata", "close")
+AGENT_STEPS = frozenset({"prepare", "hot", "stop", "copy", "start", "health"})
 STEP_STATES = frozenset({"running", "done", "failed", "skipped"})
 
 OPEN = (OperationStatus.PENDING.value, OperationStatus.SENT.value, OperationStatus.RUNNING.value)
@@ -48,8 +49,13 @@ READ_WAIT = timedelta(minutes=3)
 RETENTION = timedelta(days=180)
 """Final operations, their steps and logs expire after this (specification, data model)."""
 PURGE_EVERY = timedelta(hours=1)
-DEFAULT_THROUGHPUT = 20 * 1000 * 1000
-"""Bytes per second assumed for the first-copy estimate when the node has no copy yet."""
+HOT_LIMIT = timedelta(hours=24)
+"""Longest first pass, with the stack running (owner decision of 23 Dec: every backup reads the
+data once before the stop). The downtime limit counts only from the stop."""
+SPEED_SAMPLES = 20
+"""Latest first passes of a node whose speed is averaged."""
+FULL_CHECK_REASONS = frozenset({"first_copy", "option", "hidden_change", "check_failed"})
+"""Why the node read every file again while the stack was stopped."""
 MAX_LOG_LINES = 10_000
 MAX_LOG_TEXT = 1024
 UNREADABLE_SHOWN = 100
@@ -128,6 +134,22 @@ def _summary(s: pb.BackupResticSummary) -> dict[str, Any]:
     }
 
 
+def data_added(br: pb.BackupResult) -> int:
+    """New data in the repository: nearly all of it arrives with the first pass."""
+    return int(br.summary.data_added + br.hot_summary.data_added)
+
+
+def measured_speed(results: Iterable[dict[str, Any] | None]) -> float | None:
+    """Bytes per second of the first passes in these operation results; None without one."""
+    size = seconds = 0.0
+    for result in results:
+        hot = (result or {}).get("hot") or {}
+        if hot.get("total_bytes_processed") and hot.get("total_duration_s"):
+            size += hot["total_bytes_processed"]
+            seconds += hot["total_duration_s"]
+    return size / seconds if seconds else None
+
+
 def result_summary(outcome: int, detail: str, br: pb.BackupResult | None) -> dict[str, Any]:
     """The safe summary of an agent result stored on the operation and shown by the API:
     names, codes, counts and times only (the agent never sends secrets in a result; text is
@@ -153,6 +175,10 @@ def result_summary(outcome: int, detail: str, br: pb.BackupResult | None) -> dic
             "restic_exit_code": br.restic_exit_code,
             "stale_lock_possible": br.stale_lock_possible,
             "summary": _summary(br.summary),
+            "hot": _summary(br.hot_summary) if br.hot_snapshot_id else None,
+            "full_check": br.full_check_reason
+            if br.full_check_reason in FULL_CHECK_REASONS
+            else None,
             "containers": [
                 {
                     "name": clean_text(c.name, 255),

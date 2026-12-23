@@ -260,6 +260,7 @@ describe("Operation page", () => {
         unreadable: ["/data/volumes/example/locked-0"],
         unreadable_count: 3,
         warnings: ["restart_unhealthy"],
+        full_check: "hidden_change",
       },
       copy: {
         id: "0190a0b2-0000-7000-8000-0000000000f1",
@@ -287,6 +288,7 @@ describe("Operation page", () => {
     expect(w.get('[data-testid="operation-downtime"]').text()).toBe("42 s");
     expect(w.get('[data-testid="result-snapshot"]').text()).toBe("aaaaaaaaaaaa");
     expect(w.get('[data-testid="result-complete"]').text()).toBe("Incomplete");
+    expect(w.get('[data-testid="result-full-check"]').text()).toContain("A file had changed without a new date or size.");
     expect(w.get('[data-testid="result-unreadable"]').text()).toContain("Files that could not be read (3)");
     expect(w.get('[data-testid="result-unreadable"]').text()).toContain("2 more not listed.");
     expect(w.find('[data-testid="operation-progress"]').exists()).toBe(false);

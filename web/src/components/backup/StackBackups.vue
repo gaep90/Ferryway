@@ -73,9 +73,9 @@ const showFirstCopy = computed(() => !!estimate.value?.first_copy);
 const coverText = computed(() => {
   const e = estimate.value;
   if (!e) return "";
+  if (e.throughput_bytes_per_s === null || e.covered_bytes === null) return t("backup.estimate.notMeasured");
   return t("backup.estimate.covers", {
     speed: formatBytes(e.throughput_bytes_per_s, locale.value),
-    source: t(e.throughput_source === "observed" ? "backup.estimate.observed" : "backup.estimate.default"),
     limit: shortDuration(e.limit_s),
     bytes: formatBytes(e.covered_bytes, locale.value),
   });

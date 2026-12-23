@@ -10,7 +10,8 @@ Reconcile, for each listed snapshot, in this order:
 1. data or metadata id of a live copy: known;
 2. an id of a copy ``forget_pending`` or ``forgotten``: a leftover of our own, forgotten again;
 3. and 4. handed to the stage 6 orphan adoption (a finished backup's data snapshot with no copy
-   is recorded; the central's metadata write of a ``meta_pending`` copy is its own);
+   is recorded; the central's metadata write of a ``meta_pending`` copy is its own; the first
+   pass of a finished backup, read with the stack running, is a leftover and is forgotten);
 5. anything else: unknown (stored once, alert once; never counted, never deleted by itself).
 
 Then: an unknown row no longer listed gets ``gone_at`` (its alert closes); a ``missing`` copy
@@ -180,7 +181,9 @@ async def forget_repository(
         verdict = "unknown"
         if runtime.backups is not None:
             verdict = await runtime.backups.adopt_orphan(repository_id, snap, now)
-        if verdict == "unknown":
+        if verdict == "hot":
+            leftovers.add(snapshot_id)
+        elif verdict == "unknown":
             unknown_snaps[snapshot_id] = snap
 
     alerts_hook = runtime.maintenance_alerts

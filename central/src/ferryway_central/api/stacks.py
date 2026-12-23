@@ -124,6 +124,8 @@ class StackOut(BaseModel):
     check), ``none`` (no health check) or ``unknown`` (no container)."""
     max_downtime_minutes: int
     health_timeout_minutes: int
+    full_check: bool
+    """Every file is read again while the stack is stopped."""
 
     @classmethod
     def of(cls, s: Stack, node_name: str | None, comps: list[Component]) -> "StackOut":
@@ -171,6 +173,7 @@ class StackOut(BaseModel):
             health=health,
             max_downtime_minutes=s.max_downtime_minutes,
             health_timeout_minutes=s.health_timeout_minutes,
+            full_check=s.full_check,
         )
 
 

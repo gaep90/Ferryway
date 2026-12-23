@@ -78,6 +78,10 @@ type Entry struct {
 	// before an agent restart is still reported.
 	Copy  *CopyRecord  `json:"copy,omitempty"`
 	Steps []StepRecord `json:"steps,omitempty"`
+	// Hot is the first pass, stack running; FullCheck is why the second one reads every
+	// file ("" = only the touched ones).
+	Hot       *CopyRecord `json:"hot,omitempty"`
+	FullCheck string      `json:"full_check,omitempty"`
 	// Result is the OperationResult in protobuf JSON, written before it is sent.
 	Result    json.RawMessage `json:"result,omitempty"`
 	LogSeq    uint64          `json:"log_seq"`

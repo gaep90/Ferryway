@@ -352,6 +352,8 @@ async def test_reconcile_cases(world: World) -> None:
     at = T0 + timedelta(days=1, hours=1)
     state["snapshots"].append(snap(hexid(60, "d"), at, host=host, tags=[*ptags, "fw-kind=data"]))
     state["snapshots"].append(snap(hexid(60, "e"), at, host=host, tags=[*ptags, "fw-kind=meta"]))
+    # 3b. the first pass of that finished backup: removed, never counted nor reported
+    state["snapshots"].append(snap(hexid(51, "d"), at, host=host, tags=[*tags, "fw-kind=hot"]))
     # 5. unknown: forged tags, control characters in the host name, very long values
     state["snapshots"].append(
         snap(
@@ -370,6 +372,7 @@ async def test_reconcile_cases(world: World) -> None:
     assert result.detail["unknown"] == 1
     remaining = {s["id"] for s in fake.state(world.repository_id)["snapshots"]}
     assert hexid(1, "d") not in remaining  # leftover forgotten again
+    assert hexid(51, "d") not in remaining and hexid(50, "d") in remaining
     assert hexid(70, "a") in remaining  # never deleted by itself
     async with world.sessions() as db:
         adopted = await db.scalar(

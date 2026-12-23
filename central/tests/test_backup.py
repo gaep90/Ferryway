@@ -179,6 +179,24 @@ def data_snap(env: Env, op_id: str, snap: str = SNAP_1, **extra: Any) -> dict[st
     }
 
 
+SNAP_HOT = "7" * 64
+
+
+def hot_result(op_id: str, size: int = 5000, seconds: float = 1.0, **kw: Any) -> Any:
+    """A result with the first pass, done with the stack running."""
+    result = backup_result(op_id, **kw)
+    result.backup.hot_snapshot_id = SNAP_HOT
+    result.backup.hot_summary.total_bytes_processed = size
+    result.backup.hot_summary.total_duration_s = seconds
+    result.backup.hot_summary.data_added = 4000
+    return result
+
+
+def hot_snap(env: Env, op_id: str, **extra: Any) -> dict[str, Any]:
+    snap = data_snap(env, op_id, SNAP_HOT, **extra)
+    return {**snap, "tags": [*snap["tags"][:2], "fw-kind=hot"]}
+
+
 def password(env: Env) -> str:
     return repository_password(parse_master_key(env.admin.master_key), REPO_ID)
 
@@ -202,6 +220,7 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         assert p.repository_password == password(env)
         assert p.parent_snapshot_id == ""
         assert p.downtime_limit_s == 1800 and p.health_timeout_s == 300
+        assert p.hot_limit_s == 24 * 3600 and p.full_check is False
         now_ms = int(env.c.now.timestamp() * 1000)
         assert op.deadline_unix_ms == now_ms + 5 * 60 * 1000
         assert env.storage.ensured == [REPO_ID]
@@ -215,8 +234,9 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         }
         grant = env.rows(select(DataGrant))[0]
         assert grant.mode == "write" and grant.ended_at is None
-        # The grant outlives the delivery deadline, the preflight and the downtime limit.
-        assert grant.expires_at >= env.c.now + timedelta(minutes=5 + 2 + 30)
+        # The grant outlives the delivery deadline, the preflight, the first pass (stack
+        # running, up to a day) and the downtime limit.
+        assert grant.expires_at >= env.c.now + timedelta(hours=24, minutes=5 + 2 + 30)
 
         accept(ws, op)
         env.wait_state(op_id, "running")
@@ -272,6 +292,7 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         body = env.op(op_id)
         assert {s["name"]: s["state"] for s in body["steps"]} == {
             "prepare": "done",
+            "hot": "skipped",  # an agent of before the two passes
             "stop": "done",
             "copy": "done",
             "start": "done",
@@ -628,6 +649,7 @@ def test_definition_only_copy(env: Env, node: EnrolledNode) -> None:
         assert body["copy"]["meta_snapshot_id"] == META
         assert {s["name"]: s["state"] for s in body["steps"]} == {
             "prepare": "done",
+            "hot": "skipped",
             "stop": "skipped",
             "copy": "done",
             "start": "skipped",
@@ -1270,10 +1292,10 @@ def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
         stack_id = env.stacks["compose:example"]["id"]
-        r = client.get(f"/api/v1/stacks/{stack_id}/estimate")
-        body = r.json()
-        assert body["first_copy"] is True and body["throughput_source"] == "default"
-        assert body["covered_bytes"] == 20_000_000 * 1800 and body["included_bytes"] is None
+        body = client.get(f"/api/v1/stacks/{stack_id}/estimate").json()
+        # No speed is made up: nothing was measured on this node yet.
+        assert body["first_copy"] is True
+        assert body["throughput_bytes_per_s"] is None and body["covered_bytes"] is None
         r = client.put(
             f"/api/v1/stacks/{stack_id}/backup-settings",
             json={"max_downtime_minutes": 90, "health_timeout_minutes": 10},
@@ -1283,10 +1305,13 @@ def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:
         op = serve_until_backup(ws)
         assert op.backup.downtime_limit_s == 5400 and op.backup.health_timeout_s == 600
         accept(ws, op)
-        send(ws, pb.Frame(operation_result=backup_result(op_id)))
+        send(ws, pb.Frame(operation_result=hot_result(op_id, 6_000_000, 2.0)))
         env.wait_state(op_id, "succeeded")
         body = client.get(f"/api/v1/stacks/{stack_id}/estimate").json()
-        assert body["first_copy"] is False and body["throughput_source"] == "observed"
+        # Measured with the stack running; the second pass (207 bytes in 2.5 s) says nothing.
+        assert body["first_copy"] is False
+        assert body["throughput_bytes_per_s"] == 3_000_000
+        assert body["covered_bytes"] == 3_000_000 * 5400
 
         r = client.post(
             "/api/v1/users",
@@ -1872,3 +1897,83 @@ def test_backup_alerts_open_and_resolve_through_stage7(env: Env, node: EnrolledN
         env.wait_state(again, "failed")
         wait_until(lambda: "backup_failed" in alerts("open"))
         assert alerts("open")["backup_failed"][0]["id"] != first_failure
+
+
+def test_first_pass_alone_is_never_a_copy(env: Env, node: EnrolledNode) -> None:
+    """The first pass worked, the backup did not (downtime limit): no copy, no parent for the
+    next backup, no "unknown copy" alert."""
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        env.storage.restic_.snapshots_result = [hot_snap(env, op_id)]
+        assert call(env.client, runtime.backups.scan_orphans) == 0  # still running
+        send(
+            ws,
+            pb.Frame(
+                operation_result=hot_result(
+                    op_id,
+                    outcome=pb.OPERATION_OUTCOME_TIMED_OUT,
+                    failure=pb.BACKUP_FAILURE_DOWNTIME_LIMIT,
+                    snapshot="",
+                )
+            ),
+        )
+        env.wait_state(op_id, "failed")
+        assert call(env.client, runtime.backups.scan_orphans) == 0
+        assert env.rows(select(BackupCopy)) == []
+        assert not [e for e in env.alerts.events if e[0] == "unknown_copy"]
+        second = env.start()["operation_id"]
+        op = serve_until_backup(ws)
+        assert op.operation_id == second and op.backup.parent_snapshot_id == ""
+
+
+def test_forged_first_pass_snapshot_is_unknown(env: Env, node: EnrolledNode) -> None:
+    runtime = runtime_of(env.client)
+    assert runtime.backups is not None
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = _finish(env, ws)
+    env.storage.restic_.snapshots_result = [
+        data_snap(env, op_id),
+        hot_snap(env, op_id, hostname="another-node"),
+    ]
+    assert call(env.client, runtime.backups.scan_orphans) == 0
+    assert ("unknown_copy", SNAP_HOT) in env.alerts.events
+
+
+def test_first_pass_step_and_summary(env: Env, node: EnrolledNode) -> None:
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        op_id = env.start()["operation_id"]
+        accept(ws, serve_until_backup(ws))
+        result = hot_result(op_id)
+        result.backup.full_check_reason = "hidden_change"
+        result.backup.steps.add(operation_id=op_id, step="hot", state="done", at_unix_ms=1)
+        send(ws, pb.Frame(operation_result=result))
+        body = env.wait_state(op_id, "succeeded")
+    names = [s["name"] for s in body["steps"]]
+    assert names[:4] == ["prepare", "hot", "stop", "copy"]
+    assert _steps(env, op_id)["hot"]["state"] == "done"
+    assert body["result"]["hot"]["total_bytes_processed"] == 5000
+    assert body["result"]["full_check"] == "hidden_change"
+    # What the backup added to the destination is what both passes sent.
+    assert body["copy"]["data_added_bytes"] == 4000 + 180
+
+
+def test_safety_option_reaches_the_node(env: Env, node: EnrolledNode) -> None:
+    with agent_session(env.agent, node) as (ws, _):
+        setup_node(env, ws)
+        url = f"/api/v1/stacks/{env.stacks['compose:example']['id']}"
+        assert env.client.get(url).json()["full_check"] is False
+        limits = {"max_downtime_minutes": 30, "health_timeout_minutes": 5}
+        r = env.client.put(f"{url}/backup-settings", json={**limits, "full_check": True})
+        assert r.status_code == 200 and r.json()["full_check"] is True
+        # A client that does not send the option leaves it as it is.
+        r = env.client.put(f"{url}/backup-settings", json=limits)
+        assert r.json()["full_check"] is True
+        assert env.client.get(url).json()["full_check"] is True
+        env.start()
+        assert serve_until_backup(ws).backup.full_check is True

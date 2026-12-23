@@ -2,21 +2,30 @@
 
 Last updated: 2026-12-23
 
-## Two-pass backup (`hot-pass`, 23 Dec, not developed yet)
+## Two-pass backup (`hot-pass`, 23 Dec)
 
-Decided: every copy of every stack, databases included, runs a first pass with the stack
-running, then a short stop and a second pass; only the second one is a backup.
+Every copy of every stack, databases included, reads the data once with the stack running, then
+stops the stack briefly and copies the differences; only the second pass is a backup (owner
+decisions of 23 Dec). Agent, central, web, manual, migration 0013.
 
-- Measured with restic 0.20.0 on throwaway volumes: with the hot snapshot as parent, the second
-  pass can miss a file changed through a memory map (the kernel does not move its date) and
-  store the old content without an error. The hot snapshot must never be a parent; the second
-  pass always names the last real copy, or re-reads everything (`--force`) when there is none.
-- Open question for the owner: hash every file while stopped, or only the files touched since
-  the last real copy.
-- Known defect: the speed on the Backups tab divides the total size by the duration, unchanged
-  data included, so it is too high; before any copy it is a fixed 20 MB/s.
-- To check on `p2-integration`: the final migration copy sends no `--parent` when the central
-  gives none, so restic could pick the hot pre-copy by itself.
+- First pass: `restic backup --force`, tag `fw-kind=hot`, at most 24 h, outside the downtime limit.
+  It is never listed, restored or used as a parent, and the next forget removes it. If it fails
+  the stack is not stopped (new failure code `hot_pass`).
+- Second pass: parent = the last real copy. Everything is read again for a first copy, with the
+  stack's option **Read everything again while stopped** (off by default), when the first pass
+  finds a file changed without a new date, size or inode, and when that comparison fails.
+- Why the hot snapshot is no parent: with restic 0.20.0 a write through a memory map did not move
+  the file's date, and the second pass stored the old content without an error (throwaway
+  volumes, 23 Dec). `go-integration-backup` now copies a file that is being written this way.
+- Speed: measured by the first passes of the node; the fixed 20 MB/s and the wrong calculation
+  (unchanged data counted as sent) are gone. Without a measure the page says so.
+- Accepted: a file that changes without a sign between the first pass and the stop is copied with
+  its old content; the next copy finds it. The option of the stack closes this.
+- The write grant of a backup now lasts up to a day more; it still ends with the operation.
+- Compatible both ways: an older agent ignores the first pass, an older central does not ask for it.
+- `p2-integration`: its migrations 0013 and 0014 must be renumbered when `main` goes in, and its
+  final migration copy sends no `--parent` when the central gives none, so restic could pick the
+  hot pre-copy by itself; the agent of this branch always names its reference.
 
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and

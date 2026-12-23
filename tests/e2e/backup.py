@@ -33,7 +33,8 @@ start them again (P6 would pass by itself otherwise), and a 1 s stop grace perio
 
 "During the copy" is made real by slowing the node's uploads: a ``hashlimit`` rule in the
 node engine's FORWARD chain drops what a container sends to the agent port above a byte rate,
-and fresh random bytes are written before every slowed copy (restic would skip known data).
+and a stack whose copy is slowed keeps writing fresh random bytes until it stops (restic would
+skip known data, and the first pass, with the stack running, sends all the rest).
 The stacks' downtime limit is 1 minute (the smallest the API takes), which bounds a copy that
 cannot reach the repository: the agent's repository-unreachable grace (5 minutes) is longer.
 """
@@ -208,9 +209,24 @@ def parse_sums(text: str) -> dict[str, str]:
     return sums
 
 
-def fresh_data(engine: Engine, volume: str, size: int = FRESH_BYTES) -> None:
-    """New random bytes, so the next copy has something to upload (restic skips known data)."""
-    in_volume(engine, volume, f"head -c {size} /dev/urandom > /v/fresh.bin")
+# The stack's container that mounts a fixture volume, and where.
+WRITERS = {
+    BAPP_VOLUME: (f"{BAPP}-db-1", "/var/lib/db"),
+    f"{BSINGLE}-data": (BSINGLE, "/data"),
+    f"{DSINGLE}-data": (DSINGLE, "/data"),
+}
+
+
+def keep_writing(engine: Engine, volume: str, size: int = FRESH_BYTES) -> None:
+    """New random bytes every few seconds, written inside the stack's own container until it
+    stops: the first pass (stack running) sends one version, and the copy (stack stopped) finds
+    another one to send. Restic skips known data."""
+    name, folder = WRITERS[volume]
+    script = (
+        f"cd {folder}; while :; do head -c {size} /dev/urandom > .fresh.new; "
+        "mv .fresh.new fresh.bin; sleep 3; done"
+    )
+    engine.docker("exec", "-d", name, "sh", "-c", script)
 
 
 def deploy(stack: Stack, c: Engine, d: Engine) -> None:
@@ -556,7 +572,7 @@ def check_p4(ctx: Ctx, c: Node) -> str:
     op = wait_final(ctx, op_id)
     assert op["state"] == "succeeded", (op["state"], op["failure_reason"], op["detail"])
     steps = {s["name"]: s["state"] for s in op["steps"]}
-    for step in ("prepare", "stop", "copy", "start", "health"):
+    for step in ("prepare", "hot", "stop", "copy", "start", "health"):
         assert steps.get(step) == "done", steps
     assert running_since(c.engine, key, before), stack_containers(c.engine, key)
     stops = [e for e in events(c.engine, key, since) if e[1] == "stop"]
@@ -584,7 +600,9 @@ def check_p4(ctx: Ctx, c: Node) -> str:
     kinds = {
         next(t.split("=", 1)[1] for t in s["tags"] if t.startswith("fw-kind=")): s for s in snaps
     }
-    assert sorted(kinds) == ["data", "meta"], [s["tags"] for s in snaps]
+    # The first pass is there until the next clean-up, and is no copy of the stack.
+    assert sorted(kinds) in (["data", "hot", "meta"], ["data", "meta"]), [s["tags"] for s in snaps]
+    assert (op["result"] or {}).get("full_check") == "first_copy", op["result"]
     assert kinds["data"]["id"] == copy["data_snapshot_id"], (kinds["data"]["id"], copy)
     assert kinds["meta"]["id"] == copy["meta_snapshot_id"], (kinds["meta"]["id"], copy)
     assert kinds["data"]["hostname"] == kinds["meta"]["hostname"] == c.id, snaps
@@ -630,8 +648,8 @@ def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
         cp for cp in ctx.api.call("GET", f"/stacks/{ctx.stacks[ckey]}/copies")
         if cp["status"] == "ok"
     )  # fmt: skip
-    fresh_data(c.engine, BAPP_VOLUME)
-    fresh_data(d.engine, f"{DSINGLE}-data")
+    keep_writing(c.engine, BAPP_VOLUME)
+    keep_writing(d.engine, f"{DSINGLE}-data")
     throttle(c.engine)
     throttle(d.engine)
     c_before = started_at(c.engine, ckey)
@@ -730,7 +748,7 @@ def check_p6(ctx: Ctx, c: Node) -> None:
     """P6: the agent killed during a copy, then the node engine (power loss)."""
     key = f"compose:{BAPP}"
     for what in ("agent", "node"):
-        fresh_data(c.engine, BAPP_VOLUME)
+        keep_writing(c.engine, BAPP_VOLUME)
         throttle(c.engine)
         before = started_at(c.engine, key)
         op_id = back_up(ctx, key)
@@ -762,7 +780,7 @@ def check_p6(ctx: Ctx, c: Node) -> None:
 def check_p7(ctx: Ctx, c: Node) -> None:
     """P7: the central stopped during the copy; the outcome arrives when it is back."""
     key = f"compose:{BAPP}"
-    fresh_data(c.engine, BAPP_VOLUME)
+    keep_writing(c.engine, BAPP_VOLUME)
     throttle(c.engine)
     before = started_at(c.engine, key)
     op_id = back_up(ctx, key)

@@ -60,6 +60,7 @@ export function typeKey(type: string): string | null {
 
 export const STEP_NAMES = [
   "prepare",
+  "hot",
   "stop",
   "copy",
   "verify",
@@ -130,6 +131,7 @@ export const KNOWN_REASONS = [
   "preflight_unreachable",
   "preflight_parent",
   "preflight_failed",
+  "hot_pass",
   "stack_changed",
   "journal",
   "stop",
