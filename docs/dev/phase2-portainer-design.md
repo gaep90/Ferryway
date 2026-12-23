@@ -321,7 +321,7 @@ lost is a text of its own (`migration.portainerLost.list`), left out without `it
 | `migration.checks.recreate.portainer_changed` | Portainer no longer has this stack where Ferryway knows it. Check it in Portainer, then check again. | Portainer non ha più questo stack dove Ferryway lo conosce. Controllalo in Portainer, poi ripeti i controlli. |
 | `migration.checks.recreate.portainer_new_stack` | Portainer creates a new stack on {to}. | Portainer crea un nuovo stack su {to}. |
 | `migration.checks.recreate.leaves_portainer` | Ferryway recreates the stack on {to}, and Portainer no longer manages it. | Ferryway ricrea lo stack su {to} e Portainer non lo gestisce più. |
-| `migration.checks.recreate.updates_suspended` | Portainer's Git updates ({items}) pause during the switch, so Portainer cannot start the old stack again. | Gli aggiornamenti da Git di Portainer ({items}) si fermano durante il passaggio, così Portainer non può riaccendere il vecchio stack. |
+| `migration.checks.recreate.updates_suspended` | Portainer's Git updates ({items}) pause from the switch until you confirm or go back, so Portainer cannot start the old stack again. | Gli aggiornamenti da Git di Portainer ({items}) si fermano dal passaggio fino alla conferma o al ritorno, così Portainer non può riaccendere il vecchio stack. |
 | `migration.checks.recreate.agent` | Ferryway's agent creates the stack on {to}. | L'agente di Ferryway crea lo stack su {to}. |
 | `migration.portainerLost.list` | These are lost: {items}. | Si perdono: {items}. |
 | `migration.stepNames.updates` | Pause Git updates | Pausa degli aggiornamenti da Git |

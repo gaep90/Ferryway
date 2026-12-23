@@ -94,6 +94,8 @@ Portainer. What changes is who creates the stack on the new node, and what is lo
 
 - Portainer moves its own stack only on the versions checked with Ferryway (2.39 and 2.45). On
   another version it creates a new stack, as between two Portainer instances.
+- When Portainer moves its own stack, its author in Portainer becomes the user of the API key that
+  Ferryway uses. Later redeploys through the webhook run with that user's rights.
 - The checks say what applies to your stack: a yellow row lists what is lost, and you accept it
   before you go on.
 - Before you leave Portainer, you can download the stack's Compose file from its page in Ferryway
@@ -129,6 +131,7 @@ meantime.
 | At the choice of the node or in the checks | The node cannot be chosen, or a red row says so | Bring Portainer back, then reload the page or press **Check again** |
 | Before the stop | The switch ends and the stack keeps running on the old node | Bring Portainer back, then switch again |
 | When the stack must be created or moved | The stack is stopped. Ferryway tries again every 2 minutes for 30 minutes, then starts the stack on the old node | Bring Portainer back; **Try now** asks at once |
+| Right before that, for a Portainer stack whose Git updates are paused | Ferryway asks for 3 minutes whether they still are. Without an answer it starts the stack on the old node | Bring Portainer back, then switch again |
 | During the clean-up after the confirmation | Ferryway tries again for 24 hours. The stack on the new node is not touched | Bring Portainer back; **Try now** asks at once |
 | When the Git updates must go back on | The page says that they are still paused. Ferryway tries again every 2 minutes. The stack is not touched | Bring Portainer back; **Try now** asks at once |
 

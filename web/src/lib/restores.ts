@@ -124,7 +124,7 @@ export interface StackClaim {
   /** Phase 2: the claim of a migration (shown on the migration page, not here). */
   migration_id?: string | null;
   origin_unreachable: boolean;
-  detail: { containers?: { name: string; state: string; restart_policy?: string }[]; volumes?: string[] } | null;
+  detail: { containers?: { name: string; state: string; restart_policy?: string }[]; volumes?: string[]; seen_at?: string } | null;
   stopped_at: string | null;
   created_at: string;
 }
@@ -191,9 +191,11 @@ export function isLive(r: RestoreDetail | null): boolean {
 export const updatesOpen = (r: RestoreDetail | null): boolean => ["suspended", "restore_pending"].includes(r?.updates?.state ?? "");
 
 /** A copy left on a node runs, or would at the next start of the node (the central's rule):
- * the names of its containers that do. */
+ * the names of its containers that do. Not when it was stopped after the inventory that saw them. */
 export const runningAgain = (c: StackClaim): string[] =>
-  (c.detail?.containers ?? []).filter((x) => x.state === "running" || !["no", ""].includes(x.restart_policy ?? "")).map((x) => x.name);
+  c.stopped_at && c.detail?.seen_at && Date.parse(c.stopped_at) >= Date.parse(c.detail.seen_at)
+    ? []
+    : (c.detail?.containers ?? []).filter((x) => x.state === "running" || !["no", ""].includes(x.restart_policy ?? "")).map((x) => x.name);
 
 /** The central still accepts a cancel (same rule as its `cancel`): not after the switch of
  * mode 3, not once the stack is being started, and not once Portainer has the create, unless

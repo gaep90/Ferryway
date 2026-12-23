@@ -100,7 +100,7 @@ describe("check rows of the routes", () => {
     const checks = [row("recreate", "portainer_new_stack", "yellow", all), row("recreate", "updates_suspended", "green", { items: ["webhook", "updates"] })];
     let { w } = await show(migration({ checks }));
     expect(get(w, "migration-checks").text()).toContain("These are lost: the link to Git, the webhook, the automatic updates, the access rules.");
-    expect(get(w, "migration-checks-green").text()).toContain("Portainer's Git updates (the webhook, the automatic updates) pause during the switch");
+    expect(get(w, "migration-checks-green").text()).toContain("Portainer's Git updates (the webhook, the automatic updates) pause from the switch until you confirm or go back");
     w.unmount();
     ({ w } = await show(migration({ checks: [row("recreate", "leaves_portainer", "yellow", all)] }), {}, ADMIN, "it"));
     expect(get(w, "migration-checks").text()).toContain("Si perdono: il collegamento a Git, il webhook, gli aggiornamenti automatici, le regole di accesso.");
@@ -317,6 +317,18 @@ describe("F1: the old copy runs again", () => {
     const { w } = await show(waiting, claims([claim({ stopped_at: "2026-12-23T09:30:00Z" })]), ADMIN, "it");
     expect(has(w, "migration-old-running")).toBe(false);
     expect(get(w, "migration-old-stopped").text()).toContain("Ferryway l'ha fermata di nuovo");
+    w.unmount();
+  });
+
+  it("does not say that it runs when the stop came after the last inventory", async () => {
+    const containers = [{ name: "app-example-web-1", state: "running", restart_policy: "no" }];
+    const seen = (seen_at: string) => claims([claim({ stopped_at: "2026-12-23T09:30:00Z", detail: { containers, seen_at } })]);
+    let { w } = await show(waiting, seen("2026-12-23T09:29:00+00:00"));
+    expect(has(w, "migration-old-running")).toBe(false);
+    expect(has(w, "migration-old-stopped")).toBe(true);
+    w.unmount();
+    ({ w } = await show(waiting, seen("2026-12-23T09:40:00+00:00")));
+    expect(has(w, "migration-old-running")).toBe(true);
     w.unmount();
   });
 

@@ -3087,7 +3087,7 @@ const it: MessageSchema = {
         portainer_move: "Portainer sposta il proprio stack su {to}, con collegamento a Git, webhook e regole di accesso.",
         portainer_new_stack: "Portainer crea un nuovo stack su {to}.",
         leaves_portainer: "Ferryway ricrea lo stack su {to} e Portainer non lo gestisce più.",
-        updates_suspended: "Gli aggiornamenti da Git di Portainer ({items}) si fermano durante il passaggio, così Portainer non può riaccendere il vecchio stack.",
+        updates_suspended: "Gli aggiornamenti da Git di Portainer ({items}) si fermano dal passaggio fino alla conferma o al ritorno, così Portainer non può riaccendere il vecchio stack.",
         agent: "L'agente di Ferryway crea lo stack su {to}.",
       },
     },

@@ -3088,7 +3088,7 @@ const en = {
         portainer_move: "Portainer moves its own stack to {to}, with its Git link, webhook and access rules.",
         portainer_new_stack: "Portainer creates a new stack on {to}.",
         leaves_portainer: "Ferryway recreates the stack on {to}, and Portainer no longer manages it.",
-        updates_suspended: "Portainer's Git updates ({items}) pause during the switch, so Portainer cannot start the old stack again.",
+        updates_suspended: "Portainer's Git updates ({items}) pause from the switch until you confirm or go back, so Portainer cannot start the old stack again.",
         agent: "Ferryway's agent creates the stack on {to}.",
       },
     },
