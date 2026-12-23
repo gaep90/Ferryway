@@ -149,6 +149,36 @@ def test_nothing_is_stopped_when_they_cannot_be_paused(env: Env) -> None:
         pump(o.agents, lambda: o.state() == "restored")
 
 
+def test_try_again_asks_portainer_at_once(env: Env) -> None:
+    """``portainer-retry`` of a restore that ended, as of a migration: no wait of 2 minutes."""
+    with ExitStack() as stack:
+        o = Old(env, stack)
+
+        def failed(op: pb.Operation) -> pb.OperationResult:
+            o.p.git_status = 500  # paused before the stop; Portainer refuses the put back
+            return pb.OperationResult(
+                outcome=pb.OPERATION_OUTCOME_FAILED,
+                restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+            )
+
+        o.b.answers["restore.data"] = failed
+        rid, body = o.run()
+        assert body["run_state"] == "failed", body
+        url = f"/api/v1/restores/{rid}/portainer-retry"
+
+        def tried() -> bool:
+            bag = (env.rows(select(Restore.result))[0] or {}).get("updates") or {}
+            return o.state() == "restore_pending" and bool(bag.get("next_try"))
+
+        pump(o.agents, tried)
+        o.p.git_status = 200
+        r = env.client.post(url)
+        assert r.status_code == 200, r.text
+        pump(o.agents, lambda: o.state() == "restored")
+        r = env.client.post(url)
+        assert r.status_code == 409 and r.json()["code"] == "not_waiting", r.text
+
+
 def test_a_lost_node_is_restored_even_if_portainer_does_not_answer(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

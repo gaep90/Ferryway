@@ -2814,6 +2814,10 @@ class RestoreService(ChildLifecycle):
     async def portainer_retry(self, restore_id: UUID) -> None:
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id, with_for_update=True)
+            if r is not None and r.phase != "waiting_portainer" and await updates.retry_now(db, r):
+                await db.commit()
+                self.spawn(updates.put_back(self.runtime, Restore, restore_id))
+                return
             if r is None or r.phase != "waiting_portainer":
                 raise RestoreRefusedError(
                     "the restore is not waiting for Portainer", code="not_waiting"
