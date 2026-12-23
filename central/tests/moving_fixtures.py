@@ -7,14 +7,16 @@ from typing import Any
 from uuid import UUID
 
 import httpx2 as httpx
+from sqlalchemy import select
 
+from ferryway_central.db.models import Operation
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests.fake_portainer import MovingPortainer, git_stack, stack_record
 from tests.restore_fixtures import default_answer
 from tests.stage6 import call, runtime_of
-from tests.test_migration_flow import Env, Nodes, stopped_inventory
+from tests.test_migration_flow import Env, Nodes, pump, stopped_inventory
 
 STACK = 5
 
@@ -37,6 +39,7 @@ class World:
             if git
             else stack_record(STACK, "example", 1, version=version)
         ]
+        self.p.fake.stacks[0]["ProjectPath"] = "/srv/example/app"  # as the containers' labels
         runtime = runtime_of(env.client)
         assert runtime.portainer is not None
         runtime.portainer.transport = lambda _a: httpx.MockTransport(self.p.handle)
@@ -97,6 +100,18 @@ class World:
     @property
     def runs_on(self) -> set[int]:
         return {e for _, e in self.p.running}
+
+    def read_definition(self) -> None:
+        """As every inventory does in time: from Portainer, now that the stack is its own."""
+        ops, stack_id = runtime_of(self.env.client).ops, UUID(self.env.stack_id())
+        assert ops is not None
+
+        async def ask() -> UUID:
+            return (await ops.request_definition_read(stack_id, "test"))[0]
+
+        op_id = call(self.env.client, ask)
+        done = select(Operation.status).where(Operation.id == op_id)
+        pump(self.n.agents, lambda: self.env.rows(done) == ["succeeded"], 20)
 
     def row(self, mid: str) -> StackMigration:
         async def go() -> StackMigration:

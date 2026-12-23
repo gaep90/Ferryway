@@ -67,13 +67,14 @@ from ferryway_central.db.models_operations import (
 from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNodeHistory
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.inventory.plain import plain
-from ferryway_central.migration import arrival, back, guard, images, left, routes, specs
+from ferryway_central.migration import arrival, back, guard, images, left, move, routes, specs
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.migration.alerting import MigrationRef
 from ferryway_central.portainer import updates
+from ferryway_central.portainer.client import version_supported
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as rm
@@ -479,6 +480,18 @@ class MigrationService(ChildLifecycle):
             return "migration_open"
         return None
 
+    @staticmethod
+    def _in_instance(node: Node | None, instance: UUID | None, stack: Stack | None) -> bool:
+        """The node is an environment of ``instance``, the Portainer that has the stack."""
+        return (
+            node is not None
+            and stack is not None
+            and instance is not None
+            and node.portainer_match == PortainerMatch.MATCHED.value
+            and node.portainer_instance_id == instance
+            and stack.portainer_instance_id == instance
+        )
+
     async def targets(self, stack_id: UUID) -> dict[str, Any]:
         async with read_session(self.runtime.session_factory) as db:
             stack = await db.get(Stack, stack_id)
@@ -504,6 +517,9 @@ class MigrationService(ChildLifecycle):
                     stack.kind,
                     old_in_portainer=stack.portainer_stack_id is not None,
                     arrival=inst.id if inst is not None else None,
+                    same_portainer=inst is not None and self._in_instance(origin, inst.id, stack),
+                    checked_version=inst is not None and version_supported(inst.version or ""),
+                    name=stack.key.split(":", 1)[-1],
                 ).route
                 why: str | None = None
                 if node.status != NodeStatus.ACTIVE.value:
@@ -918,11 +934,17 @@ class MigrationService(ChildLifecycle):
             target = await db.get(Node, mig.target_node_id)
             origin = await db.get(Node, mig.origin_node_id)
             matched = target is not None and target.portainer_match == PortainerMatch.MATCHED.value
+            arrival_in = target.portainer_instance_id if target is not None and matched else None
+            inst = await db.get(PortainerInstance, arrival_in) if arrival_in else None
             choice = routes.choose(
                 bundle,
                 stack.kind if stack else "compose",
                 old_in_portainer=mig.origin_portainer_stack_id is not None,
-                arrival=target.portainer_instance_id if target is not None and matched else None,
+                arrival=arrival_in,
+                same_portainer=mig.origin_portainer_instance_id == arrival_in
+                and self._in_instance(origin, arrival_in, stack),
+                checked_version=inst is not None and version_supported(inst.version or ""),
+                name=(mig.expected_key or "").split(":", 1)[-1],
             )
             del bundle
             old_id = mig.origin_portainer_stack_id
@@ -958,6 +980,8 @@ class MigrationService(ChildLifecycle):
             except PortainerError as err:
                 if err.code != "not_found":
                     down.append(names[0])
+                elif choice.route == routes.PORTAINER_MOVE:
+                    out["portainer_changed"] = True
         if choice.route in routes.IN_PORTAINER:
             try:
                 if found is None or self.runtime.portainer is None:
@@ -1355,6 +1379,12 @@ class MigrationService(ChildLifecycle):
                 )
                 or (type_ in (m.TYPE_RETURN, m.TYPE_CLEANUP) and k in back.KEPT)
             }
+            moved = (mig.result or {}).get("move")
+            if moved and type_ == m.TYPE_SWITCH:
+                # The environments stay known until the record of an earlier one is put right.
+                moved = {k: moved[k] for k in ("old", "new") if k in moved}
+            if moved:
+                keep["move"] = moved
             mig.result = {**keep, "stretch": str(parent.id), "children": []}
             parent_id = parent.id
             await db.commit()
@@ -1655,6 +1685,11 @@ class MigrationService(ChildLifecycle):
                     return "origin_key_taken"
             target, origin = mig.target_node_id, mig.origin_node_id
             key = mig.expected_key
+            moves = mig.recreate_route == move.ROUTE
+        if moves and type_ in (m.TYPE_SWITCH, m.TYPE_RETURN):
+            asked = await move.problem(self, mid, arrived=type_ == m.TYPE_RETURN, lost=lost)
+            if asked is not None:
+                return asked
         if type_ == m.TYPE_SWITCH:
             if not await self._fresh_inventory(target) or not await self._fresh_inventory(origin):
                 return "checks_stale"
@@ -2502,8 +2537,12 @@ class MigrationService(ChildLifecycle):
             await self._new_child(mid, m.TYPE_ADDRESS_PROBE, target, head)
             return False
         if step == "recreate":
-            if await updates.still_suspended(self.runtime, StackMigration, mid) is False:
-                return await self._rollback(mid, "updates_not_suspended")
+            if route == move.ROUTE:
+                return await move.forward(self, mid)
+            sure = await updates.surely_suspended(self.runtime, StackMigration, mid, self._pause)
+            if not sure:
+                why = "portainer_unavailable" if sure is None else "updates_not_suspended"
+                return await self._rollback(mid, why)
             if route == "portainer":
                 # Touched only once the create goes out (``_portainer_create``).
                 return await self._portainer_create(mid)
@@ -2655,7 +2694,7 @@ class MigrationService(ChildLifecycle):
                 mig = await db.get(StackMigration, mid, with_for_update=True)
                 assert mig is not None
                 mig.final_copy_id = copy_id
-                if mig.recreate_route != "portainer":
+                if mig.recreate_route not in routes.IN_PORTAINER:
                     mig.phase = "waiting_meta"
                     mig.phase_until = utcnow() + m.FINAL_META_WAIT
                 else:
@@ -2746,6 +2785,7 @@ class MigrationService(ChildLifecycle):
             assert mig is not None
             parent = await self._stretch(db, mig)
             type_ = parent.type if parent else ""
+            moves = mig.recreate_route == move.ROUTE
         if until is not None and now >= until:
             async with self.runtime.session_factory() as db:
                 mig = await db.get(StackMigration, mid, with_for_update=True)
@@ -2756,7 +2796,7 @@ class MigrationService(ChildLifecycle):
                 return await self._rollback(mid, "portainer_unavailable")
             return await self._fail(mid, "portainer_unavailable", step="portainer")
         if type_ == m.TYPE_SWITCH:
-            return await self._portainer_create(mid)
+            return await (move.forward(self, mid) if moves else self._portainer_create(mid))
         return await self._portainer_delete_old(mid)
 
     async def _wait_portainer(self, mid: UUID, wait: timedelta) -> bool:
@@ -2841,14 +2881,17 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
             assert mig is not None
             sent_at = mig.portainer_create_sent_at
-            if mig.recreate_route != "portainer" or sent_at is None:
+            if mig.recreate_route not in routes.IN_PORTAINER or sent_at is None:
                 return "deployed"
+            moves = mig.recreate_route == move.ROUTE
             stack = await db.get(Stack, mig.stack_id)
             found = await self._portainer_of(db, mig.target_node_id)
             created, name = mig.portainer_stack_id_created, self._portainer_name(mig)
             elsewhere = await arrival.other_instance(
                 db, mig.target_node_id, arrival.arrival_instance(mig)
             )
+        if moves:
+            return await move.settled(self, mid, now_only=now_only)
         health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         wait = rm.portainer_deploy_wait(health)
         if elsewhere:
@@ -2997,7 +3040,10 @@ class MigrationService(ChildLifecycle):
     async def _created_on(
         self, db: AsyncSession, mig: StackMigration
     ) -> tuple[UUID | None, int | None]:
-        """Portainer instance and id of the stack this migration created on the new node."""
+        """Portainer instance and id of the stack on the new node: the one this migration
+        created, or the old one, moved."""
+        if mig.recreate_route == move.ROUTE:
+            return mig.origin_portainer_instance_id, mig.origin_portainer_stack_id
         if mig.recreate_route != "portainer" or mig.portainer_stack_id_created is None:
             return None, None
         node = await db.get(Node, mig.target_node_id)
@@ -3180,11 +3226,14 @@ class MigrationService(ChildLifecycle):
             assert mig is not None
             bag = dict(mig.result or {})
             touched = bool(bag.get("arrival_touched"))
+            begun = mig.recreate_route == move.ROUTE and bool((bag.get("move") or {}).get("begun"))
             bag["rollback"] = {
                 "reason": reason,
                 "step": mig.step,
-                "phase": "arrival_stop" if touched else "origin_start",
+                "phase": "arrival_stop" if touched else "record" if begun else "origin_start",
             }
+            # Decided while a step waited: the wait is over, or the next pass takes it up again.
+            mig.phase = mig.phase_until = None
             bag["current"] = None
             mig.result = bag
             mig.failure_step = mig.step
@@ -3227,12 +3276,18 @@ class MigrationService(ChildLifecycle):
             health = max(30, (stack.health_timeout_minutes if stack else 5) * 60)
         phase = rb.get("phase")
         if phase == "arrival_stop":
-            if route == "portainer" and sent and await self._arrival_settled(mid) == "unknown":
+            if (
+                route in routes.IN_PORTAINER
+                and sent
+                and await self._arrival_settled(mid) == "unknown"
+            ):
                 # Portainer may still deploy the stack there: the stop would find nothing and
                 # the stack would then run on both nodes. Blocked; the admin decides.
                 await self._patch(mid, portainer_error="deploy_unknown")
                 await self._rollback_blocked(mid, "portainer_deploying")
                 return False
+            if route == move.ROUTE:
+                await move.quiet(self, mid)
             await self._new_child(
                 mid,
                 rm.TYPE_STACK_STOP,
@@ -3301,6 +3356,13 @@ class MigrationService(ChildLifecycle):
                 },
             )
             return False
+        if phase == "record":
+            why = await move.rollback_record(self, mid)
+            if why is not None:
+                await self._rollback_blocked(mid, why)
+                return False
+            await self._patch(mid, rollback={**rb, "phase": "origin_start"})
+            return True
         if phase == "origin_start":
             if await self._arrival_busy(mid, target):
                 return False  # the gate: nothing of the arrival node may still be in flight
@@ -3381,7 +3443,8 @@ class MigrationService(ChildLifecycle):
                     mid, "arrival_running" if code == "running" else "portainer_stack_left"
                 )
                 return
-            await self._patch(mid, rollback={**rb, "phase": "origin_start"}, rollback_left=left)
+            after = "record" if mig.recreate_route == move.ROUTE else "origin_start"
+            await self._patch(mid, rollback={**rb, "phase": after}, rollback_left=left)
             return
         if phase == "origin_start":
             healthy = ok and bool(res.get("healthy"))
@@ -3542,7 +3605,9 @@ class MigrationService(ChildLifecycle):
             elsewhere = await arrival.other_instance(
                 db, mig.origin_node_id, mig.origin_portainer_instance_id
             )
-        if stack_id is None:
+            moves = mig.recreate_route == move.ROUTE
+        if stack_id is None or moves:
+            # Moved: that Portainer stack is the one that runs on the new node.
             return await self._go(mid, "remove", done="portainer")
         if elsewhere:
             async with self.runtime.session_factory() as db:
@@ -3925,6 +3990,9 @@ class MigrationService(ChildLifecycle):
             keys = {k for k in (mig.recreated_key, mig.expected_key) if k}
         if not arrival_lost and (state == S.ROLLBACK_FAILED.value or self._connected(target)):
             await self._arrival_down(mid, target, keys)
+        if state == S.ROLLBACK_FAILED.value and mig.recreate_route == move.ROUTE:
+            # Best effort: refused or silent, the end of this start asks again (``updates``).
+            await move.back_to_origin(self, mid, tries=1)
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)

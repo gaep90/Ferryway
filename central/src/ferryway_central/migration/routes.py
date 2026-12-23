@@ -11,10 +11,12 @@ from ferryway_central.restores import plan as rplan
 
 PORTAINER = "portainer"
 """Portainer creates a new stack on the arrival environment, from the definition's text."""
+PORTAINER_MOVE = "portainer_move"
+"""Portainer moves its own stack to another of its environments (``migration/move.py``)."""
 AGENT_COMPOSE = "agent_compose"
 AGENT_DESCRIPTION = "agent_description"
 AGENT = frozenset({AGENT_COMPOSE, AGENT_DESCRIPTION})
-IN_PORTAINER = frozenset({PORTAINER})
+IN_PORTAINER = frozenset({PORTAINER, PORTAINER_MOVE})
 """Routes where Portainer starts the stack: nothing of the saved definition is read on the node."""
 
 
@@ -32,15 +34,23 @@ def choose(
     *,
     old_in_portainer: bool,
     arrival: UUID | None,
+    same_portainer: bool = False,
+    checked_version: bool = True,
+    name: str | None = None,
 ) -> Choice:
     """``arrival``: the Portainer instance the arrival node is matched to, None for a plain
-    Docker node. ``old_in_portainer``: the old stack is a Portainer stack."""
+    Docker node. ``old_in_portainer``: the old stack is a Portainer stack.
+    ``same_portainer``: both nodes are environments of the Portainer that has it.
+    ``checked_version``: the calls of the move were observed on that version. ``name``: the
+    stack's own name."""
     if arrival is None:
         if old_in_portainer:
             # Portainer's files are in its own volume: on a Docker node there is no Compose file
             # to read, and none is written there (owner decision of 22 Dec).
             return Choice(AGENT_DESCRIPTION, "leaves_portainer")
         return Choice(rplan.agent_route(bundle))
+    if old_in_portainer and same_portainer and checked_version and name:
+        return Choice(PORTAINER_MOVE, None, name)
     possible, why, body = rplan.portainer_route(bundle, stack_kind)
     name = str(body["name"]) if body else None
     del body
@@ -62,4 +72,4 @@ def lost(record: PortainerStack | None) -> list[str]:
     return [name for name, there in has if there]
 
 
-__all__ = ["AGENT", "IN_PORTAINER", "PORTAINER", "Choice", "choose", "lost"]
+__all__ = ["AGENT", "IN_PORTAINER", "PORTAINER", "PORTAINER_MOVE", "Choice", "choose", "lost"]

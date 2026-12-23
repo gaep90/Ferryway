@@ -38,7 +38,7 @@ import json
 import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -552,6 +552,34 @@ class PortainerClient:
                 "orphanedRunning": "true" if running else "false",
             },
         )
+
+    async def start_stack(self, stack_id: int, endpoint_id: int, wait: timedelta) -> str:
+        """``POST /api/stacks/{id}/start``: ``compose up`` from Portainer's own files. It answers
+        when that ended, and goes on when the caller left (spike A4). Only Portainer's own error
+        body counts as its answer; what a proxy says does not.
+
+        ``started``; ``refused`` (4xx: its checks said no, nothing was run); ``failed`` (the
+        ``compose up`` failed, containers may be left); ``not_sent``; ``unclear``."""
+        try:
+            response = await self._http.request(
+                "POST",
+                f"/api/stacks/{int(stack_id)}/start",
+                params={"endpointId": int(endpoint_id)},
+                timeout=httpx.Timeout(TIMEOUT, read=wait.total_seconds()),
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            return "not_sent"
+        except httpx.HTTPError:
+            return "unclear"
+        if response.status_code == 200:
+            return "started"
+        try:
+            data = response.json()
+        except ValueError:
+            return "unclear"
+        if not isinstance(data, dict) or not {"message", "details"} <= data.keys():
+            return "unclear"
+        return "refused" if 400 <= response.status_code < 500 else "failed"
 
     async def stack_file(self, stack_id: int) -> str:
         data = await self._json(f"/api/stacks/{int(stack_id)}/file")

@@ -8,8 +8,8 @@ else of that contract stays: phases A–D, holds, the final cold copy, the gates
 It answers three owner decisions of the specification's decision log:
 
 - 17 Dec, "Migrazione": migration also works between plain Docker nodes and between Docker and
-  Portainer nodes. Between two Portainer environments Ferryway uses Portainer's own migrate
-  call, to be verified first.
+  Portainer nodes. Between two Portainer environments Ferryway was to use Portainer's own migrate
+  call, "to be verified first"; after the runs the owner chose `associate` + `start` (22 Dec).
 - 16 and 17 Dec, "Portainer": the backup of Portainer's configuration through its API is built
   in phase 2.
 
@@ -40,7 +40,9 @@ Two builders can start from it: **builder 1** Part 1 (migration routes), **build
 
 **Built in the central:** the gates and the choice of the route (`migration/routes.py`, tests in
 `test_migration_routes.py`); the Git updates of 1.3 (`portainer/updates.py`, tests in
-`test_portainer_updates.py` and `test_restore_updates.py`).
+`test_portainer_updates.py` and `test_restore_updates.py`); the route `portainer_move` of 1.6
+(`migration/move.py`, tests in `test_migration_move.py`). **Next piece:** web, manual and end to
+end, from the API contract in 1.7.
 
 ## 1.1 What Portainer's migrate call does
 
@@ -66,41 +68,14 @@ it "does not relocate the content of any persistent volumes" (documentation,
 | Scope | Environments of **one** Portainer only: an id the instance does not know is 404 | M4 |
 | 2.39 against 2.45 | Same behaviour in every migrate scenario (S1–S9, M1–M4). 2.45 also checks the caller's rights on the target environment | logs of both, source diff |
 
-## 1.2 The conflict with the owner's rules, and the sequence that respects them
+## 1.2 Why the migrate call is not used
 
-Used **as the switch**, the call breaks two fixed rules:
-
-- **"The old stack stays intact until the final confirmation."** The call deletes the old
-  containers in the same request (S2). Migrating back creates new ones: files in the containers'
-  own layer and in anonymous volumes are lost (S2b).
-- **"A stack never runs on two nodes."** Kept only if Ferryway stops the source first; the call
-  alone runs both (S1), and with a silent source agent it leaves both running (S5).
-
-Used **at the final confirmation**, it breaks none. This is what is built (route
-`portainer_migrate`; whole sequence in M5, on a Git stack with a webhook):
-
-1. The switch works as today, with a second, **temporary** Portainer stack made from the file and
-   values Portainer has. The old Portainer stack and its containers stay on the old node, stopped.
-2. Until the confirmation, rollback and "back to the old node" work as today: nothing was moved.
-3. At the confirmation Ferryway deletes the temporary stack (volumes stay) and calls `migrate`.
-   Portainer starts its own stack on the new node, on the volumes with the live data, and deletes
-   the old, stopped containers. The final result has the old id, Git link, webhook and access rules.
-
-What it costs, stated plainly:
-
-- **A second stop, at the confirmation**: 3.3 and 3.5 s for one small container (M1), otherwise as
-  long as the stack's stop and start.
-- The new node's containers are created again: what they wrote since the switch **in their own
-  layer or in anonymous volumes is lost**; named volumes and bind folders are kept (M1).
-- If that deploy fails, the stack is down on both nodes until the way back is done (M2). The way
-  back is automatic: leftovers removed, the temporary stack started again on the same volumes. It
-  works when the cause was Portainer's or is gone, and not while the cause is still there (M2).
-- If the old node goes silent in that moment, the stack runs on the new node while Portainer's record
-  still points to the old one; a new attempt costs one more stop (M3).
-
-**A better sequence without that call exists: `associate` + `start`** (1.6). It gives the same result
-at the switch itself, with no second stop and nothing lost, but it is not the call the owner
-decided on, and Portainer documents it for another purpose. It is owner question 1.
+As the switch, it deletes the old containers in the same request (S2), against "the old stack stays
+intact until the final confirmation", and with a silent source agent it leaves the stack running on
+both nodes (S5). At the confirmation it respects both rules, but costs a second stop, loses what the
+new containers wrote outside volumes since the switch (M1), and leaves the stack down on both nodes
+when that deploy fails (M2). `associate` + `start` (1.6) gives the same result at the switch, with one
+stop and nothing lost: the owner chose it on 22 Dec. The runs M1-M6 stay in the spike as evidence.
 
 ## 1.3 Found on the way: Git updates restart a held stack
 
@@ -165,7 +140,8 @@ it, so no exit of a run has to remember it, a restart of the central included:
   stop the switch ends `updates_not_suspended` and what was changed is put back.
 - Right before the new stack is created the record is read once more: a redeploy that had begun
   before the suspension writes the old settings when it ends. They are suspended again, or the
-  switch rolls back.
+  switch (or the restore) goes back. A Portainer that is silent at that point is asked for 3 minutes;
+  no answer is not a yes, and the switch goes back too (`portainer_unavailable`).
 - A new run on the same stack first puts back what an earlier one still holds; if it cannot, it does
   not start. Otherwise it would save "no updates" as the state to go back to.
 - **Restore on another node.** After a success the old stack stays stopped on the old node for as long
@@ -186,27 +162,28 @@ confirmation.
 | Docker → Docker | `agent_compose`, or `agent_description` | Compose files read from the old node, saved with the copy; else the Docker description | agent `restore.stack.recreate` | agent `stack.remove` |
 | Docker → Portainer | `portainer` when one self-contained Compose file; else `agent_compose` / `agent_description` (yellow) | the same, sent as text with the `.env` values | Portainer create from text; else the agent | agent `stack.remove` |
 | Portainer → Docker | `agent_description` (yellow) | Docker description saved with the copy; Portainer's file stays downloadable from the stack page | agent | Portainer `DELETE`, then `stack.remove` |
-| Portainer → Portainer, **same instance** | **`portainer_migrate`** (new) | Portainer's file and values; at the confirmation Portainer's own files | switch: Portainer create from text (temporary), else the agent; confirmation: Portainer `migrate` | `migrate` removes the containers, then `stack.remove` for volumes, networks and hold. **No `DELETE`** |
+| Portainer → Portainer, **same instance** | **`portainer_move`** (new) | Portainer's own files and values, whatever their number | Portainer `associate` + `start` | agent `stack.remove`. **No `DELETE`** |
 | Portainer → Portainer, **other instance** | `portainer`; else the agent (yellow) | file and values read from the old instance, saved with the copy | Portainer create from text on the other instance | Portainer `DELETE` on the old instance, then `stack.remove` |
 
-- **Every old Portainer stack** has its Git updates suspended from the switch to the end.
+- **Every old Portainer stack** has its Git updates suspended from the switch to the end (1.3).
 - **Two instances:** no call moves a stack between them (M4). It becomes a new text stack: its id, Git
   link, webhook, automatic updates and access rules are lost. Yellow row
   `recreate.portainer_new_stack`.
-- **Same instance, several files or `env_file`:** the temporary stack cannot be a text stack; the
-  agent recreates it from the description until the confirmation (yellow, existing rule), then
-  Portainer's own files are used.
+- **Same instance, a Portainer version not checked** (not 2.39 or 2.45): a new stack, as between two
+  instances: the calls of the move were observed on those lines only.
 
 Rollback before C6 is today's on every route: the arrival stop (the gate); Portainer `DELETE` of the
 **created** stack when there is one; `stack.remove{key, hold}`; `stack.start{HELD}` on the old node;
 then "back 1" and "back 2" of 1.3 on the old environment. "Back to the old node" ends the same way.
+On `portainer_move` nothing was created in Portainer: instead of the `DELETE`, the record goes back
+to the old environment before the old node starts (1.6).
 
 **Never `DELETE` a record that has moved.** For an administrator, Portainer treats a `DELETE` whose
 `endpointId` is not the record's as removal of an orphan: it deletes the record and its files,
 and removes the project's containers on the environment named in the call (B5). The step
-`portainer` of today's cleanup (`_portainer_delete_old`), run after `migrate`, would delete the live
-stack's record. Guard in one place: before any `DELETE`, read the record; its `EndpointId` must be
-the one in the call.
+`portainer` of the cleanup (`_portainer_delete_old`) does nothing on `portainer_move`. Everywhere else
+the guard is in one place (`arrival.delete_stack`): before any `DELETE` the record is read; its name
+and its `EndpointId` must be those of the call.
 
 ## 1.5 The steps that change
 
@@ -222,166 +199,136 @@ For every route whose old stack is a Portainer stack with a Git link.
 or of a return. A put back that fails never undoes anything: `updates_state = restore_pending`,
 retried every 2 minutes, yellow on the page.
 
-### Confirmation on `portainer_migrate` (stretch `migration.cleanup`)
+**Portainer matching** (`PortainerSync._apply_stacks`, every five minutes) skips a stack whose record
+a `portainer_move` has suspended or still has to put right: until then the record and the containers do
+not agree, and it would unlink the stack.
 
-Steps `recheck`, `arrival_stop`, `migrate`, `health`, `remove`, `close`; both nodes locked, not only
-the old one.
-
-| Step | What | On failure |
-| --- | --- | --- |
-| `recheck` | both agents connected; Portainer reaches **both** environments (`GET /endpoints/{id}/docker/info`); the record is on the old environment; the old stack is held and stopped; images and external networks are on the new node (a missing one makes `migrate` fail, M6) | nothing was stopped: the stretch waits (existing `waiting_portainer`) or ends, state `pending_confirmation` |
-| `arrival_stop` | agent `stack.stop{RELOCATE}`, Portainer `DELETE` of the temporary stack, `stack.remove{key, hold}` without volumes. `migrate` refuses while any container of the project is there (S9) | way back |
-| `migrate` | store the time sent, `POST /stacks/{id}/migrate`, read timeout `portainer_deploy_wait(health)` | see below |
-| `health` | agent `stack.start{CHECK}` | way back (the old containers are already gone here, the old volumes are not) |
-| `remove` | link the stack to its old Portainer id, then `stack.remove{key, hold: C1's stop, volumes, networks}` on the old node. **Only here the old data goes** | as today: retry the cleanup |
-| `close` | "back 1", "back 2" of 1.3 on the new environment | `restore_pending` |
-
-The answer to `migrate`:
-
-| Answer | Record | Meaning, action |
-| --- | --- | --- |
-| 200 | new environment | done |
-| lost (timeout, central restarted) | new environment | done: the call goes on without the client (S6) |
-| lost | old environment | still running or failed: wait `portainer_deploy_wait`, then as the next two rows by what runs |
-| 500 | old, no healthy container on the new node | the deploy failed (S4, M2): **way back** |
-| 500 | old, containers healthy on the new node | the old node went silent (M3): leave the stack running there; state `cleaning`, reason `portainer_record_pending`, "Retry the cleanup" explains that it stops the stack once more |
-| 409 | old | leftovers or another stack of that name: way back |
-
-**Way back** (M2, M3): remove the leftovers of the project on the new node (never its volumes), create
-the temporary stack again, `stack.start{CHECK}`. State `pending_confirmation`, reason
-`portainer_migrate_failed`, high alert. When that fails too, the stack is down: critical alert
-`stack_not_restarted`, state `cleaning`, "Try again". The old volumes are still there but older than
-the switch: the old node is **not** started by itself.
-
-The confirmation dialog says it before the name and the code are asked: the stack stops once more,
-and what its containers wrote outside volumes since the switch is lost.
-
-**Portainer matching** (`PortainerSync._apply_stacks`, every five minutes) must skip stacks with a
-migration in `switching`, `rolling_back`, `rollback_failed`, `returning`, `cleaning`: between the
-steps the record and the containers do not agree, and it would unlink the stack.
-
-## 1.6 The alternative: `associate` + `start` at the switch
-
-Not built unless the owner chooses it (question 1). Everything in 1.3, 1.4 (other rows) and the data
-model is the same for both, so the choice can wait until `portainer_migrate` is started.
+## 1.6 Route `portainer_move`: `associate` + `start` at the switch
 
 1. `PUT /api/stacks/{id}/associate?endpointId=<new>&orphanedRunning=false` moves the record and
    its access rules to the new environment and marks it inactive. It touches no container (A1).
-2. `POST /api/stacks/{id}/start?endpointId=<new>` runs `compose up` there from Portainer's files.
+2. `POST /api/stacks/{id}/start?endpointId=<new>` runs `compose up` there from Portainer's files
+   (B4: several files and `env_file` too).
 
-| | `migrate` at the confirmation | `associate` + `start` at the switch |
-| --- | --- | --- |
-| Stops of the stack | two | one |
-| Containers' own layer and anonymous volumes on the new node | lost at the confirmation (M1) | kept |
-| Old containers until the confirmation | intact (M1, M5) | intact (A1, B1) |
-| Rollback | today's; nothing moved | `associate` back, the same old containers start (A2, B1) |
-| Old node's Portainer Agent silent | the confirmation waits; in the worst moment M3 | not needed (B1) |
-| Several files, `env_file` | description until the confirmation | Portainer's files at once (B4) |
-| Failure window | after the user confirmed | inside the switch, with the existing rollback |
-| Documented by Portainer for this | yes | no: "Associate an orphaned stack to a new environment" (administrator only). It accepts a stack that is not orphaned on 2.39.9 and 2.45.5 |
+Portainer documents `associate` for "an orphaned stack" (administrator only). It accepts a stack that
+is not orphaned on 2.39.9 and 2.45.5: **to be tried again on every new version** before that is added
+to `SUPPORTED_VERSIONS`.
 
-If it is chosen, `recreate_route = portainer_move`, C4 is `associate` + `start`, the confirmation has
-nothing to do in Portainer, and these findings apply:
+**C4** (`move.forward`), after the old node said that its stack is still stopped:
 
-- `start` is synchronous and **writes the record when it ends, over any `associate` made meanwhile**
-  (A4): never associate back before it has settled (`Status` 1 started, 4 failed; `Status` 2 with no
-  answer: wait, then `portainer_deploy_unknown`).
-- After a failed `start` (A3): 2.45 sets `Status` 4 and refuses another one (409) until `associate`
-  resets the record; 2.39 leaves `Status` 2. On both the half-made containers must go first.
-- No `DELETE` on any path (B5).
-
-## 1.7 What exists and what changes
-
-Already there and unchanged: the state machine, all seven agent types, `restore.stack.recreate`
-from Compose files and from the description, the create route with its deploy wait, checks,
-retention, recovery hold. `agent/` and the protocol need **no change**: a Docker node runs the
-operations a Portainer node runs, and Docker → Docker is the agent route that already exists as
-the fallback (read in the code; proof R1 has to show it).
-
-What keeps migration to Portainer nodes today is only the gates in
-`central/src/ferryway_central/migration/service.py`.
-
-| File | Change |
+| Step | On failure |
 | --- | --- |
-| `migration/service.py` `_node_problem`, `_migratable`, `targets` | drop `no_portainer` as a refusal. `portainer_down` only when this migration needs that instance: the old stack is a Portainer stack, or the route creates through it |
-| `migration/service.py` `_route` | today it answers `portainer` whenever the definition allows it, **without looking at the arrival node**. New order: `portainer_migrate` when the stack is a Portainer stack, both nodes are matched to the same instance and the version is supported; `portainer` when the arrival node is matched and the definition allows it; else the agent. Kept in a pure function `migration/routes.py: choose(...)`, which also says how the temporary stack is made |
-| `migration/portainer_steps.py` (new) | suspend, put back, the confirmation of 1.5 and its way back; `service.py` only calls it (it has 4,655 lines already) |
-| `migration/service.py` `_portainer_delete_old`, `_delete_arrival_portainer`, rollback's `DELETE` | the `EndpointId` guard of 1.4 |
-| `migration/model.py`, `checks.py`, `plan.py` | steps, reasons, rows and flags below. `updates` is cancellable |
-| `portainer/client.py` | `GitSourceId` and `AutoUpdate` of a stack (`repr=False`), `migrate_stack` (own timeout), `associate_stack`, `update_git`, `environment_answers` |
-| `portainer/sync.py` | the skip of 1.5 |
-| `restores/service.py` | the same suspend and put back around an origin held by a restore on another node (1.3) |
-| `db/` | revision 0014 (below) |
-| `web/` | texts and rows below; route name; the updates notice; the confirmation dialog |
-| `docs/manual/migration.md`, `nodes.md` | "Migration works between nodes that are both in a registered Portainer" is no longer true; the second stop |
+| Read the record: name, old environment, instance; no other stack of that name on the new one | rollback `portainer_stack_changed` / `recreate_failed`; nothing was moved |
+| **Commit** that the move began and what the record must be again at the end, also without Git updates; `associate`; read back: new environment, `Status` 2, no webhook | no answer: `waiting_portainer`, asked again (the record may be on either environment); else rollback |
+| **Commit** the time, then `start`, read timeout `portainer_deploy_wait(health)` | the table below |
+| 2.45 with polling: record inactive again, because an active one is polled whatever `AutoUpdate` says | noted; a rollback then asks the new node whether the stack runs |
 
-### Data model (revision 0014, `stack_migrations`)
+| Answer to `start` | Meaning, action |
+| --- | --- |
+| connection refused | not sent: `waiting_portainer` |
+| 4xx with Portainer's error body | its checks refused, nothing ran: rollback, the new node is not touched |
+| 5xx with Portainer's error body | `compose up` failed (A3; 2.45 `Status` 4, 2.39 leaves 2): rollback, the half-made containers are stopped and removed first |
+| 200, no answer, an answer that is not Portainer's (a proxy), central restarted | the record decides: `Status` 1 on the new environment is started, 4 is failed. `Status` 2 or 3 says nothing: read again up to `portainer_deploy_wait`, then `portainer_deploy_unknown` |
+
+`start` **writes the record when it ends, over any `associate` made meanwhile** (A4). So nothing is
+associated back before it has settled: with `portainer_deploy_unknown` the record stays, the old
+node is not started, a critical alert opens. A certain end is noted: the record is then made inactive
+(polling) and could not be read a second time. "Start on the old node" is refused until the
+time a start can take is over and the new node shows nothing running.
+
+**Rollback:** settle, `stack.stop` and `stack.remove` on the new node, then the phase `record`: `associate`
+back, inactive, read back. Only then does the old node start. If Portainer does not confirm it (four tries),
+the state is `rollback_failed`, `blocked_by = portainer_stack_left`, with the alert: the same rule as a
+`DELETE` that fails on the route `portainer`. A record deleted in Portainer is no obstacle.
+
+**Back to the old node:** Portainer is asked before anything is stopped (`portainer_unavailable`). The
+record goes back right before the identity (`switch_back`); if it cannot, the return is undone and
+the stack starts again on the new node. **Confirmation:** nothing in Portainer; the agent removes the
+old containers and volumes. **At the end**, wherever the stack is, "back 1" and "back 2" of 1.3 run
+there, and move a record that was left on the other environment.
+
+## 1.7 What was changed
+
+`agent/` and the protocol need **no change**: a Docker node runs the operations a Portainer node runs.
+
+| File | What |
+| --- | --- |
+| `migration/routes.py` | `choose(...)`, pure: the route; `lost(...)`: what a new stack does not have |
+| `migration/move.py` | the route `portainer_move` |
+| `portainer/updates.py` | suspend, put back, when |
+| `migration/service.py`, `back.py` | gates, step `updates`, phase `record`, calls to the above. A rollback decided while waiting for Portainer now leaves that wait (it took it up again) |
+| `portainer/client.py` | `raw_stack`, `set_auto_update`, `associate_stack`, `start_stack` |
+| `portainer/sync.py` | the skip of 1.5, `write_lock` |
+| `restores/service.py` | suspend and put back around the old stack of a restore on another node |
+
+### Data model (revision 0014, `stack_migrations` and `restores`)
 
 | Column | Type | Use |
 | --- | --- | --- |
-| `origin_auto_update` | LargeBinary, null | the saved `AutoUpdate`, sealed (`crypto.seal`); cleared once put back or at the end |
-| `updates_state` | String(16), null | `suspended`, `restored`, `restore_pending`, `dropped` (create route after the confirmation) |
+| `origin_auto_update` | LargeBinary, null | what to put back (`AutoUpdate`, active or not), sealed (`crypto.seal`); cleared once put back or dropped |
+| `updates_state` | String(16), null | `suspended`, `restore_pending`, `restored`, `dropped` (1.3) |
 
-`recreate_route` is a String(32) and takes the new value `portainer_migrate` without a schema
-change; the time `migrate` was sent and the way back live in the `result` bag. For a held restore
-the same two columns are added to `restores`.
+`recreate_route` takes the new value `portainer_move` without a schema change. The `result` bag holds
+`updates` (`kinds`, stack, instance, next try) and `move` (environments, how far it got).
 
-### API
+### API contract for the web
 
 - `GET /migrations/targets`: `migratable.reason` and `targets[].reason` lose `no_portainer`, gain
-  `portainer_down`; `targets[].portainer` stays null for a Docker node; new `targets[].route`
-  (best guess: `portainer_migrate`, `portainer`, `agent`).
-- `MigrationDetail.route`: new value `portainer_migrate`; new
-  `updates: {state, kinds: ["webhook" | "polling"]} | null`.
-- Failure reasons: `updates_not_suspended`, `portainer_migrate_failed`, `portainer_record_pending`.
-  No new endpoint: `confirm` and `retry-cleanup` run the new steps, `portainer-retry` also retries a
-  pending put back.
+  `portainer_down`; `targets[].portainer` is null for a Docker node; new `targets[].route`:
+  `portainer_move`, `portainer` or `agent`.
+- `MigrationDetail.route`: new value `portainer_move`. `route_reason` may be `leaves_portainer`.
+- `MigrationDetail.updates` and `RestoreOut.updates`: `{state, kinds: ["webhook" | "polling"]}` or null.
+  `state`: `suspended`, `restore_pending`, `restored`, `dropped`. `kinds` is empty when only the
+  record of a moved stack is still to be put right (then `state` is `restore_pending`).
+- `MigrationDetail.steps`: new step `updates` between `definition` and `stop`.
+- Failure reasons: `updates_not_suspended` (migration and restore), `portainer_stack_changed`.
+- No new endpoint: `POST /migrations/{id}/portainer-retry` also retries a pending put back at once.
 
 ### Check rows
 
 | Row | Level | When |
 | --- | --- | --- |
 | `nodes.portainer_down` | red | an instance this migration needs does not answer |
-| `recreate.portainer_migrate` | yellow | at the confirmation Portainer moves its own stack (id, Git link, webhook, access rules): one more stop, and data outside volumes written since the switch is lost |
+| `recreate.portainer_changed` | red | Portainer has the old stack under another name or environment, or (move) no longer |
+| `recreate.portainer_move` | green | Portainer moves its own stack: id, Git link, webhook, access rules stay |
 | `recreate.portainer_new_stack` | yellow | it becomes a new Portainer stack; `items`: what is lost (`git`, `webhook`, `updates`, `access`) |
-| `recreate.leaves_portainer` | yellow | a Portainer stack goes to a Docker node: Ferryway, not Portainer, manages it there |
-| `recreate.updates_suspended` | green | Git updates pause from the switch until the stack is settled |
-| `recreate.agent_route` | yellow | unchanged, but **not** for a Docker arrival node, where the agent is the normal way (green `recreate.agent`) |
+| `recreate.leaves_portainer` | yellow | a Portainer stack goes to a Docker node; `items` as above |
+| `recreate.updates_suspended` | green | Git updates pause from the switch until the stack is settled; `items`: `webhook`, `updates` |
+| `recreate.agent` | green | Docker arrival node: the agent is the normal way |
+| `recreate.agent_route` | yellow | Portainer arrival node, but the agent recreates it |
+| `recreate.definition_docker` | yellow | recreated from the Docker description |
 
 ### Texts (en / it)
 
 | Key | English | Italian |
 | --- | --- | --- |
-| `migration.checks.recreate.portainer_migrate` | When you confirm, Portainer moves its own stack to the new environment, with its Git link, webhook and access rules. The stack stops once more, and what its containers wrote outside volumes since the switch is lost. | Alla conferma Portainer sposta il proprio stack nel nuovo ambiente, con collegamento Git, webhook e regole di accesso. Lo stack si ferma un'altra volta, e si perde ciò che i container hanno scritto fuori dai volumi dopo il passaggio. |
+| `migration.checks.recreate.portainer_move` | Portainer moves its own stack to the new environment, with its Git link, webhook and access rules. | Portainer sposta il proprio stack nel nuovo ambiente, con collegamento Git, webhook e regole di accesso. |
+| `migration.checks.recreate.portainer_changed` | Portainer no longer has this stack where Ferryway knows it. Check it in Portainer, then repeat the checks. | Portainer non ha più questo stack dove Ferryway lo conosce. Controllalo in Portainer, poi ripeti i controlli. |
 | `migration.checks.recreate.portainer_new_stack` | Portainer will create a new stack. These are lost: {items}. | Portainer creerà un nuovo stack. Si perdono: {items}. |
 | `migration.checks.recreate.leaves_portainer` | The new node is not in Portainer: Ferryway recreates the stack there and Portainer no longer manages it. | Il nuovo nodo non è in Portainer: Ferryway ricrea lì lo stack e Portainer non lo gestisce più. |
 | `migration.checks.recreate.updates_suspended` | Automatic Git updates pause during the switch, so Portainer cannot start the old stack again. | Gli aggiornamenti automatici da Git si fermano durante il passaggio, così Portainer non può riaccendere il vecchio stack. |
 | `migration.checks.recreate.agent` | The Ferryway agent recreates the stack on the new node. | L'agente di Ferryway ricrea lo stack sul nuovo nodo. |
 | `migration.steps.updates` | Pause Git updates | Ferma gli aggiornamenti da Git |
 | `migration.updates.pending` | Git updates are still paused: Portainer did not answer. Ferryway tries again every 2 minutes. | Gli aggiornamenti da Git sono ancora fermi: Portainer non risponde. Ferryway riprova ogni 2 minuti. |
-| `migration.failures.updates_not_suspended` | Portainer did not pause the Git updates of this stack. Nothing was stopped. | Portainer non ha fermato gli aggiornamenti da Git di questo stack. Nulla è stato fermato. |
-| `migration.failures.portainer_migrate_failed` | Portainer could not move its stack. The stack runs on the new node as before; the old one is untouched. Confirm again later. | Portainer non è riuscito a spostare il suo stack. Lo stack gira sul nuovo nodo come prima; quello vecchio è intatto. Conferma di nuovo più tardi. |
-| `migration.failures.portainer_record_pending` | The stack runs on the new node, but Portainer still lists it on the old one. A new attempt stops it once more. | Lo stack gira sul nuovo nodo, ma Portainer lo elenca ancora sul vecchio. Un nuovo tentativo lo ferma un'altra volta. |
-| `migration.confirm.secondStop` | The stack stops once more while Portainer moves it. | Lo stack si ferma un'altra volta mentre Portainer lo sposta. |
+| `migration.updates.record` (no `kinds`) | Portainer still shows this stack as it was during the switch. Ferryway tries again every 2 minutes. | Portainer mostra ancora lo stack com'era durante il passaggio. Ferryway riprova ogni 2 minuti. |
+| `migration.failures.updates_not_suspended` | Portainer did not pause the Git updates of this stack, so the switch did not go on. | Portainer non ha fermato gli aggiornamenti da Git di questo stack, quindi il passaggio non è proseguito. |
+| `migration.failures.portainer_stack_changed` | The stack was changed or moved in Portainer meanwhile. Ferryway left it alone. | Nel frattempo lo stack è stato cambiato o spostato in Portainer. Ferryway non l'ha toccato. |
 
 `no_portainer` texts are removed from both catalogs. A stack recreated on a Docker node keeps the
 labels Portainer's Compose gave it, so the stack page's `portainer_hint` ("looks like a Portainer
 stack, but no registered instance matches it") would be wrong there: hide it when the stack's
-last node change is a migration.
+last node change is a migration (next piece).
 
 ## 1.8 Tests
 
-Unit (`central/tests/`, with `fake_portainer.py` extended by `migrate`, `associate`, `git`, a
-`Status`, and a `migrate` that ends late):
+Unit (`central/tests/`). `fake_portainer.py` has `MovingPortainer`: both versions, webhook and polling
+that really start the stack, a `start` that ends late and overwrites the record. `moving_fixtures.py`
+ties it to the fake agents, and **every** test there fails if the stack runs on two nodes at any moment,
+a record is associated during a start, or a `DELETE` names an environment that is not the record's.
 
-- `test_migration_routes.py`: `choose` for the matrix, Portainer down on each side, unsupported
-  version, two instances.
-- `test_migration_portainer_confirm.py`: happy path; every row of the answer table; the way back, and
-  the way back failing; central restart at each step; nothing stopped when `recheck` fails; old
-  volumes removed only after `health`; **no `DELETE` whose environment is not the record's** (the
-  fake fails the test on one); the matching run in `cleaning` leaves the stack linked.
-- `test_portainer_updates.py`: both API shapes (`GitSourceId` present or not), environment values
-  sent back whole, saved value sealed and cleared, webhook id absent from logs, audit, errors.
+- `test_migration_routes.py`: `choose`, the matrix, Portainer down, two instances.
+- `test_portainer_updates.py`, `test_restore_updates.py`: 1.3, in a migration and in a restore.
+- `test_migration_move.py`: 1.6, restart and silent Portainer at each step included.
 - `test_migration_revision.py`: 0014 up and down on SQLite and PostgreSQL.
 
 End to end (`tests/e2e/migration.py`, both Portainer lines through `FW_PORTAINER_VERSION`):
@@ -392,7 +339,7 @@ End to end (`tests/e2e/migration.py`, both Portainer lines through `FW_PORTAINER
 | R2 | Docker → Portainer: appears as a Portainer stack, runs, old files kept on the old node |
 | R3 | Portainer → Docker, and "back to the old node" from there |
 | R4 | same instance: a Git stack with a webhook. **A push and a webhook call between the stop and C6, and again before the confirmation: no start event on the old node**, old container ids unchanged. After the confirmation: same Portainer id, Git link and webhook on the new environment, record active, data written on the new node before the confirmation still there, a push redeploys on the new node only |
-| R5 | R4 with a failing health check in the switch (the same old containers run again and the webhook works there), and a `migrate` that fails at the confirmation (a port taken in between): the way back brings the stack up on the new node, old volumes untouched, a second confirmation succeeds |
+| R5 | R4 with a failing health check, and with a port taken on the new node so that Portainer's `start` fails: the same old containers run again, the record is on the old environment and active, the webhook works there |
 | R6 | two instances (a second Portainer CE in node F's engine): new stack there, old record deleted only after the confirmation |
 
 R4 needs a small Git server in the test network: `spikes/phase2/portainer/gitserver.sh` shows one.
@@ -627,29 +574,9 @@ builder must keep the suspension of 1.3 and the matrix of 1.4.
 
 # Owner questions (defaults adopted)
 
-1. **Quando usare la chiamata di migrazione di Portainer.** Avvia il nuovo stack e cancella subito i
-   vecchi container: usata al passaggio contrasta con «il vecchio stack resta intatto fino alla
-   conferma». Default: si usa **alla conferma finale** (fino ad allora c'è uno stack provvisorio).
-   Rispetta tutte le regole, ma lo stack si ferma una seconda volta e ciò che i container hanno
-   scritto fuori dai volumi dopo il passaggio si perde. **Alternativa consigliata:** altre due
-   chiamate di Portainer, `associate` e `start`, già al passaggio: stesso risultato (stesso stack,
-   Git, webhook, permessi), un solo fermo, nulla perso. Funziona su 2.39.9 e 2.45.5, ma Portainer
-   documenta `associate` per gli stack «orfani»: va riprovata a ogni nuova versione. Passo
-   all'alternativa, sì o no?
-2. **Aggiornamenti automatici da Git durante la migrazione.** Un webhook o il controllo periodico
-   di Portainer riaccende il vecchio stack fermo (provato). Default: Ferryway li sospende prima del
-   fermo e li rimette alla fine; se Portainer non li sospende, il passaggio non parte.
-3. **Stesso problema nel ripristino su un altro nodo (fase 1).** Default: stessa sospensione anche
-   lì, in questo lavoro.
-4. **Da Portainer a un nodo Docker.** Default: l'agente ricrea lo stack dalla descrizione di Docker
-   (giallo da accettare); il file Compose resta scaricabile da Ferryway. Alternativa: scrivere
-   file Compose e `.env` (con le password in chiaro) in una cartella del nodo.
-5. **Tra due Portainer diversi** nessuna chiamata sposta lo stack: si perdono collegamento Git,
-   webhook, aggiornamenti automatici e permessi. Default: giallo da accettare con l'elenco.
-6. **Alla conferma Portainer non riesce a spostare lo stack.** Default: Ferryway rimette da solo lo
-   stack provvisorio sul nuovo nodo e avvisa; il vecchio resta intatto e la conferma si ripete. Se
-   neanche quello parte: avviso critico, e il vecchio nodo non riparte da solo (i suoi dati sono
-   fermi al passaggio).
+Points 1 to 6 were about the routes. The owner answered them on 22 Dec (top of Part 1); point 6 fell
+with the migrate call.
+
 7. **Backup della configurazione di Portainer: attivo da solo?** Default: sì per ogni istanza, ogni
    giorno alle 04:00, su tutte le destinazioni attive, conservazione 7 giorni, 4 settimane, 6 mesi.
    Un orario perso si recupera all'avvio del centrale (non ferma nulla).

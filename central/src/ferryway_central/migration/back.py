@@ -36,7 +36,7 @@ from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Component, ComponentKind, Operation, OperationStatus, Stack
 from ferryway_central.db.models_migration import MigrationState, StackMigration
 from ferryway_central.db.models_operations import BackupCopy, LockResource, StepState
-from ferryway_central.migration import guard
+from ferryway_central.migration import guard, move
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.restores import model as rm
@@ -147,6 +147,7 @@ async def next_step(svc: "MigrationService", mid: UUID, step: str) -> bool:
         policies, stopped = mig.previous_policies or [], mig.stopped_containers or []
         key, origin_key = stack.key, mig.expected_key or stack.key
         items = list(mig.items)
+        moves = mig.recreate_route == move.ROUTE
         max_down = stack.max_downtime_minutes
         copy_id = bag.get("return_copy_id")
         copy = await db.get(BackupCopy, UUID(str(copy_id))) if copy_id else None
@@ -201,6 +202,11 @@ async def next_step(svc: "MigrationService", mid: UUID, step: str) -> bool:
         if lost and svc._connected(target):
             # It came back meanwhile, maybe with the stack running: the ordinary return.
             return await svc._fail(mid, "arrival_back", step="switch_back")
+        if moves and not await move.back_to_origin(svc, mid):
+            # Portainer does not say that the stack is on the old environment again.
+            if lost:
+                return await svc._fail(mid, "portainer_unavailable", step="switch_back")
+            return await undo(svc, mid, "portainer_unavailable", "switch_back")
         return await switch_back(svc, mid, lost=lost)
     if step == "start_old":
         if lost and svc._connected(target) and not await _quiet(svc, target, key):
@@ -524,10 +530,15 @@ async def _way_next(svc: "MigrationService", mid: UUID) -> bool:
             health = max(30, stack.health_timeout_minutes * 60)
             state = bag.get("return_state") or {}
             hold = str(bag.get("return_stop") or "")
+            moves = mig.recreate_route == move.ROUTE
             await db.commit()
     if moved:
         svc._configuration_changed()
         return True
+    if moves:
+        # Best effort: nothing starts by itself from an inactive record without updates, and the
+        # confirmation puts it on the new environment again (``updates``).
+        await move.on_to_arrival(svc, mid)
     await svc._new_child(
         mid,
         rm.TYPE_STACK_START,

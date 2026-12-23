@@ -275,6 +275,11 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
     elif route == "portainer" and f.get("old_in_portainer"):
         for what in f.get("lost") or [None]:
             rows.add("recreate", "portainer_new_stack", YELLOW, what)
+    elif route == "portainer_move":
+        rows.add("recreate", "portainer_move", GREEN)
+    for what in f.get("lost") or []:
+        if what in ("webhook", "updates"):
+            rows.add("recreate", "updates_suspended", GREEN, what)
     if f.get("drift"):
         rows.add("recreate", "definition_drift", YELLOW)
     if f.get("stack_check") in ("unsafe_setting", "stack_exists"):

@@ -20,13 +20,13 @@ from ferryway_central.db.models_restore import StackKeyClaim
 from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import migration_seed
-from tests.fake_portainer import WEBHOOK
+from tests.fake_portainer import WEBHOOK, stack_record
 from tests.migration_fixtures import snap
 from tests.migration_seed import go_on, seed, seed_running
 from tests.moving_fixtures import World
 from tests.stage6 import call, runtime_of
 from tests.test_migration_flow import Env, c, env, pump  # noqa: F401  (fixtures)
-from tests.test_migration_routes import change, confirmed
+from tests.test_migration_routes import change, confirmed, second_instance
 
 LINES = pytest.mark.parametrize("version", ["2.39.9", "2.45.5"])
 
@@ -308,3 +308,41 @@ def test_a_stack_without_updates_is_left_alone(env: Env) -> None:
         go_on(env, mid)
         settled(env, w, mid, "rolled_back", None)
         assert w.p.calls == [] and env.get(mid)["updates"] is None
+
+
+@pytest.mark.parametrize("back", [True, False])
+def test_a_portainer_silent_before_the_create_is_not_a_yes(
+    env: Env, monkeypatch: pytest.MonkeyPatch, back: bool
+) -> None:
+    monkeypatch.setattr(updates, "SILENT_PAUSE", 0.2)
+    monkeypatch.setattr(updates, "SILENT", timedelta(seconds=20 if back else 1))
+    with ExitStack() as stack:
+        w = World(env, stack)
+        mid = seed_running(env, w.n, "recreate", **w.seeded())
+        w.p.running = set()
+        w._show(1)
+        suspended(env, w, mid)
+        w.p.fake.down = True
+        asked = len(w.p.fake.requests)
+        go_on(env, mid)
+        if back:
+            pump(w.n.agents, lambda: len(w.p.fake.requests) > asked + 2, 20)
+            w.p.fake.down = False
+            pump(w.n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
+            assert w.runs_on == {2}
+        else:
+            pump(w.n.agents, lambda: env.state(mid) == "rolled_back", 40)
+            assert env.get(mid)["failure_reason"] == "portainer_unavailable"
+            assert w.runs_on == {1} and not w.n.b.of_type("restore.stack.recreate")
+
+
+def test_another_instance_is_not_asked_to_pause(env: Env) -> None:
+    with ExitStack() as stack:
+        w = World(env, stack)
+        other = second_instance(env, w.p, w.n.na)
+        other.fake.stacks = [stack_record(5, "example", 1)]
+        mid = seed_running(env, w.n, "updates", **w.seeded())
+        go_on(env, mid)
+        pump(w.n.agents, lambda: env.state(mid) == "precopied", 40)
+        assert env.get(mid)["failure_reason"] == "updates_not_suspended"
+        assert w.runs_on == {1} and w.p.calls == [] and other.fake.requests == []

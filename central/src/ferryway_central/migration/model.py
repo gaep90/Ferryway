@@ -167,6 +167,7 @@ FAILURE_REASONS = frozenset(
         "recreate_failed",
         "portainer_unavailable",
         "portainer_ambiguous",
+        "portainer_stack_changed",
         "not_healthy",
         "rollback_blocked",
         "origin_not_healthy",

@@ -1701,6 +1701,10 @@ class RestoreService(ChildLifecycle):
             await self._new_child(restore_id, m.TYPE_STACK_START, r.target_node_id, params)
             return False
         if step == "recreate":
+            if r.origin_action != OriginAction.UNREACHABLE.value and (
+                not await updates.surely_suspended(self.runtime, Restore, restore_id, asyncio.sleep)
+            ):
+                return await self._fail_path(restore_id, "updates_not_suspended", step_failed=True)
             await self._patch(restore_id, recreate_attempted=True)
             if r.recreate_route == "portainer":
                 return await self._portainer_create(restore_id)

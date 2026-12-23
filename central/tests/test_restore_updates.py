@@ -3,6 +3,7 @@
 (design of the phase 2 routes, 1.3). Every value is invented."""
 
 from contextlib import ExitStack
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from sqlalchemy import select, update
 
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models_restore import Restore, StackKeyClaim
+from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests.fake_portainer import WEBHOOK, MovingPortainer, git_stack
@@ -194,4 +196,55 @@ def test_a_blocked_rollback_keeps_them_paused_until_start_anyway(env: Env) -> No
             env, o.agents, f"/api/v1/restores/{rid}/start-anyway", {"name": "example"}
         )
         assert r.status_code == 202, r.text
+        pump(o.agents, lambda: o.state() == "restored")
+
+
+@pytest.mark.parametrize("fault", ["written_again", "silent"])
+def test_updates_that_may_be_on_again_stop_the_recreate(
+    env: Env, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    monkeypatch.setattr(updates, "SILENT_PAUSE", 0.2)
+    monkeypatch.setattr(updates, "SILENT", timedelta(seconds=1))
+    with ExitStack() as stack:
+        o = Old(env, stack)
+
+        def restored(op: pb.Operation) -> Any:
+            record = o.p.record(5)
+            assert record is not None
+            if fault == "silent":
+                o.p.fake.down = True
+            else:
+                # A redeploy that had begun before the pause ends now.
+                record["AutoUpdate"] = {"Webhook": WEBHOOK, "Interval": ""}
+                o.p.git_status = 500
+            return default_answer(op)
+
+        o.b.answers["restore.data"] = restored
+        _rid, body = o.run()
+        assert body["failure_reason"] == "updates_not_suspended", body
+        assert o.a.of_type("stack.start") and not o.b.of_type("restore.stack.recreate")
+        o.p.fake.down, o.p.git_status = False, 200
+        env.c.advance(seconds=121)
+        pump(o.agents, lambda: o.state() == "restored")
+
+
+def test_a_restart_of_the_central_puts_them_back(env: Env) -> None:
+    with ExitStack() as stack:
+        o = Old(env, stack)
+        restores = runtime_of(env.client).restores
+        assert restores is not None
+        recovered: list[bool] = []
+
+        def failed(_op: pb.Operation) -> pb.OperationResult:
+            assert o.state() == "suspended"
+            call(env.client, restores.recover)
+            recovered.append(True)
+            return pb.OperationResult(
+                outcome=pb.OPERATION_OUTCOME_FAILED,
+                restore_data=pb.RestoreDataResult(failure=pb.RESTORE_FAILURE_RESTIC),
+            )
+
+        o.b.answers["restore.data"] = failed
+        _rid, body = o.run()
+        assert recovered and body["run_state"] == "failed", body
         pump(o.agents, lambda: o.state() == "restored")

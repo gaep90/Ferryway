@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ferryway_central import audit
 from ferryway_central.clock import utcnow
 from ferryway_central.db.engine import read_session
-from ferryway_central.db.models import Node, PortainerInstance, PortainerMatch
+from ferryway_central.db.models import Node, PortainerInstance, PortainerMatch, Stack
 from ferryway_central.db.models_migration import MigrationState, StackMigration
 from ferryway_central.db.models_restore import ClaimKind, Restore, StackKeyClaim
 from ferryway_central.portainer.client import (
@@ -45,10 +45,16 @@ PENDING = "restore_pending"
 RESTORED = "restored"
 DROPPED = "dropped"
 
+PORTAINER_MOVE = "portainer_move"
+"""The route (``migration.routes``) where the stack stays the same one on the new node."""
 COLUMN = "origin_auto_update"
 RETRY = timedelta(minutes=2)
 DEPLOY_WAIT = timedelta(minutes=2)
 """How long a redeploy that Portainer had already started may take before the suspension."""
+
+SILENT = timedelta(minutes=3)
+"""How long Portainer may be silent right before the new stack is created."""
+SILENT_PAUSE = 3.0
 
 Row = StackMigration | Restore
 Model = type[StackMigration] | type[Restore]
@@ -74,6 +80,8 @@ class Place:
     endpoint: int
     stack_id: int
     project: str
+    also: tuple[int, ...] = ()
+    """The other environment of a move: the record may still be there."""
 
 
 async def _load(db: AsyncSession, model: Model, row_id: UUID, *, lock: bool = False) -> Row | None:
@@ -89,10 +97,12 @@ def view(row: Row) -> dict[str, Any] | None:
     """The API's ``updates``."""
     if row.updates_state is None:
         return None
+    if not bag_of(row).get("kinds") and row.updates_state != PENDING:
+        return None  # a move notes only where the record belongs, until that is missing
     return {"state": row.updates_state, "kinds": list(bag_of(row).get("kinds") or [])}
 
 
-def _same_name(a: str, b: str) -> bool:
+def same_name(a: str, b: str) -> bool:
     return a.lower() == b.lower()
 
 
@@ -124,6 +134,10 @@ async def _home(db: AsyncSession, row: Row) -> UUID | None:
     """The node the stack belongs to, for Portainer."""
     if isinstance(row, Restore):
         return row.source_node_id
+    if row.recreate_route == PORTAINER_MOVE:
+        stack = await db.get(Stack, row.stack_id)
+        if stack is not None and stack.node_id == row.target_node_id:
+            return row.target_node_id
     return row.origin_node_id
 
 
@@ -134,13 +148,15 @@ async def place_of(db: AsyncSession, runtime: Runtime, row: Row) -> Place | None
     found = await access_on(db, runtime, await _home(db, row), UUID(str(bag["instance"])))
     if found is None:
         return None
-    return Place(found[0], found[1], int(bag["stack"]), str(bag.get("project") or ""))
+    move = (row.result or {}).get("move") or {}
+    also = tuple(int(move[k]) for k in ("old", "new") if move.get(k) is not None)
+    return Place(found[0], found[1], int(bag["stack"]), str(bag.get("project") or ""), also)
 
 
 def ours(record: RawStack, place: Place, *also: int) -> bool:
     """The record is this stack: its name, on the environment expected (or one of ``also``)."""
     stack = record.stack
-    return _same_name(stack.name, place.project) and stack.endpoint_id in (place.endpoint, *also)
+    return same_name(stack.name, place.project) and stack.endpoint_id in (place.endpoint, *also)
 
 
 # --- suspend -------------------------------------------------------------------------------------
@@ -308,6 +324,20 @@ async def still_suspended(runtime: Runtime, model: Model, row_id: UUID) -> bool 
         return None if err.code in ("unreachable", "timeout") else False
 
 
+async def surely_suspended(
+    runtime: Runtime, model: Model, row_id: UUID, pause: Callable[[float], Any]
+) -> bool | None:
+    """:func:`still_suspended`, asked for up to ``SILENT`` while Portainer does not answer.
+    None is not a yes: the new stack is not created."""
+    waited = 0.0
+    while True:
+        found = await still_suspended(runtime, model, row_id)
+        if found is not None or waited >= SILENT.total_seconds():
+            return found
+        await pause(SILENT_PAUSE)
+        waited += SILENT_PAUSE
+
+
 # --- put back ------------------------------------------------------------------------------------
 
 
@@ -365,12 +395,12 @@ async def _tried(runtime: Runtime, model: Model, row_id: UUID, outcome: str) -> 
 
 async def _put_back(client: PortainerClient, place: Place, saved: dict[str, Any]) -> str:
     record = await client.raw_stack(place.stack_id)
-    if not ours(record, place):
+    if not ours(record, place, *place.also):
         return DROPPED  # another stack has the number, or somebody moved this one
     if record.stack.status == STACK_DEPLOYING:
         return PENDING
     wanted = STACK_ACTIVE if saved.get("active", True) else STACK_INACTIVE
-    if record.stack.status != wanted:
+    if record.stack.status != wanted or record.stack.endpoint_id != place.endpoint:
         await client.associate_stack(place.stack_id, place.endpoint, running=wanted == STACK_ACTIVE)
         record = await client.raw_stack(place.stack_id)
     auto = dict(saved.get("auto") or {})
@@ -407,8 +437,9 @@ async def _next_state(db: AsyncSession, row: Row) -> str:
     if isinstance(row, StackMigration):
         if row.state in _BETWEEN:
             return SUSPENDED
-        # Closed: Portainer's old stack is deleted, or left stopped on the old node for good.
-        return DROPPED if row.state == MigrationState.CLOSED.value else PENDING
+        if row.state == MigrationState.CLOSED.value and row.recreate_route != PORTAINER_MOVE:
+            return DROPPED  # Portainer's old stack is deleted, or stays stopped for good
+        return PENDING
     if row.switched_at is None:
         # Not while the stack may run on the new node: "start anyway" decides there.
         blocked = (row.result or {}).get("updates_blocked")
@@ -487,7 +518,9 @@ __all__ = [
     "place_of",
     "put_back",
     "retry_now",
+    "same_name",
     "still_suspended",
+    "surely_suspended",
     "suspend",
     "view",
 ]

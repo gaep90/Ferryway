@@ -47,6 +47,7 @@ from ferryway_central.db.models import (
     StackKind,
     StackStatus,
 )
+from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.inventory.apply import working_dir
 from ferryway_central.operations.dispatcher import OperationRefusedError
 from ferryway_central.portainer.client import (
@@ -406,7 +407,11 @@ class PortainerSync:
             if only is not None:
                 query = query.where(Stack.id == only)
             stacks = list(await db.scalars(query))
+            moving = await self._moving(db, [s.id for s in stacks])
             for stack in stacks:
+                if stack.id in moving:
+                    result[stack.id] = (stack.portainer_stack_id is not None, False)
+                    continue
                 comps = list(
                     await db.scalars(select(Component).where(Component.stack_id == stack.id))
                 )
@@ -435,6 +440,20 @@ class PortainerSync:
                 result[stack.id] = (match is not None, changed)
             await db.commit()
         return result
+
+    @staticmethod
+    async def _moving(db: AsyncSession, stack_ids: list[UUID]) -> set[UUID]:
+        """Stacks whose Portainer record a migration has on another environment than the
+        stack's node, or may have: their match is not judged until it is put right."""
+        return set(
+            await db.scalars(
+                select(StackMigration.stack_id).where(
+                    StackMigration.stack_id.in_(stack_ids),
+                    StackMigration.recreate_route == "portainer_move",
+                    StackMigration.updates_state.in_(("suspended", "restore_pending")),
+                )
+            )
+        )
 
     @staticmethod
     async def _stack_place(db: AsyncSession, stack_id: UUID) -> tuple[Stack, Node | None] | None:

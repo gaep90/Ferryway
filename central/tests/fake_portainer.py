@@ -370,7 +370,7 @@ class MovingPortainer(CreatingPortainer):
         self.start = "ok"
         """``ok``; ``fail`` (compose up fails: HTTP 500, half-made containers); ``refused`` (no
         connection); ``late`` (no answer; the start goes on until :meth:`end_start`);
-        ``proxy`` (as ``late``, with a 504 of a proxy); ``unhealthy``."""
+        ``proxy`` (as ``late``, with a 504 of a proxy); ``conflict`` (its checks refuse)."""
         self.pending: dict[str, Any] | None = None
         self.on_start: Any = lambda _endpoint: None
 
@@ -480,7 +480,10 @@ class MovingPortainer(CreatingPortainer):
         if any(sid == record["Id"] for sid, _ in self.running):
             self.violations.append("start while the stack runs")
         if record["Status"] == 1 or (self.new_line and record["Status"] in (3, 4)):
-            return httpx.Response(409 if self.new_line else 400, json={"message": "not possible"})
+            code = 409 if self.new_line else 400
+            return httpx.Response(code, json={"message": "no", "details": "x"})
+        if self.start == "conflict":
+            return httpx.Response(409, json={"message": "already running", "details": "x"})
         if self.start in ("late", "proxy"):
             self.pending = {"Id": record["Id"], "EndpointId": where}
             if self.start == "proxy":
@@ -489,7 +492,7 @@ class MovingPortainer(CreatingPortainer):
         if self.start == "fail":
             if self.new_line:
                 record["Status"] = 4
-            return httpx.Response(500, json={"message": "Unable to start stack", "details": "x"})
+            return httpx.Response(500, json={"message": "Unable to start", "details": "x"})
         record["Status"] = 1
         self._run(record)
         return httpx.Response(200, json=record)
