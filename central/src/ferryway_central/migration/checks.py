@@ -212,6 +212,9 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
       (``plan.own_images``);
     - ``names_taken`` (claims of other stacks, Portainer stack names: names);
     - ``route``, ``route_reason``, ``drift`` (bool), ``stack_check`` (failure code or None);
+    - ``arrival_docker`` (the arrival node is in no Portainer), ``old_in_portainer`` (the old
+      stack is a Portainer stack), ``portainer_changed`` (Portainer has it on another
+      environment or under another name), ``lost`` (``routes.lost``);
     - ``platforms`` (origin, arrival); ``system_binds`` (paths on the system list);
       ``file_binds`` (bind sources that are a single file).
     """
@@ -257,10 +260,21 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
         rows.add("items", "changed", YELLOW, name)
     _agent_rows(rows, f)
     route = f.get("route")
+    if f.get("portainer_changed"):
+        rows.add("recreate", "portainer_changed", RED)
     if route in ("agent_compose", "agent_description"):
-        rows.add("recreate", "agent_route", YELLOW, reason=f.get("route_reason") or route)
+        if f.get("old_in_portainer"):
+            for what in f.get("lost") or [None]:
+                rows.add("recreate", "leaves_portainer", YELLOW, what)
+        if f.get("arrival_docker"):
+            rows.add("recreate", "agent", GREEN)
+        else:
+            rows.add("recreate", "agent_route", YELLOW, reason=f.get("route_reason") or route)
         if route == "agent_description":
             rows.add("recreate", "definition_docker", YELLOW)
+    elif route == "portainer" and f.get("old_in_portainer"):
+        for what in f.get("lost") or [None]:
+            rows.add("recreate", "portainer_new_stack", YELLOW, what)
     if f.get("drift"):
         rows.add("recreate", "definition_drift", YELLOW)
     if f.get("stack_check") in ("unsafe_setting", "stack_exists"):

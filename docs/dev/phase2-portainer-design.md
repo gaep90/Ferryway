@@ -28,6 +28,19 @@ Two builders can start from it: **builder 1** Part 1 (migration routes), **build
 
 # Part 1 – Migration routes
 
+**Owner's answers of 22 Dec** (they replace the defaults this part was first written with):
+
+- two environments of one Portainer: `associate` and `start` at the switch (route `portainer_move`,
+  1.6), not `migrate`: one stop, nothing lost, no second stop at the confirmation;
+- Git updates are suspended before the stop and put back at the end, in a migration and in the
+  restore on another node; if they cannot be suspended, nothing is stopped;
+- from Portainer to a Docker node the agent recreates the stack from the Docker description
+  (yellow), and no Compose file is written on the node;
+- two different Portainer instances: a new stack, with what is lost in a yellow row.
+
+**Built in the central:** the gates and the choice of the route (`migration/routes.py`, tests in
+`test_migration_routes.py`).
+
 ## 1.1 What Portainer's migrate call does
 
 `POST /api/stacks/{id}/migrate` with `{EndpointID, SwarmID?, Name?}`. Portainer documents it as

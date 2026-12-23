@@ -48,6 +48,7 @@ from ferryway_central.db.models import (
     PortainerInstance,
     PortainerMatch,
     Stack,
+    StackKind,
     StackStatus,
 )
 from ferryway_central.db.models_destinations import GrantMode, Repository, RepositoryStatus
@@ -66,7 +67,7 @@ from ferryway_central.db.models_operations import (
 from ferryway_central.db.models_restore import ClaimKind, StackKeyClaim, StackNodeHistory
 from ferryway_central.definitions import bundle as bundles
 from ferryway_central.inventory.plain import plain
-from ferryway_central.migration import arrival, back, guard, images, left, specs
+from ferryway_central.migration import arrival, back, guard, images, left, routes, specs
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
@@ -447,19 +448,14 @@ class MigrationService(ChildLifecycle):
             return "revoked"
         if node.status != NodeStatus.ACTIVE.value:
             return "revoked"
-        if (
-            node.portainer_instance_id is None
-            or node.portainer_match != PortainerMatch.MATCHED.value
-        ):
-            return "no_portainer"
         if not self._connected(node.id):
             return "unreachable"
-        inst = await db.get(PortainerInstance, node.portainer_instance_id)
-        if inst is None:
-            return "no_portainer"
-        if inst.last_error and (inst.last_ok_at is None):
-            return "portainer_down"
         return None
+
+    @staticmethod
+    def _portainer_down(inst: PortainerInstance | None) -> bool:
+        """The instance never answered."""
+        return inst is None or bool(inst.last_error and inst.last_ok_at is None)
 
     async def _migratable(self, db: AsyncSession, stack: Stack | None) -> str | None:
         if (
@@ -470,9 +466,10 @@ class MigrationService(ChildLifecycle):
             return "missing"
         if await bundles.latest(db, stack.id) is None:
             return "no_definition"
-        origin = await db.get(Node, stack.node_id)
-        if origin is None or origin.portainer_instance_id is None:
-            return "no_portainer"
+        if stack.portainer_instance_id is not None and self._portainer_down(
+            await db.get(PortainerInstance, stack.portainer_instance_id)
+        ):
+            return "portainer_down"
         if await db.scalar(
             select(StackMigration.id).where(
                 StackMigration.stack_id == stack.id, StackMigration.state.notin_(FINAL_STATES)
@@ -488,6 +485,7 @@ class MigrationService(ChildLifecycle):
                 raise MigrationRefusedError("stack not found", code="not_found", status=404)
             reason = await self._migratable(db, stack)
             origin = await db.get(Node, stack.node_id)
+            bundle = await self._bundle(db, stack.id)
             out = []
             for node in await db.scalars(
                 select(Node)
@@ -497,15 +495,22 @@ class MigrationService(ChildLifecycle):
                 inst = (
                     await db.get(PortainerInstance, node.portainer_instance_id)
                     if node.portainer_instance_id
+                    and node.portainer_match == PortainerMatch.MATCHED.value
                     else None
                 )
+                route = routes.choose(
+                    bundle,
+                    stack.kind,
+                    old_in_portainer=stack.portainer_stack_id is not None,
+                    arrival=inst.id if inst is not None else None,
+                ).route
                 why: str | None = None
                 if node.status != NodeStatus.ACTIVE.value:
                     why = "revoked"
                 elif not self._connected(node.id):
                     why = "not_connected"
-                elif inst is None or node.portainer_match != PortainerMatch.MATCHED.value:
-                    why = "no_portainer"
+                elif route in routes.IN_PORTAINER and self._portainer_down(inst):
+                    why = "portainer_down"
                 elif self._too_old(node):
                     why = "agent_too_old"
                 elif (
@@ -530,8 +535,10 @@ class MigrationService(ChildLifecycle):
                         "agent_version": node.agent_version,
                         "eligible": why is None,
                         "reason": why,
+                        "route": route if route in routes.IN_PORTAINER else "agent",
                     }
                 )
+            del bundle
         return {"migratable": {"ok": reason is None, "reason": reason}, "targets": out}
 
     async def create(
@@ -896,8 +903,9 @@ class MigrationService(ChildLifecycle):
         self.kick_child(op_id)
 
     async def _route(self, mid: UUID) -> dict[str, Any]:
-        """The recreate route and, on the Portainer route, whether a stack of that name exists
-        on the arrival environment (asked outside any transaction)."""
+        """The recreate route (:mod:`~ferryway_central.migration.routes`), what Portainer says
+        of the old stack, and whether a stack of that name exists on the arrival environment.
+        Portainer is asked outside any transaction, and only when this migration needs it."""
         from ferryway_central.portainer.client import PortainerError
 
         async with self.runtime.session_factory() as db:
@@ -906,21 +914,63 @@ class MigrationService(ChildLifecycle):
                 return {}
             stack = await db.get(Stack, mig.stack_id)
             bundle = await self._bundle(db, mig.stack_id)
-            found = await self._portainer_of(db, mig.target_node_id)
-        possible, why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
-        name = str(body["name"]) if body else None
-        del body
-        if not possible or not name:
-            return {"route": rplan.agent_route(bundle), "route_reason": why}
-        out: dict[str, Any] = {"route": "portainer", "route_reason": None}
-        if found is not None and self.runtime.portainer is not None:
-            access, endpoint = found
+            target = await db.get(Node, mig.target_node_id)
+            origin = await db.get(Node, mig.origin_node_id)
+            matched = target is not None and target.portainer_match == PortainerMatch.MATCHED.value
+            choice = routes.choose(
+                bundle,
+                stack.kind if stack else "compose",
+                old_in_portainer=mig.origin_portainer_stack_id is not None,
+                arrival=target.portainer_instance_id if target is not None and matched else None,
+            )
+            del bundle
+            old_id = mig.origin_portainer_stack_id
+            if await arrival.other_instance(
+                db, mig.origin_node_id, mig.origin_portainer_instance_id
+            ):
+                old_id = None  # nothing is asked of the Portainer that manages the node now
+            old = await self._portainer_of(db, mig.origin_node_id) if old_id else None
+            found = (
+                await self._portainer_of(db, mig.target_node_id)
+                if choice.route in routes.IN_PORTAINER
+                else None
+            )
+            project = (mig.expected_key or "").split(":", 1)[-1]
+            names = (origin.name if origin else "origin", target.name if target else "arrival")
+        out: dict[str, Any] = {
+            "route": choice.route,
+            "route_reason": choice.reason,
+            "arrival_docker": not matched,
+            "old_in_portainer": mig.origin_portainer_stack_id is not None,
+        }
+        down: list[str] = []
+        if old_id is not None:
             try:
+                if old is None or self.runtime.portainer is None:
+                    raise PortainerError("no Portainer on this node", code="unreachable")
+                access, endpoint = old
                 async with self.runtime.portainer.client(access) as client:
-                    if any(st.name == name for st in await client.stacks(endpoint)):
-                        out["portainer_taken"] = name
+                    record = await client.stack(old_id)
+                if record.endpoint_id != endpoint or not arrival.same_name(record.name, project):
+                    out["portainer_changed"] = True
+                out["lost"] = routes.lost(record)
+            except PortainerError as err:
+                if err.code != "not_found":
+                    down.append(names[0])
+        if choice.route in routes.IN_PORTAINER:
+            try:
+                if found is None or self.runtime.portainer is None:
+                    raise PortainerError("no Portainer on this node", code="unreachable")
+                access, endpoint = found
+                async with self.runtime.portainer.client(access) as client:
+                    if any(
+                        arrival.same_name(st.name, choice.name or "")
+                        for st in await client.stacks(endpoint)
+                    ):
+                        out["portainer_taken"] = choice.name
             except PortainerError:
-                out["portainer_unreachable"] = True
+                down.append(names[1])
+        out["portainer_down"] = down
         return out
 
     async def _facts(
@@ -943,6 +993,7 @@ class MigrationService(ChildLifecycle):
                 nodes.append((problem, node.name if node else role))
         if mig.origin_node_id == mig.target_node_id:
             nodes.append(("same_node", target.name if target else "arrival"))
+        nodes += [("portainer_down", name) for name in (extra or {}).get("portainer_down") or []]
         f["nodes"] = nodes
         f["agent_too_old"] = sorted(
             {n.name for n in (origin, target) if n is not None and self._too_old(n)}
@@ -1042,6 +1093,8 @@ class MigrationService(ChildLifecycle):
         route = dict(extra or {})
         f["route"] = route.get("route")
         f["route_reason"] = route.get("route_reason")
+        for fact in ("arrival_docker", "old_in_portainer", "portainer_changed", "lost"):
+            f[fact] = route.get(fact)
         if route.get("portainer_taken"):
             taken.append(f"portainer:{route['portainer_taken']}")
         mig.recreate_route = f["route"]
@@ -2933,6 +2986,11 @@ class MigrationService(ChildLifecycle):
         stack.node_id, stack.key = node_id, key
         stack.status = StackStatus.PRESENT.value
         stack.portainer_instance_id, stack.portainer_stack_id = portainer
+        if portainer[1] is not None:
+            stack.kind = StackKind.PORTAINER.value
+        elif stack.kind == StackKind.PORTAINER.value:
+            # A node outside Portainer is never matched again: nothing else would say it.
+            stack.kind = StackKind.COMPOSE.value
         db.add(
             StackNodeHistory(
                 stack_id=stack.id,

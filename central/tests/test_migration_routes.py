@@ -1,0 +1,291 @@
+# ruff: noqa: F811  (the flow tests' fixtures are imported by name)
+"""Between which nodes a stack can migrate and how it is created there (design of the phase 2
+routes, 1.4): Docker and Portainer nodes in every combination, one or two Portainer instances, a
+Portainer that does not answer. Every value is invented."""
+
+from contextlib import ExitStack
+from typing import Any
+from uuid import UUID
+
+import httpx2 as httpx
+import pytest
+from sqlalchemy import select, update
+
+from ferryway_central.db.models import Node, PortainerInstance, Stack
+from ferryway_central.db.models_migration import StackMigration
+from ferryway_central.ids import uuid7
+from ferryway_central.migration import routes
+from ferryway_central.portainer.client import parse_stack
+from tests import inventory_fixtures as fx
+from tests.fake_portainer import CreatingPortainer, stack_record
+from tests.migration_seed import seed
+from tests.stage6 import call, runtime_of
+from tests.test_migration_flow import (  # noqa: F401  (fixtures)
+    Env,
+    Nodes,
+    accept_all,
+    c,
+    env,
+    plan,
+    post_pumping,
+    precopied,
+    pump,
+    switched,
+)
+from tests.test_migration_safety import portainer  # noqa: F401  (fixture)
+
+A, B = uuid7(), uuid7()
+GIT = {
+    "URL": "https://git.example.test/team/app.git",
+    "ReferenceName": "refs/heads/main",
+    "ConfigFilePath": "docker-compose.yml",
+    "Authentication": None,
+    "ConfigHash": "abc123",
+    "TLSSkipVerify": False,
+}
+FILE = {
+    "docker": {"containers": [{"labels": {"com.docker.compose.project": "example"}}]},
+    "portainer": {"file": "services: {}\n", "env": []},
+}
+COMPOSE = {
+    "compose": {"config_files": ["/srv/example/compose.yml"], "files": [], "missing_files": []}
+}
+
+
+# --- the choice ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("bundle", "possible", "old", "arrival", "route", "reason"),
+    [
+        (COMPOSE, False, False, None, "agent_compose", None),
+        ({}, False, False, None, "agent_description", None),
+        # Answer c: from Portainer to a Docker node never from Compose files.
+        (COMPOSE, True, True, None, "agent_description", "leaves_portainer"),
+        (COMPOSE, True, False, A, "portainer", None),
+        (COMPOSE, False, False, A, "agent_compose", "portainer_not_expressible"),
+        ({}, False, True, A, "agent_description", "portainer_not_expressible"),
+        ({}, True, True, B, "portainer", None),
+    ],
+)
+def test_the_route(
+    monkeypatch: pytest.MonkeyPatch,
+    bundle: dict[str, Any],
+    possible: bool,
+    old: bool,
+    arrival: UUID | None,
+    route: str,
+    reason: str | None,
+) -> None:
+    answer = (
+        (True, None, {"name": "example", "file": "", "env": []})
+        if possible
+        else (False, "portainer_not_expressible", None)
+    )
+    monkeypatch.setattr(routes.rplan, "portainer_route", lambda _b, _k: answer)
+    found = routes.choose(bundle, "compose", old_in_portainer=old, arrival=arrival)
+    assert (found.route, found.reason) == (route, reason)
+    assert found.name == ("example" if route == "portainer" else None)
+
+
+def test_what_a_new_portainer_stack_loses() -> None:
+    raw = stack_record(5, "example", 1, git=GIT)
+    assert routes.lost(parse_stack(raw)) == ["git"]
+    raw["AutoUpdate"] = {"Webhook": "test-only-webhook-id", "Interval": "5m"}
+    raw["ResourceControl"] = {"UserAccesses": [{"UserId": 2}], "AdministratorsOnly": False}
+    record = parse_stack(raw)
+    assert routes.lost(record) == ["git", "webhook", "updates", "access"]
+    assert "test-only-webhook-id" not in repr(record)
+
+
+# --- between real nodes --------------------------------------------------------------------------
+
+
+def change(env: Env, statement: Any) -> None:
+    async def go() -> None:
+        async with runtime_of(env.client).session_factory() as db:
+            await db.execute(statement)
+            await db.commit()
+
+    call(env.client, go)
+
+
+def leave_portainer(env: Env, *nodes: Any) -> None:
+    """These nodes are plain Docker nodes."""
+    change(
+        env,
+        update(Node)
+        .where(Node.id.in_([UUID(n.node_id) for n in nodes]))
+        .values(portainer_instance_id=None, portainer_endpoint_id=None, portainer_match="none"),
+    )
+
+
+def in_portainer(env: Env, stack_id: int = 5) -> UUID:
+    """The stack ``example`` is a stack of the registered Portainer."""
+    inst: UUID = env.rows(select(PortainerInstance.id))[0]
+    change(
+        env,
+        update(Stack)
+        .where(Stack.key == "compose:example")
+        .values(kind="portainer", portainer_instance_id=inst, portainer_stack_id=stack_id),
+    )
+    return inst
+
+
+def second_instance(env: Env, first: CreatingPortainer, node: Any) -> CreatingPortainer:
+    """``node`` belongs to another Portainer, as its environment 2."""
+    from ferryway_central.security import crypto
+
+    runtime = runtime_of(env.client)
+    other = CreatingPortainer()
+    other.fake.key = "test-only-second-key"
+    fakes = {"portainer-example": first, "portainer-example-b": other}
+
+    async def go() -> None:
+        assert runtime.keys is not None
+        async with runtime.session_factory() as db:
+            inst = PortainerInstance(
+                name="portainer-example-b", url="https://portainer-b.example.test"
+            )
+            crypto.seal(runtime.keys.db_secrets, inst, "api_key", other.fake.key.encode())
+            db.add(inst)
+            await db.flush()
+            await db.execute(
+                update(Node)
+                .where(Node.id == UUID(node.node_id))
+                .values(portainer_instance_id=inst.id)
+            )
+            await db.commit()
+
+    call(env.client, go)
+    assert runtime.portainer is not None
+    runtime.portainer.transport = lambda access: httpx.MockTransport(fakes[access.name].handle)
+    return other
+
+
+def rows(env: Env, mid: str) -> dict[str, dict[str, Any]]:
+    return {f"{r['check']}.{r['outcome']}": r for r in env.get(mid)["checks"]}
+
+
+def target(env: Env, n: Nodes) -> dict[str, Any]:
+    r = env.client.get("/api/v1/migrations/targets", params={"stack_id": env.stack_id()})
+    assert r.status_code == 200, r.text
+    assert r.json()["migratable"] == {"ok": True, "reason": None}
+    return next(t for t in r.json()["targets"] if t["node_id"] == n.nb.node_id)
+
+
+def confirmed(env: Env, n: Nodes, mid: str) -> None:
+    # The containers Portainer started (the agent's own are there already).
+    n.b.inventory = fx.default_inventory(inventory_id="inv-b-running")
+    r = post_pumping(env, n.agents, f"/api/v1/migrations/{mid}/confirm", {"name": "example"})
+    assert r.status_code == 202, r.text
+    pump(n.agents, lambda: env.state(mid) == "closed", 40)
+
+
+def test_docker_to_docker(env: Env, portainer: CreatingPortainer) -> None:
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        leave_portainer(env, n.na, n.nb)
+        found = target(env, n)
+        assert found["eligible"] and found["portainer"] is None and found["route"] == "agent"
+        mid = switched(env, n)
+        assert rows(env, mid)["recreate.agent"]["level"] == "green"
+        assert "recreate.agent_route" not in rows(env, mid)
+        assert env.state(mid) == "pending_confirmation"
+        confirmed(env, n, mid)
+        assert portainer.fake.requests == []
+
+
+def test_docker_to_portainer(env: Env, portainer: CreatingPortainer) -> None:
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        leave_portainer(env, n.na)
+        found = target(env, n)
+        assert found["eligible"] and found["route"] == "portainer"
+        mid = switched(env, n)
+        assert env.state(mid) == "pending_confirmation", env.get(mid)
+        assert [c["endpoint"] for c in portainer.created] == [2]
+        row = env.rows(select(Stack).where(Stack.key == "compose:example"))[0]
+        assert row.portainer_stack_id == 77 and row.kind == "portainer"
+        confirmed(env, n, mid)
+        assert portainer.deleted == []
+
+
+def test_portainer_to_docker(env: Env, portainer: CreatingPortainer) -> None:
+    portainer.fake.stacks = [stack_record(5, "example", 1)]
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        in_portainer(env)
+        leave_portainer(env, n.nb)
+        mid = plan(env, n)
+        found = rows(env, mid)
+        assert found["recreate.leaves_portainer"]["level"] == "yellow"
+        assert found["recreate.definition_docker"]["level"] == "yellow"
+        r = env.client.post(f"/api/v1/migrations/{mid}/cancel", json={})
+        assert r.status_code in (200, 202, 204), r.text
+        mid = switched(env, n)
+        body = env.get(mid)
+        assert body["state"] == "pending_confirmation" and body["route"] == "agent_description"
+        assert portainer.created == [] and portainer.deleted == []
+        row = env.rows(select(Stack).where(Stack.key == "compose:example"))[0]
+        assert row.portainer_stack_id is None and row.kind == "compose"
+        confirmed(env, n, mid)
+        assert portainer.deleted == [5]
+
+
+def test_two_portainer_instances(env: Env, portainer: CreatingPortainer) -> None:
+    raw = stack_record(5, "example", 1, git=GIT)
+    portainer.fake.stacks = [raw]
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        in_portainer(env)
+        other = second_instance(env, portainer, n.nb)
+        # The same number on the other instance is somebody else's stack.
+        other.fake.stacks = [stack_record(5, "unrelated", 1)]
+        mid = switched(env, n)
+        row = rows(env, mid)["recreate.portainer_new_stack"]
+        assert row["level"] == "yellow" and row["params"]["items"] == ["git"]
+        assert env.state(mid) == "pending_confirmation", env.get(mid)
+        assert portainer.created == [] and portainer.deleted == []
+        assert [c["endpoint"] for c in other.created] == [2]
+        confirmed(env, n, mid)
+        assert portainer.deleted == [5] and other.deleted == []
+
+
+def test_a_portainer_that_does_not_answer_is_red_only_when_needed(
+    env: Env, portainer: CreatingPortainer
+) -> None:
+    portainer.fake.down = True
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = plan(env, n)
+        assert rows(env, mid)["nodes.portainer_down"]["params"]["items"] == ["node-example-b"]
+        r = env.client.post(f"/api/v1/migrations/{mid}/cancel", json={})
+        assert r.status_code in (200, 202, 204), r.text
+        leave_portainer(env, n.nb)
+        mid = plan(env, n)
+        assert "nodes.portainer_down" not in rows(env, mid)
+
+
+def test_a_stack_portainer_has_elsewhere_is_red(env: Env, portainer: CreatingPortainer) -> None:
+    portainer.fake.stacks = [stack_record(5, "example", 3)]
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        in_portainer(env)
+        leave_portainer(env, n.nb)
+        mid = plan(env, n)
+        assert rows(env, mid)["recreate.portainer_changed"]["level"] == "red"
+
+
+def test_the_cleanup_never_deletes_a_stack_that_moved_in_portainer(
+    env: Env, portainer: CreatingPortainer
+) -> None:
+    """B5: a DELETE that names the old environment would take the live stack's record."""
+    portainer.fake.stacks = [stack_record(5, "example", 3)]
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        inst = in_portainer(env)
+        mid = seed(env, n, origin_portainer_stack_id=5, origin_portainer_instance_id=inst, items=[])
+        confirmed(env, n, mid)
+        assert portainer.deleted == [] and portainer.fake.stacks
+        assert env.rows(select(StackMigration.state)) == ["closed"]

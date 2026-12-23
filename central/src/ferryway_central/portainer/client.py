@@ -247,6 +247,11 @@ class PortainerStack:
     """Portainer's ``Status``: 1 active, 2 inactive; 2.45 also answers 3 while a new stack is
     still deploying (``POST /api/stacks/create/...`` returns before ``compose up`` ends) and 4
     when that deployment failed."""
+    webhook: bool = False
+    polling: bool = False
+    """Automatic Git updates (``AutoUpdate``). The webhook's id is never kept here."""
+    access: bool = False
+    """Somebody besides the administrators has access (``ResourceControl``)."""
 
 
 STACK_DEPLOYING = 3
@@ -299,6 +304,10 @@ def parse_stack(raw: Any) -> PortainerStack | None:
         if isinstance(item, dict):
             env.append((_str(item.get("name")), _str(item.get("value"))))
     files = [f for f in (raw.get("AdditionalFiles") or []) if isinstance(f, str)]
+    auto = raw.get("AutoUpdate")
+    auto = auto if isinstance(auto, dict) else {}
+    access = raw.get("ResourceControl")
+    access = access if isinstance(access, dict) else {}
     return PortainerStack(
         id=_int(raw.get("Id")),
         name=_str(raw.get("Name")),
@@ -310,6 +319,9 @@ def parse_stack(raw: Any) -> PortainerStack | None:
         additional_files=files,
         git=parse_git(raw.get("GitConfig")),
         status=_int(raw.get("Status")),
+        webhook=bool(_str(auto.get("Webhook"))),
+        polling=bool(_str(auto.get("Interval"))),
+        access=any(access.get(key) for key in ("Public", "UserAccesses", "TeamAccesses")),
     )
 
 
