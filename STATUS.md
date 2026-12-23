@@ -2,6 +2,22 @@
 
 Last updated: 2026-12-23
 
+## Two-pass backup (`hot-pass`, 23 Dec, not developed yet)
+
+Decided: every copy of every stack, databases included, runs a first pass with the stack
+running, then a short stop and a second pass; only the second one is a backup.
+
+- Measured with restic 0.20.0 on throwaway volumes: with the hot snapshot as parent, the second
+  pass can miss a file changed through a memory map (the kernel does not move its date) and
+  store the old content without an error. The hot snapshot must never be a parent; the second
+  pass always names the last real copy, or re-reads everything (`--force`) when there is none.
+- Open question for the owner: hash every file while stopped, or only the files touched since
+  the last real copy.
+- Known defect: the speed on the Backups tab divides the total size by the duration, unchanged
+  data included, so it is too high; before any copy it is a fixed 20 MB/s.
+- To check on `p2-integration`: the final migration copy sends no `--parent` when the central
+  gives none, so restic could pick the hot pre-copy by itself.
+
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12
