@@ -32,9 +32,8 @@ const reason = computed(() => {
   const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key), props.alert.params.variant);
   return found ? t(found.key, { ...titleParams(props.alert, (iso) => when(iso)), code: found.code }) : "";
 });
-/** An alert of a migration leads to its page; the one about a stack that did not start again
- * and the reminder to confirm carry no migration id: they lead to the stack, whose banner opens
- * the migration. */
+/** An alert of a migration leads to its page; one written before the central named the migration
+ * leads to the stack, whose banner opens it. */
 const migrationLink = computed(() => {
   const { migration_id: id, variant } = props.alert.params;
   if (typeof id === "string" && id) return { name: "migration", params: { id } };

@@ -30,6 +30,15 @@ from ferryway_central.notify.backup_hooks import safe_code
 log = logging.getLogger(__name__)
 
 
+def _of(ref: MigrationRef) -> dict[str, str | None]:
+    """The migration in an alert's params: its page, and the two nodes by name."""
+    return {
+        "migration_id": str(ref.migration_id),
+        "from_node": ref.from_node,
+        "to_node": ref.to_node,
+    }
+
+
 class AlertMigrationHooks:
     """``Runtime.migration_alerts`` once stage 7 is in (set by the application)."""
 
@@ -50,7 +59,7 @@ class AlertMigrationHooks:
             stack = await db.get(Stack, ref.stack_id)
             if stack is not None:
                 await alerts.migration_rolled_back(
-                    db, ref.migration_id, stack, ref.node_id, ref.node_name, code
+                    db, _of(ref), stack, ref.node_id, ref.node_name, code
                 )
 
         await self._write("migration rolled back", action)
@@ -74,6 +83,7 @@ class AlertMigrationHooks:
                 reason=code,
                 variant="migration",
                 node_id=ref.node_id,
+                migration=_of(ref),
             )
 
         await self._write("stack not restarted", action)
@@ -86,7 +96,7 @@ class AlertMigrationHooks:
         async def action(db: AsyncSession) -> None:
             stack = await db.get(Stack, ref.stack_id)
             if stack is not None:
-                await alerts.migration_waiting(db, ref.migration_id, stack)
+                await alerts.migration_waiting(db, _of(ref), stack)
 
         await self._write("migration waiting", action)
 

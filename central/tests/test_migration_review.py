@@ -310,6 +310,7 @@ def test_the_checks_after_a_precopy_know_what_it_did(env: Env) -> None:
         assert isinstance(env.get(mid)["precopy"]["data_ms"], int)  # the page's estimate (F42)
         found = rows_of(env, mid)
         assert "disk.short" not in found, found["disk.short"]
+        assert "disk.unknown" not in found, "every size was read"
         assert "images.tag_exists" not in found and "images.copy" not in found
         assert sorted(found["images.present"]["params"]["items"]) == sorted(REFS)
 

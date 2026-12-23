@@ -19,6 +19,8 @@ class MigrationRef:
     node_id: UUID | None
     node_name: str | None
     operation_id: UUID | None = None
+    from_node: str | None = None
+    to_node: str | None = None
 
 
 NOT_RESTARTED_REASONS = frozenset(

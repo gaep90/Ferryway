@@ -108,6 +108,7 @@ async def stack_not_restarted(
     reason: str | None = None,
     variant: str | None = None,
     node_id: UUID | None = None,
+    migration: dict[str, str | None] | None = None,
 ) -> Alert:
     """The stack is not up after an operation (most severe event). ``container`` is the
     container that did not come back and ``container_state`` the last state the calling stage
@@ -127,6 +128,7 @@ async def stack_not_restarted(
         params["reason"] = reason
     if variant is not None:
         params["variant"] = variant
+    params |= migration or {}
     return await raise_alert(
         db,
         EventId.STACK_NOT_RESTARTED,
@@ -633,19 +635,22 @@ async def agent_up_to_date(db: AsyncSession, node_id: UUID) -> bool:
     return await close_alert(db, EventId.AGENT_OUTDATED, node_key(node_id))
 
 
-async def migration_waiting(db: AsyncSession, migration_id: UUID, stack: Stack) -> Alert:
+async def migration_waiting(
+    db: AsyncSession, migration: dict[str, str | None], stack: Stack
+) -> Alert:
+    """``migration``, here and below: ``migration_id``, ``from_node`` and ``to_node`` (names)."""
     return await raise_alert(
         db,
         EventId.MIGRATION_WAITING,
-        f"migration:{migration_id}",
-        {"stack": stack.name},
+        f"migration:{migration['migration_id']}",
+        {"stack": stack.name, **migration},
         stack_id=stack.id,
     )
 
 
 async def migration_rolled_back(
     db: AsyncSession,
-    migration_id: UUID,
+    migration: dict[str, str | None],
     stack: Stack,
     node_id: UUID | None,
     node_name: str | None,
@@ -656,8 +661,8 @@ async def migration_rolled_back(
     return await raise_alert(
         db,
         EventId.MIGRATION_ROLLED_BACK,
-        f"migration:{migration_id}",
-        {**_stack_params(stack, node_name), "reason": reason, "migration_id": str(migration_id)},
+        f"migration:{migration['migration_id']}",
+        {**_stack_params(stack, node_name), "reason": reason, **migration},
         node_id=node_id,
         stack_id=stack.id,
     )

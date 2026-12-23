@@ -1849,7 +1849,7 @@ const en = {
       },
       migration_waiting: {
         name: "Migration waiting for confirmation for 7 days",
-        title: "Migration of {stack} has been waiting for confirmation for 7 days",
+        title: "Migration of {stack} from {from_node} to {to_node} has been waiting for confirmation for 7 days",
         resolved: "Migration of {stack} is no longer waiting",
       },
       migration_rolled_back: {
@@ -1868,6 +1868,7 @@ const en = {
       closedByUser: "Closed by an administrator",
       closedGone: "No longer monitored",
       operation: "Operation: {link}",
+      migration: "Migration: {link}",
       reasonCode: "Failure code: {code}",
       details: "Details: {link}",
       testTitle: "Test message from Ferryway: channel {channel} works",

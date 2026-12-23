@@ -1848,7 +1848,7 @@ const it: MessageSchema = {
       },
       migration_waiting: {
         name: "Migrazione in attesa di conferma da 7 giorni",
-        title: "La migrazione di {stack} attende la conferma da 7 giorni",
+        title: "La migrazione di {stack} da {from_node} a {to_node} attende la conferma da 7 giorni",
         resolved: "La migrazione di {stack} non è più in attesa",
       },
       migration_rolled_back: {
@@ -1867,6 +1867,7 @@ const it: MessageSchema = {
       closedByUser: "Chiuso da un amministratore",
       closedGone: "Non più controllato",
       operation: "Operazione: {link}",
+      migration: "Migrazione: {link}",
       reasonCode: "Codice dell'errore: {code}",
       details: "Dettagli: {link}",
       testTitle: "Messaggio di prova da Ferryway: il canale {channel} funziona",

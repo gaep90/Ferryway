@@ -329,6 +329,11 @@ def operation_link(web_url: str | None, operation_id: UUID | None) -> str:
     return f"{web_url.rstrip('/')}/activity/{operation_id}" if web_url and operation_id else ""
 
 
+def migration_link(web_url: str | None, migration_id: object) -> str:
+    """The migration's page of the web app (``/migrations/<id>``)."""
+    return f"{web_url.rstrip('/')}/migrations/{migration_id}" if web_url and migration_id else ""
+
+
 def closing(alert: Alert) -> str:
     """Why a closed alert closed: ``resolved`` (the condition ended), ``gone`` (its subject
     is gone or no longer monitored) or ``user`` (an administrator closed it)."""
@@ -397,6 +402,8 @@ def build_message(
         lines.append(why)
     if op_url := operation_link(web_url, alert.operation_id):
         lines.append(catalog.text(language, "operation", {"link": op_url}))
+    if mig_url := migration_link(web_url, (alert.params or {}).get("migration_id")):
+        lines.append(catalog.text(language, "migration", {"link": mig_url}))
     url = link(web_url, alert.id)
     if url:
         lines.append(catalog.text(language, "details", {"link": url}))

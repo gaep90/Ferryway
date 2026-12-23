@@ -27,6 +27,8 @@ export const TITLE_PARAMS = [
   "stacks",
   "since",
   "operation",
+  "from_node",
+  "to_node",
   "expires",
   "user",
   "version",

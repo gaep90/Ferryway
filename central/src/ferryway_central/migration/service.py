@@ -338,6 +338,8 @@ class MigrationService(ChildLifecycle):
     ) -> MigrationRef:
         stack = await db.get(Stack, mig.stack_id)
         node = await db.get(Node, node_id) if node_id else None
+        origin = await db.get(Node, mig.origin_node_id)
+        target = await db.get(Node, mig.target_node_id)
         return MigrationRef(
             migration_id=mig.id,
             stack_id=mig.stack_id,
@@ -347,6 +349,8 @@ class MigrationService(ChildLifecycle):
             operation_id=_uuid((mig.result or {}).get("stretch"))
             if (mig.result or {}).get("stretch")
             else None,
+            from_node=origin.name if origin else None,
+            to_node=target.name if target else None,
         )
 
     async def _patch(self, mid: UUID, **values: Any) -> None:

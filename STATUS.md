@@ -8,13 +8,17 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   `p2-integration`, web and central agree on every code, and the 49 defects of the phase 2 review
   were looked up one by one in the merged code (the place of the fix and its test, not a second
   review): all 49 have their fix, 47 a test that runs.
+  - F1: the old stack found running again is stopped, or a critical alert says it was not. The
+    migration page does not list it (the stack page leaves it to the migration page): open, small.
   - F46 (manual) was checked by reading only. F49 (what e2e M7 and M8 prove) is a change of the e2e
     itself, written and never run.
   - F13 (space of the image export) has unit tests; the slow repository that showed it was not
     repeated against the agent.
   - Found open at the merge and closed: the central's half of F16 (a size that could not be read
     counted as 0), F19 (VLAN number added twice at the create) and F20 (image by digest announced
-    as copied); the reason of a clean-up Docker refused in part (F17).
+    as copied); the reason of a clean-up Docker refused in part (F17); the
+    link from the waiting and "not running" alerts to their migration, with both nodes (F47).
+  - A network whose chosen parent was not checked is not created: tested as a function only.
 - **Not verified:** e2e, images, PostgreSQL, real restic and the Go integration tests on the merged
   tree. The new pages were not looked at in a browser. Portainer is simulated in the tests of F7,
   F22 and F24.
@@ -405,9 +409,11 @@ One run on the merged tree, 2 workers, while other suites ran on the machine. No
 
 | Target | Result |
 | --- | --- |
-| `py-lint`, `go-lint`, `go-test` | passed |
-| `web-test` | 446 passed. First run after the merge: 3 failed (alert catalog not regenerated, two codes without a text) |
-| Python: `test_migration_*`, `test_alerts_api`, `test_alerts_service`, `test_restore_integration`, `test_restores` | 269 passed, 2 failed, 4 skipped in 28 min. Both failures were one cause: an alert text (`central_restarted`) for a reason the central never sends. Text removed; the three files with alert tests then gave 84 passed, 2 skipped, and `web-test` (446) and `py-lint` passed again |
+| `go-lint`, `go-test` | passed |
+| `py-lint` | passed; before, 4 lines too long, then 2 |
+| `web-test` | 446 passed. First run after the merge: 3 failed (alert catalog not regenerated, two codes without a text). One early run overlapped `py-lint` and a unit test file |
+| Python: `test_migration_*`, `test_alerts_api`, `test_alerts_service`, `test_restore_integration`, `test_restores` | 269 passed, 2 failed, 4 skipped in 28 min. Both failures were one cause: an alert text (`central_restarted`) for a reason the central never sends. Text removed; the three files with alert tests then gave 84 passed, 2 skipped, and `web-test` (446) and `py-lint` passed again. The 40 s limit in `test_migration_safety.py` was not hit |
+| After the F47 fix: `test_restore_integration`, `test_alerts_*`, `test_migration_review`, `_secrets`, `_defects` | 124 passed, 3 skipped; `web-test` 446 and `py-lint` passed. The other `test_migration_*` files were not run again |
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
