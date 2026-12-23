@@ -474,7 +474,9 @@ def check_updates_back(lab: Lab, stack: GitStack, mid: str, node: Node, environm
         90,
     )
     used = set(lab.git.schemes[asked:])
-    assert used == {stack.scheme}, f"signed in with {used or 'nothing'}, before {stack.scheme}"
+    # 2.39 asks for the last commit with Basic whatever the stack says, and clones with the
+    # stack's kind (``api/git/update/update.go`` of 2.39.9).
+    assert stack.scheme in used, f"signed in with {used or 'nothing'}, before {stack.scheme}"
     wait_for("the record settled", lambda: stack.record()["Status"] == 1, 60)
     env_now = values_on(node.engine, stack.name)
     assert all(env_now.get(k) == v for k, v in stack.values.items()), "environment values changed"
