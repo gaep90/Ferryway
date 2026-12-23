@@ -9,7 +9,7 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   were looked up one by one in the merged code (the place of the fix and its test, not a second
   review): all 49 have their fix, 47 a test that runs.
   - F1: the old stack found running again is stopped, or a critical alert says it was not. The
-    migration page does not list it (the stack page leaves it to the migration page): open, small.
+    migration page lists it (closed on 23 Dec, step 3).
   - F46 (manual) was checked by reading only. F49 (what e2e M7 and M8 prove) is a change of the e2e
     itself, written and never run.
   - F13 (space of the image export) has unit tests; the slow repository that showed it was not
@@ -30,7 +30,17 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   - Not verified: anything on a real Portainer (the `RepositoryAuthorizationType` field sent to 2.39
     comes from its source); a switch or restore closed by the recovery hold with a moved record or
     paused updates; the periodic `sync_all` during a move; half-made containers after a failed start.
-  - Left in step 3: web, manual, e2e on Portainer 2.39 and 2.45.
+  - Every migration and Portainer test file on 394ac83: 255 passed, 1 skipped, 1 failed. The failure was
+    a wait of the test on a busy machine, corrected on `main` (`tests/agents.py::recv`), here with step 5.
+- **Step 3, web and manual, is done** (ac10dbd): Docker and Portainer nodes can be chosen in every
+  combination, with who creates the stack and what is lost; Git updates paused and put back are shown on
+  the migration and restore pages, with "Try now"; the Portainer hint is hidden after a migration.
+  - Fixed on the way: `portainer-retry` of a restore refused a pending put back; on `portainer_move` the
+    page said to delete the original stack in Portainer.
+  - Tests: full web suite 464 passed, before the last small commit; after it 3 files (36 passed) and the
+    build. Python: 9 and 13 passed in the two files concerned.
+  - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
+- Left in step 3: e2e on Portainer 2.39 and 2.45 (going on, `p2-routes`).
 - Next, in order: the rest of step 3; 4. backup of Portainer's configuration;
   5. merge `main`; 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
