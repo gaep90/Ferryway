@@ -2613,6 +2613,12 @@ const en = {
       full_stack: "Not available: no other node is connected.",
       definition_only: "Not available: this copy holds the stack's definition only, with no data.",
     },
+    targetReasons: {
+      node_not_connected: "Not connected.",
+      node_revoked: "Revoked: it can no longer be used.",
+      not_stack_node: "This mode works only on the stack's own node.",
+      same_node: "The stack is already on this node.",
+    },
     states: {
       draft: "Draft",
       checking: "Checking",

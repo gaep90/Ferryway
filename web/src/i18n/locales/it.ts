@@ -2612,6 +2612,12 @@ const it: MessageSchema = {
       full_stack: "Non disponibile: nessun altro nodo è collegato.",
       definition_only: "Non disponibile: questa copia contiene solo la definizione dello stack, senza dati.",
     },
+    targetReasons: {
+      node_not_connected: "Non collegato.",
+      node_revoked: "Revocato: non si può più usare.",
+      not_stack_node: "Questo modo funziona solo sul nodo dello stack.",
+      same_node: "Lo stack è già su questo nodo.",
+    },
     states: {
       draft: "Bozza",
       checking: "Controlli in corso",

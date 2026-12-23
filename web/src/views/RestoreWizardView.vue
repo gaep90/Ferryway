@@ -5,7 +5,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { request } from "@/api/client";
+import { backupApi, stacksApi } from "@/api/endpoints";
 import type { BackupCopy, StackSummary } from "@/api/types";
 import BrandIllustration from "@/components/BrandIllustration.vue";
 import CheckList from "@/components/restore/CheckList.vue";
@@ -45,6 +45,8 @@ const targetId = ref("");
 const plan = ref<RestoreDetail | null>(null);
 const error = ref("");
 const busy = ref(false);
+/** The stack and its copies were read: only then can the page say that there is none. */
+const loaded = ref(false);
 const accepted = ref<string[]>([]);
 const ticked = ref<string[]>([]);
 const overwriteFiles = ref(false);
@@ -52,12 +54,18 @@ const safetyCopy = ref(true);
 const skipUnderstood = ref(false);
 const typedName = ref("");
 const stepUpOpen = ref(false);
+/** Volumes the plan proposed to create: the choice stays on screen after it was unticked. */
+const creatable = ref<string[]>([]);
+/** The clock of "the checks are too old": the page may stay open for longer than they last. */
+const now = ref(Date.now());
+const clock = setInterval(() => (now.value = Date.now()), 15_000);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 async function load() {
   try {
-    stack.value = await request<StackSummary>("GET", `/stacks/${encodeURIComponent(stackId.value)}`);
-    copies.value = await request<BackupCopy[]>("GET", `/stacks/${encodeURIComponent(stackId.value)}/copies`);
+    stack.value = await stacksApi.get(stackId.value);
+    copies.value = await backupApi.copies(stackId.value);
+    loaded.value = true;
     const wanted = typeof route.query.copy === "string" ? route.query.copy : "";
     const newest =
       copies.value.find((c) => c.complete && c.status === "ok" && !c.definition_only) ??
@@ -69,7 +77,8 @@ async function load() {
     }
     // "Retry" and "Restore the safety copy" open a plan made on the central.
     if (typeof route.query.plan === "string") {
-      plan.value = await restoresApi.get(route.query.plan);
+      opened(await restoresApi.get(route.query.plan));
+      if (!plan.value) return;
       mode.value = plan.value.mode;
       copyId.value = plan.value.copy_id ?? copyId.value;
       targetId.value = plan.value.target_node_id;
@@ -83,7 +92,10 @@ async function load() {
   }
 }
 void load();
-onBeforeUnmount(() => clearTimeout(timer));
+onBeforeUnmount(() => {
+  clearTimeout(timer);
+  clearInterval(clock);
+});
 
 // A copy of a stack with nothing to copy holds its definition only: whole-stack restore only.
 const definitionOnly = computed(() => Boolean(copies.value.find((c) => c.id === copyId.value)?.definition_only));
@@ -103,9 +115,19 @@ const modeDisabled = computed<Record<RestoreMode, string>>(() => ({
 watch(definitionOnly, (only) => {
   if (only && mode.value && mode.value !== "full_stack") mode.value = "";
 });
+watch(mode, (m) => {
+  // A node chosen for one mode may not do for another.
+  if (m && !targets.value[m].some((x) => x.eligible && x.node_id === targetId.value)) targetId.value = "";
+});
 const nodeChoices = computed(() => (mode.value ? targets.value[mode.value] : []));
 
+function opened(r: RestoreDetail) {
+  plan.value = r;
+  creatable.value = r.items.filter((i) => i.create).map((i) => i.source);
+}
+
 async function poll() {
+  clearTimeout(timer);
   if (!plan.value) return;
   try {
     plan.value = await restoresApi.get(plan.value.id, { background: true });
@@ -127,7 +149,7 @@ async function createPlan() {
       mode: mode.value,
       target_node_id: target,
     });
-    plan.value = await restoresApi.get(restore_id);
+    opened(await restoresApi.get(restore_id));
     step.value = 4;
     void poll();
   } catch (err) {
@@ -137,29 +159,35 @@ async function createPlan() {
   }
 }
 
-async function saveItems() {
-  if (!plan.value) return;
+/** The items can change only while the plan is ready: the central refuses it during the checks. */
+const locked = computed(() => busy.value || plan.value?.state !== "ready");
+
+/** A change of the plan starts its checks again: what was accepted belonged to the old ones. */
+async function change(send: (id: string) => Promise<RestoreDetail>) {
+  if (!plan.value || busy.value) return;
+  const { id } = plan.value;
+  busy.value = true;
+  error.value = "";
   try {
-    plan.value = await restoresApi.patch(plan.value.id, {
-      items: plan.value.items.map((i) => ({ kind: i.kind, source: i.source, target: i.target, selected: i.selected, create: i.create })),
-    });
-    void poll();
+    plan.value = await send(id);
+    accepted.value = [];
+    ticked.value = [];
+    overwriteFiles.value = false;
   } catch (err) {
     error.value = t(errorKey(err, "restore"));
+  } finally {
+    busy.value = false;
   }
+  // Also after a refusal: the page shows the plan as the central has it.
+  await poll();
 }
 
-async function checkAgain() {
-  if (!plan.value) return;
-  plan.value = await restoresApi.check(plan.value.id);
-  void poll();
-}
-
-async function switchRoute() {
-  if (!plan.value) return;
-  plan.value = await restoresApi.patch(plan.value.id, { route: "agent_description" });
-  void poll();
-}
+const saveItems = () => {
+  const items = (plan.value?.items ?? []).map((i) => ({ kind: i.kind, source: i.source, target: i.target, selected: i.selected, create: i.create }));
+  return change((id) => restoresApi.patch(id, { items }));
+};
+const checkAgain = () => change((id) => restoresApi.check(id));
+const switchRoute = () => change((id) => restoresApi.patch(id, { route: "agent_description" }));
 
 const ready = computed(() =>
   plan.value
@@ -171,7 +199,7 @@ const ready = computed(() =>
       })
     : null,
 );
-const stale = computed(() => (plan.value ? checksStale(plan.value, Date.now()) : false));
+const stale = computed(() => (plan.value ? checksStale(plan.value, now.value) : false));
 const copyDate = computed(() => {
   const c = copies.value.find((x) => x.id === copyId.value);
   return formatDateTime(c?.snapshot_time ?? c?.created_at ?? null, locale.value);
@@ -200,7 +228,7 @@ watch(safetyCopy, (on) => {
 
 async function doStart(code?: string) {
   if (!plan.value) return;
-  const { operation_id } = await restoresApi.start(
+  await restoresApi.start(
     plan.value.id,
     {
       name: plan.value.mode === "new_volumes" ? undefined : typedName.value,
@@ -211,7 +239,6 @@ async function doStart(code?: string) {
     },
     code,
   );
-  void operation_id;
   await router.push(`/restores/${plan.value.id}`);
 }
 
@@ -257,7 +284,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
 
     <!-- 1. copy -->
     <section v-if="step === 1" class="space-y-3" data-testid="step-copy">
-      <p v-if="!copies.length" class="text-sm">{{ t("restore.wizard.noCopies") }}</p>
+      <p v-if="loaded && !copies.length" class="text-sm">{{ t("restore.wizard.noCopies") }}</p>
       <label v-for="c in copies" :key="c.id" class="flex items-center gap-3 rounded-lg border border-border p-3 text-sm">
         <input v-model="copyId" type="radio" name="copy" :value="c.id" :data-testid="`copy-${c.id}`" />
         <span class="font-medium">{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
@@ -286,7 +313,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       </label>
       <div class="flex gap-2">
         <UiButton variant="secondary" @click="step = 1">{{ t("restore.wizard.back") }}</UiButton>
-        <UiButton :disabled="!mode" data-testid="next-mode" @click="mode === 'in_place' ? createPlan() : (step = 3)">
+        <UiButton :disabled="!mode" :loading="busy" data-testid="next-mode" @click="mode === 'in_place' ? createPlan() : (step = 3)">
           {{ t("restore.wizard.next") }}
         </UiButton>
       </div>
@@ -304,6 +331,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
         <UiBadge v-if="n.portainer" tone="info">{{ t("restore.wizard.portainer") }}</UiBadge>
         <UiBadge v-if="n.architecture">{{ n.architecture }}</UiBadge>
         <UiBadge v-if="n.is_stack_node">{{ t("restore.wizard.origin") }}</UiBadge>
+        <span v-if="n.reason" class="text-warning-ink">{{ t(`restore.targetReasons.${n.reason}`) }}</span>
       </label>
       <div class="flex gap-2">
         <UiButton variant="secondary" @click="step = 2">{{ t("restore.wizard.back") }}</UiButton>
@@ -318,27 +346,27 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
       <ul class="space-y-2 text-sm">
         <li v-for="item in plan.items" :key="`${item.kind}:${item.source}`" class="flex flex-wrap items-center gap-3">
           <label class="flex items-center gap-2">
-            <input v-model="item.selected" type="checkbox" :disabled="plan.mode !== 'in_place'" @change="saveItems" />
+            <input v-model="item.selected" type="checkbox" :disabled="locked || plan.mode !== 'in_place'" @change="saveItems" />
             <span class="font-mono">{{ item.source }}</span>
           </label>
-          <label v-if="plan.mode === 'in_place' && item.kind === 'volume' && item.create" class="flex items-center gap-2">
-            <input v-model="item.create" type="checkbox" @change="saveItems" />{{ t("restore.wizard.create") }}
+          <label v-if="plan.mode === 'in_place' && item.kind === 'volume' && creatable.includes(item.source)" class="flex items-center gap-2">
+            <input v-model="item.create" type="checkbox" :disabled="locked" @change="saveItems" />{{ t("restore.wizard.create") }}
           </label>
           <span v-if="plan.mode === 'new_volumes'" class="w-full max-w-sm">
-            <UiInput v-model="item.target" :label="t('restore.wizard.newName')" mono @change="saveItems" />
+            <UiInput v-model="item.target" :label="t('restore.wizard.newName')" :disabled="locked" mono @change="saveItems" />
           </span>
         </li>
       </ul>
       <p v-if="plan.mode === 'full_stack' && plan.recreate_route" class="text-sm" data-testid="route">
         {{ t(`restore.wizard.routes.${plan.recreate_route}`) }}
         <span v-if="plan.route_reason && plan.route_reason !== 'chosen'"> — {{ t("restore.wizard.routeReason", { reason: te(`restore.routeReasons.${plan.route_reason}`) ? t(`restore.routeReasons.${plan.route_reason}`) : plan.route_reason }) }}</span>
-        <UiButton v-if="plan.recreate_route === 'portainer'" size="sm" variant="ghost" @click="switchRoute">{{ t("restore.wizard.switchRoute") }}</UiButton>
+        <UiButton v-if="plan.recreate_route === 'portainer'" size="sm" variant="ghost" :disabled="locked" @click="switchRoute">{{ t("restore.wizard.switchRoute") }}</UiButton>
       </p>
       <p v-if="plan.state === 'checking'" class="text-sm" data-testid="checking">{{ t("restore.wizard.checking") }}</p>
       <CheckList v-else v-model:accepted="accepted" v-model:ticked="ticked" v-model:overwrite-files="overwriteFiles" :restore="plan" />
-      <UiAlert v-if="plan.state === 'ready' && stale" variant="warning">{{ t("restore.wizard.stale") }}</UiAlert>
+      <UiAlert v-if="plan.state === 'ready' && stale" variant="warning" data-testid="checks-stale">{{ t("restore.wizard.stale") }}</UiAlert>
       <div class="flex gap-2">
-        <UiButton variant="secondary" @click="checkAgain">{{ t("restore.wizard.checkAgain") }}</UiButton>
+        <UiButton variant="secondary" :loading="busy" data-testid="check-again" @click="checkAgain">{{ t("restore.wizard.checkAgain") }}</UiButton>
         <UiButton :disabled="plan.state !== 'ready'" data-testid="next-checks" @click="step = 5">{{ t("restore.wizard.next") }}</UiButton>
       </div>
     </section>
@@ -356,6 +384,7 @@ const stepNames = ["copy", "mode", "target", "checks", "confirm"];
         </label>
       </div>
       <UiInput v-if="plan.mode !== 'new_volumes'" v-model="typedName" :label="t('restore.wizard.typeName')" data-testid="typed-name" autocomplete="off" />
+      <UiAlert v-if="stale" variant="warning" data-testid="checks-stale">{{ t("restore.wizard.stale") }}</UiAlert>
       <div class="flex gap-2">
         <UiButton variant="secondary" @click="step = 4">{{ t("restore.wizard.back") }}</UiButton>
         <UiButton variant="danger" :disabled="!canStart" :loading="busy" data-testid="start" @click="start">{{ t("restore.wizard.start") }}</UiButton>

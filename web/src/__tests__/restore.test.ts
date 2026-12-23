@@ -209,6 +209,91 @@ describe("restore wizard", () => {
   });
 });
 
+describe("restore wizard, plan and checks", () => {
+  const stack = { id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "present" };
+  const base = {
+    [`GET /stacks/${STACK}`]: { body: stack },
+    [`GET /stacks/${STACK}/copies`]: { body: [] },
+    "GET /restores/targets": () => ({ body: [target("any", true)] }),
+  };
+  const open = async (handlers: Parameters<typeof mockApi>[0]) => {
+    const api = mockApi({ ...base, ...handlers });
+    const { wrapper } = await mountAs(RestoreWizardView, ADMIN, `/stacks/${STACK}/restore?plan=${PLAN}`);
+    await flushPromises();
+    return { api, wrapper };
+  };
+  const checkbox = (w: Awaited<ReturnType<typeof open>>["wrapper"], i: number) => w.get('[data-testid="step-checks"]').findAll('input[type="checkbox"]')[i]!;
+
+  it("locks the items while the checks run: the central would refuse the change", async () => {
+    const { wrapper } = await open({ [`GET /restores/${PLAN}`]: { body: restore({ state: "checking" }) } });
+    expect(wrapper.find('[data-testid="checking"]').exists()).toBe(true);
+    expect(checkbox(wrapper, 0).attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+
+  it("shows why a change failed, puts the plan back and clears the message after the next one", async () => {
+    let refused = true;
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: () => ({ body: restore() }),
+      [`PATCH /restores/${PLAN}`]: () => (refused ? { status: 409, body: { code: "not_draft" } } : { body: restore() }),
+    });
+    await checkbox(wrapper, 0).setValue(false);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(true);
+    expect((checkbox(wrapper, 0).element as HTMLInputElement).checked).toBe(true);
+    refused = false;
+    await checkbox(wrapper, 0).setValue(false);
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(false);
+  });
+
+  it("keeps 'create it' available after it was unticked", async () => {
+    const item = { kind: "volume" as const, source: "app_data", target: "app_data", selected: true, create: true };
+    let create = true;
+    const answer = () => ({ body: restore({ items: [{ ...item, create }] }) });
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: answer,
+      [`PATCH /restores/${PLAN}`]: () => ((create = false), answer()),
+    });
+    await checkbox(wrapper, 1).setValue(false);
+    await flushPromises();
+    expect((checkbox(wrapper, 1).element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("reports a failed 'check again' and asks to accept warnings again after new checks", async () => {
+    let fail = true;
+    const warned = restore({ mode: "full_stack", checks: [{ id: "recreate", level: "yellow", key: "restore.checks.portainer_unreachable", params: {} }] });
+    const { wrapper } = await open({
+      [`GET /restores/${PLAN}`]: () => ({ body: warned }),
+      [`POST /restores/${PLAN}/check`]: () => (fail ? { status: 500, body: {} } : { body: warned }),
+    });
+    const accept = () => wrapper.get('[data-testid="check-recreate"]').get('input[type="checkbox"]');
+    await accept().setValue(true);
+    await wrapper.get('[data-testid="check-again"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(true);
+    fail = false;
+    await wrapper.get('[data-testid="check-again"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.find('[data-testid="wizard-error"]').exists()).toBe(false);
+    expect((accept().element as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("says that the checks are too old while the page stays open, on the last step too", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-10T10:00:00Z") });
+    try {
+      const { wrapper } = await open({ [`GET /restores/${PLAN}`]: () => ({ body: restore({ checked_at: "2026-12-10T10:00:00Z" }) }) });
+      await wrapper.get('[data-testid="next-checks"]').trigger("click");
+      expect(wrapper.find('[data-testid="checks-stale"]').exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(31 * 60_000);
+      expect(wrapper.find('[data-testid="checks-stale"]').exists()).toBe(true);
+      wrapper.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("restore wizard, definition-only copy", () => {
   it("marks the copy and offers the whole-stack restore only", async () => {
     mockApi({
