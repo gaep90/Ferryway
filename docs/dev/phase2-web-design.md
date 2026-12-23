@@ -510,7 +510,6 @@ the content; the implementation may split or join keys.
 | `migration.stackAction` | Migrate to another node | Migra su un altro nodo |
 | `migration.stackActionDisabled.open` | A migration of this stack is already open. | È già aperta una migrazione di questo stack. |
 | `migration.stackActionDisabled.missing` | The node of this stack is lost: use a full restore on another node. | Il nodo di questo stack è perso: usa un ripristino completo su un altro nodo. |
-| `migration.notMigratable.no_portainer` | This stack's node is not in a registered Portainer. Migration works only between nodes in a Portainer. | Il nodo di questo stack non è in un Portainer registrato. La migrazione funziona solo tra nodi in un Portainer. |
 | `migration.notMigratable.no_definition` | Ferryway has no saved definition of this stack yet. Read it from the stack page first. | Ferryway non ha ancora una definizione salvata di questo stack. Leggila prima dalla pagina dello stack. |
 | `migration.banner.running` | A migration of this stack to node {to} is in progress. | È in corso una migrazione di questo stack verso il nodo {to}. |
 | `migration.banner.pending` | This stack moved to node {to} on {date}. Its old copy is still stopped on node {from}. | Questo stack è passato al nodo {to} il {date}. La sua vecchia copia è ancora ferma sul nodo {from}. |
@@ -520,7 +519,6 @@ the content; the implementation may split or join keys.
 | `migration.target.intro` | Choose the node that receives {stack}. Choosing a node only runs the checks: nothing changes yet. | Scegli il nodo che riceve {stack}. Scegliere un nodo avvia solo i controlli: per ora non cambia niente. |
 | `migration.target.none` | No other node can receive this stack. | Nessun altro nodo può ricevere questo stack. |
 | `migration.target.reasons.not_connected` | Not connected | Non collegato |
-| `migration.target.reasons.no_portainer` | Not in a registered Portainer | Non è in un Portainer registrato |
 | `migration.target.reasons.revoked` | Revoked | Revocato |
 | `migration.target.reasons.agent_too_old` | Agent too old for migrations | Agente troppo vecchio per le migrazioni |
 | `migration.target.reasons.architecture` | Different processor type ({arch}) | Processore di tipo diverso ({arch}) |

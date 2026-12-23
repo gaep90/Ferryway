@@ -259,7 +259,7 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | --- | --- | --- | --- |
 | `role` | `not_admin` | red | session |
 | `recovery_hold` | `held` | red | settings |
-| `nodes` | `unreachable`, `no_portainer`, `revoked`, `same_node`, `portainer_down` | red | nodes, Portainer |
+| `nodes` | `unreachable`, `revoked`, `same_node`, `portainer_down` | red | nodes, Portainer |
 | `agent` | `too_old` | red | `Hello.operation_types`, `UNKNOWN_TYPE` |
 | `stack_busy` | `migration_open`, `restore_open`, `backup_unknown`, `destination_change` | red | catalog |
 | `stack_busy` | `backup_waiting` | yellow | catalog |
@@ -482,7 +482,7 @@ name is the body field `name`, compared with the stack name (`name_mismatch`).
 | Method and path | Role | Body | Answer | State gate / errors |
 | --- | --- | --- | --- | --- |
 | `GET /migrations?stack_id=&open=&cursor=&limit=` | all | – | `{items: MigrationSummary[], next_cursor}` newest first (the `GET /operations` paging) | – |
-| `GET /migrations/targets?stack_id=` | admin | – | `{migratable: {ok, reason}, targets: [{node_id, name, connected, portainer: {instance_id, environment_name} \| null, architecture, agent_version, eligible, reason}]}` | reasons `not_connected`, `no_portainer`, `revoked`, `agent_too_old`, `architecture`; `migratable.reason` `no_portainer`, `no_definition`, `missing`, `migration_open` |
+| `GET /migrations/targets?stack_id=` | admin | – | `{migratable: {ok, reason}, targets: [{node_id, name, connected, portainer: {instance_id, environment_name} \| null, architecture, agent_version, eligible, reason, route}]}` | `route`: `portainer_move`, `portainer`, `agent`; reasons `not_connected`, `portainer_down`, `revoked`, `agent_too_old`, `architecture`; `migratable.reason` `portainer_down`, `no_definition`, `missing`, `migration_open` |
 | `POST /migrations` | admin | `{stack_id, target_node_id}` | 201 `{migration_id}`; state `checking` | `migration_open`, `stack_not_migratable`, `target_not_eligible`, `recovery_hold` |
 | `GET /migrations/{id}` | all | – | `MigrationDetail` | 404 `not_found` |
 | `PATCH /migrations/{id}` | admin | `{choices: {accepted?: string[], macvlan_parents?: {network: iface}}}` | `MigrationDetail` | `ready`, `precopied`, `rolled_back`; `wrong_state` |

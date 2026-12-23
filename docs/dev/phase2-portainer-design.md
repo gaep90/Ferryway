@@ -281,8 +281,17 @@ there, and move a record that was left on the other environment.
   `state`: `suspended`, `restore_pending`, `restored`, `dropped`. `kinds` is empty when only the
   record of a moved stack is still to be put right (then `state` is `restore_pending`).
 - `MigrationDetail.steps`: new step `updates` between `definition` and `stop`.
-- Failure reasons: `updates_not_suspended` (migration and restore), `portainer_stack_changed`.
-- No new endpoint: `POST /migrations/{id}/portainer-retry` also retries a pending put back at once.
+- Failure reasons: `updates_not_suspended` (migration and restore), `portainer_stack_changed`
+  (migration only).
+  `restore_pending` is also the short state before the first try, so the page's text does not say
+  that Portainer failed to answer.
+- No new endpoint: `POST /migrations/{id}/portainer-retry` and `POST /restores/{id}/portainer-retry`
+  also retry a pending put back at once. `can.portainer_retry` stays true only while a run waits for
+  Portainer: for a put back the web looks at `updates.state` and at the user's role.
+- `GET /stacks/{id}/claims` (it was there) gives the web two more things: the claim with this
+  `migration_id` says what runs again on the node left (`detail.containers`: `state`,
+  `restart_policy`; `stopped_at`), and `history[0].reason` is `migration` when the stack came to its
+  node with a migration (`migration_return` after a return).
 
 ### Check rows
 
@@ -292,32 +301,50 @@ there, and move a record that was left on the other environment.
 | `recreate.portainer_changed` | red | Portainer has the old stack under another name or environment, or (move) no longer |
 | `recreate.portainer_move` | green | Portainer moves its own stack: id, Git link, webhook, access rules stay |
 | `recreate.portainer_new_stack` | yellow | it becomes a new Portainer stack; `items`: what is lost (`git`, `webhook`, `updates`, `access`) |
-| `recreate.leaves_portainer` | yellow | a Portainer stack goes to a Docker node; `items` as above |
+| `recreate.leaves_portainer` | yellow | the agent recreates a Portainer stack, on a Docker node or on a Portainer node; `items` as above |
 | `recreate.updates_suspended` | green | Git updates pause from the switch until the stack is settled; `items`: `webhook`, `updates` |
 | `recreate.agent` | green | Docker arrival node: the agent is the normal way |
 | `recreate.agent_route` | yellow | Portainer arrival node, but the agent recreates it |
 | `recreate.definition_docker` | yellow | recreated from the Docker description |
 
+`items` says `updates` for what `updates.kinds` calls `polling`. A yellow row has no `items` when the
+old stack has nothing to lose.
+
 ### Texts (en / it)
+
+The catalogs of the web are the reference; changed since the first draft: the sentence with what is
+lost is a text of its own (`migration.portainerLost.list`), left out without `items`.
 
 | Key | English | Italian |
 | --- | --- | --- |
-| `migration.checks.recreate.portainer_move` | Portainer moves its own stack to the new environment, with its Git link, webhook and access rules. | Portainer sposta il proprio stack nel nuovo ambiente, con collegamento Git, webhook e regole di accesso. |
-| `migration.checks.recreate.portainer_changed` | Portainer no longer has this stack where Ferryway knows it. Check it in Portainer, then repeat the checks. | Portainer non ha più questo stack dove Ferryway lo conosce. Controllalo in Portainer, poi ripeti i controlli. |
-| `migration.checks.recreate.portainer_new_stack` | Portainer will create a new stack. These are lost: {items}. | Portainer creerà un nuovo stack. Si perdono: {items}. |
-| `migration.checks.recreate.leaves_portainer` | The new node is not in Portainer: Ferryway recreates the stack there and Portainer no longer manages it. | Il nuovo nodo non è in Portainer: Ferryway ricrea lì lo stack e Portainer non lo gestisce più. |
-| `migration.checks.recreate.updates_suspended` | Automatic Git updates pause during the switch, so Portainer cannot start the old stack again. | Gli aggiornamenti automatici da Git si fermano durante il passaggio, così Portainer non può riaccendere il vecchio stack. |
-| `migration.checks.recreate.agent` | The Ferryway agent recreates the stack on the new node. | L'agente di Ferryway ricrea lo stack sul nuovo nodo. |
-| `migration.steps.updates` | Pause Git updates | Ferma gli aggiornamenti da Git |
-| `migration.updates.pending` | Git updates are still paused: Portainer did not answer. Ferryway tries again every 2 minutes. | Gli aggiornamenti da Git sono ancora fermi: Portainer non risponde. Ferryway riprova ogni 2 minuti. |
-| `migration.updates.record` (no `kinds`) | Portainer still shows this stack as it was during the switch. Ferryway tries again every 2 minutes. | Portainer mostra ancora lo stack com'era durante il passaggio. Ferryway riprova ogni 2 minuti. |
-| `migration.failures.updates_not_suspended` | Portainer did not pause the Git updates of this stack, so the switch did not go on. | Portainer non ha fermato gli aggiornamenti da Git di questo stack, quindi il passaggio non è proseguito. |
-| `migration.failures.portainer_stack_changed` | The stack was changed or moved in Portainer meanwhile. Ferryway left it alone. | Nel frattempo lo stack è stato cambiato o spostato in Portainer. Ferryway non l'ha toccato. |
+| `migration.checks.recreate.portainer_move` | Portainer moves its own stack to {to}, with its Git link, webhook and access rules. | Portainer sposta il proprio stack su {to}, con collegamento a Git, webhook e regole di accesso. |
+| `migration.checks.recreate.portainer_changed` | Portainer no longer has this stack where Ferryway knows it. Check it in Portainer, then check again. | Portainer non ha più questo stack dove Ferryway lo conosce. Controllalo in Portainer, poi ripeti i controlli. |
+| `migration.checks.recreate.portainer_new_stack` | Portainer creates a new stack on {to}. | Portainer crea un nuovo stack su {to}. |
+| `migration.checks.recreate.leaves_portainer` | Ferryway recreates the stack on {to}, and Portainer no longer manages it. | Ferryway ricrea lo stack su {to} e Portainer non lo gestisce più. |
+| `migration.checks.recreate.updates_suspended` | Portainer's Git updates ({items}) pause during the switch, so Portainer cannot start the old stack again. | Gli aggiornamenti da Git di Portainer ({items}) si fermano durante il passaggio, così Portainer non può riaccendere il vecchio stack. |
+| `migration.checks.recreate.agent` | Ferryway's agent creates the stack on {to}. | L'agente di Ferryway crea lo stack su {to}. |
+| `migration.portainerLost.list` | These are lost: {items}. | Si perdono: {items}. |
+| `migration.stepNames.updates` | Pause Git updates | Pausa degli aggiornamenti da Git |
+| `migration.moveStepNames.portainer` | Leave the stack in Portainer | Lo stack resta in Portainer |
+| `migration.updates.pending` | Portainer's Git updates are still paused: Portainer has not put them back yet. Ferryway tries again every 2 minutes. If this message stays, check that Portainer answers. | Gli aggiornamenti da Git di Portainer sono ancora fermi: Portainer non li ha ancora riattivati. Ferryway riprova ogni 2 minuti. Se questo messaggio resta, controlla che Portainer risponda. |
+| `migration.updates.record` (no `kinds`) | Portainer still shows this stack as it was during the switch. Ferryway tries again every 2 minutes. If this message stays, check that Portainer answers. | Portainer mostra ancora lo stack com'era durante il passaggio. Ferryway riprova ogni 2 minuti. Se questo messaggio resta, controlla che Portainer risponda. |
+| `migration.updates.oldStack` (restore done, `suspended`) | Portainer's Git updates of the old stack stay paused, so that it does not start again on its original node. This lasts until you remove the old stack. | Gli aggiornamenti da Git di Portainer del vecchio stack restano fermi, così non riparte sul nodo di origine. Restano fermi finché non rimuovi il vecchio stack. |
+| `migration.updates.blocked` (restore blocked, `suspended`) | Portainer's Git updates of this stack stay paused until the stack runs again on its original node. | Gli aggiornamenti da Git di Portainer di questo stack restano fermi finché lo stack non riparte sul nodo di origine. |
+| `migration.failures.updates_not_suspended` | Portainer did not pause the Git updates of this stack, so the switch did not go on. Check that Portainer answers, then try again. | Portainer non ha fermato gli aggiornamenti da Git di questo stack, quindi il passaggio non è proseguito. Controlla che Portainer risponda, poi riprova. |
+| `migration.failures.portainer_stack_changed` | The stack was changed or moved in Portainer in the meantime. Ferryway left it as it is there. Look at it in Portainer, then check again. | Nel frattempo lo stack è stato cambiato o spostato in Portainer. Ferryway lì non l'ha toccato. Guardalo in Portainer, poi ripeti i controlli. |
+| `migration.blockedBy.portainer_stack_left_move` | Portainer has not put the stack back on {from}: it could still start it on {to}. | Portainer non ha rimesso lo stack su {from}: potrebbe ancora avviarlo su {to}. |
+| `migration.status.keepInPortainer` | Check that Portainer answers. Do not delete the stack in Portainer: it is the original one. | Controlla che Portainer risponda. Non eliminare lo stack in Portainer: è quello originale. |
+| `migration.confirm.alsoRemovedMove` | Also the stack's own networks. In Portainer the stack stays: it is the one that runs on {to}. | Anche le reti proprie dello stack. In Portainer lo stack resta: è quello acceso su {to}. |
+| `migration.old.running` | The copy left on {node} is running again, or can start by itself: {items}. Ferryway stops it, and sends an alert if it cannot. If it still runs after a few minutes, stop it on the node. | La copia rimasta su {node} è di nuovo accesa, o può ripartire da sola: {items}. Ferryway la ferma e, se non ci riesce, manda un avviso. Se dopo qualche minuto è ancora accesa, fermala sul nodo. |
+| `migration.old.stoppedAgain` | The copy left on {node} had started again. Ferryway stopped it again on {date}. | La copia rimasta su {node} era ripartita. Ferryway l'ha fermata di nuovo il {date}. |
 
 `no_portainer` texts are removed from both catalogs. A stack recreated on a Docker node keeps the
 labels Portainer's Compose gave it, so the stack page's `portainer_hint` ("looks like a Portainer
 stack, but no registered instance matches it") would be wrong there: hide it when the stack's
-last node change is a migration (next piece).
+last node change is a migration (the web reads `history[0].reason` of the claims).
+
+On `portainer_move` a `rollback_failed` with `portainer_stack_left` has its own texts: the record in
+Portainer is the original one and must not be deleted.
 
 ## 1.8 Tests
 

@@ -4,9 +4,9 @@ A migration moves a whole stack, with its data, from one node to another. The st
 on two nodes at once: Ferryway stops it on the old node before it starts it on the new one. Only
 administrators start, confirm or undo a migration; observers can follow it.
 
-Migration works between nodes that are both in a registered Portainer (see
-[Nodes](nodes.md)). For a node that is lost, use a full stack restore on another node instead
-(see [Restore](restore.md)).
+Migration works between any two connected nodes, in a registered Portainer or not (see
+[With and without Portainer](#with-and-without-portainer)). For a node that is lost, use a full
+stack restore on another node instead (see [Restore](restore.md)).
 
 ## Where to start
 
@@ -25,7 +25,8 @@ long it has been stopped, and **What to do now**. You can leave the page while s
 work goes on in Ferryway.
 
 1. **Arrival node**: choose the node that receives the stack. A node that cannot receive it
-   says why (not connected, not in a registered Portainer, agent too old, other architecture).
+   says why (not connected, its Portainer does not answer, agent too old, other architecture).
+   Under each node the page says who creates the stack there: Portainer or Ferryway's agent.
    Choosing a node only runs the checks.
 2. **Checks**: both nodes check, without changing anything, what the migration will need:
    published ports, external networks, macvlan interfaces, images, architecture, disk space,
@@ -56,23 +57,84 @@ work goes on in Ferryway.
 4. **Switch** (typed stack name and confirmation code): the stack is stopped on the old node
    and its restart policy is set to "no", so a reboot of that node does not start it again. A
    short final cold copy carries the last changes to the new node, the fixed macvlan addresses
-   are checked, the stack is created on the new node (through Portainer when possible) and its
+   are checked, the stack is created on the new node (by Portainer or by the agent) and its
    health is checked. The stack is down from the stop until it is healthy on the new node. If a
    device answers on one of the fixed addresses, the switch is undone. Then the stack belongs to
    the new node in Ferryway: rounds, copies and history follow it, in the same repository. The
    page shows the downtime and a reminder for your reverse proxy with the old and new addresses.
 5. **Confirmation**: the old stack stays stopped and intact on the old node until you confirm.
    **Confirm and clean up {old node}** (typed name and code) removes the old Portainer stack,
-   containers, volumes and the project's networks there. Bind folders, external networks and
+   containers, volumes and the project's networks there. A stack that Portainer itself moved
+   stays in Portainer: it is the one that runs on the new node. Bind folders, external networks and
    images are kept and listed. After 7 days without a confirmation Ferryway sends a reminder.
    While it waits, a start of the old stack by hand is undone: Ferryway stops it again on the old
-   node and sends an alert.
+   node and sends an alert. The migration page lists the containers that run again, and says when
+   Ferryway stopped them.
 
 The stack's maximum downtime (stack settings) counts from the stop to the end of the final copy.
 If the final copy takes longer, the switch is undone. What comes after the final copy is not in
 that limit: all the data on the new node is read again and compared with the copy, then the stack
 is created and must become healthy. For a large stack this can take longer than the copy itself.
 The page shows how long the same step took in the pre-copy, as an estimate.
+
+## With and without Portainer
+
+A node is either a **Portainer node** (its Docker engine is an environment of a registered
+Portainer) or a plain **Docker node**. Every combination works. The old stack is always stopped by
+the agent of the old node, and the data always travels in the stack's repository, never through
+Portainer. What changes is who creates the stack on the new node, and what is lost.
+
+| From | To | Who creates the stack | What is lost |
+| --- | --- | --- | --- |
+| Docker node | Docker node | The agent, from the Compose files; without complete Compose files, from the Docker description | Nothing in Portainer. From the Docker description, some settings may be lost |
+| Docker node | Portainer node | Portainer, as a new stack, when the definition is one Compose file that Portainer can take. Otherwise the agent: Portainer then shows the stack without its own controls | Nothing in Portainer. From the Docker description, some settings may be lost |
+| Portainer node | Docker node | The agent, from the Docker description. No Compose file is written on the node | Portainer no longer manages the stack: Git link, webhook, automatic updates and access rules. Some settings may be lost |
+| Portainer node | Another node of the same Portainer | Portainer moves its own stack | Nothing: number, Git link, webhook, automatic updates and access rules stay |
+| Portainer node | A node of another Portainer | The other Portainer, as a new stack; when it cannot take the definition, the agent | The stack's number, Git link, webhook, automatic updates and access rules |
+
+- Portainer moves its own stack only on the versions checked with Ferryway (2.39 and 2.45). On
+  another version it creates a new stack, as between two Portainer instances.
+- The checks say what applies to your stack: a yellow row lists what is lost, and you accept it
+  before you go on.
+- Before you leave Portainer, you can download the stack's Compose file from its page in Ferryway
+  (tab **Definition**).
+- A stack that is not in Portainer on the old node, but runs on a Portainer node, follows the rows of
+  a Docker node.
+
+### Git updates pause during the switch
+
+Portainer can redeploy a stack by itself when its Git repository changes, through a webhook or by
+checking the repository at intervals. During a migration that would start the old, stopped stack
+again. So before it stops the stack, Ferryway pauses its Git updates in Portainer, and checks that
+they are paused. If Portainer does not confirm it, the switch ends there: the stack was not
+stopped.
+
+While they are paused a push changes nothing, and a call to the webhook is refused. They stay
+paused until the migration is settled:
+
+| How it ends | Git updates |
+| --- | --- |
+| The switch is undone, or you go back to the old node | Back on, on the old node |
+| You confirm, and Portainer moved its own stack | Back on, on the new node, with the same webhook |
+| You confirm, on any other route | They end with the old Portainer stack. Set them again on the new one if you need them |
+
+So with a stack that Portainer moved, confirm soon: until then a push is not deployed. When the
+updates are back, redeploy the stack in Portainer, or push again, to get what changed in the
+meantime.
+
+### When Portainer does not answer
+
+| When | What happens | What to do |
+| --- | --- | --- |
+| At the choice of the node or in the checks | The node cannot be chosen, or a red row says so | Bring Portainer back, then reload the page or press **Check again** |
+| Before the stop | The switch ends and the stack keeps running on the old node | Bring Portainer back, then switch again |
+| When the stack must be created or moved | The stack is stopped. Ferryway tries again every 2 minutes for 30 minutes, then starts the stack on the old node | Bring Portainer back; **Try now** asks at once |
+| During the clean-up after the confirmation | Ferryway tries again for 24 hours. The stack on the new node is not touched | Bring Portainer back; **Try now** asks at once |
+| When the Git updates must go back on | The page says that they are still paused. Ferryway tries again every 2 minutes. The stack is not touched | Bring Portainer back; **Try now** asks at once |
+
+Do not change, move or delete the stack in Portainer while its migration is open. If somebody did,
+the switch stops with "The stack was changed or moved in Portainer in the meantime" and Ferryway
+leaves that stack as it is.
 
 ## When the switch fails
 
@@ -98,6 +160,7 @@ happens when:
 - the stop on the new node failed, or its outcome is unknown;
 - Portainer was still deploying the stack on the new node when the wait ended (Portainer may
   start it later), or did not delete it;
+- Portainer moved its own stack to the new node and did not answer when it had to put it back;
 - something of the stack still runs on the new node;
 - an administrator closed the stop on the old node whose outcome was unknown.
 
@@ -105,6 +168,9 @@ What you can do:
 
 - **Stop it again on {new node}**: stops the stack's containers there and sets their restart
   policy to "no".
+- When Portainer still has the stack on the new node, the page says what to do there. A stack that
+  Portainer **created** for the migration: delete it. A stack that Portainer **moved**: do not
+  delete it, it is the original one; make sure that Portainer answers.
 - **Start the stack on {old node}** (typed name and code): allowed only when the new node
   answers, nothing of the stack runs there, and every container of it there has the restart
   policy "no" (`always` starts again when Docker restarts, even after a manual stop;

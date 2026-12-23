@@ -31,6 +31,10 @@ actions.
 | **Same Docker engine ID as another node or environment** | The host is probably a clone of another one. Ferryway does not link it to Portainer; give the clone a new engine ID |
 | **Linked to Portainer** | The node's Docker engine is an environment of a registered Portainer instance |
 
+A node does not need Portainer. Backup, restore and [migration](migration.md) work on a plain Docker
+node too; there Ferryway's agent creates the stacks, and a Portainer stack that moves there is no
+longer managed by Portainer.
+
 ## Inventory details
 
 Under each node name, **Inventory details** shows:
