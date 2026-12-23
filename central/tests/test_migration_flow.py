@@ -37,7 +37,13 @@ from tests.helpers import (
     session_of,
     step_up,
 )
-from tests.migration_fixtures import link_portainer, migration_agent, node_types, session
+from tests.migration_fixtures import (
+    MigrationRestic,
+    link_portainer,
+    migration_agent,
+    node_types,
+    session,
+)
 from tests.restore_fixtures import FakeAgent, add_copy, default_answer, ok
 from tests.restore_fixtures import pump as _pump
 from tests.stage4 import answer_reads
@@ -87,6 +93,12 @@ class Env:
         body: dict[str, Any] = r.json()
         return body
 
+    def state(self, mid: str) -> str:
+        """The migration's state, for a condition that is polled: one statement. The page's
+        detail (``get``) takes about 20 and 0.1 s of CPU, a third of what a whole switch costs
+        when it is asked ten times a second."""
+        return str(self.rows(select(StackMigration.state).where(StackMigration.id == UUID(mid)))[0])
+
     def stack_id(self) -> str:
         return str(self.stacks["compose:example"]["id"])
 
@@ -106,7 +118,7 @@ def env(
         admin = complete_setup(client, code, c)
         login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)
         runtime = runtime_of(client)
-        runtime.backup_storage = FakeStorage(runtime=runtime)
+        runtime.backup_storage = FakeStorage(MigrationRestic(), runtime=runtime)
         runtime.backup_alerts = RecordingAlerts()
         with agent_client(client) as agent:
             e = Env(client, agent, admin, c)
@@ -182,7 +194,7 @@ def plan(env: Env, n: Nodes) -> str:
     )
     assert r.status_code == 201, r.text
     mid = str(r.json()["migration_id"])
-    pump(n.agents, lambda: env.get(mid)["state"] == "ready")
+    pump(n.agents, lambda: env.state(mid) == "ready")
     return mid
 
 
@@ -201,7 +213,7 @@ def precopied(env: Env, n: Nodes) -> str:
     assert [c for c in body["checks"] if c["level"] == "red"] == [], body["checks"]
     r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
     assert r.status_code == 202, r.text
-    pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+    pump(n.agents, lambda: env.state(mid) == "precopied", 30)
     accept_all(env, mid)
     return mid
 
@@ -215,7 +227,7 @@ def switched(env: Env, n: Nodes) -> str:
     pump(
         n.agents,
         lambda: (
-            env.get(mid)["state"] in ("pending_confirmation", "rolled_back", "rollback_failed")
+            env.state(mid) in ("pending_confirmation", "rolled_back", "rollback_failed")
             and env.get(mid)["can"]["confirm"] in (True, False)
             and not any(s["state"] == "running" for s in env.get(mid)["steps"])
         ),
@@ -297,7 +309,7 @@ def test_switch_confirm_and_cleanup(env: Env) -> None:
         accept_all(env, mid)
         r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+        pump(n.agents, lambda: env.state(mid) == "precopied", 30)
         creates = n.b.of_type("restore.volume.create")
         assert creates and all(
             dict(op.restore_volume_create.labels)["io.ferryway.migration"] == mid for op in creates
@@ -332,8 +344,7 @@ def test_switch_confirm_and_cleanup(env: Env) -> None:
         pump(
             n.agents,
             lambda: (
-                env.get(mid)["state"] == "pending_confirmation"
-                and states(env, mid).get("close") == "done"
+                env.state(mid) == "pending_confirmation" and states(env, mid).get("close") == "done"
             ),
             40,
         )
@@ -363,7 +374,7 @@ def test_switch_confirm_and_cleanup(env: Env) -> None:
         # Confirmation (name + step-up), then the removal on the old node.
         r = post_pumping(env, n.agents, f"/api/v1/migrations/{mid}/confirm", {"name": "example"})
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "closed", 30)
+        pump(n.agents, lambda: env.state(mid) == "closed", 30)
         removal = n.a.of_type("stack.remove")[0].stack_remove
         assert removal.stack_key == "compose:example"
         assert removal.hold_operation_id == n.a.of_type("stack.stop")[0].operation_id
@@ -433,7 +444,7 @@ def test_rollback_waits_for_the_arrival_stop(env: Env) -> None:
                 )
             ),
         )
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 30)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 30)
         body = env.get(mid)
         assert body["failure_reason"] == "not_healthy" and body["failure_step"] == "recreate"
         start = n.a.of_type("stack.start")[0].stack_start
@@ -463,7 +474,7 @@ def test_back_to_the_old_node(env: Env) -> None:
             headers=env.up(),
         )
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 30)
+        pump(n.agents, lambda: env.state(mid) == "returned", 30)
         assert n.b.of_type("stack.stop"), "the new node's stack is stopped first"
         start = n.a.of_type("stack.start")[-1].stack_start
         assert start.mode == pb.STACK_START_MODE_HELD
@@ -534,7 +545,7 @@ def test_first_copy_creates_the_repository(env: Env) -> None:
         storage.ensure_repository = ensure  # type: ignore[method-assign]
         r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "precopied", 30)
+        pump(n.agents, lambda: env.state(mid) == "precopied", 30)
         assert opened, "the repository was not opened before the hot copy"
         assert env.get(mid)["precopy"]["hot"] is True
         assert "migration.copy" in [c["type"] for c in env.get(mid)["children"]]
@@ -576,7 +587,7 @@ def test_observer_and_backups_during_a_stretch(env: Env) -> None:
                 )
             ),
         )
-        pump(n.agents, lambda: env.get(mid)["state"] == "cancelled", 20)
+        pump(n.agents, lambda: env.state(mid) == "cancelled", 20)
         assert env.get(mid)["prepared"]["volumes"]
 
 
@@ -607,7 +618,7 @@ def test_central_restart_during_the_final_copy_rolls_back(env: Env) -> None:
         result = copy_answer(pending[0])
         result.operation_id = pending[0].operation_id
         send(n.wa, pb.Frame(operation_result=result))
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 30)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 30)
         body = env.get(mid)
         assert body["failure_reason"] == "central_restarted", body
         assert not n.b.of_type("restore.stack.recreate")

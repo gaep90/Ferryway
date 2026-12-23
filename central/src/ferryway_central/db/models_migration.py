@@ -25,6 +25,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     text,
 )
@@ -99,6 +100,8 @@ class StackMigration(Entity):
     expected_key: Mapped[str | None] = mapped_column(String(512))
     preflight: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     """``{checks: [row], children: {name: operation id}, facts: {...}}``: safe values only."""
+    network_specs: Mapped[bytes | None] = mapped_column(LargeBinary)
+    """The exact settings of the networks (:mod:`ferryway_central.migration.specs`), sealed."""
     preflight_at: Mapped[datetime | None]
     generation: Mapped[int] = mapped_column(Integer, default=0)
     retry_of: Mapped[UUID | None] = mapped_column(

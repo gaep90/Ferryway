@@ -73,6 +73,7 @@ def upgrade() -> None:
         sa.Column("route_reason", sa.String(64), nullable=True),
         sa.Column("expected_key", sa.String(512), nullable=True),
         sa.Column("preflight", sa.JSON(), nullable=True),
+        sa.Column("network_specs", sa.LargeBinary(), nullable=True),
         sa.Column("preflight_at", UTCDateTime(), nullable=True),
         sa.Column("generation", sa.Integer(), nullable=False),
         sa.Column("retry_of", sa.Uuid(), nullable=True),
@@ -151,6 +152,35 @@ def upgrade() -> None:
         sqlite_where=sa.text(_OPEN),
         postgresql_where=sa.text(_OPEN),
     )
+    _drop_network_settings()
+
+
+def _drop_network_settings() -> None:
+    """Results of ``migration.source.check`` written by a development build of this revision hold
+    the networks' labels and options in clear (``spec_b64``); they outlive a downgrade, which
+    drops the table of the migrations and not their operations."""
+    operations = sa.table(
+        "operations",
+        sa.column("id", sa.Uuid()),
+        sa.column("type", sa.String()),
+        sa.column("result", sa.JSON()),
+    )
+    conn = op.get_bind()
+    rows = conn.execute(
+        sa.select(operations.c.id, operations.c.result).where(
+            operations.c.type == "migration.source.check"
+        )
+    ).all()
+    for op_id, result in rows:
+        networks = (result or {}).get("networks")
+        if not networks:
+            continue
+        clean = [{k: v for k, v in n.items() if k != "spec_b64"} for n in networks]
+        conn.execute(
+            operations.update()
+            .where(operations.c.id == op_id)
+            .values(result={**result, "networks": clean})
+        )
 
 
 def downgrade() -> None:

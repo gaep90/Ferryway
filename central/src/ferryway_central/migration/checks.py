@@ -88,17 +88,27 @@ def _port(p: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def images_to_copy(source: dict[str, Any] | None, arrival: dict[str, Any] | None) -> list[str]:
-    """References the pre-copy copies (outcomes ``copy``, ``tag_moved``, ``tag_exists``)."""
-    out = []
-    for ref, outcome in image_outcomes(source, arrival).items():
-        if outcome in ("copy", "tag_moved", "tag_exists"):
-            out.append(ref)
-    return sorted(out)
+COPIED = ("copy", "tag_moved", "tag_exists")
+"""Image outcomes the pre-copy copies."""
 
 
-def image_outcomes(source: dict[str, Any] | None, arrival: dict[str, Any] | None) -> dict[str, str]:
-    """Outcome of each image reference of the stack (owner questions 28, 29, 33)."""
+def images_to_copy(
+    source: dict[str, Any] | None,
+    arrival: dict[str, Any] | None,
+    own: dict[str, dict[str, str]] | None = None,
+) -> list[str]:
+    """References the pre-copy copies (:data:`COPIED`)."""
+    return sorted(r for r, o in image_outcomes(source, arrival, own).items() if o in COPIED)
+
+
+def image_outcomes(
+    source: dict[str, Any] | None,
+    arrival: dict[str, Any] | None,
+    own: dict[str, dict[str, str]] | None = None,
+) -> dict[str, str]:
+    """Outcome of each image reference of the stack (owner questions 28, 29, 33). ``own``: the
+    images this migration loaded (``plan.own_images``). A tag that names the old node's image
+    on the new one too, or the copy loaded from it, has nothing left to do: ``present``."""
     facts = {str(i.get("reference")): i for i in (source or {}).get("images") or []}
     states = {str(i.get("reference")): i for i in (arrival or {}).get("images") or []}
     out: dict[str, str] = {}
@@ -111,6 +121,14 @@ def image_outcomes(source: dict[str, Any] | None, arrival: dict[str, Any] | None
         availability = str(state.get("availability") or "unspecified")
         used_by = list(state.get("used_by") or [])
         present = bool(state.get("present"))
+        wanted = str((fact or {}).get("image_id") or "")
+        there = str(state.get("present_image_id") or "")
+        loaded = (own or {}).get(ref) or {}
+        if present and wanted and there:
+            copied = loaded.get("source_image_id") == wanted and loaded.get("image_id") == there
+            if there == wanted or copied:
+                out[ref] = "present"
+                continue
         if availability == "pullable":
             digests = [str(d) for d in (fact or {}).get("repo_digests") or []]
             registry = str(state.get("registry_digest") or "")
@@ -132,6 +150,37 @@ def image_outcomes(source: dict[str, Any] | None, arrival: dict[str, Any] | None
     return out
 
 
+def still_to_write(fs: dict[str, Any], f: dict[str, Any], outcomes: dict[str, str]) -> int:
+    """The need of one file system without what is not going to be written: the images that are
+    not copied, and what this migration (or an attempt it repeats) already put in a volume or
+    folder that is still filled."""
+    need = int(fs.get("need_bytes") or 0)
+    listed = {str(i) for i in fs.get("items") or []}
+    for image in (f.get("source") or {}).get("images") or []:
+        ref = str(image.get("reference"))
+        if f"image:{ref}" in listed and outcomes.get(ref) not in COPIED:
+            need -= 2 * int(image.get("size_bytes") or 0)
+    arrival = f.get("arrival") or {}
+    filled = {
+        *(
+            ("volume", str(n.get("name")))
+            for n in arrival.get("names") or []
+            if n.get("status") in ("volume_own", "volume_not_empty")
+        ),
+        *(
+            ("bind", str(p.get("path")))
+            for p in arrival.get("paths") or []
+            if p.get("status") == "own"
+        ),
+    }
+    written = f.get("written") or {}
+    for it in f.get("items") or []:
+        key = (str(it.get("kind")), str(it.get("target")))
+        if f"{key[0]}:{key[1]}" in listed and key in filled:
+            need -= min(int(it.get("size") or 0), int(written.get(key) or 0))
+    return max(0, need)
+
+
 def build(f: dict[str, Any]) -> list[dict[str, Any]]:
     """The rows of one evaluation. ``f`` (facts), every key optional:
 
@@ -141,12 +190,16 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
       ``unreachable`` or ``none``;
     - ``copy``: ``{outcome: recent|hot|database_old|database_none, date}``,
       ``not_in_copy`` (item names);
-    - ``items`` (``[{kind, source, excluded}]``);
+    - ``items`` (``[{kind, source, excluded}]``); ``items_added`` (names the pre-copy did not
+      prepare: the switch waits for a new one);
     - ``source`` / ``arrival``: the plain ``migration.source.check`` / ``migration.check``
       results (None while not run, ``{"failure": code}`` when the check failed);
     - ``choices`` (``{macvlan_parents}``); ``own_ids`` and ``retry_ids`` (migration ids);
-      ``own_paths`` and ``retry_paths`` (bind paths written by this migration / the retried
-      one); ``retry_at`` (date of the retried attempt);
+      ``own_paths`` / ``own_volumes`` and ``retry_paths`` / ``retry_volumes`` (folders and
+      volumes filled by this migration / by the attempts it repeats: a volume that was there
+      before has no label to tell it); ``retry_at`` (date of the last of them);
+    - ``written`` (``{(kind, name): bytes}`` of those volumes and folders) and ``own_images``
+      (``plan.own_images``);
     - ``names_taken`` (claims of other stacks, Portainer stack names: names);
     - ``route``, ``route_reason``, ``drift`` (bool), ``stack_check`` (failure code or None);
     - ``platforms`` (origin, arrival); ``system_binds`` (paths on the system list);
@@ -177,8 +230,12 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
         rows.add("copy_source", copy["outcome"], GREEN, date=copy.get("date"))
     elif copy.get("outcome") in ("database_old", "database_none"):
         rows.add("copy_source", copy["outcome"], YELLOW, date=copy.get("date"))
+    item_sizes = {str(i.get("source")): i.get("size") for i in f.get("items") or []}
     for name in f.get("not_in_copy") or []:
-        rows.add("copy_source", "items_not_in_copy", YELLOW, name)
+        missing: dict[str, Any] = {"name": name}
+        if item_sizes.get(name) is not None:
+            missing["size"] = int(item_sizes[name] or 0)
+        rows.add("copy_source", "items_not_in_copy", YELLOW, missing)
     items = f.get("items")
     if items is not None:
         if not items and not f.get("has_definition", True):
@@ -186,6 +243,8 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
         for it in items:
             if it.get("excluded"):
                 rows.add("items", "excluded_copied", GREEN, it.get("source"))
+    for name in f.get("items_added") or []:
+        rows.add("items", "changed", YELLOW, name)
     _agent_rows(rows, f)
     route = f.get("route")
     if route in ("agent_compose", "agent_description"):
@@ -298,7 +357,8 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         str(i.get("reference")): sorted(str(c) for c in i.get("containers") or [])
         for i in (source or {}).get("images") or []
     }
-    for ref, outcome in image_outcomes(source, arrival).items():
+    outcomes = image_outcomes(source, arrival, f.get("own_images"))
+    for ref, outcome in outcomes.items():
         level = {
             "unavailable": RED,
             "changed_locally": RED,
@@ -317,7 +377,7 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     # The row texts read ``free``, ``need`` and ``margin`` (bytes) from the row's params and
     # the subjects from ``items``; with several file systems the last one's sizes are shown.
     for fs in arrival.get("filesystems") or []:
-        need = int(fs.get("need_bytes") or 0)
+        need = still_to_write(fs, f, outcomes)
         names = [str(i) for i in fs.get("items") or []]
         if not fs.get("measured"):
             for name in names:
@@ -337,10 +397,17 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     own_ids = {str(i) for i in f.get("own_ids") or []}
     retry_ids = {str(i) for i in f.get("retry_ids") or []}
     retry_at = f.get("retry_at")
+    own_volumes = {str(v) for v in f.get("own_volumes") or []}
+    retry_volumes = {str(v) for v in f.get("retry_volumes") or []}
     for n in arrival.get("names") or []:
         status = str(n.get("status") or "unspecified")
         subject = {"kind": str(n.get("kind")), "name": str(n.get("name"))}
-        if status in ("taken", "volume_not_empty", "volume_differs"):
+        filled = subject["kind"] == "volume" and status in ("volume_not_empty", "volume_own")
+        if filled and subject["name"] in own_volumes:
+            rows.add("names", "own", GREEN, subject)
+        elif filled and status == "volume_not_empty" and subject["name"] in retry_volumes:
+            rows.add("names", "earlier_attempt", YELLOW, subject, date=retry_at)
+        elif status in ("taken", "volume_not_empty", "volume_differs"):
             rows.add("names", "taken", RED, {**subject, "status": status})
         elif status == "volume_empty":
             rows.add("names", "reusable", GREEN, subject)
@@ -387,6 +454,19 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
             rows.add("binds", "create", GREEN, path)
 
 
+def _said(row: dict[str, Any]) -> Any:
+    """What the user accepts in a row: not the size of an item of a stack that runs, which is
+    another one at every check."""
+    params = row.get("params") or {}
+    if row.get("check") != "copy_source":
+        return params
+    items = [
+        {k: v for k, v in i.items() if k != "size"} if isinstance(i, dict) else i
+        for i in params.get("items") or []
+    ]
+    return {**params, "items": items}
+
+
 def merge(
     previous: Iterable[dict[str, Any]] | None, new: list[dict[str, Any]], accepted: Iterable[str]
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -400,7 +480,7 @@ def merge(
         rid = row_id(r)
         old = before.get(rid)
         r = {**r, "changed": False}
-        if r["level"] == YELLOW and old is not None and old.get("params") != r.get("params"):
+        if r["level"] == YELLOW and old is not None and _said(old) != _said(r):
             r["changed"] = True
             keep.discard(rid)
         out.append(r)

@@ -12,13 +12,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from starlette.testclient import WebSocketTestSession
 
-from ferryway_central.db.models import Node, PortainerInstance, PortainerMatch
+from ferryway_central.db.models import Node, Operation, PortainerInstance, PortainerMatch
 from ferryway_central.migration import model as mm
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.security import crypto
 from tests.agents import EnrolledNode, channel, connect
 from tests.restore_fixtures import FakeAgent, default_answer, ok
-from tests.stage6 import call, resync, runtime_of
+from tests.stage6 import FakeRestic, call, resync, runtime_of
 
 ALL_TYPES = sorted(
     mm.AGENT_TYPES
@@ -272,6 +272,30 @@ def import_answer(op: pb.Operation) -> pb.OperationResult:
     )
 
 
+class MigrationRestic(FakeRestic):
+    """With ``honest_node`` it also lists the snapshots an ``image.export`` really wrote: the
+    ones made by :func:`export_answer`, tagged as the agent tags them."""
+
+    async def snapshots(self, tags: Any) -> list[dict[str, Any]]:
+        found = await super().snapshots(tags)
+        op_tag = next((t for t in tags if t.startswith("fw-op=")), None)
+        if found or not self.honest_node or op_tag is None or "fw-kind=image" not in tags:
+            return found
+        assert self.runtime is not None
+        async with self.runtime.session_factory() as db:
+            op = await db.get(Operation, UUID(op_tag[6:]))
+        if op is None:
+            return []
+        return [
+            {
+                "id": snap("img" + ref + str(op.id)),
+                "hostname": str(op.node_id),
+                "tags": [f"fw-stack={op.stack_id}", op_tag, "fw-kind=image"],
+            }
+            for ref in (op.params or {}).get("references") or []
+        ]
+
+
 def recreate_answer(op: pb.Operation) -> pb.OperationResult | None:
     return default_answer(op)
 
@@ -294,6 +318,7 @@ def migration_agent(ws: WebSocketTestSession, answers: dict[str, Any] | None = N
 
 __all__ = [
     "ALL_TYPES",
+    "MigrationRestic",
     "arrival_check",
     "link_portainer",
     "migration_agent",

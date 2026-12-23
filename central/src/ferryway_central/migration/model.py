@@ -67,7 +67,8 @@ TIMEOUTS: dict[str, timedelta] = {
     TYPE_IMAGE_EXPORT: timedelta(minutes=60),
     TYPE_IMAGE_IMPORT: timedelta(minutes=60),
     TYPE_ADDRESS_PROBE: timedelta(minutes=2),
-    TYPE_STACK_REMOVE: timedelta(minutes=10),
+    # The agent's own bound for a removal once it began (``maxRemove``): it is not cut half-way.
+    TYPE_STACK_REMOVE: timedelta(minutes=30),
 }
 
 STEPS: dict[str, tuple[str, ...]] = {
@@ -85,7 +86,16 @@ STEPS: dict[str, tuple[str, ...]] = {
         "close",
         "rollback",
     ),
-    TYPE_RETURN: ("recheck", "copy", "stop_new", "switch_back", "start_old", "close"),
+    TYPE_RETURN: (
+        "recheck",
+        "stop_new",
+        "copy",
+        "data",
+        "switch_back",
+        "start_old",
+        "close",
+        "rollback",
+    ),
     TYPE_CLEANUP: ("recheck", "portainer", "remove", "close"),
 }
 
@@ -113,10 +123,23 @@ CLEANUP_QUEUE = timedelta(days=3650)
 """The cleanup waits for the old node as long as it takes (state ``cleaning``)."""
 ORIGIN_LOST = timedelta(days=1)
 """"Close without cleaning up": the old node unreachable for more than this."""
+ARRIVAL_LOST = timedelta(days=1)
+"""The new node counts as lost after this (owner question 55, as the old one)."""
+CENTRAL_UP = timedelta(minutes=15)
+"""How long the central must have been running before a node away counts as lost: after the
+central's own stop every node was last seen long ago."""
+PATIENT_START = timedelta(hours=12)
+"""How long the start that ends a rollback, or a return's way back, waits for its node."""
 INVENTORY_FRESH = timedelta(minutes=3)
+ORIGIN_SILENT = timedelta(minutes=3)
+"""How long the switch waits for the old node to say that its stack is still stopped, right
+before the new one is created (owner question 56)."""
 REQUEST_INVENTORY = timedelta(seconds=45)
 """Longest wait of a request (confirm, "start on the old node anyway") for a node's inventory,
 as stage 10's "start anyway"."""
+CONFIRM_HEALTH = timedelta(seconds=20)
+"""How long the new node waits for its containers in the check of a confirmation (they must
+stay up for 10 s)."""
 DELIVERY = rm.DELIVERY
 GRANT_MARGIN = rm.GRANT_MARGIN
 SPACE_MARGIN_RATIO = 0.10
@@ -141,6 +164,7 @@ FAILURE_REASONS = frozenset(
         "address_probe_failed",
         "recreate_failed",
         "portainer_unavailable",
+        "portainer_ambiguous",
         "not_healthy",
         "rollback_blocked",
         "origin_not_healthy",
@@ -152,6 +176,21 @@ FAILURE_REASONS = frozenset(
         "remnant_running",
         "queue_expired",
         "expired",
+        "final_copy_incomplete",
+        "origin_stop_unknown",
+        "items_changed",
+        "old_stack_running",
+        "origin_unreachable",
+        "origin_gone",
+        "origin_key_taken",
+        "arrival_unreachable",
+        "arrival_back",
+        "return_stop_failed",
+        "return_stop_unknown",
+        "return_copy_failed",
+        "return_data_failed",
+        "origin_start_failed",
+        "remove_failed",
     }
 )
 
@@ -161,7 +200,10 @@ CAN_FLAGS = (
     "switch",
     "confirm",
     "return",
+    "return_lost",
+    "start_new",
     "start_origin",
+    "start_origin_lost",
     "arrival_stop",
     "remove_prepared",
     "close",

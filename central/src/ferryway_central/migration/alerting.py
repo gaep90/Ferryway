@@ -29,6 +29,11 @@ NOT_RESTARTED_REASONS = frozenset(
         "portainer_deploy_unknown",
         "stop_outcome_unknown",
         "start_origin_not_healthy",  # "Start on the old node" by an administrator
+        "return_stop_unknown",  # the return's stop on the new node, closed by an administrator
+        "arrival_not_healthy",  # a start on the new node (the return's way back, start_new)
+        "origin_waiting",  # the start on the old node waits for the node to connect
+        "arrival_waiting",  # the same on the new node
+        "recovery_hold",  # a step closed by a catalog recovery with the stack stopped
     }
 )
 """Reason codes of ``stack_not_restarted``, each with its own text (``alerts.migrationReasons``

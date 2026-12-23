@@ -128,7 +128,7 @@ def test_portainer_still_deploying_blocks_the_switch(
         portainer.deploy_states = [4]
         r = _start_origin(env, n, mid)
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 30)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 30)
         assert n.a.of_type("stack.start")[0].stack_start.mode == pb.STACK_START_MODE_HELD
 
 
@@ -193,7 +193,7 @@ def test_a_portainer_name_taken_after_the_checks_touches_nothing(
         mid = precopied(env, n)
         portainer.fake.stacks.append(stack_record(55, "example", 2))
         _switch(env, mid)
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 40)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 40)
         assert env.get(mid)["failure_reason"] == "recreate_failed"
         assert portainer.posts == 0 and portainer.deleted == []
         assert not n.b.of_type("stack.stop") and not n.b.of_type("stack.remove")
@@ -221,7 +221,7 @@ def test_a_lost_create_answer_is_not_sent_again_too_soon(
             n.b.step(0.05)
         assert portainer.posts == 1, "sent again before Portainer could have stored it"
         portainer.fake.stacks.append(stack_record(77, "example", 2))
-        pump(n.agents, lambda: env.get(mid)["state"] == "pending_confirmation", 40)
+        pump(n.agents, lambda: env.state(mid) == "pending_confirmation", 40)
         assert portainer.posts == 1
         row = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))[0]
         assert row.portainer_stack_id == 77
@@ -242,7 +242,7 @@ def test_remove_what_was_left_deletes_the_portainer_stack(
             headers=env.up(),
         )
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "returned", 30)
+        pump(n.agents, lambda: env.state(mid) == "returned", 30)
         assert portainer.deleted == []
         portainer.delete_error = True
         env.c.advance(seconds=31)
@@ -251,7 +251,15 @@ def test_remove_what_was_left_deletes_the_portainer_stack(
             json={"name": "example"},
             headers=env.up(),
         )
-        assert r.status_code == 409 and r.json()["code"] == "portainer_unavailable", r.text
+        assert r.status_code == 202, r.text
+        refused = UUID(r.json()["operation_id"])
+
+        def failure() -> str | None:
+            [op] = env.rows(select(Operation).where(Operation.id == refused))
+            return op.failure_reason if op.status == "failed" else None
+
+        pump(n.agents, lambda: failure() is not None, 20)
+        assert failure() == "portainer_unavailable"
         assert not n.b.of_type("stack.remove")
         portainer.delete_error = False
         env.c.advance(seconds=31)
@@ -261,8 +269,8 @@ def test_remove_what_was_left_deletes_the_portainer_stack(
             headers=env.up(),
         )
         assert r.status_code == 202, r.text
-        assert portainer.deleted == [77]
         pump(n.agents, lambda: bool(n.b.of_type("stack.remove")), 20)
+        assert portainer.deleted == [77]
         assert not (env.get(mid)["prepared"] or {}).get("portainer_stack")
 
 
@@ -286,7 +294,7 @@ def test_an_incomplete_final_copy_rolls_back(env: Env) -> None:
         mid = precopied(env, n)
         data_before = len(n.b.of_type("restore.data"))
         _switch(env, mid)
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 40)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 40)
         body = env.get(mid)
         assert body["failure_reason"] == "final_copy_incomplete", body
         assert len(n.b.of_type("restore.data")) == data_before, "nothing written after the copy"
@@ -311,7 +319,7 @@ def test_a_recreate_refused_before_creating_touches_nothing(env: Env) -> None:
         n = Nodes(env, stack, b={"restore.stack.recreate": exists})
         mid = precopied(env, n)
         _switch(env, mid)
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 40)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 40)
         assert env.get(mid)["failure_reason"] == "recreate_failed"
         assert n.b.of_type("restore.stack.recreate")
         assert not n.b.of_type("stack.stop") and not n.b.of_type("stack.remove")
@@ -343,7 +351,7 @@ def test_an_admin_closed_stop_keeps_its_possible_hold(env: Env) -> None:
             headers=step_up(env.c, env.admin.secret),
         )
         assert r.status_code == 200, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "rollback_failed", 20)
+        pump(n.agents, lambda: env.state(mid) == "rollback_failed", 20)
         body = env.get(mid)
         assert body["failure_reason"] == "origin_stop_unknown" and body["can"]["start_origin"]
         assert ("not_restarted", "stop_outcome_unknown") in env.alerts.events
@@ -353,7 +361,7 @@ def test_an_admin_closed_stop_keeps_its_possible_hold(env: Env) -> None:
         )
         r = _start_origin(env, n, mid)
         assert r.status_code == 202, r.text
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 30)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 30)
         start = n.a.of_type("stack.start")[0].stack_start
         assert start.mode == pb.STACK_START_MODE_HELD and start.hold_operation_id == str(stop)
         assert list(start.containers), "the containers by name when the hold is not there"
@@ -420,7 +428,7 @@ def test_retry_the_arrival_stop_before_starting_the_old_node(env: Env) -> None:
         from tests.agents import send
 
         send(n.wa, pb.Frame(operation_result=result))
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 20)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 20)
         r = env.client.post(f"/api/v1/migrations/{mid}/arrival-stop")
         assert r.status_code == 409 and r.json()["code"] == "wrong_state", r.text
 
@@ -493,7 +501,7 @@ def test_the_checks_ask_the_new_node_about_the_recreate(env: Env) -> None:
         r = env.client.post(f"/api/v1/migrations/{mid}/check")
         assert r.status_code == 202, r.text
         pump(n.agents, lambda: len(n.b.of_type("restore.stack.check")) == 2)
-        pump(n.agents, lambda: env.get(mid)["state"] == "ready")
+        pump(n.agents, lambda: env.state(mid) == "ready")
         red = [c for c in env.get(mid)["checks"] if c["level"] == "red"]
         assert [(c["check"], c["outcome"]) for c in red] == [("recreate", "unsafe_setting")]
         accept_all(env, mid)
@@ -580,7 +588,7 @@ def test_a_restart_between_the_stop_and_its_record_starts_the_old_stack_again(
             down[0] = False
 
         call(env.client, restart)
-        pump(n.agents, lambda: env.get(mid)["state"] == "rolled_back", 40)
+        pump(n.agents, lambda: env.state(mid) == "rolled_back", 40)
         body = env.get(mid)
         assert body["failure_reason"] == "central_restarted"
         [start] = n.a.of_type("stack.start")

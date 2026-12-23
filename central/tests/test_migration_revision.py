@@ -2,6 +2,7 @@
 survive (no table rebuild), at most one open migration per stack, and the downgrade gives back
 the schema of revision 0012 exactly."""
 
+import json
 from uuid import UUID
 
 import pytest
@@ -87,3 +88,23 @@ async def test_0013_up_and_down_on_a_populated_database(engine: AsyncEngine) -> 
     assert await _schema(engine) == at_0012
     assert await _counts(engine) == before
     await migrate.run_command(engine, "upgrade", "head")
+
+
+async def test_0013_drops_network_settings_stored_in_clear(engine: AsyncEngine) -> None:
+    """An operation of an earlier build of the revision, kept by a downgrade."""
+    await migrate.run_command(engine, "upgrade", "0012")
+    await _populate(engine)
+    network = {"spec": {"name": "proxy-example", "driver": "bridge"}, "external": True}
+    result = {"failure": "none", "networks": [{**network, "spec_b64": "dGVzdC1vbmx5"}]}
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE operations SET type = 'migration.source.check', result = :r"),
+            {"r": json.dumps(result)},
+        )
+    await migrate.run_command(engine, "upgrade", "0013")
+    async with engine.connect() as conn:
+        found = (await conn.execute(text("SELECT result FROM operations"))).scalars().all()
+    assert found
+    for value in found:
+        value = json.loads(value) if isinstance(value, str) else value
+        assert value == {"failure": "none", "networks": [network]}

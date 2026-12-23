@@ -3614,6 +3614,15 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError("claim not found", code="not_found", status=404)
             if claim.kind != ClaimKind.REMNANT.value:
                 raise RestoreRefusedError("only a remnant can be forgotten", code="not_remnant")
+            if claim.migration_id is not None:
+                from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+                mig = await db.get(StackMigration, claim.migration_id)
+                if mig is not None and mig.state not in FINAL_STATES:
+                    # It is what stops the old stack if someone starts it again.
+                    raise RestoreRefusedError(
+                        "a migration of this stack is open", code="migration_open"
+                    )
             claim.closed_at, claim.closed_reason = utcnow(), "forgotten"
             await db.commit()
 

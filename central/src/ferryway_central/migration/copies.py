@@ -13,6 +13,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ferryway_central.backup import model as bm
 from ferryway_central.db.models import Operation, OperationStatus
 from ferryway_central.db.models_operations import BackupCopy, CopyKind, CopyStatus
@@ -81,13 +83,35 @@ def data_copy(
     )
 
 
+async def lacking(db: AsyncSession, copy: BackupCopy, items: list[dict[str, Any]]) -> list[str]:
+    """The volumes and folders of ``items`` that ``copy`` does not hold (left out of the
+    backups, or added since). Read from its manifest, or before it is written from what its
+    operation was asked to copy; with neither nothing is known to be in it."""
+    if copy.manifest is not None:
+        held = {str(i.get("name")) for i in copy.manifest.get("items") or []}
+    else:
+        op = await db.get(Operation, copy.operation_id) if copy.operation_id else None
+        params = (op.params if op is not None else None) or {}
+        held = {str(n) for k in ("volumes", "binds") for n in params.get(k) or []}
+    return [i["source"] for i in items if i["source"] not in held]
+
+
 def exported_images(op: Operation) -> list[dict[str, Any]]:
-    """The images of an ``image.export`` result that have their snapshot."""
-    return [
-        img
-        for img in (op.result or {}).get("images") or []
-        if bm.snapshot_id_ok(str(img.get("snapshot_id") or "")) and img.get("failure") in _DONE
-    ]
+    """The images of an ``image.export`` result that have their snapshot. The node is not
+    trusted: only references the operation asked for count, each once (an image nobody asked
+    for would be loaded on the new node under any tag)."""
+    asked = {str(r) for r in (op.params or {}).get("references") or []}
+    out = []
+    for img in (op.result or {}).get("images") or []:
+        reference = str(img.get("reference"))
+        if (
+            reference in asked
+            and bm.snapshot_id_ok(str(img.get("snapshot_id") or ""))
+            and img.get("failure") in _DONE
+        ):
+            asked.discard(reference)
+            out.append(img)
+    return out
 
 
 def image_copy(op: Operation, repository_id: UUID, snapshot_id: str, now: datetime) -> BackupCopy:
