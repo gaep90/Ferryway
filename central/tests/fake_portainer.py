@@ -349,7 +349,8 @@ def git_stack(
 class MovingPortainer(CreatingPortainer):
     """Adds the calls that act on a stack that exists, as observed in
     ``spikes/phase2/portainer`` (A1-A4, B1-B5) and read in ``stack_associate.go``,
-    ``stack_start.go`` and ``stack_update_git.go`` of 2.39.9 and 2.45.5.
+    ``stack_start.go``, ``stack_update_git.go`` and ``webhook_invoke.go`` of 2.39.9 and 2.45.5;
+    checked against both by ``tests/e2e/routes.py``.
 
     ``running`` holds the environments where a stack's containers run. What must never be asked
     is written to ``violations``; the fixtures fail the test on any."""
@@ -390,6 +391,8 @@ class MovingPortainer(CreatingPortainer):
         """``POST /api/stacks/webhooks/{id}``: it ignores the record's status (S8)."""
         for s in self.fake.stacks:
             if (s.get("AutoUpdate") or {}).get("Webhook") == hook:
+                if self.new_line and s["Status"] == 3:
+                    return 409  # "Stack deployment is already in progress"
                 self._run(s)
                 return 204
         return 404
@@ -465,6 +468,8 @@ class MovingPortainer(CreatingPortainer):
             return httpx.Response(404, json={"message": "no environment"})
         record["EndpointId"] = to
         record["Status"] = 1 if running else 2
+        # The user of the API key becomes the author, and who changed it last is forgotten.
+        record.update(CreatedBy="api-example", CreationDate=2, UpdateDate=0, UpdatedBy="")
         if self.associate_lost:
             self.associate_lost = False
             raise httpx.ReadTimeout("no answer", request=request)
@@ -512,7 +517,10 @@ class MovingPortainer(CreatingPortainer):
                 {
                     "Username": body.get("RepositoryUsername") or "",
                     "Password": "",
-                    "AuthorizationType": body.get("RepositoryAuthorizationType") or 0,
+                    # 2.45 knows one kind of login only.
+                    "AuthorizationType": 0
+                    if self.new_line
+                    else body.get("RepositoryAuthorizationType") or 0,
                     "GitCredentialID": 0,
                 }
                 if body.get("RepositoryAuthentication")
