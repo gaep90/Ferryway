@@ -129,6 +129,34 @@ def test_local_kind_checks_paths(tmp_path: Path) -> None:
     assert err.value.code == "kind_unsupported"
 
 
+async def test_probe_leaves_out_the_first_pass_of_a_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backup reads the data once with the stack running (``fw-kind=hot``): no catalog lists
+    that snapshot, so the comparison never calls it unknown."""
+
+    async def snapshots(self: Any, *tags: str) -> list[Any]:
+        at = {"time": "2026-12-23T10:00:00Z"}
+        return [
+            Snapshot.from_json({**at, "id": "a" * 64, "tags": ["fw-op=x", "fw-kind=data"]}),
+            Snapshot.from_json({**at, "id": "b" * 64, "tags": ["fw-op=x", "fw-kind=hot"]}),
+            Snapshot.from_json({**at, "id": "c" * 64}),
+        ]
+
+    monkeypatch.setattr(compare.Restic, "snapshots", snapshots)
+    monkeypatch.setattr(compare.locations, "repository_location", lambda *_: object())
+    found = await compare._probe_repository(None, REPO_FOR_PROBE, _AnyKeys(), None)  # type: ignore[arg-type]
+    assert found.status == "ok" and found.snapshot_ids == {"a" * 64, "c" * 64}
+
+
+REPO_FOR_PROBE = "0190aaaa-0000-7000-8000-0000000000e1"
+
+
+class _AnyKeys:
+    def repository_password(self, _repository_id: Any) -> str:
+        return "test-only"
+
+
 def test_compare_reports_each_kind_of_difference() -> None:
     a, b, c, d = (str(UUID(int=i)) for i in (1, 2, 3, 4))
     expected = [

@@ -19,6 +19,8 @@ decisions of 23 Dec). Agent, central, web, manual, migration 0013.
   volumes, 23 Dec). `go-integration-backup` now copies a file that is being written this way.
 - Speed: measured by the first passes of the node; the fixed 20 MB/s and the wrong calculation
   (unchanged data counted as sent) are gone. Without a measure the page says so.
+- The comparison after a restore of the central leaves the first passes out (found by the end-to-end
+  run: it called them unknown snapshots).
 - Accepted: a file that changes without a sign between the first pass and the stop is copied with
   its old content; the next copy finds it. The option of the stack closes this.
 - The write grant of a backup now lasts up to a day more; it still ends with the operation.
