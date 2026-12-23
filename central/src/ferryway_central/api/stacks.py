@@ -30,7 +30,6 @@ from ferryway_central.auth.deps import (
 )
 from ferryway_central.db.models import (
     Component,
-    ComponentKind,
     DefinitionVersion,
     Node,
     Stack,
@@ -46,6 +45,7 @@ from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import service as schedule_service
 from ferryway_central.security.keys import KeySet
 from ferryway_central.stacks.errors import StackError
+from ferryway_central.stacks.health import service_containers, stack_health
 
 router = APIRouter(tags=["stacks"], dependencies=[Depends(require_ready)])
 RuntimeDep = Annotated[Runtime, Depends(get_runtime)]
@@ -129,24 +129,7 @@ class StackOut(BaseModel):
 
     @classmethod
     def of(cls, s: Stack, node_name: str | None, comps: list[Component]) -> "StackOut":
-        containers = [
-            c
-            for c in comps
-            if c.kind == ComponentKind.CONTAINER.value
-            and c.present
-            and not ((c.summary or {}).get("compose") or {}).get("oneoff")
-        ]
-        states = [(c.summary or {}).get("health", "") for c in containers]
-        if not containers:
-            health = "unknown"
-        elif "unhealthy" in states:
-            health = "unhealthy"
-        elif "starting" in states:
-            health = "starting"
-        elif "healthy" in states:
-            health = "healthy"
-        else:
-            health = "none"
+        containers = service_containers(comps)
         return cls(
             id=s.id,
             node_id=s.node_id,
@@ -170,7 +153,7 @@ class StackOut(BaseModel):
                 1 for c in containers if (c.summary or {}).get("state") == "running"
             ),
             containers_total=len(containers),
-            health=health,
+            health=stack_health(containers),
             max_downtime_minutes=s.max_downtime_minutes,
             health_timeout_minutes=s.health_timeout_minutes,
             full_check=s.full_check,

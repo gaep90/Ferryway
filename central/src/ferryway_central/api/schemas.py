@@ -1,10 +1,10 @@
 """Request and response models shared by routers. Secret columns never appear here."""
 
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from ferryway_central.db.models import Language, Role, User
 
@@ -15,6 +15,45 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+OverviewSection = Literal["fix", "stacks", "rounds", "destinations", "repositories"]
+OverviewColumn = Literal["kind", "health", "last", "days", "next", "size"]
+
+
+class OverviewPrefs(Input):
+    """The Overview as one user wants it (owner decision of 23 Dec): the view, the order of the
+    sections and what is left out. The section with the stacks is always shown."""
+
+    view: Literal["table", "calendar", "docks"] = "table"
+    sections: list[OverviewSection] = ["fix", "stacks", "rounds", "destinations", "repositories"]
+    """Every section, in the user's order."""
+    hidden: list[OverviewSection] = []
+    columns: list[OverviewColumn] = ["kind", "health", "last", "days", "next"]
+    density: Literal["comfortable", "compact"] = "comfortable"
+    grouping: Literal["node", "problems"] = "node"
+    days: Literal[7, 14, 28] = 14
+    """Days of the calendar."""
+
+    @model_validator(mode="after")
+    def _lists(self) -> Self:
+        every = OverviewPrefs.model_fields["sections"].default
+        if sorted(self.sections) != sorted(every):
+            raise ValueError("sections must hold every section once")
+        if "stacks" in self.hidden:
+            raise ValueError("the stacks cannot be hidden")
+        if len(set(self.hidden)) != len(self.hidden) or len(set(self.columns)) != len(self.columns):
+            raise ValueError("an entry appears twice")
+        return self
+
+    @classmethod
+    def stored(cls, value: dict[str, Any] | None) -> "OverviewPrefs":
+        """The saved choice; the initial values when there is none, or when it was written by a
+        version with other sections or views."""
+        try:
+            return cls.model_validate(value or {})
+        except ValidationError:
+            return cls()
+
+
 class UserOut(BaseModel):
     id: UUID
     username: str
@@ -23,6 +62,7 @@ class UserOut(BaseModel):
     disabled: bool
     mfa_enrolled: bool
     created_at: datetime
+    overview: OverviewPrefs
 
     @classmethod
     def of(cls, user: User, *, mfa_enrolled: bool) -> "UserOut":
@@ -34,6 +74,7 @@ class UserOut(BaseModel):
             disabled=user.disabled,
             mfa_enrolled=mfa_enrolled,
             created_at=user.created_at,
+            overview=OverviewPrefs.stored(user.overview_prefs),
         )
 
 
