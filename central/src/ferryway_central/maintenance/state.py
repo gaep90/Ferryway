@@ -2,7 +2,6 @@
 the stale-lock procedure, audit entries."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -171,7 +170,3 @@ async def unlock(
             )
             await db.commit()
     return ok
-
-
-def now_or(now: datetime | None) -> datetime:
-    return now or utcnow()

@@ -112,16 +112,6 @@ class SettingHold:
         return None if value is None else cutoff_of(value)
 
 
-class NotHeld:
-    """Never held (tests that do not exercise the hold)."""
-
-    async def held(self, db: AsyncSession) -> bool:
-        return False
-
-    async def cutoff(self, db: AsyncSession) -> datetime | None:
-        return None
-
-
 async def inherited(hold: RecoveryHold, db: AsyncSession, created_at: datetime | None) -> bool:
     """True while held for an operation that came with the catalog (created before the
     cutoff): the old central asked for it, so this one never acts on it."""

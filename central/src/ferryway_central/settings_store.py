@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 
 from pydantic import Field, TypeAdapter, ValidationError
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.clock import utcnow
@@ -120,9 +120,3 @@ async def set_value[T](session: AsyncSession, definition: SettingDef[T], value: 
 async def reset(session: AsyncSession, definition: SettingDef[Any]) -> None:
     """Remove the stored value so the default applies again."""
     await session.execute(delete(Setting).where(Setting.key == definition.key))
-
-
-async def all_values(session: AsyncSession) -> dict[str, Any]:
-    """Raw stored values by key (for diagnostics and the catalog copy)."""
-    rows = await session.scalars(select(Setting))
-    return {row.key: row.value for row in rows}

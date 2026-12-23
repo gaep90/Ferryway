@@ -30,7 +30,6 @@ from ferryway_central.db.models_maintenance import RetentionPolicyRow
 from ferryway_central.db.models_operations import (
     LIVE_COPY_STATES,
     BackupCopy,
-    CopyKind,
     CopyStatus,
 )
 from ferryway_central.maintenance.settings import RETENTION_DEFAULT, PolicyCounts
@@ -240,10 +239,6 @@ def clock_behind(copies: Iterable[BackupCopy], now: datetime) -> bool:
     """The clock guard: ``now`` earlier than the newest retention time minus 10 minutes."""
     newest = newest_time(copies)
     return newest is not None and now < newest - CLOCK_GUARD
-
-
-def plan_kind_ok(kind: str) -> bool:
-    return kind in _PLAN_KINDS and kind != CopyKind.IMAGE.value
 
 
 async def stack_views(

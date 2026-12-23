@@ -66,9 +66,6 @@ class Monitor:
     def hub(self) -> ChannelHub:
         return self.runtime.channels
 
-    def unreachable_since(self, node_id: UUID) -> datetime | None:
-        return self._unreachable_since.get(node_id)
-
     async def tick(self, now: datetime | None = None) -> None:
         now = now or utcnow()
         async with self.runtime.session_factory() as db:
