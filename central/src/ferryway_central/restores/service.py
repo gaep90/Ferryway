@@ -60,6 +60,7 @@ from ferryway_central.db.models_restore import (
     StackNodeHistory,
 )
 from ferryway_central.definitions import bundle as bundles
+from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as m
@@ -1637,6 +1638,10 @@ class RestoreService(ChildLifecycle):
                     },
                 )
                 return False
+            reachable = bool(state.get("origin_reachable")) and r.source_node_id is not None
+            if not await self._suspend_updates(restore_id) and reachable:
+                # A webhook or Portainer's polling would start the old stack again.
+                return await self._fail_path(restore_id, "updates_not_suspended", step_failed=True)
             if not state.get("origin_reachable") or r.source_node_id is None:
                 async with self.runtime.session_factory() as db:
                     r2 = await db.get(Restore, restore_id, with_for_update=True)
@@ -1751,6 +1756,36 @@ class RestoreService(ChildLifecycle):
         if step == "close":
             return await self._close(restore_id)
         return False
+
+    @staticmethod
+    async def _run_open(db: AsyncSession, r: Restore) -> bool:
+        parent = await db.get(Operation, r.operation_id) if r.operation_id else None
+        return parent is not None and parent.status not in FINAL
+
+    async def _suspend_updates(self, restore_id: UUID) -> bool:
+        """Portainer's Git updates of the stack that stays on the old node
+        (:mod:`ferryway_central.portainer.updates`). False: they could not be suspended."""
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
+            stack = await db.get(Stack, r.stack_id)
+            assert stack is not None
+            node_id, key = r.source_node_id, self._stack_key(r)
+            instance, stack_id = stack.portainer_instance_id, stack.portainer_stack_id
+
+        async def pause(seconds: float) -> None:
+            await asyncio.sleep(seconds)
+
+        return await updates.suspend(
+            self.runtime,
+            Restore,
+            restore_id,
+            node_id=node_id,
+            instance=instance,
+            stack_id=stack_id,
+            key=key,
+            pause=pause,
+        )
 
     def _volume_queue(self, r: Restore, networks: list[str]) -> list[dict[str, Any]]:
         # Networks first (agent design R2); their settings come from the copy's definition
@@ -2189,6 +2224,8 @@ class RestoreService(ChildLifecycle):
             assert r is not None
             ref = await self._ref(db, r, r.source_node_id)
         await self.runtime.restore_alerts.stack_not_restarted(ref, [], "rollback_blocked")
+        # The new stack may run: a webhook of the old one stays suspended until "start anyway".
+        await self._patch(restore_id, updates_blocked=True)
         await self._fail(restore_id, "rollback_blocked", step_failed=True)
 
     async def _fail_path(self, restore_id: UUID, reason: str, *, step_failed: bool = False) -> bool:
@@ -3005,6 +3042,7 @@ class RestoreService(ChildLifecycle):
             healthy = op.status == OperationStatus.SUCCEEDED.value and bool(res.get("healthy"))
         alerts = self.runtime.restore_alerts
         if healthy:
+            await self._patch(r.id, updates_blocked=False)
             await alerts.stack_restarted(ref)
             return
         down = [
@@ -3250,6 +3288,7 @@ class RestoreService(ChildLifecycle):
                 "central_restarted": True,
                 "restart_handled": True,
                 "first_failure": (r.result or {}).get("first_failure") or hold.REASON,
+                "updates_blocked": bool((r.result or {}).get("recreate_attempted")),
             }
             for child in await db.scalars(
                 select(Operation)
@@ -3348,6 +3387,8 @@ class RestoreService(ChildLifecycle):
         if self._last_purge is None or now - self._last_purge >= timedelta(hours=1):
             self._last_purge = now
             await self.purge(now)
+        for rid in await updates.due(self.runtime, Restore, self._run_open, now):
+            self.spawn(updates.put_back(self.runtime, Restore, rid))
         alerts = await self.sweep_children(now)
         for op, since in alerts:
             await self._after_remnant_stop(op.id)

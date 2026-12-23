@@ -43,6 +43,7 @@ from ferryway_central.db.models_restore import (
     StackNodeHistory,
 )
 from ferryway_central.deps import get_keys, get_runtime
+from ferryway_central.portainer import updates
 from ferryway_central.restores.service import RestoreRefusedError, RestoreService
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
@@ -107,6 +108,8 @@ class RestoreOut(BaseModel):
     items: list[dict[str, Any]]
     recreate_route: str | None
     route_reason: str | None
+    updates: dict[str, Any] | None
+    """Portainer's Git updates of the old stack: ``{state, kinds}``, None without any."""
     skip_safety_copy: bool
     checks: list[dict[str, Any]]
     checks_pending: bool
@@ -198,6 +201,7 @@ async def _out(db: AsyncSession, r: Restore, service: RestoreService | None) -> 
         items=[{k: v for k, v in it.items()} for it in r.items],
         recreate_route=r.recreate_route,
         route_reason=r.route_reason,
+        updates=updates.view(r),
         skip_safety_copy=r.skip_safety_copy,
         checks=list(pre.get("checks") or []),
         checks_pending=bool(pre.get("pending")),

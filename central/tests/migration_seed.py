@@ -157,7 +157,7 @@ def seed_running(
     """A switch that runs, at ``step``: its parent operation, steps and locks. Nothing moves
     until :func:`go_on`. From ``recreate`` on the final copy has its metadata; at
     ``definition`` and ``stop`` the old stack runs. Returns the migration's id."""
-    before_stop = step in ("definition", "stop")
+    before_stop = step in ("definition", "updates", "stop")
     mid = seed(
         env,
         n,

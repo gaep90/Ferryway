@@ -254,6 +254,28 @@ class PortainerStack:
     """Somebody besides the administrators has access (``ResourceControl``)."""
 
 
+@dataclass(frozen=True)
+class RawStack:
+    """A stack with its record as Portainer sent it, for the calls that write everything they
+    are given. It holds the environment values, the Git login's user and the webhook's id: in
+    memory only, never logged."""
+
+    stack: PortainerStack
+    raw: dict[str, Any] = field(repr=False)
+
+    @property
+    def auto_update(self) -> dict[str, Any] | None:
+        value = self.raw.get("AutoUpdate")
+        return dict(value) if isinstance(value, dict) else None
+
+    @property
+    def git_source_id(self) -> int:
+        """The Git source of the stack (2.44 and later), 0 when Portainer has none."""
+        return _int(self.raw.get("GitSourceId"))
+
+
+STACK_ACTIVE = 1
+STACK_INACTIVE = 2
 STACK_DEPLOYING = 3
 STACK_DEPLOY_FAILED = 4
 
@@ -478,6 +500,58 @@ class PortainerClient:
         if found is None:
             raise PortainerError("unexpected stack answer", code="bad_answer")
         return found
+
+    async def raw_stack(self, stack_id: int) -> RawStack:
+        data = await self._json(f"/api/stacks/{int(stack_id)}")
+        found = parse_stack(data)
+        if found is None or found.id != int(stack_id):
+            raise PortainerError("unexpected stack answer", code="bad_answer")
+        return RawStack(found, data)
+
+    async def set_auto_update(self, record: RawStack, auto: dict[str, Any] | None) -> None:
+        """``POST /api/stacks/{id}/git`` with everything as ``record`` has it and ``AutoUpdate``
+        replaced (spike B2; ``stack_update_git.go`` of 2.39.9 and 2.45.5: every field left out
+        is emptied). 2.45 takes the address and login from ``SourceID``. 2.39 keeps the stored
+        password when it is sent empty, and asks the Git server when there is a login."""
+        raw = record.raw
+        git = raw.get("GitConfig") if isinstance(raw.get("GitConfig"), dict) else {}
+        assert isinstance(git, dict)
+        login = git.get("Authentication") if isinstance(git.get("Authentication"), dict) else None
+        body: dict[str, Any] = {
+            "AutoUpdate": auto,
+            "Env": raw.get("Env") or [],
+            "RepositoryReferenceName": _str(git.get("ReferenceName")),
+            "TLSSkipVerify": git.get("TLSSkipVerify") is True,
+            "RepositoryAuthentication": login is not None,
+            "RepositoryUsername": _str((login or {}).get("Username")),
+            "RepositoryPassword": "",
+        }
+        if record.git_source_id:
+            body["SourceID"] = record.git_source_id
+        else:
+            body["RepositoryAuthorizationType"] = _int((login or {}).get("AuthorizationType"))
+        await self._request(
+            "POST",
+            f"/api/stacks/{record.stack.id}/git",
+            params={"endpointId": record.stack.endpoint_id},
+            body=body,
+        )
+
+    async def associate_stack(self, stack_id: int, endpoint_id: int, *, running: bool) -> None:
+        """``PUT /api/stacks/{id}/associate`` (spike A1, B3, M5): the record and its access rule
+        go to ``endpoint_id``, active or inactive; no container is touched. Portainer writes the
+        access rule before it checks the environment, so an environment it does not have is
+        refused here."""
+        if endpoint_id not in {env.id for env in await self.environments()}:
+            raise PortainerError("Portainer has no such environment", code="environment_gone")
+        await self._request(
+            "PUT",
+            f"/api/stacks/{int(stack_id)}/associate",
+            params={
+                "endpointId": int(endpoint_id),
+                "orphanedRunning": "true" if running else "false",
+            },
+        )
 
     async def stack_file(self, stack_id: int) -> str:
         data = await self._json(f"/api/stacks/{int(stack_id)}/file")

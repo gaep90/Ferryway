@@ -39,7 +39,8 @@ Two builders can start from it: **builder 1** Part 1 (migration routes), **build
 - two different Portainer instances: a new stack, with what is lost in a yellow row.
 
 **Built in the central:** the gates and the choice of the route (`migration/routes.py`, tests in
-`test_migration_routes.py`).
+`test_migration_routes.py`); the Git updates of 1.3 (`portainer/updates.py`, tests in
+`test_portainer_updates.py` and `test_restore_updates.py`).
 
 ## 1.1 What Portainer's migrate call does
 
@@ -121,12 +122,20 @@ So Ferryway **suspends Git updates before the stop** and puts them back where th
 | --- | --- | --- |
 | 1 | `POST /api/stacks/{id}/git` with everything as read and `AutoUpdate: null` | the webhook (404 while suspended, B2); on 2.39 also the polling |
 | 2 | `PUT /api/stacks/{id}/associate?endpointId=<its own environment>&orphanedRunning=false` | polling on 2.45 (B3): the record becomes inactive, no container is touched |
-| back 1 | `associate` with the environment where the stack is and `orphanedRunning=true` | – the record is active again, no container is touched (M5). Needed: `migrate` leaves it inactive |
+| back 1 | `associate` with the environment where the stack is and `orphanedRunning=true` | – the record is active again, no container is touched (M5). Skipped when the record already has the status it had: a stack that was inactive stays so |
 | back 2 | `POST /api/stacks/{id}/git` with the saved `AutoUpdate` | – same webhook id (B2, M5) |
 
 Rules for these calls, because they rewrite what they are given:
 
-- `Env` is replaced by the request's: send the values just read, never an empty list.
+- **Everything left out is emptied** (`stack_update_git.go`, 2.39.9 and 2.45.5): `Env`, the reference
+  name, `TLSSkipVerify` and the login are sent as just read. On 2.39 also
+  `RepositoryAuthorizationType`, which the spike did not send. On 2.45 `AdditionalFiles` and
+  `ConfigFilePath` are left out on purpose: absent, they stay as they are.
+- With polling alone on 2.45 only `associate` is called: the interval is the Git source's.
+- `associate` moves the access rule **before** it checks that the environment exists
+  (`stack_associate.go`), so Ferryway looks for the environment in Portainer's list first.
+- Before each of these calls the record is read: its name and environment must be the stack's, and
+  the node must still be linked to the instance noted when the migration was made.
 - 2.45: send `SourceID` from the stack's `GitSourceId`. The repository address and login are then
   not touched. 2.39: send `RepositoryAuthentication: true`, the user name as read and an **empty
   password**: Portainer keeps the stored one (B2). With a login, Portainer 2.39 then contacts the
@@ -141,6 +150,29 @@ Rules for these calls, because they rewrite what they are given:
   is stored encrypted and never logged or shown.
 - `associate` also writes the record's creation date and author (source): the author becomes the
   user of Ferryway's API key, and later webhook redeploys run with that user's rights.
+
+**When they go back.** `updates_state` says it, and the sweep of the service (every 2 s) acts on
+it, so no exit of a run has to remember it, a restart of the central included:
+
+| State | Meaning | Left when |
+| --- | --- | --- |
+| `suspended` | committed, with the saved settings, before Portainer is asked anything | the run has ended and the stack is where it belongs. Not in `switching`, `rolling_back`, `rollback_failed`, `pending_confirmation`, `returning`, `cleaning` |
+| `restore_pending` | to be put back; tried at once, then every 2 minutes, and by "Try again" (`portainer-retry`) | Portainer shows them as they were |
+| `restored` | done; the saved value is deleted | – |
+| `dropped` | the old Portainer stack was deleted, or closed without cleaning up, or somebody moved it in Portainer; the saved value is deleted | – |
+
+- An answer that is lost, or a read that does not show the wanted state, is a failure: before the
+  stop the switch ends `updates_not_suspended` and what was changed is put back.
+- Right before the new stack is created the record is read once more: a redeploy that had begun
+  before the suspension writes the old settings when it ends. They are suspended again, or the
+  switch rolls back.
+- A new run on the same stack first puts back what an earlier one still holds; if it cannot, it does
+  not start. Otherwise it would save "no updates" as the state to go back to.
+- **Restore on another node.** After a success the old stack stays stopped on the old node for as long
+  as nobody removes it: putting the updates back would start it there. They stay `suspended` while
+  that claim is open, then `dropped`. After a failure they go back; after `rollback_blocked` only
+  when "start anyway" succeeded. When the old node is lost, a Portainer that does not answer
+  does not stop the restore: nothing runs there to protect, and Portainer may have been on that node.
 
 ## 1.4 Route matrix
 

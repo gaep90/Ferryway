@@ -76,6 +76,7 @@ STEPS: dict[str, tuple[str, ...]] = {
     TYPE_SWITCH: (
         "recheck",
         "definition",
+        "updates",
         "stop",
         "final_copy",
         "data",
@@ -100,7 +101,7 @@ STEPS: dict[str, tuple[str, ...]] = {
 }
 
 CANCELLABLE_SWITCH_STEPS = frozenset(
-    {"recheck", "definition", "stop", "final_copy", "data", "address_probe"}
+    {"recheck", "definition", "updates", "stop", "final_copy", "data", "address_probe"}
 )
 """P12: cancel during the switch rolls back up to the address probe (and while C4 waits for
 Portainer)."""
@@ -155,6 +156,7 @@ FAILURE_REASONS = frozenset(
         "checks_stale",
         "definition_changed",
         "origin_stop_failed",
+        "updates_not_suspended",
         "final_copy_failed",
         "final_copy_meta",
         "downtime_limit",

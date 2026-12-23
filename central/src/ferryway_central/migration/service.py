@@ -73,6 +73,7 @@ from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.migration.alerting import MigrationRef
+from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as rm
@@ -1350,6 +1351,7 @@ class MigrationService(ChildLifecycle):
                     "rollback_left",
                     "was_rolled_back",
                     "origin_healthy",
+                    "updates",
                 )
                 or (type_ in (m.TYPE_RETURN, m.TYPE_CLEANUP) and k in back.KEPT)
             }
@@ -1385,6 +1387,25 @@ class MigrationService(ChildLifecycle):
     async def _stretch(self, db: AsyncSession, mig: StackMigration) -> Operation | None:
         text = (mig.result or {}).get("stretch")
         return await db.get(Operation, UUID(str(text))) if text else None
+
+    async def _stretch_open(self, db: AsyncSession, mig: StackMigration) -> bool:
+        parent = await self._stretch(db, mig)
+        return (parent is not None and parent.status not in FINAL) or await self._standalone_open(
+            db, mig
+        )
+
+    async def _put_back(self, mid: UUID) -> None:
+        """Git updates put back (:mod:`~ferryway_central.portainer.updates`), never while a
+        step of the same migration runs."""
+        lock = self._locks.setdefault(mid, asyncio.Lock())
+        if lock.locked():
+            return
+        async with lock:
+            await updates.put_back(self.runtime, StackMigration, mid)
+
+    async def _pause(self, seconds: float) -> None:
+        self.stop_if_closing()
+        await asyncio.sleep(seconds)
 
     async def _advance_once(self, mid: UUID) -> bool:
         async with self.runtime.session_factory() as db:
@@ -1845,7 +1866,8 @@ class MigrationService(ChildLifecycle):
         if state.get("central_restarted") and not state.get("restart_handled"):
             await self._patch(mid, restart_handled=True)
             if type_ == m.TYPE_SWITCH and (
-                step in ("recheck", "definition") or (step == "stop" and not state.get("stopped"))
+                step in ("recheck", "definition", "updates")
+                or (step == "stop" and not state.get("stopped"))
             ):
                 return await self._fail(mid, "central_restarted")
             if type_ == m.TYPE_SWITCH and step in _FORWARD and not state.get("rollback"):
@@ -1860,7 +1882,9 @@ class MigrationService(ChildLifecycle):
                 and not state.get("rollback")
             ):
                 await self._patch(mid, cancel_handled=True)
-                if step in ("recheck", "definition", "stop") and not state.get("stopped"):
+                if step in ("recheck", "definition", "updates", "stop") and not state.get(
+                    "stopped"
+                ):
                     return await self._fail(mid, "cancelled")
                 return await self._rollback(mid, "cancelled")
         if state.get("rollback"):
@@ -2360,6 +2384,7 @@ class MigrationService(ChildLifecycle):
             ledger = list(mig.arrival_objects or [])
             first_stop = mig.first_stop_at
             max_down = stack.max_downtime_minutes
+            old_portainer = (mig.origin_portainer_instance_id, mig.origin_portainer_stack_id)
         if step == "definition":
             ops = self.runtime.ops
             if ops is not None:
@@ -2394,10 +2419,23 @@ class MigrationService(ChildLifecycle):
                 else:
                     newest = await self._newest_copy(db, mig2.stack_id, repo, hot_ok=False)
                     parent_snap = newest.data_snapshot_id if newest is not None else ""
-                await self._goto(db, mig2, "stop", done="definition")
+                await self._goto(db, mig2, "updates", done="definition")
                 mig2.result = {**(mig2.result or {}), "final_parent": parent_snap}
                 await db.commit()
             return True
+        if step == "updates":
+            if not await updates.suspend(
+                self.runtime,
+                StackMigration,
+                mid,
+                node_id=origin,
+                instance=old_portainer[0],
+                stack_id=old_portainer[1],
+                key=key,
+                pause=self._pause,
+            ):
+                return await self._fail(mid, "updates_not_suspended", step="updates")
+            return await self._go(mid, "stop", done="updates")
         if step == "stop":
             await self._new_child(
                 mid,
@@ -2464,6 +2502,8 @@ class MigrationService(ChildLifecycle):
             await self._new_child(mid, m.TYPE_ADDRESS_PROBE, target, head)
             return False
         if step == "recreate":
+            if await updates.still_suspended(self.runtime, StackMigration, mid) is False:
+                return await self._rollback(mid, "updates_not_suspended")
             if route == "portainer":
                 # Touched only once the create goes out (``_portainer_create``).
                 return await self._portainer_create(mid)
@@ -2736,6 +2776,12 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)
+            if mig.phase != "waiting_portainer" and await updates.retry_now(db, mig):
+                if confirm is not None:
+                    await confirm(db, mig)
+                await db.commit()
+                self.spawn(self._put_back(mid))
+                return
             if mig.phase != "waiting_portainer":
                 raise MigrationRefusedError("nothing waits for Portainer", code="wrong_state")
             if confirm is not None:
@@ -4739,6 +4785,8 @@ class MigrationService(ChildLifecycle):
         if self._last_purge is None or now - self._last_purge >= bm.PURGE_EVERY:
             self._last_purge = now
             await self.purge(now)
+        for mid in await updates.due(self.runtime, StackMigration, self._stretch_open, now):
+            self.spawn(self._put_back(mid))
         if await self._idle():
             await self._forget_after_final()
             return
@@ -5051,6 +5099,7 @@ class MigrationService(ChildLifecycle):
                     "failure_step": mig.failure_step,
                     "route": mig.recreate_route,
                     "route_reason": mig.route_reason,
+                    "updates": updates.view(mig),
                     "addresses": bag.get("addresses"),
                     "left": old_side,
                     "prepared": mp.prepared(mig.arrival_objects),

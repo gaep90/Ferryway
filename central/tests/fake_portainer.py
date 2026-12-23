@@ -310,3 +310,209 @@ class CreatingPortainer:
                     if not self.deploy_states:
                         self.deploy_states.append(record["Status"])
         return self.fake.handle(request)
+
+
+WEBHOOK = "test-only-webhook-0001"
+
+
+def git_stack(
+    sid: int,
+    name: str,
+    endpoint_id: int,
+    *,
+    version: str = "2.45.5",
+    webhook: str | None = WEBHOOK,
+    interval: str | None = None,
+    login: bool = True,
+) -> dict[str, Any]:
+    """A stack made from Git with automatic updates."""
+    git = {**GIT_2_39, "URL": "https://git.example.test/team/app.git"}
+    git["Authentication"] = (
+        {"Username": "deploy", "Password": "", "AuthorizationType": 1, "GitCredentialID": 0}
+        if login
+        else None
+    )
+    record = stack_record(sid, name, endpoint_id, version=version, git=git)
+    record["AutoUpdate"] = {
+        "Interval": interval or "",
+        "Webhook": webhook or "",
+        "JobID": "15" if interval else "",
+        "ForceUpdate": False,
+        "ForcePullImage": True,
+    }
+    if version.startswith("2.45"):
+        record["GitSourceId"] = 9
+    record["ResourceControl"] = {"UserAccesses": [{"UserId": 2}], "AdministratorsOnly": False}
+    return record
+
+
+class MovingPortainer(CreatingPortainer):
+    """Adds the calls that act on a stack that exists, as observed in
+    ``spikes/phase2/portainer`` (A1-A4, B1-B5) and read in ``stack_associate.go``,
+    ``stack_start.go`` and ``stack_update_git.go`` of 2.39.9 and 2.45.5.
+
+    ``running`` holds the environments where a stack's containers run. What must never be asked
+    is written to ``violations``; the fixtures fail the test on any."""
+
+    def __init__(self, version: str = "2.45.5") -> None:
+        super().__init__()
+        self.fake = FakePortainer.with_node(version)
+        self.running: set[tuple[int, int]] = set()
+        self.violations: list[str] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        """Every write on a stack: what (``git``, ``associate``, ``start``) and its values."""
+        self.source_interval: str | None = None
+        """The polling of the Git source (2.44 and later)."""
+        self.git_status = 200
+        self.associate_status = 200
+        self.associate_lost = False
+        """The next associate is done, and its answer lost."""
+        self.start = "ok"
+        """``ok``; ``fail`` (compose up fails: HTTP 500, half-made containers); ``refused`` (no
+        connection); ``late`` (no answer; the start goes on until :meth:`end_start`);
+        ``proxy`` (as ``late``, with a 504 of a proxy); ``unhealthy``."""
+        self.pending: dict[str, Any] | None = None
+        self.on_start: Any = lambda _endpoint: None
+
+    @property
+    def new_line(self) -> bool:
+        return self.fake.version.startswith("2.45")
+
+    def record(self, sid: int) -> dict[str, Any] | None:
+        return next((s for s in self.fake.stacks if s["Id"] == sid), None)
+
+    def names(self) -> list[str]:
+        return [name for name, _ in self.calls]
+
+    # --- what Portainer does by itself ---
+
+    def webhook(self, hook: str = WEBHOOK) -> int:
+        """``POST /api/stacks/webhooks/{id}``: it ignores the record's status (S8)."""
+        for s in self.fake.stacks:
+            if (s.get("AutoUpdate") or {}).get("Webhook") == hook:
+                self._run(s)
+                return 204
+        return 404
+
+    def poll(self) -> None:
+        """The polling: 2.39 by the stack's own interval, 2.45 by the source's, and only for an
+        active record (B3)."""
+        for s in self.fake.stacks:
+            interval = (
+                self.source_interval if self.new_line else (s["AutoUpdate"] or {}).get("Interval")
+            )
+            if interval and s["GitConfig"] and (not self.new_line or s["Status"] == 1):
+                self._run(s)
+
+    def _run(self, record: dict[str, Any]) -> None:
+        self.running.add((record["Id"], record["EndpointId"]))
+        self.on_start(record["EndpointId"])
+
+    def end_start(self, ok: bool = True) -> None:
+        """The start under way ends and writes the record it had read (A4)."""
+        assert self.pending is not None
+        held, self.pending = self.pending, None
+        record = self.record(held["Id"])
+        assert record is not None
+        record["EndpointId"] = held["EndpointId"]
+        if ok:
+            record["Status"] = 1
+            self._run(record)
+        elif self.new_line:
+            record["Status"] = 4
+
+    # --- the API ---
+
+    def handle(self, request: Any) -> Any:
+        parts = request.url.path.strip("/").split("/")
+        if parts[:2] != ["api", "stacks"] or len(parts) < 3 or not parts[2].isdigit():
+            return super().handle(request)
+        record = self.record(int(parts[2]))
+        what = parts[3] if len(parts) > 3 else ""
+        if request.method == "DELETE" and record is not None:
+            if int(request.url.params["endpointId"]) != record["EndpointId"]:
+                self.violations.append("DELETE with another environment (B5)")
+            return super().handle(request)
+        if request.method == "GET" and not what and record is not None and self.new_line:
+            shown = dict(record)
+            if self.source_interval and record["GitConfig"]:
+                shown["AutoUpdate"] = {
+                    **(record["AutoUpdate"] or {"Webhook": ""}),
+                    "Interval": self.source_interval,
+                }
+            if not self.fake.down and not (self.read_error and record["Id"] == 77):
+                self.fake.requests.append(("GET", request.url.path))
+                return httpx.Response(200, json=shown)
+        if (request.method, what) not in (("PUT", "associate"), ("POST", "start"), ("POST", "git")):
+            return super().handle(request)
+        self.fake.requests.append((request.method, request.url.path))
+        if self.fake.down:
+            raise httpx.ConnectError("refused", request=request)
+        if record is None:
+            return httpx.Response(404, json={"message": "not found"})
+        return getattr(self, f"_{what}")(request, record)
+
+    def _associate(self, request: Any, record: dict[str, Any]) -> Any:
+        to = int(request.url.params["endpointId"])
+        running = request.url.params["orphanedRunning"] == "true"
+        self.calls.append(("associate", {"to": to, "running": running}))
+        if self.pending is not None:
+            self.violations.append("associate while a start runs (A4)")
+        if self.associate_status != 200:
+            return httpx.Response(self.associate_status, json={"message": "internal"})
+        if to not in {e["Id"] for e in self.fake.endpoints}:
+            self.violations.append("associate with an unknown environment")
+            return httpx.Response(404, json={"message": "no environment"})
+        record["EndpointId"] = to
+        record["Status"] = 1 if running else 2
+        if self.associate_lost:
+            self.associate_lost = False
+            raise httpx.ReadTimeout("no answer", request=request)
+        return httpx.Response(200, json=record)
+
+    def _start(self, request: Any, record: dict[str, Any]) -> Any:
+        where = int(request.url.params["endpointId"])
+        self.calls.append(("start", {"on": where}))
+        if self.start == "refused":
+            raise httpx.ConnectError("refused", request=request)
+        if where != record["EndpointId"]:
+            self.violations.append("start on another environment than the record's")
+        if any(sid == record["Id"] for sid, _ in self.running):
+            self.violations.append("start while the stack runs")
+        if record["Status"] == 1 or (self.new_line and record["Status"] in (3, 4)):
+            return httpx.Response(409 if self.new_line else 400, json={"message": "not possible"})
+        if self.start in ("late", "proxy"):
+            self.pending = {"Id": record["Id"], "EndpointId": where}
+            if self.start == "proxy":
+                return httpx.Response(504, text="<html>gateway timeout</html>")
+            raise httpx.ReadTimeout("no answer", request=request)
+        if self.start == "fail":
+            if self.new_line:
+                record["Status"] = 4
+            return httpx.Response(500, json={"message": "Unable to start stack", "details": "x"})
+        record["Status"] = 1
+        self._run(record)
+        return httpx.Response(200, json=record)
+
+    def _git(self, request: Any, record: dict[str, Any]) -> Any:
+        body = json.loads(request.content)
+        self.calls.append(("git", {k: body.get(k) for k in ("AutoUpdate", "SourceID")}))
+        if self.git_status != 200:
+            return httpx.Response(self.git_status, json={"message": "Unable to fetch"})
+        record["AutoUpdate"] = body["AutoUpdate"]
+        record["Env"] = body.get("Env") or []
+        git = record["GitConfig"]
+        git["ReferenceName"] = body.get("RepositoryReferenceName") or ""
+        if not body.get("SourceID"):
+            git["TLSSkipVerify"] = bool(body.get("TLSSkipVerify"))
+            git["Authentication"] = (
+                {
+                    "Username": body.get("RepositoryUsername") or "",
+                    "Password": "",
+                    "AuthorizationType": body.get("RepositoryAuthorizationType") or 0,
+                    "GitCredentialID": 0,
+                }
+                if body.get("RepositoryAuthentication")
+                else None
+            )
+        return httpx.Response(200, json=record)
