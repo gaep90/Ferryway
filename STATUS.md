@@ -22,7 +22,16 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
 - **Not verified:** e2e, images, PostgreSQL, real restic and the Go integration tests on the merged
   tree. The new pages were not looked at in a browser. Portainer is simulated in the tests of F7,
   F22 and F24.
-- Next, in order: 3. routes for plain Docker and Portainer; 4. backup of Portainer's configuration;
+- **Step 3, central part, is done** (1f9fe2f, merged into `p2-integration`): Docker and Portainer
+  nodes in every combination, Git updates paused and put back (also in a restore to another node),
+  Portainer moves its own stack with `associate` + `start`. Revision 0014.
+  - Tests: 298 passed, 4 failed on one fixture error, then three defects found and fixed, then only
+    the 8 most affected files again: 200 passed. PostgreSQL: the revision tests only (3 passed).
+  - Not verified: anything on a real Portainer (the `RepositoryAuthorizationType` field sent to 2.39
+    comes from its source); a switch or restore closed by the recovery hold with a moved record or
+    paused updates; the periodic `sync_all` during a move; half-made containers after a failed start.
+  - Left in step 3: web, manual, e2e on Portainer 2.39 and 2.45.
+- Next, in order: the rest of step 3; 4. backup of Portainer's configuration;
   5. merge `main`; 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
   two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
