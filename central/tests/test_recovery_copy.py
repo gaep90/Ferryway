@@ -133,7 +133,8 @@ async def test_probe_leaves_out_the_first_pass_of_a_backup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A backup reads the data once with the stack running (``fw-kind=hot``): no catalog lists
-    that snapshot, so the comparison never calls it unknown."""
+    that snapshot, so the comparison never calls it unknown. The hot copy of a migration
+    (``fw-copy=precopy``) is in the catalog: without it here it would look lost."""
 
     async def snapshots(self: Any, *tags: str) -> list[Any]:
         at = {"time": "2026-12-23T10:00:00Z"}
@@ -141,12 +142,15 @@ async def test_probe_leaves_out_the_first_pass_of_a_backup(
             Snapshot.from_json({**at, "id": "a" * 64, "tags": ["fw-op=x", "fw-kind=data"]}),
             Snapshot.from_json({**at, "id": "b" * 64, "tags": ["fw-op=x", "fw-kind=hot"]}),
             Snapshot.from_json({**at, "id": "c" * 64}),
+            Snapshot.from_json(
+                {**at, "id": "d" * 64, "tags": ["fw-op=y", "fw-kind=data", "fw-copy=precopy"]}
+            ),
         ]
 
     monkeypatch.setattr(compare.Restic, "snapshots", snapshots)
     monkeypatch.setattr(compare.locations, "repository_location", lambda *_: object())
     found = await compare._probe_repository(None, REPO_FOR_PROBE, _AnyKeys(), None)  # type: ignore[arg-type]
-    assert found.status == "ok" and found.snapshot_ids == {"a" * 64, "c" * 64}
+    assert found.status == "ok" and found.snapshot_ids == {"a" * 64, "c" * 64, "d" * 64}
 
 
 REPO_FOR_PROBE = "0190aaaa-0000-7000-8000-0000000000e1"

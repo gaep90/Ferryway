@@ -215,9 +215,8 @@ reused unchanged.
    - **`HOT`** (phase B):
      - The stack is running, and is refused when held (`stack_held`).
      - Data snapshot tags are stage 6 tags plus `fw-copy=precopy` and `fw-migration=<id>`.
-     - The stage 6 parent probe `--tag fw-stack=<id>,fw-kind=data` also returns it (M6). That
-       is fine for speed. The central must not keep a deleted precopy as the next parent
-       (point 17).
+     - It is never a parent (23 Dec, `agent/internal/backup/hot.go`): both modes name the parent
+       the central gives, or read every file (`--force`) when it gives none.
    - **`FINAL`** (phase C):
      - Requires `hold_operation_id` to be the active `RELOCATE` hold of the stack (`hold_missing`
        otherwise), and no container of the stack running. Both are checked before restic and

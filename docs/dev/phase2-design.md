@@ -444,7 +444,7 @@ operations: the grant of the operation decides read or write access.
 - **C `recheck`, `definition`:** locks; fresh inventories; the checks that can change;
   `definition.read` on the old node. The parent of C2 is fixed here (central point 38).
 - **C `stop`:** `stack.stop{RELOCATE, set_restart_policy_no: true}` (old).
-- **C `final_copy`:** `migration.copy{FINAL, hold, parent: the pre-copy snapshot}` (old), then
+- **C `final_copy`:** `migration.copy{FINAL, hold, parent: the last copy made with the stack stopped}` (old), then
   a wait for the copy to be `ok` (agent route only, 10 min).
 - **C `data`:** `restore.data` (arrival) with the final snapshot.
 - **C `address_probe`:** `network.address_probe` (arrival), only when there are fixed IPv4

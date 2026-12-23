@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import select, text, update
+from sqlalchemy import delete, select, text, update
 
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, Stack
@@ -200,6 +200,39 @@ def test_items_left_out_of_the_backups_are_copied_before_the_stop(env: Env) -> N
         assert copy.migration_copy.mode == pb.MIGRATION_COPY_MODE_HOT
         [data] = n.b.of_type("restore.data")
         assert {i.source for i in data.restore_data.items} == {DATA, VOLUME}
+
+
+@pytest.mark.parametrize("earlier", [True, False])
+def test_the_final_copy_never_starts_from_the_hot_one(env: Env, earlier: bool) -> None:
+    """A write through a memory map may leave a file's dates as they were: with the hot copy as
+    parent restic would keep the content it read while the stack ran. The parent is the last
+    copy made with the stack stopped, or none (the node then reads everything)."""
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        set_stack(env, database=False, manifest_items=[{"kind": "volume", "name": VOLUME}])
+        [last] = env.rows(select(BackupCopy.data_snapshot_id))
+        if not earlier:
+
+            async def forgotten() -> None:
+                async with runtime_of(env.client).session_factory() as db:
+                    await db.execute(delete(BackupCopy))
+                    await db.commit()
+
+            call(env.client, forgotten)
+        mid = first(env, n)
+        accept_all(env, mid)
+        assert precopy(env, n, mid) == "precopied", env.get(mid)["failure_reason"]
+        assert env.get(mid)["precopy"]["hot"] is True
+        accept_all(env, mid)
+        r = env.client.post(f"{URL}/{mid}/switch", json={"name": "example"}, headers=env.up())
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: ended(env, mid), 40)
+        copies = [op.migration_copy for op in n.a.of_type("migration.copy")]
+        assert [c.mode for c in copies] == [
+            pb.MIGRATION_COPY_MODE_HOT,
+            pb.MIGRATION_COPY_MODE_FINAL,
+        ]
+        assert [c.backup.parent_snapshot_id for c in copies] == ["", last if earlier else ""]
 
 
 # --- what an image.export may claim (F25) -------------------------------------------------------

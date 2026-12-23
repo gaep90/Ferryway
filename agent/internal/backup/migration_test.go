@@ -137,6 +137,51 @@ func TestMigrationCopyFinal(t *testing.T) {
 	}
 }
 
+// Without --parent restic picks the newest snapshot of the host by itself, which can be a hot one
+// whose content is not the stopped stack's: a copy names the parent the central gave, or reads
+// every file.
+func TestMigrationCopyAlwaysNamesItsReference(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		mode   agentv1.MigrationCopyMode
+		hold   string
+		mut    func(*agentv1.BackupParams)
+		parent string
+		reason string
+	}{
+		{"final with the last copy", final, "op-stop", func(*agentv1.BackupParams) {}, parentID, ""},
+		{"final without a copy", final, "op-stop", func(p *agentv1.BackupParams) { p.ParentSnapshotId = "" }, "", fullFirstCopy},
+		{"final, read everything", final, "op-stop", func(p *agentv1.BackupParams) { p.FullCheck = true }, "", fullOption},
+		{"hot without a copy", hot, "", func(p *agentv1.BackupParams) { p.ParentSnapshotId = "" }, "", fullFirstCopy},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newFakeStack()
+			if c.hold != "" {
+				stopAll(e)
+			}
+			e.script = okScript
+			h := newHarness(t, e)
+			h.ex.RelocateHold = func(string, string) bool { return true }
+			h.ex.Handle(migOp("op-ref", c.mode, c.hold, params(c.mut)), h.send)
+			r := h.result("op-ref")
+			if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+				t.Fatalf("got %v", r)
+			}
+			args := e.copyArgs()
+			parent := ""
+			if i := slices.Index(args, "--parent"); i >= 0 {
+				parent = args[i+1]
+			}
+			if parent != c.parent || slices.Contains(args, "--force") != (c.parent == "") {
+				t.Fatalf("copy args %v", args)
+			}
+			if got := r.GetMigrationCopy().GetCopy().GetFullCheckReason(); got != c.reason {
+				t.Fatalf("reason %q, want %q", got, c.reason)
+			}
+		})
+	}
+}
+
 func TestMigrationCopyFinalGates(t *testing.T) {
 	t.Run("hold missing", func(t *testing.T) {
 		e := newFakeStack()

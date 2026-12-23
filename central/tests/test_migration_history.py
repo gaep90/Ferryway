@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ferryway_central.backup.service import BackupService
+from ferryway_central.backup.service import ORPHAN_ADOPTED, ORPHAN_HOT, BackupService
 from ferryway_central.db.models import AuditEntry, Component, Operation
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_migration import StackMigration
@@ -175,6 +175,24 @@ async def test_snapshots_of_a_migration_without_a_row_are_adopted(world: World) 
     assert found[HOT].status == "meta_pending" and found[IMAGE_1].status == "ok"
     assert [r["reference"] for r in found[IMAGE_1].image_refs or []] == [IMAGE]
     assert found[IMAGE_2].image_refs == []
+
+
+async def test_the_two_kinds_of_hot_snapshot_are_told_apart(world: World) -> None:
+    """The pre-copy of a stack with a database is a backup, which reads the data once with the
+    stack running (``fw-kind=hot``): no copy, removed by the next cleanup. The hot copy of a
+    migration (``fw-copy=precopy``) is one, kept while the migration is open."""
+    mid = await migration(world, "precopied")
+    backup = await operation(world, mid, "backup", repository_id=world.repository_id)
+    precopy = await operation(world, mid, "migration.copy", params=params(world, "hot"))
+    first_pass = listed(world, backup, LOST, "hot")
+    hot = listed(world, precopy, HOT)
+    hot["tags"] += ["fw-copy=precopy", f"fw-migration={mid}"]
+    backups, _alerts = _scan(world, [])
+    assert await backups.adopt_orphan(world.repository_id, first_pass, T0) == ORPHAN_HOT
+    assert await backups.adopt_orphan(world.repository_id, hot, T0) == ORPHAN_ADOPTED
+    await backups.close()
+    [copy] = (await copies(world)).values()
+    assert (copy.data_snapshot_id, copy.hot, copy.migration_id) == (HOT, True, mid)
 
 
 async def test_snapshots_of_a_running_migration_step_wait_for_its_result(world: World) -> None:

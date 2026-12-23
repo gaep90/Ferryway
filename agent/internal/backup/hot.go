@@ -32,6 +32,17 @@ const (
 	fullCheckFailed  = "check_failed"
 )
 
+// fullCheckOf is why the copy the parameters ask for reads every file, "" when it has a parent.
+func fullCheckOf(p *agentv1.BackupParams) string {
+	switch {
+	case p.GetFullCheck():
+		return fullOption
+	case p.GetParentSnapshotId() == "":
+		return fullFirstCopy
+	}
+	return ""
+}
+
 // maxCompared bounds the files compared one by one between the two snapshots; above it
 // the second pass reads everything.
 const maxCompared = 1_000_000

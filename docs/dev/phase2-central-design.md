@@ -195,10 +195,11 @@ and is repeated under "Owner questions".
      stack's usual stop, downtime limit and guaranteed restart), after a yellow acceptance that
      says the stack will be stopped for a copy during the pre-copy (default adopted).
    - The age limit is 24 h (specification), measured at the start of phase B.
-8. **The final cold copy is incremental on the pre-copy.** `backup.held` gets the pre-copy's data
-   snapshot as `parent_snapshot_id` when the source was made on the origin node (hot or cold),
-   otherwise the stage 6 parent. Stage 6 B3 showed that `--parent` avoids re-reading unchanged
-   files; only differences are uploaded (specification C2).
+8. **The final cold copy is incremental on the last copy made with the stack stopped** (changed on
+   23 Dec: it was the pre-copy, hot or cold). A hot snapshot is never a parent: a write through a
+   memory map may leave a file's dates as they were, and restic would keep the content it read
+   while the stack ran (STATUS.md, "Two-pass backup"). With no such copy the node reads every file
+   (`--force`): only differences are uploaded, but the stack is down for the whole reading.
 9. **Definition used for the new stack.** The switch requests a definition read on the old node
    before the stop (C0). The final copy points to that definition version (stage 6 metadata), and
    phase C creates the stack from it. If its signature differs from the definition version the
@@ -397,7 +398,7 @@ and is repeated under "Owner questions".
       `returning`, `cleaning`: not cancellable.
 28. **Hot copies are never visible as copies of the stack:** not in copy pickers (restore wizard),
     not in the overview's "last copy", not a parent of regular backups (stage 6 parent choice skips
-    `hot`). They are used only as the pre-copy source and as C2's parent.
+    `hot`). They are used only as the pre-copy source.
 29. **Retention** (specification "Conservazione"; `retention/policy.py` already implements the
     rules; `maintenance/plan.py` passes `hot=False, migration_pending=False` today):
     - `record_of` sets `hot` from `backup_copies.hot` and `migration_pending` = the copy's
@@ -409,9 +410,7 @@ and is repeated under "Owner questions".
     - when a migration becomes final, the central asks stage 9 for the forget step of that stack
       (`MaintenanceService.after_round([stack_id])`), so hot copies disappear at once
       (specification);
-    - the copy chosen as pre-copy source is in `copies_in_use` until the migration is final, so
-      the final copy's parent cannot be forgotten in between; C0 still checks that it is live and
-      otherwise takes the stage 6 parent (point 38);
+    - the copy chosen as pre-copy source is in `copies_in_use` until the migration is final;
     - image copies: see point 30.
 30. **Image copies** (`copy_kind = image`). One data snapshot per export (tags `fw-stack`,
     `fw-op`, `fw-kind=image`), no metadata snapshot: the row is `ok` at once and lists the images
@@ -477,9 +476,9 @@ and is repeated under "Owner questions".
       `expired`, audited; nothing on the old node changes and the stack runs there), and the
       page shows the date from the first day (default adopted). Checks not followed by a
       pre-copy within 24 h are cancelled the same way.
-38. **The final copy's parent is fixed before the stop.** C0 checks that the pre-copy's data
-    snapshot is still a live copy (point 29 protects it); otherwise C2 uses the stage 6 parent
-    (the newest live data snapshot of the stack), checked live in the same transaction. The stage
+38. **The final copy's parent is fixed before the stop.** C2 uses the stage 6 parent
+    (the newest live data snapshot of the stack, never a hot one: point 8), checked live in the
+    same transaction. The stage
     6 probe refuses a parent that is gone, and that refusal would come after the stop.
 
 ## Lifecycle
@@ -592,7 +591,7 @@ A central restart during B resumes it instead (point 33).
    `checks_stale`.
 2. **C1 stop** (old node): `stack.stop{RELOCATE, set_restart_policy_no = true}`; previous
    policies stored; `origin_action` = `stopped` | `already_stopped`; `first_stop_at`.
-3. **C2 final cold copy** (old node): `backup.held{hold = C1's id, parent = pre-copy snapshot}`,
+3. **C2 final cold copy** (old node): `backup.held{hold = C1's id, parent of point 38}`,
    copy `migration`, not hot; the stack's downtime limit applies (point 21); then wait for
    `ok` (point 10).
 4. **C3 restore** (arrival): `restore.data{snapshot = final copy, items, stack_key = ""}`,

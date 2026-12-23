@@ -599,12 +599,7 @@ func (e *Executor) execute(r *run) {
 		return
 	}
 	e.step(r, StepPrepare, StepDone, "")
-	switch {
-	case r.p.GetFullCheck():
-		r.entry.FullCheck = fullOption
-	case r.p.GetParentSnapshotId() == "":
-		r.entry.FullCheck = fullFirstCopy
-	}
+	r.entry.FullCheck = fullCheckOf(r.p)
 
 	// First pass, stack running; it may last hours, so the stack is read again after it.
 	if r.settings.HotLimit > 0 {
@@ -964,11 +959,10 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	_ = e.save(r) // startService saves again and stops on failure
 	e.step(r, StepCopy, StepRunning, "")
 	args := e.backupArgs(r, "data")
-	switch parent := r.p.GetParentSnapshotId(); {
-	case r.entry.FullCheck != "":
+	if r.entry.FullCheck == "" {
+		args = append(args, "--parent", r.p.GetParentSnapshotId())
+	} else {
 		args = append(args, "--force")
-	case parent != "" || r.mig == nil:
-		args = append(args, "--parent", parent)
 	}
 	p, f, detail := e.runBackup(r, "", StepCopy, append(args, DataRoot))
 	if f != 0 {

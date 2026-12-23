@@ -22,6 +22,9 @@ import (
 //     used). downtime_limit_s is the time left of the stack's limit; past it the copy is
 //     interrupted (BACKUP_FAILURE_DOWNTIME_LIMIT) and the stack stays stopped.
 //
+// Both name their reference, like a backup: the parent the central gives (never a hot snapshot,
+// hot.go) or --force. Without either restic would pick the newest snapshot of the node by itself.
+//
 // Neither mode ever stops or starts a container, also after an agent restart (Recover).
 
 // TypeMigrationCopy is the phase 2 copy type.
@@ -227,6 +230,7 @@ func (e *Executor) executeMigration(r *run) {
 	if !r.mig.final() {
 		r.settings.DowntimeLimit = hotCopyLimit
 	}
+	r.entry.FullCheck = fullCheckOf(r.p)
 	r.entry.DowntimeDeadline = e.Clock.Now().Add(r.settings.DowntimeLimit)
 	_ = e.save(r)
 	e.wg.Add(1)

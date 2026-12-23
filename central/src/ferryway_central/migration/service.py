@@ -2451,19 +2451,11 @@ class MigrationService(ChildLifecycle):
                     await db.commit()
                     return await self._fail(mid, "items_changed", step="definition")
                 repo = await self._repository(db, mig2.stack_id)
-                source = (
-                    await db.get(BackupCopy, mig2.source_copy_id) if mig2.source_copy_id else None
-                )
-                parent_snap = ""
-                if (
-                    source is not None
-                    and source.status in LIVE_COPY_STATES
-                    and source.repository_id == (repo.id if repo else None)
-                ):
-                    parent_snap = source.data_snapshot_id
-                else:
-                    newest = await self._newest_copy(db, mig2.stack_id, repo, hot_ok=False)
-                    parent_snap = newest.data_snapshot_id if newest is not None else ""
+                # Never the hot pre-copy: a write through a memory map may leave a file's dates as
+                # they were, and restic would keep the content it read while the stack ran. With
+                # no copy made with the stack stopped the node reads every file.
+                newest = await self._newest_copy(db, mig2.stack_id, repo, hot_ok=False)
+                parent_snap = newest.data_snapshot_id if newest is not None else ""
                 await self._goto(db, mig2, "updates", done="definition")
                 mig2.result = {**(mig2.result or {}), "final_parent": parent_snap}
                 await db.commit()
@@ -5228,8 +5220,8 @@ __all__ = ["MigrationRefusedError", "MigrationService", "OpenMigrationCopies", "
 
 class OpenMigrationCopies:
     """``Runtime.copies_in_use`` (stage 9): the restores' copies (``inner``) plus the source,
-    hot and final copies of every open migration, so retention never forgets the parent of the
-    final copy or a copy a stretch reads (design point 29)."""
+    hot and final copies of every open migration, so retention never forgets a copy
+    a stretch reads (design point 29)."""
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner

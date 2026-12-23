@@ -451,12 +451,15 @@ func TestIntegrationBackup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p.ParentSnapshotId = rh.GetMigrationCopy().GetCopy().GetSnapshotId()
+	// No copy to start from: every file is read, where restic by itself would have started from
+	// the hot snapshot just made.
+	p.ParentSnapshotId = ""
 	ex.Handle(mop("0193a1b2-0000-7000-8000-00000000it16", agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_FINAL,
 		"0193a1b2-0000-7000-8000-00000000it0s"), it.send)
 	rf := it.result("0193a1b2-0000-7000-8000-00000000it16")
 	if rf.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || rf.GetMigrationCopy().GetCopy().GetSnapshotId() == "" ||
-		rf.GetMigrationCopy().GetCopy().GetSummary().GetFilesUnmodified() != 3 || it.running("fw-bit-db") || it.running("fw-bit-app") {
+		rf.GetMigrationCopy().GetCopy().GetSummary().GetFilesUnmodified() != 0 ||
+		rf.GetMigrationCopy().GetCopy().GetFullCheckReason() != fullFirstCopy || it.running("fw-bit-db") || it.running("fw-bit-app") {
 		t.Fatalf("final copy %v\nlog:\n%s", rf, it.logText(rf.GetOperationId()))
 	}
 	for _, n := range []string{"fw-bit-db", "fw-bit-app"} {

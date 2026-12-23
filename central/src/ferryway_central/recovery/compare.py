@@ -142,7 +142,7 @@ async def _probe_repository(
     except (ResticError, LocationError) as err:
         return FoundRepository(repo_id, "error", message=str(err))
     # The first pass of a backup (stack running) is no copy: no catalog lists it, and the next
-    # forget removes it.
+    # forget removes it. A migration's hot copy (``fw-copy=precopy``) is one: the catalog has it.
     copies = frozenset(s.id for s in snaps if "fw-kind=hot" not in s.tags)
     return FoundRepository(repo_id, "ok", copies)
 
