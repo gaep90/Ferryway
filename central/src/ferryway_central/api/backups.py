@@ -231,11 +231,11 @@ class EstimateOut(BaseModel):
     first_copy: bool
     included_bytes: int | None
     """Size of the included volumes and binds; null while the node cannot measure it."""
-    throughput_bytes_per_s: float
-    throughput_source: str
-    """``observed`` (the node's past copies) or ``default``."""
+    throughput_bytes_per_s: float | None
+    """Measured on the node while the stacks were running (first pass of its latest backups);
+    null while nothing was measured: no speed is ever assumed."""
     limit_s: int
-    covered_bytes: int
+    covered_bytes: int | None
     """What the downtime limit covers at that throughput."""
     estimate_s: float | None
     over_limit: bool | None
@@ -243,11 +243,10 @@ class EstimateOut(BaseModel):
 
 @router.get("/stacks/{stack_id}/estimate")
 async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> EstimateOut:
-    """Before the first copy the stack stays stopped for the whole upload (specification,
-    downtime): the duration is estimated from the node's observed throughput. The sizes of
-    volumes and binds need a size read on the node that the agent does not offer yet, so
-    ``included_bytes`` is null and the page shows what the limit covers instead. Admin only
-    (it goes with "back up now")."""
+    """At the first copy every file is read again after the stop (nothing is trusted yet), so
+    the page shows what the downtime limit covers at the speed measured on the node. The sizes
+    of volumes and binds need a size read on the node that the agent does not offer yet:
+    ``included_bytes`` is null. Admin only (it goes with "back up now")."""
     stack = await _stack(db, stack_id)
     count = int(
         await db.scalar(
@@ -257,33 +256,25 @@ async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> Esti
         )
         or 0
     )
-    recent = (
-        select(BackupCopy.size_bytes, BackupCopy.duration_s)
+    results = await db.scalars(
+        select(Operation.result)
         .where(
-            BackupCopy.node_id == stack.node_id,
-            BackupCopy.duration_s > 0,
-            BackupCopy.size_bytes > 0,
+            Operation.node_id == stack.node_id,
+            Operation.type == m.TYPE_BACKUP,
+            Operation.status.in_(m.FINAL),
+            Operation.sent_at.is_not(None),
         )
-        .order_by(BackupCopy.created_at.desc())
-        .limit(20)
-        .subquery()
+        .order_by(Operation.created_at.desc())
+        .limit(m.SPEED_SAMPLES)
     )
-    sums = (
-        await db.execute(select(func.sum(recent.c.size_bytes), func.sum(recent.c.duration_s)))
-    ).one()
-    size_sum, duration_sum = sums
-    if size_sum and duration_sum:
-        throughput, source = float(size_sum) / float(duration_sum), "observed"
-    else:
-        throughput, source = float(m.DEFAULT_THROUGHPUT), "default"
+    throughput = m.measured_speed(results)
     limit_s = stack.max_downtime_minutes * 60
     return EstimateOut(
         first_copy=count == 0,
         included_bytes=None,
         throughput_bytes_per_s=throughput,
-        throughput_source=source,
         limit_s=limit_s,
-        covered_bytes=int(throughput * limit_s),
+        covered_bytes=int(throughput * limit_s) if throughput is not None else None,
         estimate_s=None,
         over_limit=None,
     )
@@ -292,11 +283,14 @@ async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> Esti
 class BackupSettingsIn(Input):
     max_downtime_minutes: Annotated[int, Field(ge=1, le=1440)]
     health_timeout_minutes: Annotated[int, Field(ge=1, le=60)]
+    full_check: bool | None = None
+    """Read every file again while the stack is stopped; left as it is when not sent."""
 
 
 class BackupSettingsOut(BaseModel):
     max_downtime_minutes: int
     health_timeout_minutes: int
+    full_check: bool
 
 
 @router.put("/stacks/{stack_id}/backup-settings")
@@ -306,9 +300,12 @@ async def update_backup_settings(
     stack = await _stack(db, stack_id)
     stack.max_downtime_minutes = body.max_downtime_minutes
     stack.health_timeout_minutes = body.health_timeout_minutes
+    if body.full_check is not None:
+        stack.full_check = body.full_check
     detail: dict[str, Any] = {
         "max_downtime_minutes": body.max_downtime_minutes,
         "health_timeout_minutes": body.health_timeout_minutes,
+        "full_check": stack.full_check,
     }
     await audit.record(
         db,

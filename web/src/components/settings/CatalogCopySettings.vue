@@ -10,6 +10,7 @@ import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
 import { errorKey } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
+import { catalogCopyErrorKey } from "@/lib/recovery";
 
 /**
  * Settings → Catalog copy (admins only): the last copy on each destination, "copy now", and the
@@ -19,19 +20,6 @@ import { formatDateTime } from "@/lib/format";
 const { t } = useI18n();
 const { locale } = useLocale();
 
-/** Machine codes of a failed catalog copy and their messages. */
-const CODES: Record<string, string> = {
-  catalog_not_found: "recovery.panel.errors.missing",
-  master_key_wrong: "recovery.panel.errors.keyWrong",
-  repository_locked: "recovery.panel.errors.locked",
-  destination_unreachable: "recovery.panel.errors.unreachable",
-  destination_invalid: "recovery.panel.errors.invalid",
-  kind_unsupported: "recovery.panel.errors.kind",
-  catalog_unknown_table: "recovery.panel.errors.export",
-  catalog_no_schema: "recovery.panel.errors.export",
-  catalog_export_failed: "recovery.panel.errors.export",
-  catalog_copy_failed: "recovery.panel.errors.general",
-};
 const DIFFERENCES = [
   "repository_missing",
   "repository_unreadable",
@@ -68,7 +56,7 @@ async function load() {
 onMounted(load);
 
 const date = (value: string | null | undefined) => formatDateTime(value, locale.value);
-const codeText = (code: string | null) => t((code && CODES[code]) || "recovery.panel.errors.general");
+const codeText = (code: string | null) => t(catalogCopyErrorKey(code) ?? "recovery.panel.errors.general");
 const differenceText = (kind: string) => (DIFFERENCES.includes(kind) ? t(`recovery.difference.${kind}`) : kind);
 
 function summary(results: CatalogCopyResult[]): { ok: boolean; text: string } {
@@ -93,6 +81,7 @@ async function copy(recreate?: string) {
 
 async function compare() {
   compareBusy.value = true;
+  message.value = null;
   try {
     report.value = (await recoveryApi.compare()).report;
   } catch (err) {

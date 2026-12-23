@@ -30,11 +30,14 @@ PREFLIGHT = timedelta(minutes=2)
 MARGIN = timedelta(minutes=10)
 
 
-def backup_expiry(delivery_deadline: datetime, downtime_limit: timedelta) -> datetime:
+def backup_expiry(
+    delivery_deadline: datetime, hot_limit: timedelta, downtime_limit: timedelta
+) -> datetime:
     """A backup's write grant must outlive the agent's work on the repository: delivery
-    deadline, preflight probe, the downtime limit (restic is interrupted at the limit, plus
-    15 s) and a margin (stage 6 design, "Central contract", data grant)."""
-    return delivery_deadline + PREFLIGHT + downtime_limit + MARGIN
+    deadline, preflight probe, the first pass with the stack running, the downtime limit
+    (restic is interrupted at the limit, plus 15 s) and a margin (stage 6 design, "Central
+    contract", data grant)."""
+    return delivery_deadline + PREFLIGHT + hot_limit + downtime_limit + MARGIN
 
 
 @asynccontextmanager

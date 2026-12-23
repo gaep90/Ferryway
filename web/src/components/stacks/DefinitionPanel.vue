@@ -10,9 +10,10 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import { saveBlob } from "@/lib/download";
+import { OPERATION_POLL_MS } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
-import { agentOutdated, diffLineKind, formatBytes, isFinished, OPERATION_POLL_MS, stackKind } from "@/lib/stacks";
+import { formatBytes, formatDateTime } from "@/lib/format";
+import { agentOutdated, diffLineKind, isFinished, stackKind } from "@/lib/stacks";
 import DriftBadge from "./DriftBadge.vue";
 
 /**
@@ -40,19 +41,6 @@ async function loadVersions() {
   }
 }
 onMounted(loadVersions);
-
-const sourceText = computed(() => {
-  switch (props.stack.definition_source) {
-    case "portainer":
-      return t("stack.definition.sources.portainer");
-    case "compose_files":
-      return t("stack.definition.sources.compose_files");
-    case "docker":
-      return t("stack.definition.sources.docker");
-    default:
-      return t("common.unknown");
-  }
-});
 
 function sourceLabel(source: string | null | undefined): string {
   if (source === "portainer") return t("stack.definition.sources.portainer");
@@ -128,17 +116,20 @@ type Shown =
 const shown = ref<Shown | null>(null);
 const shownError = ref("");
 const loadingShown = ref(false);
+let shownRun = 0; // only the newest request may answer
 
 async function view(version: number) {
   shown.value = null;
   shownError.value = "";
   loadingShown.value = true;
+  const run = ++shownRun;
   try {
-    shown.value = { mode: "view", version, content: await definitionsApi.view(props.stack.id, version) };
+    const content = await definitionsApi.view(props.stack.id, version);
+    if (run === shownRun) shown.value = { mode: "view", version, content };
   } catch (err) {
-    shownError.value = t(errorKey(err));
+    if (run === shownRun) shownError.value = t(errorKey(err));
   } finally {
-    loadingShown.value = false;
+    if (run === shownRun) loadingShown.value = false;
   }
 }
 
@@ -154,13 +145,15 @@ async function compare(version: number, against: number | null = previousOf(vers
   shown.value = null;
   shownError.value = "";
   loadingShown.value = true;
+  const run = ++shownRun;
   compareAgainst.value = String(against);
   try {
-    shown.value = { mode: "diff", version, against, diff: await definitionsApi.diff(props.stack.id, version, against) };
+    const diff = await definitionsApi.diff(props.stack.id, version, against);
+    if (run === shownRun) shown.value = { mode: "diff", version, against, diff };
   } catch (err) {
-    shownError.value = t(errorKey(err));
+    if (run === shownRun) shownError.value = t(errorKey(err));
   } finally {
-    loadingShown.value = false;
+    if (run === shownRun) loadingShown.value = false;
   }
 }
 
@@ -228,7 +221,7 @@ const isContainerUnit = computed(() => stackKind(props.stack) === "container");
     <section class="flex flex-wrap items-end justify-between gap-4 rounded-xl border border-border bg-card p-4">
       <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt class="text-muted-foreground">{{ t("stack.definition.source") }}</dt>
-        <dd class="font-medium" data-testid="definition-source">{{ sourceText }}</dd>
+        <dd class="font-medium" data-testid="definition-source">{{ sourceLabel(stack.definition_source) }}</dd>
         <dt class="text-muted-foreground">{{ t("stack.definition.lastRead") }}</dt>
         <dd>{{ stack.definition_read_at ? formatDateTime(stack.definition_read_at, locale) : t("stack.definition.never") }}</dd>
       </dl>

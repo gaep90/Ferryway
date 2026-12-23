@@ -104,12 +104,6 @@ class FailureLimiter:
         with self._lock:
             return self._globally_blocked(now) or self._client_blocked(client_key(client), now)
 
-    def globally_blocked(self) -> bool:
-        """True while the failures of all clients together reached ``global_max``."""
-        now = self._now()
-        with self._lock:
-            return self._globally_blocked(now)
-
     def add(self, client: str | None) -> None:
         """Count one failure of ``client`` (an address)."""
         now = self._now()

@@ -599,6 +599,7 @@ const (
 	BackupFailure_BACKUP_FAILURE_INTERRUPTED            BackupFailure = 15 // agent or node restarted during the operation
 	BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER      BackupFailure = 16 // the service container could not be created or run
 	BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED       BackupFailure = 17 // other probe failure before the stop
+	BackupFailure_BACKUP_FAILURE_HOT_PASS               BackupFailure = 18 // the first pass failed; nothing was stopped
 )
 
 // Enum value maps for BackupFailure.
@@ -622,6 +623,7 @@ var (
 		15: "BACKUP_FAILURE_INTERRUPTED",
 		16: "BACKUP_FAILURE_SERVICE_CONTAINER",
 		17: "BACKUP_FAILURE_PREFLIGHT_FAILED",
+		18: "BACKUP_FAILURE_HOT_PASS",
 	}
 	BackupFailure_value = map[string]int32{
 		"BACKUP_FAILURE_UNSPECIFIED":            0,
@@ -642,6 +644,7 @@ var (
 		"BACKUP_FAILURE_INTERRUPTED":            15,
 		"BACKUP_FAILURE_SERVICE_CONTAINER":      16,
 		"BACKUP_FAILURE_PREFLIGHT_FAILED":       17,
+		"BACKUP_FAILURE_HOT_PASS":               18,
 	}
 )
 
@@ -1069,7 +1072,7 @@ const (
 	StackFailure_STACK_FAILURE_STACK_UNKNOWN  StackFailure = 2 // no container of that key on the node
 	StackFailure_STACK_FAILURE_DOCKER         StackFailure = 3
 	StackFailure_STACK_FAILURE_JOURNAL        StackFailure = 4 // journal not written: nothing stopped
-	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again (unless still held)
+	StackFailure_STACK_FAILURE_STOP           StackFailure = 5 // a stop failed: what was stopped is started again (unless held)
 	StackFailure_STACK_FAILURE_POLICY         StackFailure = 6 // restart policy not changed: nothing stopped
 	StackFailure_STACK_FAILURE_START          StackFailure = 7
 	StackFailure_STACK_FAILURE_NOT_HEALTHY    StackFailure = 8
@@ -5622,8 +5625,14 @@ type BackupParams struct {
 	DowntimeLimitS              uint32                 `protobuf:"varint,9,opt,name=downtime_limit_s,json=downtimeLimitS,proto3" json:"downtime_limit_s,omitempty"`                                           // 0 = default 1800
 	HealthTimeoutS              uint32                 `protobuf:"varint,10,opt,name=health_timeout_s,json=healthTimeoutS,proto3" json:"health_timeout_s,omitempty"`                                          // 0 = default 300
 	RepositoryUnreachableGraceS uint32                 `protobuf:"varint,11,opt,name=repository_unreachable_grace_s,json=repositoryUnreachableGraceS,proto3" json:"repository_unreachable_grace_s,omitempty"` // 0 = default 300
-	unknownFields               protoimpl.UnknownFields
-	sizeCache                   protoimpl.SizeCache
+	// Longest first pass, with the stack running; the downtime limit counts only from the
+	// stop. 0 = no first pass (a central that does not know it: its grant would be too short).
+	HotLimitS uint32 `protobuf:"varint,12,opt,name=hot_limit_s,json=hotLimitS,proto3" json:"hot_limit_s,omitempty"`
+	// Read every file again while the stack is stopped, not only the ones touched since the
+	// parent snapshot.
+	FullCheck     bool `protobuf:"varint,13,opt,name=full_check,json=fullCheck,proto3" json:"full_check,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BackupParams) Reset() {
@@ -5733,6 +5742,20 @@ func (x *BackupParams) GetRepositoryUnreachableGraceS() uint32 {
 	return 0
 }
 
+func (x *BackupParams) GetHotLimitS() uint32 {
+	if x != nil {
+		return x.HotLimitS
+	}
+	return 0
+}
+
+func (x *BackupParams) GetFullCheck() bool {
+	if x != nil {
+		return x.FullCheck
+	}
+	return false
+}
+
 type BackupResult struct {
 	state             protoimpl.MessageState  `protogen:"open.v1"`
 	SnapshotId        string                  `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"` // "" when no snapshot was written
@@ -5751,8 +5774,15 @@ type BackupResult struct {
 	DowntimeMs        int64                   `protobuf:"varint,14,opt,name=downtime_ms,json=downtimeMs,proto3" json:"downtime_ms,omitempty"` // healthy (or start done) minus first stop
 	Steps             []*BackupStepEvent      `protobuf:"bytes,15,rep,name=steps,proto3" json:"steps,omitempty"`                              // every step transition, for steps missed while offline
 	Warnings          []string                `protobuf:"bytes,16,rep,name=warnings,proto3" json:"warnings,omitempty"`                        // short codes, never secrets
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The first pass, stack running: never a backup and never a parent. "" when it did not
+	// end. Its snapshot carries the tag fw-kind=hot.
+	HotSnapshotId string               `protobuf:"bytes,17,opt,name=hot_snapshot_id,json=hotSnapshotId,proto3" json:"hot_snapshot_id,omitempty"`
+	HotSummary    *BackupResticSummary `protobuf:"bytes,18,opt,name=hot_summary,json=hotSummary,proto3" json:"hot_summary,omitempty"`
+	// Why every file was read again while the stack was stopped: "" (only the touched ones),
+	// "first_copy", "option", "hidden_change" or "check_failed".
+	FullCheckReason string `protobuf:"bytes,19,opt,name=full_check_reason,json=fullCheckReason,proto3" json:"full_check_reason,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *BackupResult) Reset() {
@@ -5895,6 +5925,27 @@ func (x *BackupResult) GetWarnings() []string {
 		return x.Warnings
 	}
 	return nil
+}
+
+func (x *BackupResult) GetHotSnapshotId() string {
+	if x != nil {
+		return x.HotSnapshotId
+	}
+	return ""
+}
+
+func (x *BackupResult) GetHotSummary() *BackupResticSummary {
+	if x != nil {
+		return x.HotSummary
+	}
+	return nil
+}
+
+func (x *BackupResult) GetFullCheckReason() string {
+	if x != nil {
+		return x.FullCheckReason
+	}
+	return ""
 }
 
 type BackupResticSummary struct {
@@ -6113,7 +6164,7 @@ func (x *BackupContainerState) GetStartedByAgent() bool {
 	return false
 }
 
-// A step transition. Steps: prepare, stop, copy, start, health.
+// A step transition. Steps: prepare, hot, stop, copy, start, health.
 // States: running, done, failed, skipped.
 type BackupStepEvent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -7698,8 +7749,13 @@ type StackStopParams struct {
 	SetRestartPolicyNo bool                   `protobuf:"varint,4,opt,name=set_restart_policy_no,json=setRestartPolicyNo,proto3" json:"set_restart_policy_no,omitempty"` // SET_NO before the first stop, previous policies journaled
 	HoldIdleTimeoutS   uint32                 `protobuf:"varint,5,opt,name=hold_idle_timeout_s,json=holdIdleTimeoutS,proto3" json:"hold_idle_timeout_s,omitempty"`       // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
 	TimeoutS           uint32                 `protobuf:"varint,6,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"`                                   // stop phase: 0 = 600
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
+	// fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
+	// False (a restore's or a migration's own stop): a stop that fails or is cancelled is undone,
+	// one cut by an agent or node restart is finished.
+	KeepStopped   bool `protobuf:"varint,7,opt,name=keep_stopped,json=keepStopped,proto3" json:"keep_stopped,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StackStopParams) Reset() {
@@ -7774,6 +7830,13 @@ func (x *StackStopParams) GetTimeoutS() uint32 {
 	return 0
 }
 
+func (x *StackStopParams) GetKeepStopped() bool {
+	if x != nil {
+		return x.KeepStopped
+	}
+	return false
+}
+
 type StackStopResult struct {
 	state            protoimpl.MessageState    `protogen:"open.v1"`
 	Failure          StackFailure              `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.StackFailure" json:"failure,omitempty"`
@@ -7785,6 +7848,7 @@ type StackStopResult struct {
 	StoppedAtUnixMs  int64                     `protobuf:"varint,7,opt,name=stopped_at_unix_ms,json=stoppedAtUnixMs,proto3" json:"stopped_at_unix_ms,omitempty"` // first stop request, 0 when none
 	// The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
 	// it again under that first hold (its id, its previous policies), also when it fails partway.
+	// A keep_stopped stop leaves its own hold when it fails partway.
 	// Empty from an older agent: this operation's id.
 	HoldOperationId string `protobuf:"bytes,8,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
@@ -10835,7 +10899,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"label_hash\x18\x02 \x01(\tR\tlabelHash\x12!\n" +
 	"\fcurrent_hash\x18\x03 \x01(\tR\vcurrentHash\x128\n" +
 	"\x18deployed_compose_version\x18\x04 \x01(\tR\x16deployedComposeVersion\x12!\n" +
-	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\xb5\x03\n" +
+	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\xf4\x03\n" +
 	"\fBackupParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
 	"\bstack_id\x18\x02 \x01(\tR\astackId\x12\x18\n" +
@@ -10850,7 +10914,10 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x10downtime_limit_s\x18\t \x01(\rR\x0edowntimeLimitS\x12(\n" +
 	"\x10health_timeout_s\x18\n" +
 	" \x01(\rR\x0ehealthTimeoutS\x12C\n" +
-	"\x1erepository_unreachable_grace_s\x18\v \x01(\rR\x1brepositoryUnreachableGraceS\"\xda\x05\n" +
+	"\x1erepository_unreachable_grace_s\x18\v \x01(\rR\x1brepositoryUnreachableGraceS\x12\x1e\n" +
+	"\vhot_limit_s\x18\f \x01(\rR\thotLimitS\x12\x1d\n" +
+	"\n" +
+	"full_check\x18\r \x01(\bR\tfullCheck\"\xf7\x06\n" +
 	"\fBackupResult\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12:\n" +
@@ -10874,7 +10941,11 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\vdowntime_ms\x18\x0e \x01(\x03R\n" +
 	"downtimeMs\x128\n" +
 	"\x05steps\x18\x0f \x03(\v2\".ferryway.agent.v1.BackupStepEventR\x05steps\x12\x1a\n" +
-	"\bwarnings\x18\x10 \x03(\tR\bwarnings\"\xa1\x03\n" +
+	"\bwarnings\x18\x10 \x03(\tR\bwarnings\x12&\n" +
+	"\x0fhot_snapshot_id\x18\x11 \x01(\tR\rhotSnapshotId\x12G\n" +
+	"\vhot_summary\x18\x12 \x01(\v2&.ferryway.agent.v1.BackupResticSummaryR\n" +
+	"hotSummary\x12*\n" +
+	"\x11full_check_reason\x18\x13 \x01(\tR\x0ffullCheckReason\"\xa1\x03\n" +
 	"\x13BackupResticSummary\x12\x1b\n" +
 	"\tfiles_new\x18\x01 \x01(\x04R\bfilesNew\x12#\n" +
 	"\rfiles_changed\x18\x02 \x01(\x04R\ffilesChanged\x12)\n" +
@@ -11058,14 +11129,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\bprevious\x18\x02 \x03(\v2).ferryway.agent.v1.RestoreContainerPolicyR\bprevious\x12C\n" +
 	"\aapplied\x18\x03 \x03(\v2).ferryway.agent.v1.RestoreContainerPolicyR\aapplied\x12\x18\n" +
 	"\amissing\x18\x04 \x03(\tR\amissing\x12\x18\n" +
-	"\arunning\x18\x05 \x03(\tR\arunning\"\x87\x02\n" +
+	"\arunning\x18\x05 \x03(\tR\arunning\"\xaa\x02\n" +
 	"\x0fStackStopParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
 	"\bstack_id\x18\x02 \x01(\tR\astackId\x12=\n" +
 	"\apurpose\x18\x03 \x01(\x0e2#.ferryway.agent.v1.StackHoldPurposeR\apurpose\x121\n" +
 	"\x15set_restart_policy_no\x18\x04 \x01(\bR\x12setRestartPolicyNo\x12-\n" +
 	"\x13hold_idle_timeout_s\x18\x05 \x01(\rR\x10holdIdleTimeoutS\x12\x1b\n" +
-	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\x9e\x03\n" +
+	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\x12!\n" +
+	"\fkeep_stopped\x18\a \x01(\bR\vkeepStopped\"\x9e\x03\n" +
 	"\x0fStackStopResult\x129\n" +
 	"\afailure\x18\x01 \x01(\x0e2\x1f.ferryway.agent.v1.StackFailureR\afailure\x12\x18\n" +
 	"\astopped\x18\x02 \x03(\tR\astopped\x12'\n" +
@@ -11382,7 +11454,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x16DEFINITION_DRIFT_NEWER\x10\x02\x12\x1a\n" +
 	"\x16DEFINITION_DRIFT_MOVED\x10\x03\x12\x1c\n" +
 	"\x18DEFINITION_DRIFT_UNKNOWN\x10\x04\x12#\n" +
-	"\x1fDEFINITION_DRIFT_NOT_APPLICABLE\x10\x05*\xfb\x04\n" +
+	"\x1fDEFINITION_DRIFT_NOT_APPLICABLE\x10\x05*\x98\x05\n" +
 	"\rBackupFailure\x12\x1e\n" +
 	"\x1aBACKUP_FAILURE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13BACKUP_FAILURE_NONE\x10\x01\x12)\n" +
@@ -11402,7 +11474,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	" BACKUP_FAILURE_RESTART_UNHEALTHY\x10\x0e\x12\x1e\n" +
 	"\x1aBACKUP_FAILURE_INTERRUPTED\x10\x0f\x12$\n" +
 	" BACKUP_FAILURE_SERVICE_CONTAINER\x10\x10\x12#\n" +
-	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11*\xa2\b\n" +
+	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11\x12\x1b\n" +
+	"\x17BACKUP_FAILURE_HOT_PASS\x10\x12*\xa2\b\n" +
 	"\x0eRestoreFailure\x12\x1f\n" +
 	"\x1bRESTORE_FAILURE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_FAILURE_NONE\x10\x01\x12\x1a\n" +
@@ -11808,93 +11881,94 @@ var file_ferryway_agent_v1_channel_proto_depIdxs = []int32{
 	68,  // 92: ferryway.agent.v1.BackupResult.summary:type_name -> ferryway.agent.v1.BackupResticSummary
 	69,  // 93: ferryway.agent.v1.BackupResult.containers:type_name -> ferryway.agent.v1.BackupContainerState
 	70,  // 94: ferryway.agent.v1.BackupResult.steps:type_name -> ferryway.agent.v1.BackupStepEvent
-	128, // 95: ferryway.agent.v1.RestoreVolumeCreateParams.driver_opts:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
-	129, // 96: ferryway.agent.v1.RestoreVolumeCreateParams.labels:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
-	11,  // 97: ferryway.agent.v1.RestoreVolumeCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	130, // 98: ferryway.agent.v1.RestoreNetworkCreateParams.options:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
-	131, // 99: ferryway.agent.v1.RestoreNetworkCreateParams.labels:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
-	58,  // 100: ferryway.agent.v1.RestoreNetworkCreateParams.ipam:type_name -> ferryway.agent.v1.IpamPool
-	11,  // 101: ferryway.agent.v1.RestoreNetworkCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	12,  // 102: ferryway.agent.v1.RestoreDataItem.kind:type_name -> ferryway.agent.v1.RestoreItemKind
-	72,  // 103: ferryway.agent.v1.RestoreDataParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	77,  // 104: ferryway.agent.v1.RestoreDataParams.items:type_name -> ferryway.agent.v1.RestoreDataItem
-	12,  // 105: ferryway.agent.v1.RestoreItemResult.kind:type_name -> ferryway.agent.v1.RestoreItemKind
-	11,  // 106: ferryway.agent.v1.RestoreItemResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	11,  // 107: ferryway.agent.v1.RestoreDataResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	79,  // 108: ferryway.agent.v1.RestoreDataResult.items:type_name -> ferryway.agent.v1.RestoreItemResult
-	13,  // 109: ferryway.agent.v1.RestoreImageStatus.state:type_name -> ferryway.agent.v1.RestoreImageState
-	72,  // 110: ferryway.agent.v1.RestoreImagesCheckParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	11,  // 111: ferryway.agent.v1.RestoreImagesCheckResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	81,  // 112: ferryway.agent.v1.RestoreImagesCheckResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
-	72,  // 113: ferryway.agent.v1.RestoreStackRecreateParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	14,  // 114: ferryway.agent.v1.RestoreStackRecreateParams.source:type_name -> ferryway.agent.v1.RestoreDefinitionSource
-	11,  // 115: ferryway.agent.v1.RestoreStackRecreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	81,  // 116: ferryway.agent.v1.RestoreStackRecreateResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
-	85,  // 117: ferryway.agent.v1.RestoreStackRecreateResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	15,  // 118: ferryway.agent.v1.RestoreRestartPolicyParams.action:type_name -> ferryway.agent.v1.RestorePolicyAction
-	87,  // 119: ferryway.agent.v1.RestoreRestartPolicyParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	11,  // 120: ferryway.agent.v1.RestoreRestartPolicyResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	87,  // 121: ferryway.agent.v1.RestoreRestartPolicyResult.previous:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	87,  // 122: ferryway.agent.v1.RestoreRestartPolicyResult.applied:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	16,  // 123: ferryway.agent.v1.StackStopParams.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
-	17,  // 124: ferryway.agent.v1.StackStopResult.failure:type_name -> ferryway.agent.v1.StackFailure
-	87,  // 125: ferryway.agent.v1.StackStopResult.previous_policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	85,  // 126: ferryway.agent.v1.StackStopResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	18,  // 127: ferryway.agent.v1.StackStartParams.mode:type_name -> ferryway.agent.v1.StackStartMode
-	87,  // 128: ferryway.agent.v1.StackStartParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	17,  // 129: ferryway.agent.v1.StackStartResult.failure:type_name -> ferryway.agent.v1.StackFailure
-	85,  // 130: ferryway.agent.v1.StackStartResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	16,  // 131: ferryway.agent.v1.StackHoldState.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
-	12,  // 132: ferryway.agent.v1.MigrationItemSize.kind:type_name -> ferryway.agent.v1.RestoreItemKind
-	75,  // 133: ferryway.agent.v1.MigrationNetwork.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
-	7,   // 134: ferryway.agent.v1.MigrationImageFact.origin:type_name -> ferryway.agent.v1.ImageOrigin
-	19,  // 135: ferryway.agent.v1.MigrationSourceCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	96,  // 136: ferryway.agent.v1.MigrationSourceCheckResult.items:type_name -> ferryway.agent.v1.MigrationItemSize
-	97,  // 137: ferryway.agent.v1.MigrationSourceCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetwork
-	98,  // 138: ferryway.agent.v1.MigrationSourceCheckResult.fixed_addresses:type_name -> ferryway.agent.v1.MigrationFixedAddress
-	99,  // 139: ferryway.agent.v1.MigrationSourceCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageFact
-	75,  // 140: ferryway.agent.v1.MigrationNetworkCheck.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
-	73,  // 141: ferryway.agent.v1.MigrationCheckParams.volumes:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams
-	55,  // 142: ferryway.agent.v1.MigrationCheckParams.ports:type_name -> ferryway.agent.v1.PublishedPort
-	101, // 143: ferryway.agent.v1.MigrationCheckParams.networks:type_name -> ferryway.agent.v1.MigrationNetworkCheck
-	102, // 144: ferryway.agent.v1.MigrationCheckParams.space:type_name -> ferryway.agent.v1.MigrationSpaceItem
-	55,  // 145: ferryway.agent.v1.MigrationPortState.port:type_name -> ferryway.agent.v1.PublishedPort
-	20,  // 146: ferryway.agent.v1.MigrationPortState.holder:type_name -> ferryway.agent.v1.MigrationPortHolder
-	21,  // 147: ferryway.agent.v1.MigrationNetworkState.status:type_name -> ferryway.agent.v1.MigrationNetworkStatus
-	22,  // 148: ferryway.agent.v1.MigrationNetworkState.parent_status:type_name -> ferryway.agent.v1.MigrationParentStatus
-	23,  // 149: ferryway.agent.v1.MigrationImageState.availability:type_name -> ferryway.agent.v1.MigrationImageAvailability
-	24,  // 150: ferryway.agent.v1.MigrationPathState.status:type_name -> ferryway.agent.v1.MigrationPathStatus
-	25,  // 151: ferryway.agent.v1.MigrationNameState.status:type_name -> ferryway.agent.v1.MigrationNameStatus
-	19,  // 152: ferryway.agent.v1.MigrationCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	104, // 153: ferryway.agent.v1.MigrationCheckResult.ports:type_name -> ferryway.agent.v1.MigrationPortState
-	105, // 154: ferryway.agent.v1.MigrationCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetworkState
-	106, // 155: ferryway.agent.v1.MigrationCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageState
-	108, // 156: ferryway.agent.v1.MigrationCheckResult.names:type_name -> ferryway.agent.v1.MigrationNameState
-	107, // 157: ferryway.agent.v1.MigrationCheckResult.paths:type_name -> ferryway.agent.v1.MigrationPathState
-	109, // 158: ferryway.agent.v1.MigrationCheckResult.filesystems:type_name -> ferryway.agent.v1.MigrationFilesystem
-	66,  // 159: ferryway.agent.v1.MigrationCopyParams.backup:type_name -> ferryway.agent.v1.BackupParams
-	26,  // 160: ferryway.agent.v1.MigrationCopyParams.mode:type_name -> ferryway.agent.v1.MigrationCopyMode
-	19,  // 161: ferryway.agent.v1.MigrationCopyResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	67,  // 162: ferryway.agent.v1.MigrationCopyResult.copy:type_name -> ferryway.agent.v1.BackupResult
-	72,  // 163: ferryway.agent.v1.ImageExportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	19,  // 164: ferryway.agent.v1.ImageExported.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	19,  // 165: ferryway.agent.v1.ImageExportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	114, // 166: ferryway.agent.v1.ImageExportResult.images:type_name -> ferryway.agent.v1.ImageExported
-	72,  // 167: ferryway.agent.v1.ImageImportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	116, // 168: ferryway.agent.v1.ImageImportParams.images:type_name -> ferryway.agent.v1.ImageImportItem
-	19,  // 169: ferryway.agent.v1.ImageImported.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	19,  // 170: ferryway.agent.v1.ImageImportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	118, // 171: ferryway.agent.v1.ImageImportResult.images:type_name -> ferryway.agent.v1.ImageImported
-	19,  // 172: ferryway.agent.v1.NetworkAddressProbeResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	121, // 173: ferryway.agent.v1.NetworkAddressProbeResult.answers:type_name -> ferryway.agent.v1.AddressProbeAnswer
-	27,  // 174: ferryway.agent.v1.RemovedObject.state:type_name -> ferryway.agent.v1.RemovedState
-	19,  // 175: ferryway.agent.v1.StackRemoveResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
-	124, // 176: ferryway.agent.v1.StackRemoveResult.objects:type_name -> ferryway.agent.v1.RemovedObject
-	177, // [177:177] is the sub-list for method output_type
-	177, // [177:177] is the sub-list for method input_type
-	177, // [177:177] is the sub-list for extension type_name
-	177, // [177:177] is the sub-list for extension extendee
-	0,   // [0:177] is the sub-list for field type_name
+	68,  // 95: ferryway.agent.v1.BackupResult.hot_summary:type_name -> ferryway.agent.v1.BackupResticSummary
+	128, // 96: ferryway.agent.v1.RestoreVolumeCreateParams.driver_opts:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
+	129, // 97: ferryway.agent.v1.RestoreVolumeCreateParams.labels:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
+	11,  // 98: ferryway.agent.v1.RestoreVolumeCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	130, // 99: ferryway.agent.v1.RestoreNetworkCreateParams.options:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
+	131, // 100: ferryway.agent.v1.RestoreNetworkCreateParams.labels:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
+	58,  // 101: ferryway.agent.v1.RestoreNetworkCreateParams.ipam:type_name -> ferryway.agent.v1.IpamPool
+	11,  // 102: ferryway.agent.v1.RestoreNetworkCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	12,  // 103: ferryway.agent.v1.RestoreDataItem.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	72,  // 104: ferryway.agent.v1.RestoreDataParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	77,  // 105: ferryway.agent.v1.RestoreDataParams.items:type_name -> ferryway.agent.v1.RestoreDataItem
+	12,  // 106: ferryway.agent.v1.RestoreItemResult.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	11,  // 107: ferryway.agent.v1.RestoreItemResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	11,  // 108: ferryway.agent.v1.RestoreDataResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	79,  // 109: ferryway.agent.v1.RestoreDataResult.items:type_name -> ferryway.agent.v1.RestoreItemResult
+	13,  // 110: ferryway.agent.v1.RestoreImageStatus.state:type_name -> ferryway.agent.v1.RestoreImageState
+	72,  // 111: ferryway.agent.v1.RestoreImagesCheckParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	11,  // 112: ferryway.agent.v1.RestoreImagesCheckResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	81,  // 113: ferryway.agent.v1.RestoreImagesCheckResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
+	72,  // 114: ferryway.agent.v1.RestoreStackRecreateParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	14,  // 115: ferryway.agent.v1.RestoreStackRecreateParams.source:type_name -> ferryway.agent.v1.RestoreDefinitionSource
+	11,  // 116: ferryway.agent.v1.RestoreStackRecreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	81,  // 117: ferryway.agent.v1.RestoreStackRecreateResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
+	85,  // 118: ferryway.agent.v1.RestoreStackRecreateResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	15,  // 119: ferryway.agent.v1.RestoreRestartPolicyParams.action:type_name -> ferryway.agent.v1.RestorePolicyAction
+	87,  // 120: ferryway.agent.v1.RestoreRestartPolicyParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	11,  // 121: ferryway.agent.v1.RestoreRestartPolicyResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	87,  // 122: ferryway.agent.v1.RestoreRestartPolicyResult.previous:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	87,  // 123: ferryway.agent.v1.RestoreRestartPolicyResult.applied:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	16,  // 124: ferryway.agent.v1.StackStopParams.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
+	17,  // 125: ferryway.agent.v1.StackStopResult.failure:type_name -> ferryway.agent.v1.StackFailure
+	87,  // 126: ferryway.agent.v1.StackStopResult.previous_policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	85,  // 127: ferryway.agent.v1.StackStopResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	18,  // 128: ferryway.agent.v1.StackStartParams.mode:type_name -> ferryway.agent.v1.StackStartMode
+	87,  // 129: ferryway.agent.v1.StackStartParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	17,  // 130: ferryway.agent.v1.StackStartResult.failure:type_name -> ferryway.agent.v1.StackFailure
+	85,  // 131: ferryway.agent.v1.StackStartResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	16,  // 132: ferryway.agent.v1.StackHoldState.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
+	12,  // 133: ferryway.agent.v1.MigrationItemSize.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	75,  // 134: ferryway.agent.v1.MigrationNetwork.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
+	7,   // 135: ferryway.agent.v1.MigrationImageFact.origin:type_name -> ferryway.agent.v1.ImageOrigin
+	19,  // 136: ferryway.agent.v1.MigrationSourceCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	96,  // 137: ferryway.agent.v1.MigrationSourceCheckResult.items:type_name -> ferryway.agent.v1.MigrationItemSize
+	97,  // 138: ferryway.agent.v1.MigrationSourceCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetwork
+	98,  // 139: ferryway.agent.v1.MigrationSourceCheckResult.fixed_addresses:type_name -> ferryway.agent.v1.MigrationFixedAddress
+	99,  // 140: ferryway.agent.v1.MigrationSourceCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageFact
+	75,  // 141: ferryway.agent.v1.MigrationNetworkCheck.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
+	73,  // 142: ferryway.agent.v1.MigrationCheckParams.volumes:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams
+	55,  // 143: ferryway.agent.v1.MigrationCheckParams.ports:type_name -> ferryway.agent.v1.PublishedPort
+	101, // 144: ferryway.agent.v1.MigrationCheckParams.networks:type_name -> ferryway.agent.v1.MigrationNetworkCheck
+	102, // 145: ferryway.agent.v1.MigrationCheckParams.space:type_name -> ferryway.agent.v1.MigrationSpaceItem
+	55,  // 146: ferryway.agent.v1.MigrationPortState.port:type_name -> ferryway.agent.v1.PublishedPort
+	20,  // 147: ferryway.agent.v1.MigrationPortState.holder:type_name -> ferryway.agent.v1.MigrationPortHolder
+	21,  // 148: ferryway.agent.v1.MigrationNetworkState.status:type_name -> ferryway.agent.v1.MigrationNetworkStatus
+	22,  // 149: ferryway.agent.v1.MigrationNetworkState.parent_status:type_name -> ferryway.agent.v1.MigrationParentStatus
+	23,  // 150: ferryway.agent.v1.MigrationImageState.availability:type_name -> ferryway.agent.v1.MigrationImageAvailability
+	24,  // 151: ferryway.agent.v1.MigrationPathState.status:type_name -> ferryway.agent.v1.MigrationPathStatus
+	25,  // 152: ferryway.agent.v1.MigrationNameState.status:type_name -> ferryway.agent.v1.MigrationNameStatus
+	19,  // 153: ferryway.agent.v1.MigrationCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	104, // 154: ferryway.agent.v1.MigrationCheckResult.ports:type_name -> ferryway.agent.v1.MigrationPortState
+	105, // 155: ferryway.agent.v1.MigrationCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetworkState
+	106, // 156: ferryway.agent.v1.MigrationCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageState
+	108, // 157: ferryway.agent.v1.MigrationCheckResult.names:type_name -> ferryway.agent.v1.MigrationNameState
+	107, // 158: ferryway.agent.v1.MigrationCheckResult.paths:type_name -> ferryway.agent.v1.MigrationPathState
+	109, // 159: ferryway.agent.v1.MigrationCheckResult.filesystems:type_name -> ferryway.agent.v1.MigrationFilesystem
+	66,  // 160: ferryway.agent.v1.MigrationCopyParams.backup:type_name -> ferryway.agent.v1.BackupParams
+	26,  // 161: ferryway.agent.v1.MigrationCopyParams.mode:type_name -> ferryway.agent.v1.MigrationCopyMode
+	19,  // 162: ferryway.agent.v1.MigrationCopyResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	67,  // 163: ferryway.agent.v1.MigrationCopyResult.copy:type_name -> ferryway.agent.v1.BackupResult
+	72,  // 164: ferryway.agent.v1.ImageExportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	19,  // 165: ferryway.agent.v1.ImageExported.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	19,  // 166: ferryway.agent.v1.ImageExportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	114, // 167: ferryway.agent.v1.ImageExportResult.images:type_name -> ferryway.agent.v1.ImageExported
+	72,  // 168: ferryway.agent.v1.ImageImportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	116, // 169: ferryway.agent.v1.ImageImportParams.images:type_name -> ferryway.agent.v1.ImageImportItem
+	19,  // 170: ferryway.agent.v1.ImageImported.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	19,  // 171: ferryway.agent.v1.ImageImportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	118, // 172: ferryway.agent.v1.ImageImportResult.images:type_name -> ferryway.agent.v1.ImageImported
+	19,  // 173: ferryway.agent.v1.NetworkAddressProbeResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	121, // 174: ferryway.agent.v1.NetworkAddressProbeResult.answers:type_name -> ferryway.agent.v1.AddressProbeAnswer
+	27,  // 175: ferryway.agent.v1.RemovedObject.state:type_name -> ferryway.agent.v1.RemovedState
+	19,  // 176: ferryway.agent.v1.StackRemoveResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	124, // 177: ferryway.agent.v1.StackRemoveResult.objects:type_name -> ferryway.agent.v1.RemovedObject
+	178, // [178:178] is the sub-list for method output_type
+	178, // [178:178] is the sub-list for method input_type
+	178, // [178:178] is the sub-list for extension type_name
+	178, // [178:178] is the sub-list for extension extendee
+	0,   // [0:178] is the sub-list for field type_name
 }
 
 func init() { file_ferryway_agent_v1_channel_proto_init() }

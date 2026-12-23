@@ -44,7 +44,8 @@ share them when asking for help. Check them for host names you would rather not 
 | SFTP test fails at **Server host key** | Confirm the host key; if the server's key changed on purpose, **Forget this key and test again** |
 | FTPS test fails while writing | Some FTP servers lose large uploads over TLS 1.3: try **TLS 1.2 only** |
 | "The server or its encryption changed: enter the password or keys again" | Stored secrets are only sent to the server they were entered for: type them again |
-| A destination cannot be deleted | It still holds copies (also ones to be forgotten, missing ones or unknown snapshots), stacks use it, or work uses it (a move, a backup, a restore, maintenance). **Disable** it instead, or try again when the work has finished. Copies kept there by a destination change are never all removed by retention: delete them with **Delete these copies** in the stack's **Destination** section (see [Destinations](destinations.md#delete-the-copies-kept-on-an-old-destination)) |
+| A destination cannot be deleted | It still holds copies (also ones to be forgotten, missing ones or unknown snapshots), stacks use it, or work uses it (a move, a backup, a restore, maintenance). **Disable** it instead, or try again when the work has finished. Copies kept there by a destination change are never all removed by retention: delete them with **Delete these copies** in the stack's **Destination** section (see [Destinations](destinations.md#delete-the-copies-kept-on-an-old-destination)). If it will not come back, disable it, then use **Remove from catalog** |
+| **Remove from catalog** is not shown, or is refused with "Only a disabled destination can be removed from the catalog" | The destination is still enabled. Also one whose connection fails must be disabled by hand first: **Disable** it, then **Remove from catalog** (see [Destinations](destinations.md#remove-an-unreachable-destination-from-the-catalog)) |
 | Repository **Missing** | The destination folder is not mounted, or points elsewhere. Ferryway does not create a missing repository again by itself |
 | Repository **Password does not match** | The folder holds another installation's repository |
 
@@ -58,7 +59,8 @@ The reason of a failed backup is on its operation page under **What happened**. 
 | Destination unreachable, disabled or almost full | Nothing was stopped. Check the destination; free some space (at least 1 GiB) |
 | Repository busy | Maintenance was running on the repository; nothing was stopped. Try again later |
 | A bind folder or volume is a system folder or holds Docker's data | Exclude it on the **Components** tab |
-| Downtime limit reached | The copy stopped and the stack was started again. Raise the stack's limit (tab **Settings**); the first copy takes longest |
+| Downtime limit reached | The copy stopped and the stack was started again. Raise the stack's limit (tab **Settings**); the first copy takes longest, because every file is read again while the stack is stopped |
+| The first pass failed | The part of the backup that runs with the stack up failed; nothing was stopped. The operation's log has restic's message |
 | The stack did not become healthy after the restart | The copy is valid; check the stack now |
 | Outcome unknown | The node stopped reporting. Wait for it to reconnect; if you know the operation ended, **Close as failed** |
 | The node is busy | One long operation runs per node: the backup waits its turn |

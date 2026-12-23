@@ -4,7 +4,7 @@
 import { History } from "@lucide/vue";
 import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { request } from "@/api/client";
+import { stacksApi } from "@/api/endpoints";
 import type { StackSummary } from "@/api/types";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
@@ -18,11 +18,13 @@ const auth = useAuthStore();
 const restores = ref<RestoreSummary[]>([]);
 const stacks = ref<StackSummary[]>([]);
 const error = ref(false);
+const loaded = ref(false);
 
 usePolling(async ({ background }) => {
   try {
     restores.value = await restoresApi.list(undefined, { background });
-    if (auth.isAdmin) stacks.value = await request<StackSummary[]>("GET", "/stacks", { background });
+    loaded.value = true;
+    if (auth.isAdmin) stacks.value = await stacksApi.list({}, { background });
     error.value = false;
   } catch {
     error.value = true;
@@ -50,7 +52,7 @@ const tone = (s: string) =>
         <li v-for="s in sorted" :key="s.id" class="flex items-center justify-between gap-2 px-3 py-2 text-sm">
           <span class="flex items-center gap-2">
             {{ s.name }} <span class="text-muted-foreground">{{ s.node_name }}</span>
-            <UiBadge v-if="s.status === 'missing'" tone="warning">{{ t("restore.nodeLost") }}</UiBadge>
+            <UiBadge v-if="s.status === 'missing'" tone="warning">{{ t("stacks.badges.missing") }}</UiBadge>
           </span>
           <RouterLink :to="`/stacks/${s.id}/restore`" class="font-medium text-primary hover:underline">
             {{ t("restore.restoreStack") }}
@@ -61,8 +63,8 @@ const tone = (s: string) =>
 
     <section class="space-y-2">
       <h2 class="text-lg font-semibold">{{ t("restore.listTitle") }}</h2>
-      <p v-if="!restores.length" class="text-sm text-muted-foreground">{{ t("restore.empty") }}</p>
-      <table v-else class="w-full text-left text-sm" data-testid="restore-list">
+      <p v-if="loaded && !restores.length" class="text-sm text-muted-foreground" data-testid="restores-empty">{{ t("restore.empty") }}</p>
+      <table v-else-if="restores.length" class="w-full text-left text-sm" data-testid="restore-list">
         <thead>
           <tr class="text-muted-foreground">
             <th class="py-1">{{ t("restore.columns.stack") }}</th>

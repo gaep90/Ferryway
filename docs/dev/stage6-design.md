@@ -121,6 +121,9 @@ specification's steps map as follows: 1 lock → transition to `sent`; 2 prepara
    - The point is that exit 10 (repository missing), 12 (wrong password), 11 (locked), an unreachable repository and an unknown `--parent` (exit 1, "no matching ID found", B3) would otherwise surface only after the stop.
    - Failure: `OperationResult{FAILED, failure=PREFLIGHT_*, stack_touched=false}`.
    - The lock behaviour of `snapshots` under an exclusive lock is not tested (open question 3).
+   - **hot (agent, stack running), 23 Dec, owner decision.** `restic backup --force` tagged `fw-kind=hot`, bounded by `hot_limit_s` (24 h; 0 = no first pass). Every file is read and the new blocks are sent. The hot snapshot is never a copy and never a parent: with 0.20.0 a page written through a memory map while it is dirty does not move the file's times, and a second pass with the hot snapshot as parent stored the old content without an error.
+   - After it, `restic diff --json <parent> <hot>` and `restic ls --json` of both: a file with other content and equal mtime, ctime, size and inode means `full_check_reason=hidden_change`; a comparison that fails means `check_failed`.
+   - The stack is scanned again before the stop: the first pass may last hours. Failure: `HOT_PASS`, stack never touched.
 3. **stop (agent).**
    - Write the journal (below) **before** any stop.
    - Stop in the order computed from labels (B1): only the containers running now, with `POST /containers/{id}/stop` without `t`, so each container's `StopTimeout` and `StopSignal` apply. Docker sends SIGKILL after the grace period (B1: 3.3–3.7 s for `stop_grace_period: 3s`, exit 137); this is the specification's "Docker lo termina".
@@ -128,7 +131,7 @@ specification's steps map as follows: 1 lock → transition to `sent`; 2 prepara
    - Any other error: restart what was stopped, `failed` (`stop_failed`).
 4. **copy (agent).**
    - Service container with restic (below).
-   - `--host <node id>`, `--parent <id>` when given, and tags `fw-stack=<stack id>,fw-op=<operation id>,fw-kind=data,fw-node=<node id>`.
+   - `--parent <id>` of the last copy, or `--force` for a first copy, the stack's option (`full_check`), `hidden_change` and `check_failed`. Never neither: restic would pick the newest snapshot, the hot one. `--host <node id>` and tags `fw-stack=<stack id>,fw-op=<operation id>,fw-kind=data,fw-node=<node id>`.
    - Backup root `/data`.
 5. **start (agent):** always runs (see "Guaranteed restart").
 6. **health (agent):** the stability rule (below), timeout per stack (default 300 s).

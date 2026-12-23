@@ -13,7 +13,7 @@ import UiInput from "@/components/ui/UiInput.vue";
 import { useLocale } from "@/i18n";
 import { shortDuration } from "@/lib/activity";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { daysText, formatInZone, runLook, SCHEDULES_POLL_MS, scheduleErrorKey } from "@/lib/schedules";
+import { daysText, formatInZone, pingErrorKey, runLook, SCHEDULES_POLL_MS, scheduleErrorKey } from "@/lib/schedules";
 import { useAuthStore } from "@/stores/auth";
 
 /** A round: its stacks, next runs, warnings and run history. */
@@ -74,10 +74,8 @@ function triggerText(r: ScheduleRun): string {
 }
 function pingText(r: ScheduleRun): string {
   if (r.ping_status === "failed") {
-    const known = ["timeout", "unreachable", "tls", "redirect", "other", "unavailable", "not_readable"];
-    const code = r.ping_error ?? "other";
-    const error = known.includes(code) ? t(`schedules.ping.errors.${code}`) : code;
-    return t("schedules.ping.failed", { error });
+    const { key, params } = pingErrorKey(r.ping_error);
+    return t("schedules.ping.failed", { error: t(key, params) });
   }
   return t(`schedules.ping.${r.ping_status}`);
 }
@@ -123,6 +121,7 @@ async function remove() {
     deleteOpen.value = false;
     await router.push({ name: "schedules" });
   } catch (err) {
+    deleteOpen.value = false; // the message is on the page, behind the dialog
     actionError.value = t(scheduleErrorKey(err));
   } finally {
     deleting.value = false;

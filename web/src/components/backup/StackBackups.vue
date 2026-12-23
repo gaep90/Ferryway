@@ -10,9 +10,8 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
 import { BACKUP_POLL_MS, backupErrorKey, shortDuration, stateLook } from "@/lib/activity";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { formatBytes } from "@/lib/stacks";
 
 /** Backups tab of a stack: "back up now" with the first-copy warning, copies, downtime history. */
 const props = defineProps<{ stack: StackDetail; admin: boolean }>();
@@ -36,7 +35,7 @@ async function load(run: PollRun = { background: false }) {
     loadError.value = "";
     // The estimate goes with "back up now" (admin only).
     if (props.admin && (!run.background || estimate.value === null)) {
-      estimate.value = await backupApi.estimate(props.stack.id).catch(() => null);
+      estimate.value = await backupApi.estimate(props.stack.id, { background: run.background }).catch(() => null);
     }
   } catch (err) {
     loadError.value = t(backupErrorKey(err));
@@ -44,7 +43,8 @@ async function load(run: PollRun = { background: false }) {
 }
 const { refresh } = usePolling(load, BACKUP_POLL_MS);
 watch(
-  () => [props.stack.id, props.stack.max_downtime_minutes],
+  // One getter per value: an array built inside a getter would be new at every refresh.
+  [() => props.stack.id, () => props.stack.max_downtime_minutes],
   () => {
     estimate.value = null;
     void refresh();
@@ -73,9 +73,9 @@ const showFirstCopy = computed(() => !!estimate.value?.first_copy);
 const coverText = computed(() => {
   const e = estimate.value;
   if (!e) return "";
+  if (e.throughput_bytes_per_s === null || e.covered_bytes === null) return t("backup.estimate.notMeasured");
   return t("backup.estimate.covers", {
     speed: formatBytes(e.throughput_bytes_per_s, locale.value),
-    source: t(e.throughput_source === "observed" ? "backup.estimate.observed" : "backup.estimate.default"),
     limit: shortDuration(e.limit_s),
     bytes: formatBytes(e.covered_bytes, locale.value),
   });

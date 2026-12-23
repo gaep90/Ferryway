@@ -6,7 +6,7 @@
 import { CircleCheck, CircleX, TriangleAlert } from "@lucide/vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { checkParams, nonEmptyTargets, type CheckLevel, type CheckRowView, type RestoreCheck, type RestoreDetail } from "@/lib/restores";
+import { checkParams, nonEmptyTargets, refusalKey, type CheckLevel, type CheckRowView, type RestoreCheck, type RestoreDetail } from "@/lib/restores";
 
 const props = withDefaults(
   defineProps<{
@@ -26,11 +26,17 @@ const ticked = defineModel<string[]>("ticked", { default: () => [] });
 const overwriteFiles = defineModel<boolean>("overwriteFiles", { default: false });
 const { t, te } = useI18n();
 
-/** The check's parameters; a route reason code is shown as its sentence. */
+/** The check's parameters; a code among them (route reason, refusal, repository status) is
+ * shown as its text. */
 function params(c: RestoreCheck): Record<string, string | number> {
   const p = checkParams(c);
   const key = `restore.routeReasons.${p.reason}`;
   if (c.key === "restore.checks.route_fallback" && te(key)) p.reason = t(key);
+  if ("code" in p) p.code = t(refusalKey(c.params.code));
+  if (c.key === "restore.checks.repository_unusable") {
+    const status = `destinations.repositories.statuses.${p.status}`;
+    if (te(status)) p.status = t(status);
+  }
   return p;
 }
 

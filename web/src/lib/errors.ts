@@ -6,7 +6,6 @@ export type ErrorContext =
   | "setup"
   | "login"
   | "mfa"
-  | "stepUp"
   | "createUser"
   | "createNode"
   | "revokeNode"
@@ -31,6 +30,13 @@ const CODE_KEYS: Record<string, string> = {
   current_password_wrong: "errors.currentPasswordWrong",
   last_admin: "errors.lastAdmin",
   not_found: "errors.notFound",
+  // A service of the central that is starting or stopping (503).
+  unavailable: "errors.unavailable",
+  not_ready: "errors.unavailable",
+  // Values only a hand-written request can hold.
+  invalid_level: "errors.invalidInput",
+  invalid_state: "errors.invalidInput",
+  invalid_mode: "errors.invalidInput",
   // A restore cannot start while the stack's copies move (owner decision of 11 Dec).
   destination_change_running: "errors.destinationChangeRunning",
   // A copy with the definition only restores the whole stack (owner decision of 11 Dec).
@@ -47,6 +53,7 @@ const CODE_KEYS: Record<string, string> = {
   setup_completed: "errors.setupConflict",
   wrong_step: "errors.setupConflict",
   enrolment_lost: "errors.enrolmentLost",
+  admin_missing: "errors.enrolmentLost",
   master_key_exists: "errors.masterKeyExists",
   master_key_missing: "errors.masterKeyMissing",
   setup_key_missing: "errors.setupKeyMissing",
@@ -57,6 +64,7 @@ const CODE_KEYS: Record<string, string> = {
   timezone_invalid: "errors.timezoneInvalid",
   // Stage 11: a central rebuilt from the catalog, held until the old one is confirmed off.
   recovery_hold: "errors.recoveryHold",
+  catalog_unavailable: "errors.catalogUnavailable",
   // Nodes (stage 3): codes of NodeError in central/src/ferryway_central/nodes and api/nodes.py
   // (not_found is shared, above).
   name_taken: "errors.nodeNameTaken",
@@ -96,16 +104,37 @@ const CODE_KEYS: Record<string, string> = {
   // Phase 2: restores, destination changes and "back up now" refused while a migration is open.
   migration_open: "errors.migrationOpen",
   migration_in_progress: "errors.migrationInProgress",
+  agent_in_use: "errors.agentInUse",
+  conflict: "errors.portainerConflict",
 };
 
 /** Codes whose meaning depends on the flow (the same code is used for nodes and instances). */
 const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> = {
   portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
   deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
-  deleteStack: { name_mismatch: "errors.stackNameMismatch" },
+  deleteStack: { name_mismatch: "errors.stackNameMismatch", not_unknown: "backup.errors.not_unknown" },
   // Codes of RestoreRefusedError (central/src/ferryway_central/restores/service.py).
   restore: {
     not_cancellable: "errors.restoreNotCancellable",
+    name_mismatch: "errors.stackNameMismatch",
+    arrival_running: "restore.startAnywayRefused.arrival_running",
+    arrival_unreachable: "restore.startAnywayRefused.arrival_unreachable",
+    portainer_deploying: "restore.startAnywayRefused.portainer_deploying",
+    checks_red: "errors.restoreChecksRed",
+    copy_gone: "errors.restoreCopyGone",
+    finished: "errors.restoreFinished",
+    no_safety_copy: "errors.restoreNoSafetyCopy",
+    not_applicable: "errors.restoreNothingToStart",
+    not_draft: "errors.restoreNotDraft",
+    not_remnant: "errors.restoreNotRemnant",
+    not_unknown: "backup.errors.not_unknown",
+    not_waiting: "errors.restoreNotWaiting",
+    outcome_unknown: "backup.errors.outcome_unknown",
+    preflight_stale: "errors.restoreChecksStale",
+    restore_in_progress: "errors.restoreInProgress",
+    same_node: "errors.restoreSameNode",
+    target_missing: "errors.restoreTargetMissing",
+    unconfirmed: "errors.restoreUnconfirmed",
     portainer_create_sent: "errors.restorePortainerCreateSent",
   },
   // Codes of the migration routes (docs/dev/phase2-design.md, "Error codes").
@@ -141,6 +170,8 @@ const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> =
 /** The message key for the machine code of `err`, or null when it has no known code. */
 export function codeKey(err: unknown, context: ErrorContext = "generic"): string | null {
   if (!(err instanceof ApiError) || !err.code) return null;
+  // Portainer answered with a status the central has no code of its own for.
+  if (/^http_\d{3}$/.test(err.code)) return "errors.portainerBadAnswer";
   return CONTEXT_CODE_KEYS[context]?.[err.code] ?? CODE_KEYS[err.code] ?? null;
 }
 
@@ -167,7 +198,7 @@ export function errorKey(err: unknown, context: ErrorContext = "generic"): strin
   switch (status) {
     case 400:
     case 422:
-      if (context === "mfa" || context === "stepUp") return "errors.codeRejected";
+      if (context === "mfa") return "errors.codeRejected";
       if (context === "revokeNode" || context === "deleteNode") return "errors.nodeNameMismatch";
       if (context === "createNode") return "errors.nodeNameFormat";
       if (context === "deleteStack") return "errors.stackNameMismatch";

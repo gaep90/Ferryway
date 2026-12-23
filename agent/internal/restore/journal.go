@@ -198,9 +198,13 @@ func (e *Executor) recoverJournal() {
 		if x, ok := e.extension(en.Kind); ok {
 			x.Interrupted(res)
 		} else if en.Kind == TypeStackStop {
-			// A stop under an earlier hold (stopHeldAgain): that hold stays.
-			res.TypedResult = &agentv1.OperationResult_StackStop{StackStop: &agentv1.StackStopResult{
-				Failure: agentv1.StackFailure_STACK_FAILURE_STOP}}
+			// A stop under an earlier hold (stopHeldAgain): that hold stays and the result names
+			// it, so the central can start the stack through it.
+			stop := &agentv1.StackStopResult{Failure: agentv1.StackFailure_STACK_FAILURE_STOP}
+			if hen, h := e.activeHold(en.StackKey); hen != nil && h.Purpose == purposeRelocate {
+				stop = interruptedStop(hen, h)
+			}
+			res.TypedResult = &agentv1.OperationResult_StackStop{StackStop: stop}
 		} else if isStackType(en.Kind) {
 			res.TypedResult = &agentv1.OperationResult_StackStart{StackStart: &agentv1.StackStartResult{
 				Failure: agentv1.StackFailure_STACK_FAILURE_START}}

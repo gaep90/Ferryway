@@ -57,10 +57,6 @@ async def node_unreachable(db: AsyncSession, node: Node, since: datetime) -> Ale
     )
 
 
-async def node_reachable(db: AsyncSession, node_id: UUID) -> bool:
-    return await close_alert(db, EventId.NODE_UNREACHABLE, node_key(node_id))
-
-
 async def certificate_not_renewed(db: AsyncSession, node: Node, cert: Certificate) -> Alert:
     """The active certificate of ``node`` expires soon and was not renewed."""
     return await raise_alert(
@@ -70,10 +66,6 @@ async def certificate_not_renewed(db: AsyncSession, node: Node, cert: Certificat
         {"node": node.name, "expires": _iso(cert.not_after), "serial": cert.serial},
         node_id=node.id,
     )
-
-
-async def certificate_renewed(db: AsyncSession, node_id: UUID) -> bool:
-    return await close_alert(db, EventId.CERTIFICATE_NOT_RENEWED, node_key(node_id))
 
 
 # --- sign-in (stage 2, wired) -------------------------------------------------------------------

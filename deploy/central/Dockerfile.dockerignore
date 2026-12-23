@@ -10,6 +10,10 @@
 !central/pyproject.toml
 !central/uv.lock
 !central/src
+!tools/notices/web-licences.mjs
+!deploy/licenses
+!LICENSE
+!THIRD-PARTY-NOTICES.md
 **/__pycache__
 **/node_modules
 **/.venv

@@ -33,7 +33,8 @@ start them again (P6 would pass by itself otherwise), and a 1 s stop grace perio
 
 "During the copy" is made real by slowing the node's uploads: a ``hashlimit`` rule in the
 node engine's FORWARD chain drops what a container sends to the agent port above a byte rate,
-and fresh random bytes are written before every slowed copy (restic would skip known data).
+and a stack whose copy is slowed keeps writing fresh random bytes until it stops (restic would
+skip known data, and the first pass, with the stack running, sends all the rest).
 The stacks' downtime limit is 1 minute (the smallest the API takes), which bounds a copy that
 cannot reach the repository: the agent's repository-unreachable grace (5 minutes) is longer.
 """
@@ -146,6 +147,7 @@ class Ctx:
     stacks: dict[str, str] = field(default_factory=dict)  # stack key -> id
     repos: dict[str, str] = field(default_factory=dict)  # stack key -> repository id
     alerts: AlertSink | None = None  # webhook and Telegram deliveries (P17)
+    enrolment_tokens: dict[str, str] = field(default_factory=dict)  # node name -> its token
 
 
 # --- fixtures ---------------------------------------------------------------------------------
@@ -207,9 +209,24 @@ def parse_sums(text: str) -> dict[str, str]:
     return sums
 
 
-def fresh_data(engine: Engine, volume: str, size: int = FRESH_BYTES) -> None:
-    """New random bytes, so the next copy has something to upload (restic skips known data)."""
-    in_volume(engine, volume, f"head -c {size} /dev/urandom > /v/fresh.bin")
+# The stack's container that mounts a fixture volume, and where.
+WRITERS = {
+    BAPP_VOLUME: (f"{BAPP}-db-1", "/var/lib/db"),
+    f"{BSINGLE}-data": (BSINGLE, "/data"),
+    f"{DSINGLE}-data": (DSINGLE, "/data"),
+}
+
+
+def keep_writing(engine: Engine, volume: str, size: int = FRESH_BYTES) -> None:
+    """New random bytes every few seconds, written inside the stack's own container until it
+    stops: the first pass (stack running) sends one version, and the copy (stack stopped) finds
+    another one to send. Restic skips known data."""
+    name, folder = WRITERS[volume]
+    script = (
+        f"cd {folder}; while :; do head -c {size} /dev/urandom > .fresh.new; "
+        "mv .fresh.new fresh.bin; sleep 3; done"
+    )
+    engine.docker("exec", "-d", name, "sh", "-c", script)
 
 
 def deploy(stack: Stack, c: Engine, d: Engine) -> None:
@@ -260,6 +277,7 @@ def enrol(ctx: Ctx, engine: Engine, name: str, label: str, work: Path) -> Node:
     api = ctx.api
     out = api.call("POST", "/nodes/enrollment", {"name": name}, {STEP_UP: ctx.totp.next_code()})
     ctx.secrets.append(out["token"])
+    ctx.enrolment_tokens[name] = out["token"]
     agent = ctx.stack.run_agent(out["command"], label, engine)
 
     def connected() -> dict[str, Any] | None:
@@ -380,15 +398,17 @@ def wait_state(ctx: Ctx, op_id: str, state: str, timeout: float) -> dict[str, An
     return wait_for(f"operation {op_id} {state}", probe, timeout, every=1)
 
 
-def wait_copy_running(ctx: Ctx, op_id: str, timeout: float = 180) -> None:
+def wait_copy_running(ctx: Ctx, op_id: str, timeout: float = 180, *, step: str = "copy") -> None:
+    """``step`` of the backup is running: ``copy`` with the stack stopped, ``hot`` before."""
+
     def probe() -> bool:
         op = op_detail(ctx, op_id)
         if op and op["state"] in FINAL:
             raise E2EError(f"operation ended before the fault: {op['state']} {op['detail']}")
         steps = {s["name"]: s["state"] for s in (op or {}).get("steps", [])}
-        return steps.get("copy") == "running"
+        return steps.get(step) == "running"
 
-    wait_for(f"the copy of {op_id}", probe, timeout, every=0.5)
+    wait_for(f"the step {step} of {op_id}", probe, timeout, every=0.5)
 
 
 def repository_of(ctx: Ctx, key: str) -> str:
@@ -554,7 +574,7 @@ def check_p4(ctx: Ctx, c: Node) -> str:
     op = wait_final(ctx, op_id)
     assert op["state"] == "succeeded", (op["state"], op["failure_reason"], op["detail"])
     steps = {s["name"]: s["state"] for s in op["steps"]}
-    for step in ("prepare", "stop", "copy", "start", "health"):
+    for step in ("prepare", "hot", "stop", "copy", "start", "health"):
         assert steps.get(step) == "done", steps
     assert running_since(c.engine, key, before), stack_containers(c.engine, key)
     stops = [e for e in events(c.engine, key, since) if e[1] == "stop"]
@@ -582,7 +602,9 @@ def check_p4(ctx: Ctx, c: Node) -> str:
     kinds = {
         next(t.split("=", 1)[1] for t in s["tags"] if t.startswith("fw-kind=")): s for s in snaps
     }
-    assert sorted(kinds) == ["data", "meta"], [s["tags"] for s in snaps]
+    # The first pass is there until the next clean-up, and is no copy of the stack.
+    assert sorted(kinds) in (["data", "hot", "meta"], ["data", "meta"]), [s["tags"] for s in snaps]
+    assert (op["result"] or {}).get("full_check") == "first_copy", op["result"]
     assert kinds["data"]["id"] == copy["data_snapshot_id"], (kinds["data"]["id"], copy)
     assert kinds["meta"]["id"] == copy["meta_snapshot_id"], (kinds["meta"]["id"], copy)
     assert kinds["data"]["hostname"] == kinds["meta"]["hostname"] == c.id, snaps
@@ -618,7 +640,7 @@ def check_p4(ctx: Ctx, c: Node) -> str:
 
 
 def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
-    """One window with both nodes copying (slowed): P8 and P9 through the agent port with the
+    """One window with both nodes backing up (slowed): P8 and P9 through the agent port with the
     node certificates, P3 (revoke node D), then P5 on node C's copy (network cut)."""
     ckey, dkey = f"compose:{BAPP}", f"container:{DSINGLE}"
     rc = repository_of(ctx, ckey)
@@ -628,16 +650,20 @@ def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
         cp for cp in ctx.api.call("GET", f"/stacks/{ctx.stacks[ckey]}/copies")
         if cp["status"] == "ok"
     )  # fmt: skip
-    fresh_data(c.engine, BAPP_VOLUME)
-    fresh_data(d.engine, f"{DSINGLE}-data")
+    keep_writing(c.engine, BAPP_VOLUME)
+    keep_writing(d.engine, f"{DSINGLE}-data")
     throttle(c.engine)
     throttle(d.engine)
     c_before = started_at(c.engine, ckey)
     d_before = started_at(d.engine, dkey)
     since = time.time() - 1
-    c_op, d_op = back_up(ctx, ckey), back_up(ctx, dkey)
-    wait_copy_running(ctx, c_op)
-    wait_copy_running(ctx, d_op)
+    # Node D first: both send the same amount, so its stack is stopped before node C's and each
+    # fault below finds its own node copying. P8 and P9 only need a backup in progress, which
+    # the first pass already is.
+    d_op = back_up(ctx, dkey)
+    wait_copy_running(ctx, d_op, step="hot")
+    c_op = back_up(ctx, ckey)
+    wait_copy_running(ctx, c_op, step="hot")
     rd = repository_of(ctx, dkey)
 
     # Positive controls: each node reads its own repository while its backup runs.
@@ -670,9 +696,10 @@ def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
     for files, repo in ((d.pem, rc), (c.pem, rd)):
         assert data_request(files, "GET", f"/repo/{dest}/{repo}/config") == 403
         assert data_request(files, "GET", f"/repo/{dest}/{repo}/snapshots/") == 403
-    log("P9: nodes C and D, both copying: each refused on the other's repository")
+    log("P9: nodes C and D, both backing up: each refused on the other's repository")
 
-    # P3, data part: revoke node D; it reads and writes nothing more.
+    # P3, data part: revoke node D during its copy; it reads and writes nothing more.
+    wait_copy_running(ctx, d_op)
     ctx.api.call("POST", f"/nodes/{d.id}/revoke", {"name": d.name}, {STEP_UP: ctx.totp.next_code()})
     assert data_request(d.pem, "GET", f"/repo/{dest}/{rd}/config") == 403
     assert data_request(d.pem, "GET", f"/repo/{dest}/{rd}/snapshots/") == 403
@@ -686,6 +713,7 @@ def check_p8_p9_p3_p5(ctx: Ctx, c: Node, d: Node) -> None:
     log("P3: revoked node D: reads and writes refused, channel closed")
 
     # P5: cut node C's network during the copy (agent and service container).
+    wait_copy_running(ctx, c_op)
     service = f"{SERVICE_PREFIX}{c_op}"
     cut_at = time.monotonic()
     for name in (c.agent, service):
@@ -728,7 +756,7 @@ def check_p6(ctx: Ctx, c: Node) -> None:
     """P6: the agent killed during a copy, then the node engine (power loss)."""
     key = f"compose:{BAPP}"
     for what in ("agent", "node"):
-        fresh_data(c.engine, BAPP_VOLUME)
+        keep_writing(c.engine, BAPP_VOLUME)
         throttle(c.engine)
         before = started_at(c.engine, key)
         op_id = back_up(ctx, key)
@@ -760,7 +788,7 @@ def check_p6(ctx: Ctx, c: Node) -> None:
 def check_p7(ctx: Ctx, c: Node) -> None:
     """P7: the central stopped during the copy; the outcome arrives when it is back."""
     key = f"compose:{BAPP}"
-    fresh_data(c.engine, BAPP_VOLUME)
+    keep_writing(c.engine, BAPP_VOLUME)
     throttle(c.engine)
     before = started_at(c.engine, key)
     op_id = back_up(ctx, key)
@@ -850,6 +878,18 @@ def check_after_faults(ctx: Ctx, c: Node) -> None:
     log("SFTP: standalone container copied, restored with plain restic, same SHA-256")
 
 
+def leak_values(ctx: Ctx) -> list[str]:
+    """Every planted, derived or one-time secret of the run (``check_leaks``, ``sweep``)."""
+    return [
+        *ctx.hidden,
+        *(repo_password(ctx.master_key, r) for r in ctx.repos.values()),
+        *ctx.secrets,
+        ctx.master_key,
+        ctx.master_key.replace("-", ""),
+        DEFINITION_NOTE,
+    ]
+
+
 def check_leaks(ctx: Ctx, full_run: bool) -> None:
     """Repository passwords, node keys, the SFTP password, the rounds' ping addresses, the
     alert channels' secrets and the Portainer key never in an API answer or a log; the master
@@ -876,7 +916,7 @@ def check_leaks(ctx: Ctx, full_run: bool) -> None:
         check_no_leak(f"the answer of {where}", text, values)
         if not DEFINITION_VIEW.match(where):
             check_no_leak(f"the answer of {where}", text, [DEFINITION_NOTE])
-    values += [*ctx.secrets, ctx.master_key, DEFINITION_NOTE]
+    values = leak_values(ctx)
     central = (ctx.stack.container("app"), ctx.stack.container("caddy"))
     texts = {n: ctx.stack.logs(n) for n in central}
     for node in ctx.nodes.values():
@@ -899,13 +939,16 @@ def test_backup(
 ) -> None:
     """Backup, rounds, restore, migration and recovery. ``FW_E2E_PART=rounds``, ``restore``,
     ``migration``, ``routes`` or ``recovery`` (development only) runs the setup and only that
-    part."""
+    part; ``portainer`` runs the restore, after stage 4."""
     import migration  # here: migration, recovery, restore and rounds import this module
     import recovery
     import restore
     import rounds
+    import sweep
 
     part = os.environ.get("FW_E2E_PART", "")
+    if part == "portainer":  # stage 4 ran first; of the backup test only the restore (P13)
+        part = "restore"
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
     ctx.hidden.append(DEFINITION_CANARY)
@@ -918,6 +961,9 @@ def test_backup(
     with tempfile.TemporaryDirectory() as work:
         c = enrol(ctx, c_engine, "node-example-c", "agent-c", Path(work))
         d = enrol(ctx, d_engine, "node-example-d", "agent-d", Path(work))
+        # P17: the inspect of every service container while it lives (read by the sweep).
+        inspector = sweep.ServiceInspector(ctx)
+        inspector.start()
         ctx.destination = create_destination(ctx)
         ctx.sftp_destination = create_sftp_destination(ctx)
         assert stack.relay is not None
@@ -949,5 +995,8 @@ def test_backup(
         if part not in ("rounds", "restore", "migration", "routes"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx, full_run=not part)
+        # S11: the collectors of the stage 12 design the parts above do not have, the crawl
+        # of every GET route included (its answers join the ones check_leaks scans).
+        sweep.run(ctx, inspector, full_run=not part)
         check_leaks(ctx, full_run=not part)
         ctx.alerts.close()

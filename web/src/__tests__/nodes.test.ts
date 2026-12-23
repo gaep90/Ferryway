@@ -228,6 +228,33 @@ describe("nodes page", () => {
     w.unmount();
   });
 
+  it("ignores the late failure of a Portainer instance that is no longer chosen", async () => {
+    const slow = { ...INSTANCE, id: "0190a0b2-0000-7000-8000-0000000000b8", name: "a-slow" };
+    const api = mockApi({
+      "GET /nodes": { body: [] },
+      "GET /portainer-instances": { body: [slow, { ...INSTANCE, name: "b-quick" }] },
+      [`GET /portainer-instances/${slow.id}/environments`]: { status: 502, body: { code: "unreachable" } },
+      [`GET /portainer-instances/${INSTANCE.id}/environments`]: { body: ENVIRONMENTS },
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes(slow.id)) await held;
+      return api.fetchMock(input, init);
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="node-add"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="method-portainer"] input').setValue(true);
+    await w.get('[data-testid="portainer-instance"]').setValue(INSTANCE.id);
+    await flushPromises();
+    expect(w.find('[data-testid="portainer-environment"]').exists()).toBe(true);
+    release();
+    await flushPromises();
+    expect(w.find('[data-testid="portainer-environment"]').exists()).toBe(true);
+    w.unmount();
+  });
+
   it("installs the agent through Portainer on an environment that is up, supported and not a node yet", async () => {
     const api = mockApi({
       "GET /nodes": [{ body: [] }, { body: [] }, { body: [{ ...CONNECTED, name: "node-portainer" }] }],
@@ -373,7 +400,10 @@ describe("nodes page", () => {
     w.unmount();
   });
 
-  it("hides an expired command and offers a new one", async () => {
+  // 15 minutes of fake time run the dialog's 1 s countdown and the list's 5 s polling about
+  // 1,000 times: 3.3 s alone on a loaded machine (load 15), over the 5 s default in the full
+  // parallel run (16 Dec). The budget is the test's own cost, not a wait.
+  it("hides an expired command and offers a new one", { timeout: 20_000 }, async () => {
     mockApi({ "GET /nodes": { body: [] }, "POST /nodes/enrollment": { body: ENROLLMENT } });
     const { wrapper: w } = await mountAs(ADMIN);
     await w.get('[data-testid="node-add"]').trigger("click");

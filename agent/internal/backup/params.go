@@ -61,6 +61,7 @@ type Settings struct {
 	DowntimeLimit    time.Duration
 	HealthTimeout    time.Duration
 	UnreachableGrace time.Duration
+	HotLimit         time.Duration // 0 = no first pass
 }
 
 func seconds(v uint32, def time.Duration) time.Duration {
@@ -119,13 +120,14 @@ func ValidateShape(p *agentv1.BackupParams, repoBase *url.URL) (Settings, error)
 	if ps := p.GetParentSnapshotId(); ps != "" && !snapshotPattern.MatchString(ps) {
 		return s, invalid("invalid parent snapshot id")
 	}
-	for _, v := range []uint32{p.GetDowntimeLimitS(), p.GetHealthTimeoutS(), p.GetRepositoryUnreachableGraceS()} {
+	for _, v := range []uint32{p.GetDowntimeLimitS(), p.GetHealthTimeoutS(), p.GetRepositoryUnreachableGraceS(), p.GetHotLimitS()} {
 		if v > maxSettingSeconds {
 			return s, invalid("setting out of range")
 		}
 	}
 	s.DowntimeLimit = seconds(p.GetDowntimeLimitS(), DefaultDowntimeLimit)
 	s.HealthTimeout = seconds(p.GetHealthTimeoutS(), DefaultHealthTimeout)
+	s.HotLimit = seconds(p.GetHotLimitS(), 0)
 	s.UnreachableGrace = seconds(p.GetRepositoryUnreachableGraceS(), DefaultUnreachableGrace)
 	return s, nil
 }

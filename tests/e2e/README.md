@@ -14,11 +14,17 @@ FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
 FW_E2E_PART=migration ./dev e2e # development only: setup, then the migration only
 FW_E2E_PART=routes ./dev e2e   # development only: of the migration, only the routes (routes.py)
 FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
+FW_E2E_PART=portainer ./dev e2e   # the Portainer parts: stage 4 (P1), then setup and the restore (P13)
+FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e   # the same on the 2.39.x line
 ```
 
-`FW_PORTAINER_VERSION=2.39` runs the same checks against the older supported Portainer line (default
-2.45; both pinned in `fwportainer.py`). `FW_E2E_PREFIX=<prefix>` names the objects `<prefix>-<id>-*`
-instead of `fw-e2e-<id>-*`, for checkouts that run at the same time on one engine.
+Two Portainer lines are supported (2.45.x and 2.39.x), one pinned patch each in `fwportainer.py`
+(2.45.5, the default, and 2.39.9, the latest 2.39 patch on Docker Hub, pushed 18 Nov 2026).
+`FW_PORTAINER_VERSION` takes a line (`2.39`, `2.39.x`, `2.45`) or an exact tag; the server and the
+Portainer Agent use the same version, and the run fails if the server reports another one.
+`FW_E2E_PART=portainer` runs every check that uses Portainer (stage 4, and the restore with P12,
+mode 2 and P13 with and without Portainer) in about 15 minutes; `./dev e2e-ui` honours
+`FW_PORTAINER_VERSION` too.
 
 ## How it runs
 
@@ -57,7 +63,7 @@ instead of `fw-e2e-<id>-*`, for checkouts that run at the same time on one engin
    prefix, `--network fw-e2e-agents` and a `fw-e2e=<id>` label are added, and the default image
    `ferryway-agent:dev` is replaced by `fw-e2e-<id>-agent` (`fwe2e.py`,
    `Stack.adapt_command`). The socket mount is kept: it is the node engine's socket.
-8. Portainer CE 2.45.5 runs in the node engine (its local-socket environment is that engine);
+8. Portainer CE 2.45.5 (or the version `FW_PORTAINER_VERSION` picks) runs in the node engine (its local-socket environment is that engine);
    in the API test a Portainer Agent of the same version runs in the second engine (agent
    environment), next to a registry (`registry:3.0.0`, `localhost:5000` inside that engine;
    registries on 127.0.0.0/8 need no TLS, `dockerd` reference, "Insecure registries")
@@ -228,6 +234,10 @@ trees are compared entry by entry: type, mode, owner, group, modification time (
   registered (pinned certificate, step-up), its local environment linked to node E; the plan
   takes the Portainer route, the stack is created in Portainer on that environment, runs
   healthy with the same volume tree, and the Ferryway stack is linked to the Portainer stack.
+- P17 definition canaries in the moved stacks: `fw-e2e-bapp` (agent route) and `fw-e2e-papp`
+  (Portainer route) each carry an invented secret in an `environment` value; after the move the
+  recreated containers on node E hold it (`docker inspect`, positive control), and it is
+  scanned for in every other collector of the run (below).
 
 Migration, API test (`migration.py`, phase 2), run after the restore, on two node engines of
 its own: `mnode` (node-example-f, the old node) and `mnode2` (node-example-g, the arrival node).
@@ -367,6 +377,40 @@ destination ("copy now") and a first comparison.
   both channel tests must arrive, again after the restore, on a full run at least one real alert
   per channel too, and no delivered body or header holds a planted secret or either definition
   value.
+
+Leak sweep, API test (`sweep.py`, S11), after the recovery and before `check_leaks`:
+
+- service containers: a thread polls every node engine of the backup part for containers
+  labelled `io.ferryway.component=service` while they live and keeps each one's `docker
+  inspect`; an error of the thread fails the run, and a full run must have seen at least one
+  of a backup and one of a restore;
+- agents: `docker inspect` of every agent container of the backup part (each node must give
+  one); each holds its own enrolment token (the pasted command; positive control) and no other secret;
+- agent state: every file of each agent's state volume (each node must give some) except the
+  identity files (`*.pem`):
+  the journal (kept for days after an operation: at least one entry and one log spool,
+  `journal/<id>.log`, must be there) and the restore stores;
+- `restic snapshots --json` of the repositories on the SFTP destination (the local
+  destination's are read by `recovery.py`);
+- the crawl: every GET route of `/openapi.json` as the administrator and as an observer created
+  for it, path parameters from ids seen in earlier answers; no 5xx, and on a full run no route
+  left unreached. The crawl's answers may hold none of the secrets below, the master key and the
+  ones shown once at setup and enrolment included; the answers of the rest of the run, which show
+  those once by design, are scanned by `check_leaks` for all the others.
+
+Each is scanned for every planted and derived secret of the run (the canaries, the node keys,
+the repository passwords, the alert channel secrets, the SFTP password, the Portainer keys,
+the master key, the setup password and the enrolment tokens), as it is, JSON-escaped,
+URL-encoded, in hex and in base64 at the three byte offsets (`central/tests/leak_forms.py`, the
+forms of the central's secrets suite; the reversal of rclone's obscuring is only in that suite).
+The checks of the sweep are tested without containers in `central/tests/test_e2e_sweep.py`.
+
+Browser test, P17: the setup wizard (password, setup code, TOTP secret, recovery codes, master
+key), the sign-in, the "Add node" dialog (enrolment token), the clear view of a definition and
+the Portainer instance form (API key) are each checked while they show their secret (positive
+control) and again once left: the rendered DOM with the live values of the form fields,
+`localStorage`, `sessionStorage` and every IndexedDB store hold none of them; again at the end
+of the test.
 
 Browser test, stage 8 and 10 pages: a disabled round made in the round editor (time, every day,
 the Compose fixture) appears in the list in English and Italian; the Restore and Activity pages

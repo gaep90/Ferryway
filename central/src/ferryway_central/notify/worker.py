@@ -12,7 +12,10 @@
   :data:`UNKNOWN_AFTER` raise ``operation_unknown``; the alert closes when the operation leaves
   ``unknown``. Fast reads are left out: they have no journal and go unknown on every disconnect.
 - With the same period, open ``stack_running_on_two_nodes`` alerts are closed once the last
-  inventory of the node the stack left shows nothing of it running, or its claim is closed.
+  inventory of the node the stack left shows nothing of it running, or its claim is closed; one
+  is opened when that inventory shows it running and its last stop did not succeed (the restore
+  service opens it at the stop's end: this covers an alert that was lost there).
+- Both checks read first: with nothing to change they never take SQLite's write lock.
 - Every :data:`PURGE_EVERY`: closed alerts older than the retention setting are deleted with
   their deliveries and read marks (audited as ``alerts.purge``).
 """
@@ -28,7 +31,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, CursorResult, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ferryway_central import audit, loops, settings_store
+from ferryway_central import alerts, audit, loops, settings_store
 from ferryway_central.clock import utcnow
 from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack
@@ -48,6 +51,8 @@ from ferryway_central.notify.events import EventId
 from ferryway_central.notify.events import get as get_event
 from ferryway_central.notify.senders import Message, Result, Sender
 from ferryway_central.operations import store as op_store
+from ferryway_central.recovery import hold
+from ferryway_central.restores import remnants
 from ferryway_central.security.keys import KeySet
 
 log = logging.getLogger(__name__)
@@ -77,6 +82,11 @@ def unknown_since(op: type[Operation]) -> ColumnElement[datetime]:
 def _since(op: Operation) -> str | None:
     at = op.unknown_since or op.finished_at
     return at.isoformat() if at else None
+
+
+def _runs(claim: StackKeyClaim) -> bool:
+    """The last inventory shows the remnant running, or able to start by itself."""
+    return remnant_runs((claim.detail or {}).get("containers") or [])
 
 
 def operation_key(op_id: UUID) -> str:
@@ -314,17 +324,26 @@ class Notifier:
 
     async def check_unknown_operations(self, now: datetime | None = None) -> None:
         now = now or utcnow()
+        overdue = (
+            Operation.status == OperationStatus.UNKNOWN.value,
+            Operation.type.not_in(FAST_READS),
+            unknown_since(Operation) <= now - UNKNOWN_AFTER,
+        )
+        async with read_session(self.session_factory) as db:
+            ids = await db.scalars(
+                select(Operation.id).join(Node, Node.id == Operation.node_id).where(*overdue)
+            )
+            if {operation_key(i) for i in ids} == await service.open_keys(
+                db, EventId.OPERATION_UNKNOWN
+            ):
+                return
         async with self.session_factory() as db:
             late = list(
                 await db.execute(
                     select(Operation, Node.name, Stack.name)
                     .join(Node, Node.id == Operation.node_id)
                     .outerjoin(Stack, Stack.id == Operation.stack_id)
-                    .where(
-                        Operation.status == OperationStatus.UNKNOWN.value,
-                        Operation.type.not_in(FAST_READS),
-                        unknown_since(Operation) <= now - UNKNOWN_AFTER,
-                    )
+                    .where(*overdue)
                 )
             )
             late_keys = set()
@@ -355,35 +374,90 @@ class Notifier:
     async def check_two_nodes(self, now: datetime | None = None) -> None:
         """Close the ``stack_running_on_two_nodes`` alerts whose condition ended without a stop
         by the central: stopped or removed by hand ("resolved"), or the claim was closed for
-        another reason, such as "Forget" ("no longer monitored")."""
+        another reason, such as "Forget" ("no longer monitored"). Open the ones nobody recorded:
+        the last inventory shows the stack running on a node it left and its last stop there did
+        not succeed."""
         now = now or utcnow()
-        async with self.session_factory() as db:
-            for alert in await db.scalars(
-                select(Alert).where(
+        async with read_session(self.session_factory) as db:
+            if not await self._ended_on_left_node(db) and not await self._on_two_nodes(db, now):
+                return
+        async with self.session_factory() as db:  # looked at again: this one writes
+            for alert, gone in await self._ended_on_left_node(db):
+                await service.close_alert(db, alert.event, alert.key, now=now, gone=gone)
+            for claim, stop in await self._on_two_nodes(db, now):
+                stack = await db.get(Stack, claim.stack_id)
+                node = await db.get(Node, claim.node_id)
+                if stack is not None:
+                    await alerts.stack_running_on_two_nodes(
+                        db, stack, claim.node_id, node.name if node else None, stop.id
+                    )
+            await db.commit()
+
+    @staticmethod
+    async def _ended_on_left_node(db: AsyncSession) -> list[tuple[Alert, bool]]:
+        """The open alerts to close, and whether the stack is just no longer monitored."""
+        out: list[tuple[Alert, bool]] = []
+        for alert in await db.scalars(
+            select(Alert).where(
+                Alert.event == EventId.STACK_RUNNING_ON_TWO_NODES.value,
+                Alert.status == AlertStatus.OPEN.value,
+            )
+        ):
+            claim = await db.scalar(
+                select(StackKeyClaim)
+                .where(
+                    StackKeyClaim.stack_id == alert.stack_id,
+                    StackKeyClaim.node_id == alert.node_id,
+                    StackKeyClaim.kind == ClaimKind.REMNANT.value,
+                )
+                .order_by(StackKeyClaim.closed_at.is_(None).desc(), StackKeyClaim.closed_at.desc())
+                .limit(1)
+            )
+            if claim is not None and claim.closed_at is None:
+                if not _runs(claim):
+                    out.append((alert, False))
+            else:
+                out.append((alert, claim is None or claim.closed_reason != "gone"))
+        return out
+
+    @staticmethod
+    async def _on_two_nodes(
+        db: AsyncSession, now: datetime
+    ) -> list[tuple[StackKeyClaim, Operation]]:
+        """The claims whose stack runs on the node it left after a stop that did not succeed,
+        with that stop, when no alert says so. None while the central is held after a recovery
+        (stage 11: it leaves the stack running and says so with its own alert), nor after an
+        administrator closed the alert of that same stop."""
+        out: list[tuple[StackKeyClaim, Operation]] = []
+        for claim in await db.scalars(
+            select(StackKeyClaim).where(
+                StackKeyClaim.kind == ClaimKind.REMNANT.value, StackKeyClaim.closed_at.is_(None)
+            )
+        ):
+            if not _runs(claim):
+                continue
+            stop = await remnants.last_stop(db, claim)
+            if stop is None or not remnants.not_stopped(stop, now):
+                continue
+            last = await db.scalar(
+                select(Alert)
+                .where(
                     Alert.event == EventId.STACK_RUNNING_ON_TWO_NODES.value,
-                    Alert.status == AlertStatus.OPEN.value,
+                    Alert.key == alerts.two_nodes_key(claim.stack_id, claim.node_id),
+                )
+                .order_by(Alert.status.desc(), Alert.closed_at.desc())  # an open one first
+                .limit(1)
+            )
+            if last is not None and (
+                last.status == AlertStatus.OPEN.value
+                or (
+                    last.closed_by not in (service.SYSTEM, service.GONE)
+                    and last.params.get("operation_id") == str(stop.id)
                 )
             ):
-                claim = await db.scalar(
-                    select(StackKeyClaim)
-                    .where(
-                        StackKeyClaim.stack_id == alert.stack_id,
-                        StackKeyClaim.node_id == alert.node_id,
-                        StackKeyClaim.kind == ClaimKind.REMNANT.value,
-                    )
-                    .order_by(
-                        StackKeyClaim.closed_at.is_(None).desc(), StackKeyClaim.closed_at.desc()
-                    )
-                    .limit(1)
-                )
-                if claim is not None and claim.closed_at is None:
-                    if remnant_runs((claim.detail or {}).get("containers") or []):
-                        continue
-                    gone = False
-                else:
-                    gone = claim is None or claim.closed_reason != "gone"
-                await service.close_alert(db, alert.event, alert.key, now=now, gone=gone)
-            await db.commit()
+                continue
+            out.append((claim, stop))
+        return out if out and await hold.state(db) is None else []
 
     async def purge(self, now: datetime | None = None) -> int:
         now = now or utcnow()

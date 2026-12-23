@@ -44,6 +44,10 @@ secret field empty to keep the stored value. If you change the server or its enc
 enter the password or keys again: stored secrets are sent only to the server they were entered
 for.
 
+If an SFTP server was installed again and shows a new key, open **Edit** and click **Forget this
+key and test again**: enter the password or private key, run the test, compare the new fingerprint
+and trust it, then save.
+
 ## The destination list
 
 For each destination: type, folder, free space (when the destination reports it), number of
@@ -63,8 +67,8 @@ it.
 before the stack is stopped when the destination has less than 1 GiB free.
 
 Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test again),
-**Repositories**, **Delete**, and **Remove from catalog** while the destination cannot be reached
-or is disabled. Changing, disabling, deleting and removing from the catalog ask for a fresh code;
+**Repositories**, **Delete**, and **Remove from catalog**, only while the destination is disabled.
+Changing, disabling, deleting and removing from the catalog ask for a fresh code;
 deleting and removing from the catalog also ask you to type the destination name.
 
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
@@ -73,10 +77,10 @@ with it. While it still holds copies (also copies to be forgotten, missing ones,
 snapshots not deleted yet) the delete is refused; **Disable** it instead, delete the copies a
 destination change left there (see
 [Delete the copies kept on an old destination](#delete-the-copies-kept-on-an-old-destination)),
-or, when it can no longer be reached, remove it from the catalog (below). While work still uses it (a move from or
-to it, a backup, a restore, maintenance) the delete is refused too: try again when it has
-finished. Deleting a destination never deletes the data on it; the history of its removed
-copies goes with it, the audit log keeps the delete.
+or, when it can no longer be reached, disable it, then remove it from the catalog (below).
+While work still uses it (a move from or to it, a backup, a restore, maintenance) the
+delete is refused too: try again when it has finished. Deleting a destination never deletes the
+data on it; the history of its removed copies goes with it, the audit log keeps the delete.
 
 ### Remove an unreachable destination from the catalog
 
@@ -89,9 +93,12 @@ Ferryway. This cannot be undone. Its open alerts (integrity check, unknown copie
 catalog copy) close as gone, and the audit log records who removed it and how many copies were
 forgotten.
 
-- Only administrators see the button, and only while the destination is **Failing** or
-  **Disabled**. A destination that works is emptied by moving its copies or by retention,
-  which also deletes the files; to remove it from the catalog anyway, **Disable** it first.
+- Only administrators see the button, and only while the destination is **Disabled**. A
+  destination whose connection fails (**Failing**) must be disabled by hand first: use
+  **Disable**, which works also while copies remain on it (not while a backup, restore or
+  other operation is using it), then **Remove from catalog**.
+- A destination that works is better emptied by moving its copies or by retention, which also
+  deletes the files.
 - Type the destination name, then a fresh code.
 - No stack may still use the destination: choose another destination for those stacks first
   (with copies, choose **Keep them on**: the copies stay on the old destination and are
@@ -199,7 +206,7 @@ after a recovery. A refused request leaves the step-up code unused.
 
 When nothing else is left on the old destination and no stack uses it, it can be deleted (see
 [The destination list](#the-destination-list)). An old destination that can no longer be
-reached cannot be cleaned this way: remove it from the catalog instead (see
+reached cannot be cleaned this way: disable it first, then remove it from the catalog (see
 [Remove an unreachable destination from the catalog](#remove-an-unreachable-destination-from-the-catalog)).
 If you would rather keep the copies, move them instead: change the stack's destination back to the old one choosing **Keep them on**, then
 change it again to the newer destination choosing **Move them to**.

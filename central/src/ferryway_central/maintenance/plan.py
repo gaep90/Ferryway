@@ -333,10 +333,6 @@ def clock_behind(copies: Iterable[BackupCopy], now: datetime) -> bool:
     return newest is not None and now < newest - CLOCK_GUARD
 
 
-def plan_kind_ok(kind: str) -> bool:
-    return kind in _PLAN_KINDS and kind != CopyKind.IMAGE.value
-
-
 async def stack_views(
     db: AsyncSession,
     stack_id: UUID,

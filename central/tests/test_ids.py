@@ -22,12 +22,8 @@ def test_strictly_increasing() -> None:
 def test_embedded_time() -> None:
     before = datetime.now(UTC) - timedelta(milliseconds=2)
     value = ids.uuid7()
-    assert before <= ids.uuid7_time(value) <= datetime.now(UTC) + timedelta(milliseconds=2)
-
-
-def test_time_rejects_other_versions() -> None:
-    with pytest.raises(ValueError):
-        ids.uuid7_time(uuid.uuid4())
+    made = datetime.fromtimestamp((value.int >> 80) / 1000, tz=UTC)
+    assert before <= made <= datetime.now(UTC) + timedelta(milliseconds=2)
 
 
 def test_frozen_and_backwards_clock(monkeypatch: pytest.MonkeyPatch) -> None:

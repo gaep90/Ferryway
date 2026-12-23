@@ -1,13 +1,40 @@
+/** One formatter per language: building one costs far more than using it, and a long list
+ * formats several dates per row. */
+const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
+
 /** Date and time in the user's language. Unparseable input is returned unchanged. */
 export function formatDateTime(value: string | null | undefined, locale: string): string {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" }).format(date);
+  let format = dateTimeFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
+    dateTimeFormats.set(locale, format);
+  }
+  return format.format(date);
 }
 
 export function formatNumber(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
+}
+
+/** "12.3 GB" in the user's language (decimal units, like most storage vendors). */
+export function formatBytes(value: number | null | undefined, locale: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "";
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"];
+  let v = value;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i += 1;
+  }
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: units[i],
+    unitDisplay: "short",
+    maximumFractionDigits: i === 0 ? 0 : 1,
+  }).format(v);
 }
 
 /** "5 seconds ago", "2 hours ago"... A time slightly in the future (clock difference) reads as now. */

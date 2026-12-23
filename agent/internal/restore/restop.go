@@ -23,13 +23,13 @@ import (
 // result names that hold. It differs from a first stop in two ways: nothing is ever started
 // again, whatever fails (the stack would run on two nodes), and a container that cannot be
 // stopped does not keep the others running. The hold stays "held" all along, so an agent
-// restart in the middle starts nothing either; the operation has its own journal entry, which
-// that restart ends as failed (recoverJournal).
+// restart in the middle starts nothing either; the operation has its own journal entry (written
+// by the caller), which that restart ends as failed (recoverJournal). stopRemnant uses it for a
+// first stop too, whose hold is its own.
 func (e *Executor) stopHeldAgain(ctx context.Context, r *run, p *agentv1.StackStopParams, st *inventory.Stack,
 	en *backup.Entry, h *holdRecord) (*agentv1.OperationResult, error) {
 	res := &agentv1.StackStopResult{Held: true, HoldOperationId: en.OperationID}
 	out := &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_StackStop{StackStop: res}}
-	e.journalStart(r.id, TypeStackStop, st.Key)
 
 	running := map[string]bool{}
 	for _, c := range st.Containers {
@@ -50,9 +50,16 @@ func (e *Executor) stopHeldAgain(ctx context.Context, r *run, p *agentv1.StackSt
 	// The journal first: the hold knows every container before one of them changes.
 	if err := e.saveHold(en, h); err != nil {
 		e.log().Warn("hold not written: nothing stopped", "operation_id", r.id, "error", err.Error())
+		if en.OperationID == r.id {
+			res.Held, res.HoldOperationId = false, "" // the first hold: there is none
+		}
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_JOURNAL, "")
 	}
-	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "%s is already held by %s: stopping what runs again", st.Key, en.OperationID)
+	if en.OperationID == r.id {
+		r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "hold of %s written (%s, kept stopped)", st.Key, h.Purpose)
+	} else {
+		r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "%s is already held by %s: stopping what runs again", st.Key, en.OperationID)
+	}
 
 	var badPolicy, badStop []string
 	if setNo {
@@ -111,6 +118,30 @@ func (e *Executor) stopHeldAgain(ctx context.Context, r *run, p *agentv1.StackSt
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_POLICY, "container_update: "+strings.Join(badPolicy, ", "))
 	}
 	return out, nil
+}
+
+// stopRemnant is a stop with keep_stopped of a stack no hold of this node knows: it moved to
+// another node while this one could not be reached, or its hold was pruned. It takes a hold of its
+// own and stops the stack as stopHeldAgain does: whatever fails, nothing is started again. The
+// hold is "stopping" until the end, so that an agent restart in the middle can tell a stop that
+// did not finish (recoverHolds: failed, still held).
+func (e *Executor) stopRemnant(ctx context.Context, r *run, p *agentv1.StackStopParams, st *inventory.Stack) (*agentv1.OperationResult, error) {
+	en := &backup.Entry{OperationID: r.id, Kind: TypeStackStop, StackKey: st.Key, CreatedAt: e.now()}
+	h := &holdRecord{Purpose: purposeRelocate, State: holdStopping, KeepStopped: true, Containers: e.holdContainers(st)}
+	out, err := e.stopHeldAgain(ctx, r, p, st, en, h)
+	res := out.GetStackStop()
+	if !res.GetHeld() {
+		return out, err
+	}
+	h.State, h.HeldAt = holdHeld, e.now()
+	if ms := res.GetStoppedAtUnixMs(); ms != 0 {
+		h.StoppedAt = time.UnixMilli(ms)
+	}
+	if serr := e.saveHold(en, h); serr != nil {
+		// On disk it stays "stopping" with keep_stopped, which counts as held.
+		e.log().Warn("hold not written", "operation_id", r.id, "error", serr.Error())
+	}
+	return out, err
 }
 
 // mergeHeld is the container list of a hold after a new look at the stack: what is on the node

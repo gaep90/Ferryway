@@ -280,6 +280,7 @@ export interface StackDetail extends StackSummary {
   /** Phase 2: the open migration of this stack, if any. */
   migration?: { id: string; state: string } | null;
   max_downtime_minutes?: number | null;
+  full_check?: boolean;
   health_timeout_minutes?: number | null;
 }
 
@@ -499,6 +500,8 @@ export interface ActivityResult {
   complete?: boolean;
   unreadable?: string[];
   unreadable_count?: number;
+  /** Why every file was read again while the stack was stopped. */
+  full_check?: string | null;
   warnings?: string[];
   summary?: { total_bytes_processed?: number; data_added?: number; total_files_processed?: number } | null;
 }
@@ -587,10 +590,10 @@ export interface BackupDowntime {
 export interface BackupEstimate {
   first_copy: boolean;
   included_bytes: number | null;
-  throughput_bytes_per_s: number;
-  throughput_source: "observed" | "default";
+  /** Measured on the node with the stacks running; null while nothing was measured. */
+  throughput_bytes_per_s: number | null;
   limit_s: number;
-  covered_bytes: number;
+  covered_bytes: number | null;
   estimate_s: number | null;
   over_limit: boolean | null;
 }
@@ -598,6 +601,8 @@ export interface BackupEstimate {
 export interface BackupSettings {
   max_downtime_minutes: number;
   health_timeout_minutes: number;
+  /** Every file is read again while the stack is stopped. */
+  full_check: boolean;
 }
 
 // Stage 11: catalog copy and recovery ("restore an existing installation").

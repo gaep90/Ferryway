@@ -54,10 +54,11 @@ async function load(run: PollRun = { background: false }) {
       maintenanceApi.retention(props.stackId, { background: run.background }),
       maintenanceApi.copies(props.stackId, showRemoved.value, { background: run.background }),
     ]);
+    const editing = dirty.value; // compared with the rules shown so far, not with the new answer
     retention.value = r;
     copies.value = c;
     loadError.value = "";
-    if (!dirty.value) {
+    if (!editing) {
       Object.assign(form, countsForm(r.policy));
       useDefault.value = r.source === "default";
     }
@@ -75,20 +76,24 @@ const defaultSummary = computed(() => (retention.value ? t("maintenance.retentio
 // --- preview ---------------------------------------------------------------------------
 const preview = ref<RetentionPreview | null>(null);
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let previewRun = 0; // only the newest request may answer
 function schedulePreview() {
   if (!props.admin) return;
   if (previewTimer) clearTimeout(previewTimer);
   previewTimer = setTimeout(async () => {
     const counts = wanted.value;
+    const run = ++previewRun;
     if (!counts) {
       preview.value = null;
       return;
     }
+    let answer: RetentionPreview | null = null;
     try {
-      preview.value = await maintenanceApi.preview(props.stackId, useDefault.value ? null : counts);
+      answer = await maintenanceApi.preview(props.stackId, useDefault.value ? null : counts);
     } catch {
-      preview.value = null;
+      /* no preview: the central still asks for the name when copies would go */
     }
+    if (run === previewRun) preview.value = answer;
   }, 300);
 }
 watch([() => ({ ...form }), useDefault], () => schedulePreview());
@@ -125,7 +130,8 @@ async function save(name?: string) {
     saveMessage.value = t("maintenance.retention.saved");
     await load();
   } catch (err) {
-    saveError.value = t(maintenanceErrorKey(err));
+    if (!name && err instanceof ApiError && err.code === "typed_name_required") typedOpen.value = true;
+    else saveError.value = t(maintenanceErrorKey(err));
   } finally {
     saving.value = false;
   }
@@ -163,20 +169,27 @@ const actionMessage = ref("");
 const pinTarget = ref<RetentionCopy | null>(null);
 const pinOpen = ref(false);
 const pinNote = ref("");
+const pinError = ref("");
+const pinning = ref(false);
 function askPin(c: RetentionCopy) {
   pinTarget.value = c;
   pinNote.value = "";
+  pinError.value = "";
   pinOpen.value = true;
 }
 async function pin() {
-  if (!pinTarget.value) return;
+  if (!pinTarget.value || pinning.value) return;
   actionError.value = "";
+  pinError.value = "";
+  pinning.value = true;
   try {
     await maintenanceApi.pin(pinTarget.value.id, pinNote.value.trim());
     pinOpen.value = false;
     await load();
   } catch (err) {
-    actionError.value = t(maintenanceErrorKey(err));
+    pinError.value = t(maintenanceErrorKey(err));
+  } finally {
+    pinning.value = false;
   }
 }
 async function unpin(c: RetentionCopy) {
@@ -395,9 +408,10 @@ const live = (c: RetentionCopy) => c.status === "ok" || c.status === "meta_pendi
     <UiDialog v-model:open="pinOpen" :title="t('maintenance.copies.pinTitle')" :description="t('maintenance.copies.pinIntro')">
       <form class="space-y-4" novalidate @submit.prevent="pin">
         <UiInput v-model="pinNote" :label="t('maintenance.copies.pinNote')" :hint="t('maintenance.copies.pinNoteHint')" maxlength="200" data-testid="pin-note" />
+        <UiAlert v-if="pinError" variant="error" data-testid="pin-error">{{ pinError }}</UiAlert>
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="pinOpen = false">{{ t("common.cancel") }}</UiButton>
-          <UiButton type="submit" data-testid="pin-save">{{ t("maintenance.copies.pinSave") }}</UiButton>
+          <UiButton type="submit" :loading="pinning" data-testid="pin-save">{{ t("maintenance.copies.pinSave") }}</UiButton>
         </div>
       </form>
     </UiDialog>

@@ -9,29 +9,61 @@ operation's page:
    destination cannot be reached, is disabled or has less than 1 GiB free, or if the repository
    is missing or does not open with its password, the backup fails here and **the stack is not
    stopped**.
-2. **Stop.** The agent writes its journal on disk, then stops the stack's containers in reverse
+2. **First pass, stack running.** A short-lived service container on the node runs restic on the
+   included volumes and bind folders, mounted read-only. It reads every file, compares the
+   content with what the repository already holds and sends the new parts, encrypted on the
+   node. This is where most of the time goes, and the stack keeps working. If it fails, the
+   stack is not stopped. This pass is never a copy: it is not listed, cannot be restored and is
+   removed by the next clean-up.
+3. **Stop.** The agent writes its journal on disk, then stops the stack's containers in reverse
    dependency order. A stack with nothing to copy is not stopped (see
    [Stacks with nothing to copy](stacks.md#stacks-with-nothing-to-copy)).
-3. **Copy.** A short-lived service container on the node runs restic on the included volumes and
-   bind folders, mounted read-only. restic encrypts the data on the node; only changes since the
-   previous copy are sent.
-4. **Restart.** The agent starts again the containers that were running before, **in every
+4. **Copy.** restic runs again, with the stack stopped. This is the copy. It reads again the
+   files touched since the last copy and sends only what the first pass did not (see
+   [What is read again while the stack is stopped](#what-is-read-again-while-the-stack-is-stopped)).
+5. **Restart.** The agent starts again the containers that were running before, **in every
    case**: success, error, timeout, cancellation, lost connection, agent or node restart.
-5. **Health check.** The agent waits until the containers are running and, for those with a
+6. **Health check.** The agent waits until the containers are running and, for those with a
    health check, healthy, up to the stack's **Health wait** (default 5 minutes).
-6. **Metadata.** The central adds the stack's definition and a manifest (what was copied) to the
+7. **Metadata.** The central adds the stack's definition and a manifest (what was copied) to the
    same repository, linked to the copy. If that write fails, the data is safe and the metadata is
    tried again every 10 minutes (**Metadata pending**).
 
-Backups always stop a stack that has data to copy, databases included: data is copied cold.
+Backups always stop a stack that has data to copy, databases included: what you restore was
+always copied with the stack stopped.
+
+### What is read again while the stack is stopped
+
+Normally only the files touched since the last copy: restic looks at the modification and change
+times, the size and the inode, then reads each touched file in full and compares its content. A
+large file that changes all the time, such as a database in one file, is read in full at every
+copy, so the stack stays stopped for as long as that takes.
+
+Every file is read again when:
+
+- it is the first copy of the stack on that destination;
+- the first pass finds a file whose content changed without any of those signs, or cannot make
+  that comparison;
+- **Read everything again while stopped** is on for the stack (stack page, tab **Settings**, off
+  by default).
+
+The operation's page says when this happened and why. With the option off, one case remains: a
+file that changes without a sign between the first pass and the stop is copied with its previous
+content; the next copy finds it. Turn the option on for a stack where that is not acceptable; it
+stays stopped longer, in proportion to its data.
+
+The first pass reads all the data at every backup: expect more disk and processor use on the node
+while it runs.
 
 ### The downtime limit
 
 Each stack has a **Downtime limit** (default 30 minutes, stack page, tab **Settings**). It runs
-from the first stop until the copy ends. When it is reached, the copy is stopped, the stack is
-started again and no copy is kept. The **Backups** tab warns about a first copy, which sends
-everything: it shows how much data the limit covers at the speed measured on that node (or an
-estimate before the first copy), with a link to **Raise the limit**.
+from the first stop until the copy ends; the first pass, with the stack running, does not count (it
+has its own limit of 24 hours). When it is reached, the copy is stopped, the stack is started again
+and no copy is kept. Before the first copy, which reads everything again after the stop, the
+**Backups** tab shows how much data the limit covers at the speed measured on that node, with a link
+to **Raise the limit**. Ferryway never assumes a speed: until a first pass has run on the node, the
+tab says it is not measured yet.
 
 ### If the stack does not come back
 

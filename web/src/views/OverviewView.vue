@@ -24,9 +24,8 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
 import { SEVERITY_TONE } from "@/lib/alerts";
-import { formatBytes } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { reasonText, runLook } from "@/lib/schedules";
 

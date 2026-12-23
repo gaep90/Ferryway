@@ -18,35 +18,40 @@ from ferryway_central.db import engine as db_engine
 
 
 class SlowConnection:
-    """Stands in for ``aiosqlite.Connection``: opens after a delay, records ``stop``."""
+    """Stands in for ``aiosqlite.Connection``: opens when told to, records ``stop``. Events and
+    no delays: after a stall of the loop two timers are due at once, in either order."""
 
     def __init__(self) -> None:
-        self.stopped = False
+        self.opening = asyncio.Event()
+        self.may_open = asyncio.Event()
+        self.stopped = asyncio.Event()
 
     def __await__(self) -> Generator[Any, None, "SlowConnection"]:
-        yield from asyncio.sleep(0.05).__await__()
+        self.opening.set()
+        yield from self.may_open.wait().__await__()
         return self
 
     def stop(self) -> None:
-        self.stopped = True
+        self.stopped.set()
 
 
 async def test_open_returns_the_connection() -> None:
     conn = SlowConnection()
+    conn.may_open.set()
     assert await db_engine._open_shielded(conn) is conn  # type: ignore[arg-type]
-    assert not conn.stopped
+    assert not conn.stopped.is_set()
 
 
 async def test_connection_of_a_cancelled_open_is_closed() -> None:
     conn = SlowConnection()
     waiter = asyncio.ensure_future(db_engine._open_shielded(conn))  # type: ignore[arg-type]
-    await asyncio.sleep(0.01)
+    await conn.opening.wait()
     waiter.cancel()
     await asyncio.gather(waiter, return_exceptions=True)
     assert waiter.cancelled()
-    assert not conn.stopped  # still opening
-    await asyncio.sleep(0.1)
-    assert conn.stopped
+    assert not conn.stopped.is_set()  # still opening
+    conn.may_open.set()
+    await asyncio.wait_for(conn.stopped.wait(), 5)
 
 
 async def test_sqlite_engine_uses_the_shielded_open(

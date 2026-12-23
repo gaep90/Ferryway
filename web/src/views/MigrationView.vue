@@ -25,9 +25,8 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
 import { stateLook, stepTexts, typeKey } from "@/lib/activity";
-import { formatBytes } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime, formatDuration } from "@/lib/format";
+import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import {
   childFailureKeys,
   childState,

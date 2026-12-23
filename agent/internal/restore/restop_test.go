@@ -211,15 +211,7 @@ func TestRelocateStopAgainInterrupted(t *testing.T) {
 		if len(h.f.started) != 0 || !restarted.Held(wbKey) {
 			t.Errorf("after the restart: started %v, held %t", h.f.started, restarted.Held(wbKey))
 		}
-		var got *agentv1.JournalEntry
-		for _, je := range restarted.ResyncEntries(nil) {
-			if je.GetOperationId() == "c2" {
-				got = je
-			}
-		}
-		if got.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED || got.GetRestoreResult().GetStackStop() == nil {
-			t.Errorf("interrupted stop in the resync: %v", got)
-		}
+		wantInterrupted(t, restarted, "c2", "c1")
 	}
 	h.do(stopOp("c2", relocate))
 	if !checked {
@@ -253,5 +245,145 @@ func TestRelocateStopAfterRecreateAndAgentRestart(t *testing.T) {
 	res, _ = h.do(startOp("s1", "c1", agentv1.StackStartMode_STACK_START_MODE_HELD, wbWeb, wbDB))
 	if !res.GetStackStart().GetHealthy() || h.e.Held(wbKey) || h.policyOf(t, web) != "always" {
 		t.Fatalf("start with the pruned hold's id: %v, held %t", res, h.e.Held(wbKey))
+	}
+}
+
+// ---- keep_stopped: the stop of a remnant with no hold on this node (the origin could not be
+// reached when the stack moved): the stack must never be started again here.
+
+func remnantOp(id string) *agentv1.Operation {
+	op := stopOp(id, relocate)
+	op.GetStackStop().KeepStopped = true
+	return op
+}
+
+func TestRemnantStopWithoutAHold(t *testing.T) {
+	h := newHarness(t)
+	j := withJournal(t, h)
+	holdStack(h)
+	res, _ := h.do(remnantOp("k1"))
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+		t.Fatalf("stop: %v", res)
+	}
+	r := res.GetStackStop()
+	wantHeldBy(t, r, "k1")
+	if !slices.Equal(h.f.stopped, []string{wbWeb, wbDB}) || !slices.Equal(r.GetAlreadyStopped(), []string{"wb10-app-job-1"}) || r.GetStoppedAtUnixMs() == 0 {
+		t.Fatalf("stopped %v: %v", h.f.stopped, r)
+	}
+	en, err := j.Load("k1")
+	if err != nil || en.State != journalHeld || holdOf(en).State != holdHeld || holdOf(en).StoppedAt.IsZero() {
+		t.Fatalf("entry %+v, hold %+v, %v", en, holdOf(en), err)
+	}
+	// A start by hold id brings the whole stack back, policies included.
+	res, _ = h.do(startOp("s1", "k1", agentv1.StackStartMode_STACK_START_MODE_HELD))
+	if !slices.Equal(res.GetStackStart().GetStarted(), []string{wbDB, wbWeb}) || h.e.Held(wbKey) {
+		t.Fatalf("start: %v", res)
+	}
+	if h.policyOf(t, dockerfake.ID(wbWeb)) != "unless-stopped" || h.policyOf(t, dockerfake.ID(wbDB)) != "always" {
+		t.Fatalf("policies not put back: %v", h.f.updates)
+	}
+}
+
+func TestRemnantStopFailureStartsNothing(t *testing.T) {
+	h := newHarness(t)
+	j := withJournal(t, h)
+	holdStack(h)
+	h.f.stopErr[wbDB] = errors.New("engine: stop timed out")
+	res, _ := h.do(remnantOp("k1"))
+	r := res.GetStackStop()
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED || r.GetFailure() != agentv1.StackFailure_STACK_FAILURE_STOP {
+		t.Fatalf("stop: %v", res)
+	}
+	wantHeldBy(t, r, "k1")
+	if !slices.Equal(h.f.stopped, []string{wbWeb}) || len(h.f.started) != 0 {
+		t.Fatalf("stopped %v, started %v", h.f.stopped, h.f.started)
+	}
+	if h.policyOf(t, dockerfake.ID(wbWeb)) != "no" || h.policyOf(t, dockerfake.ID(wbDB)) != "no" {
+		t.Fatalf("policies: %v", h.f.updates)
+	}
+	if en, _ := j.Load("k1"); holdOf(en).State != holdHeld {
+		t.Fatalf("hold: %+v", holdOf(en))
+	}
+	// The next stop works under that hold.
+	delete(h.f.stopErr, wbDB)
+	res, _ = h.do(remnantOp("k2"))
+	wantHeldBy(t, res.GetStackStop(), "k1")
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || h.f.status[wbDB] != "exited" || len(h.f.started) != 0 {
+		t.Fatalf("next stop: %v, started %v", res, h.f.started)
+	}
+	res, _ = h.do(startOp("s1", "k1", agentv1.StackStartMode_STACK_START_MODE_HELD))
+	if !slices.Equal(res.GetStackStart().GetStarted(), []string{wbDB, wbWeb}) || h.policyOf(t, dockerfake.ID(wbDB)) != "always" {
+		t.Fatalf("start: %v, policies %v", res, h.f.updates)
+	}
+}
+
+func TestRemnantStopCancelledStartsNothing(t *testing.T) {
+	h := newHarness(t)
+	withJournal(t, h)
+	holdStack(h)
+	h.f.onStop = func(string) { h.e.Cancel("k1") }
+	res, _ := h.do(remnantOp("k1"))
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED || len(h.f.started) != 0 {
+		t.Fatalf("stop: %v, started %v", res, h.f.started)
+	}
+	wantHeldBy(t, res.GetStackStop(), "k1")
+}
+
+// The agent stops while it stops a remnant for the first time: its next start starts nothing,
+// the hold becomes "held" and the operation ends as failed, naming that hold.
+func TestRemnantStopInterrupted(t *testing.T) {
+	h := newHarness(t)
+	j := withJournal(t, h)
+	holdStack(h)
+	checked := false
+	h.f.onStop = func(string) {
+		if checked {
+			return
+		}
+		checked = true
+		restarted := &Executor{API: h.f, Scanner: h.e.Scanner, Journal: j, Poll: time.Millisecond, Stability: time.Millisecond}
+		restarted.recoverJournal()
+		restarted.recoverHolds(context.Background())
+		if len(h.f.started) != 0 {
+			t.Errorf("started at the agent's start: %v", h.f.started)
+		}
+		if en, _ := j.Load("k1"); holdOf(en).State != holdHeld {
+			t.Errorf("hold after the restart: %+v", holdOf(en))
+		}
+		wantInterrupted(t, restarted, "k1", "k1")
+	}
+	h.do(remnantOp("k1"))
+	if !checked {
+		t.Fatal("nothing was stopped")
+	}
+}
+
+// wantInterrupted: the Resync carries the operation as failed under that hold.
+func wantInterrupted(t *testing.T, e *Executor, op, hold string) {
+	t.Helper()
+	for _, je := range e.ResyncEntries(nil) {
+		if je.GetOperationId() != op {
+			continue
+		}
+		r := je.GetRestoreResult().GetStackStop()
+		if je.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED ||
+			r.GetFailure() != agentv1.StackFailure_STACK_FAILURE_STOP || !r.GetHeld() || r.GetHoldOperationId() != hold {
+			t.Errorf("interrupted stop in the resync: %v", je)
+		}
+		if len(r.GetPreviousPolicies()) == 0 {
+			t.Errorf("no previous policies: %v", je)
+		}
+		return
+	}
+	t.Errorf("%s is not in the resync", op)
+}
+
+// keep_stopped belongs to a relocate stop: an in-place stop must always bring the stack back.
+func TestKeepStoppedNeedsRelocate(t *testing.T) {
+	h := newHarness(t)
+	op := stopOp("p1", inPlace)
+	op.GetStackStop().KeepStopped = true
+	if _, rej := h.do(op); rej.GetReason() != agentv1.RejectReason_REJECT_REASON_INVALID {
+		t.Fatalf("not refused: %v", rej)
 	}
 }

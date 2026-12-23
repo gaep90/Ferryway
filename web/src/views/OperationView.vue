@@ -16,8 +16,10 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import {
   backupErrorKey,
+  backupWarning,
   isActive,
-  isKnownReason,
+  operationReasonKey,
+  stepNameKey,
   stepTexts,
   typeKey,
   OPERATION_POLL_MS,
@@ -27,11 +29,9 @@ import {
 } from "@/lib/activity";
 import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime, formatNumber } from "@/lib/format";
-import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
+import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
 import { childFailureKeys, failureKey, MIGRATION_PARENT_TYPES, migrationsApi } from "@/lib/migrations";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { formatBytes } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 /** One operation: steps, progress, live log, result; admins cancel or close it. */
@@ -182,12 +182,8 @@ function stepMessage(message: string | null, step = ""): string {
     .join(" ");
 }
 function stepLabel(name: string): string {
-  if (isMaintenanceType(name)) return t(`maintenance.activity.types.${name}`);
-  // A restore parent (stage 10) has its own steps, named as on its progress page.
-  if (op.value?.type === "restore" && te(`restore.steps.${name}`)) return t(`restore.steps.${name}`);
-  // A migration stretch (phase 2) names its steps as on the migration page.
-  if (isMigrationStretch(op.value?.type) && te(`migration.stepNames.${name}`)) return t(`migration.stepNames.${name}`);
-  return (STEP_NAMES as readonly string[]).includes(name) ? t(`activity.steps.names.${name}`) : name;
+  const key = stepNameKey(op.value?.type, name, te);
+  return key ? t(key) : name;
 }
 const progress = computed(() => (op.value?.state === "running" ? op.value.progress : null));
 const percent = computed(() => {
@@ -199,10 +195,6 @@ const percent = computed(() => {
 const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
-  // A destination change has its own text for some shared codes (and codes of its own).
-  if (op.value?.type === "destination.change" && te(`activity.changeReasons.${code}`)) {
-    return t(`activity.changeReasons.${code}`);
-  }
   // A stretch of a migration and the operations it sends to the nodes have their own codes; an
   // operation of a restore shares the agent's (phase 2). A backup keeps the backup's texts.
   if (op.value?.migration_id && op.value.type !== "backup") {
@@ -215,12 +207,16 @@ const reason = computed(() => {
     const key = childFailureKeys(code).find((k) => te(k));
     if (key) return t(key, names);
   }
-  const maintenanceKey = reasonCodeKey(code);
-  if (maintenanceKey && !isKnownReason(code)) return t(maintenanceKey);
-  if (isKnownReason(code)) return t(`activity.reasons.${code}`);
-  return te(`migration.childFailures.${code}`) ? t(`migration.childFailures.${code}`) : code;
+  const key = operationReasonKey(op.value?.type, code, te);
+  if (!key) return te(`migration.childFailures.${code}`) ? t(`migration.childFailures.${code}`) : code;
+  const text = t(key); // a node's refusal is written as the end of a sentence
+  return text.charAt(0).toUpperCase() + text.slice(1);
 });
 const result = computed(() => op.value?.result ?? null);
+const fullCheckReason = computed(() => {
+  const key = `activity.result.fullCheckReasons.${result.value?.full_check}`;
+  return result.value?.full_check && te(key) ? t(key) : "";
+});
 const unreadable = computed(() => result.value?.unreadable ?? []);
 const unreadableCount = computed(() => result.value?.unreadable_count ?? unreadable.value.length);
 const levelOptions = computed(() =>
@@ -459,6 +455,9 @@ async function onClosed() {
             </div>
           </dl>
           <p v-else data-testid="result-no-copy">{{ t("activity.result.noCopy") }}</p>
+          <p v-if="fullCheckReason" data-testid="result-full-check">
+            <span class="font-medium">{{ t("activity.result.fullCheck") }}.</span> {{ fullCheckReason }}
+          </p>
           <div v-if="unreadableCount > 0" data-testid="result-unreadable">
             <p class="font-medium">{{ t("activity.result.unreadable", { n: formatNumber(unreadableCount, locale) }) }}</p>
             <ul class="mt-1 list-inside list-disc font-mono text-xs break-all">
@@ -470,12 +469,14 @@ async function onClosed() {
           </div>
           <div v-if="result.warnings?.length">
             <p class="font-medium">{{ t("activity.result.warnings") }}</p>
-            <p class="font-mono text-xs">{{ result.warnings.join(", ") }}</p>
+            <ul class="mt-1 list-inside list-disc" data-testid="result-warnings">
+              <li v-for="w in result.warnings" :key="w">{{ t(backupWarning(w).key, backupWarning(w).params) }}</li>
+            </ul>
           </div>
         </div>
       </section>
 
-      <section v-if="op.type === 'backup'" aria-labelledby="log-title" class="space-y-2">
+      <section v-if="op.type === 'backup' || lines.length" aria-labelledby="log-title" class="space-y-2">
         <div class="flex flex-wrap items-end justify-between gap-3">
           <h2 id="log-title" class="text-lg font-semibold">{{ t("activity.log.title") }}</h2>
           <div class="flex flex-wrap items-end gap-4">

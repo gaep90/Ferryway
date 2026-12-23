@@ -590,6 +590,9 @@ class Stack(Entity):
     has_database_override: Mapped[bool | None] = mapped_column(Boolean)
     max_downtime_minutes: Mapped[int] = mapped_column(Integer, default=30)
     health_timeout_minutes: Mapped[int] = mapped_column(Integer, default=5)
+    full_check: Mapped[bool] = mapped_column(Boolean, default=False)
+    """Safety option: every file is read again while the stack is stopped, not only the ones
+    touched since the last copy."""
     deleted_at: Mapped[datetime | None]
 
     @property

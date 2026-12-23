@@ -10,8 +10,6 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from ferryway_central.backup import manifest
-
 VOLUME_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 """Docker's rule for volume names, at most 128 characters (design point 19)."""
 PREDEFINED_NETWORKS = frozenset({"bridge", "host", "none", "default"})
@@ -365,7 +363,3 @@ def agent_route(bundle: dict[str, Any] | None) -> str:
     ):
         return "agent_compose"
     return "agent_description"
-
-
-def bind_snapshot_path(path: str) -> str:
-    return manifest.bind_path(path)

@@ -5,8 +5,9 @@ import type { Destination, TestResult } from "@/api/destinations";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
 import { ApiError } from "@/api/client";
-import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { almostFull, destinationErrorKey, formBody, emptyForm, missingFields } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
+import { formatBytes } from "@/lib/format";
 import { routes } from "@/router";
 import { useAuthStore } from "@/stores/auth";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -247,19 +248,25 @@ describe("destinations page", () => {
     w.unmount();
   });
 
-  it("removes an unreachable or disabled destination from the catalog, admins only", async () => {
-    const LOST: Destination = { ...FTP, repository_count: 3 };
+  it("removes a disabled destination from the catalog; a failing one must be disabled first", async () => {
+    const FAILING: Destination = { ...FTP, id: "0190a0b2-0000-7000-8000-0000000000d5", name: "ftp-failing", enabled: true, status: "failing" };
+    const LOST: Destination = { ...FTP, repository_count: 3, enabled: false, status: "disabled" };
     const OFF: Destination = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d4", name: "nas-off", enabled: false, status: "disabled" };
     const api = mockApi({
-      "GET /destinations": [{ body: [NAS, LOST, OFF] }, { body: [NAS, OFF] }],
+      "GET /destinations": [{ body: [NAS, FAILING, LOST, OFF] }, { body: [NAS, FAILING, OFF] }],
       [`POST /destinations/${LOST.id}/forget`]: {
         body: { id: LOST.id, name: LOST.name, repositories: 3, copies: 12, unknown_snapshots: 1 },
       },
       [`POST /destinations/${OFF.id}/forget`]: { status: 409, body: { detail: "x", code: "destination_in_use" } },
     });
     const { wrapper: w } = await mountAs(ADMIN);
-    // Only while it cannot be reached or is disabled.
+    // Only while it is disabled; a failing one says to disable it first.
     expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-hint-nas-example"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-ftp-failing"]').exists()).toBe(false);
+    expect(w.get('[data-testid="destination-forget-hint-ftp-failing"]').text()).toContain("disable it first");
+    expect(w.find('[data-testid="destination-toggle-ftp-failing"]').text()).toBe("Disable");
+    expect(w.find('[data-testid="destination-forget-hint-nas-off"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-nas-off"]').exists()).toBe(true);
     await w.get('[data-testid="destination-forget-ftp-plain"]').trigger("click");
     expect(w.text()).toContain("pinned ones too");
@@ -287,9 +294,13 @@ describe("destinations page", () => {
   });
 
   it("offers no removal from the catalog to observers", async () => {
-    mockApi({ "GET /destinations": { body: [FTP] } });
+    const OFF: Destination = { ...NAS, enabled: false, status: "disabled" };
+    const FAILING: Destination = { ...FTP, enabled: true, status: "failing" };
+    mockApi({ "GET /destinations": { body: [OFF, FAILING] } });
     const { wrapper: w } = await mountAs(OBSERVER);
+    expect(w.find('[data-testid="destination-forget-nas-example"]').exists()).toBe(false);
     expect(w.find('[data-testid="destination-forget-ftp-plain"]').exists()).toBe(false);
+    expect(w.find('[data-testid="destination-forget-hint-ftp-plain"]').exists()).toBe(false);
     w.unmount();
   });
 });
@@ -364,6 +375,25 @@ describe("stack destination change with copies", () => {
     if (choose) await w.get('[data-testid="stack-destination-select"]').setValue(OTHER.id);
     return { api, w, router };
   }
+
+  it("notices the end of a running change and keeps an unsaved pick", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const { w } = await mountChange(
+        { [`GET /stacks/${stackId}/destination`]: [{ body: { ...linked, change_operation_id: "op-1" } }, { body: linked }] },
+        false,
+      );
+      expect(w.find('[data-testid="stack-destination-change-running"]').exists()).toBe(true);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(w.find('[data-testid="stack-destination-change-running"]').exists()).toBe(false);
+      await w.get('[data-testid="stack-destination-select"]').setValue(OTHER.id);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect((w.get('[data-testid="stack-destination-select"]').element as HTMLSelectElement).value).toBe(OTHER.id);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps the copies on the old destination", async () => {
     const { api, w } = await mountChange({
@@ -499,8 +529,8 @@ describe("stack destination change with copies", () => {
       false,
     );
     for (const [code, text] of [
-      ["111111", "The old destination is disabled"],
-      ["222222", "The old destination cannot be reached now"],
+      ["111111", "Enable it to delete these copies, or remove it from the catalog"],
+      ["222222", "disable it first, then remove it from the catalog"],
     ] as const) {
       if (!w.find('[data-testid="old-copies-confirm"]').exists()) {
         await w.get('[data-testid="old-copies-delete"]').trigger("click");
@@ -633,6 +663,76 @@ describe("stack destination change with copies", () => {
   });
 });
 
+describe("destination form after the code dialog", () => {
+  const SFTP: Destination = {
+    ...NAS,
+    name: "sftp-example",
+    kind: "sftp",
+    params: { host: "192.0.2.30", user: "backup", host_keys: "ssh-ed25519 OLDKEY" },
+    secrets_set: { password: true },
+    host_key_fingerprint: "SHA256:oldFingerprintOnlyForTests",
+  };
+
+  it("keeps what was typed and says why the save was refused", async () => {
+    mockApi({
+      "GET /destinations": { body: [NAS] },
+      [`PATCH /destinations/${NAS.id}`]: { status: 409, body: { code: "name_taken" } },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get(`[data-testid="destination-edit-${NAS.name}"]`).trigger("click");
+    await w.get('[data-testid="dest-name"]').setValue("other-example");
+    await submit(w, "dest-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect((w.get('[data-testid="dest-name"]').element as HTMLInputElement).value).toBe("other-example");
+    expect(w.find('[data-testid="dest-form-error"]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it("accepts a new host key of a server that was installed again", async () => {
+    const api = mockApi({
+      "GET /destinations": { body: [SFTP] },
+      "POST /destinations/test": { body: PASSED },
+      [`PATCH /destinations/${SFTP.id}`]: { body: SFTP },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get(`[data-testid="destination-edit-${SFTP.name}"]`).trigger("click");
+    await w.get('[data-testid="dest-host-key-reset"]').trigger("click");
+    await flushPromises();
+    // Stored secrets go only to the server they were entered for: the password is asked again.
+    expect(api.find("POST", "/destinations/test")).toHaveLength(0);
+    expect(w.text()).toContain("This field is required.");
+    await w.get('[data-testid="dest-password"]').setValue(PASSWORD);
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    expect((api.find("POST", "/destinations/test")[0]!.body as { params: object }).params).not.toHaveProperty("host_keys");
+    await submit(w, "dest-submit");
+    expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
+    await w.get('[data-testid="dest-trust-key"]').setValue(true);
+    await submit(w, "dest-submit");
+    await w.get('[data-testid="totp-input"]').setValue("123456");
+    await submit(w, "stepup-submit");
+    expect(api.find("PATCH", `/destinations/${SFTP.id}`)[0]!.body).toMatchObject({
+      params: { host_keys: HOST_KEY },
+      secrets: { password: PASSWORD },
+    });
+    w.unmount();
+  });
+});
+
+describe("destinations that cannot be loaded", () => {
+  it("offers to try again", async () => {
+    mockApi({ "GET /destinations": [{ status: 500, body: {} }, { body: [NAS] }] });
+    const { wrapper: w } = await mountApp(DestinationsView, { path: "/destinations" });
+    await flushPromises();
+    await w.get('[data-testid="destinations-retry"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("nas-example");
+    expect(w.find('[data-testid="destinations-retry"]').exists()).toBe(false);
+    w.unmount();
+  });
+});
+
 describe("destination helpers", () => {
   it("sends only the fields of the kind and only the typed secrets", () => {
     const f = { ...emptyForm("s3"), bucket: "bucket-a", accessKeyId: "AKexample", host: "ignored", password: "ignored" };
@@ -655,7 +755,7 @@ describe("destination helpers", () => {
   it("maps the refusals of a destination change to messages", () => {
     expect(destinationErrorKey(new ApiError(422, "secrets_required"))).toBe("destinations.errors.secretsRequired");
     expect(destinationErrorKey(new ApiError(422, "path_reserved"))).toBe("destinations.errors.pathReserved");
-    expect(destinationErrorKey(new ApiError(409, "destination_reachable"))).toBe("destinations.errors.reachable");
+    expect(destinationErrorKey(new ApiError(409, "destination_not_disabled"))).toBe("destinations.errors.notDisabled");
     expect(destinationErrorKey(new ApiError(409, "repositories_not_found"))).toBe(
       "destinations.errors.repositoriesNotFound",
     );

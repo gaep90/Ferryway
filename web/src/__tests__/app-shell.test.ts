@@ -388,3 +388,26 @@ describe("application shell", () => {
     w.unmount();
   });
 });
+
+describe("choosing the page already shown", () => {
+  it("closes the menu of the bar", async () => {
+    const { wrapper: w } = await mountShell(ADMIN, "/stacks");
+    const group = w.findAll('[data-testid^="navgroup-"]').find((b) => w.find(`#${b.attributes("aria-controls")} [data-testid="nav-stacks"]`).exists())!;
+    await group.trigger("click");
+    expect(group.attributes("aria-expanded")).toBe("true");
+    await w.get('[data-testid="nav-stacks"]').trigger("click");
+    await flushPromises();
+    expect(group.attributes("aria-expanded")).toBe("false");
+    w.unmount();
+  });
+
+  it("closes the drawer", async () => {
+    narrow();
+    const { wrapper: w } = await mountShell(ADMIN, "/stacks");
+    await openDrawer(w);
+    await w.get('[data-testid="drawer-nav"] [data-testid="nav-stacks"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="drawer-nav"]').exists()).toBe(false);
+    w.unmount();
+  });
+});

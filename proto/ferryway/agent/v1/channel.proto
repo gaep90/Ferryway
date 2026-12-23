@@ -516,6 +516,12 @@ message BackupParams {
   uint32 downtime_limit_s = 9;             // 0 = default 1800
   uint32 health_timeout_s = 10;            // 0 = default 300
   uint32 repository_unreachable_grace_s = 11; // 0 = default 300
+  // Longest first pass, with the stack running; the downtime limit counts only from the
+  // stop. 0 = no first pass (a central that does not know it: its grant would be too short).
+  uint32 hot_limit_s = 12;
+  // Read every file again while the stack is stopped, not only the ones touched since the
+  // parent snapshot.
+  bool full_check = 13;
 }
 
 message BackupResult {
@@ -535,6 +541,13 @@ message BackupResult {
   int64 downtime_ms = 14;                  // healthy (or start done) minus first stop
   repeated BackupStepEvent steps = 15;     // every step transition, for steps missed while offline
   repeated string warnings = 16;           // short codes, never secrets
+  // The first pass, stack running: never a backup and never a parent. "" when it did not
+  // end. Its snapshot carries the tag fw-kind=hot.
+  string hot_snapshot_id = 17;
+  BackupResticSummary hot_summary = 18;
+  // Why every file was read again while the stack was stopped: "" (only the touched ones),
+  // "first_copy", "option", "hidden_change" or "check_failed".
+  string full_check_reason = 19;
 }
 
 message BackupResticSummary {
@@ -580,9 +593,10 @@ enum BackupFailure {
   BACKUP_FAILURE_INTERRUPTED = 15;             // agent or node restarted during the operation
   BACKUP_FAILURE_SERVICE_CONTAINER = 16;       // the service container could not be created or run
   BACKUP_FAILURE_PREFLIGHT_FAILED = 17;        // other probe failure before the stop
+  BACKUP_FAILURE_HOT_PASS = 18;                // the first pass failed; nothing was stopped
 }
 
-// A step transition. Steps: prepare, stop, copy, start, health.
+// A step transition. Steps: prepare, hot, stop, copy, start, health.
 // States: running, done, failed, skipped.
 message BackupStepEvent {
   string operation_id = 1;
@@ -867,7 +881,7 @@ enum StackFailure {
   STACK_FAILURE_STACK_UNKNOWN = 2;    // no container of that key on the node
   STACK_FAILURE_DOCKER = 3;
   STACK_FAILURE_JOURNAL = 4;          // journal not written: nothing stopped
-  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again (unless still held)
+  STACK_FAILURE_STOP = 5;             // a stop failed: what was stopped is started again (unless held)
   STACK_FAILURE_POLICY = 6;           // restart policy not changed: nothing stopped
   STACK_FAILURE_START = 7;
   STACK_FAILURE_NOT_HEALTHY = 8;
@@ -883,6 +897,11 @@ message StackStopParams {
   bool set_restart_policy_no = 4;     // SET_NO before the first stop, previous policies journaled
   uint32 hold_idle_timeout_s = 5;     // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
   uint32 timeout_s = 6;               // stop phase: 0 = 600
+  // RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
+  // fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
+  // False (a restore's or a migration's own stop): a stop that fails or is cancelled is undone,
+  // one cut by an agent or node restart is finished.
+  bool keep_stopped = 7;
 }
 
 message StackStopResult {
@@ -895,6 +914,7 @@ message StackStopResult {
   int64 stopped_at_unix_ms = 7;                         // first stop request, 0 when none
   // The hold the stack is under. A RELOCATE stop of a stack already under a RELOCATE hold stops
   // it again under that first hold (its id, its previous policies), also when it fails partway.
+  // A keep_stopped stop leaves its own hold when it fails partway.
   // Empty from an older agent: this operation's id.
   string hold_operation_id = 8;
 }

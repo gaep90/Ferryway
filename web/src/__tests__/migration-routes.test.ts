@@ -276,6 +276,7 @@ describe("Git updates of a restore to another node", () => {
     const calls = mockApi({
       [RUN]: [{ body: restore({ ...failed, updates: PENDING }) }, { body: restore({ ...failed, updates: PENDING }) }, { body: restore({ ...failed, updates: { state: "restored", kinds: ["webhook"] } }) }],
       [`POST /restores/${RESTORE}/portainer-retry`]: { body: { state: "running" } },
+      [CLAIMS]: { body: { claims: [], history: [] } },
     });
     const w = await mountAs(RestoreProgressView, `/restores/${RESTORE}`);
     expect(get(w, "failure").text()).toContain("Portainer did not pause the Git updates");

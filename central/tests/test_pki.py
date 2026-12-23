@@ -124,11 +124,11 @@ def test_leaf_never_outlives_ca() -> None:
     assert issued.not_after == short_ca.cert.not_valid_after_utc
 
 
-def test_needs_renewal(ca: pki.CaMaterial) -> None:
-    now = datetime(2030, 1, 1, tzinfo=UTC)
-    issued = pki.issue_server_cert(ca, ["central.example.test"], now=now)
-    assert not pki.needs_renewal(issued.cert_pem, now + timedelta(days=55))
-    assert pki.needs_renewal(issued.cert_pem, now + timedelta(days=61))
+def _renewal_due(cert_pem: str, now: datetime) -> bool:
+    """The agent's rule: renew once two thirds of the lifetime have passed."""
+    cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
+    start, end = cert.not_valid_before_utc, cert.not_valid_after_utc
+    return now >= start + (end - start) * 2 / 3
 
 
 async def test_store_and_load(session: AsyncSession, ca: pki.CaMaterial) -> None:
@@ -160,5 +160,5 @@ def test_short_lifetime_not_due_at_once(ca: pki.CaMaterial) -> None:
     )
     issued = pki.issue_client_cert(ca, csr, uuid.uuid4(), now=now, validity=timedelta(seconds=120))
     assert abs((issued.not_after - now).total_seconds() - 120) < 1
-    assert not pki.needs_renewal(issued.cert_pem, now + timedelta(seconds=60))
-    assert pki.needs_renewal(issued.cert_pem, now + timedelta(seconds=80))
+    assert not _renewal_due(issued.cert_pem, now + timedelta(seconds=60))
+    assert _renewal_due(issued.cert_pem, now + timedelta(seconds=80))

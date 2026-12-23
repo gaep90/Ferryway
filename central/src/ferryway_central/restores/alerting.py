@@ -13,7 +13,8 @@ Events raised (severity from the specification's alert table, stage 7 design):
   the origin is not healthy after a rollback; the rollback is blocked (both nodes down); an
   administrator closed a mode 3 origin stop whose outcome was unknown (``stop_outcome_unknown``:
   a relocate hold may keep it down); "start anyway" is not healthy
-  (``start_anyway_not_healthy``).
+  (``start_anyway_not_healthy``), or was never run by a node busy or away until the limit
+  (``start_anyway_not_run``).
   Parameters: container names and their last state.
 - ``stack_restarted`` (closes ``stack_not_restarted``): a later start of that stack by a
   restore, or "start anyway", is healthy.
@@ -26,7 +27,8 @@ Events raised (severity from the specification's alert table, stage 7 design):
   running and the alert says so (variant ``held``).
 - ``stack_running_on_two_nodes`` (critical, lasting, one per stack and node left; design point
   31): that stop did not succeed (it failed, was refused or never delivered, or its outcome is
-  unknown for an hour), so the stack may be running on two nodes.
+  unknown for an hour), so the stack may be running on two nodes. The alert worker opens it too,
+  from the open claim and its last stop, should this call be lost.
 - ``stack_stopped_on_left_node`` (closes ``stack_running_on_two_nodes``): a later stop on that
   node succeeded. The alert worker closes it too, from the inventories.
 - ``restore_data_failed`` (high, lasting, key ``stack:<id>``; decision of 11 Dec): an in-place

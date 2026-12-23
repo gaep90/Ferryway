@@ -14,11 +14,14 @@ rules apply to it unchanged:
   revoked: mode 3 exists for a lost node.
 - Reading children get a stage 5 ``read`` grant in the transaction that marks them ``sent``
   (point 4), ended by their final state.
-- ``BUSY`` requeues after 30 s; ``UNKNOWN_TYPE`` fails with ``agent_outdated``;
+- ``BUSY`` requeues after 30 s (a child without a parent fails with ``node_busy`` after 30
+  minutes of it); ``UNKNOWN_TYPE`` fails with ``agent_outdated``;
   ``DUPLICATE`` makes the outcome unknown until the Resync tells it.
 - Channel closed, no frame for 90 s, or central restart while ``sent``/``running``:
   ``unknown``. The node's Resync closes it with the journaled result; a child never accepted
-  and absent from the journal past the admission window goes back to ``pending``.
+  and absent from the journal past the admission window goes back to ``pending``. The stop of
+  a remnant (point 31) that was accepted and is absent from it lost its outcome: it fails once
+  unknown for an hour, or it would block every later stop of that remnant.
 - Every stored result is acknowledged (``BackupResultAck``), so the agent stops resending it.
 
 The repository password is derived for the frame only and never stored.
@@ -90,6 +93,22 @@ def _uuid(text: str) -> UUID | None:
         return UUID(text)
     except ValueError:
         return None
+
+
+_ABSENT = "journal_absent_at"
+"""Child parameter: when a Resync of the node last did not know the child."""
+
+
+def _outcome_lost(op: Operation, now: datetime) -> bool:
+    """A remnant's stop unknown for an hour that the node's journal, read since, does not hold."""
+    absent = (op.params or {}).get(_ABSENT)
+    return bool(
+        (op.params or {}).get("remnant_claim")
+        and absent
+        and op.unknown_since is not None
+        and op.unknown_since <= now - m.REMNANT_RETRY
+        and datetime.fromisoformat(absent) >= op.unknown_since
+    )
 
 
 def _ms(at: datetime) -> int:
@@ -500,20 +519,32 @@ class ChildLifecycle:
                 op.unknown_since = op.unknown_since or now
                 op.started_at = op.started_at or now
                 op.detail = "duplicate"
+                if (op.params or {}).get(_ABSENT):
+                    # Sent again because the node's journal did not hold it, yet the node had
+                    # run it: its outcome is lost.
+                    op.params = {**(op.params or {}), _ABSENT: now.isoformat()}
                 await db.commit()
                 return
-            if msg.reason == pb.REJECT_REASON_BUSY:
+            busy_since = (op.params or {}).get("busy_since") or now.isoformat()
+            busy_over = (
+                op.parent_id is None and now - datetime.fromisoformat(busy_since) >= m.BUSY_LIMIT
+            )
+            if msg.reason == pb.REJECT_REASON_BUSY and not busy_over:
                 op.status = OperationStatus.PENDING.value
                 op.sent_at = None
                 op.params = {
                     **(op.params or {}),
+                    "busy_since": busy_since,
                     "retry_at": (now + m.BUSY_RETRY).isoformat(),
                     "queue_deadline": self._queue_until(op, now + m.BUSY_RETRY + m.DELIVERY),
                 }
                 await data_grants.end_for_operation(db, op.id, GrantEndReason.CANCELLED, now)
                 await db.commit()
                 return
+            if msg.reason == pb.REJECT_REASON_BUSY:
+                op.sent_at = None  # nothing ran
             code = {
+                pb.REJECT_REASON_BUSY: "node_busy",
                 pb.REJECT_REASON_UNKNOWN_TYPE: "agent_outdated",
                 pb.REJECT_REASON_EXPIRED: "expired",
                 pb.REJECT_REASON_INVALID: "invalid",
@@ -722,14 +753,18 @@ class ChildLifecycle:
             ):
                 if str(op.id) in entries:
                     op.started_at = op.started_at or now
+                    if (op.params or {}).get(_ABSENT):
+                        op.params = {**(op.params or {}), _ABSENT: None}
                     continue
                 if op.started_at is None and self._admission_over(op, now):
                     await self.requeue(db, op, now)
                     requeued.append(op.id)
-                elif op.status != OperationStatus.UNKNOWN.value:
+                    continue
+                if op.status != OperationStatus.UNKNOWN.value:
                     op.status = OperationStatus.UNKNOWN.value
                     op.unknown_since = op.unknown_since or now
-                    op.detail = "not in the node's journal"
+                op.detail = "not in the node's journal"
+                op.params = {**(op.params or {}), _ABSENT: now.isoformat()}
             await db.commit()
         self._resynced[conn.node_id] = conn.id
         for op_id in requeued:
@@ -754,7 +789,12 @@ class ChildLifecycle:
         op.sent_at = None
         op.unknown_since = None
         op.detail = "resent: the node had not received it"
-        op.params = {**(op.params or {}), "queue_deadline": self._queue_until(op, now + m.DELIVERY)}
+        op.params = {
+            **(op.params or {}),
+            "queue_deadline": self._queue_until(op, now + m.DELIVERY),
+            "busy_since": None,
+            _ABSENT: now.isoformat(),
+        }
         op.deadline_at = now + m.DELIVERY
         if op.parent_id is None:
             await locks.release(db, op.id)
@@ -847,9 +887,11 @@ class ChildLifecycle:
     async def _sweep_unknown(
         self, now: datetime, pending: list[UUID]
     ) -> list[tuple[Operation, datetime]]:
-        """Unknown children the node never got are queued again (added to ``pending``); returns
-        those whose unknown outcome needs its alert."""
+        """Unknown children the node never got are queued again (added to ``pending``), stops of
+        remnants whose outcome is lost fail; returns those whose unknown outcome needs its
+        alert."""
         alerts: list[tuple[Operation, datetime]] = []
+        lost: list[tuple[UUID, UUID | None, UUID | None]] = []
         async with self.runtime.session_factory() as db:
             for op in await db.scalars(
                 select(Operation)
@@ -868,6 +910,20 @@ class ChildLifecycle:
                 select(Operation)
                 .where(
                     self._scope(),
+                    Operation.type == m.TYPE_STACK_STOP,
+                    Operation.parent_id.is_(None),
+                    Operation.status == OperationStatus.UNKNOWN.value,
+                    Operation.unknown_since <= now - m.REMNANT_RETRY,
+                )
+                .with_for_update()
+            ):
+                if _outcome_lost(op, now):
+                    await self.finalize_child(db, op, OperationStatus.FAILED, m.OUTCOME_LOST, now)
+                    lost.append((op.id, op.parent_id, self._owner(op)))
+            for op in await db.scalars(
+                select(Operation)
+                .where(
+                    self._scope(),
                     Operation.status == OperationStatus.UNKNOWN.value,
                     Operation.unknown_alerted_at.is_(None),
                     Operation.unknown_since <= now - m.UNKNOWN_ALERT_AFTER,
@@ -878,6 +934,8 @@ class ChildLifecycle:
                 assert op.unknown_since is not None
                 alerts.append((op, op.unknown_since))
             await db.commit()
+        for op_id, parent_id, restore_id in lost:
+            self.child_final(op_id, parent_id, restore_id)
         return alerts
 
     async def _expire_check(self, op_id: UUID, now: datetime) -> None:

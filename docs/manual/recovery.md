@@ -246,6 +246,10 @@ Each backup is two restic snapshots: the data (tag `fw-kind=data`), with volumes
 metadata (tag `fw-kind=meta`), with the manifest and the definition under `/ferryway/`. Both
 carry the tag `fw-op=<operation id>` of the backup that made them.
 
+Without a tag filter you may also see a snapshot tagged `fw-kind=hot`: the first pass of a backup,
+read while the stack was running. **Never restore it**: its files, databases above all, may not
+agree with each other.
+
 ### 3. Restore one volume
 
 `SNAP` is the data snapshot id chosen in step 1:

@@ -10,6 +10,10 @@ FROM ${NODE_IMAGE} AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
+# Licence files of the npm packages in the built interface (THIRD-PARTY-NOTICES.md).
+COPY tools/notices/web-licences.mjs /src/tools/notices/
+COPY deploy/licenses/npm /src/deploy/licenses/npm
+RUN node /src/tools/notices/web-licences.mjs package-lock.json /out/licenses/web /src/deploy/licenses/npm
 COPY web/ ./
 RUN npm run build
 
@@ -47,6 +51,18 @@ COPY --from=restic/restic:0.20.0 /usr/bin/restic /usr/bin/restic
 COPY --from=rclone/rclone:1.76.1 /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=build /opt/ferryway/venv /opt/ferryway/venv
 COPY --from=web /src/web/dist /opt/ferryway/web
+# Licences (stage 12 design item 18): Ferryway's, the notices file, the texts of the programs
+# copied above (deploy/licenses/, same versions as the COPY --from lines) and of the npm
+# packages of the interface. The Python packages keep theirs in the venv's .dist-info folders.
+COPY LICENSE THIRD-PARTY-NOTICES.md /usr/share/doc/ferryway/
+COPY deploy/licenses/restic-0.20.0 /usr/share/doc/ferryway/third-party/restic-0.20.0
+COPY deploy/licenses/rclone-1.76.1 /usr/share/doc/ferryway/third-party/rclone-1.76.1
+# Libraries inside restic, rclone and three Python wheels: lists above and below, texts here.
+COPY deploy/licenses/psycopg-binary-3.3.10 /usr/share/doc/ferryway/third-party/psycopg-binary-3.3.10
+COPY deploy/licenses/argon2-cffi-bindings-26.2.0 /usr/share/doc/ferryway/third-party/argon2-cffi-bindings-26.2.0
+COPY deploy/licenses/cryptography-51.0.1 /usr/share/doc/ferryway/third-party/cryptography-51.0.1
+COPY deploy/licenses/texts /usr/share/doc/ferryway/third-party/texts
+COPY --from=web /out/licenses/web /usr/share/doc/ferryway/third-party/web
 ENV PATH=/opt/ferryway/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

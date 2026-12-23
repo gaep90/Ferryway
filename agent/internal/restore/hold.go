@@ -22,7 +22,8 @@ import (
 // guaranteed-restart rule: the agent starts the stack by itself after hold_idle_timeout_s
 // with no long operation running, and at once when the agent starts. A relocate hold never
 // restarts by itself (a stack never runs on two nodes): its containers keep policy "no". A
-// relocate stop of a stack that runs again under such a hold stops it again (restop.go).
+// relocate stop of a stack that runs again under such a hold stops it again, and a stop with
+// keep_stopped (the stack already lives on another node) is never undone (restop.go).
 
 const (
 	holdStopping = "stopping"
@@ -74,6 +75,7 @@ type holdContainer struct {
 type holdRecord struct {
 	Purpose        string          `json:"purpose"`
 	State          string          `json:"state"`
+	KeepStopped    bool            `json:"keep_stopped,omitempty"` // a stop that fails or is interrupted stays held
 	IdleTimeoutS   uint32          `json:"idle_timeout_s"`
 	HeldAt         time.Time       `json:"held_at"`
 	StoppedAt      time.Time       `json:"stopped_at"`
@@ -101,6 +103,10 @@ func holdOf(en *backup.Entry) *holdRecord {
 	}
 	return h
 }
+
+// leftStopping reports a keep_stopped stop that did not reach the write of "held": it counts as
+// held, never as a stop to undo.
+func (h *holdRecord) leftStopping() bool { return h.State == holdStopping && h.KeepStopped }
 
 func purposeName(p agentv1.StackHoldPurpose) string {
 	if p == agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE {
@@ -491,7 +497,8 @@ func (e *Executor) pruneRelocate(ctx context.Context, en *backup.Entry, h *holdR
 }
 
 // recoverHolds runs at agent start (before the channel opens): an in-place stop the agent did
-// not finish is undone (what was stopped is started again, the policies put back) and fails;
+// not finish is undone (what was stopped is started again, the policies put back) and fails; a
+// stop with keep_stopped fails too, but starts nothing and stays held;
 // an in-place hold is released at once (guaranteed restart); a start the agent did not
 // finish is completed; a relocate hold stays, its containers checked. A relocate stop the
 // agent did not finish, or was undoing (a node going down first refuses the Engine calls of
@@ -505,6 +512,18 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 		}
 		health := e.holdHealth(h)
 		switch {
+		case h.leftStopping(): // before cutRelocateStop, which it also is: it ends failed
+			e.log().Warn("the agent restarted while it stopped a stack that lives on another node: nothing is started", "operation_id", en.OperationID)
+			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: it stays held, nothing is started")
+			h.State, h.HeldAt = holdHeld, e.now()
+			if err := e.saveHold(en, h); err != nil {
+				e.log().Warn("hold not written", "operation_id", en.OperationID, "error", err.Error())
+			}
+			if en.Result == nil {
+				e.journalFinish(TypeStackStop, &agentv1.OperationResult{OperationId: en.OperationID,
+					Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, Detail: "stop: " + interruptedDetail,
+					TypedResult: &agentv1.OperationResult_StackStop{StackStop: interruptedStop(en, h)}})
+			}
 		case h.cutRelocateStop(en):
 			e.holdLog(en.OperationID, "the agent restarted while the stack was being stopped: the stop is finished, nothing is started")
 			if e.finishRelocateStop(ctx, en, h) {
@@ -535,7 +554,10 @@ func (e *Executor) recoverHolds(ctx context.Context) {
 			e.finishHeldStop(en)
 		default:
 			e.finishHeldStop(en)
-			e.pruneRelocate(ctx, en, h)
+			// Read again: the line above may have added the result, which a save of en would drop.
+			if cur, ch := e.loadHold(en.OperationID); cur != nil {
+				e.pruneRelocate(ctx, cur, ch)
+			}
 		}
 	}
 }
@@ -639,6 +661,13 @@ func (e *Executor) failCutStop(id string) {
 		Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED, Detail: "stop: " + interruptedDetail,
 		TypedResult: &agentv1.OperationResult_StackStop{StackStop: &agentv1.StackStopResult{
 			Failure: agentv1.StackFailure_STACK_FAILURE_STOP}}})
+}
+
+// interruptedStop is the result of a stop that the agent's restart cut short and that leaves the
+// stack under the relocate hold en (its own, or the earlier one it ran under).
+func interruptedStop(en *backup.Entry, h *holdRecord) *agentv1.StackStopResult {
+	return &agentv1.StackStopResult{Failure: agentv1.StackFailure_STACK_FAILURE_STOP, Held: true,
+		HoldOperationId: en.OperationID, PreviousPolicies: h.policies()}
 }
 
 // finishHeldStop gives a stop that reached "held" without a journaled result (the agent

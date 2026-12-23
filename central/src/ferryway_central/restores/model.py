@@ -33,17 +33,6 @@ READING_TYPES = frozenset(
 )
 """Child types that read the repository: a stage 5 ``read`` grant each (design point 4)."""
 
-NON_REPOSITORY_TYPES = frozenset(
-    {
-        TYPE_RESTORE,
-        TYPE_STACK_STOP,
-        TYPE_STACK_START,
-        TYPE_VOLUME_CREATE,
-        TYPE_NETWORK_CREATE,
-        "restore.restart_policy",
-    }
-)
-"""Types for which stage 5 refuses any grant."""
 
 TIMEOUTS: dict[str, timedelta] = {
     TYPE_VOLUME_CREATE: timedelta(minutes=2),
@@ -65,6 +54,9 @@ ADMISSION_GRACE = timedelta(seconds=180)
 SILENCE = timedelta(seconds=90)
 UNKNOWN_ALERT_AFTER = timedelta(hours=1)
 PREFLIGHT_VALID = timedelta(minutes=30)
+BUSY_LIMIT = PREFLIGHT_VALID
+"""A child without a parent that the agent refused as ``BUSY`` for this long fails
+(``node_busy``) and gives the node back, like one that never got the node's lock."""
 DRAFT_LIFETIME = timedelta(hours=24)
 QUEUE_DEADLINE = timedelta(hours=12)
 PORTAINER_RETRY = timedelta(minutes=2)
@@ -87,6 +79,9 @@ START_ANYWAY_INVENTORY = timedelta(seconds=45)
 """Longest wait of "Start on the original node anyway" for the arrival node's inventory."""
 REMNANT_RETRY = timedelta(hours=1)
 """A remnant whose last stop failed is not stopped (nor alerted) again before this."""
+OUTCOME_LOST = "outcome_lost"
+"""Failure of a remnant's stop whose outcome no longer exists: unknown for ``REMNANT_RETRY`` and
+absent from the journal the node sent since."""
 MAX_LOG_LINES = 10_000
 MAX_LOG_TEXT = 1024
 

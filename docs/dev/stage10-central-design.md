@@ -346,6 +346,32 @@ owner decides otherwise.
     every policy "no", or the claim is closed ("Forget" closes it as no longer monitored). The
     stop is tried again at the first inventory an hour after the failure. `stopped_at` is set
     only when a stop succeeded.
+
+    **Completed on 22 Dec** (review of that fix):
+    - The stop carries `keep_stopped` (field 7 of `StackStopParams`): whatever fails, is cancelled
+      or is interrupted by an agent restart, the agent starts nothing again and keeps the hold
+      `held`. Without it, a stop that failed half-way started the old copy again, as the stop of
+      a restore's origin must. An agent that does not know the field ignores it (protocol 1,
+      unknown fields): both images come from the same build.
+    - A lost outcome ends the stop. Once the node's `Resync` does not hold a stop that the node
+      had accepted, and an hour after its outcome became unknown, it fails with `outcome_lost`,
+      raises the alert and gives the node back; before, it stayed `unknown` for ever and blocked
+      every later stop. The next inventory asks again at once. Without such a `Resync` it stays
+      unknown (the outcome may still arrive).
+    - `BUSY` has a limit. An operation without a parent (this stop, the checks of a plan, "start
+      anyway") that the agent refuses as `BUSY` for 30 minutes (`BUSY_LIMIT`, the time already
+      allowed for the node's lock) fails with `node_busy`. For "start anyway" the alert reason is
+      then `start_anyway_not_run`: nothing was started. Children of a running restore keep the
+      deadlines of their step.
+    - The alert worker also raises the alert, every minute, from the open claim, the last
+      inventory and the last stop of that claim, in case the hook at the stop's end was lost. It
+      does not when the central is held, when the stop was withdrawn (never sent: recovery hold,
+      claim closed), or when an administrator closed the alert of that same stop.
+    - The hour between two stops counts the stops of the same claim that reached the node (or
+      found it busy the whole time). One never delivered does not count: the node is back.
+    - Not detected: a stack removed from the node it left and created again there under the same
+      name (`compose down`, `up`). The claim closes when the key disappears, and the new
+      containers are a new stack (owner question).
 32. **Central restart.** At start, a `restore` parent left `running` waits until its current child
     has a final outcome (Resync or admin close), then takes the failure path of that step with
     reason `central_restarted`. It never moves forward on its own after a restart. The failure path

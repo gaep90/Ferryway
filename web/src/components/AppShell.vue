@@ -137,7 +137,8 @@ watch(
             </DialogClose>
           </div>
           <div class="min-h-0 flex-1 overflow-y-auto">
-            <DrawerNav />
+            <!-- Also for the page already shown: its address does not change. -->
+            <DrawerNav @navigate="drawerOpen = false" />
           </div>
           <div class="border-t border-border p-2">
             <UserMenu />

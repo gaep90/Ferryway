@@ -15,9 +15,6 @@ import type {
 /** Stacks list refresh while the page is visible (design: polling every 5 s). */
 export const STACKS_POLL_MS = 5_000;
 
-/** Interval between status checks of a fast read (inventory, definition read). */
-export const OPERATION_POLL_MS = 2_000;
-
 /** How a unit is labelled: a Compose project, a Portainer stack or a standalone container. */
 export type StackKindLabel = "compose" | "portainer" | "container";
 
@@ -199,24 +196,6 @@ export function diffLineKind(line: string): "add" | "del" | "hunk" | "meta" | "c
   if (line.startsWith("+")) return "add";
   if (line.startsWith("-")) return "del";
   return "ctx";
-}
-
-/** Sizes in the user's language (bytes, kB, MB...). */
-export function formatBytes(bytes: number | null | undefined, locale: string): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return "";
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte"] as const;
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: units[unit],
-    unitDisplay: "short",
-    maximumFractionDigits: unit === 0 ? 0 : 1,
-  }).format(value);
 }
 
 // Portainer (docs/dev/stage4-design.md, "Portainer").

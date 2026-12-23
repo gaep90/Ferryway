@@ -1,0 +1,106 @@
+# Native libraries inside the psycopg-binary wheels (site-packages/psycopg_binary.libs/) that the
+# central image installs. Kept by hand; "./dev notices-collect" fetches a missing text from its
+# address and checks the checksum. Texts: ../texts/<checksum>.txt. How to refresh: deploy/README.md.
+component: psycopg-binary
+version: 3.3.10
+wheel: linux/amd64 af0800674809826be11e4889307d910e8a668debbcf0fbbb5e27d815e2ad1595
+wheel: linux/arm64 53ae3173984643f09f424112f9bda8e43c983cb0aadb87ba810ddcd42956f298
+
+library: PostgreSQL libpq
+  version: 18.7
+  platforms: linux/amd64 linux/arm64
+  files: libpq.so.5
+  licence: PostgreSQL
+  evidence: LIBPQ_VERSION in psycopg 3.3.10 .github/workflows/packages-bin.yml; psycopg.pq.version() is 180007
+  text: COPYRIGHT 3d6af92ff8a4c2cd https://raw.githubusercontent.com/postgres/postgres/REL_18_7/COPYRIGHT
+
+library: OpenSSL
+  version: 3.5.10
+  platforms: linux/amd64 linux/arm64
+  files: libcrypto.so.3 libssl.so.3
+  licence: Apache-2.0
+  evidence: version string in libcrypto
+  text: LICENSE.txt 7d5450cb2d142651 https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.10/LICENSE.txt
+
+library: MIT Kerberos 5
+  version: 1.22.2
+  platforms: linux/amd64 linux/arm64
+  files: libgssapi_krb5.so.2 libk5crypto.so.3 libkrb5.so.3 libkrb5support.so.0 libcom_err.so.3
+  licence: MIT and others, see the text
+  evidence: KRB5_BRAND string in libkrb5
+  text: NOTICE d37fcb886de2ad1c https://raw.githubusercontent.com/krb5/krb5/krb5-1.22.2-final/NOTICE
+
+library: OpenLDAP
+  version: 2.6.16
+  platforms: linux/amd64 linux/arm64
+  files: liblber.so.2 libldap.so.2
+  licence: OLDAP-2.8
+  evidence: ldap_version in psycopg 3.3.10 tools/ci/build_libpq.sh (the files hold no version string)
+  text: LICENSE 310fe25c858a9515 https://raw.githubusercontent.com/openldap/openldap/OPENLDAP_REL_ENG_2_6_16/LICENSE
+  text: COPYRIGHT 5b4dfc20608c4d5d https://raw.githubusercontent.com/openldap/openldap/OPENLDAP_REL_ENG_2_6_16/COPYRIGHT
+
+library: Cyrus SASL
+  version: 2.1.26 (CentOS 2.1.26-24.el7_9)
+  platforms: linux/amd64
+  files: libsasl2.so.3
+  licence: BSD-4-Clause style (Carnegie Mellon University)
+  evidence: SBOM of the wheel; version string in libsasl2
+  text: COPYING 9d6e5d1632140a6c https://raw.githubusercontent.com/cyrusimap/cyrus-sasl/cyrus-sasl-2.1.26/COPYING
+
+library: Cyrus SASL
+  version: 2.1.27 (AlmaLinux 2.1.27-6.el8_5)
+  platforms: linux/arm64
+  files: libsasl2.so.3
+  licence: BSD-4-Clause style (Carnegie Mellon University)
+  evidence: SBOM of the wheel; version string in libsasl2
+  text: COPYING 9d6e5d1632140a6c https://raw.githubusercontent.com/cyrusimap/cyrus-sasl/cyrus-sasl-2.1.27/COPYING
+
+library: keyutils libkeyutils
+  version: 1.5.8 (CentOS 1.5.8-3.el7)
+  platforms: linux/amd64
+  files: libkeyutils.so.1
+  licence: LGPL-2.0-or-later
+  evidence: SBOM of the wheel; version string in the file; licence from the header of keyutils.c
+  text: LICENCE.LGPL 0d15593e3a8ad909 https://git.kernel.org/pub/scm/linux/kernel/git/dhowells/keyutils.git/plain/LICENCE.LGPL?h=v1.5.8
+
+library: keyutils libkeyutils
+  version: 1.5.10 (AlmaLinux 1.5.10-9.el8)
+  platforms: linux/arm64
+  files: libkeyutils.so.1
+  licence: LGPL-2.0-or-later
+  evidence: SBOM of the wheel; version string in the file; licence from the header of keyutils.c
+  text: LICENCE.LGPL 0d15593e3a8ad909 https://git.kernel.org/pub/scm/linux/kernel/git/dhowells/keyutils.git/plain/LICENCE.LGPL?h=v1.5.10
+
+library: e2fsprogs libcom_err
+  version: 1.42.9 (CentOS 1.42.9-19.el7)
+  platforms: linux/amd64
+  files: libcom_err.so.2
+  licence: MIT style (MIT SIPB)
+  evidence: SBOM of the wheel; no licence file of its own, the text is the header of the source file
+  text: com_err.c 873d31d80fa2f930 https://raw.githubusercontent.com/tytso/e2fsprogs/v1.42.9/lib/et/com_err.c
+
+library: e2fsprogs libcom_err
+  version: 1.45.6 (AlmaLinux 1.45.6-7.el8_10)
+  platforms: linux/arm64
+  files: libcom_err.so.2
+  licence: MIT style (MIT SIPB)
+  evidence: SBOM of the wheel; no licence file of its own, the text is the header of the source file
+  text: com_err.c 873d31d80fa2f930 https://raw.githubusercontent.com/tytso/e2fsprogs/v1.45.6/lib/et/com_err.c
+
+library: libxcrypt
+  version: 4.5.2
+  platforms: linux/amd64
+  files: libcrypt.so.1
+  licence: LGPL-2.1-or-later and others, see the text
+  evidence: not in the file nor in the SBOM; LIBXCRYPT_VERSION of the manylinux2014 image 2026.08.04-1 that cibuildwheel 4.2.0 (psycopg 3.3.10 packages-bin.yml) pins
+  text: LICENSING 9144e66d8140feb8 https://raw.githubusercontent.com/besser82/libxcrypt/v4.5.2/LICENSING
+  text: COPYING.LIB dc626520dcd53a22 https://raw.githubusercontent.com/besser82/libxcrypt/v4.5.2/COPYING.LIB
+
+library: libxcrypt
+  version: 4.1.1 (AlmaLinux 4.1.1-6.el8)
+  platforms: linux/arm64
+  files: libcrypt.so.1
+  licence: LGPL-2.1-or-later and others, see the text
+  evidence: SBOM of the wheel
+  text: LICENSING eaa47c6ebef90e31 https://raw.githubusercontent.com/besser82/libxcrypt/v4.1.1/LICENSING
+  text: COPYING.LIB dc626520dcd53a22 https://raw.githubusercontent.com/besser82/libxcrypt/v4.1.1/COPYING.LIB

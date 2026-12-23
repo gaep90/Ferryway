@@ -48,7 +48,7 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   updates are suspended before the stop and restored at the end, else no switch; from Portainer to plain
   Docker the agent recreates the stack and writes no Compose file.
 
-## Routes on a real Portainer (23 Dec, branch `p2-routes`, not merged)
+## Routes on a real Portainer (23 Dec, `p2-routes`, merged)
 Paused on 23 Dec at the owner's request; nothing is running.
 - **Proven in separate runs on 2.45.5 and 2.39.9:** move inside one Portainer with Git polling and
   webhook, rollback, return with the data, Portainer to and from Docker, Docker to Docker, two
@@ -62,6 +62,38 @@ Paused on 23 Dec at the owner's request; nothing is running.
   complete `migration` pass on each line; the touched Python test files together; `web-test`; merge.
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
 
+## Two-pass backup (`hot-pass`, 23 Dec)
+
+Every copy of every stack, databases included, reads the data once with the stack running, then
+stops the stack briefly and copies the differences; only the second pass is a backup (owner
+decisions of 23 Dec). Agent, central, web, manual, migration 0013.
+
+- First pass: `restic backup --force`, tag `fw-kind=hot`, at most 24 h, outside the downtime limit.
+  It is never listed, restored or used as a parent, and the next forget removes it. If it fails
+  the stack is not stopped (new failure code `hot_pass`).
+- Second pass: parent = the last real copy. Everything is read again for a first copy, with the
+  stack's option **Read everything again while stopped** (off by default), when the first pass
+  finds a file changed without a new date, size or inode, and when that comparison fails.
+- Why the hot snapshot is no parent: with restic 0.20.0 a write through a memory map did not move
+  the file's date, and the second pass stored the old content without an error (throwaway
+  volumes, 23 Dec). `go-integration-backup` now copies a file that is being written this way.
+- Speed: measured by the first passes of the node; the fixed 20 MB/s and the wrong calculation
+  (unchanged data counted as sent) are gone. Without a measure the page says so.
+- The comparison after a restore of the central leaves the first passes out (found by the end-to-end
+  run: it called them unknown snapshots).
+- Checked on 23 Dec: linters, agent, web, central on SQLite and PostgreSQL, real restic,
+  `go-integration-backup`, browser end-to-end. API end-to-end passed in parts, not in one run:
+  stages 3 and 4 and the rounds, then faults and restores, then the recovery after its fix.
+- Not checked: a real database under load, a slow remote destination, an older agent or central
+  against this version.
+- Accepted: a file that changes without a sign between the first pass and the stop is copied with
+  its old content; the next copy finds it. The option of the stack closes this.
+- The write grant of a backup now lasts up to a day more; it still ends with the operation.
+- Compatible both ways: an older agent ignores the first pass, an older central does not ask for it.
+- `p2-integration`: its migrations 0013 and 0014 must be renumbered when `main` goes in, and its
+  final migration copy sends no `--parent` when the central gives none, so restic could pick the
+  hot pre-copy by itself; the agent of this branch always names its reference.
+
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
 integrated on `main` (11–13 Dec), with the new sidebar navigation and blue theme. Stage 12
@@ -70,12 +102,20 @@ proofs). The five owner decisions of 11 Dec that change code are merged and revi
 Final runs: SQLite, Go, web, images, e2e and e2e-ui passed on 34fbf19; PostgreSQL and real
 restic passed in full on 7cdb07b after three test-only fixes, now merged.
 The owner decisions of 15 Dec are built and reviewed (16 Dec): "Remove from catalog" for a
-destination that can no longer be reached, "Delete these copies" for the copies a destination
-change left on an old destination, the copy history leaving with an emptied destination, the
-licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
+destination that can no longer be reached (since 17 Dec only once disabled), "Delete these
+copies" for the copies a destination change left on an old destination, the copy history
+leaving with an emptied destination, the licence (AGPL v3, `LICENSE`), and the Python suites in parallel worker processes.
 **Pushed** (16 Dec) after the fix below for starved SQLite write transactions. Also on `main`:
 the brand kit from the owner's designer (`branding/`), the top navigation bar with group menus,
 the Space Grotesk and Inter fonts, the sign-in picture and the access-denied page.
+P1 and P13 proven on the second Portainer line (16 Dec, `v0-portainer239`):
+`FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e` runs stage 4 and the restore on
+Portainer CE and Agent 2.39.9 (latest 2.39 patch) and passed with no product change; the same
+part selector passed on the default 2.45.5.
+Merged into `main` on 22 Dec: `v0-notices`, `v0-portainer239`, `v0-forget-disabled`,
+`v0-p17p18`, `fix-remnant`, `fix-stall`, the fixes of the review of `main` (25 points),
+`v0-bundled-licences` and `v0-restore-step`. Every suite passed (23 Dec, next table); **pushed**
+on 23 Dec.
 
 Phase 2 (migration of a stack between nodes) is built in three tracks (agent, central, web)
 and integrated on the branch `p2-integration`, not yet on `main` (below, "Phase 2
@@ -228,9 +268,10 @@ integration").
 - Owner decisions of 15 Dec built (16 Dec, from `t15-forget`, `t15-oldcopies`, `t15-pyfast`,
   then the review fixes on `main`):
   - **Remove from catalog** (`POST /destinations/{id}/forget`): admin, destination name typed,
-    step-up code, audited (success and every refusal). Only while the destination is disabled or
-    not `ok`, no stack links to it and no work uses it. Its copies (any state), unknown
-    snapshots and repositories leave the catalog; no restic or rclone command runs. The answer
+    step-up code, audited (success and every refusal). Only while the destination is disabled
+    (owner decision of 17 Dec: a failing one is disabled by hand first), no stack links
+    to it and no work uses it. Its copies (any state), unknown snapshots and repositories
+    leave the catalog; no restic or rclone command runs. The answer
     and audit count only copies that were not already forgotten.
   - **Delete these copies** (`POST /stacks/{id}/old-copies/delete`): admin, stack name typed,
     step-up code, audited. Forgets every copy of the stack on an old destination (the
@@ -245,6 +286,15 @@ integration").
   - Licence: AGPL v3 in `LICENSE`, no source headers.
   - Python suites in parallel worker processes (`FW_TEST_WORKERS`, default 4; separate
     databases, port blocks, paths and container names per worker).
+
+- A stack started again on the node it left (22 Dec, `fix-remnant`; stage 10 central design,
+  point 31): the central stops it there again, recreated containers included, and the agent keeps
+  the first hold. If that stop does not succeed (or has no outcome for 1 h), the critical alert
+  `stack_running_on_two_nodes` opens until the stack is seen stopped there or the claim ends.
+  `FW_E2E_PART=restore ./dev e2e` passed on that branch. Open: a stack started by hand can run up
+  to 10 minutes, until the next inventory; the agent stops nothing by itself while the central is
+  unreachable; a stack that moves back to a node where its old containers were removed keeps a
+  stale hold, which refuses backups and in-place stops until the daily prune or an agent restart.
 
 ## Phase 2 integration (16 Dec, branch `p2-integration`)
 - Contract `docs/dev/phase2-design.md` (commit on `p2-contract`), then `p2-agent`, `p2-central`
@@ -382,8 +432,9 @@ integration").
   `stack.remove` stays inside its stack; `restore.stack.check` goes on without the images. Not
   tried: a physical switch, a real host reboot, a node with a system containerd.
 
-## Slowness under load (22 Dec, branch `fix-stall`, merged into `p2-integration` only)
-The waits that ran out on a loaded machine (the "open" stalls below) had these causes:
+## Slowness under load (22 Dec, `fix-stall`)
+The main causes of the waits that ran out on a loaded machine (the "open" stalls below) were
+found; one failure stays unexplained (`test_cancel_before_the_portainer_create_wins`, below):
 
 - **Tests kept old applications alive.** SQLAlchemy caches compiled statements on the mapped
   classes, and the PostgreSQL dialect its reflection queries, per engine; each test makes an
@@ -396,7 +447,9 @@ The waits that ran out on a loaded machine (the "open" stalls below) had these c
   checks now use `read_session`; the queue opens after the `COMMIT`. A session's last use is
   written at most once a minute.
 - **Idle sweeps took the write lock** every few seconds, and Portainer matching before every
-  definition read (product). They read first and write only when there is something to do.
+  definition read (product). They read first and write only when there is something to do. Three
+  places were missed by the branch and fixed after it: the two alert checks of every minute
+  (stacks on two nodes, operations without an outcome) and the look after each check of a plan.
 - **File work on the event loop** (product): the time zone check read about 500 files at each
   call; the key files were synced there. Now read once at start, and written in a thread.
 
@@ -420,7 +473,8 @@ Full runs, 2 workers, 6 busy processes beside them and other work on the machine
 
 - The load was a little lower in the runs after, and part of the gain on SQLite is not the
   product: `/tmp` of the test container is now in memory, so a commit no longer waits for the
-  disk (1229 s of commits before, 61 s after). The product still syncs every commit.
+  disk (1229 s of commits before, 61 s after). The product still syncs every commit. Open: no
+  run after the fixes with `/tmp` on disk, so the product's own share is not measured.
 - The 10 failures before were all waits that ran out. In the failing wait, 5 had a full
   collection of 3.3 to 7.1 s, 3 had only queues at the write lock (5.9 to 17 s in all) and short
   stops of the loop. `test_in_place_data_failure_restarts_the_stack` was the queue's own 5 s limit
@@ -435,7 +489,7 @@ Still open:
   logged it and go on at their next turn. The test passed.
 - Under this load the event loop still stops for up to 1.6 s (CPU shared by about 20 processes).
 - A GET that writes answers 500 (`ReadOnlyTransactionError`): new GET routes must use
-  `write_session` to record something. `v0-notices` conflicts with this branch in `dev`.
+  `write_session` to record something.
 
 ## Merge of the review fixes (23 Dec, `p2-integration`)
 One run on the merged tree, 2 workers, while other suites ran on the machine. No full suites.
@@ -447,6 +501,56 @@ One run on the merged tree, 2 workers, while other suites ran on the machine. No
 | `web-test` | 446 passed. First run after the merge: 3 failed (alert catalog not regenerated, two codes without a text). One early run overlapped `py-lint` and a unit test file |
 | Python: `test_migration_*`, `test_alerts_api`, `test_alerts_service`, `test_restore_integration`, `test_restores` | 269 passed, 2 failed, 4 skipped in 28 min. Both failures were one cause: an alert text (`central_restarted`) for a reason the central never sends. Text removed; the three files with alert tests then gave 84 passed, 2 skipped, and `web-test` (446) and `py-lint` passed again. The 40 s limit in `test_migration_safety.py` was not hit |
 | After the F47 fix: `test_restore_integration`, `test_alerts_*`, `test_migration_review`, `_secrets`, `_defects` | 124 passed, 3 skipped; `web-test` 446 and `py-lint` passed. The other `test_migration_*` files were not run again |
+
+## Merged `main` (22 Dec, 8b09298)
+- py-lint and go-test clean, web-test 289 passed (`mrg-web-test.log`, this tree; the last run on
+  the branch had 288 passed and 1 failed, below); the generated files (notices, `codes.json`,
+  alert catalog) are up to date. Not run on the merged tree: the full Python suites, images, e2e,
+  e2e-ui.
+- The touched Python test files, with the secrets and inventory files (real restic, 2 workers,
+  load 6–10): 281 passed, 2 skipped, 2 failed.
+  - `test_db_engine.py::test_connection_of_a_cancelled_open_is_closed`: a race of the test's own
+    timers (a 0.2 s stop of the loop fails it every time, and the connection is closed one loop turn
+    later). Now driven by events; the file passes.
+  - **Open, cause not proven:** in
+    `test_restores.py::test_lost_portainer_create_waits_before_the_arrival_stop` the first
+    definition read did not arrive within 5 s; nothing measured that run. With the stall probe the
+    test then passed 4 of 4 on `main` (that wait: about 1 s). In turns with `fix-stall`
+    it cost the same (28–38 s on `main`, 29–35 s on `fix-stall`), so the merge did not make it
+    slower. Limit unchanged; `test_restores.py` had no fully green run on the merged tree then.
+  - Same investigation: on the `fix-remnant` branch (22 Dec, 2 workers), 1 failed, 132 passed, 2
+    skipped: `test_restores.py::test_name_conflict_after_a_lost_create_adopts_the_stack`, which
+    passed alone. Cause not recorded. Both tests lose the answer of a Portainer create.
+
+## Final test results (23 Dec)
+One suite at a time on `main` 750da7d, 2 workers for the Python suites. 80fa3b5 on top of it
+changes one web test only.
+
+| Suite | Result | Wall time |
+| --- | --- | --- |
+| py-lint, go-lint, go-test | clean, passed | under 1 min |
+| py-test-restic (every Python test, SQLite, real restic) | 1424 passed, 8 skipped | 28 min 38 s |
+| PostgreSQL, the three restore test files | 123 passed | 11 min 2 s |
+| web-test | 288 passed, 1 failed (below); 289 passed on 80fa3b5 | 1 min 59 s |
+| web-build, images | built locally (not published) | 1 min 48 s |
+| e2e | passed | 35 min 44 s |
+| e2e-ui | passed (every route in English and Italian) | 4 min 20 s |
+| go-it-restore | passed; `recreate with Compose` skipped (needs `FW_IT_COMPOSE`), e2e P13 covers it | 2 min 28 s |
+
+- The web failure was an outdated test: `maintenance.test.ts` expected a lower-case reason, the
+  page capitalises it on purpose.
+- Before the last two merges, on c5f8cc8: py-test (SQLite) 1350 passed, 43 skipped; PostgreSQL in
+  full 1349 passed, 44 skipped. After them only the restore files ran again on PostgreSQL.
+- `test_lost_portainer_create_waits_before_the_arrival_stop` (22 Dec, above) passed in all of
+  these runs. The same symptom (a definition read not delivered within 5 s) came once on the phase
+  2 branch and was then measured (23 Dec, about 700 starts): normally 0.2–0.5 s; with the machine
+  busy with other work once over 5 s, the central progressing all the time and no frame lost. Not
+  the disk flush of SQLite: without it the waits were as long. The helper `tests/agents.py::recv`
+  took a slow central for a lost frame; now it fails when nothing came **and** the dispatcher has
+  nothing left to do (`test_agents_recv.py`). That the failure of 22 Dec had this cause is likely,
+  not proven.
+- Not run: arm64 images, `py-test-data`, `go-it`, `go-integration-backup`, `go-test-race`, the
+  2.39 Portainer line on this tree (passed on 16 Dec), a real power cut during a restore step.
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4
@@ -548,17 +652,87 @@ Failures in the first runs:
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
 ## Next steps
-1. Full suites and e2e on `p2-integration` after the merges of 22 Dec. The Python suites run in parallel since 15 Dec (4 workers:
-   SQLite 12 min, PostgreSQL 13–16 min, real restic 16–18 min, instead of about 50–55 min each).
+1. First instance on a real host, with images built locally: the host is the owner's choice.
+   For phase 2: full suites and e2e on `p2-integration`, once, at the end.
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
-   yet; `master_key_check_due` not built. Acceptance gaps: P1 and P13 on Portainer 2.39.x, P17 collectors and crawl (S11), P18
-   codes from the central (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
+   yet; `master_key_check_due` not built. Acceptance gaps:
+   P17 Python-suite items (write-route crawl, migration flow, Portainer routes, destination
+   change flow, per-stage allow lists); P18 raw-text and pseudo-locale
+   checks (`docs/dev/acceptance-matrix.md`); `./dev acceptance` and `[Pn]` tags.
 3. Agent-written definition in the backup (stage 10 design point 48), and the safety copy's
    downtime-estimate warning (needs size reads).
 4. Restore wizard fields for the SMB, SFTP, FTP and S3 kinds: out of v0 by owner decision of
    11 Dec (folder form only; other kinds mounted on the central).
-5. Stage 12 closing: before a release, the suites not run in the final pass (above) and the
+5. Stage 12 closing: before a release, the suites not run in the pass of 23 Dec (above) and the
    e2e scenarios on the final images.
+
+## Code review: web, then unused code (`review-cleanup`, 23 Dec)
+The whole web app was read. The main defects have a test that failed on the old code; the ones
+fixed without a test are listed last. Main fixes:
+- Stack settings: a typed downtime limit or health time was put back to the saved value at every
+  refresh (5 s). The Backups tab and the Destinations page kept an unattended session signed in.
+- Retention: a stack with its own rules opened as "installation default", so Save removed them.
+- Destinations: a refused save emptied the form and hid the reason; the new host key of an SFTP
+  server installed again can be accepted (the manual already promised it); a repository that is
+  missing, unreachable or with another password was shown as ready.
+- Restore: the wizard locks the items during the checks, shows refusals, notices checks older than
+  30 minutes and asks again for warnings after new checks; the restore page can forget what was
+  left on the original node and close a node operation whose outcome is unknown.
+- Activity keeps rows pushed off the first page; refused cancel or delete of a round is visible;
+  sizes use one unit (decimal) on every page.
+- Without a test of their own: preview and definition answers out of order, double clicks on
+  repository maintenance, old messages cleared, seconds of a destination test, rounds of a stack
+  read again after an error, a refused default retention shown in its dialog, the reason why a
+  node cannot be chosen for a restore.
+Removed: 22 names of the central nothing uses, 25 texts nothing shows, duplicated web helpers.
+Kept on purpose: the alerts planned below, the table reserved for OIDC, `GET /schedule-runs`.
+
+| Suite (branch, 23 Dec) | Result |
+| --- | --- |
+| py-lint, go-lint, go-test, web-build | clean, passed |
+| web-test | 319 passed |
+| py-test (SQLite) | 1388 passed, 43 skipped |
+| PostgreSQL, every test | 1387 passed, 44 skipped |
+| e2e-ui | passed (every route in English and Italian) |
+
+Not run: py-test-restic, e2e, go-it-restore (no change to what they cover except removed helpers).
+Not reviewed line by line: the central and the agent, searched for unused code only.
+Open: the last error of a Portainer instance is shown in English in the Italian pages. The phase 2
+branches have the same web defects until `main` is merged into them.
+
+## Interrupted restore steps (`v0-restore-step`, 22 Dec)
+An error or a central restart at the end or the beginning of a step no longer repeats it, forgets
+it, skips a volume, loses the safety copy or leaves the stack stopped with no alert. 23 tests in
+`test_restore_steps.py`; the cases that were defects failed on the old code. Not tried with a real
+process kill. Open: a step whose result can never be stored is tried again every 2 s with no alert.
+
+## P17/P18 closing (`v0-p17p18`, 16 and 22 Dec)
+- P17 e2e (S11, `tests/e2e/sweep.py`): inspects of service containers (polled while they
+  live) and agents, agent state volumes (journal entries and log spools included), SFTP
+  repository metadata, GET crawl as admin and observer; definition canaries in both stacks the
+  P13 restores move (arrival checked); browser DOM, field values and storages after the wizards
+  and dialogs of the browser test. No leak found.
+- P18: `./dev ui-codes` → `web/src/i18n/codes.json` (70 namespaces, 757 codes, every API error
+  code included) from the central's and the agent's source, checked code by code against both
+  catalogs; Italian-equal-to-English check with an allow list. Texts written for the codes
+  without one: operation failure reasons, restore refusals, backup warnings, the node's refusals
+  in the restore checks, service, repository, Portainer and catalog copy errors, ping
+  `http_<status>`.
+- Vitest per-test budget raised from 5 s to 15 s: two tests (2–3.3 s alone) went over 5 s on
+  the shared machine at load 15–19.
+- Full `./dev e2e` runs: 16 Dec, first failed at the crawl (a bug of the crawl, fixed), second
+  failed at the revocation check (over 2 s: the revoke request alone took over 3 s on the
+  loaded machine; budget unchanged, the check now reports the two times), third cut at P13 when
+  the work stopped. 22 Dec: passed on 5f7b566 (43 min; 57 GET routes, 86 service containers,
+  108 state files, 1502 answers).
+- 22 Dec, same commit: `./dev e2e-ui` passed; `test_ui_codes.py` and `test_alerts_service.py`
+  52 passed; py-lint clean. The full Python suites were not run.
+- web-test, 22 Dec, two runs on the same `web/` tree: 289 passed; later, at load 28 on 6 CPUs
+  (a stall test of another branch keeps every CPU busy), 288 passed and 1 failed: alerts
+  "keeps older pages when the list refreshes in the background" went over the 15 s budget.
+  Alone at load 27 it passed in 5.3 s, 3.2 s of it CPU, spent rendering the 50 and 80 alert
+  cards: no step waits on anything, the time is CPU it did not get. Budget not widened again.
+  Open: the test's own cost (3.2 s of CPU), so it can miss the budget again under such load.
 
 ## Owner questions (defaults adopted, 14–22 Dec)
 Questions 1–3 of 15 Dec are decided (owner decisions of 15 Dec): the inherited in-place
@@ -572,11 +746,32 @@ New (16 Dec):
    the prune when no live copy and no unknown snapshot is left there.
 2. "Delete these copies" on a disabled or failing old destination: the API refuses it before
    the step-up code is spent (and the job checks again before rclone or restic), pointing to
-   "Remove from catalog". Default: refused. Alternative: run it anyway.
+   "Remove from catalog" (a failing one is disabled first). Default: refused.
+   Alternative: run it anyway.
+3. Italian interface: technical terms kept in English (Backup, Log, Repository, Container,
+   Database, Stack, Server, Host, Bucket, Password, "Web app", "Prune" as the name of
+   restic's command). Default: kept (listed in `i18n-untranslated.test.ts`). Alternative:
+   Italian words for some (for example "App web", "Pulizia definitiva").
 
 New (22 Dec):
-3. The last use of a web session is written at most once a minute, so the 30-minute idle end can
+9. The last use of a web session is written at most once a minute, so the 30-minute idle end can
    come up to a minute early, never late. Default: accepted.
+10. A moved stack that runs again on the old node while the central is unreachable: the central
+    stops it at the reconnection. Default: the agent does not stop it by itself.
+11. After a failed or interrupted stop on the old node, the next try comes after 1 h, with the
+    critical alert open. Default: kept at 1 h.
+12. `stack_running_on_two_nodes` is a critical event the specification's table does not have.
+    Default: added.
+13. Disabling a destination no longer checks its saved settings again, so one whose settings are no
+    longer valid can still be disabled and removed. Default: accepted (edits and re-enabling check).
+14. A stack removed from the node it left and created again there under the same name (`compose
+    down`, then `up`) counts as a new stack: no alert that it runs on two nodes. Default proposed:
+    a critical alert, no automatic stop (it may be wanted). Not built.
+15. The Go libraries inside restic, rclone and Docker Compose: declared as not listed. Default: add
+    the list and the licence texts before publishing the images.
+16. An operation the node refuses as busy for 30 minutes (a stop on the old node, the checks of a
+    restore plan, "start anyway") fails with `node_busy`. Default: 30 minutes, the limit already
+    used for the node's lock.
 
 Still open from 14–15 Dec:
 4. A `missing` copy row, and an unknown snapshot still listed even if acknowledged, block the
@@ -592,6 +787,15 @@ Still open from 14–15 Dec:
    decC 1–13).
 
 ## Before version 0 (repo goes public)
+- Third-party notices built (16 Dec, `v0-notices`): `THIRD-PARTY-NOTICES.md`
+  generated by `./dev notices` from the lock files, stale check in `./dev test`; licence texts
+  of restic, rclone, Compose (`deploy/licenses/`), of the npm packages and of the Go modules
+  inside both images (`/usr/share/doc/ferryway/`). Libraries
+  inside restic, rclone, Compose and the `psycopg-binary`, `cryptography` and
+  `argon2-cffi-bindings` wheels listed with their texts in both images (22 Dec,
+  `v0-bundled-licences`; `./dev notices-collect` after a version bump). Open, declared in the
+  notices: texts of the Rust crates in `cryptography` and `pydantic-core` (their SBOMs name them)
+  and of the code bundled in CPython (Expat, libmpdec, HACL*); pip is only pointed to.
 - README, `docs/` (architecture, security, recovery), user manual, installation guide. Written
   stage by stage, final pass in stage 12.
 - Landing-page content and graphics brief: local only, never pushed.
@@ -650,6 +854,11 @@ Still open from 14–15 Dec:
   `./dev go-it-restore` skips the Compose recreate check unless `FW_IT_COMPOSE` is set.
 - Web: one 990 kB JavaScript chunk (code splitting later); npm warns that the indirect
   dependency `glob@13.0.7` is deprecated.
+- `./dev py-test` (16 Dec, branch `v0-notices`, 2 workers, host load 10–12): one failure of
+  `test_backup.py::test_reused_snapshot_id_is_not_recorded`: the second manual backup was
+  accepted (202) but not sent to the fake agent within the 5 s frame timeout (no "sent to
+  node" line). Not reproduced: alone 3 of 3 passed, `test_backup.py` with 2 workers passed.
+  Cause not established (no lost wake-up found in the dispatch path).
 - Alert events without a row in the specification: `catalog_copy_failed` and
   `recovery_hold` (severity high by default); destination down, repository missing and password mismatch only surface as
   `backup_failed` / `catalog_copy_failed` (owner questions).

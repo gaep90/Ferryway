@@ -42,11 +42,18 @@ const testing = ref(false);
 const formError = ref("");
 const trustKey = ref(false);
 const awaitingStepUp = ref(false);
+/** The form comes back after the code dialog: what was typed stays, with the reason. */
+let returning = false;
+/** "Forget this key": the server was installed again and shows a new key to confirm. */
+const newKey = ref(false);
 const saved = ref(false);
 const stepUpOpen = ref(false);
 
 const editing = computed(() => props.destination);
-const stored = computed(() => editing.value?.secrets_set ?? {});
+/** The settings must pass the test first: a new destination, or a server with a new key. */
+const mustTest = computed(() => !editing.value || newKey.value);
+// Stored secrets go only to the server they were entered for: with a new key, enter them again.
+const stored = computed(() => (newKey.value ? {} : editing.value?.secrets_set ?? {}));
 
 function reset() {
   Object.assign(form, editing.value ? formOf(editing.value) : emptyForm());
@@ -55,10 +62,18 @@ function reset() {
   testedBody.value = "";
   formError.value = "";
   trustKey.value = false;
+  newKey.value = false;
+}
+
+function forgetKey() {
+  newKey.value = true;
+  form.hostKeys = "";
+  void runTest();
 }
 
 watch(open, (isOpen) => {
-  if (isOpen && !awaitingStepUp.value) reset();
+  if (isOpen && !awaitingStepUp.value && !returning) reset();
+  if (isOpen) returning = false;
   // Closed by the user (not for the step-up): drop everything typed, secrets included.
   if (!isOpen && !awaitingStepUp.value) forgetSecrets(form);
 });
@@ -82,7 +97,7 @@ const defaultPort = computed(() => {
 const remoteKind = computed(() => ["smb", "sftp", "ftp"].includes(form.kind));
 const bodyKey = computed(() => JSON.stringify(formBody(form)));
 const testedOk = computed(() => testResult.value?.ok === true && testedBody.value === bodyKey.value);
-const presentedKey = computed(() => (form.kind === "sftp" && !editing.value ? testResult.value?.host_key ?? null : null));
+const presentedKey = computed(() => (form.kind === "sftp" && mustTest.value ? testResult.value?.host_key ?? null : null));
 const pinnedFingerprint = computed(() => {
   const d = editing.value;
   if (!d || d.kind !== "sftp") return "";
@@ -106,7 +121,7 @@ async function runTest() {
   trustKey.value = false;
   const body = formBody(form);
   // A key presented by the server is never sent back unconfirmed.
-  if (form.kind === "sftp" && !editing.value) delete body.params.host_keys;
+  if (form.kind === "sftp" && mustTest.value) delete body.params.host_keys;
   try {
     testResult.value = await destinationsApi.testForm(body);
     testedBody.value = JSON.stringify(formBody(form));
@@ -124,7 +139,7 @@ watch(trustKey, (trusted) => {
 });
 
 const canSave = computed(() => {
-  if (editing.value) return true;
+  if (!mustTest.value) return true;
   if (!testedOk.value) return false;
   if (form.kind === "sftp" && !form.hostKeys) return false;
   return true;
@@ -178,6 +193,7 @@ watch(stepUpOpen, (isOpen) => {
     saved.value = false;
     emit("saved", editing.value ? t("destinations.form.updated", { name }) : t("destinations.form.added", { name }));
   } else {
+    returning = true;
     open.value = true;
   }
 });
@@ -354,12 +370,13 @@ watch(stepUpOpen, (isOpen) => {
         data-testid="dest-root"
       />
 
-      <p v-if="editing && pinnedFingerprint" class="flex items-center gap-2 text-sm" data-testid="dest-pinned">
+      <div v-if="editing && pinnedFingerprint && !newKey" class="flex flex-wrap items-center gap-2 text-sm" data-testid="dest-pinned">
         <KeyRound class="size-4 text-muted-foreground" aria-hidden="true" />
         <span class="font-mono text-xs break-all">{{ t("destinations.form.hostKey.pinned", { fingerprint: pinnedFingerprint }) }}</span>
-      </p>
+        <UiButton variant="secondary" size="sm" data-testid="dest-host-key-reset" @click="forgetKey">{{ t("destinations.form.hostKey.reset") }}</UiButton>
+      </div>
 
-      <div v-if="!editing" class="space-y-3">
+      <div v-if="mustTest" class="space-y-3">
         <UiButton variant="secondary" :loading="testing" data-testid="dest-test" @click="runTest">
           <Cable class="size-4" aria-hidden="true" />
           {{ t("destinations.form.test") }}

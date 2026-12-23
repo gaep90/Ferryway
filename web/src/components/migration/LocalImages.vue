@@ -3,7 +3,7 @@
 // the services that use each. The row's accept tick is the "copy these images" decision.
 import { useI18n } from "vue-i18n";
 import { useLocale } from "@/i18n";
-import { formatBytes } from "@/lib/destinations";
+import { formatBytes } from "@/lib/format";
 import type { ImageItem } from "@/lib/migrations";
 
 defineProps<{ items: ImageItem[] }>();

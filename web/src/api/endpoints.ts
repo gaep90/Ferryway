@@ -276,7 +276,8 @@ export const backupApi = {
     request<BackupCopy[]>("GET", `${stackPath(stackId)}/copies`, { background: opts.background }),
   downtime: (stackId: string, opts: { background?: boolean } = {}) =>
     request<BackupDowntime[]>("GET", `${stackPath(stackId)}/downtime`, { background: opts.background }),
-  estimate: (stackId: string) => request<BackupEstimate>("GET", `${stackPath(stackId)}/estimate`),
+  estimate: (stackId: string, opts: { background?: boolean } = {}) =>
+    request<BackupEstimate>("GET", `${stackPath(stackId)}/estimate`, { background: opts.background }),
   saveSettings: (stackId: string, settings: BackupSettings) =>
     request<BackupSettings>("PUT", `${stackPath(stackId)}/backup-settings`, { body: settings }),
 };

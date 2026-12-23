@@ -52,7 +52,7 @@ echo "pytest workers: $w" >&2'
 # /tmp (the tests' SQLite files and repositories) is in memory, like the PostgreSQL of py-test-pg:
 # every commit is an fsync, and suites sharing one disk made each other wait up to a second for it.
 cmd_py_test() { PY_ARGS+=(--tmpfs /tmp:exec); py "uv sync --frozen --extra dev -q && $PY_WORKERS && uv run --frozen pytest -q \$xdist ${*:-}"; }
-cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e && uv run --frozen ruff format --check src tests ../tests/e2e && uv run --frozen mypy src"; }
+cmd_py_lint() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format --check src tests ../tests/e2e ../tools/notices && uv run --frozen mypy src ../tools/notices"; }
 # Run the Python tests against a throwaway PostgreSQL on a private network (removed afterwards).
 cmd_py_test_pg() {
   local id net pg pw
@@ -97,7 +97,7 @@ cmd_py_migration() {
   PY_ARGS=(-e "FERRYWAY_MIGRATION_MESSAGE=$1")
   py 'uv sync --frozen --extra dev -q && uv run --frozen python -m ferryway_central.db.migrate revision "$FERRYWAY_MIGRATION_MESSAGE"'
 }
-cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e && uv run --frozen ruff format src tests ../tests/e2e"; }
+cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format src tests ../tests/e2e ../tools/notices"; }
 
 cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
 # /tmp in memory as in py-test: the journals sync every write, and with several suites on one disk
@@ -321,7 +321,8 @@ cmd_images() {
 # removed at the end, also on failure or interrupt (FW_E2E_PREFIX=<prefix> replaces "fw-e2e", to
 # tell apart the objects of checkouts that run at the same time). FW_E2E_PART=stage4 skips the stage 3 checks,
 # FW_E2E_PART=backup skips stages 3 and 4, rounds and restore also run only that part of the
-# backup test (development only).
+# backup test, portainer runs stage 4 and the restore only (development only).
+# FW_PORTAINER_VERSION=2.39 (or 2.45, the default, or an exact tag) picks the Portainer line.
 e2e_cleanup() { # e2e_cleanup <project>
   local p=$1
   docker rm -f "$p-runner" >/dev/null 2>&1 || true
@@ -335,6 +336,9 @@ e2e_cleanup() { # e2e_cleanup <project>
 }
 e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   local p sock
+  # FW_E2E_PREFIX (default fw-e2e, must start with it) names the run, for jobs that share the
+  # host's engine: fw-e2e-wa7 gives fw-e2e-wa7-<pid>-<n>-*.
+  case "${FW_E2E_PREFIX:-fw-e2e}" in fw-e2e|fw-e2e-[a-z0-9]*) ;; *) echo "FW_E2E_PREFIX must start with fw-e2e-" >&2; return 1;; esac
   p="${FW_E2E_PREFIX:-fw-e2e}-$$-$RANDOM"
   sock=/var/run/docker.sock
   # shellcheck disable=SC2064
@@ -531,6 +535,52 @@ cmd_py_test_pg_named() {
 # channel messages. Generated and committed; a web test fails when it is out of date.
 cmd_alerts_catalog() { node_ "node scripts/export-alert-catalog.mjs ../central/src/ferryway_central/notify/catalog.json"; }
 
+# Codes the central and the agent send that the web interface turns into text (P18), read from
+# the source (central/tests/ui_codes.py) into web/src/i18n/codes.json. Generated and committed;
+# central/tests/test_ui_codes.py fails when it is out of date, web/src/__tests__/codes.test.ts
+# when a code has no message in a catalog.
+cmd_ui_codes() { py "uv sync --frozen --extra dev -q && uv run --frozen python -m tests.ui_codes"; }
+
+
+# Third-party notices (stage 12 design item 18): THIRD-PARTY-NOTICES.md regenerated from
+# central/uv.lock, the go.mod files, web/package-lock.json and the tool pins in deploy/, with the
+# licence texts of deploy/licenses/. Committed; central/tests/test_third_party_notices.py (and
+# ./dev notices-check) fails when it is stale.
+cmd_notices() {
+  for m in $GO_MODULES; do go_ "cd $m && go mod download"; done
+  py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --go-modcache /src/.cache/go-mod"
+}
+# The Go modules inside the pinned restic, rclone and Compose programs, both architectures, with
+# their licence texts: deploy/licenses/<tool>-<version>/MODULES and deploy/licenses/texts/. To run
+# (network, about 3 GB in .cache/notices-collect, removed at the end) after a version bump, then
+# ./dev notices. The programs are read, never run.
+cmd_notices_collect() {
+  local d=.cache/notices-collect c="${NAMED_PREFIX:-fw-bin}-notices-$$" tool image path arch digest
+  rm -rf "$d"; mkdir -p "$d"
+  while read -r tool image path; do
+    for arch in amd64 arm64; do
+      digest=$(docker buildx imagetools inspect "$image" --format \
+        '{{range .Manifest.Manifests}}{{.Platform.OS}}/{{.Platform.Architecture}} {{.Digest}}{{"\n"}}{{end}}' \
+        | awk -v p="linux/$arch" '$1 == p && !n++ { print $2 }')
+      [ -n "$digest" ] || { echo "$image: no linux/$arch image" >&2; return 1; }
+      echo "$image $digest" > "$d/$tool-$arch.image"
+      docker create --quiet --platform "linux/$arch" --name "$c" "${image%%:*}@$digest" none >/dev/null
+      docker cp -q "$c:$path" "$d/$tool-$arch" || { docker rm "$c" >/dev/null; return 1; }
+      docker rm "$c" >/dev/null
+    done
+  done <<EOF
+restic restic/restic:$(sed -n 's/^ARG RESTIC_VERSION=//p' deploy/agent/Dockerfile) /usr/bin/restic
+rclone $(sed -n 's/^COPY --from=\(rclone[^ ]*\) .*/\1/p' deploy/central/Dockerfile) /usr/local/bin/rclone
+compose docker/compose-bin:$(sed -n 's/^ARG COMPOSE_VERSION=//p' deploy/agent/Dockerfile) /docker-compose
+EOF
+  go_ "cd /src/$d; export GOMODCACHE=/src/$d/mod
+    for f in *.image; do go version -m \"\${f%.image}\" > \"\${f%.image}.txt\"; done
+    awk -F'\t' '\$2 == \"dep\" || \$2 == \"=>\" { print \$3 \"@\" \$4 }' *.txt | sort -u > modules
+    cd /tmp; xargs -n 40 go mod download < /src/$d/modules"
+  py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --collect /src/$d"
+  rm -rf "$d"
+}
+cmd_notices_check() { py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --check"; }
 
 cmd_test() { cmd_py_test; cmd_go_test; cmd_web_test; }
 cmd_lint() { cmd_py_lint; cmd_go_lint; }

@@ -41,6 +41,9 @@ func validateStackStop(op *agentv1.Operation) error {
 	default:
 		return invalid("invalid hold purpose")
 	}
+	if p.GetKeepStopped() && p.GetPurpose() != agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE {
+		return invalid("keep_stopped needs a relocate stop")
+	}
 	if len(p.GetStackId()) > maxOperationIDLen {
 		return invalid("invalid stack id")
 	}
@@ -276,10 +279,14 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_STACK_UNKNOWN, p.GetStackKey())
 	}
 	if other, oh := e.activeHold(p.GetStackKey()); other != nil && other.OperationID != r.id {
-		if relocate && oh.Purpose == purposeRelocate && oh.State == holdHeld {
+		if relocate && oh.Purpose == purposeRelocate && (oh.State == holdHeld || oh.leftStopping()) {
+			e.journalStart(r.id, TypeStackStop, st.Key)
 			return e.stopHeldAgain(ctx, r, p, st, other, oh)
 		}
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_HELD, "")
+	}
+	if p.GetKeepStopped() {
+		return e.stopRemnant(ctx, r, p, st)
 	}
 	h := &holdRecord{Purpose: purposeName(p.GetPurpose()), State: holdStopping, IdleTimeoutS: p.GetHoldIdleTimeoutS(),
 		Containers: e.holdContainers(st), Volumes: stackVolumes(st, nil), PolicyNo: p.GetSetRestartPolicyNo()}
