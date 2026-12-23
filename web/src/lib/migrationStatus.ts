@@ -2,7 +2,7 @@
 // where the stack is and whether it runs, and what the user can do next. Pure (keys and
 // parameters only), so every state is checked in a unit test. The buttons themselves follow the
 // central's `can` flags, never this text.
-import { failureKey, originStartFailed, readiness, returnedWithoutNew, returnUndoing, situationOf, type MigrationDetail, type Tone } from "@/lib/migrations";
+import { BLOCKED_BY, failureKey, originStartFailed, readiness, returnedWithoutNew, returnUndoing, situationOf, stoppedOnBoth, type MigrationDetail, type Tone } from "@/lib/migrations";
 
 export interface Line {
   key: string;
@@ -107,10 +107,12 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
         // Without a known outcome of the stop on the old node nothing was created on the new one.
         m.can.start_origin_lost
           ? [line("lostWait"), line("lostRestart")]
-          : m.failure_reason === "origin_stop_unknown"
+          : stoppedOnBoth(m) || ["origin_stop_unknown", "origin_stop_failed"].includes(m.failure_reason ?? "")
             ? [line("startOldNow")]
-            : [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
-        reason,
+            : m.blocked_by === "portainer_stack_left"
+              ? [line("removeInPortainer"), line("startOld")]
+              : [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
+        (BLOCKED_BY as readonly string[]).includes(m.blocked_by ?? "") ? { key: `migration.blockedBy.${m.blocked_by}`, params: names } : stoppedOnBoth(m) ? null : reason,
       );
     case "pending_confirmation":
       if (m.can.return_lost) return out("danger", "arrivalLost", [line("arrivalLostHelp"), ...switchedAt], [line("lostWait"), line("lostRestart")]);

@@ -160,6 +160,8 @@ export interface MigrationDetail extends MigrationSummary {
   /** Whether the last start on the old node (undo, return, "start on the old node") left the stack
    * healthy; null or absent when there was none, or when the central does not say. */
   origin_healthy?: boolean | null;
+  /** Only in `rollback_failed`: one of `BLOCKED_BY`, or null (also once "stop it again" worked). */
+  blocked_by?: string | null;
   /** The same for the new node (switch, way back of a return, "start it again" there). */
   arrival_healthy?: boolean | null;
   /** The old node's data after a return: written in part, or brought back. */
@@ -236,6 +238,7 @@ export const FAILURE_REASONS = [
   "address_probe_failed",
   "recreate_failed",
   "portainer_unavailable",
+  "portainer_ambiguous",
   "not_healthy",
   "rollback_blocked",
   "portainer_deploy_unknown",
@@ -267,6 +270,10 @@ export const FAILURE_REASONS = [
   "origin_key_taken",
   "remove_failed",
 ] as const;
+
+/** What keeps the old stack stopped after an undo that could not end (`blocked_by`), each with its
+ * text `migration.blockedBy.<code>`. */
+export const BLOCKED_BY = ["arrival_running", "arrival_stop_failed", "portainer_deploying", "portainer_stack_left", "origin_stop_unknown", "origin_stop_failed"] as const;
 
 /** Why one operation on a node failed (`children[].failure_reason`): the agent's failure enums
  * of phase 2 and of the restore operations a migration reuses, lower case, and the codes the
@@ -328,6 +335,7 @@ export const CHILD_FAILURES = [
   "hold_not_found",
   "held",
   // The central: never sent, refused by the node, or closed by hand.
+  "portainer_other_instance",
   "agent_outdated",
   "central_restarted",
   "closed_by_admin",
@@ -554,16 +562,24 @@ export function arrivalStopState(m: Pick<MigrationDetail, "children" | "to_node_
   return last ? childState(last.state) : null;
 }
 
+/** An undo that could not end, whose stop on the new node was then repeated and worked: nothing
+ * keeps the old stack stopped any more. */
+export const stoppedOnBoth = (m: Pick<MigrationDetail, "state" | "failure_reason" | "blocked_by">): boolean =>
+  m.state === "rollback_failed" && m.failure_reason === "rollback_blocked" && m.blocked_by === null;
+
 /** Where the stack is and whether it runs, for the line that opens the page. `null`: the page
  * cannot tell (the stack or a node is gone). */
-export type Situation = "onOld" | "offOld" | "onNew" | "down" | "unsure" | "unsureOld" | null;
+export type Situation = "onOld" | "offOld" | "onNew" | "down" | "unsure" | "unsureOld" | "partNew" | "partOld" | null;
 export function situationOf(m: MigrationDetail): Situation {
   const step = (name: string) => m.steps.find((s) => s.name === name)?.state ?? "pending";
   const old = m.checks.some((r) => r.check === "stack_running" && r.outcome === "not_running") ? "offOld" : "onOld";
   switch (m.state) {
     case "rollback_failed":
       // The stop on the old node is what has no outcome: nothing was created on the new one yet.
-      return m.failure_reason === "origin_stop_unknown" ? "unsureOld" : "unsure";
+      if (m.failure_reason === "origin_stop_unknown") return "unsureOld";
+      if (m.blocked_by === "origin_stop_failed") return "partOld";
+      if (m.blocked_by === "arrival_running") return "partNew";
+      return stoppedOnBoth(m) ? "down" : "unsure";
     case "rolling_back":
       return m.stopped_at ? "down" : old;
     case "switching":

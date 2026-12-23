@@ -131,19 +131,6 @@ def _uuid(text: Any) -> UUID | None:
         return None
 
 
-def _with_parent(
-    spec: pb.RestoreNetworkCreateParams, iface: str | None
-) -> pb.RestoreNetworkCreateParams:
-    """The user's interface choice for a macvlan/ipvlan parent; the VLAN suffix is kept."""
-    out = pb.RestoreNetworkCreateParams()
-    out.CopyFrom(spec)
-    parent = out.options.get("parent")
-    if iface and parent:
-        _base, dot, vlan = parent.partition(".")
-        out.options["parent"] = f"{iface}.{vlan}" if dot else iface
-    return out
-
-
 def _ports(desc: dict[str, Any]) -> list[dict[str, Any]]:
     """Published host ports of the definition, with their host address."""
     out: set[tuple[str, int, str]] = set()
@@ -2218,6 +2205,14 @@ class MigrationService(ChildLifecycle):
             assert parent is not None
             copy = await db.get(BackupCopy, mig.source_copy_id) if mig.source_copy_id else None
             version = await bundles.latest(db, mig.stack_id)
+            data = await db.scalar(
+                select(OperationStep).where(
+                    OperationStep.operation_id == parent.id, OperationStep.name == "data"
+                )
+            )
+            data_ms = None
+            if data is not None and data.started_at and data.finished_at:
+                data_ms = int((data.finished_at - data.started_at).total_seconds() * 1000)
             precopy = {
                 "copy_id": str(copy.id) if copy else None,
                 "copy_time": copy.snapshot_time.isoformat()
@@ -2226,6 +2221,8 @@ class MigrationService(ChildLifecycle):
                 "hot": bool(copy and copy.hot),
                 "finished_at": now.isoformat(),
                 "duration_ms": int((now - (parent.started_at or now)).total_seconds() * 1000),
+                # The switch does this step again with the stack stopped: the page's estimate.
+                "data_ms": data_ms,
                 "definition_version_id": str(version.id) if version else None,
                 "items": mp.item_keys(mig.items),
             }
@@ -3494,11 +3491,12 @@ class MigrationService(ChildLifecycle):
                 await self._goto(db, mig, "close", done="remove")
             await db.commit()
         if not ok:
-            await self._fail(
-                mid,
-                "remnant_running" if failure_code(res) == "running" else "failed",
-                step="remove",
-            )
+            reason = "failed"
+            if failure_code(res) == "running":
+                reason = "remnant_running"
+            elif any(o["reason"] == "remove_failed" for o in objects):
+                reason = "remove_failed"
+            await self._fail(mid, reason, step="remove")
 
     async def _cleanup_close(self, mid: UUID) -> bool:
         now = utcnow()
@@ -4301,9 +4299,11 @@ class MigrationService(ChildLifecycle):
             if spec is None:
                 return None
             parents = (mig.choices or {}).get("macvlan_parents") or {}
-            frame.restore_network_create.CopyFrom(
-                _with_parent(spec, parents.get(str(params.get("network"))))
-            )
+            facts = (mig.preflight or {}).get("facts") or {}
+            spec = specs.with_parent(spec, parents.get(spec.name), facts.get("arrival"))
+            if spec is None:
+                return None
+            frame.restore_network_create.CopyFrom(spec)
         elif t == rm.TYPE_DATA:
             frame.restore_data.CopyFrom(
                 pb.RestoreDataParams(

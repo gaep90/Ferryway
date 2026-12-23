@@ -137,7 +137,9 @@ If the stack does not come up again on the new node after a failed return, the p
 **Start the stack on {new node}**.
 
 The stack on the new node stays stopped and intact. **Remove what was left on {new node}**
-(typed name and code) deletes its Portainer stack, containers and volumes there.
+(typed name and code) deletes its Portainer stack, containers and volumes there. When Portainer does
+not delete its stack, nothing is removed and the page says why; when the node now belongs to another
+Portainer, delete the stack in the previous one by hand.
 
 ## When a node is lost
 

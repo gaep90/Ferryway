@@ -134,7 +134,7 @@ const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> =
     items_changed: "errors.migrationItemsChanged",
     arrival_restart_policy: "errors.migrationArrivalRestartPolicy",
     portainer_deploying: "errors.migrationPortainerDeploying",
-    portainer_unavailable: "errors.migrationPortainerUnavailable",
+    portainer_other_instance: "errors.migrationPortainerOtherInstance",
   },
 };
 

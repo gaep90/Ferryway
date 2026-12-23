@@ -11,7 +11,7 @@ from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import plan as mp
-from ferryway_central.migration.service import _with_parent
+from ferryway_central.migration.specs import with_parent
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 
 NOW = datetime(2026, 12, 16, 10, 0, tzinfo=UTC)
@@ -129,8 +129,8 @@ def test_an_image_pinned_by_digest_is_never_copied() -> None:
     ref = "registry.example.test/team/web@sha256:" + "a" * 64
     source = {**SOURCE, "images": [dict(SOURCE["images"][0], reference=ref)]}
     for state, outcome, level in (
-        ({"availability": "not_pullable"}, "unavailable", "red"),
-        ({"availability": "registry_unreachable"}, "unavailable", "red"),
+        ({"availability": "not_pullable"}, "digest_unavailable", "red"),
+        ({"availability": "registry_unreachable"}, "digest_unavailable", "red"),
         ({"availability": "pullable"}, "pullable", "green"),
         # A digest names one content only: the image on the arrival node is the same one.
         ({"availability": "not_pullable", "present": True}, "present", "green"),
@@ -144,10 +144,11 @@ def test_an_image_pinned_by_digest_is_never_copied() -> None:
 
 def test_the_network_is_created_on_the_parent_the_agent_checked() -> None:
     """F19: the rule about VLAN numbers is the agent's; its answer goes into the create."""
-    spec = pb.RestoreNetworkCreateParams(name="lan", driver="macvlan", options={"parent": "eth0.50"})
+    options = {"parent": "eth0.50"}
+    spec = pb.RestoreNetworkCreateParams(name="lan", driver="macvlan", options=options)
     facts = arrival(networks=[{"name": "lan", "parent": "enp3s0.50"}])
     for choice in ("enp3s0", "enp3s0.50"):
-        got = _with_parent(spec, choice)
+        got = with_parent(spec, choice, facts)
         assert got is not None and got.options["parent"] == "enp3s0.50"
     assert spec.options["parent"] == "eth0.50"
     got = with_parent(spec, None, facts)
@@ -195,6 +196,9 @@ def test_networks_macvlan_and_choices() -> None:
     )
     assert rows["macvlan.chosen"]["level"] == "green"
     assert rows["macvlan.addresses_kept"]["level"] == "green"
+    assert rows["macvlan.addresses_kept"]["params"]["items"] == [
+        {"network": "lan", "ips": ["192.0.2.20"]}
+    ]
     no_probe = [dict(chosen[0], addresses_probeable=False)]
     rows = rows_of({"source": SOURCE, "arrival": arrival(networks=no_probe)})
     assert rows["macvlan.not_probeable"]["level"] == "yellow"
@@ -216,12 +220,16 @@ def test_an_item_without_a_size_is_never_enough_space() -> None:
     ]
     facts = {"source": source, "arrival": arrival(filesystems=[dict(fs, measured=True)])}
     rows = rows_of({**facts, "items": items})
-    assert rows["disk.size_unknown"]["level"] == "yellow"
-    assert rows["disk.size_unknown"]["params"]["items"] == ["volume:v"]
+    assert rows["disk.unknown"]["level"] == "yellow"
+    assert rows["disk.unknown"]["params"]["items"] == ["volume:v"]
     assert rows["disk.enough"]["params"]["items"] == ["volume:w"]
     # A size an earlier check measured still counts.
     known = [dict(items[0], size=5), items[1]]
-    assert "disk.size_unknown" not in rows_of({**facts, "items": known})
+    assert "disk.unknown" not in rows_of({**facts, "items": known})
+    # Not even the known part fits: still red, for every item of that file system.
+    full = arrival(filesystems=[dict(fs, measured=True, free_bytes=5)])
+    rows = rows_of({"source": source, "arrival": full, "items": items})
+    assert rows["disk.short"]["params"]["items"] == fs["items"]
 
 
 def test_disk_margin() -> None:

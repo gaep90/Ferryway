@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AlertItem } from "@/api/alerts";
 import AlertCard from "@/components/alerts/AlertCard.vue";
 import MigrationBanner from "@/components/migration/MigrationBanner.vue";
-import { stateTone, summaryLines, type MigrationDetail } from "@/lib/migrations";
+import { situationOf, stateTone, summaryLines, type MigrationDetail } from "@/lib/migrations";
+import { statusOf } from "@/lib/migrationStatus";
 import { useAuthStore } from "@/stores/auth";
 import MigrationView from "@/views/MigrationView.vue";
 import { defineComponent, h } from "vue";
@@ -119,6 +120,23 @@ describe("F40: where the stack is after a failed rollback", () => {
     expect(get(other.w, "migration-situation").text()).toContain("The stack is stopped on node-example-a. Ferryway cannot tell whether it runs on node-example-b.");
     for (const text of [get(other.w, "migration-state").text(), get(other.w, "migration-status").text()]) expect(text).not.toMatch(/both nodes/i);
     other.w.unmount();
+  });
+
+  it("says what keeps the old stack stopped, and what to do about each", () => {
+    const names = { from: "node-example-a", to: "node-example-b", stack: "app-example" };
+    const of = (blocked_by: string | null, failure_reason = "rollback_blocked") => {
+      const m = migration({ state: "rollback_failed", failure_reason, blocked_by, can: { ...NO_CAN, start_origin: true, arrival_stop: true } });
+      const s = statusOf(m, names, { date: String, duration: String }, T0);
+      return [situationOf(m), s.reason?.key.split(".").pop(), ...s.next.map((l) => l.key.split(".").pop())];
+    };
+    expect(of("arrival_running")).toEqual(["partNew", "arrival_running", "stopAgain", "startOld"]);
+    expect(of("arrival_stop_failed")).toEqual(["unsure", "arrival_stop_failed", "stopAgain", "startOld"]);
+    expect(of("portainer_stack_left")).toEqual(["unsure", "portainer_stack_left", "removeInPortainer", "startOld"]);
+    expect(of("portainer_deploying", "portainer_deploy_unknown")).toEqual(["unsure", "portainer_deploying", "checkPortainer", "stopAgain", "startOld"]);
+    expect(of("origin_stop_unknown", "origin_stop_unknown")).toEqual(["unsureOld", "origin_stop_unknown", "startOldNow"]);
+    expect(of("origin_stop_failed", "origin_stop_failed")).toEqual(["partOld", "origin_stop_failed", "startOldNow"]);
+    // "Stop it again on the new node" worked: the stack is stopped on both, and can start again.
+    expect(of(null)).toEqual(["down", undefined, "startOldNow"]);
   });
 });
 

@@ -992,8 +992,10 @@ inventory that shows the stack running where it must not leads to a stop at ever
   `bind`, `external_network`, `image`, `compose_folder`, `in_use`, `other_instance` (a Portainer
   stack left alone because the node is now an environment of another Portainer), `not_removed`.
 - Check rows: `items.changed` (yellow, `items`: names; pre-copy again before the switch),
-  `disk.unknown` with `items` naming what could not be measured, `networks.parent_missing` and
-  the other macvlan rows with `candidates` also when a parent is already chosen.
+  `disk.unknown` with `items` naming what could not be measured (file systems, or volumes and
+  folders whose size could not be read), `macvlan.parent_missing` with `candidates`. A chosen
+  parent is taken back in the page; the next check offers the interfaces again. The network is
+  created with the parent the agent answered for that choice.
 - `blocked_by` (detail, only in `rollback_failed`, else null): what keeps the old stack stopped.
   `arrival_running`, `arrival_stop_failed` (it may still run on the new node),
   `portainer_deploying`, `portainer_stack_left` (Portainer may start it there),
@@ -1154,8 +1156,8 @@ labelled volume (P22), and the port probe without host networking (P20).
 
 ## Fields the web also reads (web track, 22 Dec)
 
-Beside "Fields and codes for the web" of the return's section. Optional: while the central does
-not send one, the page falls back as the last column says.
+Beside "Fields and codes for the web" of the return's section. The central sends them all since
+23 Dec; for a migration made before, the page falls back as the last column says.
 
 | Field | Where | Meaning | Without it |
 | --- | --- | --- | --- |

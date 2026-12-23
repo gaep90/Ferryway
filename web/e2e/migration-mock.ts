@@ -309,6 +309,7 @@ export function example(name: Example, now: number): MigrationDetail {
       stopped_at: ago(14 * MIN),
       failure_step: "health",
       failure_reason: "rollback_blocked",
+      blocked_by: "arrival_stop_failed",
       steps: steps(SWITCH_STEPS, "health", "failed", now - 8 * MIN, null, "skipped").map((s) =>
         s.name === "rollback" ? { ...s, state: "failed", message: "rollback_blocked", started_at: ago(8 * MIN), finished_at: ago(7 * MIN) } : s,
       ),

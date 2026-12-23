@@ -40,3 +40,20 @@ def read(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreatePar
         spec.ParseFromString(base64.b64decode(raw))
         out[str(name)] = spec
     return out
+
+
+def with_parent(
+    spec: pb.RestoreNetworkCreateParams, choice: str | None, arrival: dict[str, Any] | None
+) -> pb.RestoreNetworkCreateParams | None:
+    """The settings with the parent the new node checked for the user's ``choice``: the agent
+    alone decides about VLAN numbers. None: that choice was not checked, so nothing is created."""
+    out = pb.RestoreNetworkCreateParams()
+    out.CopyFrom(spec)
+    if not choice or not spec.options.get("parent"):
+        return out
+    for n in (arrival or {}).get("networks") or []:
+        checked = str(n.get("parent") or "")
+        if n.get("name") == spec.name and (checked == choice or checked.startswith(f"{choice}.")):
+            out.options["parent"] = checked
+            return out
+    return None

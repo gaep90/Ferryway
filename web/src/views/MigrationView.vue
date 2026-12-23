@@ -429,6 +429,11 @@ const prepared = computed<ObjectGroup[]>(() => {
     ...group("binds", plain(p.binds)),
   ];
 });
+/** Why the last "remove what was left" did not succeed: it fails after it was accepted. */
+const removeFailed = computed(() => {
+  const last = m.value?.children.filter((c) => c.type === "stack.remove" && c.node_id === m.value?.to_node_id).at(-1);
+  return last?.state === "failed" && last.failure_reason ? childFailure(last.failure_reason) : "";
+});
 const hasPrepared = computed(() => prepared.value.length > 0 || Boolean(m.value?.prepared?.portainer_stack));
 const showPrepared = computed(() => hasPrepared.value && (phase.value.stopped || ["rolled_back", "returned"].includes(state.value)));
 /** What the confirmation removes from the old node, and what it leaves there. */
@@ -611,6 +616,7 @@ const badge = computed(() => {
       <p>{{ m.state === "returned" ? t(m.origin_data === "returned" ? "migration.back.leftHelpReturned" : "migration.back.leftHelp", names) : t("migration.prepared.help", names) }}</p>
       <ObjectGroups :groups="prepared" />
       <p v-if="m.prepared?.portainer_stack">{{ t("migration.prepared.portainerStack") }}</p>
+      <p v-if="removeFailed" class="text-danger-ink" data-testid="migration-remove-failed">{{ t("migration.prepared.removeFailed", { reason: removeFailed }) }}</p>
     </section>
 
     <!-- The steps of the current stretch and the operations on the nodes -->

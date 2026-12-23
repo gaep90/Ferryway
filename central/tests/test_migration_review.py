@@ -307,6 +307,7 @@ def test_the_checks_after_a_precopy_know_what_it_did(env: Env) -> None:
         assert "disk.enough" in rows_of(env, mid) and "images.copy" in rows_of(env, mid)
         assert precopy(env, n, mid) == "precopied", env.get(mid)["failure_reason"]
         assert set(loaded) == set(REFS)
+        assert isinstance(env.get(mid)["precopy"]["data_ms"], int)  # the page's estimate (F42)
         found = rows_of(env, mid)
         assert "disk.short" not in found, found["disk.short"]
         assert "images.tag_exists" not in found and "images.copy" not in found
@@ -389,6 +390,51 @@ def test_network_labels_and_options_are_never_stored_in_clear(env: Env) -> None:
                     assert not in_clear(value if isinstance(value, str) else json.dumps(value))
         sealed = the_row(env).network_specs
         assert sealed and LABEL.encode() not in sealed and OPTION.encode() not in sealed
+
+
+# --- the parent of a macvlan network (F19) ------------------------------------------------------
+
+
+def test_the_network_gets_the_parent_the_new_node_answered(env: Env) -> None:
+    """The choice names a VLAN interface: its number is not added a second time."""
+
+    def source(op: pb.Operation) -> pb.OperationResult:
+        answer = source_check(op)
+        answer.migration_source_check.networks.add(
+            spec=pb.RestoreNetworkCreateParams(
+                name="lan-example", driver="macvlan", options={"parent": "eth0.50"}
+            ),
+            external=True,
+            containers=["example-app-1"],
+        )
+        return answer
+
+    def check(op: pb.Operation) -> pb.OperationResult:
+        answer = arrival_check(op)
+        answer.migration_check.interfaces.extend(["enp3s0", "enp3s0.50"])
+        for net in op.migration_check.networks:
+            chosen = net.parent_override
+            answer.migration_check.networks.add(
+                name=net.spec.name,
+                status=pb.MIGRATION_NETWORK_STATUS_ABSENT,
+                parent_status=pb.MIGRATION_PARENT_STATUS_PRESENT
+                if chosen
+                else pb.MIGRATION_PARENT_STATUS_MISSING,
+                parent=chosen or "eth0.50",
+            )
+        return answer
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, a={mm.TYPE_SOURCE_CHECK: source}, b={mm.TYPE_CHECK: check})
+        mid = first(env, n)
+        assert rows_of(env, mid)["macvlan.parent_missing"]["level"] == "red"
+        choice = {"choices": {"macvlan_parents": {"lan-example": "enp3s0.50"}}}
+        assert env.client.patch(f"/api/v1/migrations/{mid}", json=choice).status_code == 200
+        pump(n.agents, lambda: env.state(mid) == "ready", 30)
+        accept_all(env, mid)
+        assert precopy(env, n, mid) == "precopied", env.get(mid)["failure_reason"]
+        [create] = n.b.of_type("restore.network.create")
+        assert dict(create.restore_network_create.options) == {"parent": "enp3s0.50"}
 
 
 # --- a run-once container at the confirmation (F12, F33) ----------------------------------------
@@ -490,6 +536,29 @@ def test_what_stays_on_the_old_node_is_listed(env: Env) -> None:
         # As long as the agent may take for a removal (its ``maxRemove``).
         [op] = n.a.of_type(mm.TYPE_STACK_REMOVE)
         assert op.stack_remove.timeout_s == 30 * 60
+
+
+def test_a_removal_docker_refused_leaves_the_cleanup_open(env: Env) -> None:
+    """F17: the old volume is still there, so the migration does not close."""
+
+    def refused(op: pb.Operation) -> pb.OperationResult:
+        kept = pb.RemovedObject(
+            kind="volume", name=VOLUME, state=pb.REMOVED_STATE_KEPT, reason="remove_failed"
+        )
+        return pb.OperationResult(
+            operation_id=op.operation_id,
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            stack_remove=pb.StackRemoveResult(failure=pb.MIGRATION_FAILURE_DOCKER, objects=[kept]),
+        )
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, a={mm.TYPE_STACK_REMOVE: refused})
+        mid = seed(env, n)
+        assert confirm(env, n, mid).status_code == 202
+        pump(n.agents, lambda: env.get(mid)["failure_reason"] is not None, 40)
+        body = env.get(mid)
+        assert (body["state"], body["failure_reason"]) == ("cleaning", "remove_failed")
+        assert body["can"]["retry_cleanup"]
 
 
 # --- an undo that is blocked (F40), the stop time of a second switch (F43) ----------------------

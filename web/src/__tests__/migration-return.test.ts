@@ -12,7 +12,7 @@ import { statusOf } from "@/lib/migrationStatus";
 import { useAuthStore } from "@/stores/auth";
 import MigrationView from "@/views/MigrationView.vue";
 import { ADMIN, mockApi, mountApp } from "./helpers";
-import { MIG, migration, NO_CAN, OP, row } from "./migration-fixtures";
+import { MIG, migration, NO_CAN, NODE_B, OP, row } from "./migration-fixtures";
 
 const T0 = Date.parse("2026-12-16T10:00:00Z");
 const SWITCHED = "2026-12-15T10:00:00Z";
@@ -204,6 +204,14 @@ describe("codes added by the review fixes", () => {
     expect(["items.changed", "images.digest_unavailable"].filter((c) => !known(`migration.checks.${c}`))).toEqual([]);
     const alerts = ["return_stop_unknown", "arrival_not_healthy", "origin_waiting", "arrival_waiting", "recovery_hold", "central_restarted"];
     expect(alerts.filter((c) => !known(`alerts.migrationReasons.${c}`))).toEqual([]);
+  });
+
+  it("shows why a removal that was accepted did not succeed", async () => {
+    const child = { id: OP, type: "stack.remove", state: "failed", node_id: NODE_B, step: null, progress: null, failure_reason: "portainer_ambiguous" };
+    const prepared = { containers: ["app-example-web-1"], volumes: [], networks: [], images: [], binds: [], portainer_stack: true };
+    const { w } = await show({ state: "returned", prepared, children: [child], can: { ...NO_CAN, remove_prepared: true } } as Partial<MigrationDetail>);
+    expect(get(w, "migration-remove-failed").text()).toContain("Portainer has more than one stack with this name");
+    w.unmount();
   });
 
   it("names what could not be measured", async () => {

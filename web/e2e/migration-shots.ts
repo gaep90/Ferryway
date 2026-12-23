@@ -238,11 +238,8 @@ for (const lang of LANGS) {
       const world: World = { lang, migration: null, others: [], requests: [] };
       const { page, problems, close } = await open(browser, size, world);
       for (const [i, name] of EXAMPLES.entries()) {
-        const t0 = Date.now();
         await page.goto(`${base}/migrations/${exampleId(name)}`);
-        const t1 = Date.now();
         await expect(page.getByTestId("migration-view")).toBeVisible();
-        console.log(`TIMING ${Date.now() - t1} ${name} goto ${t1 - t0}`);
         await settled(page);
         problems.push(...(await check(page, lang, name)));
         await shot(page, `${lang}-${size}-state-${String(i + 1).padStart(2, "0")}-${name}`);

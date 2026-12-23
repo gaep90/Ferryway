@@ -118,6 +118,16 @@ def image_outcomes(
         if fact is not None and not fact.get("matches_containers", True):
             out[ref] = "changed_locally"
             continue
+        if "@" in ref:
+            # By digest: one content only, so an image already there is the right one, and an
+            # archive of it carries no name to create the stack from: never copied.
+            if state.get("present"):
+                out[ref] = "present"
+            elif state.get("availability") == "pullable":
+                out[ref] = "pullable"
+            else:
+                out[ref] = "digest_unavailable"
+            continue
         availability = str(state.get("availability") or "unspecified")
         used_by = list(state.get("used_by") or [])
         present = bool(state.get("present"))
@@ -300,7 +310,11 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     choices = f.get("choices") or {}
     parents = choices.get("macvlan_parents") or {}
     interfaces = [str(i) for i in arrival.get("interfaces") or []]
-    fixed = {str(a.get("network")) for a in (source or {}).get("fixed_addresses") or []}
+    fixed: dict[str, list[str]] = {}
+    for a in (source or {}).get("fixed_addresses") or []:
+        ips = fixed.setdefault(str(a.get("network")), [])
+        if a.get("ipv4"):
+            ips.append(str(a["ipv4"]))
     for n in arrival.get("networks") or []:
         name = str(n.get("name"))
         status = str(n.get("status") or "unspecified")
@@ -344,7 +358,9 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
             rows.add("macvlan", outcome, GREEN, {"network": name, "parent": parent})
         if parent_status != "not_applicable" and name in fixed:
             if n.get("addresses_probeable", True):
-                rows.add("macvlan", "addresses_kept", GREEN, name)
+                # The addresses the switch probes before it creates the stack.
+                kept = {"network": name, "ips": sorted(set(fixed[name]))}
+                rows.add("macvlan", "addresses_kept", GREEN, kept)
             else:
                 rows.add("macvlan", "not_probeable", YELLOW, name)
     # Images (proof M6).
@@ -361,6 +377,7 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     for ref, outcome in outcomes.items():
         level = {
             "unavailable": RED,
+            "digest_unavailable": RED,
             "changed_locally": RED,
             "tag_in_use": RED,
             "copy": YELLOW,
@@ -376,6 +393,12 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
     # Disk space (P7).
     # The row texts read ``free``, ``need`` and ``margin`` (bytes) from the row's params and
     # the subjects from ``items``; with several file systems the last one's sizes are shown.
+    # An item whose size could not be read counts as nothing there: never "enough".
+    unread = {
+        f"{it.get('kind')}:{it.get('target')}"
+        for it in f.get("items") or []
+        if it.get("size") is None
+    }
     for fs in arrival.get("filesystems") or []:
         need = still_to_write(fs, f, outcomes)
         names = [str(i) for i in fs.get("items") or []]
@@ -390,7 +413,10 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         level, outcome = (RED, "short") if free < wanted else (GREEN, "enough")
         sizes = {"free": free, "need": need, "margin": wanted - need}
         for name in names:
-            rows.add("disk", outcome, level, name, **sizes)
+            if name in unread:
+                rows.add("disk", "unknown", YELLOW, name)
+            if name not in unread or level == RED:
+                rows.add("disk", outcome, level, name, **sizes)
         if not names:
             rows.add("disk", outcome, level, **sizes)
     # Names (specification row "Nomi").
