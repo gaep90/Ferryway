@@ -13,7 +13,7 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { errorKey } from "@/lib/errors";
-import { migrationsApi, type MigrationTarget, type MigrationTargets } from "@/lib/migrations";
+import { migrationsApi, TARGET_ROUTES, type MigrationTarget, type MigrationTargets } from "@/lib/migrations";
 import { hasDatabase } from "@/lib/stacks";
 
 const { t, te } = useI18n();
@@ -49,6 +49,8 @@ function reasonText(n: MigrationTarget): string {
   const key = `migration.target.reasons.${code}`;
   return te(key) ? t(key, { architecture: n.architecture ?? "" }) : t("migration.target.reasons.other", { reason: code });
 }
+
+const knownRoute = (n: MigrationTarget): boolean => (TARGET_ROUTES as readonly string[]).includes(n.route ?? "");
 
 async function submit() {
   if (!chosen.value) return;
@@ -122,6 +124,7 @@ async function submit() {
                 <span v-if="n.agent_version" class="text-xs text-muted-foreground">{{ t("migration.target.agent", { version: n.agent_version }) }}</span>
               </span>
               <span v-if="!n.eligible" class="block text-warning-ink" :data-testid="`target-reason-${n.name}`">{{ reasonText(n) }}</span>
+              <span v-else-if="knownRoute(n)" class="block text-muted-foreground" :data-testid="`target-route-${n.name}`">{{ t(`migration.target.routes.${n.route}`) }}</span>
             </span>
           </label>
         </fieldset>

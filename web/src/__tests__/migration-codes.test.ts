@@ -149,9 +149,11 @@ describe("phase 2 codes have texts", () => {
 
   it("why a node or a stack is refused", () => {
     const targets = method(SERVICE, "targets");
-    const reasons = [...all(targets, /reason = "([a-z_]+)"/g), ...all(method(SERVICE, "_node_problem"), /return "([a-z_]+)"/g)]
+    const reasons = [...all(targets, /why = "([a-z_]+)"/g), ...all(method(SERVICE, "_node_problem"), /return "([a-z_]+)"/g)]
       .map((r) => (r === "unreachable" ? "not_connected" : r));
-    expect(missing([...reasons.filter((r) => r !== "portainer_down"), ...TARGET_REASONS], (c) => [`migration.target.reasons.${c}`])).toEqual([]);
+    expect([...new Set(reasons)].filter((r) => r !== "portainer_down" && r !== "revoked").sort()).toEqual(["agent_too_old", "architecture", "not_connected"]);
+    expect(reasons.filter((r) => !(TARGET_REASONS as readonly string[]).includes(r))).toEqual([]);
+    expect(missing([...reasons, ...TARGET_REASONS], (c) => [`migration.target.reasons.${c}`])).toEqual([]);
     expect(missing([...all(method(SERVICE, "_migratable"), /return "([a-z_]+)"/g), ...NOT_MIGRATABLE_REASONS], (c) => [`migration.notMigratable.${c}`])).toEqual([]);
   });
 

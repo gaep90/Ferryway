@@ -66,6 +66,9 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
     ...(r.stale && !r.red.length && !r.unaccepted.length ? [line("solveStale")] : []),
   ];
 
+  /** Portainer still has the stack on the new node. Where Portainer moved it, that is its only
+   * record: deleting it there would delete the original. */
+  const moved = m.route === "portainer_move" && m.blocked_by === "portainer_stack_left";
   /** The stack did not come back up on the old node: start it from here when the central offers it. */
   const startAgain = (): Line[] => (m.can.start_origin ? [line("startOldNow"), line("checkOldStackAfter")] : [line("checkOldStack")]);
 
@@ -110,9 +113,9 @@ export function statusOf(m: MigrationDetail, names: { from: string; to: string; 
           : stoppedOnBoth(m) || ["origin_stop_unknown", "origin_stop_failed"].includes(m.failure_reason ?? "")
             ? [line("startOldNow")]
             : m.blocked_by === "portainer_stack_left"
-              ? [line("removeInPortainer"), line("startOld")]
+              ? [line(moved ? "keepInPortainer" : "removeInPortainer"), line("startOld")]
               : [...(m.failure_reason === "portainer_deploy_unknown" ? [line("checkPortainer")] : []), line("stopAgain"), line("startOld")],
-        (BLOCKED_BY as readonly string[]).includes(m.blocked_by ?? "") ? { key: `migration.blockedBy.${m.blocked_by}`, params: names } : stoppedOnBoth(m) ? null : reason,
+        (BLOCKED_BY as readonly string[]).includes(m.blocked_by ?? "") ? { key: `migration.blockedBy.${m.blocked_by}${moved ? "_move" : ""}`, params: names } : stoppedOnBoth(m) ? null : reason,
       );
     case "pending_confirmation":
       if (m.can.return_lost) return out("danger", "arrivalLost", [line("arrivalLostHelp"), ...switchedAt], [line("lostWait"), line("lostRestart")]);

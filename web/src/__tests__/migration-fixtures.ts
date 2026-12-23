@@ -88,6 +88,7 @@ export const TARGETS: MigrationTargets = {
       agent_version: "0.2.0",
       eligible: true,
       reason: null,
+      route: "portainer",
     },
     {
       node_id: NODE_C,
@@ -97,7 +98,8 @@ export const TARGETS: MigrationTargets = {
       architecture: "amd64",
       agent_version: "0.1.0",
       eligible: false,
-      reason: "no_portainer",
+      reason: "agent_too_old",
+      route: "agent",
     },
   ],
 };

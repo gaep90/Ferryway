@@ -62,7 +62,7 @@ describe("arrival node page", () => {
     const { wrapper: w, router } = await mountAs(MigrationTargetView, ADMIN, `/stacks/${STACK}/migrate`);
     expect(api.find("GET", "/migrations/targets")[0]!.query.get("stack_id")).toBe(STACK);
     expect(get(w, "target-node-example-c").attributes("disabled")).toBeDefined();
-    expect(get(w, "target-reason-node-example-c").text()).toBe("The node is not in a registered Portainer.");
+    expect(get(w, "target-reason-node-example-c").text()).toBe("Its agent is too old for migrations: update it.");
     expect(get(w, "target-card-node-example-b").text()).toContain("Portainer: env-example-b");
     expect(get(w, "migration-target-submit").attributes("disabled")).toBeDefined();
     await get(w, "target-node-example-b").setValue(true);
@@ -558,11 +558,11 @@ describe("migration entries elsewhere", () => {
 
     const calls = mockApi({
       [`GET /stacks/${COMPOSE_DETAIL.id}`]: { body: { ...COMPOSE_DETAIL, migration: null } },
-      "GET /migrations/targets": { body: { migratable: { ok: false, reason: "no_portainer" }, targets: [] } },
+      "GET /migrations/targets": { body: { migratable: { ok: false, reason: "portainer_down" }, targets: [] } },
     });
     ({ wrapper: w } = await mountAs(StackDetailView, ADMIN, `/stacks/${COMPOSE_DETAIL.id}`));
     expect(calls.find("GET", "/migrations/targets")).toHaveLength(1);
-    expect(get(w, "stack-migrate-reason").text()).toContain("not in a registered Portainer");
+    expect(get(w, "stack-migrate-reason").text()).toContain("The Portainer of this stack does not answer");
     expect(has(w, "migration-banner")).toBe(false);
     w.unmount();
 

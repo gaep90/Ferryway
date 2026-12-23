@@ -10,6 +10,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api/client";
 import BrandIllustration from "@/components/BrandIllustration.vue";
+import GitUpdates from "@/components/migration/GitUpdates.vue";
 import LocalImages from "@/components/migration/LocalImages.vue";
 import MacvlanPicker from "@/components/migration/MacvlanPicker.vue";
 import MigrationActionDialog from "@/components/migration/MigrationActionDialog.vue";
@@ -56,6 +57,7 @@ import {
 import { statusOf } from "@/lib/migrationStatus";
 import type { CheckRowView } from "@/lib/restores";
 import { usePolling } from "@/lib/polling";
+import { restoresApi, runningAgain, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
 const { t, te } = useI18n();
@@ -90,6 +92,17 @@ function focusStatus() {
     if (!at || at === document.body || (at as HTMLButtonElement).disabled) panel.value?.focus();
   }, 50);
 }
+/** What the migration left on a node, once the stack has moved. The central stops it when it runs. */
+const claims = ref<StackClaim[]>([]);
+async function loadClaims(detail: MigrationDetail) {
+  if (!["pending_confirmation", "cleaning", "closed", "returned"].includes(detail.state)) {
+    claims.value = [];
+    return;
+  }
+  // Without an answer the last one stays: the alert of the central says it too.
+  const answer = await restoresApi.claims(detail.stack_id, { background: true }).catch(() => null);
+  if (answer && m.value?.id === detail.id) claims.value = answer.claims.filter((c) => c.kind === "remnant" && c.migration_id === detail.id);
+}
 const { refresh } = usePolling(async ({ background }) => {
   // Every 2 s while something runs; every 10 s otherwise.
   if (m.value && !isLive(m.value) && !force && Date.now() - lastFetch < 10_000) return;
@@ -99,6 +112,7 @@ const { refresh } = usePolling(async ({ background }) => {
     lastFetch = Date.now();
     now.value = Date.now();
     error.value = "";
+    void loadClaims(m.value);
     if (!arrived) {
       arrived = true;
       // From "choose the arrival node": the button that led here is gone, the wizard goes on.
@@ -111,6 +125,7 @@ const { refresh } = usePolling(async ({ background }) => {
 }, 2000);
 watch(id, () => {
   m.value = null;
+  claims.value = [];
   notFound.value = false;
   changedAtSwitch.value = false;
   force = true;
@@ -168,6 +183,9 @@ function rowText(r: MigrationCheckRow, params: Record<string, string | number>):
     return t("migration.checkNotRun", { ...params, reason: childFailure(r.params.failure) });
   }
   if (r.check === "disk" && r.outcome === "unknown" && params.items) return t("migration.diskNotMeasured", params);
+  if (r.check === "recreate" && ["portainer_new_stack", "leaves_portainer"].includes(r.outcome) && params.items) {
+    return `${t(rowKey(r), params)} ${t("migration.portainerLost.list", params)}`;
+  }
   return te(rowKey(r)) ? t(rowKey(r), params) : `${r.check}: ${r.outcome}`;
 }
 const views = computed<CheckRowView[]>(() =>
@@ -369,7 +387,7 @@ function childFailure(code: string): string {
   return key ? t(key, ctx.value) : t("migration.childFailures.other", { code });
 }
 function stepName(name: string): string {
-  const key = stepNameKeys(name, m.value?.steps ?? []).find((k) => te(k));
+  const key = stepNameKeys(name, m.value?.steps ?? [], m.value?.route).find((k) => te(k));
   return key ? t(key) : name;
 }
 function stepState(s: string): string {
@@ -415,6 +433,9 @@ const precopyDone = computed(() => {
   return parts.join(" ");
 });
 const waitingPortainer = computed(() => Boolean(can.value?.portainer_retry));
+
+const runsAgain = computed(() => claims.value.map((c) => ({ id: c.id, node: c.node_name ?? "", items: runningAgain(c).join(", ") })).filter((c) => c.items));
+const stoppedAgain = computed(() => claims.value.filter((c) => c.stopped_at && !runningAgain(c).length));
 
 const plain = (list: string[]) => list.map((name) => ({ name }));
 const group = (kind: ObjectGroup["kind"], items: ObjectGroup["items"]): ObjectGroup[] => (items.length ? [{ kind, items }] : []);
@@ -511,6 +532,9 @@ const badge = computed(() => {
       </template>
     </MigrationStatus>
 
+    <GitUpdates :updates="m.updates" :admin="auth.isAdmin && !waitingPortainer" @retry="act(() => migrationsApi.portainerRetry(m!.id))" />
+    <UiAlert v-for="c in runsAgain" :key="c.id" variant="warning" data-testid="migration-old-running">{{ t("migration.old.running", { node: c.node, items: c.items }) }}</UiAlert>
+    <UiAlert v-for="c in stoppedAgain" :key="c.id" variant="info" data-testid="migration-old-stopped">{{ t("migration.old.stoppedAgain", { node: c.node_name ?? "", date: when(c.stopped_at) }) }}</UiAlert>
     <UiAlert v-if="unknownChild" variant="warning" data-testid="migration-unknown">
       <p>{{ t("migration.children.unknown", { name: childName(unknownChild), node: nodeOf(unknownChild) }) }}</p>
     </UiAlert>
@@ -746,7 +770,7 @@ const badge = computed(() => {
       <div v-if="m.left" class="space-y-2">
         <h3 class="font-semibold">{{ t("migration.confirm.removed") }}</h3>
         <ObjectGroups :groups="leftGroups" />
-        <p>{{ t("migration.confirm.alsoRemoved") }}</p>
+        <p>{{ t(m.route === "portainer_move" ? "migration.confirm.alsoRemovedMove" : "migration.confirm.alsoRemoved", names) }}</p>
         <h3 class="pt-1 font-semibold">{{ t("migration.confirm.keptTitle", names) }}</h3>
         <ObjectGroups v-if="leftBinds.length" :groups="leftBinds" />
       </div>

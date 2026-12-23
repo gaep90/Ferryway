@@ -26,6 +26,7 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { errorKey } from "@/lib/errors";
 import { type PollRun, usePolling } from "@/lib/polling";
+import { restoresApi } from "@/lib/restores";
 import { containerCounts, hasDatabase, STACKS_POLL_MS, stackHealth, stackKind } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
@@ -41,10 +42,25 @@ const loadError = ref("");
 const notFound = ref(false);
 const refreshFailed = ref(false);
 
+/** The hint "looks like a Portainer stack" is wrong for a stack that a migration recreated outside
+ * Portainer: shown only once its last change of node is known (or cannot be read). */
+const portainerHint = ref(false);
+let hintAsked = "";
+async function checkHint(s: StackDetail) {
+  const key = `${s.id}:${s.node_id}`;
+  if (!s.definition_flags?.portainer_hint || hintAsked === key) return;
+  hintAsked = key;
+  portainerHint.value = false;
+  const answer = await restoresApi.claims(s.id, { background: true }).catch(() => null);
+  // The history comes newest first.
+  if (hintAsked === key) portainerHint.value = answer?.history[0]?.reason !== "migration";
+}
+
 async function load(run: PollRun = { background: false }) {
   try {
     const next = await stacksApi.get(id.value, { background: run.background });
     stack.value = next;
+    void checkHint(next);
     loadError.value = "";
     refreshFailed.value = false;
     if (next.node_name) nodeName.value = next.node_name;
@@ -187,7 +203,7 @@ async function onRemove(typed: string) {
       </UiAlert>
       <UiAlert v-if="removeError" variant="error">{{ removeError }}</UiAlert>
 
-      <DriftExplanation :stack="stack" />
+      <DriftExplanation :stack="stack" :portainer-hint="portainerHint" />
 
       <div>
         <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">

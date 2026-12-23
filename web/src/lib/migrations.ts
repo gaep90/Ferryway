@@ -31,6 +31,14 @@ const RUNNING_STATES: readonly string[] = ["checking", "precopying", "switch_che
 
 export type CheckLevel = "red" | "yellow" | "green";
 
+/** Portainer's Git updates (webhook, polling) of a stack that Ferryway keeps stopped on a node
+ * (`updates` of a migration and of a restore). Without `kinds`, only Portainer's record of a
+ * moved stack is still to be put right. */
+export interface GitUpdates {
+  state: "suspended" | "restore_pending" | "restored" | "dropped";
+  kinds: string[];
+}
+
 /** One check row: one per (check, outcome), every subject in `params.items` (P32). */
 export interface MigrationCheckRow {
   check: string;
@@ -46,7 +54,7 @@ export interface MigrationCheckRow {
 export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
   role: ["not_admin"],
   recovery_hold: ["held"],
-  nodes: ["unreachable", "no_portainer", "revoked", "same_node", "portainer_down"],
+  nodes: ["unreachable", "revoked", "same_node", "portainer_down"],
   agent: ["too_old"],
   stack_busy: ["migration_open", "restore_open", "backup_unknown", "destination_change", "backup_waiting"],
   stack_running: ["not_running"],
@@ -71,7 +79,19 @@ export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
   disk: ["short", "unknown", "enough"],
   names: ["taken", "earlier_attempt", "own", "reusable"],
   binds: ["not_empty", "file_bind", "unsupported", "earlier_attempt", "system_missing", "create", "own"],
-  recreate: ["unsafe_setting", "stack_exists", "agent_route", "definition_docker", "definition_drift"],
+  recreate: [
+    "unsafe_setting",
+    "stack_exists",
+    "portainer_changed",
+    "leaves_portainer",
+    "portainer_new_stack",
+    "agent_route",
+    "definition_docker",
+    "definition_drift",
+    "portainer_move",
+    "updates_suspended",
+    "agent",
+  ],
 };
 
 export interface MigrationStep {
@@ -168,8 +188,11 @@ export interface MigrationDetail extends MigrationSummary {
   origin_data?: "partial" | "returned" | null;
   /** The copy a return made on the new node. */
   return_copy?: { copy_id: string; copy_time: string } | null;
-  route: "portainer" | "agent_compose" | "agent_description" | null;
+  /** `portainer_move`: Portainer moves its own stack to another of its environments. */
+  route: "portainer" | "portainer_move" | "agent_compose" | "agent_description" | null;
   route_reason: string | null;
+  /** Portainer's Git updates of the stack, paused from the switch to the end. */
+  updates?: GitUpdates | null;
   addresses: {
     old_address: string | null;
     new_address: string | null;
@@ -208,6 +231,8 @@ export interface MigrationTarget {
   agent_version: string | null;
   eligible: boolean;
   reason: string | null;
+  /** Who creates the stack there (one of `TARGET_ROUTES`). */
+  route?: string;
 }
 
 export interface MigrationTargets {
@@ -216,8 +241,14 @@ export interface MigrationTargets {
 }
 
 /** Reasons a node cannot receive a stack, and why a stack cannot be migrated. */
-export const TARGET_REASONS = ["not_connected", "no_portainer", "revoked", "agent_too_old", "architecture"] as const;
-export const NOT_MIGRATABLE_REASONS = ["no_portainer", "no_definition", "missing", "migration_open"] as const;
+export const TARGET_REASONS = ["not_connected", "portainer_down", "revoked", "agent_too_old", "architecture"] as const;
+export const NOT_MIGRATABLE_REASONS = ["portainer_down", "no_definition", "missing", "migration_open"] as const;
+/** Who creates the stack on a node (`targets[].route`), texts `migration.target.routes.<route>`. */
+export const TARGET_ROUTES = ["portainer_move", "portainer", "agent"] as const;
+/** What a Portainer stack has and one created again does not (`params.items` of the rows
+ * `recreate.portainer_new_stack`, `leaves_portainer`, `updates_suspended`), texts
+ * `migration.portainerLost.items.<name>`. */
+export const PORTAINER_LOST = ["git", "webhook", "updates", "access"] as const;
 
 /** Failure reasons (`failure_reason`), each with its text `migration.failures.<code>`. */
 export const FAILURE_REASONS = [
@@ -242,6 +273,8 @@ export const FAILURE_REASONS = [
   "not_healthy",
   "rollback_blocked",
   "portainer_deploy_unknown",
+  "portainer_stack_changed",
+  "updates_not_suspended",
   "origin_not_healthy",
   "precopy_failed",
   "arrival_changed",
@@ -377,6 +410,7 @@ export const STRETCH_STEPS = [
   "prepare",
   "source",
   "definition",
+  "updates",
   "stop",
   "final_copy",
   "data",
@@ -541,10 +575,11 @@ export function returnedWithoutNew(m: Pick<MigrationDetail, "steps">): boolean {
 }
 
 /** Text keys of a step, in the order they are tried: the return has two steps with the name of
- * a step of the switch that work the other way. */
-export function stepNameKeys(name: string, steps: Pick<MigrationStep, "name">[]): string[] {
+ * a step of the switch that work the other way, and a stack that Portainer moved is not removed
+ * from it. */
+export function stepNameKeys(name: string, steps: Pick<MigrationStep, "name">[], route: MigrationDetail["route"] = null): string[] {
   const back = steps.some((s) => s.name === "stop_new");
-  return [...(back ? [`migration.returnStepNames.${name}`] : []), `migration.stepNames.${name}`];
+  return [...(back ? [`migration.returnStepNames.${name}`] : []), ...(route === "portainer_move" ? [`migration.moveStepNames.${name}`] : []), `migration.stepNames.${name}`];
 }
 
 /** The last start of the stack on the old node did not end well, although the migration is
@@ -640,7 +675,7 @@ export function phaseOf(m: Pick<MigrationDetail, "state" | "failure_step" | "swi
     default: {
       const s = m.failure_step ?? "";
       if (m.switched_at) return { step: 5, stopped: true };
-      if (["definition", "stop", "final_copy", "address_probe", "recreate", "health", "switch", "rollback"].includes(s)) {
+      if (["definition", "updates", "stop", "final_copy", "address_probe", "recreate", "health", "switch", "rollback"].includes(s)) {
         return { step: 4, stopped: true };
       }
       if (m.precopy || ["prepare", "source", "data", "images"].includes(s)) return { step: 3, stopped: true };
@@ -743,6 +778,7 @@ export function itemLabel(
   if (row.check === "names" && typeof item === "string") {
     return t(item.startsWith("portainer:") ? "migration.items.portainerStack" : "migration.items.stack", { name: keyName(item) });
   }
+  if (row.check === "recreate" && (PORTAINER_LOST as readonly string[]).includes(text)) return t(`migration.portainerLost.items.${text}`);
   if (!item || typeof item !== "object") return text;
   const o = item as Record<string, unknown>;
   if (row.check === "ports" && o.port !== undefined) {
@@ -828,7 +864,9 @@ type SummaryContext = { stack: string; from: string; to: string; date: (s: strin
 /** The switch summary, in order (contract, "Central sequence", phase C). */
 export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: number): Line[] {
   const p = { stack: ctx.stack, from: ctx.from, to: ctx.to };
-  const lines: Line[] = [{ key: "migration.summary.stop", params: p }];
+  const lines: Line[] = [];
+  if (m.checks.some((r) => r.check === "recreate" && r.outcome === "updates_suspended")) lines.push({ key: "migration.summary.pauseUpdates", params: p });
+  lines.push({ key: "migration.summary.stop", params: p });
   const copyAt = m.precopy?.copy_time ?? m.precopy?.finished_at ?? null;
   if (copyAt && now - Date.parse(copyAt) > 24 * 3600 * 1000) {
     lines.push({ key: "migration.summary.finalCopyOld", params: { ...p, date: ctx.date(copyAt) } });
@@ -843,7 +881,8 @@ export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: numbe
   const ips = m.addresses?.macvlan.length ? m.addresses.macvlan.map((x) => x.ip) : probed.ips;
   if (ips.length) lines.push({ key: "migration.summary.addressProbe", params: { ...p, ips: ips.join(", ") } });
   else if (probed.networks.length) lines.push({ key: "migration.summary.addressProbeNetworks", params: { ...p, networks: probed.networks.join(", ") } });
-  lines.push({ key: m.route === "portainer" || m.route === null ? "migration.summary.create" : "migration.summary.createAgent", params: p });
+  const create = m.route === "portainer_move" ? "createMove" : m.route === "portainer" || m.route === null ? "create" : "createAgent";
+  lines.push({ key: `migration.summary.${create}`, params: p });
   for (const [network, iface] of Object.entries(m.choices.macvlan_parents ?? {})) {
     lines.push({ key: "migration.summary.createMacvlan", params: { ...p, network, iface } });
   }
