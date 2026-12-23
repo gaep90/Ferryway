@@ -26,8 +26,8 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
-import { almostFull, destinationErrorKey, formatBytes } from "@/lib/destinations";
-import { formatDateTime } from "@/lib/format";
+import { almostFull, destinationErrorKey } from "@/lib/destinations";
+import { formatBytes, formatDateTime } from "@/lib/format";
 import { useAuthStore } from "@/stores/auth";
 import RepositoryMaintenance from "@/components/maintenance/RepositoryMaintenance.vue";
 
@@ -243,9 +243,12 @@ async function onStepUpDone() {
 
     <UiAlert v-if="success" variant="success" data-testid="destination-success">{{ success }}</UiAlert>
     <UiAlert v-if="actionError" variant="error" data-testid="destination-error">{{ actionError }}</UiAlert>
-    <UiAlert v-if="loadError" variant="error">{{ loadError }}</UiAlert>
-    <p v-else-if="!loaded" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
-    <EmptyState v-else-if="destinations.length === 0" name="no-destinations">
+    <UiAlert v-if="loadError" variant="error">
+      <p>{{ loadError }}</p>
+      <UiButton class="mt-3" variant="secondary" size="sm" data-testid="destinations-retry" @click="load">{{ t("common.retry") }}</UiButton>
+    </UiAlert>
+    <p v-if="!loaded && !loadError" role="status" class="text-sm text-muted-foreground">{{ t("common.loading") }}</p>
+    <EmptyState v-else-if="loaded && destinations.length === 0" name="no-destinations">
       <p class="text-sm text-muted-foreground" data-testid="destinations-empty">
         {{ t("destinations.empty") }}
       </p>

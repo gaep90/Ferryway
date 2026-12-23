@@ -11,8 +11,8 @@ import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
 import { saveBlob } from "@/lib/download";
 import { errorKey } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
-import { agentOutdated, diffLineKind, formatBytes, isFinished, OPERATION_POLL_MS, stackKind } from "@/lib/stacks";
+import { formatBytes, formatDateTime } from "@/lib/format";
+import { agentOutdated, diffLineKind, isFinished, OPERATION_POLL_MS, stackKind } from "@/lib/stacks";
 import DriftBadge from "./DriftBadge.vue";
 
 /**

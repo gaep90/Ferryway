@@ -2593,7 +2593,6 @@ const en = {
     listTitle: "Restores",
     empty: "No restore yet.",
     pickStack: "Choose a stack to restore",
-    nodeLost: "node lost",
     restoreStack: "Restore",
     observerNote: "Only administrators can restore. You can follow the restores here.",
     loadError: "The restore could not be loaded.",

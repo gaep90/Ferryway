@@ -121,6 +121,7 @@ async function remove() {
     deleteOpen.value = false;
     await router.push({ name: "schedules" });
   } catch (err) {
+    deleteOpen.value = false; // the message is on the page, behind the dialog
     actionError.value = t(scheduleErrorKey(err));
   } finally {
     deleting.value = false;

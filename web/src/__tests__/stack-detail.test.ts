@@ -29,8 +29,8 @@ const CLEAR = {
   parts: [{ name: "/srv/app-example/.env", role: "dotenv", content: `DB_PASSWORD=${PLANTED}\n` }],
 };
 const VERSIONS = [
-  { version: 1, source: "compose_files", drift: "none", size_bytes: 2048, created_at: "2026-12-08T10:00:00Z" },
-  { version: 2, source: "compose_files", drift: "newer", size_bytes: 3072, created_at: "2026-12-10T09:00:00Z" },
+  { version: 1, source: "compose_files", drift: "none", size_bytes: 2000, created_at: "2026-12-08T10:00:00Z" },
+  { version: 2, source: "compose_files", drift: "newer", size_bytes: 3000, created_at: "2026-12-10T09:00:00Z" },
 ];
 const DIFF = {
   version: 2,

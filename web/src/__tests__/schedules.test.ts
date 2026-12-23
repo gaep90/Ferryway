@@ -360,6 +360,42 @@ describe("round page and runs", () => {
   });
 });
 
+describe("refused actions", () => {
+  it("shows why a round was not deleted, with the dialog closed", async () => {
+    mockApi({
+      [`GET /schedules/${SID}`]: { body: DETAIL },
+      [`GET /schedules/${SID}/runs`]: { body: [] },
+      [`DELETE /schedules/${SID}`]: { status: 409, body: { code: "conflict" } },
+    });
+    const { wrapper: w } = await mountApp(ScheduleDetailView, { path: `/schedules/${SID}` });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    await w.get('[data-testid="detail-delete"]').trigger("click");
+    await w.get('[data-testid="delete-name"]').setValue(DETAIL.name);
+    w.get('[data-testid="delete-confirm"]').element.closest("form")!.dispatchEvent(new Event("submit"));
+    await flushPromises();
+    expect(w.find('[data-testid="detail-error"]').exists()).toBe(true);
+    expect(w.find('[data-testid="delete-confirm"]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("shows why a run was not cancelled, with the dialog closed", async () => {
+    mockApi({
+      [`GET /schedule-runs/${RID}`]: { body: { ...runOf({ status: "running", finished_at: null, duration_s: null }), lanes: [], items: [] } },
+      [`POST /schedule-runs/${RID}/cancel`]: { status: 409, body: { code: "finished" } },
+    });
+    const { wrapper: w } = await mountApp(ScheduleRunView, { path: `/schedule-runs/${RID}` });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    await w.get('[data-testid="run-cancel"]').trigger("click");
+    await w.get('[data-testid="run-cancel-confirm"]').trigger("click");
+    await flushPromises();
+    expect(w.find('[data-testid="run-error"]').exists()).toBe(true);
+    expect(w.find('[data-testid="run-cancel-confirm"]').exists()).toBe(false);
+    w.unmount();
+  });
+});
+
 describe("texts", () => {
   it("every reason code has an English and an Italian text that says what happened", () => {
     for (const locale of ["en", "it"] as const) {

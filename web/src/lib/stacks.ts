@@ -201,24 +201,6 @@ export function diffLineKind(line: string): "add" | "del" | "hunk" | "meta" | "c
   return "ctx";
 }
 
-/** Sizes in the user's language (bytes, kB, MB...). */
-export function formatBytes(bytes: number | null | undefined, locale: string): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes)) return "";
-  const units = ["byte", "kilobyte", "megabyte", "gigabyte"] as const;
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return new Intl.NumberFormat(locale, {
-    style: "unit",
-    unit: units[unit],
-    unitDisplay: "short",
-    maximumFractionDigits: unit === 0 ? 0 : 1,
-  }).format(value);
-}
-
 // Portainer (docs/dev/stage4-design.md, "Portainer").
 
 /** Portainer environment types Ferryway uses: 1 Docker API or socket, 2 Portainer Agent on Docker. */

@@ -19,6 +19,24 @@ export function formatNumber(value: number, locale: string): string {
   return new Intl.NumberFormat(locale).format(value);
 }
 
+/** "12.3 GB" in the user's language (decimal units, like most storage vendors). */
+export function formatBytes(value: number | null | undefined, locale: string): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "";
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"];
+  let v = value;
+  let i = 0;
+  while (v >= 1000 && i < units.length - 1) {
+    v /= 1000;
+    i += 1;
+  }
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit: units[i],
+    unitDisplay: "short",
+    maximumFractionDigits: i === 0 ? 0 : 1,
+  }).format(v);
+}
+
 /** "5 seconds ago", "2 hours ago"... A time slightly in the future (clock difference) reads as now. */
 export function formatRelative(value: string | null | undefined, now: number, locale: string): string {
   if (!value) return "";

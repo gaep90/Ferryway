@@ -10,6 +10,7 @@ import { useAuthStore } from "@/stores/auth";
 import StackRestores from "@/components/restore/StackRestores.vue";
 import { typeKey } from "@/lib/activity";
 import RestoreProgressView from "@/views/RestoreProgressView.vue";
+import RestoresView from "@/views/RestoresView.vue";
 import RestoreWizardView from "@/views/RestoreWizardView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
 
@@ -521,6 +522,32 @@ describe("restore cancel and route", () => {
     for (const reason of ["portainer_not_expressible", "portainer_refused", "single_container", "portainer_additional_files", "compose_files_incomplete"]) {
       expect(Object.keys(enCatalog.restore.routeReasons)).toContain(reason);
     }
+  });
+});
+
+describe("restores list", () => {
+  it("says that the stack is missing, not its node, and 'no restore yet' only once the list was read", async () => {
+    const answers = {
+      "GET /restores": { body: [] },
+      "GET /stacks": { body: [{ id: STACK, name: "app-example", node_id: NODE_A, node_name: "node-example", key: "compose:app-example", kind: "compose", status: "missing" }] },
+    };
+    mockApi(answers);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const { wrapper } = await mountAs(RestoresView, ADMIN, "/restores");
+    await vi.advanceTimersByTimeAsync(10_000); // the helper signs the user in after the first load
+    vi.useRealTimers();
+    expect(wrapper.get('[data-testid="restore-stacks"]').text()).toContain("Missing");
+    expect(wrapper.find('[data-testid="restores-empty"]').exists()).toBe(true);
+    wrapper.unmount();
+    mockApi({ "GET /restores": { status: 500, body: {} } });
+    const failed = await mountAs(RestoresView, ADMIN, "/restores");
+    await flushPromises();
+    expect(failed.wrapper.find('[data-testid="restores-empty"]').exists()).toBe(false);
+    failed.wrapper.unmount();
+  });
+
+  it("explains a close refused because the operation has settled", () => {
+    expect(errorKey(new ApiError(409, "not_unknown"), "deleteStack")).toBe("backup.errors.not_unknown");
   });
 });
 

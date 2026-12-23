@@ -107,10 +107,10 @@ const addOpen = ref(false);
 const draftName = ref("");
 const draftError = ref("");
 
-function openAdd(name = "", how: "command" | "portainer" = "command") {
+function openAdd(name = "") {
   draftName.value = name;
   draftError.value = "";
-  method.value = how;
+  method.value = "command";
   envError.value = "";
   addOpen.value = true;
   void loadInstances();
@@ -148,9 +148,9 @@ async function loadEnvironments(id: string) {
     environments.value = all.filter(installableEnvironment).sort((a, b) => a.name.localeCompare(b.name));
     endpointId.value = environments.value[0] ? String(environments.value[0].id) : "";
   } catch (err) {
-    environmentsError.value = t(errorKey(err, "portainer"));
+    if (instanceId.value === id) environmentsError.value = t(errorKey(err, "portainer"));
   } finally {
-    environmentsLoading.value = false;
+    if (instanceId.value === id) environmentsLoading.value = false;
   }
 }
 

@@ -2592,7 +2592,6 @@ const it: MessageSchema = {
     listTitle: "Ripristini",
     empty: "Nessun ripristino per ora.",
     pickStack: "Scegli lo stack da ripristinare",
-    nodeLost: "nodo perso",
     restoreStack: "Ripristina",
     observerNote: "Solo gli amministratori possono ripristinare. Qui puoi seguire i ripristini.",
     loadError: "Non è stato possibile caricare il ripristino.",

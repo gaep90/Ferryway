@@ -5,8 +5,9 @@ import type { Destination, TestResult } from "@/api/destinations";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import { createAppI18n } from "@/i18n";
 import { ApiError } from "@/api/client";
-import { almostFull, destinationErrorKey, formatBytes, formBody, emptyForm, missingFields } from "@/lib/destinations";
+import { almostFull, destinationErrorKey, formBody, emptyForm, missingFields } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
+import { formatBytes } from "@/lib/format";
 import { routes } from "@/router";
 import { useAuthStore } from "@/stores/auth";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -639,6 +640,19 @@ describe("stack destination change with copies", () => {
     await submit(w, "stepup-submit");
     expect(w.text()).toContain("The name does not match example.");
     expect(w.text()).not.toContain("Type the destination name exactly");
+    w.unmount();
+  });
+});
+
+describe("destinations that cannot be loaded", () => {
+  it("offers to try again", async () => {
+    mockApi({ "GET /destinations": [{ status: 500, body: {} }, { body: [NAS] }] });
+    const { wrapper: w } = await mountApp(DestinationsView, { path: "/destinations" });
+    await flushPromises();
+    await w.get('[data-testid="destinations-retry"]').trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("nas-example");
+    expect(w.find('[data-testid="destinations-retry"]').exists()).toBe(false);
     w.unmount();
   });
 });

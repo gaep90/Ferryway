@@ -10,9 +10,8 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { useLocale } from "@/i18n";
 import { BACKUP_POLL_MS, backupErrorKey, shortDuration, stateLook } from "@/lib/activity";
-import { formatDateTime, formatNumber } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { formatBytes } from "@/lib/stacks";
 
 /** Backups tab of a stack: "back up now" with the first-copy warning, copies, downtime history. */
 const props = defineProps<{ stack: StackDetail; admin: boolean }>();
