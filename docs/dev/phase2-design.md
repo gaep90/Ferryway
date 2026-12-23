@@ -986,7 +986,8 @@ inventory that shows the stack running where it must not leads to a stop at ever
 
 - Alert `stack_not_restarted`, variant `migration`, new reason codes: `return_stop_unknown`,
   `arrival_not_healthy`, `origin_waiting` (the start on the old node waits for the node to
-  connect: it is sent for up to 12 hours), `recovery_hold`, `central_restarted`. The params of
+  connect: it is sent for up to 12 hours), `arrival_waiting` (the same on the new node),
+  `recovery_hold`. The params of
   the three migration alerts carry `migration_id`, `from_node` and `to_node` (names).
 - `left` and `prepared` stay filled in final states: what was kept and why. `kept[].reason`:
   `bind`, `external_network`, `image`, `compose_folder`, `in_use`, `other_instance` (a Portainer
@@ -1310,3 +1311,5 @@ Added with the review fixes (22 Dec):
     l'avvio resta in attesa fino a 12 ore, con un avviso dopo 5 minuti.
 58. **Ambiente passato a un altro Portainer durante la migrazione.** Default: lo stack nel vecchio
     Portainer non si tocca, la pulizia prosegue e lo elenca tra le cose rimaste.
+59. **Dimensione di un volume che non si riesce a leggere.** Default: riga gialla da accettare, con
+    il nome del volume; non blocca la precopia. Alternativa: rosso finché non si riesce a misurare.

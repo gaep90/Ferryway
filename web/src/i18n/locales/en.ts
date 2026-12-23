@@ -1913,7 +1913,6 @@ const en = {
       start_anyway_not_healthy: "The stack was started as it is, but not every container became healthy in time.",
     },
     migrationReasons: {
-      central_restarted: "Ferryway was restarted halfway through a migration step while the stack was stopped. Open the migration to see where the stack is and to start it.",
       origin_not_healthy: "The switch was undone and the stack was started again on {node}, but not every container became healthy in time. Check its containers there.",
       return_not_healthy: "The stack was brought back to {node} and started, but not every container became healthy in time. Check its containers there.",
       rollback_blocked: "The switch could not be undone safely: Ferryway is not sure that the stack is stopped on the new node, so it did not start it on {node}. It may be stopped on both. The migration page has the commands to stop it there again and to start it on {node}.",

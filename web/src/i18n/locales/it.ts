@@ -1912,7 +1912,6 @@ const it: MessageSchema = {
       start_anyway_not_healthy: "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo.",
     },
     migrationReasons: {
-      central_restarted: "Ferryway è stato riavviato a metà di un passo della migrazione, con lo stack fermo. Apri la migrazione per vedere dov'è lo stack e per avviarlo.",
       origin_not_healthy: "Il passaggio è stato annullato e lo stack è ripartito su {node}, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
       return_not_healthy: "Lo stack è tornato su {node} ed è stato avviato, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
       rollback_blocked: "Non è stato possibile annullare il passaggio in sicurezza: Ferryway non è certo che lo stack sia fermo sul nuovo nodo, quindi non lo ha avviato su {node}. Potrebbe essere fermo su entrambi. Nella pagina della migrazione ci sono i comandi per fermarlo di nuovo lì e per avviarlo su {node}.",

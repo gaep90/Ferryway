@@ -1,15 +1,24 @@
 # Ferryway – status
 
-Last updated: 2026-12-22
+Last updated: 2026-12-23
 
-## Where phase 2 stands (paused 22 Dec, 21:20 UTC)
+## Where phase 2 stands (23 Dec)
 Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
-- Merged here: open points of central, agent and web; `fix-stall`.
-- Not merged, each ending with an untested "WIP" commit: `p2-fix-central` (return to the old node with
-  its data, ways out of a lost new node, second look at the old stack before the switch; other central
-  defects open), `p2-fix-agent` (nine defects closed), `p2-fix-web` (pages, manual, e2e steps, never run).
-- Next, in order: 1. finish the central defects; 2. merge the three branches and check every defect of
-  the review; 3. routes for plain Docker and Portainer; 4. backup of Portainer's configuration;
+- **Steps 1 and 2 are done.** `p2-fix-agent`, `p2-fix-central` and `p2-fix-web` are merged into
+  `p2-integration`, web and central agree on every code, and the 49 defects of the phase 2 review
+  were looked up one by one in the merged code (the place of the fix and its test, not a second
+  review): all 49 have their fix, 47 a test that runs.
+  - F46 (manual) was checked by reading only. F49 (what e2e M7 and M8 prove) is a change of the e2e
+    itself, written and never run.
+  - F13 (space of the image export) has unit tests; the slow repository that showed it was not
+    repeated against the agent.
+  - Found open at the merge and closed: the central's half of F16 (a size that could not be read
+    counted as 0), F19 (VLAN number added twice at the create) and F20 (image by digest announced
+    as copied); the reason of a clean-up Docker refused in part (F17).
+- **Not verified:** e2e, images, PostgreSQL, real restic and the Go integration tests on the merged
+  tree. The new pages were not looked at in a browser. Portainer is simulated in the tests of F7,
+  F22 and F24.
+- Next, in order: 3. routes for plain Docker and Portainer; 4. backup of Portainer's configuration;
   5. merge `main`; 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
   two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
@@ -390,6 +399,15 @@ Still open:
 - Under this load the event loop still stops for up to 1.6 s (CPU shared by about 20 processes).
 - A GET that writes answers 500 (`ReadOnlyTransactionError`): new GET routes must use
   `write_session` to record something. `v0-notices` conflicts with this branch in `dev`.
+
+## Merge of the review fixes (23 Dec, `p2-integration`)
+One run on the merged tree, 2 workers, while other suites ran on the machine. No full suites.
+
+| Target | Result |
+| --- | --- |
+| `py-lint`, `go-lint`, `go-test` | passed |
+| `web-test` | 446 passed. First run after the merge: 3 failed (alert catalog not regenerated, two codes without a text) |
+| Python: `test_migration_*`, `test_alerts_api`, `test_alerts_service`, `test_restore_integration`, `test_restores` | 269 passed, 2 failed, 4 skipped in 28 min. Both failures were one cause: an alert text (`central_restarted`) for a reason the central never sends. Text removed; the three files with alert tests then gave 84 passed, 2 skipped, and `web-test` (446) and `py-lint` passed again |
 
 ## Final test results (16 Dec)
 Full runs on `main` (a9e0190, then fdc2349 for the e2e and web runs), one suite at a time, 4

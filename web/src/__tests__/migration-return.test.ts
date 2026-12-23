@@ -202,7 +202,7 @@ describe("codes added by the review fixes", () => {
     const kept = ["bind", "external_network", "image", "compose_folder", "in_use", "other_instance", "not_removed"];
     expect(kept.filter((c) => !known(`migration.keptReasons.${c}`))).toEqual([]);
     expect(["items.changed", "images.digest_unavailable"].filter((c) => !known(`migration.checks.${c}`))).toEqual([]);
-    const alerts = ["return_stop_unknown", "arrival_not_healthy", "origin_waiting", "arrival_waiting", "recovery_hold", "central_restarted"];
+    const alerts = ["return_stop_unknown", "arrival_not_healthy", "origin_waiting", "arrival_waiting", "recovery_hold"];
     expect(alerts.filter((c) => !known(`alerts.migrationReasons.${c}`))).toEqual([]);
   });
 

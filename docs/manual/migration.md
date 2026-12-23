@@ -39,9 +39,10 @@ work goes on in Ferryway.
      on the chosen interface it is too late for that: cancel the migration, remove what was
      prepared on the new node, then try again.
    - Volumes and folders excluded from the backups are copied anyway: the stack needs them on the
-     new node. They are in no backup, so their first copy is made while the stack is stopped, at
-     the switch. If one is large, the check says how much is missing: include it in the backups
-     for one backup, or raise the stack's maximum downtime.
+     new node. Without a database, the pre-copy copies them while the stack runs. With a database,
+     their first copy is made at the switch, while the stack is stopped: if one is large, the check
+     says how much is missing. Include it in the backups for one backup, or raise the stack's
+     maximum downtime.
    - A stack that is stopped can be migrated: a yellow row says so, and it is started on the new
      node at the switch.
    - The checks that are fine are folded in one line.
