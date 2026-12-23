@@ -39,6 +39,7 @@ from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     Component,
     ComponentKind,
+    DefinitionDrift,
     DefinitionVersion,
     Node,
     NodeInventory,
@@ -1133,7 +1134,8 @@ class MigrationService(ChildLifecycle):
         mig.route_reason = f.get("route_reason")
         f["names_taken"] = taken
         f["stack_check"] = (facts.get("stack") or {}).get("failure")
-        f["drift"] = bool(stack and stack.definition_drift)
+        same = (None, DefinitionDrift.NONE.value, DefinitionDrift.NOT_APPLICABLE.value)
+        f["drift"] = stack is not None and stack.definition_drift not in same
         f["platforms"] = (
             origin.architecture if origin else None,
             target.architecture if target else None,

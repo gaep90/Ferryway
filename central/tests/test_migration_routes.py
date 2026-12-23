@@ -343,3 +343,18 @@ def test_the_cleanup_never_deletes_a_stack_that_moved_in_portainer(
         confirmed(env, n, mid)
         assert portainer.deleted == [] and portainer.fake.stacks
         assert env.rows(select(StackMigration.state)) == ["closed"]
+
+
+@pytest.mark.parametrize(
+    ("drift", "warned"),
+    [("none", False), ("not_applicable", False), ("newer", True), ("moved", True)],
+)
+def test_the_definition_differs_only_when_it_does(
+    env: Env, portainer: CreatingPortainer, drift: str, warned: bool
+) -> None:
+    """Seen in the e2e of 23 Dec: yellow for every stack whose definition had been read."""
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        statement = update(Stack).where(Stack.key == "compose:example")
+        change(env, statement.values(definition_drift=drift))
+        assert ("recreate.definition_drift" in rows(env, plan(env, n))) is warned
