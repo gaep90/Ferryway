@@ -21,6 +21,11 @@ decisions of 23 Dec). Agent, central, web, manual, migration 0013.
   (unchanged data counted as sent) are gone. Without a measure the page says so.
 - The comparison after a restore of the central leaves the first passes out (found by the end-to-end
   run: it called them unknown snapshots).
+- Checked on 23 Dec: linters, agent, web, central on SQLite and PostgreSQL, real restic,
+  `go-integration-backup`, browser end-to-end. API end-to-end passed in parts, not in one run:
+  stages 3 and 4 and the rounds, then faults and restores, then the recovery after its fix.
+- Not checked: a real database under load, a slow remote destination, an older agent or central
+  against this version.
 - Accepted: a file that changes without a sign between the first pass and the stop is copied with
   its old content; the next copy finds it. The option of the stack closes this.
 - The write grant of a backup now lasts up to a day more; it still ends with the operation.
