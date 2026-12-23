@@ -56,7 +56,7 @@ from fwe2e import (
 APP_URL = "http://central.example.test:8080"
 STEP_UP = "X-Ferryway-Totp"
 # FW_E2E_PART values that skip stages 3 and 4
-BACKUP_PARTS = ("backup", "rounds", "restore", "migration", "recovery")
+BACKUP_PARTS = ("backup", "rounds", "restore", "migration", "routes", "recovery")
 
 
 def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str, str]:

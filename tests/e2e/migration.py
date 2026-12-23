@@ -50,6 +50,7 @@ import base64
 import binascii
 import contextlib
 import json
+import os
 import re
 import threading
 import time
@@ -412,6 +413,7 @@ def policies(engine: Engine) -> dict[str, str]:
 
 
 def portainer_stacks(portainer: Portainer, endpoint: int) -> list[dict[str, Any]]:
+    """The records of the stack on one environment."""
     return [
         s for s in portainer.call("GET", "/api/stacks")
         if s["Name"] == MAPP and s["EndpointId"] == endpoint
@@ -529,12 +531,13 @@ def check_precopy(ctx: Ctx, f: Node, mid: str) -> dict[str, Any]:
 
 
 def check_m4(
-    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_g: int
+    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_f: int, env_g: int
 ) -> None:
     """M4: the arrival's health check fails (no marker file on node G): the switch rolls back
     by itself and the stack runs on node F again."""
     policy_before = policies(f.engine)
     assert set(policy_before.values()) == {"always"}, policy_before
+    record = portainer_stacks(portainer, env_f)[0]["Id"]
     # The pre-copy loaded the image itself: the checks after it do not warn of a stranger's.
     after = rows(get(ctx, mid))
     assert "images.tag_exists" not in after and "images.copy" not in after, after
@@ -548,7 +551,13 @@ def check_m4(
     assert policies(f.engine) == policy_before, policies(f.engine)
     assert not container_ids(g.engine), container_ids(g.engine)
     assert volume_exists(g.engine, MAPP_VOLUME), "the filled volume on node G was removed"
-    assert not portainer_stacks(portainer, env_g), "the Portainer stack on node G was left"
+    assert not portainer_stacks(portainer, env_g), "the Portainer stack stayed on node G"
+
+    def as_before() -> bool:
+        found = portainer_stacks(portainer, env_f)
+        return [(s["Id"], s["Status"]) for s in found] == [(record, 1)]
+
+    wait_for("the same Portainer stack active on node F's environment", as_before, 60, every=1)
     alert = wait_for(
         "the migration_rolled_back alert",
         lambda: find_alert(ctx, "migration_rolled_back", ctx.stacks[KEY]),
@@ -569,14 +578,15 @@ def check_switch(
     g.engine.exec("sh", "-c", f"mkdir -p {MARKER_DIR} && touch {MARKER_DIR}/ok")
     check_again(ctx, mid, "rolled_back")
     accept_yellow(ctx, mid)
+    record = detail(ctx.api, ctx.stacks[KEY])["portainer_stack_id"]
     switch(ctx, mid, name)
     m = wait_state(ctx, mid, ("pending_confirmation",), 900, stop=SETTLED)
-    assert m["route"] == "portainer", (m["route"], m["route_reason"])
+    assert m["route"] == "portainer_move", (m["route"], m["route_reason"])
     assert m["switched_at"] and m["downtime_ms"], (m["switched_at"], m["downtime_ms"])
     st = detail(ctx.api, ctx.stacks[KEY])
     assert st["node_id"] == g.id and st["key"] == KEY, (st["node_id"], st["key"])
-    created = portainer_stacks(portainer, env_g)
-    assert len(created) == 1 and st["portainer_stack_id"] == created[0]["Id"], (st, created)
+    moved = [s["Id"] for s in portainer_stacks(portainer, env_g)]
+    assert moved == [record] and st["portainer_stack_id"] == record, (moved, record)
     wait_for("the stack healthy on node G", lambda: healthy(g.engine, KEY), 120, every=1)
     assert not any(s["Running"] for s in stack_containers(f.engine, KEY).values())
     assert set(policies(f.engine).values()) <= {"no", ""}, policies(f.engine)
@@ -756,7 +766,7 @@ def check_m8_before(
     ids: dict[str, str],
     trees: tuple[Tree, Tree],
     portainer: Portainer,
-    env_f: int,
+    env_g: int,
 ) -> None:
     """M8: nothing deleted on node F before the confirmation. ``trees``: volume and bind folder
     as they were at the stop."""
@@ -764,7 +774,7 @@ def check_m8_before(
     assert_same("the old volume on node F", volume_tree(f.engine, MAPP_VOLUME), trees[0])
     assert_same("the old bind folder on node F", folder_tree(f.engine, MAPP_WWW), trees[1])
     assert f.engine.docker("network", "inspect", MACVLAN, check=False).returncode == 0
-    assert len(portainer_stacks(portainer, env_f)) == 1, "the old Portainer stack is gone"
+    assert len(portainer_stacks(portainer, env_g)) == 1, "the Portainer stack is gone"
     assert not removals_on(ctx, ctx.stacks[KEY], f.id), "stack.remove sent to node F"
     m = get(ctx, mid)
     assert m["confirmed_at"] is None and m["state"] == "pending_confirmation", brief(m)
@@ -774,7 +784,7 @@ def check_m8_before(
 
 
 def check_confirm(
-    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_f: int, www: Tree
+    ctx: Ctx, f: Node, g: Node, mid: str, name: str, portainer: Portainer, env_g: int, www: Tree
 ) -> None:
     headers = {STEP_UP: ctx.totp.next_code()}
     ctx.api.call("POST", f"/migrations/{mid}/confirm", {"name": name}, headers, expect=202)
@@ -787,12 +797,13 @@ def check_confirm(
     ), (removals, confirmed)
     assert not container_ids(f.engine), container_ids(f.engine)
     assert not volume_exists(f.engine, MAPP_VOLUME), "the old volume is still on node F"
-    assert not portainer_stacks(portainer, env_f), "the old Portainer stack is still there"
+    # It moved: it is the one that runs on node G.
+    assert len(portainer_stacks(portainer, env_g)) == 1, "the Portainer stack was deleted"
     assert_same("the bind folder kept on node F", folder_tree(f.engine, MAPP_WWW), www)
     left = [(k["kind"], k["name"]) for k in (m["left"] or {}).get("kept") or []]
     assert ("bind", MAPP_WWW) in left, f"the kept folder is not listed: {left}"
     assert healthy(g.engine, KEY), stack_containers(g.engine, KEY)
-    log("M8: after the confirmation the old containers, volume and Portainer stack are gone")
+    log("M8: after the confirmation the old containers and volume are gone, the moved stack stays")
 
 
 def aapp_up(engine: Engine) -> bool:
@@ -1020,6 +1031,10 @@ def check_lost_node(ctx: Ctx, f: Node, g: Node) -> None:
 def test_migration(ctx: Ctx, work: Path) -> None:
     t0 = time.monotonic()
     f, g, portainer, env_f, env_g = start_nodes(ctx, work)
+    import routes  # here: it imports this module
+
+    if os.environ.get("FW_E2E_PART") == "routes":  # development only
+        return routes.test_routes(ctx, work, f, g, portainer, env_f, env_g)
     stack_id = deploy(ctx, f, portainer, env_f)
     name = detail(ctx.api, stack_id)["name"]
     schedule = ctx.api.call(
@@ -1041,7 +1056,7 @@ def test_migration(ctx: Ctx, work: Path) -> None:
     f.engine.write_file(f"{MAPP_WWW}/late.txt", "written after the pre-copy\n")
     sampler = AddressSampler({"F": f.engine, "G": g.engine})
     try:
-        check_m4(ctx, f, g, mid, name, portainer, env_g)
+        check_m4(ctx, f, g, mid, name, portainer, env_f, env_g)
         m = check_switch(ctx, f, g, mid, name, portainer, env_g)
     finally:
         sampler.stop()
@@ -1060,15 +1075,16 @@ def test_migration(ctx: Ctx, work: Path) -> None:
     check_m1_data(ctx, f, g, vol, www)
     repo = repository_of(ctx, KEY)
     before = [c["id"] for c in ctx.api.call("GET", f"/stacks/{stack_id}/copies")]
-    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_f)
+    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_g)
     check_m5(ctx, f)
     check_started_again(ctx, f, g, mid)
     pinned = pin_final_copy(ctx, m)
     of_round = check_m7(ctx, g, str(schedule["id"]), repo, before)
-    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_f)
-    check_confirm(ctx, f, g, mid, name, portainer, env_f, www)
+    check_m8_before(ctx, f, mid, ids, (vol, www), portainer, env_g)
+    check_confirm(ctx, f, g, mid, name, portainer, env_g, www)
     check_m7_after(ctx, mid, str(schedule["id"]), repo, [pinned, of_round])
     check_agent_route(ctx, f, g)
+    routes.test_routes(ctx, work, f, g, portainer, env_f, env_g)
     check_lost_node(ctx, f, g)
     # The snapshots of the exports and copies are the migration's, whenever an orphan scan (every
     # 10 minutes) met them.

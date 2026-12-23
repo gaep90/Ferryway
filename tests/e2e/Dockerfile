@@ -11,4 +11,7 @@ FROM ${DOCKER_CLI_IMAGE} AS docker
 FROM ${BASE_IMAGE}
 COPY --from=docker /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+# The Git server of the migration test (gitserver.py); the Playwright image has git.
+RUN command -v git >/dev/null || (apt-get update -qq \
+  && apt-get install -y -qq --no-install-recommends git >/dev/null && rm -rf /var/lib/apt/lists/*)
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
