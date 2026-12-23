@@ -54,7 +54,7 @@ In: the migration record and its lifecycle; phase A checks; phase B pre-copy; ph
 phase D confirmation and removal; automatic rollback; "back to the old node"; cancel; locks and
 exclusions; central restart; recovery hold; copies and retention; image copies; the agent
 operations the central needs (requested from the agent design); Portainer calls; step-up,
-typed name and roles; audit; alerts; API; data model and Alembic revision 0013; catalog copy;
+typed name and roles; audit; alerts; API; data model and Alembic revision; catalog copy;
 tests; web contract (pages only, for the web design).
 
 Out: the agent side of the new operations (agent design, phase 2); the web pages' layout (web
@@ -760,9 +760,9 @@ Error codes: `migration_open`, `stack_not_migratable`, `target_not_eligible`, `c
 Errors follow stage 2: message key and safe parameters. Restores: `POST /restores` and `start`
 answer 409 `migration_open`; destination changes the same.
 
-## Data model – Alembic revision 0013
+## Data model – Alembic revision `stack_migrations`
 
-Made with `./dev py-migration` (down revision 0012), tested up and down on SQLite and
+Made with `./dev py-migration`, tested up and down on SQLite and
 PostgreSQL on a populated database. The operations of a final migration expire after 180 days;
 its row stays (changed on 22 Dec: retention reads from it which copies count, `phase2-design.md`,
 "Open points closed by the central").
@@ -845,7 +845,7 @@ Pages and one navigation entry only (the shell is restyled on another branch):
   skip only during stretches); retention (`hot`, `migration_pending`, image copies, forget
   requested at close); grants per child type; step-up spent only on accepted requests; leak test
   (definition text and values never in logs, audit, alerts, the row or API answers); Alembic
-  0012 ↔ 0013.
+  up and down.
 - **E2E** (`./dev e2e`, two dind nodes with their agents and Portainer CE at the harness's
   version, both nodes as environments of one instance — Verified 1; objects prefixed with the
   branch name):

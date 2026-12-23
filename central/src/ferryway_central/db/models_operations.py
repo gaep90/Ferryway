@@ -191,7 +191,7 @@ class BackupCopy(Entity):
     """A stack with nothing to copy (owner decision of 11 Dec): the data snapshot is an empty
     one the central wrote itself, the metadata snapshot holds the definition. Never a parent
     of a data copy; restored as a whole stack only."""
-    # --- phase 2 (migration), revision 0013 ---
+    # --- phase 2 (migration), revision ``stack_migrations`` ---
     migration_id: Mapped[UUID | None]
     """The migration that made this copy (pre-copy, final copy, copy before a return, images)."""
     hot: Mapped[bool] = mapped_column(Boolean, default=False)

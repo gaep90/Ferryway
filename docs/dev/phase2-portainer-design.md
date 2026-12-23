@@ -268,7 +268,7 @@ there, and move a record that was left on the other environment.
 | `portainer/sync.py` | the skip of 1.5, `write_lock` |
 | `restores/service.py` | suspend and put back around the old stack of a restore on another node |
 
-### Data model (revision 0014, `stack_migrations` and `restores`)
+### Data model (revision `portainer_routes_backup`: `stack_migrations` and `restores`)
 
 | Column | Type | Use |
 | --- | --- | --- |
@@ -363,7 +363,7 @@ a record is associated during a start, or a `DELETE` names an environment that i
 - `test_migration_routes.py`: `choose`, the matrix, Portainer down, two instances.
 - `test_portainer_updates.py`, `test_restore_updates.py`: 1.3, in a migration and in a restore.
 - `test_migration_move.py`: 1.6, restart and silent Portainer at each step included.
-- `test_migration_revision.py`: 0014 up and down on SQLite and PostgreSQL.
+- `test_migration_revision.py`: `portainer_routes_backup` up and down on SQLite and PostgreSQL.
 
 End to end (`tests/e2e/routes.py`, called by `migration.py`; both Portainer lines through
 `FW_PORTAINER_VERSION`; `FW_E2E_PART=routes` runs them alone). The stack of M1-M8 (`migration.py`) is a
@@ -507,7 +507,7 @@ good copy, by switching the backup off, or by deleting the instance. Codes: `key
 `archive_too_large`, `destination_unreachable`, `repository_missing`, `repository_locked`,
 `master_key_wrong`, `backup_failed`.
 
-### Data model (revision 0014)
+### Data model (revision `portainer_routes_backup`)
 
 `portainer_backup_settings`: `instance_id` (PK, FK `portainer_instances`, cascade), `enabled`,
 `at` String(5), `weekdays` JSON, `keep` JSON, `next_run_at`, `updated_at`.
@@ -584,7 +584,7 @@ Without the central: `ferryway-recover repo-password --repository <instance-id>`
   archive without the database, unknown header, wrong password, one destination down,
   alert opened and closed, put off during a migration, `moved_since`);
   `test_portainer_backup_api.py` (roles, step-up per call, no secret in answers, audit or logs);
-  key vectors in Python and Go; revision 0014 on both databases; catalog export.
+  key vectors in Python and Go; the revision on both databases; catalog export.
 - End to end (`tests/e2e/portainer_backup.py`, both lines): PC1 a scheduled and a manual copy; a
   known environment value is in no file of the destination, of `data/` or of the logs; PC2 download,
   password, restore into an empty Portainer of the same line: the stack, its value, the user and
@@ -596,9 +596,9 @@ Without the central: `ferryway-recover repo-password --repository <instance-id>`
 # File ownership and order
 
 **Step 0, builder 1, one small commit before the two start:** revision
-`0014_portainer_routes_backup.py` with the columns of 1.7 and the tables of 2.2, their models
+`portainer_routes_backup` with the columns of 1.7 and the tables of 2.2, their models
 (`db/models_migration.py`, `db/models_restore.py`, new `db/models_portainer_backup.py`), and
-`PortainerSync.write_lock`. No other branch has a revision after 0013 (checked 22 Dec).
+`PortainerSync.write_lock`.
 
 | Builder 1 – routes | Builder 2 – configuration backup |
 | --- | --- |

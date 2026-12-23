@@ -1,5 +1,6 @@
-"""ORM model of the backup of Portainer's configuration (phase 2, revision ``0014``;
-docs/dev/phase2-portainer-design.md, Part 2). No column holds a password."""
+"""ORM model of the backup of Portainer's configuration (phase 2, revision
+``portainer_routes_backup``; docs/dev/phase2-portainer-design.md, Part 2). No column holds a
+password."""
 
 import enum
 from datetime import datetime

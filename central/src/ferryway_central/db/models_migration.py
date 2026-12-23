@@ -1,7 +1,7 @@
 """ORM model of phase 2 (central side): the migration of a stack to another node
 (docs/dev/phase2-design.md, "Data model").
 
-Revision ``0013`` adds the table and nullable back-reference columns on existing tables:
+Revision ``stack_migrations`` adds the table and nullable back-reference columns on existing tables:
 ``operations.migration_id``, ``backup_copies.migration_id``, ``hot`` and ``image_refs``,
 ``stack_key_claims.migration_id`` and ``nodes.agent_operation_types``. As in stages 4 to 10,
 those columns carry no foreign key and no check constraint: adding either would rebuild the
@@ -107,7 +107,7 @@ class StackMigration(Entity):
     retry_of: Mapped[UUID | None] = mapped_column(
         ForeignKey("stack_migrations.id", ondelete="SET NULL")
     )
-    # --- Portainer's Git updates of the old stack (revision 0014) ---
+    # --- Portainer's Git updates of the old stack (``portainer_routes_backup``) ---
     origin_auto_update: Mapped[bytes | None] = mapped_column(LargeBinary)
     """The stack's ``AutoUpdate`` as Portainer had it, sealed: it holds the webhook's id, which
     is enough to redeploy the stack. Cleared once put back or dropped."""

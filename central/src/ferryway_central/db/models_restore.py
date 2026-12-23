@@ -123,7 +123,7 @@ class Restore(Entity):
     failure_reason: Mapped[str | None] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     """Safe summary: per-item restic counts, health states, created objects."""
-    # --- Portainer's Git updates of the origin (revision 0014), as in ``stack_migrations`` ---
+    # --- Portainer's Git updates of the origin, as in ``stack_migrations`` ---
     origin_auto_update: Mapped[bytes | None] = mapped_column(LargeBinary)
     updates_state: Mapped[str | None] = mapped_column(String(16))
 

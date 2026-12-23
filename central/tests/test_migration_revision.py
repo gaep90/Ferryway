@@ -1,8 +1,11 @@
-"""Revision 0013 (phase 2) on a populated database: no row is lost, links of restores to copies
-survive (no table rebuild), at most one open migration per stack, and the downgrade gives back
-the schema of revision 0012 exactly."""
+"""Revision ``stack_migrations`` (phase 2) on a populated database: no row is lost, links of
+restores to copies survive (no table rebuild), at most one open migration per stack, and the
+downgrade gives back the schema of the revision before it exactly. Revisions are named by their
+file, not by their number: phase 2's move each time ``main`` gets one."""
 
 import json
+import runpy
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -11,8 +14,19 @@ from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from ferryway_central.db import migrate
+from ferryway_central.db import migrate, migrations
 from tests.test_maintenance_migration import COPY, NODE, NOW, STACK, _counts, _id, _populate, _time
+
+
+def _revision(name: str) -> tuple[str, str]:
+    """The revision of ``<number>_<name>.py`` and the one before it."""
+    [path] = (Path(migrations.__path__[0]) / "versions").glob(f"*_{name}.py")
+    module = runpy.run_path(str(path))
+    return module["revision"], module["down_revision"]
+
+
+STACK_MIGRATIONS, BEFORE = _revision("stack_migrations")
+PORTAINER_ROUTES, _ = _revision("portainer_routes_backup")
 
 MIG_1 = UUID("01930000-0000-7000-8000-0000000000f1")
 MIG_2 = UUID("01930000-0000-7000-8000-0000000000f2")
@@ -53,13 +67,13 @@ async def _insert(engine: AsyncEngine, mig: UUID, state: str) -> None:
         )
 
 
-async def test_0013_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
-    await migrate.run_command(engine, "upgrade", "0012")
+async def test_stack_migrations_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
+    await migrate.run_command(engine, "upgrade", BEFORE)
     await _populate(engine)
-    at_0012 = await _schema(engine)
+    at_before = await _schema(engine)
     before = await _counts(engine)
 
-    await migrate.run_command(engine, "upgrade", "0013")
+    await migrate.run_command(engine, "upgrade", STACK_MIGRATIONS)
     assert await _counts(engine) == before
     head = await _schema(engine)
     assert "stack_migrations" in head["tables"]  # type: ignore[operator]
@@ -85,15 +99,15 @@ async def test_0013_up_and_down_on_a_populated_database(engine: AsyncEngine) -> 
     with pytest.raises(IntegrityError):
         await _insert(engine, MIG_3, "not_a_state")
 
-    await migrate.run_command(engine, "downgrade", "0012")
-    assert await _schema(engine) == at_0012
+    await migrate.run_command(engine, "downgrade", BEFORE)
+    assert await _schema(engine) == at_before
     assert await _counts(engine) == before
     await migrate.run_command(engine, "upgrade", "head")
 
 
-async def test_0013_drops_network_settings_stored_in_clear(engine: AsyncEngine) -> None:
+async def test_stack_migrations_drops_network_settings_stored_in_clear(engine: AsyncEngine) -> None:
     """An operation of an earlier build of the revision, kept by a downgrade."""
-    await migrate.run_command(engine, "upgrade", "0012")
+    await migrate.run_command(engine, "upgrade", BEFORE)
     await _populate(engine)
     network = {"spec": {"name": "proxy-example", "driver": "bridge"}, "external": True}
     result = {"failure": "none", "networks": [{**network, "spec_b64": "dGVzdC1vbmx5"}]}
@@ -102,7 +116,7 @@ async def test_0013_drops_network_settings_stored_in_clear(engine: AsyncEngine) 
             text("UPDATE operations SET type = 'migration.source.check', result = :r"),
             {"r": json.dumps(result)},
         )
-    await migrate.run_command(engine, "upgrade", "0013")
+    await migrate.run_command(engine, "upgrade", STACK_MIGRATIONS)
     async with engine.connect() as conn:
         found = (await conn.execute(text("SELECT result FROM operations"))).scalars().all()
     assert found
@@ -111,7 +125,7 @@ async def test_0013_drops_network_settings_stored_in_clear(engine: AsyncEngine) 
         assert value == {"failure": "none", "networks": [network]}
 
 
-async def test_0014_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
+async def test_portainer_routes_up_and_down_on_a_populated_database(engine: AsyncEngine) -> None:
     def columns(conn: Any) -> dict[str, list[str]]:
         insp = inspect(conn)
         return {t: sorted(c["name"] for c in insp.get_columns(t)) for t in insp.get_table_names()}
@@ -120,17 +134,17 @@ async def test_0014_up_and_down_on_a_populated_database(engine: AsyncEngine) -> 
         async with engine.connect() as conn:
             return await conn.run_sync(columns)
 
-    await migrate.run_command(engine, "upgrade", "0012")
+    await migrate.run_command(engine, "upgrade", BEFORE)
     await _populate(engine)
-    await migrate.run_command(engine, "upgrade", "0013")
+    await migrate.run_command(engine, "upgrade", STACK_MIGRATIONS)
     await _insert(engine, MIG_1, "precopied")
-    at_0013, before = await read(), await _counts(engine)
+    earlier, before = await read(), await _counts(engine)
 
-    await migrate.run_command(engine, "upgrade", "0014")
+    await migrate.run_command(engine, "upgrade", PORTAINER_ROUTES)
     now = await read()
-    assert set(now) - set(at_0013) == {"portainer_backup_settings", "portainer_backups"}
+    assert set(now) - set(earlier) == {"portainer_backup_settings", "portainer_backups"}
     for table in ("stack_migrations", "restores"):
-        assert set(now[table]) - set(at_0013[table]) == {"origin_auto_update", "updates_state"}
+        assert set(now[table]) - set(earlier[table]) == {"origin_auto_update", "updates_state"}
     assert await _counts(engine) == before
     async with engine.connect() as conn:
         row = (
@@ -140,7 +154,7 @@ async def test_0014_up_and_down_on_a_populated_database(engine: AsyncEngine) -> 
         ).one()
     assert tuple(row) == (None, None)
 
-    await migrate.run_command(engine, "downgrade", "0013")
-    assert await read() == at_0013
+    await migrate.run_command(engine, "downgrade", STACK_MIGRATIONS)
+    assert await read() == earlier
     assert await _counts(engine) == before
     await migrate.run_command(engine, "upgrade", "head")

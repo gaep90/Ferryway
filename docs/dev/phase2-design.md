@@ -561,10 +561,10 @@ the switch), `origin_unreachable` (the old node did not answer just before the c
 `return_stop_failed`, `return_stop_unknown`, `return_copy_failed`, `return_data_failed`,
 `origin_start_failed` (the return's way back), `arrival_not_healthy`, `remove_failed` (cleanup).
 
-## Data model – Alembic revision `0013_stack_migrations`
+## Data model – Alembic revision `stack_migrations`
 
-File `central/src/ferryway_central/db/migrations/versions/0013_stack_migrations.py`
-(revision `0013`, down revision `0012`), made with `./dev py-migration`, tested up and down on
+File `*_stack_migrations.py` in `central/src/ferryway_central/db/migrations/versions/` (its number
+moves when `main` gets a revision; phase 2's come after), made with `./dev py-migration`, tested up and down on
 SQLite and PostgreSQL. Models in `db/models_migration.py`.
 
 - **`stack_migrations`** (new):
@@ -640,7 +640,7 @@ Owns:
 - `central/src/ferryway_central/db/models_migration.py`, the `models.py` additions
   (`nodes.agent_operation_types`), `db/models_operations.py` (`migration_id`, `hot`,
   `image_refs`), `db/models_restore.py` (claims `migration_id`), and
-  `db/migrations/versions/0013_stack_migrations.py`;
+  `db/migrations/versions/*_stack_migrations.py`;
 - `central/src/ferryway_central/api/migrations.py` (new) and its router registration, plus the
   additions to `api/stacks.py`, `api/restores.py` (claims, `migration_open`),
   `api/operations.py`, `api/overview.py`/`overview.py`, `api/backups.py`
@@ -1114,7 +1114,7 @@ Tests: `test_migration_review.py`, `test_migration_revision.py`.
   as base64. The result keeps name, driver, external and containers; the exact settings go
   sealed into `stack_migrations.network_specs` (`migration/specs.py`). Between the result and
   that row they are in memory only: a restart in between runs the checks again, as before.
-  Revision 0013 also cleans the results an earlier build of it wrote.
+  Revision `stack_migrations` also cleans the results an earlier build of it wrote.
 - **`image.export` is not trusted (F25, `migration/images.py`).** Only requested references count,
   once each, and all of them must be there. Each snapshot must be listed in the repository with
   this operation, `fw-kind=image`, the stack and the node, and must not be the data or metadata

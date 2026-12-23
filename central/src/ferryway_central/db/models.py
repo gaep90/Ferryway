@@ -387,7 +387,7 @@ class Node(Entity):
     portainer_match: Mapped[str | None] = mapped_column(String(32))
     """A :class:`PortainerMatch` value, or None when not compared: no instance registered (or
     the node's instance was just removed), or a node not matched yet."""
-    # --- phase 2 (migration), revision 0013 ---
+    # --- phase 2 (migration), revision ``stack_migrations`` ---
     agent_operation_types: Mapped[list[str] | None] = mapped_column(JSON)
     """Operation types the agent announced in ``Hello.operation_types``; None from an agent
     that does not announce them (older than phase 2)."""
@@ -519,7 +519,7 @@ class Operation(Entity):
     # --- stage 10 (restore), revision 0011 ---
     restore_id: Mapped[UUID | None] = mapped_column(index=True)
     """The restore plan of a preflight check or of a child."""
-    # --- phase 2 (migration), revision 0013 ---
+    # --- phase 2 (migration), revision ``stack_migrations`` ---
     migration_id: Mapped[UUID | None] = mapped_column(index=True)
     """The migration of a stretch (parent), of its children and of its checks."""
 
