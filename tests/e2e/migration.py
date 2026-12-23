@@ -77,7 +77,7 @@ from backup import (
 )
 from fwe2e import BUSYBOX_IMAGE, ApiError, E2EError, Engine, ensure_images, env, log, sh, wait_for
 from fwportainer import Portainer, start_agent
-from restore import Tree, assert_same, folder_tree, healthy, volume_tree
+from restore import Tree, assert_same, copy_of, folder_tree, healthy, volume_tree
 from rounds import ALL_DAYS, RUN_FINAL, round_time
 from stage4 import detail, install_compose, read_definition, run_inventory, wait_read_done
 
@@ -717,10 +717,9 @@ def check_m7(ctx: Ctx, g: Node, schedule_id: str, repo: str, before: list[str]) 
     assert {c["repository_id"] for c in copies} == {repo}, copies
     ids = {c["id"] for c in copies}
     assert set(before) <= ids, (before, ids)
-    made = next((c for c in copies if c["operation_id"] == sched[0]["id"]), None)
-    assert made, "no copy of the round"
+    made = copy_of(ctx, KEY, sched[0]["id"])  # its metadata snapshot comes after the run
     log(f"M7: round ran on node G, same repository, {len(copies)} copies kept (history)")
-    return dict(made)
+    return made
 
 
 def pin_final_copy(ctx: Ctx, m: dict[str, Any]) -> dict[str, Any]:

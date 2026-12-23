@@ -41,8 +41,8 @@ Two builders can start from it: **builder 1** Part 1 (migration routes), **build
 **Built in the central:** the gates and the choice of the route (`migration/routes.py`, tests in
 `test_migration_routes.py`); the Git updates of 1.3 (`portainer/updates.py`, tests in
 `test_portainer_updates.py` and `test_restore_updates.py`); the route `portainer_move` of 1.6
-(`migration/move.py`, tests in `test_migration_move.py`). **Next piece:** web, manual and end to
-end, from the API contract in 1.7.
+(`migration/move.py`, tests in `test_migration_move.py`). **Proven end to end** on a real Portainer 2.45.5 and 2.39.9
+(`tests/e2e/routes.py`, 1.8).
 
 ## 1.1 What Portainer's migrate call does
 
@@ -184,6 +184,13 @@ and removes the project's containers on the environment named in the call (B5). 
 `portainer` of the cleanup (`_portainer_delete_old`) does nothing on `portainer_move`. Everywhere else
 the guard is in one place (`arrival.delete_stack`): before any `DELETE` the record is read; its name
 and its `EndpointId` must be those of the call.
+
+**From the Docker description no Compose runs on the arrival node**, so the pre-copy makes the
+project's own networks too (with their Compose labels), not only the external ones: without them the
+recreate fails with `network_missing` (found by R3). Their subnet is asked for again only when a
+container has a fixed address in it or the user chose it. A subnet from Docker's own pools
+(172.16.0.0/12 in /16, 192.168.0.0/16 in /20) is left to Docker: on another node it is often another
+network's. The restore on another node follows the same rule.
 
 ## 1.5 The steps that change
 
@@ -358,22 +365,33 @@ a record is associated during a start, or a `DELETE` names an environment that i
 - `test_migration_move.py`: 1.6, restart and silent Portainer at each step included.
 - `test_migration_revision.py`: 0014 up and down on SQLite and PostgreSQL.
 
-End to end (`tests/e2e/migration.py`, both Portainer lines through `FW_PORTAINER_VERSION`):
+End to end (`tests/e2e/routes.py`, called by `migration.py`; both Portainer lines through
+`FW_PORTAINER_VERSION`; `FW_E2E_PART=routes` runs them alone). The stack of M1-M8 (`migration.py`) is a
+Portainer text stack, so it takes the route `portainer_move` too:
 
 | Proof | What |
 | --- | --- |
-| R1 | Docker → Docker: a two-file Compose stack with `.env`; identical data; confirm; clean |
-| R2 | Docker → Portainer: appears as a Portainer stack, runs, old files kept on the old node |
-| R3 | Portainer → Docker, and "back to the old node" from there |
-| R4 | same instance: a Git stack with a webhook. **A push and a webhook call between the stop and C6, and again before the confirmation: no start event on the old node**, old container ids unchanged. After the confirmation: same Portainer id, Git link and webhook on the new environment, record active, data written on the new node before the confirmation still there, a push redeploys on the new node only |
-| R5 | R4 with a failing health check, and with a port taken on the new node so that Portainer's `start` fails: the same old containers run again, the record is on the old environment and active, the webhook works there |
-| R6 | two instances (a second Portainer CE in node F's engine): new stack there, old record deleted only after the confirmation |
+| R1 | Docker → Docker: a Compose stack with `.env`; identical data; confirm; clean |
+| R2 | Docker → Portainer: appears as a Portainer stack with the `.env` values, runs, old files kept on the old node |
+| R3 | Portainer → Docker: the agent recreates it, no Compose file on the node; while it waits, a push, the webhook and the polling do not start the old stack; confirmed, the old record is deleted |
+| R4 | same instance: a Git stack of two files with a webhook, polling, a login and an access rule: same id, Git link, webhook, access rule and values, identical data. Back to the old node with the data written on the new one. Again, to the confirmation: a push redeploys on the new node only |
+| R5 | the same with a port taken on the new node, so that Portainer's `start` fails: the same old containers run again, the record is on the old environment and active, the webhook works there. **During the slowed final copy a push, a webhook call and more than one polling interval: no start on the old node.** A failing health check: M4 |
+| R6 | two instances: new stack there, old record deleted only after the confirmation |
+| Restore | a Git stack restored on another node: the old stack's updates stay paused, a push does not start it; once it is deleted in Portainer nothing is put back |
 
-R4 needs a small Git server in the test network: `spikes/phase2/portainer/gitserver.sh` shows one.
-Its stack must use an image that a registry in reach serves: Portainer's Git redeploy always pulls,
-and with a local-only image it fails before starting anything, so the proof would pass for the
-wrong reason (it did once in the spike). Include the control: without the suspension the same push
-does start the old stack.
+In every proof the Docker events of both engines say that the stack never ran on two nodes. The Git
+server asks for a login and the image is in a registry of each engine: Portainer's Git redeploy always
+pulls, and with a local-only image it fails before starting anything. The controls (webhook and polling
+do start a stopped stack) come first.
+
+What the real Portainer does and the fake did not know:
+
+- `associate` makes the API key's user the author, sets a new creation date and clears who changed the
+  stack last;
+- the webhook answers 409 while the stack is deploying (2.45);
+- 2.39: the kind of login (`RepositoryAuthorizationType`) can only be set by `POST /stacks/{id}/git`, a new
+  stack has always kind 0. The field is accepted, and kept by the pause: the repository is cloned with the
+  same kind afterwards. The look at the last commit always signs in with kind 0. 2.45 has one kind only.
 
 ---
 
