@@ -44,6 +44,10 @@ secret field empty to keep the stored value. If you change the server or its enc
 enter the password or keys again: stored secrets are sent only to the server they were entered
 for.
 
+If an SFTP server was installed again and shows a new key, open **Edit** and click **Forget this
+key and test again**: enter the password or private key, run the test, compare the new fingerprint
+and trust it, then save.
+
 ## The destination list
 
 For each destination: type, folder, free space (when the destination reports it), number of

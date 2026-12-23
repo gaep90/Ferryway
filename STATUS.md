@@ -423,6 +423,40 @@ Failures in the first runs:
 5. Stage 12 closing: before a release, the suites not run in the pass of 23 Dec (above) and the
    e2e scenarios on the final images.
 
+## Code review: web, then unused code (`review-cleanup`, 23 Dec)
+The whole web app was read. The main defects have a test that failed on the old code; the ones
+fixed without a test are listed last. Main fixes:
+- Stack settings: a typed downtime limit or health time was put back to the saved value at every
+  refresh (5 s). The Backups tab and the Destinations page kept an unattended session signed in.
+- Retention: a stack with its own rules opened as "installation default", so Save removed them.
+- Destinations: a refused save emptied the form and hid the reason; the new host key of an SFTP
+  server installed again can be accepted (the manual already promised it); a repository that is
+  missing, unreachable or with another password was shown as ready.
+- Restore: the wizard locks the items during the checks, shows refusals, notices checks older than
+  30 minutes and asks again for warnings after new checks; the restore page can forget what was
+  left on the original node and close a node operation whose outcome is unknown.
+- Activity keeps rows pushed off the first page; refused cancel or delete of a round is visible;
+  sizes use one unit (decimal) on every page.
+- Without a test of their own: preview and definition answers out of order, double clicks on
+  repository maintenance, old messages cleared, seconds of a destination test, rounds of a stack
+  read again after an error, a refused default retention shown in its dialog, the reason why a
+  node cannot be chosen for a restore.
+Removed: 22 names of the central nothing uses, 25 texts nothing shows, duplicated web helpers.
+Kept on purpose: the alerts planned below, the table reserved for OIDC, `GET /schedule-runs`.
+
+| Suite (branch, 23 Dec) | Result |
+| --- | --- |
+| py-lint, go-lint, go-test, web-build | clean, passed |
+| web-test | 319 passed |
+| py-test (SQLite) | 1388 passed, 43 skipped |
+| PostgreSQL, every test | 1387 passed, 44 skipped |
+| e2e-ui | passed (every route in English and Italian) |
+
+Not run: py-test-restic, e2e, go-it-restore (no change to what they cover except removed helpers).
+Not reviewed line by line: the central and the agent, searched for unused code only.
+Open: the last error of a Portainer instance is shown in English in the Italian pages. The phase 2
+branches have the same web defects until `main` is merged into them.
+
 ## Interrupted restore steps (`v0-restore-step`, 22 Dec)
 An error or a central restart at the end or the beginning of a step no longer repeats it, forgets
 it, skips a volume, loses the safety copy or leaves the stack stopped with no alert. 23 tests in
