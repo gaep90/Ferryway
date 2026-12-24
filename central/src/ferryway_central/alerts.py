@@ -328,6 +328,7 @@ def unknown_copy_key(repository_id: UUID, snapshot: str) -> str:
 
 
 CATALOG_VARIANT = "catalog"
+PORTAINER_VARIANT = "portainer"
 """``variant`` parameter of an alert about a destination's catalog repository: its texts are the
 event's ``titleCatalog`` / ``resolvedCatalog`` (no stack)."""
 
@@ -395,6 +396,41 @@ async def catalog_check_failed(
 
 async def catalog_check_passed(db: AsyncSession, destination_id: UUID) -> bool:
     return await close_alert(db, EventId.INTEGRITY_CHECK_FAILED, catalog_key(str(destination_id)))
+
+
+async def portainer_check_failed(
+    db: AsyncSession,
+    instance_id: UUID,
+    instance_name: str,
+    destination_id: UUID,
+    destination_name: str,
+    operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
+    num_errors: int | None = None,
+) -> Alert:
+    """The same event for the configuration backups of a Portainer instance (phase 2)."""
+    return await raise_alert(
+        db,
+        EventId.INTEGRITY_CHECK_FAILED,
+        portainer_backup_key(instance_id, destination_id),
+        {
+            "stack": None,
+            "portainer": instance_name,
+            "destination": destination_name,
+            "variant": PORTAINER_VARIANT,
+            "reason": reason,
+            "num_errors": num_errors,
+            "operation_id": _id(operation_id),
+        },
+        operation_id=operation_id,
+    )
+
+
+async def portainer_check_passed(db: AsyncSession, instance_id: UUID, destination_id: UUID) -> bool:
+    return await close_alert(
+        db, EventId.INTEGRITY_CHECK_FAILED, portainer_backup_key(instance_id, destination_id)
+    )
 
 
 async def restore_test_failed(

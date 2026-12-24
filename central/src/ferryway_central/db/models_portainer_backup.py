@@ -27,6 +27,10 @@ class PortainerBackupStatus(enum.StrEnum):
     FORGOTTEN = "forgotten"
 
 
+STORED = (PortainerBackupStatus.OK.value, PortainerBackupStatus.UNCHECKED.value)
+"""Copies whose snapshot is on the destination."""
+
+
 class PortainerBackupSettings(Base):
     """When and how long the configuration of an instance is saved."""
 

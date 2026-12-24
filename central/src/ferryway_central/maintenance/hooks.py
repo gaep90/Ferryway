@@ -46,8 +46,9 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class TargetRef:
-    """A check target: a stack's repository (``stack_id`` set) or the catalog repository of a
-    destination (``repository_id`` and ``stack_id`` None)."""
+    """A check target: a stack's repository (``stack_id`` set), the catalog repository of a
+    destination (``repository_id`` and ``stack_id`` None) or the configuration backups of a
+    Portainer instance (``portainer_id`` set)."""
 
     target: str
     destination_id: UUID
@@ -55,10 +56,12 @@ class TargetRef:
     repository_id: UUID | None = None
     stack_id: UUID | None = None
     stack_name: str | None = None
+    portainer_id: UUID | None = None
+    portainer_name: str | None = None
 
     @property
     def is_catalog(self) -> bool:
-        return self.repository_id is None
+        return self.repository_id is None and self.portainer_id is None
 
 
 class MaintenanceAlerts(Protocol):

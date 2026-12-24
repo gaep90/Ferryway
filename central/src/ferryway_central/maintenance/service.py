@@ -34,6 +34,7 @@ repository first removes restic's stale lock.
 
 import asyncio
 import contextlib
+import dataclasses
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -48,7 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, loops, settings_store
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Operation, OperationStatus
+from ferryway_central.db.models import Operation, OperationStatus, PortainerInstance
 from ferryway_central.db.models_destinations import (
     Destination,
     DestinationStatus,
@@ -69,6 +70,7 @@ from ferryway_central.db.models_operations import (
     ResourceLock,
     StepState,
 )
+from ferryway_central.db.models_portainer_backup import STORED, PortainerBackup
 from ferryway_central.maintenance import check as checks
 from ferryway_central.maintenance import forget as forgets
 from ferryway_central.maintenance import prune as prunes
@@ -164,13 +166,15 @@ def op_status(result: st.StepResult) -> OperationStatus:
 @dataclass
 class Job:
     kind: str
-    """``forget``, ``prune``, ``check``, ``window`` (repository job) or ``catalog`` (check of
-    a catalog repository)."""
+    """``forget``, ``prune``, ``check``, ``window`` (repository job), ``catalog`` (check of a
+    catalog repository) or ``portainer`` (check of a Portainer instance's configuration
+    backups)."""
     lane: str
     operation_id: UUID
     give_up_at: datetime
     repository_id: UUID | None = None
     destination_id: UUID | None = None
+    portainer_id: UUID | None = None
     pass_id: UUID | None = None
     only: set[UUID] | None = None
     unknown_ids: set[str] | None = None
@@ -281,7 +285,8 @@ class MaintenanceService:
         for job in list(self._jobs[lane]):
             if job.not_before is not None and job.not_before > now:
                 continue
-            if job.kind in ("window", "catalog") and await self.runtime.rounds_gate.busy():
+            of_a_pass = job.kind in ("window", "catalog", "portainer")
+            if of_a_pass and await self.runtime.rounds_gate.busy():
                 # Between jobs, no new window job starts while a round runs; a manual check or
                 # prune queued behind it still may.
                 continue
@@ -563,8 +568,8 @@ class MaintenanceService:
                 # busy repository, never run while the old central may still use the
                 # repository (a check too: it may remove restic locks it finds).
                 raise BusyError(recovery_hold.REASON)
-            if job.kind == "catalog":
-                await self._run_catalog(job, now)
+            if job.kind in ("catalog", "portainer"):
+                await self._run_central_check(job)
             else:
                 await self._run_repository(job, now)
         except BusyError as err:
@@ -860,23 +865,40 @@ class MaintenanceService:
             )
             await db.commit()
 
-    async def _run_catalog(self, job: Job, now: datetime) -> None:
+    async def _run_central_check(self, job: Job) -> None:
+        """The check of a repository only the central writes: a catalog or the configuration
+        backups of a Portainer instance."""
         assert job.destination_id is not None
-        lock = self._catalog_lock(job.destination_id)
+        if job.portainer_id is None:
+            lock = self._catalog_lock(job.destination_id)
+        else:
+            assert self.runtime.portainer_backups is not None
+            lock = self.runtime.portainer_backups.repository_lock(
+                job.portainer_id, job.destination_id
+            )
         if lock.locked():
             raise BusyError("busy")
         async with lock:
             async with self.runtime.session_factory() as db:
                 destination = await db.get(Destination, job.destination_id)
+                ref = TargetRef(
+                    target=st.catalog_target(job.destination_id),
+                    destination_id=job.destination_id,
+                    destination_name=destination.name if destination else "",
+                )
+                access = self.access.catalog(job.destination_id)
+                if job.portainer_id is not None:
+                    ref = dataclasses.replace(
+                        ref,
+                        target=st.portainer_target(job.portainer_id, job.destination_id),
+                        portainer_id=job.portainer_id,
+                        portainer_name=await self._portainer_name(db, job.portainer_id),
+                    )
+                    access = self.access.portainer(job.portainer_id, job.destination_id)
                 await self._start_op(db, job.operation_id)
                 await db.commit()
-            ref = TargetRef(
-                target=st.catalog_target(job.destination_id),
-                destination_id=job.destination_id,
-                destination_name=destination.name if destination else "",
-            )
             check_timeout, _prune = await self._timeouts()
-            async with self.access.catalog(job.destination_id) as cmd:
+            async with access as cmd:
                 result = await checks.check_target(
                     self.runtime,
                     ref,
@@ -886,6 +908,20 @@ class MaintenanceService:
                     operation_id=job.operation_id,
                 )
             await self._record(job.operation_id, result)
+
+    @staticmethod
+    async def _portainer_name(db: AsyncSession, instance_id: UUID) -> str:
+        """The instance's name, or the one its newest copy keeps once it was removed."""
+        instance = await db.get(PortainerInstance, instance_id)
+        if instance is not None:
+            return instance.name
+        name: str | None = await db.scalar(
+            select(PortainerBackup.instance_name)
+            .where(PortainerBackup.instance_id == instance_id)
+            .order_by(PortainerBackup.created_at.desc())
+            .limit(1)
+        )
+        return name or ""
 
     # --- window and passes -------------------------------------------------------------------
 
@@ -968,8 +1004,9 @@ class MaintenanceService:
         return pass_id
 
     async def _targets(self, db: AsyncSession) -> list[tuple[str, UUID, UUID | None]]:
-        """(kind, id, stack) of every repository on an enabled destination and every catalog
-        repository written before; never checked first, then checked longest ago."""
+        """(kind, id, other) of every repository on an enabled destination (other: its stack),
+        every catalog repository written before and every Portainer instance with configuration
+        backups (other: the destination); never checked first, then checked longest ago."""
         from ferryway_central.recovery.copier import CATALOG_STATE
 
         rows = list(
@@ -1000,8 +1037,18 @@ class MaintenanceService:
             state = states.get(st.catalog_target(destination_id))
             last = state.last_check_at if state else None
             out.append((last, key, "catalog", destination_id, None))
+        for instance_id, destination_id in await db.execute(
+            select(PortainerBackup.instance_id, PortainerBackup.destination_id)
+            .where(PortainerBackup.status.in_(STORED))
+            .distinct()
+        ):
+            if str(destination_id) not in enabled:
+                continue
+            state = states.get(st.portainer_target(instance_id, destination_id))
+            last = state.last_check_at if state else None
+            out.append((last, str(instance_id), "portainer", instance_id, destination_id))
         out.sort(key=lambda t: (t[0] is not None, t[0] or datetime.min, t[1]))
-        return [(kind, target_id, stack) for _l, _k, kind, target_id, stack in out]
+        return [(kind, target_id, other) for _l, _k, kind, target_id, other in out]
 
     async def _advance_passes(self, now: datetime) -> None:
         async with self._pass_lock:
@@ -1043,8 +1090,9 @@ class MaintenanceService:
         row.total = len(targets)
         requested_by = row.requested_by or audit.SYSTEM
         jobs: list[Job] = []
-        for kind, target_id, stack_id in targets:
+        for kind, target_id, other_id in targets:
             if kind == "repository":
+                stack_id = other_id
                 parent = await self._new_op(
                     db,
                     TYPE_MAINTENANCE,
@@ -1077,20 +1125,28 @@ class MaintenanceService:
                     job.children[name] = child.id
                     await st.set_step(db, parent.id, name, position, StepState.PENDING)
             else:
+                portainer_id = target_id if kind == "portainer" else None
+                destination_id = other_id if other_id is not None else target_id
+                target = (
+                    st.catalog_target(destination_id)
+                    if portainer_id is None
+                    else st.portainer_target(portainer_id, destination_id)
+                )
                 op = await self._new_op(
                     db,
                     TYPE_CHECK,
                     requested_by=requested_by,
                     deadline=row.deadline_at,
                     pass_id=row.id,
-                    params={"target": st.catalog_target(target_id)},
+                    params={"target": target},
                 )
                 job = Job(
-                    "catalog",
+                    kind,
                     "heavy",
                     op.id,
                     row.deadline_at,
-                    destination_id=target_id,
+                    destination_id=destination_id,
+                    portainer_id=portainer_id,
                     pass_id=row.id,
                 )
             jobs.append(job)
@@ -1222,7 +1278,9 @@ class MaintenanceService:
                 elif (
                     interrupted
                     and op.params
-                    and str(op.params.get("target", "")).startswith(st.CATALOG_PREFIX)
+                    and str(op.params.get("target", "")).startswith(
+                        (st.CATALOG_PREFIX, st.PORTAINER_PREFIX)
+                    )
                 ):
                     target = str(op.params["target"])
                     row = await db.get(RepositoryCheckState, target)

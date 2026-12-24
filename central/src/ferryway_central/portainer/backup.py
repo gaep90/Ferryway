@@ -24,6 +24,7 @@ the same repositories."""
 
 import asyncio
 import contextlib
+import hashlib
 import logging
 import os
 import re
@@ -31,7 +32,6 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
-    Collection,
     Coroutine,
     Iterable,
     Iterator,
@@ -40,11 +40,12 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
+from io import BufferedRandom
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import alerts, audit, loops, settings_store
@@ -61,12 +62,13 @@ from ferryway_central.db.models import (
 from ferryway_central.db.models_destinations import Destination, DestinationRole
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_portainer_backup import (
+    STORED,
     PortainerBackup,
     PortainerBackupSettings,
     PortainerBackupStatus,
     PortainerBackupTrigger,
 )
-from ferryway_central.db.models_restore import Restore, RestoreMode
+from ferryway_central.db.models_restore import Restore, RestoreMode, StackNodeHistory
 from ferryway_central.maintenance.settings import RETENTION_DEFAULT, PolicyCounts
 from ferryway_central.migration import model as mm
 from ferryway_central.notify.service import installation_zone
@@ -140,8 +142,6 @@ RESTIC_CODES = {
 }
 
 OPEN = (OperationStatus.PENDING.value, OperationStatus.RUNNING.value)
-COPIES = (PortainerBackupStatus.OK.value, PortainerBackupStatus.UNCHECKED.value)
-"""Rows whose snapshot is on the destination."""
 _VERSION = re.compile(r"[0-9A-Za-z.+-]{1,64}")
 
 
@@ -253,17 +253,35 @@ async def change_settings(
     row.next_run_at = next_run_after(times, utcnow()) if enabled else None
 
 
+async def instances_of(db: AsyncSession, run: StackMigration | Restore) -> set[UUID]:
+    """The instances a migration or a restore uses: of its nodes, of the stack, and of the
+    stack's record before a migration. The same rule as :func:`used_by`, from the other side."""
+    if isinstance(run, StackMigration):
+        nodes = [run.origin_node_id, run.target_node_id]
+        found = {run.origin_portainer_instance_id}
+    elif run.mode == RestoreMode.FULL_STACK.value:
+        nodes = [n for n in (run.source_node_id, run.target_node_id) if n is not None]
+        found = set()
+    else:
+        return set()
+    found.update(await db.scalars(select(Node.portainer_instance_id).where(Node.id.in_(nodes))))
+    found.add(await db.scalar(select(Stack.portainer_instance_id).where(Stack.id == run.stack_id)))
+    return {i for i in found if i is not None}
+
+
 async def used_by(db: AsyncSession, instance_id: UUID) -> bool:
     """Whether a migration step, or a restore on another node, that uses the instance runs."""
     nodes = select(Node.id).where(Node.portainer_instance_id == instance_id).scalar_subquery()
     migration = await db.scalar(
         select(Operation.id)
         .join(StackMigration, StackMigration.id == Operation.migration_id)
+        .join(Stack, Stack.id == StackMigration.stack_id)
         .where(
             Operation.type.in_((mm.TYPE_PRECOPY, mm.TYPE_SWITCH, mm.TYPE_RETURN, mm.TYPE_CLEANUP)),
             Operation.status == OperationStatus.RUNNING.value,
             or_(
                 StackMigration.origin_portainer_instance_id == instance_id,
+                Stack.portainer_instance_id == instance_id,
                 StackMigration.origin_node_id.in_(nodes),
                 StackMigration.target_node_id.in_(nodes),
             ),
@@ -288,6 +306,63 @@ async def used_by(db: AsyncSession, instance_id: UUID) -> bool:
         .limit(1)
     )
     return restore is not None
+
+
+# --- copies --------------------------------------------------------------------------------------
+
+
+async def moved_since(db: AsyncSession, instance_id: UUID) -> Callable[[datetime], list[str]]:
+    """For the copies of the instance: the names of its stacks that were on another node when a
+    copy was made. Such a stack must not be started from a Portainer restored from that copy: its
+    data is where it moved to. A stack that came back since is where the copy says."""
+    rows = await db.execute(
+        select(
+            StackNodeHistory.at,
+            StackNodeHistory.from_node_id,
+            Stack.id,
+            Stack.name,
+            Stack.node_id,
+        )
+        .join(Stack, Stack.id == StackNodeHistory.stack_id)
+        .outerjoin(Operation, Operation.id == StackNodeHistory.operation_id)
+        .outerjoin(StackMigration, StackMigration.id == Operation.migration_id)
+        .outerjoin(Node, Node.id == StackNodeHistory.from_node_id)
+        .where(
+            Stack.deleted_at.is_(None),
+            # A migration tells whose stack it was; for a restore (or a migration no longer
+            # known) the node it left tells.
+            case(
+                (StackMigration.id.is_(None), Node.portainer_instance_id == instance_id),
+                else_=StackMigration.origin_portainer_instance_id == instance_id,
+            ),
+        )
+        .order_by(StackNodeHistory.at)
+    )
+    moves = [(at, origin, stack, name, now) for at, origin, stack, name, now in rows]
+
+    def of(created_at: datetime) -> list[str]:
+        first: dict[UUID, tuple[str, bool]] = {}
+        for at, from_node, stack_id, name, now_on in moves:
+            if at > created_at and stack_id not in first:
+                first[stack_id] = (name, from_node != now_on)
+        return sorted(name for name, away in first.values() if away)
+
+    return of
+
+
+async def stored(db: AsyncSession, instance_id: UUID, run_id: UUID) -> list[PortainerBackup]:
+    """The copies of one run whose snapshots are still there, one per destination."""
+    return list(
+        await db.scalars(
+            select(PortainerBackup)
+            .where(
+                PortainerBackup.instance_id == instance_id,
+                PortainerBackup.run_id == run_id,
+                PortainerBackup.status.in_(STORED),
+            )
+            .order_by(PortainerBackup.id)
+        )
+    )
 
 
 def _restic_code(err: ResticError) -> str:
@@ -400,12 +475,15 @@ class PortainerBackups:
         if self._runs:
             await asyncio.wait(set(self._runs.values()), timeout=timeout)
 
-    async def let_finish(self, instances: Collection[UUID | None]) -> None:
-        """Wait until Portainer has ended the backups of these instances. Called by a migration
-        step or a restore that is already ``running`` and has stopped nothing yet."""
-        if self.runtime.portainer is not None:
-            for instance_id in {i for i in instances if i is not None}:
-                await self.runtime.portainer.backup_window(instance_id).wait_idle()
+    async def let_finish(self, run: StackMigration | Restore) -> None:
+        """Wait until Portainer has ended the backups of the instances ``run`` uses. Called by a
+        migration step or a restore that is already ``running`` and has stopped nothing yet."""
+        if self.runtime.portainer is None:
+            return
+        async with read_session(self.runtime.session_factory) as db:
+            instances = await instances_of(db, run)
+        for instance_id in instances:
+            await self.runtime.portainer.backup_window(instance_id).wait_idle()
 
     def repository_lock(self, instance_id: UUID, destination_id: UUID) -> asyncio.Lock:
         """Around everything that writes to, prunes or checks one repository."""
@@ -792,6 +870,36 @@ class PortainerBackups:
 
     # --- the destinations --------------------------------------------------------------------
 
+    async def read(self, instance_id: UUID, copies: list[PortainerBackup]) -> BufferedRandom:
+        """The archive of ``copies`` (one run), as Portainer encrypted it, from the first
+        destination that gives it whole: an open file already removed from the spool. An
+        instance that was removed is no obstacle: only the ids matter."""
+        assert self.runtime.keys is not None
+        async with read_session(self.runtime.session_factory) as db:
+            accesses = await locations.destinations(db, self.runtime.keys)
+        by_id = {access.destination_id: access for access in accesses}
+        for copy in copies:
+            access = by_id.get(str(copy.destination_id))
+            if access is None or copy.snapshot_id is None:
+                continue
+            with self._spooled(uuid4()) as path:
+                file = os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600), "w+b")
+            try:
+                restic = self.restic(instance_id, access)
+                await restic.dump_to(copy.snapshot_id, f"/{FILENAME}", file)
+                if await asyncio.to_thread(_sha256, file) == copy.sha256:
+                    return file
+                log.warning("the Portainer backup read from %s is not the one kept", access.label)
+            except (ResticError, LocationError) as err:
+                log.warning("Portainer backup not read from %s: %s", access.label, err)
+            except BaseException:
+                file.close()
+                raise
+            file.close()
+        raise PortainerError(
+            "no destination gave the backup", code="destination_unreachable", status=502
+        )
+
     def restic(self, instance_id: UUID, access: DestinationAccess) -> Restic:
         assert self.runtime.keys is not None
         return Restic(
@@ -942,7 +1050,7 @@ class PortainerBackups:
                     select(PortainerBackup).where(
                         PortainerBackup.instance_id == instance_id,
                         PortainerBackup.destination_id == destination_id,
-                        PortainerBackup.status.in_(COPIES),
+                        PortainerBackup.status.in_(STORED),
                     )
                 )
             )
@@ -1034,6 +1142,14 @@ class PortainerBackups:
             wait = FIRST_RETRY if attempt == 0 else NEXT_RETRIES
             ids = [str(o.destination_id) for o in failed]
             self._retries[instance_id] = Retry(now + wait, attempt + 1, ids)
+
+
+def _sha256(file: BufferedRandom) -> str:
+    """Of the whole file, left at its beginning (blocking)."""
+    file.seek(0)
+    digest = hashlib.file_digest(file, "sha256").hexdigest()
+    file.seek(0)
+    return digest
 
 
 async def _close(

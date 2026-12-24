@@ -6,6 +6,7 @@ import logging
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from sqlalchemy import select
 
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Node, PortainerInstance
+from ferryway_central.portainer import install
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
@@ -336,10 +338,22 @@ def test_same_name_project_started_by_hand_is_not_matched(
 
 
 def test_install_agent_through_portainer(
-    env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer
+    env: tuple[TestClient, TestClient, Admin],
+    c: Clock,
+    fake: FakePortainer,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, agent, admin = env
     inst = add_instance(client, c, admin)
+    alone: list[bool] = []
+    installed = install.install_agent
+
+    async def install_agent(*args: Any) -> str:
+        sync = client.app.state.runtime.portainer  # type: ignore[attr-defined]
+        alone.append(sync.write_lock(UUID(inst["id"])).locked())
+        return await installed(*args)
+
+    monkeypatch.setattr(install, "install_agent", install_agent)
     fake.engine_ids[2] = "NEW:ENGINE:ID"
     body = {"name": "node-portainer", "instance_id": inst["id"], "endpoint_id": 2}
     r = client.post("/api/v1/nodes/enrollment/portainer", json=body)
@@ -355,6 +369,7 @@ def test_install_agent_through_portainer(
     )
     assert r.status_code == 201, r.text
     assert "token" not in r.text.lower()
+    assert alone == [True]  # never during a backup of the instance
     created = fake.bodies["create"]
     env_vars = dict(item.split("=", 1) for item in created["Env"])
     token = env_vars["FERRYWAY_ENROLL_TOKEN"]

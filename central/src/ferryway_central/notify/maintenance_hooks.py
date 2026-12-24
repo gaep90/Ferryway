@@ -13,7 +13,9 @@ Hook                                   Stage 7 event                           S
 ``integrity_check_failed``             ``integrity_check_failed``,             critical
                                        key ``repository:<id>``, or
                                        ``catalog:<destination id>`` with the
-                                       ``catalog`` variant (no stack)
+                                       ``catalog`` variant (no stack), or
+                                       ``portainer:<instance id>:<destination id>`` with the
+                                       ``portainer`` variant
 ``integrity_check_passed``             closes it                               -
 ``unknown_copy``                       ``unknown_copy``,                       high
                                        key ``repository:<id>:snapshot:<id>``
@@ -74,6 +76,18 @@ class AlertMaintenanceHooks:
                     num_errors=num_errors,
                 )
                 return
+            if ref.portainer_id is not None:
+                await alerts.portainer_check_failed(
+                    db,
+                    ref.portainer_id,
+                    ref.portainer_name or "",
+                    ref.destination_id,
+                    ref.destination_name,
+                    operation_id,
+                    reason=code,
+                    num_errors=num_errors,
+                )
+                return
             assert ref.repository_id is not None
             stack = await db.get(Stack, ref.stack_id) if ref.stack_id is not None else None
             if stack is not None:
@@ -108,6 +122,8 @@ class AlertMaintenanceHooks:
         async def action() -> None:
             if ref.is_catalog:
                 await alerts.catalog_check_passed(db, ref.destination_id)
+            elif ref.portainer_id is not None:
+                await alerts.portainer_check_passed(db, ref.portainer_id, ref.destination_id)
             elif ref.repository_id is not None:
                 await alerts.integrity_check_passed(db, ref.repository_id)
 

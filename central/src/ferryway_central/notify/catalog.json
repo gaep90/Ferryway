@@ -13,7 +13,9 @@
         "title": "Integrity check failed for {stack} on destination {destination}",
         "resolved": "Integrity check of {stack} on destination {destination} passed again",
         "titleCatalog": "Integrity check failed for the catalog repository on destination {destination}",
-        "resolvedCatalog": "Integrity check of the catalog repository on destination {destination} passed again"
+        "resolvedCatalog": "Integrity check of the catalog repository on destination {destination} passed again",
+        "titlePortainer": "Integrity check failed for the configuration backups of Portainer {portainer} on destination {destination}",
+        "resolvedPortainer": "Integrity check of the configuration backups of Portainer {portainer} on destination {destination} passed again"
       },
       "restore_test_failed": {
         "name": "Restore test failed",
@@ -292,7 +294,9 @@
         "title": "Controllo di integrità fallito per {stack} sulla destinazione {destination}",
         "resolved": "Il controllo di integrità di {stack} sulla destinazione {destination} è di nuovo riuscito",
         "titleCatalog": "Controllo di integrità fallito per il repository del catalogo sulla destinazione {destination}",
-        "resolvedCatalog": "Il controllo di integrità del repository del catalogo sulla destinazione {destination} è di nuovo riuscito"
+        "resolvedCatalog": "Il controllo di integrità del repository del catalogo sulla destinazione {destination} è di nuovo riuscito",
+        "titlePortainer": "Controllo di integrità fallito per i backup della configurazione di Portainer {portainer} sulla destinazione {destination}",
+        "resolvedPortainer": "Il controllo di integrità dei backup della configurazione di Portainer {portainer} sulla destinazione {destination} è di nuovo riuscito"
       },
       "restore_test_failed": {
         "name": "Test di ripristino fallito",

@@ -1658,6 +1658,10 @@ class MigrationService(ChildLifecycle):
         if self.runtime.catalog is not None and type_ == m.TYPE_PRECOPY:
             with contextlib.suppress(Exception):
                 self.runtime.catalog.notify_config_change()
+        if self.runtime.portainer_backups is not None:
+            # Running since the commit above, so no backup of Portainer starts any more; one
+            # that is in progress ends here, before anything is stopped.
+            await self.runtime.portainer_backups.let_finish(mig)
         problem = await self._recheck(mid, type_)
         if problem is not None:
             return await self._fail(mid, problem, step="recheck")

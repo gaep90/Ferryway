@@ -10,20 +10,27 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ferryway_central import settings_store
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Operation, PortainerInstance, Stack
+from ferryway_central.db.models_alerts import Alert
+from ferryway_central.db.models_maintenance import MaintenancePass, RepositoryCheckState
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_portainer_backup import (
     PortainerBackup,
     PortainerBackupSettings,
     PortainerBackupTrigger,
 )
+from ferryway_central.maintenance.service import MaintenanceService
 from ferryway_central.maintenance.settings import RETENTION_DEFAULT, PolicyCounts
+from ferryway_central.notify.maintenance_hooks import AlertMaintenanceHooks
+from ferryway_central.notify.service import build_message
 from ferryway_central.portainer import archive
 from ferryway_central.portainer import backup as pb
 from ferryway_central.portainer.client import PortainerError
@@ -35,6 +42,7 @@ from tests.recovery_fixtures import (
     RESTIC,
     needs_restic,
     registry_reset,  # noqa: F401 - fixture
+    restic_on_path,  # noqa: F401 - fixture
 )
 from tests.secrets_fixtures import PORTAINER_ENV_SECRET
 
@@ -546,7 +554,10 @@ async def test_a_backup_is_put_off_while_a_migration_step_runs(make: MakeWorld) 
     op_id = await w.service.request(w.instance_id, PortainerBackupTrigger.MANUAL)
     await tick(w)
     assert (await w.operation(op_id)).status == "pending" and w.fake.backup.backups == 0
-    await asyncio.wait_for(w.service.let_finish([w.instance_id]), 1)  # nothing to wait for
+    async with w.sessions() as db:
+        [mig] = await db.scalars(select(StackMigration))
+        assert await pb.instances_of(db, mig) == {w.instance_id}
+    await asyncio.wait_for(w.service.let_finish(mig), 1)  # nothing to wait for
     async with w.sessions() as db:
         op = await db.get(Operation, stretch)
         assert op is not None
@@ -564,9 +575,72 @@ async def test_a_step_that_finds_a_backup_waits_for_portainer_not_for_the_destin
     running = asyncio.create_task(w.back_up())
     while not w.fake.backup.backup_running:
         await asyncio.sleep(0)
-    waiting = asyncio.create_task(w.service.let_finish([None, w.instance_id]))
+    await a_stretch(w, "running")
+    async with w.sessions() as db:
+        [mig] = await db.scalars(select(StackMigration))
+    waiting = asyncio.create_task(w.service.let_finish(mig))
     await asyncio.sleep(0.02)
     assert not waiting.done()
     gate.set()
     await asyncio.wait_for(waiting, 5)
     assert (await running).status == "succeeded"
+
+
+# --- the weekly check -----------------------------------------------------------------------------
+
+
+@needs_restic
+async def test_a_maintenance_pass_checks_the_repository(
+    make: MakeWorld,
+    tmp_path: Path,
+    restic_on_path: str,  # noqa: F811
+) -> None:
+    w = await make(restic_binary=RESTIC)
+    await w.back_up()
+    w.runtime.maintenance_alerts = AlertMaintenanceHooks()
+    maintenance = MaintenanceService(w.runtime)
+
+    async def check() -> RepositoryCheckState:
+        await maintenance.start()
+        await maintenance.run_now("system")
+        async with asyncio.timeout(60):
+            while True:
+                await maintenance.tick()
+                async with w.sessions() as db:
+                    [last, *_] = await db.scalars(
+                        select(MaintenancePass).order_by(MaintenancePass.id.desc())
+                    )
+                    if last.finished_at is not None:
+                        assert last.total == 1
+                        [state] = await db.scalars(select(RepositoryCheckState))
+                        return state
+                await asyncio.sleep(0.05)
+
+    try:
+        state = await check()
+        assert state.target == f"portainer:{w.instance_id.hex}:{w.destinations[0].hex}"
+        assert state.last_check_outcome == "passed"
+        # A damaged file, once the instance is gone: its copies are still checked.
+        async with w.sessions() as db:
+            await db.delete(await db.get(PortainerInstance, w.instance_id))
+            await db.commit()
+        folder = tmp_path / "destination-0/ferryway/portainer" / str(w.instance_id)
+        for pack in (folder / "data").glob("*/*"):
+            pack.unlink()
+        state = await check()
+        assert state.last_check_outcome == "errors"
+        [alert] = await w.rows(Alert)
+        assert (alert.event, alert.params["variant"], alert.params["portainer"]) == (
+            "integrity_check_failed",
+            "portainer",
+            "portainer-example",
+        )
+        message = build_message(
+            alert, language="en", resolved=False, web_url=None, zone=ZoneInfo("UTC")
+        )
+        assert message.title == (
+            "Integrity check failed for the configuration backups of Portainer "
+            "portainer-example on destination nas-0"
+        )
+    finally:
+        await maintenance.close()

@@ -1455,6 +1455,9 @@ class RestoreService(ChildLifecycle):
                         await db2.commit()
                     return False
             await db.commit()
+        if self.runtime.portainer_backups is not None:
+            # As a migration step: a backup of Portainer in progress ends before the first stop.
+            await self.runtime.portainer_backups.let_finish(r)
         # The recheck: fresh inventory of the target, then the fast checks on the central.
         fresh = await self._fresh_inventory(r.target_node_id)
         problem = await self._recheck(restore_id)

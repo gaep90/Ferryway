@@ -33,6 +33,7 @@ from uuid import UUID
 from ferryway_central import subprocesses
 
 if TYPE_CHECKING:
+    from ferryway_central.recovery.restic import RepositoryLocation
     from ferryway_central.runtime import Runtime
 
 log = logging.getLogger(__name__)
@@ -173,6 +174,12 @@ class ResticAccess(Protocol):
         """restic on the catalog repository of a destination (stage 11)."""
         ...
 
+    def portainer(
+        self, instance_id: UUID, destination_id: UUID
+    ) -> AbstractAsyncContextManager[Command]:
+        """restic on the configuration backups of a Portainer instance (phase 2)."""
+        ...
+
     def pair(
         self, source_repository_id: UUID, target_repository_id: UUID
     ) -> AbstractAsyncContextManager[Command]:
@@ -222,7 +229,6 @@ class DestinationAccess:
     @asynccontextmanager
     async def catalog(self, destination_id: UUID) -> AsyncIterator[Command]:
         from ferryway_central.recovery import locations
-        from ferryway_central.recovery.restic import default_binary
 
         keys = self.runtime.keys
         if keys is None:
@@ -232,15 +238,38 @@ class DestinationAccess:
         target = next((t for t in targets if t.key == str(destination_id)), None)
         if target is None or target.location is None:
             raise AccessError("the destination cannot be used", code="destination_invalid")
-        location = target.location
-        password = keys.catalog_password()
+        yield self._central_command(target.location, keys.catalog_password())
+
+    @asynccontextmanager
+    async def portainer(self, instance_id: UUID, destination_id: UUID) -> AsyncIterator[Command]:
+        from ferryway_central.recovery import locations
+
+        keys = self.runtime.keys
+        if keys is None:
+            raise AccessError("the central is not set up", code="not_ready")
+        async with self.runtime.session_factory() as db:
+            accesses = await locations.destinations(db, keys)
+        access = next((a for a in accesses if a.destination_id == str(destination_id)), None)
+        if access is None:
+            raise AccessError("the destination cannot be used", code="destination_invalid")
+        try:
+            location = locations.portainer_location(access, str(instance_id))
+        except locations.LocationError as err:
+            raise AccessError(str(err), code="destination_invalid") from None
+        yield self._central_command(location, keys.repository_password(instance_id))
+
+    @staticmethod
+    def _central_command(location: "RepositoryLocation", password: str) -> Command:
+        """For the repositories only the central writes, without an agent's rclone process."""
+        from ferryway_central.recovery.restic import default_binary
+
         env: dict[str, str] = {
             "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
             "HOME": "/tmp",  # noqa: S108 - restic needs a HOME; --no-cache keeps it unused
         }
         env.update(location.env)
         env["RESTIC_PASSWORD"] = password
-        yield Command(
+        return Command(
             default_binary(),
             ["-r", location.repository, "--no-cache", *location.options],
             env,
