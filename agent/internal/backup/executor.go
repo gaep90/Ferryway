@@ -1433,7 +1433,9 @@ func (e *Executor) AckResult(id string) {
 	_, known := e.results[id]
 	delete(e.results, id)
 	e.mu.Unlock()
-	if en, err := e.Journal.Load(id); err == nil && en.Finished() && !en.Reported {
+	// The channel gives every acknowledgement to this executor and to the restore's: each marks
+	// its own entries only.
+	if en, err := e.Journal.Load(id); err == nil && en.IsBackup() && en.Finished() && !en.Reported {
 		en.Reported = true
 		e.saveEntry(en)
 	} else if !known {

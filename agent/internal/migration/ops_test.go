@@ -770,6 +770,9 @@ func TestFinishAndInterrupted(t *testing.T) {
 	}
 }
 
+// noEngine is the backup executor's Engine where nothing may ask it.
+type noEngine struct{ backup.Engine }
+
 // A network's labels and options may hold a credential. The result of migration.source.check
 // brings them to the central; once that has it, the journal, kept for days, has them no more
 // (e2e of 24 Dec: the label's value in the agent's state volume).
@@ -809,6 +812,9 @@ func TestSourceCheckValuesLeaveTheJournal(t *testing.T) {
 	if before := stored(); len(before) != 2 || values(before) == 0 {
 		t.Fatalf("before the acknowledgement %v", before)
 	}
+	// As the channel does: every acknowledgement goes to the backup executor first, which shares
+	// the journal and has nothing to do with this entry.
+	(&backup.Executor{Engine: noEngine{}, Journal: j, Log: slog.New(slog.DiscardHandler)}).AckResult(id)
 	h.r.AckResult(id)
 	if after := stored(); len(after) != 2 || values(after) != 0 || after[1].GetSpec().GetName() == "" {
 		t.Fatalf("labels or options still in the journal: %v", after)
