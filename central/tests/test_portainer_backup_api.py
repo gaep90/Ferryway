@@ -11,11 +11,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from ferryway_central import settings_store
 from ferryway_central.config import Settings
-from ferryway_central.db.models import AuditEntry, Node, Operation, PortainerInstance, Stack
+from ferryway_central.db.models import AuditEntry, Node, Operation, PortainerInstance, Stack, User
+from ferryway_central.db.models_alerts import Alert
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_portainer_backup import (
@@ -27,7 +28,7 @@ from ferryway_central.portainer import archive
 from ferryway_central.recovery import hold
 from ferryway_central.recovery.restic import ResticError
 from tests import secrets_fixtures as sx
-from tests.fake_portainer import FakePortainer
+from tests.fake_portainer import FakePortainer, stack_record
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -335,10 +336,6 @@ def test_a_reader_sees_and_changes_nothing(env: Env, tmp_path: Path) -> None:
     run = env.back_up()
 
     async def demote() -> None:
-        from sqlalchemy import update
-
-        from ferryway_central.db.models import User
-
         async with env.runtime.session_factory() as db:
             await db.execute(update(User).values(role="observer"))
             await db.commit()
@@ -415,6 +412,71 @@ def test_stacks_moved_since_a_copy(env: Env, tmp_path: Path) -> None:
     env.back_up()
     newest, oldest = env.backups()["copies"]
     assert newest["moved_since"] == [] and oldest["moved_since"] == ["moved", "restored"]
+
+
+def test_a_restored_portainer_with_a_stack_where_it_was(env: Env) -> None:
+    """The matching run tells of a record on the node the stack left, once."""
+    instance = UUID(env.id)
+    one = Node(
+        name="one", portainer_instance_id=instance, portainer_endpoint_id=1, docker_engine_id="E1"
+    )
+    two = Node(
+        name="two", portainer_instance_id=instance, portainer_endpoint_id=2, docker_engine_id="E2"
+    )
+    env.fake.engine_ids = {1: "E1", 2: "E2"}
+    stack = Stack(node_id=two.id, key="compose:app", kind="compose", name="app")
+    mig = StackMigration(
+        stack_id=stack.id,
+        origin_node_id=one.id,
+        target_node_id=two.id,
+        created_by="admin-example",
+        state="pending_confirmation",
+    )
+    env.add(one, two, stack, mig)
+    env.add(
+        StackNodeHistory(
+            stack_id=stack.id,
+            from_node_id=one.id,
+            to_node_id=two.id,
+            at=env.c.now,
+            reason="migration",
+        )
+    )
+    env.fake.stacks = [stack_record(7, "app", 1)]
+
+    def alerts() -> list[Alert]:
+        env.call(env.runtime.portainer.sync_all)
+        return env.rows(
+            select(Alert)
+            .where(Alert.event == "portainer_stack_elsewhere")
+            .order_by(Alert.created_at)
+        )
+
+    def change(model: Any, **values: Any) -> None:
+        async def go() -> None:
+            async with env.runtime.session_factory() as db:
+                await db.execute(update(model).values(**values))
+                await db.commit()
+
+        env.call(go)
+
+    assert alerts() == []  # the migration still has both sides
+    change(StackMigration, state="closed")
+    [notice] = alerts()
+    assert (notice.status, notice.severity, notice.stack_id) == ("open", "medium", stack.id)
+    assert notice.params["node"] == "one" and notice.params["portainer"] == "portainer-example"
+    assert len(alerts()) == 1
+    # Closed by hand: the same record is not told again; another one is.
+    r = env.client.post(f"/api/v1/alerts/{notice.id}/close")
+    assert r.status_code == 200, r.text
+    assert [a.status for a in alerts()] == ["closed"]
+    env.c.advance(minutes=1)
+    env.fake.stacks = [stack_record(9, "app", 1)]
+    assert [a.status for a in alerts()] == ["closed", "open"]
+    # The record goes: over. A record where the stack is says nothing.
+    env.fake.stacks = [stack_record(9, "app", 2)]
+    last = alerts()[-1]
+    assert (last.status, last.closed_by) == ("closed", "system")
 
 
 def test_an_unchecked_copy_is_told(env: Env, tmp_path: Path) -> None:

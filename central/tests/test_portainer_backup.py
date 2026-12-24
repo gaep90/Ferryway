@@ -34,7 +34,7 @@ from ferryway_central.notify.service import build_message
 from ferryway_central.portainer import archive
 from ferryway_central.portainer import backup as pb
 from ferryway_central.portainer.client import PortainerError
-from ferryway_central.recovery import hold
+from ferryway_central.recovery import catalog_format, hold
 from ferryway_central.recovery.restic import ResticError, WrongPasswordError
 from tests.helpers import Clock, install_clock
 from tests.portainer_backup_fixtures import World, make_world
@@ -256,6 +256,23 @@ async def test_a_central_that_stops_lets_go_of_a_backup_inside_portainer(make: M
     assert await again.recover() == 1
     op = await w.operation(op_id)
     assert (op.status, op.failure_reason) == ("failed", "interrupted")
+
+
+async def test_settings_and_copies_are_in_the_catalog(make: MakeWorld) -> None:
+    w = await make()
+    await tick(w)
+    await w.back_up()
+    encoded = catalog_format.encode(await catalog_format.read_catalog(w.runtime.engine))
+    catalog = catalog_format.decode(encoded)
+    settings = catalog.table("portainer_backup_settings")
+    copies = catalog.table("portainer_backups")
+    assert settings is not None and copies is not None
+    assert [len(settings.rows), len(copies.rows)] == [1, 1]
+    [copy] = await w.copies()
+    assert copy.snapshot_id in copies.rows[0] and copy.sha256 in copies.rows[0]
+    assert w.runtime.keys is not None
+    password = w.runtime.keys.portainer_backup_password(w.instance_id)
+    assert password.encode() not in encoded
 
 
 # --- asking for a run -----------------------------------------------------------------------------

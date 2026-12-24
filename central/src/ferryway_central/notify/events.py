@@ -51,6 +51,7 @@ class EventId(enum.StrEnum):
     RESTORE_DATA_FAILED = "restore_data_failed"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
     PORTAINER_BACKUP_FAILED = "portainer_backup_failed"
+    PORTAINER_STACK_ELSEWHERE = "portainer_stack_elsewhere"
     RECOVERY_HOLD = "recovery_hold"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
@@ -113,6 +114,9 @@ _TABLE = (
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),
     Event(EventId.FAILED_LOGINS, Severity.MEDIUM),
+    # Not in the specification's table (phase 2 Portainer design, 2.3): Portainer, after a restore
+    # of its configuration, has a stack on the node it left. Starting it there would run it twice.
+    Event(EventId.PORTAINER_STACK_ELSEWHERE, Severity.MEDIUM),
     Event(EventId.AGENT_OUTDATED, Severity.LOW),
     Event(EventId.MIGRATION_WAITING, Severity.LOW),
     Event(EventId.ROUND_SUMMARY, Severity.INFO, Kind.ONE_SHOT),

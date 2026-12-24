@@ -1136,6 +1136,9 @@ class PortainerBackups:
                     db, op_id, OperationStatus.SUCCEEDED, None, result, 1 if general else 0
                 )
             await db.commit()
+        if len(failed) < len(outcomes) and self.runtime.catalog is not None:
+            # A recovery then knows this copy: nothing else of the run asks for a catalog copy.
+            self.runtime.catalog.notify_round_finished()
         self._retries.pop(instance_id, None)
         if failed and watched:
             attempt = int(params.get("attempt") or 0)

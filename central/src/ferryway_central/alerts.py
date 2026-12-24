@@ -599,6 +599,39 @@ async def portainer_backup_gone(db: AsyncSession, key: str) -> None:
     await close_alert(db, EventId.PORTAINER_BACKUP_FAILED, key, gone=True)
 
 
+def portainer_elsewhere_key(stack_id: UUID, node_id: UUID) -> str:
+    return f"stack:{stack_id}:{node_id}"
+
+
+async def portainer_elsewhere_open(db: AsyncSession) -> dict[str, UUID]:
+    """The old node of every open notice, by key."""
+    keys = await service.open_keys(db, EventId.PORTAINER_STACK_ELSEWHERE)
+    return {key: UUID(key.rsplit(":", 1)[1]) for key in keys}
+
+
+async def portainer_stack_elsewhere(
+    db: AsyncSession, stack: Stack, old_node: Node, instance_name: str, portainer_stack_id: int
+) -> Alert:
+    """Portainer has the stack on ``old_node``, which it left."""
+    return await raise_alert(
+        db,
+        EventId.PORTAINER_STACK_ELSEWHERE,
+        portainer_elsewhere_key(stack.id, old_node.id),
+        {
+            "stack": stack.name,
+            "node": old_node.name,
+            "portainer": instance_name,
+            "portainer_stack_id": portainer_stack_id,
+        },
+        node_id=stack.node_id,
+        stack_id=stack.id,
+    )
+
+
+async def portainer_stack_not_elsewhere(db: AsyncSession, key: str, *, gone: bool = False) -> bool:
+    return await close_alert(db, EventId.PORTAINER_STACK_ELSEWHERE, key, gone=gone)
+
+
 # --- recovery hold (stage 11, owner decision of 11 Dec) -------------------------------------
 
 

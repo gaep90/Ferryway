@@ -119,14 +119,14 @@ async def deliveries(factory: Factory) -> list[AlertDelivery]:
 
 
 def test_events_table() -> None:
-    assert len(EVENTS) == 23
+    assert len(EVENTS) == 24
     counts: dict[Severity, int] = {}
     for event in EVENTS.values():
         counts[event.severity] = counts.get(event.severity, 0) + 1
     assert counts == {
         Severity.CRITICAL: 4,
         Severity.HIGH: 12,
-        Severity.MEDIUM: 4,
+        Severity.MEDIUM: 5,
         Severity.LOW: 2,
         Severity.INFO: 1,
     }

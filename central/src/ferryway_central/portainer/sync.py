@@ -50,6 +50,7 @@ from ferryway_central.db.models import (
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.inventory.apply import working_dir
 from ferryway_central.operations.dispatcher import OperationRefusedError
+from ferryway_central.portainer import elsewhere
 from ferryway_central.portainer.client import (
     STACK_TYPE_COMPOSE,
     STATUS_UP,
@@ -388,6 +389,8 @@ class PortainerSync:
                 continue
             results = await self._apply_stacks(node_id, instance_id, endpoint_id, stacks, None)
             await self._reread([sid for sid, (_m, changed) in results.items() if changed])
+            await elsewhere.check(self.runtime, node_id, stacks)
+        await elsewhere.forget_nodes(self.runtime, {n.id for n in nodes})
 
     async def _apply_stacks(
         self,
