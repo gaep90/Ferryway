@@ -123,7 +123,7 @@ Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (bran
   `./dev ui-codes` and `./dev alerts-catalog`.
 - Snapshots the catalog does not know after a recovery are not adopted: they stay until removed by hand.
 - **Tests:** the new e2e part `FW_E2E_PART=portainer-backup` (PC1 to PC4, secret sweep included) is green
-  on 2.45.5 and on 2.39.9, about 8 minutes each; six runs on 2.45.5 failed before it, all for mistakes
+  on 2.45.5 and on 2.39.9, about 8 minutes each; seven runs on 2.45.5 failed before it, all for mistakes
   of the test script or its helpers. The 15 Python files concerned, with real restic: 349 passed.
   PostgreSQL, 5 files: 70 passed, 3 skipped. Expected failure until the merge with the web:
   `test_ui_codes.py::test_codes_json_is_fresh`.
