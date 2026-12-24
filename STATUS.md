@@ -19,6 +19,12 @@ and the next rounds. The dark theme is the blue-grey the owner approved, on ever
   connected, and the central's sweep (every 5 s) made it "outcome unknown" when it came in the
   middle. Reproduced by forcing the sweep; these tests now run without it.
 
+## Two checks for P17 and P18 (24 Dec)
+
+`test_invalid_bodies.py`: no write route answers a refused body with the values it was sent (seen to
+fail with the defect put back). `template-texts.test.ts`: no text written straight into a page.
+Both found nothing to fix. What is left for P17 and P18 is in `docs/dev/acceptance-matrix.md`.
+
 ## Two-pass backup (`hot-pass`, 23 Dec)
 
 Every copy of every stack, databases included, reads the data once with the stack running, then
