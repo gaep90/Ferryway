@@ -471,7 +471,9 @@ operations: the grant of the operation decides read or write access.
   remove_project_networks: true}` (old).
 
 Every start on the other node waits for the stage 10 gate: an arrival stop that succeeded (or
-answered `STACK_UNKNOWN`), and no arrival child in `sent`, `running` or `unknown`.
+answered `STACK_UNKNOWN`), and no arrival child in `sent`, `running` or `unknown`. The arrival stops
+of a rollback have `keep_stopped` (24 Dec): one that fails starts nothing there again. Without it the
+agent started the stack again, and when that node was then lost the old node could be started too.
 
 ## REST API (`/api/v1`)
 
@@ -511,6 +513,7 @@ to_node_name, state, created_at, updated_at, switched_at, waiting_days, failure_
 checks: [{check, outcome, level, params, changed}], checks_pending: bool, checked_at
 choices: {accepted: [row id], macvlan_parents: {network: iface}}
 precopy: {copy_id, copy_time, hot: bool, finished_at, duration_ms} | null
+final_full_check: null | "option" | "first_copy" | "hidden_change" | "check_failed" | "not_compared"  (why the copy with the stack stopped reads every file; central design, point 38)
 operation_id (current stretch) | null, steps: [{name, state, started_at, finished_at, message}]
 children: [{id, type, state, node_id, step, progress: {percent, bytes_done, total_bytes} | null, failure_reason}]
 stopped_at, downtime_ms, max_downtime_minutes | null

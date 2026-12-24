@@ -26,6 +26,7 @@ from tests.agents import wait_until
 from tests.fake_portainer import CreatingPortainer, stack_record
 from tests.helpers import step_up
 from tests.migration_fixtures import copy_answer
+from tests.migration_seed import lose
 from tests.restore_fixtures import default_answer
 from tests.stage6 import META, call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
@@ -373,6 +374,45 @@ def _always_inventory(inventory_id: str) -> pb.Inventory:
         for ct in s.containers:
             ct.restart_policy = "always"
     return inv
+
+
+def test_a_failed_arrival_stop_starts_nothing_there(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The undo stops the stack on the new node; one container does not stop. The agent starts
+    again what it had stopped (``runStackStop``) unless the stop says ``keep_stopped``
+    (``stopRemnant``): then the new node is lost, the administrator starts the old one, and the
+    whole stack ran on both."""
+    runs_on_new = True
+
+    def stop_fails(op: pb.Operation) -> pb.OperationResult:
+        nonlocal runs_on_new
+        runs_on_new = not op.stack_stop.keep_stopped
+        held = pb.StackStopResult(
+            failure=pb.STACK_FAILURE_STOP,
+            held=op.stack_stop.keep_stopped,
+            hold_operation_id=op.operation_id if op.stack_stop.keep_stopped else "",
+        )
+        return pb.OperationResult(outcome=pb.OPERATION_OUTCOME_FAILED, stack_stop=held)
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={"restore.stack.recreate": _unhealthy, "stack.stop": stop_fails})
+        mid = switched(env, n)
+        assert env.get(mid)["blocked_by"] == "arrival_stop_failed"
+        before = len(n.b.of_type("stack.stop"))
+        r = env.client.post(f"/api/v1/migrations/{mid}/arrival-stop")
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: env.get(mid)["can"]["arrival_stop"], 20)
+        assert len(n.b.of_type("stack.stop")) == before + 1
+        lose(env, monkeypatch, n.nb.node_id)
+        env.c.advance(seconds=31)
+        url = f"/api/v1/migrations/{mid}/start-origin"
+        r = post_pumping(env, [n.a], url, {"name": "example", "arrival_lost": True})
+        assert r.status_code == 202, r.text
+        pump([n.a], lambda: env.state(mid) == "rolled_back", 20)
+        assert n.a.of_type("stack.start"), "the old node runs the stack again"
+        assert not runs_on_new
+        assert all(op.stack_stop.keep_stopped for op in n.b.of_type("stack.stop"))
 
 
 def test_retry_the_arrival_stop_before_starting_the_old_node(env: Env) -> None:

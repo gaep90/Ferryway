@@ -3342,6 +3342,9 @@ class MigrationService(ChildLifecycle):
                     "stack_key": key,
                     "purpose": "relocate",
                     "set_restart_policy_no": True,
+                    # A stop that fails starts nothing again there: the old node may be started
+                    # when this one is lost, and both would run the stack.
+                    "keep_stopped": True,
                     "rollback": True,
                 },
             )
@@ -4201,6 +4204,7 @@ class MigrationService(ChildLifecycle):
                     "stack_key": mig.recreated_key or mig.expected_key or "",
                     "purpose": "relocate",
                     "set_restart_policy_no": True,
+                    "keep_stopped": True,
                     "rollback": True,
                     "arrival_stop_retry": True,
                 },
@@ -4575,6 +4579,7 @@ class MigrationService(ChildLifecycle):
                     stack_id=str(op.stack_id),
                     purpose=pb.STACK_HOLD_PURPOSE_RELOCATE,
                     set_restart_policy_no=bool(params.get("set_restart_policy_no")),
+                    keep_stopped=bool(params.get("keep_stopped")),
                 )
             )
         elif t == rm.TYPE_STACK_START:
