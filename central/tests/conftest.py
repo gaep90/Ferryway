@@ -115,6 +115,10 @@ def pytest_collection_finish(session: pytest.Session) -> None:
 LAST_TEST = [""]
 
 
+def _applications() -> int:
+    return sum(type(o) is FastAPI for o in gc.get_objects())
+
+
 @pytest.fixture(autouse=True)
 def no_application_left(request: pytest.FixtureRequest) -> Iterator[None]:
     """The test before this one let go of its application.
@@ -125,7 +129,10 @@ def no_application_left(request: pytest.FixtureRequest) -> Iterator[None]:
     itself holds its frames (``sys.last_value``), nothing is checked then."""
     before, LAST_TEST[0] = LAST_TEST[0], request.node.nodeid
     if getattr(sys, "last_value", None) is None:
-        left = sum(type(o) is FastAPI for o in gc.get_objects())
+        left = _applications()
+        if left:  # perhaps only not collected yet: a test without a database
+            gc.collect()
+            left = _applications()
         if left:
             gc.freeze()
         assert not left, f"{left} applications still in memory after {before}"
