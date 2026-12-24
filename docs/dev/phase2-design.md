@@ -347,7 +347,9 @@ Reused unchanged: `inventory`, `definition.read`, `restore.volume.create`,
 `restore.stack.check`, `restore.stack.recreate`, `stack.stop`, `stack.start`.
 
 Every phase 2 type is journaled like the stage 10 types. Its result is resent in `Resync`
-(`JournalEntry.restore_result`, `type` set) until the central's `BackupResultAck`. Progress uses
+(`JournalEntry.restore_result`, `type` set) until the central's `BackupResultAck`. The entry stays for
+days after that: the network labels and options of `migration.source.check`, which may hold a
+credential, leave it with the acknowledgement (24 Dec, end-to-end leak sweep). Progress uses
 the existing `Progress` frame. `migration.copy` also sends `BackupStepEvent` frames with the
 steps `prepare` and `copy`. Parameters that break a rule are rejected at acceptance
 (`REJECT_REASON_INVALID`): unknown names, a path outside the stage 10 rules, more than 64

@@ -73,6 +73,8 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   start on the old node without an answer from the new one (read in the code, no test).
 - **Defect closed: "Try again" right after a return checked nothing**, because the central did not know
   yet what the stack had on the node it came back to. It asks that node first (point 39).
+- **Leak closed:** the agent's journal kept the values of network labels and options for days (result of
+  `migration.source.check`). They leave it as soon as the central has the result.
 - **`subnet_overlap` in the end-to-end test was a defect of the product**, not of the fixture: an
   external network made without a subnet has the first of Docker's, taken on the other node too. It
   gets a free one there (`new_subnet`), or the network already there is used (`other_subnet`), once

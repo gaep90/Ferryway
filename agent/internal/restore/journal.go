@@ -11,7 +11,8 @@ import (
 // Journal of the restore and stack operations (stage 10 integrator note 2): one entry per
 // accepted operation in the stage 6 journal directory, kind = the operation type. The
 // entry is created before OperationAccepted is sent and holds the OperationResult once the
-// operation ends (no secret: the repository password is never in a result). Entries are
+// operation ends (the repository password is never in a result; the values of network labels
+// and options leave the entry with the acknowledgement, Extension.Acknowledged). Entries are
 // reported in every Resync until the central acknowledges the result (BackupResultAck);
 // an entry left running by an agent restart ends as failed ("interrupted").
 
@@ -166,6 +167,17 @@ func (e *Executor) AckResult(id string) {
 		return
 	}
 	en.Reported = true
+	if x, ok := e.extension(en.Kind); ok && x.Acknowledged != nil {
+		res, err := en.LoadResult()
+		if err != nil || res == nil {
+			// Not readable: only that it ended stays (no result at all would read as interrupted).
+			res = &agentv1.OperationResult{OperationId: id}
+		}
+		x.Acknowledged(res)
+		if err := en.SetResult(res); err != nil {
+			e.log().Warn("result not encodable: values left in the journal", "operation_id", id, "error", err.Error())
+		}
+	}
 	if err := e.Journal.Save(en); err != nil {
 		e.log().Warn("journal write failed", "operation_id", id, "error", err.Error())
 	}

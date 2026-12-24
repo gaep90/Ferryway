@@ -105,6 +105,8 @@ type typeSpec struct {
 	run      runFunc
 	empty    func() *agentv1.OperationResult // the typed result with no content
 	secrets  func(op *agentv1.Operation) []string
+	// acknowledged: see restore.Extension.
+	acknowledged func(res *agentv1.OperationResult)
 }
 
 var types = map[string]typeSpec{
@@ -114,6 +116,14 @@ var types = map[string]typeSpec{
 		},
 		empty: func() *agentv1.OperationResult {
 			return &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_MigrationSourceCheck{MigrationSourceCheck: &agentv1.MigrationSourceCheckResult{}}}
+		},
+		// Labels and options may hold a credential: the central keeps them sealed.
+		acknowledged: func(res *agentv1.OperationResult) {
+			for _, n := range res.GetMigrationSourceCheck().GetNetworks() {
+				if s := n.GetSpec(); s != nil {
+					s.Labels, s.Options = nil, nil
+				}
+			}
 		}},
 	TypeCheck: {validate: validateCheck, run: runCheck,
 		timeout: func(op *agentv1.Operation) time.Duration {
@@ -194,6 +204,7 @@ func (o *Ops) Register() {
 				}
 				return t.secrets(op)
 			},
+			Acknowledged: t.acknowledged,
 		})
 	}
 }

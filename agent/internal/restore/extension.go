@@ -34,6 +34,9 @@ type Extension struct {
 	Interrupted func(res *agentv1.OperationResult)
 	// Secrets lists the values withheld from every log line of the operation.
 	Secrets func(op *agentv1.Operation) []string
+	// Acknowledged removes from the journaled result what only the central needed: the entry
+	// stays for days after the central has it. nil: nothing to remove.
+	Acknowledged func(res *agentv1.OperationResult)
 }
 
 // Register adds an operation type run by an extension. Call it before the channel opens.

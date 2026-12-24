@@ -770,6 +770,51 @@ func TestFinishAndInterrupted(t *testing.T) {
 	}
 }
 
+// A network's labels and options may hold a credential. The result of migration.source.check
+// brings them to the central; once that has it, the journal, kept for days, has them no more
+// (e2e of 24 Dec: the label's value in the agent's state volume).
+func TestSourceCheckValuesLeaveTheJournal(t *testing.T) {
+	h := newHarness(t)
+	j, err := backup.OpenJournal(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.r.Journal = j
+	addSourceStack(h.f)
+	h.reply = func(s *svcSpec) (*HelperResult, error) { return &HelperResult{}, nil }
+	res, rej := h.do(&agentv1.Operation{Type: TypeSourceCheck, TypedParams: &agentv1.Operation_MigrationSourceCheck{
+		MigrationSourceCheck: &agentv1.MigrationSourceCheckParams{StackKey: "compose:fw-app"}}})
+	if rej != nil {
+		t.Fatalf("rejected %v", rej)
+	}
+	id := res.GetOperationId()
+	stored := func() []*agentv1.MigrationNetwork {
+		en, err := j.Load(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := en.LoadResult()
+		if err != nil || r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
+			t.Fatalf("stored result %v %v", r, err)
+		}
+		return r.GetMigrationSourceCheck().GetNetworks()
+	}
+	values := func(nets []*agentv1.MigrationNetwork) (n int) {
+		for _, net := range nets {
+			n += len(net.GetSpec().GetLabels()) + len(net.GetSpec().GetOptions())
+		}
+		return n
+	}
+	// Not acknowledged: sent again whole when the connection comes back.
+	if before := stored(); len(before) != 2 || values(before) == 0 {
+		t.Fatalf("before the acknowledgement %v", before)
+	}
+	h.r.AckResult(id)
+	if after := stored(); len(after) != 2 || values(after) != 0 || after[1].GetSpec().GetName() == "" {
+		t.Fatalf("labels or options still in the journal: %v", after)
+	}
+}
+
 func h(t *testing.T) *harness { return newHarness(t) }
 
 // The journal path of the phase 2 types (P26): the entry written before the run with the
