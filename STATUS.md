@@ -71,6 +71,8 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   that node then lost, the old one could be started too. It now has `keep_stopped`. The restore on
   another node sends the same stop without it (`restores/service.py`, step `arrival_stop`), but has no
   start on the old node without an answer from the new one (read in the code, no test).
+- **Defect closed: "Try again" right after a return checked nothing**, because the central did not know
+  yet what the stack had on the node it came back to. It asks that node first (point 39).
 - **`subnet_overlap` in the end-to-end test was a defect of the product**, not of the fixture: an
   external network made without a subnet has the first of Docker's, taken on the other node too. It
   gets a free one there (`new_subnet`), or the network already there is used (`other_subnet`), once

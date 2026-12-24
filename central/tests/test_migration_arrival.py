@@ -14,11 +14,13 @@ from ferryway_central.db.models import AuditEntry, Operation, PortainerInstance
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.ids import uuid7
 from ferryway_central.migration import arrival as arrival_rules
+from ferryway_central.migration import model as mm
 from ferryway_central.migration.service import MigrationRefusedError
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests.arrival_fixtures import Arrival
 from tests.fake_portainer import CreatingPortainer, stack_record
 from tests.helpers import ADMIN_NAME, step_up
+from tests.migration_fixtures import remove_answer
 from tests.migration_seed import DATA, VOLUME, go_on, lose, seed, seed_running
 from tests.stage6 import call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
@@ -29,6 +31,7 @@ from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     env,
     post_pumping,
     pump,
+    switched,
 )
 from tests.test_migration_safety import portainer  # noqa: F401  (fixture)
 
@@ -112,6 +115,35 @@ def test_a_retry_writes_over_what_the_earlier_attempts_left(env: Env) -> None:
         after = rows_of(env, three)
         assert "names.earlier_attempt" not in after, "taken over: its own from now on"
         assert "names.own" in after and "binds.own" in after
+
+
+def test_a_retry_right_after_a_return_checks_what_the_stack_has(env: Env) -> None:
+    """The stack has just changed node: until the node's next inventory the central knows none of
+    its containers, volumes and folders. The checks looked at nothing, and the pre-copy met the
+    folder left on the new node unannounced (e2e of 24 Dec: ``target_not_empty``)."""
+    arrival = Arrival()
+
+    def remove_there(op: pb.Operation) -> pb.OperationResult:
+        for name in op.stack_remove.volumes:
+            arrival.volumes.pop(name, None)
+            arrival.full.discard(name)
+        return remove_answer(op)
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={**arrival.answers, mm.TYPE_STACK_REMOVE: remove_there})
+        mid = switched(env, n)
+        back = {"name": "example", "copy_first": True}
+        r = env.client.post(f"{URL}/{mid}/return", json=back, headers=env.up())
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: env.state(mid) == "returned", 40)
+        assert remove(env, mid).status_code == 202
+        pump(n.agents, lambda: env.get(mid)["children"][-1]["state"] == "succeeded", 20)
+        assert arrival.full == {DATA}, "the folder stays, the volume is gone"
+
+        two = planned(env, n, post_pumping(env, n.agents, f"{URL}/{mid}/retry", {}))
+        [folder] = rows_of(env, two)["binds.earlier_attempt"]["params"]["items"]
+        assert folder == DATA
+        assert precopy(env, n, two) == "precopied", env.get(two)["failure_reason"]
 
 
 def test_a_folder_somebody_filled_is_never_taken_over(env: Env) -> None:

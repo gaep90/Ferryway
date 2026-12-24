@@ -569,6 +569,7 @@ class MigrationService(ChildLifecycle):
         choices: dict[str, Any] | None = None,
         confirm: Confirm | None = None,
     ) -> UUID:
+        await self._know_content(stack_id)
         now = utcnow()
         async with self.runtime.session_factory() as db:
             if await self.runtime.recovery_hold.held(db):
@@ -624,6 +625,31 @@ class MigrationService(ChildLifecycle):
             await db.commit()
         await self._start_checks(mid)
         return mid
+
+    async def _know_content(self, stack_id: UUID) -> None:
+        """A stack that has just changed node has no known container, volume or folder until the
+        inventory of the node it is on now (``_move_identity``): checks started then would look
+        at nothing and find nothing wrong. That inventory is asked for here."""
+        for asked in (False, True):
+            async with self.runtime.session_factory() as db:
+                stack = await db.get(Stack, stack_id)
+                if stack is None or await self._migratable(db, stack) is not None:
+                    return  # refused by the caller, with its reason
+                node_id = stack.node_id
+                if await db.scalar(
+                    select(Component.id)
+                    .where(
+                        Component.stack_id == stack_id,
+                        Component.kind == ComponentKind.CONTAINER.value,
+                        Component.present.is_(True),
+                    )
+                    .limit(1)
+                ):
+                    return
+            if asked or not await self._fresh_inventory(node_id, m.REQUEST_INVENTORY):
+                raise MigrationRefusedError(
+                    "the stack's node did not say what the stack has", code="origin_unreachable"
+                )
 
     async def update_choices(
         self,

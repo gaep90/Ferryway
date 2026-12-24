@@ -480,6 +480,10 @@ and is repeated under "Owner questions".
     (the newest live data snapshot of the stack, never a hot one: point 8), checked live in the
     same transaction. The stage
     6 probe refuses a parent that is gone, and that refusal would come after the stop.
+39. **A migration starts only from a known content** (24 Dec, end-to-end run). A stack that changes node
+    has no known containers, volumes or folders until that node's next inventory. "Try again" right
+    after a return took an empty list: the checks found nothing wrong because they looked at nothing.
+    `create` now asks for the inventory and waits; without an answer it refuses, `origin_unreachable`.
 
     **When it reads every file** (owner's rule of 23 Dec: every copy of every stack is as safe as
     a backup; `migration/copies.py`, `final_full_check`; shown before the switch as
