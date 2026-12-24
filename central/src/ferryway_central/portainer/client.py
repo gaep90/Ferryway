@@ -404,6 +404,22 @@ def split_image(reference: str) -> tuple[str, str | None]:
 # --- client --------------------------------------------------------------------------------
 
 
+NO_ANSWER = frozenset({"unreachable", "timeout", "http_502", "http_503", "http_504"})
+"""Codes that say nothing about Portainer's own state: it did not answer, or a proxy before it
+answered in its place. Where a stack is stopped they mean "ask again", never "no"."""
+
+
+def _portainers_own(response: httpx.Response) -> bool:
+    """Portainer's errors, and those of a Docker it asks, are a JSON object with ``message``. A
+    reverse proxy that has lost Portainer (a restart, an update) answers 404 with a text or page of
+    its own: that must never read as "the stack was deleted"."""
+    try:
+        data = response.json()
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "message" in data
+
+
 class PortainerClient:
     """One instance. Use as an async context manager. ``transport`` replaces the network
     (tests)."""
@@ -472,6 +488,8 @@ class PortainerClient:
                 code="key_refused",
             )
         if status == 404:
+            if not _portainers_own(response):
+                return PortainerError("Portainer could not be reached", code="unreachable")
             return PortainerError("not found in Portainer", code="not_found")
         if status == 409:
             return PortainerError("conflict in Portainer", code="conflict")

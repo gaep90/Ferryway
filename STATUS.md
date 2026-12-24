@@ -109,6 +109,27 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   (twice: the first fix was incomplete).
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
 
+## The one review of phase 2 (24 Dec) and its fixes
+One reader, on what the review of 22 Dec had not seen: 1 serious defect, 2 medium, 3 minor, every one
+reproduced by a test that failed before its fix. No way found for the final copy to keep old content.
+- **Serious: a reverse proxy's own 404 was read as "Portainer deleted the stack"**, while Portainer
+  restarts. Git updates were not paused (the old stack could start next to the new one), their saved
+  settings were dropped, and a rollback started the old node too early. Only a 404 with Portainer's
+  JSON error counts now; anything else is "no answer".
+- Medium: the new node was not asked about a recreate by the agent when Portainer could have taken the
+  definition, so a refusal came after the stop. And "Start on the old node" could wait for a whole
+  backup of Portainer's configuration: 30 seconds at most now.
+- Minor: 502, 503 and 504 of a proxy mean "ask again" where the stack is stopped; what the agent would
+  refuse no longer blocks a stack Portainer moves itself; an unexpected error in the backup of
+  Portainer's configuration marks only the destinations without the new copy.
+- Every Portainer, migration and restore test file after the fixes: 493 passed, 5 skipped; `py-lint` clean.
+- **Accepted limits:** a second switch within 24 hours of the last checked copy compares nothing again
+  (point 38). A node unlinked from Portainer keeps the paused Git updates "to put back", with "Try now"
+  on the page. A central rebuilt from a catalog saved in the seconds between the pause and the stop
+  puts the updates back on the old node once the recovery is confirmed.
+- **Not read by the review:** most of the web, the end-to-end scripts, the parts of the migration
+  service unchanged since 22 Dec.
+
 ## Backup of Portainer's configuration, web part (24 Dec, `p2-portainer-web`, merged)
 In Settings, on each instance: state per destination, next run, settings, "Back up now", copies and
 the guided restore; below, the copies of removed instances; a repository that vanished starts again
@@ -128,17 +149,13 @@ Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (bran
   tells of every stack it has on a node the stack left.
 - **Beyond the document:** `GET /portainer-backups/removed`; `status` of a copy; `recreate` in "Back up
   now" for a vanished repository; an archive that comes back in clear is refused.
-- **To do at the merge with the web:** texts of `portainer_stack_elsewhere` and of the variant
-  `portainer` of `integrity_check_failed` (today only in `notify/catalog.json`), then
-  `./dev ui-codes` and `./dev alerts-catalog`.
 - Snapshots the catalog does not know after a recovery are not adopted: they stay until removed by hand.
 - **Tests:** the new e2e part `FW_E2E_PART=portainer-backup` (PC1 to PC4, secret sweep included) is green
   on 2.45.5 and on 2.39.9, about 8 minutes each; seven runs on 2.45.5 failed before it, all for mistakes
   of the test script or its helpers. The 15 Python files concerned, with real restic: 349 passed.
   PostgreSQL, 5 files: 70 passed, 3 skipped (two need restic, one is about SQLite). After them only
   what the log says of an unexpected error changed: its file 32 passed, 2 skipped, and the e2e part
-  green again on 2.45.5. Expected failure until the merge with the web:
-  `test_ui_codes.py::test_codes_json_is_fresh`.
+  green again on 2.45.5.
 - `tests/e2e/fwe2e.py`: a 2FA code of the step before is no longer used (refused once on a busy machine);
   every e2e part uses it, only this part ran with it.
 - **Not verified:** whole suites, the full e2e, the pages of the web against this API; on a real

@@ -237,6 +237,10 @@ to `SUPPORTED_VERSIONS`.
 | 5xx with Portainer's error body | `compose up` failed (A3; 2.45 `Status` 4, 2.39 leaves 2): rollback, the half-made containers are stopped and removed first |
 | 200, no answer, an answer that is not Portainer's (a proxy), central restarted | the record decides: `Status` 1 on the new environment is started, 4 is failed. `Status` 2 or 3 says nothing: read again up to `portainer_deploy_wait`, then `portainer_deploy_unknown` |
 
+**A proxy in front of Portainer answers for it** while it restarts: a 404 counts as "not found" only
+with Portainer's own error body (JSON with `message`), and 502, 503 and 504 are no answer. Both mean
+"ask again" in every step above, in the suspension of the Git updates and in the rollback.
+
 `start` **writes the record when it ends, over any `associate` made meanwhile** (A4). So nothing is
 associated back before it has settled: with `portainer_deploy_unknown` the record stays, the old
 node is not started, a critical alert opens. A certain end is noted: the record is then made inactive

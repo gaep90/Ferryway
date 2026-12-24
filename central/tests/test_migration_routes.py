@@ -200,6 +200,36 @@ def test_docker_to_docker(env: Env, portainer: CreatingPortainer) -> None:
         assert portainer.fake.requests == []
 
 
+@pytest.mark.parametrize("managed", [False, True])
+def test_the_new_node_is_asked_about_the_recreate_the_agent_will_do(
+    env: Env, portainer: CreatingPortainer, managed: bool
+) -> None:
+    """Also when Portainer could take the definition but does not create the stack: a refusal is
+    a red row while the stack still runs."""
+    portainer.fake.stacks = [stack_record(5, "example", 1)]
+
+    def refused(_op: pb.Operation) -> pb.OperationResult:
+        return pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            restore_stack_check=pb.RestoreStackRecreateResult(
+                failure=pb.RESTORE_FAILURE_UNSAFE_SETTING
+            ),
+        )
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, b={"restore.stack.check": refused})
+        if managed:
+            in_portainer(env)
+            leave_portainer(env, n.nb)
+        else:
+            leave_portainer(env, n.na, n.nb)
+        mid = plan(env, n)
+        [asked] = n.b.of_type("restore.stack.check")
+        source = pb.RestoreDefinitionSource.Name(asked.restore_stack_check.source)
+        assert source.endswith("DESCRIPTION" if managed else "COMPOSE_FILES"), source
+        assert rows(env, mid)["recreate.unsafe_setting"]["level"] == "red"
+
+
 def test_docker_to_portainer(env: Env, portainer: CreatingPortainer) -> None:
     with ExitStack() as stack:
         n = Nodes(env, stack)

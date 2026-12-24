@@ -119,6 +119,57 @@ def test_nothing_is_stopped_when_they_cannot_be_paused(
         assert w.record["AutoUpdate"]["Webhook"] == WEBHOOK and w.record["Status"] == 1
 
 
+def test_a_proxys_404_is_not_a_stack_that_is_gone(env: Env) -> None:
+    """Taken for a deleted stack, nothing would be paused and Portainer, once back, could start
+    the old stack next to the new one; at the end its settings would be thrown away."""
+    with ExitStack() as stack:
+        w = World(env, stack)
+        w.proxied(404)
+        mid = seed_running(env, w.n, "updates", **w.seeded())
+        go_on(env, mid)
+        pump(w.n.agents, lambda: env.state(mid) == "precopied", 40)
+        assert env.get(mid)["failure_reason"] == "updates_not_suspended"
+        assert not w.n.a.of_type("stack.stop") and w.runs_on == {1}
+
+
+def test_a_proxys_404_does_not_drop_the_settings_to_put_back(env: Env) -> None:
+    with ExitStack() as stack:
+        w = World(env, stack)
+        mid = seed(env, w.n, "precopied", **w.seeded())
+        suspended(env, w, mid)
+        w.proxied(404)
+        pump(w.n.agents, lambda: w.row(mid).updates_state != "suspended", 20)
+        pump(
+            w.n.agents,
+            lambda: bool(((w.row(mid).result or {}).get("updates") or {}).get("next_try")),
+            20,
+        )
+        assert w.row(mid).updates_state == "restore_pending"
+        w.direct()
+        r = env.client.post(f"/api/v1/migrations/{mid}/portainer-retry")
+        assert r.status_code == 202, r.text
+        pump(w.n.agents, lambda: w.row(mid).updates_state == "restored", 20)
+        assert w.p.webhook() == 204
+
+
+@pytest.mark.parametrize("status", [404, 502, 503, 504])
+def test_a_proxy_that_answers_for_portainer_before_the_create_is_asked_again(
+    env: Env, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    monkeypatch.setattr(updates, "SILENT_PAUSE", 0.1)
+    with ExitStack() as stack:
+        w = World(env, stack)
+        mid = seed_running(env, w.n, "recreate", **w.seeded())
+        w.p.running = set()
+        w._show(1)
+        suspended(env, w, mid)
+        w.proxied(status, answers=3)
+        go_on(env, mid)
+        pump(w.n.agents, lambda: env.state(mid) not in ("switching", "rolling_back"), 40)
+        assert env.state(mid) == "pending_confirmation", env.get(mid)
+        assert w.runs_on == {2}
+
+
 def test_a_restart_in_the_pause_stops_nothing_and_puts_back(env: Env) -> None:
     with ExitStack() as stack:
         w = World(env, stack)

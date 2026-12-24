@@ -740,9 +740,13 @@ class PortainerBackups:
             params = dict(op.params or {})
             assert self.runtime.keys is not None
             accesses = await locations.destinations(db, self.runtime.keys)
+            instance_id = UUID(str(params["instance_id"]))
+            written = {row.destination_id for row in await stored(db, instance_id, op_id)}
         only = params.get("only")
         outcomes = [
-            await self._record_failure(op_id, params, access, "backup_failed")
+            Written(UUID(str(access.destination_id)), access.describe(), None)
+            if UUID(str(access.destination_id)) in written
+            else await self._record_failure(op_id, params, access, "backup_failed")
             for access in accesses
             if only is None or access.destination_id in only
         ]

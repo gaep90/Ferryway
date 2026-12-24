@@ -28,6 +28,7 @@ from ferryway_central.db.models import Node, PortainerInstance, PortainerMatch, 
 from ferryway_central.db.models_migration import MigrationState, StackMigration
 from ferryway_central.db.models_restore import ClaimKind, Restore, StackKeyClaim
 from ferryway_central.portainer.client import (
+    NO_ANSWER,
     STACK_ACTIVE,
     STACK_DEPLOYING,
     STACK_INACTIVE,
@@ -321,7 +322,7 @@ async def still_suspended(runtime: Runtime, model: Model, row_id: UUID) -> bool 
     except PortainerError as err:
         if err.code == "not_found":
             return True
-        return None if err.code in ("unreachable", "timeout") else False
+        return None if err.code in NO_ANSWER else False
 
 
 async def surely_suspended(

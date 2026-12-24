@@ -53,6 +53,28 @@ class World:
                 agent.answers[type_] = self._acting(endpoint, agent.answers.get(type_))
         stack.callback(self.check)
 
+    def proxied(self, status: int, answers: int | None = None) -> None:
+        """A reverse proxy that answers by itself, in plain text, while Portainer is away:
+        ``answers`` times, or until :meth:`direct`."""
+        left = [answers]
+
+        def handle(request: httpx.Request) -> Any:
+            if left[0] is not None:
+                if left[0] == 0:
+                    return self.p.handle(request)
+                left[0] -= 1
+            return httpx.Response(status, text=f"{status} from the proxy")
+
+        self._transport(handle)
+
+    def direct(self) -> None:
+        self._transport(self.p.handle)
+
+    def _transport(self, handle: Any) -> None:
+        portainer = runtime_of(self.env.client).portainer
+        assert portainer is not None
+        portainer.transport = lambda _a: httpx.MockTransport(handle)
+
     def _acting(self, endpoint: int, answer: Any) -> Any:
         def act(op: pb.Operation) -> pb.OperationResult | None:
             self.log.append(f"{op.type}@{endpoint}")

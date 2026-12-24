@@ -4,6 +4,7 @@ stack to another of its environments. ``World`` fails a test in which the stack 
 at any moment, a record is associated while a start of Portainer runs, or a call names an
 environment that is not the record's. Every value is invented."""
 
+import threading
 from contextlib import ExitStack
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,7 @@ from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     Nodes,
     c,
     env,
+    plan,
     pump,
     switched,
 )
@@ -128,6 +130,15 @@ def test_the_stack_moves_with_all_it_has(env: Env, version: str, git: bool) -> N
         )
         if git:
             assert w.p.webhook() == 204 and w.runs_on == {2}
+
+
+def test_the_agent_is_not_asked_about_a_stack_portainer_moves(env: Env) -> None:
+    """It recreates nothing: what it would refuse must not block the move."""
+    with ExitStack() as stack:
+        w = World(env, stack)
+        assert target(env, w.n)["route"] == "portainer_move"
+        plan(env, w.n)
+        assert not w.n.b.of_type("restore.stack.check")
 
 
 def test_the_match_is_not_judged_while_the_record_is_elsewhere(env: Env) -> None:
@@ -280,6 +291,21 @@ def test_a_silent_portainer_is_asked_again(env: Env, fault: str) -> None:
         assert w.runs_on == {2}
 
 
+@pytest.mark.parametrize("status", [404, 502, 503, 504])
+def test_a_proxy_that_answers_for_portainer_is_silence_too(env: Env, status: int) -> None:
+    with ExitStack() as stack:
+        w = World(env, stack)
+        mid = moving(env, w)
+        w.proxied(status)
+        go_on(env, mid)
+        waits(env, w, mid)
+        assert w.runs_on == set() and env.get(mid)["can"]["cancel"]
+        w.direct()
+        later(env, w, mid)
+        ends(env, w, mid, "pending_confirmation")
+        assert w.runs_on == {2}
+
+
 @pytest.mark.parametrize("fault", ["down", "associate", "start"])
 def test_cancelled_while_portainer_is_silent(env: Env, fault: str) -> None:
     with ExitStack() as stack:
@@ -317,6 +343,78 @@ def test_a_record_that_cannot_go_back_blocks_the_old_node(env: Env) -> None:
         w.p.fake.down = False
         r = _start_origin(env, w.n, mid)
         assert r.status_code == 202, r.text
+        ends(env, w, mid, "rolled_back")
+        put_back(env, w, mid, 1)
+
+
+@pytest.mark.parametrize("answers", [None, 2])
+@pytest.mark.parametrize("status", [404, 502])
+def test_a_proxys_answer_in_the_rollback_does_not_start_the_old_node(
+    env: Env, status: int, answers: int | None
+) -> None:
+    """The record is still on the new environment: the old node waits for Portainer itself."""
+    with ExitStack() as stack:
+        w = World(env, stack)
+        w.p.start = "fail"
+        mid = moving(env, w)
+        remove = w.n.b.answers["stack.remove"]
+
+        def removed(op: pb.Operation) -> Any:
+            w.proxied(status, answers)
+            return remove(op)
+
+        w.n.b.answers["stack.remove"] = removed
+        go_on(env, mid)
+        body = ends(env, w, mid, "rolled_back", "rollback_failed")
+        if answers is None:
+            assert (body["state"], body["blocked_by"]) == (
+                "rollback_failed",
+                "portainer_stack_left",
+            )
+            assert not w.n.a.of_type("stack.start") and w.record["EndpointId"] == 2
+            w.direct()
+            assert _start_origin(env, w.n, mid).status_code == 202
+            body = ends(env, w, mid, "rolled_back")
+        assert body["state"] == "rolled_back", body
+        put_back(env, w, mid, 1)
+
+
+def test_start_on_the_old_node_does_not_wait_for_a_backup_of_portainer(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The backup keeps Portainer to itself for as long as its archive takes; the stack is down."""
+    monkeypatch.setattr(move, "BACK_WITHIN", 0.5, raising=False)
+    with ExitStack() as stack:
+        w = World(env, stack)
+        w.p.start = "fail"
+        mid = moving(env, w)
+        remove = w.n.b.answers["stack.remove"]
+
+        def removed(op: pb.Operation) -> Any:
+            w.p.fake.down = True
+            return remove(op)
+
+        w.n.b.answers["stack.remove"] = removed
+        go_on(env, mid)
+        ends(env, w, mid, "rollback_failed")
+        w.p.fake.down = False
+        portainer = runtime_of(env.client).portainer
+        assert portainer is not None
+        lock = portainer.write_lock(w.instance)
+        call(env.client, lock.acquire)
+
+        async def release() -> None:
+            lock.release()
+
+        released = []
+        timer = threading.Timer(8, lambda: released.append(call(env.client, release)))
+        timer.start()
+        try:
+            r = _start_origin(env, w.n, mid)
+            assert r.status_code == 202, r.text
+            assert not released, "the start waited for the backup"
+        finally:
+            timer.join()
         ends(env, w, mid, "rolled_back")
         put_back(env, w, mid, 1)
 

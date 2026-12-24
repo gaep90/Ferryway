@@ -2592,7 +2592,7 @@ class RestoreService(ChildLifecycle):
     async def _portainer_create(self, restore_id: UUID) -> bool:
         """Create the stack through the arrival node's Portainer instance, then check its
         health with ``stack.start`` CHECK. A lost answer is never retried blindly."""
-        from ferryway_central.portainer.client import PortainerError
+        from ferryway_central.portainer.client import NO_ANSWER, PortainerError
 
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id)
@@ -2639,7 +2639,7 @@ class RestoreService(ChildLifecycle):
                 # nothing for this run.
                 await self._patch(restore_id, portainer_create_sent=False)
                 return await self._to_agent_route(restore_id, "portainer_refused")
-            if err.code in ("unreachable", "timeout"):
+            if err.code in NO_ANSWER:
                 return await self._wait_portainer(restore_id)
             await self._patch(restore_id, first_failure="recreate_failed", portainer_error=err.code)
             await self._rollback(restore_id, step_failed=True)

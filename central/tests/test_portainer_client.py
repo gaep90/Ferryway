@@ -76,6 +76,24 @@ async def test_wrong_key_and_unreachable() -> None:
     assert PORTAINER_KEY not in str(err.value)
 
 
+async def test_only_portainers_own_404_says_that_something_is_gone() -> None:
+    """A reverse proxy answers 404 by itself while Portainer restarts."""
+    fake = FakePortainer.with_node()
+    async with client(fake) as c:
+        with pytest.raises(PortainerError) as err:
+            await c.raw_stack(4711)
+    assert err.value.code == "not_found"
+    for body in ({"text": "404 page not found"}, {"json": ["x"]}, {"json": {"error": "x"}}):
+        answer = httpx.Response(404, **body)  # type: ignore[arg-type]
+        fake.handle = lambda _r, a=answer: a  # type: ignore[method-assign,misc]
+        async with client(fake) as c:
+            with pytest.raises(PortainerError) as err:
+                await c.raw_stack(4711)
+            assert err.value.code == "unreachable", body
+            with pytest.raises(PortainerError):
+                await c.delete_stack(4711, 1)
+
+
 @pytest.mark.parametrize("version", ["2.45.5", "2.39.9"])
 async def test_stacks_and_git_credentials_stripped(version: str) -> None:
     fake = FakePortainer.with_node(version)

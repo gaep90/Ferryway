@@ -266,6 +266,29 @@ async def test_an_unexpected_error_is_told_and_tried_again(
     assert last.failure_reason == "backup_failed" and len(await w.alerts()) == 1
 
 
+async def test_an_unexpected_error_leaves_the_copies_already_written(
+    make: MakeWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One destination has its copy when the run breaks: only the other one failed."""
+    w = await make(destinations=2)
+    await tick(w)
+    write, done = w.service._write, []
+
+    async def second_breaks(*args: Any) -> Any:
+        if done:
+            raise RuntimeError("invented")
+        done.append(await write(*args))
+        return done[0]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(w.service, "_write", second_breaks)
+        op = await w.back_up()
+    assert op.status == "failed"
+    states = {r.destination_id: r.status for r in await w.rows(PortainerBackup)}
+    assert states.pop(done[0].destination_id) == "ok"
+    assert list(states.values()) == ["failed"]
+
+
 async def test_a_broken_tick_logs_the_kind_of_error_only(
     make: MakeWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

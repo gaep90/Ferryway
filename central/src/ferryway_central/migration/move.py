@@ -34,6 +34,7 @@ from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.portainer import updates
 from ferryway_central.portainer.client import (
+    NO_ANSWER,
     STACK_ACTIVE,
     STACK_DEPLOY_FAILED,
     STACK_DEPLOYING,
@@ -55,6 +56,8 @@ BACK_TRIES = 4
 BACK_PAUSE = 3.0
 """How often, and how far apart (seconds), a rollback asks Portainer to take the record back
 before it stops and leaves the decision to the administrator."""
+BACK_WITHIN = 30.0
+"""Seconds "Start on the old node" gives Portainer for the same, with the stack stopped."""
 READ_PAUSE = 2.0
 
 
@@ -207,7 +210,7 @@ async def forward(svc: "MigrationService", mid: UUID) -> bool:
                 await db.commit()
             answer = await client.start_stack(move.stack_id, move.new, wait)
     except PortainerError as err:
-        if err.code in ("unreachable", "timeout"):
+        if err.code in NO_ANSWER:
             return await svc._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
         changed = err.code in ("not_found", "stack_changed")
         return await svc._rollback(mid, "portainer_stack_changed" if changed else "recreate_failed")
@@ -362,10 +365,17 @@ async def quiet(svc: "MigrationService", mid: UUID) -> bool:
     return done
 
 
-async def back_to_origin(svc: "MigrationService", mid: UUID, *, tries: int = BACK_TRIES) -> bool:
+async def back_to_origin(
+    svc: "MigrationService", mid: UUID, *, tries: int = BACK_TRIES, within: float | None = None
+) -> bool:
     """The record on the old environment again, inactive until the stack runs there. False:
-    Portainer does not say so."""
-    if not await _record_to(svc, mid, "old", tries):
+    Portainer does not say so, or not ``within`` seconds: a backup of its configuration keeps it
+    to itself for as long as the archive takes."""
+    try:
+        async with asyncio.timeout(within):
+            if not await _record_to(svc, mid, "old", tries):
+                return False
+    except TimeoutError:
         return False
     await _note(svc, mid, back=True)
     return True
@@ -393,7 +403,7 @@ async def _record_to(svc: "MigrationService", mid: UUID, side: str, tries: int) 
         except PortainerError as err:
             if err.code == "not_found":
                 return True  # deleted in Portainer: it starts nothing on either node
-            if err.code not in ("unreachable", "timeout"):
+            if err.code not in NO_ANSWER:
                 log.warning("Portainer stack %d not moved back: %s", move.stack_id, err.code)
                 return False
     return False

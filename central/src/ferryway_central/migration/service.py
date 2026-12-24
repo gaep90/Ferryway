@@ -75,7 +75,7 @@ from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.migration.alerting import MigrationRef
 from ferryway_central.portainer import updates
-from ferryway_central.portainer.client import version_supported
+from ferryway_central.portainer.client import NO_ANSWER, version_supported
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as rm
@@ -816,17 +816,13 @@ class MigrationService(ChildLifecycle):
             mig = await db.get(StackMigration, mid, with_for_update=True)
             if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
                 return False
-            stack = await db.get(Stack, mig.stack_id)
             repo = await self._repository(db, mig.stack_id)
             version = await bundles.latest(db, mig.stack_id)
             if repo is None or repo.status != RepositoryStatus.READY.value or version is None:
                 return False
-            bundle = await self._bundle(db, mig.stack_id)
-            kind = stack.kind if stack else "compose"
-            if rplan.portainer_route(bundle, kind)[0]:
+            source = (await self._choose_route(db, mig)).route
+            if source in routes.IN_PORTAINER:
                 return False
-            source = rplan.agent_route(bundle)
-            del bundle
             snapshot = await db.scalar(
                 select(BackupCopy.meta_snapshot_id)
                 .where(
@@ -3067,7 +3063,7 @@ class MigrationService(ChildLifecycle):
                     mig2.result = {**(mig2.result or {}), "arrival_touched": False}
                     await db.commit()
                 return await self._rollback(mid, "recreate_failed")
-            if err.code in ("unreachable", "timeout"):
+            if err.code in NO_ANSWER:
                 return await self._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
             return await self._rollback(mid, "recreate_failed")
         del body
@@ -3713,7 +3709,7 @@ class MigrationService(ChildLifecycle):
             async with self.runtime.portainer.client(access) as client:
                 await arrival.delete_stack(client, endpoint, stack_id, project)
         except PortainerError as err:
-            if err.code in ("unreachable", "timeout"):
+            if err.code in NO_ANSWER:
                 return await self._wait_portainer(mid, m.PORTAINER_CLEANUP_WAIT)
             return await self._fail(mid, arrival.refusal(err), step="portainer")
         async with self.runtime.session_factory() as db:
@@ -4072,7 +4068,7 @@ class MigrationService(ChildLifecycle):
             await self._arrival_down(mid, target, keys)
         if state == S.ROLLBACK_FAILED.value and mig.recreate_route == move.ROUTE:
             # Best effort: refused or silent, the end of this start asks again (``updates``).
-            await move.back_to_origin(self, mid, tries=1)
+            await move.back_to_origin(self, mid, tries=1, within=move.BACK_WITHIN)
         now = utcnow()
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
