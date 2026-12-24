@@ -83,25 +83,26 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   now mean something else.
 - Checked on 23 and 24 Dec, targeted files only: `go-lint`, `go-test`, `py-lint`, `web-build`;
   `web-test` 502 passed and 1 failed (alert catalog not generated again; after that its file and
-  `codes.test.ts` passed); Python 71, 228 (8 skipped, every `test_migration_*`), 349 (3 skipped) and
+  `codes.test.ts` passed); Python 71, 228 (8 skipped, every `test_migration_*` and `test_recovery_copy.py`), 349 (3 skipped) and
   178 passed; `go-integration-backup` once, with real restic.
-- **Not verified:** full suites, PostgreSQL (the renumbered revisions too), migration with real restic
-  through the central, e2e, the merged pages in a browser.
+- Checked again on 24 Dec after the fixes above: every `test_migration_*` 223 passed, 2 skipped;
+  `web-test` 505 passed; `web-build`, `go-test`, `go-lint`, `py-lint`; the end-to-end runs below.
+- **Not verified:** full suites, PostgreSQL (the renumbered revisions too), the other parts of the
+  end-to-end test, the merged pages in a browser. The end-to-end runs do not show the new cases by
+  name: option on, hidden change, failed stop on the new node (unit and central tests only).
 - `go-integration-backup` ignores `FW_IT_PREFIX` (always `fw-bit-*`): two checkouts cannot run it
   together.
 
 ## Routes on a real Portainer (23 Dec, `p2-routes`, merged)
-Paused on 23 Dec at the owner's request; nothing is running.
 - **Proven in separate runs on 2.45.5 and 2.39.9:** move inside one Portainer with Git polling and
   webhook, rollback, return with the data, Portainer to and from Docker, Docker to Docker, two
   Portainer instances, Git updates fired on a stopped stack, restore of a Git stack on another node.
   On 2.45 the secret sweep covered the Docker routes only.
 - Four product or build defects and one intermittent test fixed; the simulated Portainer corrected.
-- **Open:** the complete `migration` e2e part is not green. On 2.45 M1-M8 pass, then the agent-route
-  check stops on `subnet_overlap` (external network `fw-e2e-anet`; probably a subnet chosen by
-  Docker, from reading only; log `migration-245-3.log`). Never run complete on 2.39.
-- **Next:** decide on external networks with a subnet chosen by Docker; failing test, then fix; one
-  complete `migration` pass on each line; the touched Python test files together; `web-test`; merge.
+- **Complete `migration` part green on both lines** (24 Dec, `p2-integration`, secret sweep included):
+  2.45.5 in 46 minutes, 2.39.9 in 52. On 2.45.5 four runs failed before, each for a cause found and
+  closed: a helper `main` had removed, "Try again" after a return, the labels in the agent's journal
+  (twice: the first fix was incomplete).
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
 
 ## Two-pass backup (`hot-pass`, 23 Dec)
