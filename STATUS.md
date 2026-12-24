@@ -24,7 +24,7 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   F22 and F24.
 - **Step 3, central part, is done** (1f9fe2f, merged into `p2-integration`): Docker and Portainer
   nodes in every combination, Git updates paused and put back (also in a restore to another node),
-  Portainer moves its own stack with `associate` + `start`. Revision 0014.
+  Portainer moves its own stack with `associate` + `start`. Revision `portainer_routes_backup`.
   - Tests: 298 passed, 4 failed on one fixture error, then three defects found and fixed, then only
     the 8 most affected files again: 200 passed. PostgreSQL: the revision tests only (3 passed).
   - Not verified: anything on a real Portainer (the `RepositoryAuthorizationType` field sent to 2.39
@@ -42,11 +42,39 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
 - Left in step 3: e2e on Portainer 2.39 and 2.45 (going on, `p2-routes`).
 - Next, in order: the rest of step 3; 4. backup of Portainer's configuration;
-  5. merge `main`; 6. one review; 7. full suites and e2e, once.
+  5. merge `main` (done, below; again for the Overview); 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
   two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
   updates are suspended before the stop and restored at the end, else no switch; from Portainer to plain
   Docker the agent recreates the stack and writes no Compose file.
+
+## Everything of phase 2 on one branch (23 Dec, `p2-integration`)
+`p2-routes` and `main` (b1f59ac, with the two-pass backup) are merged in. Where the sides differed:
+- A relocate stop cut by a restart of the agent is finished (phase 2); one with `keep_stopped` ends
+  failed and still held (`main`).
+- Database revisions: `main` keeps 0013; `stack_migrations` is 0014, `portainer_routes_backup` 0015.
+  They move again with `main`'s own 0014: only the two files, everything else names them by name.
+- **Defect closed: the final copy of a migration could start from the hot pre-copy**, and restic
+  would then keep old content for a file written through a memory map. The central named the hot
+  snapshot itself; without a parent the agent sent none, and restic chose one. Now the parent is the
+  last copy made with the stack stopped, else every file is read (`--force`).
+  - The price: a stack never copied while stopped is down for the whole reading, and the switch is
+    undone if that takes more than its maximum downtime (in the manual; not in the page's texts).
+- The two kinds of hot snapshot stay apart: `fw-kind=hot` is no copy and the next forget removes it;
+  `fw-copy=precopy` is in the catalog and goes when the migration ends.
+- A backup skipped because of a migration showed a raw code: it has a text now.
+- **For the owner:** the final copy ignores the stack's **Read everything again while stopped**, and
+  does not compare what changed without a new date as a backup does.
+- A database made by an earlier build of this branch must be created again: its revision numbers
+  now mean something else.
+- Checked on 23 and 24 Dec, targeted files only: `go-lint`, `go-test`, `py-lint`, `web-build`;
+  `web-test` 502 passed and 1 failed (alert catalog not generated again; after that its file and
+  `codes.test.ts` passed); Python 71, 228 (8 skipped, every `test_migration_*`), 349 (3 skipped) and
+  178 passed; `go-integration-backup` once, with real restic.
+- **Not verified:** full suites, PostgreSQL (the renumbered revisions too), migration with real restic
+  through the central, e2e, the merged pages in a browser.
+- `go-integration-backup` ignores `FW_IT_PREFIX` (always `fw-bit-*`): two checkouts cannot run it
+  together.
 
 ## Routes on a real Portainer (23 Dec, `p2-routes`, merged)
 Paused on 23 Dec at the owner's request; nothing is running.
@@ -90,9 +118,6 @@ decisions of 23 Dec). Agent, central, web, manual, migration 0013.
   its old content; the next copy finds it. The option of the stack closes this.
 - The write grant of a backup now lasts up to a day more; it still ends with the operation.
 - Compatible both ways: an older agent ignores the first pass, an older central does not ask for it.
-- `p2-integration`: its migrations 0013 and 0014 must be renumbered when `main` goes in, and its
-  final migration copy sends no `--parent` when the central gives none, so restic could pick the
-  hot pre-copy by itself; the agent of this branch always names its reference.
 
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and

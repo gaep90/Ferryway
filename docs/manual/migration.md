@@ -252,7 +252,8 @@ hand.
   is forgotten when the migration ends.
 - The final copy is made with the stack stopped. It reads only the files changed since the last
   copy made that way; for a stack that never had one it reads every file, so the stack stays down
-  longer. A backup before the migration avoids it.
+  longer, and the switch is undone if that takes more than the stack's maximum downtime. A backup
+  before the migration avoids it.
 - The final cold copy is a normal copy of the stack once you confirm.
 - Copies of local images are kept while the stack uses the image.
 
