@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from ferryway_central.migration import model as m
+from ferryway_central.migration import specs
 
 RED, YELLOW, GREEN = "red", "yellow", "green"
 
@@ -208,6 +209,7 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
       ``own_paths`` / ``own_volumes`` and ``retry_paths`` / ``retry_volumes`` (folders and
       volumes filled by this migration / by the attempts it repeats: a volume that was there
       before has no label to tell it); ``retry_at`` (date of the last of them);
+    - ``own_networks`` (made by this migration);
     - ``written`` (``{(kind, name): bytes}`` of those volumes and folders) and ``own_images``
       (``plan.own_images``);
     - ``names_taken`` (claims of other stacks, Portainer stack names: names);
@@ -334,10 +336,27 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         ips = fixed.setdefault(str(a.get("network")), [])
         if a.get("ipv4"):
             ips.append(str(a["ipv4"]))
+    moved = specs.moved_subnets(f)
+    chosen = {
+        str((n.get("spec") or {}).get("name"))
+        for n in (source or {}).get("networks") or []
+        if n.get("docker_subnet")
+    }
     for n in arrival.get("networks") or []:
         name = str(n.get("name"))
         status = str(n.get("status") or "unspecified")
-        if status == "conflict":
+        if status == "conflict" and n.get("differences") == ["ipam"] and name in chosen:
+            # Only the subnet differs, and Docker had chosen it: the network does. One this
+            # migration made was accepted then (``new_subnet``).
+            if name in (f.get("own_networks") or []):
+                rows.add("networks", "same", GREEN, name)
+            else:
+                rows.add("networks", "other_subnet", YELLOW, name)
+        elif name in moved:
+            rows.add(
+                "networks", "new_subnet", YELLOW, {"network": name, "with": n.get("overlaps_with")}
+            )
+        elif status == "conflict":
             rows.add(
                 "networks",
                 "conflict",

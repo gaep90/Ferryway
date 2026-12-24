@@ -1102,6 +1102,7 @@ class MigrationService(ChildLifecycle):
         f["file_binds"] = mp.file_binds(facts.get("source"))
         f["own_ids"] = [str(mig.id)]
         f["own_paths"] = mp.ledger_names(mig.arrival_objects, "bind")
+        f["own_networks"] = mp.ledger_names(mig.arrival_objects, "network")
         f["own_volumes"] = mp.ledger_names(mig.arrival_objects, "volume", filled=True)
         earlier = await arrival.attempts(db, mig)
         if earlier:
@@ -2011,7 +2012,7 @@ class MigrationService(ChildLifecycle):
                     str(n.get("name"))
                     for n in (facts.get("arrival") or {}).get("networks") or []
                     if n.get("status") == "absent"
-                }
+                } | specs.moved_subnets(facts)
                 for n in (facts.get("source") or {}).get("networks") or []:
                     name = str((n.get("spec") or {}).get("name") or "")
                     if name in absent and (n.get("external") or described):
@@ -4531,6 +4532,8 @@ class MigrationService(ChildLifecycle):
             spec = specs.with_parent(spec, parents.get(spec.name), facts.get("arrival"))
             if spec is None:
                 return None
+            if spec.name in specs.moved_subnets(facts):
+                del spec.ipam[:]
             frame.restore_network_create.CopyFrom(spec)
         elif t == rm.TYPE_DATA:
             frame.restore_data.CopyFrom(
@@ -4634,13 +4637,16 @@ class MigrationService(ChildLifecycle):
                 self._network_specs[op_id] = specs.of_result(msg)
                 while len(self._network_specs) > SPECS_WAITING:
                     del self._network_specs[next(iter(self._network_specs))]
+            found = msg.migration_source_check
+            fixed = {a.network for a in found.fixed_addresses}
             out["networks"] = [
                 {
                     "spec": {"name": n.spec.name, "driver": n.spec.driver},
                     "external": n.external,
+                    "docker_subnet": specs.docker_subnet(n.spec, fixed),
                     "containers": [clean_text(c, 255) for c in n.containers],
                 }
-                for n in msg.migration_source_check.networks
+                for n in found.networks
             ]
         return out
 

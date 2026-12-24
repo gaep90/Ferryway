@@ -274,7 +274,7 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | `ports` | `stopped_container`, `not_available`, `undeclared` (host-network containers) | yellow | `migration.check`, `migration.source.check` |
 | `ports` | `free` | green | |
 | `networks` | `conflict` (setting names), `subnet_overlap` | red | `migration.check` |
-| `networks` | `labels_differ` | yellow | |
+| `networks` | `labels_differ`, `new_subnet`, `other_subnet` (see below) | yellow | both checks |
 | `networks` | `create`, `same` | green | |
 | `macvlan` | `parent_missing` (candidates; no choice made), `no_candidate`, `parent_busy` | red | `migration.check` |
 | `macvlan` | `parent_shared_idle`, `not_probeable` (IPv6, ipvlan L3) | yellow | |
@@ -294,6 +294,14 @@ listed in `choices.accepted`; green informs. Text key: `migration.checks.<check>
 | `binds` | `create`, `own` | green | |
 | `recreate` | `unsafe_setting`, `stack_exists` | red | `restore.stack.check` (agent route) |
 | `recreate` | `agent_route` (reason), `definition_docker`, `definition_drift` | yellow | definition |
+
+**Subnets Docker chose** (24 Dec, `migration/specs.py`). Every Engine starts from the same pools, so
+the subnet of a network made without one is often taken on the other node. Inspected, it cannot be
+told from one the user wrote: it counts as Docker's when it has the size and the place of the
+default pools, no range, a bridge network, and no container of the stack has a fixed address in
+it. An external network is still asked for with its own subnet. When that is taken it is made without one, `new_subnet`;
+when the network exists there and only the subnet differs it is used, `other_subnet`. Both must be
+accepted, since something outside the stack may name the subnet. Any other subnet stays red.
 
 Check results are valid for 30 minutes. `PATCH` reruns the affected checks. A generation
 counter discards late results (stage 10).

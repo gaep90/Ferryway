@@ -3120,6 +3120,8 @@ const it: MessageSchema = {
       networks: {
         conflict: "Reti che esistono già su {to} con impostazioni diverse: {items}. Rimuovile o rinominale su {to}.",
         subnet_overlap: "Reti con una sottorete che si sovrappone a una di {to}: {items}. Rimuovi la rete di {to} o scegli un altro nodo.",
+        new_subnet: "Reti che avranno un'altra sottorete su {to}, perché la loro lì è occupata: {items}. L'aveva scelta Docker, e nessun container di {stack} ha un indirizzo fisso al suo interno. Se una regola del firewall o un altro programma usa quella sottorete, cambiala anche lì.",
+        other_subnet: "Reti che esistono già su {to} con un'altra sottorete: {items}. Si usano così come sono: la sottorete su {from} l'aveva scelta Docker, e nessun container di {stack} ha un indirizzo fisso al suo interno. Se una regola del firewall o un altro programma usa quella sottorete, cambiala anche lì.",
         labels_differ: "Reti che esistono su {to} con altre etichette: {items}. Si usano così come sono.",
         create: "Reti che verranno create su {to}: {items}.",
         same: "Reti già presenti su {to} con le stesse impostazioni: {items}.",

@@ -22,6 +22,7 @@ from tests import inventory_fixtures as fx
 from tests.fake_portainer import CreatingPortainer, stack_record
 from tests.migration_fixtures import arrival_check, source_check
 from tests.migration_seed import seed
+from tests.restore_fixtures import default_answer
 from tests.stage6 import call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     Env,
@@ -285,6 +286,76 @@ def test_the_projects_own_network_is_made_for_the_description_route(
         assert [p.subnet for p in made.ipam] == sent
         checked = n.b.of_type(mm.TYPE_CHECK)[-1].migration_check.networks[0].spec
         assert [p.subnet for p in checked.ipam] == sent
+
+
+@pytest.mark.parametrize(
+    ("subnet", "fixed", "row"),
+    [
+        ("172.18.0.0/16", "", "new_subnet"),
+        ("172.18.0.0/16", "172.18.0.10", "subnet_overlap"),
+        ("10.20.30.0/24", "", "subnet_overlap"),
+    ],
+)
+def test_an_external_network_whose_subnet_docker_chose(
+    env: Env, subnet: str, fixed: str, row: str
+) -> None:
+    """``docker network create proxy-example`` takes the first free subnet of the node, and on the
+    other node another network has it already (e2e of 23 Dec, Portainer 2.45: ``subnet_overlap``
+    with nothing the user could do). It gets a free one there, once the user has accepted it. A
+    subnet somebody wrote, or with a fixed address on it, stays refused."""
+    name = "proxy-example"
+    there = False
+
+    def source(op: pb.Operation) -> pb.OperationResult:
+        answer = source_check(op)
+        found = answer.migration_source_check
+        spec = pb.RestoreNetworkCreateParams(name=name, driver="bridge")
+        spec.ipam.add(subnet=subnet)
+        found.networks.add(spec=spec, external=True, containers=["example-app-1"])
+        if fixed:
+            found.fixed_addresses.add(container="example-app-1", network=name, ipv4=fixed)
+        return answer
+
+    def check(op: pb.Operation) -> pb.OperationResult:
+        answer = arrival_check(op)
+        [net] = op.migration_check.networks
+        assert [p.subnet for p in net.spec.ipam] == [subnet], "the node is asked about the real one"
+        state = answer.migration_check.networks.add(name=name)
+        if there:
+            state.status = pb.MIGRATION_NETWORK_STATUS_CONFLICT
+            state.differences.append("ipam")
+        else:
+            state.status = pb.MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP
+            state.overlaps_with = "other_default"
+        return answer
+
+    def create(op: pb.Operation) -> pb.OperationResult | None:
+        nonlocal there
+        there = True
+        return default_answer(op)
+
+    with ExitStack() as stack:
+        n = Nodes(
+            env,
+            stack,
+            a={mm.TYPE_SOURCE_CHECK: source},
+            b={mm.TYPE_CHECK: check, "restore.network.create": create},
+        )
+        mid = plan(env, n)
+        found = rows(env, mid)[f"networks.{row}"]
+        assert found["params"]["items"] == [{"network": name, "with": "other_default"}]
+        assert found["level"] == ("yellow" if row == "new_subnet" else "red")
+        if row != "new_subnet":
+            return
+        accept_all(env, mid)
+        assert env.client.post(f"/api/v1/migrations/{mid}/precopy").status_code == 202
+        pump(n.agents, lambda: env.state(mid) in ("precopied", "failed"), 40)
+        assert env.state(mid) == "precopied", env.get(mid)["failure_reason"]
+        [made] = n.b.of_type("restore.network.create")
+        assert made.restore_network_create.name == name
+        assert not made.restore_network_create.ipam, "Docker chooses there too"
+        # Made by this migration: the difference is the one already accepted.
+        assert rows(env, mid)["networks.same"]["params"]["items"] == [name]
 
 
 def test_two_portainer_instances(env: Env, portainer: CreatingPortainer) -> None:

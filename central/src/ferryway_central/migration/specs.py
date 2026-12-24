@@ -24,6 +24,30 @@ def of_result(msg: pb.OperationResult) -> dict[str, bytes]:
     }
 
 
+def docker_subnet(spec: pb.RestoreNetworkCreateParams, fixed: set[str]) -> bool:
+    """The subnet looks like Docker's own choice and no container has a fixed address in it
+    (``fixed``: the networks where one has): the stack does not depend on it."""
+    return spec.name not in fixed and rplan.docker_chose(
+        spec.driver, [(p.subnet, p.ip_range) for p in spec.ipam]
+    )
+
+
+def moved_subnets(facts: dict[str, Any]) -> set[str]:
+    """The networks made with another subnet, which the user accepts (row
+    ``networks.new_subnet``): Docker chose the one they have, and on the new node another network
+    has it."""
+    chosen = {
+        str((n.get("spec") or {}).get("name"))
+        for n in (facts.get("source") or {}).get("networks") or []
+        if n.get("docker_subnet")
+    }
+    return {
+        str(n.get("name"))
+        for n in (facts.get("arrival") or {}).get("networks") or []
+        if n.get("status") == "subnet_overlap" and n.get("name") in chosen
+    }
+
+
 def store(keys: Any, mig: StackMigration, specs: dict[str, bytes]) -> None:
     if not specs:
         mig.network_specs = None
@@ -45,8 +69,9 @@ def read(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreatePar
 
 def wanted(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreateParams]:
     """The settings for the new node. The project's own network goes without the subnet that
-    Docker had chosen for it (:func:`rplan.docker_chose`), unless a container has a fixed address
-    there: on the new node that subnet is often another network's."""
+    Docker had chosen for it (:func:`docker_subnet`): on the new node that subnet is often another
+    network's. An external one is asked for as it is (other things of the node may know its
+    subnet), and goes without only when :func:`moved_subnets` says so."""
     source = ((mig.preflight or {}).get("facts") or {}).get("source") or {}
     own = {
         str((n.get("spec") or {}).get("name"))
@@ -55,11 +80,9 @@ def wanted(keys: Any, mig: StackMigration) -> dict[str, pb.RestoreNetworkCreateP
     }
     fixed = {str(a.get("network")) for a in source.get("fixed_addresses") or []}
     out = read(keys, mig)
-    for name in own - fixed:
+    for name in own:
         spec = out.get(name)
-        if spec is not None and rplan.docker_chose(
-            spec.driver, [(p.subnet, p.ip_range) for p in spec.ipam]
-        ):
+        if spec is not None and docker_subnet(spec, fixed):
             del spec.ipam[:]
     return out
 

@@ -35,6 +35,10 @@ work goes on in Ferryway.
      To use another node instead, cancel the migration and start a new one.
    - A yellow row needs your confirmation (for example an image that must be copied because the
      new node cannot download it, or a database stack whose last cold copy is old).
+   - A network made by hand without a subnet gets another one on the new node when its own is taken
+     there. The page says which one: accept it, or change what names the old subnet (a firewall
+     rule, a proxy) first. A subnet you wrote yourself, or with fixed addresses in it, is never
+     changed: the check stays red.
    - When a macvlan network's interface has another name on the new node, choose it in the list.
      **Choose another interface** takes the choice back. Once the pre-copy has created the network
      on the chosen interface it is too late for that: cancel the migration, remove what was

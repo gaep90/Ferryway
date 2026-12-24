@@ -62,7 +62,7 @@ export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
   copy_source: ["recent", "hot", "database_old", "database_none", "items_not_in_copy"],
   items: ["nothing", "excluded_copied", "changed"],
   ports: ["taken", "address_missing", "stopped_container", "not_available", "undeclared", "free"],
-  networks: ["conflict", "subnet_overlap", "labels_differ", "create", "same"],
+  networks: ["conflict", "subnet_overlap", "new_subnet", "other_subnet", "labels_differ", "create", "same"],
   macvlan: [
     "parent_missing",
     "no_candidate",

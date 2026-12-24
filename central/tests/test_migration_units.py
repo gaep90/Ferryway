@@ -184,6 +184,16 @@ def test_networks_macvlan_and_choices() -> None:
         {"network": "front", "settings": ["subnet"]}
     ]
     assert rows["networks.labels_differ"]["level"] == "yellow"
+    # One the user made by hand on both nodes: Docker chose both subnets, nothing depends on them.
+    auto = {"spec": {"name": "front"}, "external": True, "docker_subnet": True}
+    known = {**SOURCE, "networks": [auto]}
+    there = dict(nets[1], differences=["ipam"])
+    rows2 = rows_of({"source": known, "arrival": arrival(networks=[there])})
+    assert rows2["networks.other_subnet"]["level"] == "yellow"
+    assert rows2["networks.other_subnet"]["params"]["items"] == ["front"]
+    there = dict(nets[1], differences=["ipam", "internal"])
+    rows2 = rows_of({"source": known, "arrival": arrival(networks=[there])})
+    assert rows2["networks.conflict"]["level"] == "red"
     assert ck.verdict([rows["macvlan.parent_missing"]], []) == "macvlan_choice_missing"
     # With the user's choice the arrival check answers "present": green, a note.
     chosen = [dict(nets[0], parent_status="present", parent="eth1")]
