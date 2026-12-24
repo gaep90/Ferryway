@@ -534,6 +534,24 @@ Download and password are two calls with two codes and two audit entries: a stol
 useless without the second. Audit actions: `portainer_backup.settings`, `.run`, `.download`,
 `.password`, `.failed`; `.run` and `.failed` join `NOT_CONFIG_PREFIXES` of the catalog copier.
 
+**As built (24 Dec), beyond the above:**
+
+- `copies[].status` is `ok` or `unchecked`; `copies[].destinations` is `[{destination_id, name}]`.
+- `POST /backups` takes an optional `{recreate: <destination id>}`: as for the catalog copy, a
+  repository that held copies and is gone (`repository_missing`) starts again only on request.
+- `GET /api/v1/portainer-backups/removed` (all roles): `[{instance_id, instance_name, copies}]` of
+  the instances removed from Ferryway. Download and password work for them too.
+- An archive that comes back **in clear** although a password was sent is refused
+  (`archive_unknown_format`), not kept as "not checked": it would hold every secret.
+- A run that ended for a reason of its own has one of these as `failure_reason`, no alert:
+  `interrupted`, `central_restarted`, `backup_disabled`, `no_destination`.
+- `moved_since` leaves out a stack that came back to the node it was on. The notice after a restore
+  is the alert `portainer_stack_elsewhere` (medium, lasting, per stack and old node); it waits for the
+  migration to be closed, and is not raised again for a record whose notice an administrator closed.
+- The weekly check's alert is `integrity_check_failed` with the variant `portainer`; the target is
+  `portainer:<instance>:<destination>` without dashes. The Maintenance page does not list it.
+- A written copy asks for a catalog copy, so that a recovery knows it.
+
 ### Web
 
 Settings → Portainer: a block "Configuration backup" on each instance (new component
