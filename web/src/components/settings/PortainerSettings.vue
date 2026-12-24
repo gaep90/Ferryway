@@ -3,6 +3,7 @@ import { Anchor, Cable, ChevronDown, ChevronRight, KeyRound, Pencil, Plus, Shiel
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { portainerApi } from "@/api/endpoints";
+import { schedulesApi } from "@/api/schedules";
 import type { PortainerCertificate, PortainerInstance, PortainerInstanceInput } from "@/api/types";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
@@ -16,7 +17,9 @@ import { type ErrorContext, errorKey } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { looksLikePem, portainerVersionSupported, type TlsMode, urlIsHttp, validPortainerUrl } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
+import PortainerBackups from "./PortainerBackups.vue";
 import PortainerEnvironments from "./PortainerEnvironments.vue";
+import PortainerRemovedBackups from "./PortainerRemovedBackups.vue";
 
 /**
  * Settings → Portainer. The API key is write-only: it is typed, sent once with a step-up code and
@@ -41,6 +44,17 @@ async function load() {
   }
 }
 onMounted(load);
+
+/** The configuration backups run on the installation's clock; without its name the browser's zone
+ * is used. */
+const zone = ref("");
+onMounted(async () => {
+  try {
+    zone.value = (await schedulesApi.settings()).installation_time_zone;
+  } catch {
+    /* times in the browser's zone */
+  }
+});
 
 function tlsMode(i: PortainerInstance): TlsMode | "http" {
   if (urlIsHttp(i.url)) return "http";
@@ -380,8 +394,11 @@ function onDeleteTyped(typed: string) {
           <UiAlert v-if="tests[i.id]!.warn" variant="warning">{{ tests[i.id]!.warn }}</UiAlert>
         </div>
         <PortainerEnvironments v-if="auth.isAdmin && openEnvironments[i.id]" :instance="i" />
+        <PortainerBackups :instance="i" :admin="auth.isAdmin" :zone="zone" />
       </li>
     </ul>
+
+    <PortainerRemovedBackups v-if="loaded" :admin="auth.isAdmin" :instances="instances.length" />
 
     <UiDialog
       v-model:open="formOpen"

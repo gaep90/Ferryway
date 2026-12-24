@@ -43,6 +43,7 @@ export const TITLE_PARAMS = [
   "container_state",
   "duration_s",
   "num_errors",
+  "portainer",
 ];
 
 /** Message key of an alert's title: the event's `title` / `resolved`, or its variant
@@ -76,6 +77,7 @@ const REASON_GROUPS: Record<string, string> = {
   backup_failed: "activity.reasons",
   catalog_copy_failed: "alerts.catalogReasons",
   integrity_check_failed: "alerts.checkReasons",
+  portainer_backup_failed: "alerts.portainerBackupReasons",
   // A restore, unless the alert's variant says otherwise (below).
   stack_not_restarted: "alerts.restoreReasons",
 };

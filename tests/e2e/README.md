@@ -447,3 +447,6 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e FW_SHOTS_DIR=/shots \
   mcr.microsoft.com/playwright:v1.65.2-noble \
   npx playwright test --config e2e/migration-shots.config.ts
 ```
+
+`e2e/portainer-backup-shots.config.ts`, run the same way, shows the backup of Portainer's
+configuration in Settings and its guided restore.

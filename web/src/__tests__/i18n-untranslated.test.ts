@@ -69,6 +69,7 @@ const SAME_IN_ITALIAN: Record<string, string> = {
   "restore.checkLevels.green": TERM,
   "stack.settings.no": "the same word in Italian",
   "migration.target.portainer": NAME,
+  "portainer.backup.version": NAME,
   "migration.checkLevels.green": TERM,
   "migration.items.portContainer": TERM,
   "migration.items.stack": TERM,

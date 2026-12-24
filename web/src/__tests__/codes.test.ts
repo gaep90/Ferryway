@@ -97,7 +97,8 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   // API errors, by the area of the central that raises them (API_AREAS in ui_codes.py).
   api_errors_access: inContext("generic"),
   api_errors_nodes: inContext("generic"),
-  api_errors_portainer: inContext("portainer"),
+  // PortainerSettings; PortainerBackups for the backup of the configuration.
+  api_errors_portainer: (c) => inContext("portainer")(c) ?? inContext("portainerBackup")(c),
   api_errors_stacks: inContext("nodeOperation"),
   // ChannelsPanel, ChannelDialog, AlertsView: apiErrorKey, then errorKey.
   api_errors_alerts: (c) => apiErrorKey(c) ?? inContext("generic")(c),
@@ -165,6 +166,7 @@ const NOT_SHOWN: Record<string, Record<string, string>> = {
   },
   api_errors_portainer: {
     environment_gone: "refuses to move a stack record; the switch stores recreate_failed",
+    archive_too_large: "ends a run of the configuration backup, whose reasons have their text (portainer-backups.test.ts)",
   },
   restore_route_reasons: { chosen: "the user chose the route: the wizard shows no reason (RestoreWizardView)" },
   child_problems: { parent_lock: "the child waits for its parent's lock: never a final reason" },

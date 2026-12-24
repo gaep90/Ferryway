@@ -1,6 +1,8 @@
 // Shapes of the central API (/api/v1) as described in docs/dev/stage2-design.md.
 // Fields marked "assumed" are not fixed by the design; the client tolerates their absence.
 
+import type { RetentionCounts } from "./maintenance";
+
 export type Role = "admin" | "observer";
 /** A language code (see SUPPORTED_LOCALES in @/i18n). */
 export type Language = string;
@@ -423,6 +425,55 @@ export interface PortainerEnvironment {
   node_id?: string | null;
   node_name?: string | null;
   match?: PortainerMatch | null;
+}
+
+// Backup of Portainer's configuration (docs/dev/phase2-portainer-design.md, 2.2 "API").
+
+export interface PortainerBackupSettings {
+  enabled: boolean;
+  /** "HH:MM" in the installation's time zone. */
+  at: string;
+  /** Monday is 0. */
+  weekdays: number[];
+  keep: RetentionCounts;
+}
+
+/** The latest state of the backup on one destination. */
+export interface PortainerBackupTarget {
+  destination_id: string;
+  name: string;
+  last_success_at: string | null;
+  /** Machine code of the last failure (`PORTAINER_BACKUP_FAILURES`); null after a good copy. */
+  failure_code: string | null;
+}
+
+/** One run's archive, on one or more destinations. */
+export interface PortainerBackupCopy {
+  run_id: string;
+  created_at: string;
+  portainer_version: string | null;
+  size_bytes: number;
+  sha256: string;
+  destinations: { destination_id: string; name: string }[];
+  /** Names of the stacks migrated to another node after this copy. */
+  moved_since: string[];
+  /** `unchecked`: kept, but its format is unknown to Ferryway. Left out means checked. */
+  status?: "ok" | "unchecked";
+}
+
+export interface PortainerBackups {
+  settings: PortainerBackupSettings;
+  next_run_at: string | null;
+  running: boolean;
+  targets: PortainerBackupTarget[];
+  copies: PortainerBackupCopy[];
+}
+
+/** Copies of an instance no longer in Ferryway. */
+export interface PortainerRemovedBackups {
+  instance_id: string;
+  instance_name: string;
+  copies: PortainerBackupCopy[];
 }
 
 export interface PortainerEnrollment {

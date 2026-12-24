@@ -76,11 +76,6 @@
         "title": "The catalog copy to destination {destination} failed",
         "resolved": "The catalog copy to destination {destination} is written again"
       },
-      "portainer_backup_failed": {
-        "name": "Backup of Portainer's configuration failed",
-        "title": "The configuration backup of Portainer {portainer} failed",
-        "resolved": "The configuration of Portainer {portainer} is backed up again"
-      },
       "recovery_hold": {
         "name": "Central suspended after a recovery",
         "title": "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
@@ -106,15 +101,20 @@
         "title": "Repeated failed sign-ins: user {user} is locked for a few minutes",
         "resolved": "User {user} signed in successfully"
       },
-      "portainer_stack_elsewhere": {
-        "name": "Portainer has a stack on the node it left",
-        "title": "Portainer {portainer} has {stack} on node {node}, which it left: do not start or update it there",
-        "resolved": "Portainer {portainer} no longer has {stack} on node {node}, which it left"
-      },
       "agent_outdated": {
         "name": "Agent needs an update",
         "title": "The agent on node {node} needs an update (version {version})",
         "resolved": "The agent on node {node} is up to date"
+      },
+      "portainer_backup_failed": {
+        "name": "Portainer configuration backup failed",
+        "title": "The configuration backup of Portainer {portainer} failed",
+        "resolved": "The configuration of Portainer {portainer} is backed up again"
+      },
+      "portainer_stack_elsewhere": {
+        "name": "Portainer has a stack on the node it left",
+        "title": "Portainer {portainer} has {stack} on node {node}, which it left: do not start or update it there",
+        "resolved": "Portainer {portainer} no longer has {stack} on node {node}, which it left"
       },
       "migration_waiting": {
         "name": "Migration waiting for confirmation for 7 days",
@@ -282,6 +282,24 @@
         "origin_waiting": "The stack is stopped on both nodes: its start on {node} waits for the node to connect. Switch {node} on or restore its connection.",
         "arrival_waiting": "The stack is stopped on both nodes: its start on {node} waits for the node to connect. Switch {node} on or restore its connection.",
         "recovery_hold": "The catalog was restored while a migration of this stack was under way, so Ferryway closed that step without touching the nodes. The stack may be stopped on {node}: check it there, then use the migration page."
+      },
+      "portainer": {
+        "key_refused": "Portainer refused the API key. Create a new key for an administrator in Portainer and save it in the instance.",
+        "unreachable": "Portainer did not answer. Check that it is running and that this server can reach it.",
+        "timeout": "Portainer did not finish in time: a deployment may have been running. Ferryway tries again.",
+        "certificate_changed": "Portainer presents a different certificate from the one you trusted. If you renewed it, edit the instance and trust the new one.",
+        "archive_incomplete": "Portainer gave an incomplete file, so it was not kept. Ferryway tries again.",
+        "archive_unknown_format": "Portainer gave a file in a format Ferryway does not know. The copy is kept, but it is not checked.",
+        "archive_too_large": "The file is larger than 2 GiB, the most Ferryway saves. Portainer puts a copy of the repository of every Git stack in it.",
+        "destination_unreachable": "The destination could not be reached or did not accept the write. Check the destination.",
+        "repository_missing": "The repository of these copies is missing at the destination, although copies were written there before. Check that the destination is mounted.",
+        "repository_locked": "The repository of these copies was locked at the destination. Ferryway tries again.",
+        "master_key_wrong": "The repository of these copies does not open with this installation's master key.",
+        "backup_failed": "The backup failed. The central's log has the details.",
+        "interrupted": "The central restarted during the backup. Run it now if you need it.",
+        "central_restarted": "The central restarted before the backup could start. Run it now if you need it.",
+        "backup_disabled": "The backup of this instance was switched off before it started.",
+        "no_destination": "No destination was enabled, so no copy was made."
       }
     }
   },
@@ -362,11 +380,6 @@
         "title": "La copia del catalogo sulla destinazione {destination} non è riuscita",
         "resolved": "La copia del catalogo sulla destinazione {destination} è di nuovo scritta"
       },
-      "portainer_backup_failed": {
-        "name": "Backup della configurazione di Portainer non riuscito",
-        "title": "Il backup della configurazione di Portainer {portainer} non è riuscito",
-        "resolved": "La configurazione di Portainer {portainer} è di nuovo salvata"
-      },
       "recovery_hold": {
         "name": "Centrale sospeso dopo un recupero",
         "title": "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
@@ -392,15 +405,20 @@
         "title": "Accessi falliti ripetuti: l'utente {user} è bloccato per qualche minuto",
         "resolved": "L'utente {user} ha eseguito l'accesso correttamente"
       },
-      "portainer_stack_elsewhere": {
-        "name": "Portainer ha uno stack sul nodo che ha lasciato",
-        "title": "Portainer {portainer} ha {stack} sul nodo {node}, che lo stack ha lasciato: non avviarlo né aggiornarlo lì",
-        "resolved": "Portainer {portainer} non ha più {stack} sul nodo {node}, che lo stack ha lasciato"
-      },
       "agent_outdated": {
         "name": "Agente da aggiornare",
         "title": "L'agente sul nodo {node} va aggiornato (versione {version})",
         "resolved": "L'agente sul nodo {node} è aggiornato"
+      },
+      "portainer_backup_failed": {
+        "name": "Backup della configurazione di Portainer non riuscito",
+        "title": "Il backup della configurazione di Portainer {portainer} non è riuscito",
+        "resolved": "La configurazione di Portainer {portainer} è di nuovo salvata"
+      },
+      "portainer_stack_elsewhere": {
+        "name": "Portainer ha uno stack sul nodo che ha lasciato",
+        "title": "Portainer {portainer} ha {stack} sul nodo {node}, che lo stack ha lasciato: non avviarlo né aggiornarlo lì",
+        "resolved": "Portainer {portainer} non ha più {stack} sul nodo {node}, che lo stack ha lasciato"
       },
       "migration_waiting": {
         "name": "Migrazione in attesa di conferma da 7 giorni",
@@ -568,6 +586,24 @@
         "origin_waiting": "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
         "arrival_waiting": "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
         "recovery_hold": "Il catalogo è stato ripristinato mentre una migrazione di questo stack era in corso, quindi Ferryway ha chiuso quel passo senza toccare i nodi. Lo stack potrebbe essere fermo su {node}: controllalo lì, poi usa la pagina della migrazione."
+      },
+      "portainer": {
+        "key_refused": "Portainer ha rifiutato la chiave API. Crea in Portainer una nuova chiave per un amministratore e salvala nell'istanza.",
+        "unreachable": "Portainer non ha risposto. Controlla che sia attivo e che questo server lo raggiunga.",
+        "timeout": "Portainer non ha finito in tempo: forse era in corso un deploy. Ferryway riprova.",
+        "certificate_changed": "Portainer presenta un certificato diverso da quello di cui ti sei fidato. Se lo hai rinnovato, modifica l'istanza e fidati di quello nuovo.",
+        "archive_incomplete": "Portainer ha dato un file incompleto, che non è stato tenuto. Ferryway riprova.",
+        "archive_unknown_format": "Portainer ha dato un file in un formato che Ferryway non conosce. La copia è stata tenuta, ma non è controllata.",
+        "archive_too_large": "Il file supera i 2 GiB, il massimo che Ferryway salva. Portainer ci mette una copia del repository di ogni stack Git.",
+        "destination_unreachable": "La destinazione non era raggiungibile o non ha accettato la scrittura. Controlla la destinazione.",
+        "repository_missing": "Il repository di queste copie manca sulla destinazione, anche se ne erano già state scritte. Controlla che la destinazione sia montata.",
+        "repository_locked": "Il repository di queste copie era bloccato sulla destinazione. Ferryway riprova.",
+        "master_key_wrong": "Il repository di queste copie non si apre con la chiave madre di questa installazione.",
+        "backup_failed": "Il backup non è riuscito. I dettagli sono nel log del centrale.",
+        "interrupted": "Il centrale si è riavviato durante il backup. Eseguilo adesso se serve.",
+        "central_restarted": "Il centrale si è riavviato prima che il backup partisse. Eseguilo adesso se serve.",
+        "backup_disabled": "Il backup di questa istanza è stato spento prima che partisse.",
+        "no_destination": "Nessuna destinazione era attiva, quindi non è stata fatta nessuna copia."
       }
     }
   }

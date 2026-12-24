@@ -41,7 +41,7 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
     build. Python: 9 and 13 passed in the two files concerned.
   - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
 - Step 3: the e2e on Portainer 2.39 and 2.45 is done (24 Dec, "Routes on a real Portainer" below).
-- Step 4, backup of Portainer's configuration: central part done (24 Dec, below); its web part to merge.
+- Step 4, backup of Portainer's configuration: done, central and web (24 Dec, below).
 - Next, in order:
   5. merge `main` (done, below; again for the Overview); 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
@@ -108,6 +108,15 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   closed: a helper `main` had removed, "Try again" after a return, the labels in the agent's journal
   (twice: the first fix was incomplete).
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
+
+## Backup of Portainer's configuration, web part (24 Dec, `p2-portainer-web`, merged)
+In Settings, on each instance: state per destination, next run, settings, "Back up now", copies and
+the guided restore; below, the copies of removed instances; a repository that vanished starts again
+only when an administrator asks.
+- `web-test` 548 passed, `web-build`, `py-lint`; the central's files on the backup, the alerts and the
+  codes 107 passed, 2 skipped. Looked at in Chromium with invented data, light, dark and 320 px wide.
+- **Not verified:** these pages against a real central; a download of many megabytes (the browser
+  holds the whole file in memory; the limit is 2 GiB).
 
 ## Backup of Portainer's configuration, central part (24 Dec, `p2-integration`)
 Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (branch `p2-portainer-web`).
