@@ -2,6 +2,8 @@
 import { request } from "./client";
 import type { Severity } from "./alerts";
 import type { RunStatus } from "./schedules";
+import type { StackKind } from "./types";
+import type { HealthState } from "@/lib/stacks";
 
 export interface OverviewLastRound {
   /** The run (/schedule-runs/:id). */
@@ -32,6 +34,36 @@ export interface OverviewStack {
   /** Null: no complete copy yet. */
   last_complete_copy_at: string | null;
   last_planned_run_at: string | null;
+}
+
+/** What happened to a backup of a stack. */
+export interface StackEvent {
+  at: string;
+  outcome: "succeeded" | "incomplete" | "failed" | "skipped" | "cancelled" | "unknown";
+  /** The round's name; null for a backup started by hand. */
+  round: string | null;
+  reason: string | null;
+  operation_id: string | null;
+}
+
+export interface StackRow extends OverviewStack {
+  kind: StackKind;
+  health: HealthState;
+  /** In at least one enabled round. */
+  scheduled: boolean;
+  without_recent_copy: boolean;
+  last_copy_bytes: number | null;
+  next_run_at: string | null;
+  /** The last 28 days, oldest first. */
+  history: StackEvent[];
+}
+
+export interface OverviewNextRound {
+  /** The round (/schedules/:id). */
+  id: string;
+  name: string;
+  at: string;
+  stacks: number;
 }
 
 export interface OverviewNode {
@@ -77,7 +109,9 @@ export interface OverviewMigration {
 export interface Overview {
   generated_at: string;
   last_round: OverviewLastRound | null;
+  next_rounds: OverviewNextRound[];
   stacks_total: number;
+  stacks: StackRow[];
   stacks_without_recent_copy: OverviewStack[];
   stacks_unscheduled: OverviewStack[];
   nodes_total: number;

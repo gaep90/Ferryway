@@ -5,7 +5,7 @@ import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api/client";
 import { authApi } from "@/api/endpoints";
-import type { LoginResponse, User } from "@/api/types";
+import type { LoginResponse, Me } from "@/api/types";
 import BareLayout from "@/components/BareLayout.vue";
 import BrandIllustration from "@/components/BrandIllustration.vue";
 import CodeField from "@/components/CodeField.vue";
@@ -38,7 +38,7 @@ const challenge = ref<LoginResponse | null>(null);
 const code = ref("");
 const useRecovery = ref(false);
 const recoveryCodes = ref<string[]>([]);
-const pendingUser = ref<User | null>(null);
+const pendingUser = ref<Me | null>(null);
 
 const notice = computed(() => {
   if (route.query.expired) return t("login.expired");
@@ -110,7 +110,7 @@ async function submitCode() {
   }
 }
 
-async function complete(user: User) {
+async function complete(user: Me) {
   recoveryCodes.value = [];
   pendingUser.value = null;
   auth.setUser(user);

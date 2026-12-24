@@ -14,21 +14,23 @@ import type {
   BackupStarted,
   CatalogCopyResult,
   CatalogCopyState,
+  DefinitionContent,
+  DefinitionDiff,
+  DefinitionVersion,
   Language,
-  LogLevel,
   LoginResponse,
+  LogLevel,
   MasterKeyResponse,
+  Me,
   MfaResponse,
   NewUser,
   NodeDeleteResponse,
   NodeDeleteResult,
-  NodeEnrollment,
   NodeDetail,
+  NodeEnrollment,
   NodeInfo,
   OperationInfo,
-  DefinitionContent,
-  DefinitionDiff,
-  DefinitionVersion,
+  OverviewPrefs,
   PortainerCertificate,
   PortainerEnrollment,
   PortainerEnvironment,
@@ -41,12 +43,12 @@ import type {
   RestoreApplyResponse,
   RestoreCatalogInfo,
   RestoreDestination,
-  StackComponent,
-  StackDetail,
-  StackSummary,
   SetupAdminResponse,
   SetupGlobals,
   SetupStatus,
+  StackComponent,
+  StackDetail,
+  StackSummary,
   User,
   UserPatch,
 } from "./types";
@@ -68,7 +70,7 @@ export const setupApi = {
 };
 
 /** Accepts both `{user, recovery_codes?}` and a bare user object. */
-function toMfaResponse(data: MfaResponse | User): MfaResponse {
+function toMfaResponse(data: MfaResponse | Me): MfaResponse {
   return "user" in data ? data : { user: data };
 }
 
@@ -77,13 +79,14 @@ export const authApi = {
     request<LoginResponse>("POST", "/auth/login", { body: { username, password }, allowUnauthorized: true }),
   mfa: async (challengeId: string, code: string) =>
     toMfaResponse(
-      await request<MfaResponse | User>("POST", "/auth/mfa", {
+      await request<MfaResponse | Me>("POST", "/auth/mfa", {
         body: { challenge_id: challengeId, code },
         allowUnauthorized: true,
       }),
     ),
-  me: () => request<User>("GET", "/auth/me", { allowUnauthorized: true }),
-  updateMe: (language: Language) => request<User | undefined>("PATCH", "/auth/me", { body: { language } }),
+  me: () => request<Me>("GET", "/auth/me", { allowUnauthorized: true }),
+  updateMe: (change: { language?: Language; overview?: OverviewPrefs }) =>
+    request<Me | undefined>("PATCH", "/auth/me", { body: change }),
   changePassword: (current: string, next: string, totp: string) =>
     request<unknown>("POST", "/auth/me/password", { body: { current, new: next }, totp }),
   logout: () => request<unknown>("POST", "/auth/logout", { allowUnauthorized: true }),

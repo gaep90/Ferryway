@@ -120,6 +120,16 @@ function onPasswordChanged() {
       </div>
     </section>
 
+    <section class="space-y-3 rounded-xl border border-border bg-card p-5" aria-labelledby="overview-title">
+      <div>
+        <h2 id="overview-title" class="text-lg font-semibold">{{ t("overviewSettings.title") }}</h2>
+        <p class="mt-1 text-sm text-muted-foreground">{{ t("overviewSettings.short") }}</p>
+      </div>
+      <RouterLink :to="{ name: 'settings-overview' }" class="inline-block text-sm font-medium text-primary hover:underline" data-testid="settings-overview">{{
+        t("overviewSettings.menu")
+      }}</RouterLink>
+    </section>
+
     <section
       class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="pw-title"

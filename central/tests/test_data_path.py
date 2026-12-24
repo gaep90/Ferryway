@@ -53,6 +53,7 @@ from tests.destinations_fixtures import (
     link_stack,
     local_form,
     start_operation,
+    without_backup_sweep,
 )
 from tests.helpers import Clock, install_clock, step_up
 from tests.ports import free_port
@@ -97,8 +98,13 @@ def c(monkeypatch: pytest.MonkeyPatch) -> Clock:
 
 @pytest.fixture
 def env(
-    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+    tmp_path: Path,
+    database_url: str,
+    caplog: pytest.LogCaptureFixture,
+    c: Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[Env]:
+    without_backup_sweep(monkeypatch)
     with central(
         tmp_path, database_url, caplog, c, rclone=_bin("rclone"), restic=_bin("restic")
     ) as e:

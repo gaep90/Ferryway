@@ -192,6 +192,9 @@ class User(Entity):
     role: Mapped[str] = mapped_column(String(16))
     language: Mapped[str] = mapped_column(String(8), default=Language.EN.value)
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    overview_prefs: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    """What the user chose for the Overview (``OverviewPrefs`` of the API); null: the initial
+    values."""
 
     @staticmethod
     def key_for(username: str) -> str:

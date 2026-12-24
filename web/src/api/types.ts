@@ -17,6 +17,30 @@ export interface User {
   mfa_enrolled: boolean;
 }
 
+/** The signed-in user. */
+export interface Me extends User {
+  /** How this user wants the Overview. */
+  overview: OverviewPrefs;
+}
+
+export type OverviewView = "table" | "calendar" | "docks";
+export type OverviewSection = "fix" | "stacks" | "rounds" | "destinations" | "repositories";
+export type OverviewColumn = "kind" | "health" | "last" | "days" | "next" | "size";
+
+export interface OverviewPrefs {
+  view: OverviewView;
+  /** Every section, in the user's order. */
+  sections: OverviewSection[];
+  /** Sections left out; never "stacks". */
+  hidden: OverviewSection[];
+  /** Columns of the table shown; their order is fixed. */
+  columns: OverviewColumn[];
+  density: "comfortable" | "compact";
+  grouping: "node" | "problems";
+  /** Days of the calendar. */
+  days: 7 | 14 | 28;
+}
+
 export type SetupStepName =
   | "admin"
   | "admin_totp"
@@ -61,7 +85,7 @@ export interface LoginResponse {
 }
 
 export interface MfaResponse {
-  user: User;
+  user: Me;
   /** Assumed: returned once after a first-time enrolment. */
   recovery_codes?: string[];
 }

@@ -13,11 +13,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central import overview as ov
 from ferryway_central.config import Settings
-from ferryway_central.db.models import Node, NodeStatus, Stack, StackStatus
+from ferryway_central.db.models import Component, Node, NodeStatus, Stack, StackStatus
 from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.db.models_maintenance import RepositoryCheckState
@@ -340,6 +341,67 @@ async def test_last_round_is_the_newest_finished_or_skipped(world: World) -> Non
         await db.commit()
     last = (await _doc(sessions))["last_round"]
     assert (last["id"], last["schedule_deleted"]) == (skipped, True)
+
+
+async def test_stack_rows(world: World) -> None:
+    """Every stack with its health, next run, size of the newest complete copy and what
+    happened in the last 28 days."""
+    loose, _ = await add_stack(world, "loose-example")
+    schedule = await _round(world.sessions, [world.stack_id])
+    copy, _ = await add_copy(world, PLANNED, data_id=hexid(1))
+    await add_copy(world, PREVIOUS, data_id=hexid(2), complete=False)
+    await add_copy(world, NOW - timedelta(days=29), data_id=hexid(3))
+    async with world.sessions() as db:
+        (await db.get_one(BackupCopy, copy)).size_bytes = 7_000
+        # A round goes by with the central off, before and after the stack joined the round.
+        item = (await db.scalars(select(ScheduleItem))).one()
+        item.created_at = NOW - timedelta(days=5)
+        for name, health in (("web", "unhealthy"), ("db", "healthy")):
+            db.add(
+                Component(
+                    stack_id=world.stack_id,
+                    kind="container",
+                    key=name,
+                    present=True,
+                    summary={"health": health, "state": "running"},
+                )
+            )
+        await db.commit()
+    for days in (3, 6):
+        await _run(
+            world.sessions,
+            schedule,
+            PLANNED - timedelta(days=days),
+            RunStatus.SKIPPED.value,
+            reason="central_off",
+        )
+    async with world.sessions() as db:
+        doc = await ov.overview(db, FakeHub(), NOW)
+    rows = {s["id"]: s for s in doc["stacks"]}
+    assert set(rows) == {world.stack_id, loose}
+    row = rows[world.stack_id]
+    assert (row["kind"], row["health"], row["last_copy_bytes"]) == ("compose", "unhealthy", 7_000)
+    assert row["last_complete_copy_at"] == PLANNED
+    assert row["scheduled"] and not row["without_recent_copy"]
+    assert row["next_run_at"] == PLANNED + timedelta(days=1)
+    assert [(e["outcome"], e["at"].date().day) for e in row["history"]] == [
+        ("skipped", 10),
+        ("incomplete", 12),
+        ("succeeded", 13),
+    ]
+    assert row["history"][0]["round"] == "nightly-example"
+    assert row["history"][0]["reason"] == "central_off"
+    other = rows[loose]
+    assert (other["scheduled"], other["next_run_at"], other["history"]) == (False, None, [])
+    assert (other["health"], other["last_copy_bytes"]) == ("unknown", None)
+    assert doc["next_rounds"] == [
+        {
+            "id": schedule,
+            "name": "nightly-example",
+            "at": PLANNED + timedelta(days=1),
+            "stacks": 1,
+        }
+    ]
 
 
 async def test_nodes_destinations_alerts_and_maintenance(world: World) -> None:

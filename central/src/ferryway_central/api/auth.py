@@ -2,14 +2,14 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Annotated
+from typing import Annotated, Self
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from ferryway_central import audit, clock
-from ferryway_central.api.schemas import Code, Input, Secret, Username, UserOut
+from ferryway_central.api.schemas import Code, Input, MeOut, OverviewPrefs, Secret, Username
 from ferryway_central.auth import accounts, flow, lockout, mfa, sessions
 from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import (
@@ -84,7 +84,7 @@ class MfaIn(Input):
 
 
 class MfaOut(BaseModel):
-    user: UserOut
+    user: MeOut
     recovery_codes: list[str] | None = None
 
 
@@ -109,7 +109,7 @@ async def complete_mfa(
             user_agent=request.headers.get("user-agent"),
         )
     sessions.set_cookie(response, done.token, secure=settings.cookie_secure)
-    return MfaOut(user=UserOut.of(done.user, mfa_enrolled=True), recovery_codes=done.recovery_codes)
+    return MfaOut(user=MeOut.of(done.user, mfa_enrolled=True), recovery_codes=done.recovery_codes)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -129,28 +129,41 @@ async def logout(
 
 
 @router.get("/me")
-async def me(user: CurrentUser, db: Db) -> UserOut:
-    return UserOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
+async def me(user: CurrentUser, db: Db) -> MeOut:
+    return MeOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
 
 
 class MeIn(Input):
-    language: Language
+    """What to change: the language, the Overview, or both."""
+
+    language: Language | None = None
+    overview: OverviewPrefs | None = None
+
+    @model_validator(mode="after")
+    def _something(self) -> Self:
+        if self.language is None and self.overview is None:
+            raise ValueError("nothing to change")
+        return self
 
 
 @router.patch("/me")
-async def update_me(body: MeIn, request: Request, user: CurrentUser, db: Db) -> UserOut:
-    user.language = body.language.value
-    await audit.record(
-        db,
-        action="user.update_self",
-        actor=user.id,
-        actor_name=user.username,
-        target=f"user:{user.id}",
-        ip=client_ip(request),
-        detail={"language": body.language.value},
-    )
+async def update_me(body: MeIn, request: Request, user: CurrentUser, db: Db) -> MeOut:
+    if body.overview is not None:
+        # How a page looks: saved at every change, so not worth an audit entry each.
+        user.overview_prefs = body.overview.model_dump()
+    if body.language is not None:
+        user.language = body.language.value
+        await audit.record(
+            db,
+            action="user.update_self",
+            actor=user.id,
+            actor_name=user.username,
+            target=f"user:{user.id}",
+            ip=client_ip(request),
+            detail={"language": body.language.value},
+        )
     await db.commit()
-    return UserOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
+    return MeOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
 
 
 class PasswordIn(Input):

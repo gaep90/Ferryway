@@ -597,7 +597,9 @@ describe("migration entries elsewhere", () => {
     const base: Overview = {
       generated_at: "2026-12-16T10:00:00Z",
       last_round: null,
+      next_rounds: [],
       stacks_total: 1,
+      stacks: [],
       stacks_without_recent_copy: [],
       stacks_unscheduled: [],
       nodes_total: 2,

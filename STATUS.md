@@ -1,6 +1,6 @@
 # Ferryway – status
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Where phase 2 stands (23 Dec)
 Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
@@ -52,8 +52,8 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
 `p2-routes` and `main` (b1f59ac, with the two-pass backup) are merged in. Where the sides differed:
 - A relocate stop cut by a restart of the agent is finished (phase 2); one with `keep_stopped` ends
   failed and still held (`main`).
-- Database revisions: `main` keeps 0013; `stack_migrations` is 0014, `portainer_routes_backup` 0015.
-  They move again with `main`'s own 0014: only the two files, everything else names them by name.
+- Database revisions: `main` ends at 0014 (the Overview's choices); `stack_migrations` is 0015,
+  `portainer_routes_backup` 0016. Only the two files change, everything else names them by name.
 - **Defect closed: the final copy of a migration could start from the hot pre-copy**, and restic
   would then keep old content for a file written through a memory map. The central named the hot
   snapshot itself; without a parent the agent sent none, and restic chose one. Now the parent is the
@@ -90,6 +90,9 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
 - **Not verified:** full suites, PostgreSQL (the renumbered revisions too), the other parts of the
   end-to-end test, the merged pages in a browser. The end-to-end runs do not show the new cases by
   name: option on, hidden change, failed stop on the new node (unit and central tests only).
+- **`main` with the new Overview (0441fd4) merged on 24 Dec.** Open migrations are shown above the
+  sections of every view, whatever the user hid. `py-lint`, `web-test` (519) and `web-build` passed;
+  six central files 71 passed; the revisions and the Overview on PostgreSQL passed. No browser yet.
 - `go-integration-backup` ignores `FW_IT_PREFIX` (always `fw-bit-*`): two checkouts cannot run it
   together.
 
@@ -104,6 +107,29 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   closed: a helper `main` had removed, "Try again" after a return, the labels in the agent's journal
   (twice: the first fix was incomplete).
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
+
+## Overview with three views (`overview-views`, 23 Dec)
+
+Requirements: `docs/dev/overview-views-design.md`. Table, calendar and docks, chosen by each user
+in **Customise the Overview** (user menu, `/settings/overview`) and stored on the account
+(migration 0014, `PATCH /auth/me`). `GET /overview` has a row per stack with 28 days of outcomes,
+and the next rounds. The dark theme is the blue-grey the owner approved, on every page.
+
+- Looked at in Chromium with invented data: dark, light and 320 px wide, no page overflow.
+- Nodes, stack and backup pages looked at in dark with the new colours; the rest of the pages not yet.
+- Suites: web 332 passed; central 1394 passed on SQLite and 1393 on PostgreSQL, one failure each,
+  both fixed and rerun alone (the full suites were not repeated); browser end-to-end passed before
+  the two fixes. The API end-to-end was not run for this branch.
+- The SQLite failure: the list of users showed everyone's Overview choices; now only `/auth/me`
+  has them. The PostgreSQL failure was in the test: it wrote an operation for a node that is not
+  connected, and the central's sweep (every 5 s) made it "outcome unknown" when it came in the
+  middle. Reproduced by forcing the sweep; these tests now run without it.
+
+## Two checks for P17 and P18 (24 Dec)
+
+`test_invalid_bodies.py`: no write route answers a refused body with the values it was sent (seen to
+fail with the defect put back). `template-texts.test.ts`: no text written straight into a page.
+Both found nothing to fix. What is left for P17 and P18 is in `docs/dev/acceptance-matrix.md`.
 
 ## Two-pass backup (`hot-pass`, 23 Dec)
 

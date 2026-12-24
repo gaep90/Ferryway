@@ -8,8 +8,8 @@ constraints are added to existing tables, with plain ``ADD COLUMN`` / ``DROP COL
 never rebuilds them (see revisions 0010 and 0012). The new table's own foreign keys point to
 ``stacks``, ``nodes`` and itself only.
 
-Revision ID: 0014
-Revises: 0013
+Revision ID: 0015
+Revises: 0014
 Create Date: 2026-12-16
 """
 
@@ -20,8 +20,8 @@ from alembic import op
 
 from ferryway_central.db.types import UTCDateTime
 
-revision: str = "0014"
-down_revision: str | None = "0013"
+revision: str = "0015"
+down_revision: str | None = "0014"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

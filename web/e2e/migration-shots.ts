@@ -154,7 +154,9 @@ function answer(world: World, method: string, path: string): unknown {
     "GET /overview": {
       generated_at: at(0),
       last_round: null,
+      next_rounds: [],
       stacks_total: 3,
+      stacks: [],
       stacks_without_recent_copy: [],
       stacks_unscheduled: [],
       nodes_total: 4,
