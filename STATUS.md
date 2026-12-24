@@ -59,12 +59,22 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   snapshot itself; without a parent the agent sent none, and restic chose one. Now the parent is the
   last copy made with the stack stopped, else every file is read (`--force`).
   - The price: a stack never copied while stopped is down for the whole reading, and the switch is
-    undone if that takes more than its maximum downtime (in the manual; not in the page's texts).
+    undone if that takes more than its maximum downtime.
 - The two kinds of hot snapshot stay apart: `fw-kind=hot` is no copy and the next forget removes it;
   `fw-copy=precopy` is in the catalog and goes when the migration ends.
 - A backup skipped because of a migration showed a raw code: it has a text now.
-- **For the owner:** the final copy ignores the stack's **Read everything again while stopped**, and
-  does not compare what changed without a new date as a backup does.
+- **The final copy is now as safe as a backup** (24 Dec): it reads everything with the stack's option
+  on, when the hot pre-copy (which reads every file and compares it with the last copy) found a file
+  changed without a sign or could not compare, and when nothing was checked in the last 24 hours.
+  Rule: `docs/dev/phase2-central-design.md`, point 38. The page gives the reason before the switch.
+- **Defect closed: the undo's stop on the new node** started the stack there again when it failed; with
+  that node then lost, the old one could be started too. It now has `keep_stopped`. The rollback of a
+  restore on another node (`restores/service.py`, step `arrival_stop`) sends the same stop as before:
+  to look at on `main`.
+- **`subnet_overlap` in the end-to-end test was a defect of the product**, not of the fixture: an
+  external network made without a subnet has the first of Docker's, taken on the other node too. It
+  gets a free one there (`new_subnet`), or the network already there is used (`other_subnet`), once
+  the user accepts it. Subnets somebody wrote stay red.
 - A database made by an earlier build of this branch must be created again: its revision numbers
   now mean something else.
 - Checked on 23 and 24 Dec, targeted files only: `go-lint`, `go-test`, `py-lint`, `web-build`;
