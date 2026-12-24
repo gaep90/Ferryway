@@ -44,7 +44,6 @@ from backup import (
     Node,
     back_up,
     enrol,
-    fresh_data,
     hashes_of_volume,
     in_volume,
     prepare_stack,
@@ -503,7 +502,8 @@ def check_failed_move(lab: Lab, stack: GitStack, watch: RunWatch, mid: str) -> N
     ctx, f, g = lab.ctx, lab.f, lab.g
     old = ids_of(f.engine, stack.name)
     since = time.time_ns()
-    fresh_data(f.engine, f"{stack.name}_gdata", SLOW_BYTES)
+    # Written once, after the pre-copy: the final copy, with the stack stopped, has it to upload.
+    in_volume(f.engine, f"{stack.name}_gdata", f"head -c {SLOW_BYTES} /dev/urandom > /v/fresh.bin")
     throttle(f.engine)
     try:
         switch(ctx, mid, stack.name)

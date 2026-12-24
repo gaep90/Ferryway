@@ -68,9 +68,9 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   changed without a sign or could not compare, and when nothing was checked in the last 24 hours.
   Rule: `docs/dev/phase2-central-design.md`, point 38. The page gives the reason before the switch.
 - **Defect closed: the undo's stop on the new node** started the stack there again when it failed; with
-  that node then lost, the old one could be started too. It now has `keep_stopped`. The rollback of a
-  restore on another node (`restores/service.py`, step `arrival_stop`) sends the same stop as before:
-  to look at on `main`.
+  that node then lost, the old one could be started too. It now has `keep_stopped`. The restore on
+  another node sends the same stop without it (`restores/service.py`, step `arrival_stop`), but has no
+  start on the old node without an answer from the new one (read in the code, no test).
 - **`subnet_overlap` in the end-to-end test was a defect of the product**, not of the fixture: an
   external network made without a subnet has the first of Docker's, taken on the other node too. It
   gets a free one there (`new_subnet`), or the network already there is used (`other_subnet`), once
