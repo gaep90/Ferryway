@@ -27,6 +27,7 @@ export type AlertEventId =
   | "failed_logins"
   | "agent_outdated"
   | "migration_waiting"
+  | "portainer_backup_failed"
   | "round_summary";
 
 export type DeliveryStatus = "pending" | "sent" | "failed" | "cancelled";

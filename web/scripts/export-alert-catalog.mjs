@@ -1,8 +1,9 @@
 // Exports the alert message texts of every web catalog (alerts.events, alerts.severities,
 // alerts.message, and the failure explanations: activity.reasons as reasons.backup,
 // alerts.catalogReasons as reasons.catalog, alerts.checkReasons as reasons.check,
-// alerts.restoreReasons as reasons.restore, alerts.migrationReasons as reasons.migration) to
-// one JSON file, read by the central to write channel messages in each channel's language. Usage: node scripts/export-alert-catalog.mjs <output.json>
+// alerts.restoreReasons as reasons.restore, alerts.migrationReasons as reasons.migration,
+// alerts.portainerBackupReasons as reasons.portainer) to one JSON file, read by the central to
+// write channel messages in each channel's language. Usage: node scripts/export-alert-catalog.mjs <output.json>
 // (./dev alerts-catalog). Node strips the TypeScript types of the catalog files.
 import { readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,7 +18,7 @@ if (!out) {
 }
 
 export function alertCatalog(catalog) {
-  const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons } = catalog.alerts;
+  const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons } = catalog.alerts;
   return {
     events,
     severities,
@@ -28,6 +29,7 @@ export function alertCatalog(catalog) {
       check: checkReasons,
       restore: restoreReasons,
       migration: migrationReasons,
+      portainer: portainerBackupReasons,
     },
   };
 }

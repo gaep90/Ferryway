@@ -17,6 +17,7 @@ export type ErrorContext =
   | "portainer"
   | "deletePortainer"
   | "portainerInstall"
+  | "portainerBackup"
   // Stage 10
   | "restore"
   // Phase 2
@@ -111,6 +112,13 @@ const CODE_KEYS: Record<string, string> = {
 /** Codes whose meaning depends on the flow (the same code is used for nodes and instances). */
 const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> = {
   portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
+  // Backup of Portainer's configuration (docs/dev/phase2-portainer-design.md, "API").
+  portainerBackup: {
+    backup_running: "errors.portainerBackupRunning",
+    no_destination: "errors.portainerBackupNoDestination",
+    copy_not_found: "errors.portainerBackupCopyGone",
+    destination_unreachable: "errors.portainerBackupDestination",
+  },
   deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
   deleteStack: { name_mismatch: "errors.stackNameMismatch", not_unknown: "backup.errors.not_unknown" },
   // Codes of RestoreRefusedError (central/src/ferryway_central/restores/service.py).

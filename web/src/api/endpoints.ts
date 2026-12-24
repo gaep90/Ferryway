@@ -31,6 +31,8 @@ import type {
   NodeInfo,
   OperationInfo,
   OverviewPrefs,
+  PortainerBackups,
+  PortainerBackupSettings,
   PortainerCertificate,
   PortainerEnrollment,
   PortainerEnvironment,
@@ -247,6 +249,20 @@ export const portainerApi = {
     items(
       await request<PortainerEnvironment[] | { items: PortainerEnvironment[] }>("GET", `${instancePath(id)}/environments`),
     ),
+  /** Backup of the configuration: settings, state per destination, copies. */
+  backups: (id: string, opts: { background?: boolean } = {}) =>
+    request<PortainerBackups>("GET", `${instancePath(id)}/backups`, { background: opts.background }),
+  saveBackupSettings: (id: string, body: PortainerBackupSettings, totp: string) =>
+    request<PortainerBackupSettings>("PUT", `${instancePath(id)}/backup-settings`, { body, totp }),
+  backupNow: (id: string) => request<{ operation_id: string }>("POST", `${instancePath(id)}/backups`),
+  /** The archive as Portainer encrypted it; its password is another call with another code. */
+  downloadBackup: async (id: string, runId: string, totp: string) => {
+    const res = await send("POST", `${instancePath(id)}/backups/${encodeURIComponent(runId)}/download`, { totp });
+    return res.blob();
+  },
+  /** Callers keep the password in component state only, and drop it when they close. */
+  backupPassword: (id: string, runId: string, totp: string) =>
+    request<{ password: string }>("POST", `${instancePath(id)}/backups/${encodeURIComponent(runId)}/password`, { totp }),
 };
 
 // --- Stage 6: activity and backups ------------------------------------------------------------
