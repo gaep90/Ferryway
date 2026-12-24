@@ -135,7 +135,8 @@ def check_copies(lab: Lab, value: str) -> dict[str, Any]:
     ctx = lab.ctx
     assert lab.state()["settings"]["at"] == "04:00", "the defaults"
     code = ctx.totp.next_code()  # first: it may wait for a fresh one
-    at = datetime.now(UTC) + timedelta(seconds=65)  # the installation's time zone is UTC
+    # The first whole minute at least 20 seconds away; the installation's time zone is UTC.
+    at = (datetime.now(UTC) + timedelta(seconds=80)).replace(second=0, microsecond=0)
     settings = {
         "enabled": True,
         "at": f"{at:%H:%M}",
@@ -144,6 +145,7 @@ def check_copies(lab: Lab, value: str) -> dict[str, Any]:
     }
     ctx.api.call("PUT", f"{lab.base}/backup-settings", settings, {STEP_UP: code})
     due = datetime.fromisoformat(lab.state()["next_run_at"])
+    assert due == at, (due, at)
 
     def made() -> list[dict[str, Any]] | None:
         state = lab.state()  # the run goes on to the next destination after the first copy
