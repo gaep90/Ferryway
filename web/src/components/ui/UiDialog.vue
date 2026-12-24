@@ -11,7 +11,8 @@ const { t } = useI18n();
 <template>
   <DialogRoot v-model:open="open">
     <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-40 bg-overlay" />
+      <!-- Same level as the content: a dialog opened over another one also dims that one. -->
+      <DialogOverlay class="fixed inset-0 z-50 bg-overlay" />
       <DialogContent
         class="fixed top-1/2 left-1/2 z-50 max-h-[calc(100vh-2rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border border-border bg-card p-6 text-foreground shadow-2xl"
         :class="wide ? 'w-[min(44rem,calc(100vw-2rem))]' : 'w-[min(32rem,calc(100vw-2rem))]'"
