@@ -41,7 +41,8 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
     build. Python: 9 and 13 passed in the two files concerned.
   - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
 - Step 3: the e2e on Portainer 2.39 and 2.45 is done (24 Dec, "Routes on a real Portainer" below).
-- Next, in order: 4. backup of Portainer's configuration;
+- Step 4, backup of Portainer's configuration: central part done (24 Dec, below); its web part to merge.
+- Next, in order:
   5. merge `main` (done, below; again for the Overview); 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
   two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
@@ -125,7 +126,9 @@ Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (bran
 - **Tests:** the new e2e part `FW_E2E_PART=portainer-backup` (PC1 to PC4, secret sweep included) is green
   on 2.45.5 and on 2.39.9, about 8 minutes each; seven runs on 2.45.5 failed before it, all for mistakes
   of the test script or its helpers. The 15 Python files concerned, with real restic: 349 passed.
-  PostgreSQL, 5 files: 70 passed, 3 skipped. Expected failure until the merge with the web:
+  PostgreSQL, 5 files: 70 passed, 3 skipped (two need restic, one is about SQLite). After them only
+  what the log says of an unexpected error changed: its file 32 passed, 2 skipped, and the e2e part
+  green again on 2.45.5. Expected failure until the merge with the web:
   `test_ui_codes.py::test_codes_json_is_fresh`.
 - `tests/e2e/fwe2e.py`: a 2FA code of the step before is no longer used (refused once on a busy machine);
   every e2e part uses it, only this part ran with it.
