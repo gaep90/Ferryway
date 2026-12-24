@@ -8,7 +8,8 @@ agent port certificate files (then hourly) -> start the rclone process of every 
 destination (stage 5) -> start the node monitor -> mark operations left
 open by a previous run as ``unknown`` (backups: sent or running ones; stage 6), start the
 operation sweepers (fast reads and backups), the Portainer matching (every 5 minutes), the
-alert worker (deliveries and alert checks; stage 7) and the backup rounds (stage 8; after the
+alert worker (deliveries and alert checks; stage 7), the backups of Portainer's configuration (phase
+2; a missed one runs now) and the backup rounds (stage 8; after the
 operations are recovered: interrupted runs, pending pings and hooks, missed runs). While setup
 is not completed a new setup code is generated and logged once at WARNING. Shutdown first
 closes the backup rounds (the tick in progress ends), then closes the agent channels, stops the
@@ -68,6 +69,7 @@ from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.operations.dispatcher import Dispatcher
+from ferryway_central.portainer.backup import PortainerBackups
 from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery import hold as recovery_hold
 from ferryway_central.recovery.copier import CatalogCopier
@@ -232,6 +234,8 @@ def create_app(
         monitor = Monitor(runtime)
         ops = runtime.ops = Dispatcher(runtime)
         portainer = runtime.portainer = PortainerSync(runtime)
+        portainer_backups = runtime.portainer_backups = PortainerBackups(runtime)  # phase 2
+        await portainer_backups.recover()
         backups = runtime.backups = BackupService(runtime)
         await backups.recover()
         catalog = runtime.catalog = CatalogCopier(runtime)
@@ -297,6 +301,7 @@ def create_app(
             asyncio.create_task(schedules.run()),
             asyncio.create_task(restores.run()),
             asyncio.create_task(migrations.run()),
+            asyncio.create_task(portainer_backups.run()),
         ]
         await maintenance.start()
         await changes.start()
@@ -320,6 +325,7 @@ def create_app(
             await backups.close()
             await restores.close()
             await migrations.close()
+            await portainer_backups.close()
             await portainer.close()
             await rclone_sup.close()
             await catalog.close()

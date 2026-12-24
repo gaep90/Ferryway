@@ -50,6 +50,7 @@ class EventId(enum.StrEnum):
     STACK_RUNNING_ON_TWO_NODES = "stack_running_on_two_nodes"
     RESTORE_DATA_FAILED = "restore_data_failed"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
+    PORTAINER_BACKUP_FAILED = "portainer_backup_failed"
     RECOVERY_HOLD = "recovery_hold"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
@@ -89,6 +90,9 @@ _TABLE = (
     # Not in the specification's table (stage 11 catalog copy): severity chosen by the
     # integration, high like a failed backup (the catalog is what a recovery starts from).
     Event(EventId.CATALOG_COPY_FAILED, Severity.HIGH),
+    # Not in the specification's table (phase 2 Portainer design, Part 2, owner question 10): no
+    # good copy of a Portainer instance's configuration was made. High, like a stack's backup.
+    Event(EventId.PORTAINER_BACKUP_FAILED, Severity.HIGH),
     # Not in the specification's table (owner decision of 11 Dec, stage 11 Resolved 22): a
     # central rebuilt from the catalog keeps rounds and clean-up suspended until an
     # administrator confirms that the old central is off. High: nothing is backed up meanwhile.

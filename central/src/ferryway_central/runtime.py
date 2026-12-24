@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from ferryway_central.migration.service import MigrationService
     from ferryway_central.moves.service import DestinationChangeService
     from ferryway_central.operations.dispatcher import Dispatcher
+    from ferryway_central.portainer.backup import PortainerBackups
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
     from ferryway_central.restores.service import RestoreService
@@ -97,6 +98,8 @@ class Runtime:
     """Fast reads sent to agents (stage 4); set by the application lifespan."""
     portainer: "PortainerSync | None" = field(default=None, repr=False)
     """Portainer environment and stack matching (stage 4); set by the application lifespan."""
+    portainer_backups: "PortainerBackups | None" = field(default=None, repr=False)
+    """Backups of Portainer's configuration (phase 2); set by the application lifespan."""
     destinations: "RcloneSupervisor | None" = field(default=None, repr=False)
     """rclone processes of the destinations (stage 5); set by the application lifespan."""
     backups: "BackupService | None" = field(default=None, repr=False)

@@ -500,6 +500,69 @@ async def catalog_copy_written(db: AsyncSession, target_key: str) -> bool:
     return await close_alert(db, EventId.CATALOG_COPY_FAILED, catalog_key(target_key))
 
 
+# --- Portainer configuration backup (phase 2) ------------------------------------------------
+
+
+def portainer_backup_key(instance_id: UUID, destination_id: UUID | None) -> str:
+    """One alert per destination of an instance; without a destination for a run that got no
+    good archive from Portainer."""
+    key = f"portainer:{instance_id}"
+    return f"{key}:{destination_id}" if destination_id is not None else key
+
+
+async def portainer_backup_failed(
+    db: AsyncSession,
+    instance_id: UUID,
+    instance_name: str,
+    reason: str,
+    *,
+    destination_id: UUID | None = None,
+    destination_name: str | None = None,
+    operation_id: UUID | None = None,
+) -> Alert:
+    """``reason`` is one of ``portainer.backup.FAILURE_CODES``."""
+    return await raise_alert(
+        db,
+        EventId.PORTAINER_BACKUP_FAILED,
+        portainer_backup_key(instance_id, destination_id),
+        {
+            "portainer": instance_name,
+            "destination": destination_name,
+            "reason": reason,
+            "operation_id": _id(operation_id),
+        },
+        operation_id=operation_id,
+    )
+
+
+async def portainer_backup_written(
+    db: AsyncSession, instance_id: UUID, destination_id: UUID | None
+) -> bool:
+    return await close_alert(
+        db, EventId.PORTAINER_BACKUP_FAILED, portainer_backup_key(instance_id, destination_id)
+    )
+
+
+async def portainer_backups_unwatched(
+    db: AsyncSession, instances: Collection[UUID], destinations: Collection[UUID]
+) -> list[str]:
+    """Keys of the open alerts of instances and destinations other than these (the backup was
+    switched off, the instance or the destination removed)."""
+    kept_instances = {str(i) for i in instances}
+    kept_destinations = {str(d) for d in destinations}
+    out = []
+    for key in await service.open_keys(db, EventId.PORTAINER_BACKUP_FAILED):
+        _, instance, *destination = key.split(":")
+        if instance not in kept_instances or not kept_destinations.issuperset(destination):
+            out.append(key)
+    return out
+
+
+async def portainer_backup_gone(db: AsyncSession, key: str) -> None:
+    """Close, as "no longer monitored", an alert of :func:`portainer_backups_unwatched`."""
+    await close_alert(db, EventId.PORTAINER_BACKUP_FAILED, key, gone=True)
+
+
 # --- recovery hold (stage 11, owner decision of 11 Dec) -------------------------------------
 
 

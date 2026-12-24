@@ -83,6 +83,8 @@ NOT_CONFIG_PREFIXES = (
     "alert.",  # closing an alert by hand (stage 7); channel changes (alert_channel.*) count
     "alerts.",  # alert purge
     "schedule_run.",
+    "portainer_backup.run",
+    "portainer_backup.failed",
 )
 
 CATALOG_STATE = SettingDef[dict[str, Any]]("catalog.state", dict[str, Any], {})

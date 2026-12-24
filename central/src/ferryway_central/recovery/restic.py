@@ -23,7 +23,8 @@ import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO
 
 from ferryway_central import subprocesses
 
@@ -163,8 +164,11 @@ class Restic:
         env["RESTIC_PASSWORD"] = self._password
         return env
 
-    async def run(self, *args: str, stdin: bytes | None = None) -> bytes:
-        """Run ``restic -r <repo> --no-cache <options> <args>``; returns standard output.
+    async def run(
+        self, *args: str, stdin: bytes | BinaryIO | None = None, stdout: BinaryIO | None = None
+    ) -> bytes:
+        """Run ``restic -r <repo> --no-cache <options> <args>``; returns standard output (empty
+        when it goes to the file ``stdout``). An open file as ``stdin`` is read by restic itself.
 
         Raises a :class:`ResticError` subclass on a non-zero exit."""
         argv = [
@@ -175,11 +179,14 @@ class Restic:
             *self.location.options,
             *args,
         ]
+        source: int | BinaryIO = asyncio.subprocess.DEVNULL
+        if stdin is not None:
+            source = asyncio.subprocess.PIPE if isinstance(stdin, bytes) else stdin
         try:
             proc = await subprocesses.start(
                 *argv,
-                stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
+                stdin=source,
+                stdout=asyncio.subprocess.PIPE if stdout is None else stdout,
                 stderr=asyncio.subprocess.PIPE,
                 env=self._env(),
             )
@@ -188,7 +195,8 @@ class Restic:
                 "the restic program cannot be started", exit_code=None
             ) from None
         try:
-            out, err = await asyncio.wait_for(proc.communicate(stdin), self._timeout)
+            data = stdin if isinstance(stdin, bytes) else None
+            out, err = await asyncio.wait_for(proc.communicate(data), self._timeout)
         except TimeoutError:
             await subprocesses.kill(proc)
             raise ResticError(
@@ -199,7 +207,7 @@ class Restic:
             raise
         code = proc.returncode
         if code == EXIT_OK:
-            return out
+            return out or b""
         # Only real secrets: the location's environment also holds short plain values
         # (port, kind, user) that would cut a longer secret before it is masked.
         message = safe_message(err, [self._password, *self.location.hidden])
@@ -230,10 +238,24 @@ class Restic:
         self, data: bytes, *, filename: str, host: str, tags: Sequence[str]
     ) -> str:
         """Store ``data`` as ``/<filename>``; returns the new snapshot id."""
+        return await self._backup(data, filename, host, tags)
+
+    async def backup_file(
+        self, path: Path, *, filename: str, host: str, tags: Sequence[str]
+    ) -> str:
+        """Store the content of the complete file ``path`` as ``/<filename>``, never held in
+        memory; returns the new snapshot id. Read through ``--stdin``, so that nothing of the
+        central's own folders is in the snapshot."""
+        with path.open("rb") as source:
+            return await self._backup(source, filename, host, tags)
+
+    async def _backup(
+        self, source: bytes | BinaryIO, filename: str, host: str, tags: Sequence[str]
+    ) -> str:
         args = ["backup", "--stdin", "--stdin-filename", filename, "--host", host, "--json"]
         for tag in tags:
             args += ["--tag", tag]
-        out = await self.run(*args, stdin=data)
+        out = await self.run(*args, stdin=source)
         for line in reversed(out.decode("utf-8", "replace").splitlines()):
             with contextlib.suppress(ValueError, TypeError, AttributeError):
                 item = json.loads(line)
@@ -243,6 +265,15 @@ class Restic:
 
     async def dump(self, snapshot_id: str, path: str) -> bytes:
         return await self.run("dump", snapshot_id, path)
+
+    async def dump_to(self, snapshot_id: str, path: str, to: BinaryIO) -> None:
+        """Write a file of a snapshot into the open file ``to``. Without restic's lock: a check
+        or a clean-up in progress never makes the reader wait."""
+        await self.run("dump", "--no-lock", snapshot_id, path, stdout=to)
+
+    async def unlock_all(self) -> None:
+        """Remove every lock restic finds: only when nothing else can be on the repository."""
+        await self.run("unlock", "--remove-all")
 
     async def forget(self, snapshot_ids: Sequence[str]) -> None:
         if snapshot_ids:

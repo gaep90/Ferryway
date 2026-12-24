@@ -5,7 +5,8 @@ with :func:`register_destination_kind`). A kind turns a :class:`DestinationAcces
 destination form: kind, plain params, secrets, root folder) into the restic location of a
 sub-folder of the destination root, and lists the sub-folders of a folder. Layout on a
 destination root (stage 5): ``repos/<repository-uuid>/`` for stacks, ``catalog/`` for the
-catalog repository.
+catalog repository, ``portainer/<instance-uuid>/`` for the configuration of a Portainer instance
+(phase 2; like ``catalog/``, no node can reach it).
 
 The destinations of a running central come from a provider set with
 :func:`set_destinations_provider` (stage 5: its enabled destinations, secrets decrypted); the
@@ -27,6 +28,7 @@ from ferryway_central.security.keys import KeySet
 
 CATALOG_FOLDER = "catalog"
 REPOS_FOLDER = "repos"
+PORTAINER_FOLDER = "portainer"
 DEFAULT_ROOT = "ferryway"
 
 _UUID_DIR_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -138,6 +140,10 @@ def catalog_location(access: DestinationAccess) -> RepositoryLocation:
 
 def repository_location(access: DestinationAccess, repository_id: str) -> RepositoryLocation:
     return kind_of(access).location(access, f"{REPOS_FOLDER}/{repository_id}")
+
+
+def portainer_location(access: DestinationAccess, instance_id: str) -> RepositoryLocation:
+    return kind_of(access).location(access, f"{PORTAINER_FOLDER}/{instance_id}")
 
 
 async def repository_folders(access: DestinationAccess) -> list[str] | None:

@@ -345,6 +345,7 @@ def closing(alert: Alert) -> str:
 REASON_GROUPS = {
     EventId.BACKUP_FAILED: "backup",
     EventId.CATALOG_COPY_FAILED: "catalog",
+    EventId.PORTAINER_BACKUP_FAILED: "portainer",
     EventId.INTEGRITY_CHECK_FAILED: "check",
     EventId.STACK_NOT_RESTARTED: "restore",
 }

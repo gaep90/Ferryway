@@ -74,6 +74,11 @@
         "title": "The catalog copy to destination {destination} failed",
         "resolved": "The catalog copy to destination {destination} is written again"
       },
+      "portainer_backup_failed": {
+        "name": "Backup of Portainer's configuration failed",
+        "title": "The configuration backup of Portainer {portainer} failed",
+        "resolved": "The configuration of Portainer {portainer} is backed up again"
+      },
       "recovery_hold": {
         "name": "Central suspended after a recovery",
         "title": "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
@@ -347,6 +352,11 @@
         "name": "Copia del catalogo non riuscita",
         "title": "La copia del catalogo sulla destinazione {destination} non è riuscita",
         "resolved": "La copia del catalogo sulla destinazione {destination} è di nuovo scritta"
+      },
+      "portainer_backup_failed": {
+        "name": "Backup della configurazione di Portainer non riuscito",
+        "title": "Il backup della configurazione di Portainer {portainer} non è riuscito",
+        "resolved": "La configurazione di Portainer {portainer} è di nuovo salvata"
       },
       "recovery_hold": {
         "name": "Centrale sospeso dopo un recupero",
