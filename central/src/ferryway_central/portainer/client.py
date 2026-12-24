@@ -39,7 +39,7 @@ import ssl
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx2 as httpx
@@ -51,6 +51,7 @@ TIMEOUT = 10.0
 PULL_TIMEOUT = 600.0
 """Reading the image pull progress can take minutes on a slow registry."""
 MAX_BODY = 8 * 1024 * 1024
+BACKUP_CHUNK = 1024 * 1024
 SUPPORTED_TYPES = (1, 2)
 TYPE_NAMES = {
     1: "docker",
@@ -722,6 +723,46 @@ class PortainerClient:
 
     async def remove_volume(self, endpoint_id: int, name: str) -> None:
         await self._request("DELETE", self._docker(endpoint_id, f"/volumes/{name}"), ok=(204,))
+
+    # --- configuration backup ----------------------------------------------------------------
+
+    async def download_backup(
+        self, password: str, to: BinaryIO, *, limit: int, wait: timedelta
+    ) -> tuple[int, str]:
+        """``POST /api/backup`` (phase 2 Portainer design, 2.1): the archive, encrypted by
+        Portainer with ``password``, written to ``to`` as it comes. Returns its size and SHA-256.
+        ``wait`` is how long Portainer may be silent: a backup waits for every deployment in
+        progress. More than ``limit`` bytes: ``archive_too_large``. A cut body raises
+        ``unreachable``; a whole one is still no proof of a good archive
+        (:mod:`ferryway_central.portainer.archive`)."""
+        size, digest = 0, hashlib.sha256()
+
+        def write(chunk: bytes) -> None:
+            digest.update(chunk)
+            to.write(chunk)
+
+        try:
+            async with self._http.stream(
+                "POST",
+                "/api/backup",
+                content=json.dumps({"password": password}).encode(),
+                headers={"Content-Type": "application/json"},
+                timeout=httpx.Timeout(TIMEOUT, read=wait.total_seconds()),
+            ) as response:
+                if response.status_code == 408:
+                    raise PortainerError("Portainer is busy", code="timeout")
+                if response.status_code != 200:
+                    raise self._status_error(response)
+                async for chunk in response.aiter_bytes(BACKUP_CHUNK):
+                    size += len(chunk)
+                    if size > limit:
+                        raise PortainerError(
+                            "Portainer's backup is too large", code="archive_too_large"
+                        )
+                    await asyncio.to_thread(write, chunk)
+        except httpx.HTTPError as err:
+            raise self._transport_error(err) from None
+        return size, digest.hexdigest()
 
 
 async def _lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:

@@ -3,6 +3,7 @@ against a real loopback TLS server, and the agent install builder."""
 
 import asyncio
 import datetime as dt
+import hashlib
 import shlex
 import ssl
 from collections.abc import AsyncIterator
@@ -17,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from ferryway_central.nodes import commands
-from ferryway_central.portainer import install
+from ferryway_central.portainer import archive, install
 from ferryway_central.portainer.client import (
     PortainerClient,
     PortainerError,
@@ -383,3 +384,45 @@ async def test_presented_certificate(tls: tuple[str, str, TlsServer, Path]) -> N
     assert "localhost" in info.san and "0.0.0.0" in info.san  # noqa: S104
     assert len(info.sha256) == 64
     assert seen.requests == []
+
+
+# --- configuration backup ------------------------------------------------------------------------
+
+ARCHIVE_PASSWORD = "p" * 43
+WAIT = dt.timedelta(minutes=10)
+
+
+async def test_download_backup_writes_the_archive_as_it_comes(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node()
+    path = tmp_path / "archive"
+    async with client(fake) as c:
+        with path.open("wb") as to:
+            size, digest = await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+    sent = fake.backup.archive
+    assert path.read_bytes() == sent
+    assert (size, digest) == (len(sent), hashlib.sha256(sent).hexdigest())
+    archive.check(path, ARCHIVE_PASSWORD)
+
+
+@pytest.mark.parametrize(
+    ("mode", "code"),
+    [("cut", "unreachable"), ("401", "key_refused"), ("408", "timeout"), ("500", "http_500")],
+)
+async def test_download_backup_failures(tmp_path: Path, mode: str, code: str) -> None:
+    fake = FakePortainer.with_node()
+    fake.backup.backup_modes = [mode]
+    async with client(fake) as c:
+        with (tmp_path / "archive").open("wb") as to, pytest.raises(PortainerError) as err:
+            await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+    assert err.value.code == code
+    assert ARCHIVE_PASSWORD not in str(err.value)
+
+
+async def test_download_backup_stops_at_the_limit(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node()
+    path = tmp_path / "archive"
+    async with client(fake) as c:
+        with path.open("wb") as to, pytest.raises(PortainerError) as err:
+            await c.download_backup(ARCHIVE_PASSWORD, to, limit=100, wait=WAIT)
+    assert err.value.code == "archive_too_large"
+    assert path.stat().st_size <= 100

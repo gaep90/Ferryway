@@ -3,12 +3,15 @@ on Portainer CE 2.45.5 and 2.39.9 (``spikes/stage4/REPORT.md`` K3, K9, K10). Eve
 invented; ``EdgeKey`` and ``AzureCredentials`` carry planted values that must never leave the
 client."""
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx2 as httpx
 
+from tests import portainer_archives
 from tests.inventory_fixtures import ENGINE_ID
 from tests.secrets_fixtures import (
     GIT_SECRET,
@@ -123,6 +126,52 @@ GIT_2_39 = {
 }
 
 
+class BackupPart:
+    """``POST /api/backup``: every call takes the next of ``backup_modes`` (``ok`` when there is
+    none left): ``ok``, ``no_database`` (a 200 without ``portainer.db``), ``cut`` (the connection
+    drops in the middle), ``fips``, ``clear`` or an HTTP status."""
+
+    def __init__(self) -> None:
+        self.backup_modes: list[str] = []
+        self.backups = 0
+        self.backup_running = False
+        self.backup_gate: asyncio.Event | None = None
+        """Set: a backup answers only when the event is set, like one behind a deployment."""
+        self.archive: bytes = b""
+        """The last archive answered."""
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        self.backups += 1
+        mode = self.backup_modes.pop(0) if self.backup_modes else "ok"
+        password = json.loads(request.content).get("password") or ""
+        assert len(password) == 43, "the archive would hold the stacks' values in clear"
+        self.backup_running = True
+        try:
+            if self.backup_gate is not None:
+                await self.backup_gate.wait()
+        finally:
+            self.backup_running = False
+        if mode.isdigit():
+            return httpx.Response(int(mode), json={"message": "failed", "details": "failed"})
+        files = dict(portainer_archives.FILES)
+        if mode == "no_database":
+            del files["portainer.db"]
+        clear = portainer_archives.tar_gz(files)
+        if mode == "clear":
+            self.archive = clear
+        elif mode == "fips":
+            self.archive = portainer_archives.encrypt(clear, password, b"FIPS-AES256-GCM")
+        else:
+            self.archive = portainer_archives.encrypt(clear, password)
+        if mode == "cut":
+            return httpx.Response(200, content=self._cut(request))
+        return httpx.Response(200, content=self.archive)
+
+    async def _cut(self, request: httpx.Request) -> AsyncIterator[bytes]:
+        yield self.archive[: len(self.archive) // 2]
+        raise httpx.RemoteProtocolError("peer closed connection", request=request)
+
+
 @dataclass
 class FakePortainer:
     version: str = "2.45.5"
@@ -143,6 +192,9 @@ class FakePortainer:
     requests: list[tuple[str, str]] = field(default_factory=list)
     bodies: dict[str, Any] = field(default_factory=dict)
     containers: dict[str, dict[str, Any]] = field(default_factory=dict)
+    backup: BackupPart = field(default_factory=BackupPart)
+    closes_database: bool = False
+    """As 2.39: a read during a backup gets 401 although its key is valid."""
 
     @classmethod
     def with_node(cls, version: str = "2.45.5") -> "FakePortainer":
@@ -159,16 +211,20 @@ class FakePortainer:
     def transport(self, _access: Any = None) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
 
-    def handle(self, request: httpx.Request) -> httpx.Response:
+    def handle(self, request: httpx.Request) -> Any:
         path = request.url.path
         self.requests.append((request.method, path))
         if self.down:
             raise httpx.ConnectError("refused", request=request)
+        if self.closes_database and self.backup.backup_running:
+            return httpx.Response(401, json={"message": "Unauthorized"})
         if request.headers.get("X-API-Key") != self.key:
             return httpx.Response(401, json={"message": "Unauthorized"})
         method = request.method
         if path == "/api/status":
             return httpx.Response(200, json={"Version": self.version, "InstanceID": "x"})
+        if path == "/api/backup" and method == "POST":
+            return self.backup.answer(request)
         if path == "/api/endpoints":
             return httpx.Response(200, json=self.endpoints)
         parts = path.strip("/").split("/")
