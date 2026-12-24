@@ -55,6 +55,7 @@ export function migration(patch: Partial<MigrationDetail> = {}): MigrationDetail
     checked_at: new Date().toISOString(),
     choices: { accepted: [], macvlan_parents: {} },
     precopy: null,
+    final_full_check: null,
     operation_id: null,
     steps: [],
     children: [],

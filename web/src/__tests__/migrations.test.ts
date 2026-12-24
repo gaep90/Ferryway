@@ -129,6 +129,16 @@ describe("migration helpers", () => {
     ]);
   });
 
+  it("says when every file is read with the stack stopped, and why", () => {
+    const line = (m: Parameters<typeof summaryLines>[0]) => summaryLines(m, { ...ctx, date: (s) => s }, NOW).map((l) => l.key).filter((k) => k.includes("finalCopy"));
+    const precopy = (hours: number) => ({ copy_id: null, copy_time: new Date(NOW - hours * 3600_000).toISOString(), hot: true, finished_at: null, duration_ms: null });
+    expect(line(migration({ precopy: precopy(1), final_full_check: "first_copy" }))).toEqual(["migration.summary.finalCopyAllFirst"]);
+    // Instead of "everything changed since": more than that is read.
+    expect(line(migration({ precopy: precopy(30), final_full_check: "not_compared" }))).toEqual(["migration.summary.finalCopyAllNotCompared"]);
+    // A reason this version does not know still says that it takes longer.
+    expect(line(migration({ precopy: precopy(1), final_full_check: "later_reason" }))).toEqual(["migration.summary.finalCopyAll"]);
+  });
+
   it("writes the reverse-proxy reminder for known, unknown, macvlan and no addresses", () => {
     const lines = (addresses: Parameters<typeof reminderLines>[0]["addresses"]) => reminderLines({ addresses }, ctx).map((l) => l.key.split(".").pop());
     const ports = [{ port: 8080, protocol: "tcp" }];

@@ -251,9 +251,11 @@ hand.
 - A hot copy serves only as a pre-copy: it is marked as such, is never offered for a restore and
   is forgotten when the migration ends.
 - The final copy is made with the stack stopped. It reads only the files changed since the last
-  copy made that way; for a stack that never had one it reads every file, so the stack stays down
-  longer, and the switch is undone if that takes more than the stack's maximum downtime. A backup
-  before the migration avoids it.
+  copy made that way. It reads every file when there is none, when the stack's option **Read
+  everything again while stopped** is on, when the pre-copy found a file changed without a new date
+  or size, or when its last copy was not checked in the last 24 hours. The page says so before the
+  switch. Then the stack stays down longer, and the switch is undone if that takes more than the
+  stack's maximum downtime. With no copy, or an old one, a backup before the switch avoids it.
 - The final cold copy is a normal copy of the stack once you confirm.
 - Copies of local images are kept while the stack uses the image.
 

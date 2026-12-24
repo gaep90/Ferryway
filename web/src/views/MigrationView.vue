@@ -48,6 +48,7 @@ import {
   stateTone,
   stepNameKeys,
   summaryLines,
+  copyIsOld,
   waitingLong,
   type MigrationCheckRow,
   type MigrationChild,
@@ -420,7 +421,9 @@ const summary = computed(() => (m.value ? summaryLines(m.value, { ...ctx.value, 
 /** The summary's last lines are what is guaranteed, not steps. */
 const PROMISES = ["keepOld", "rollback", "maxDowntime"];
 const isPromise = (key: string) => PROMISES.includes(key.split(".").pop() ?? "");
-const copyOld = computed(() => summary.value.some((l) => l.key.endsWith(".finalCopyOld")));
+const copyOld = computed(() => Boolean(m.value && copyIsOld(m.value, now.value)));
+/** What makes the stop longer than usual: said again in the dialog that starts the switch. */
+const isLongCopy = (key: string) => /\.finalCopy(Old|All\w*)$/.test(key);
 const hasDatabase = computed(() => rows.value.some((r) => r.check === "copy_source" && r.outcome.startsWith("database_")));
 const hasDatabaseNone = computed(() => Boolean(rowById.value.get("copy_source.database_none")));
 const precopyDone = computed(() => {
@@ -738,7 +741,7 @@ const badge = computed(() => {
       testid="dialog-switch"
     >
       <ul class="list-disc space-y-1 pl-5" data-testid="switch-facts">
-        <li v-for="line in summary.filter((l) => isPromise(l.key) || l.key.endsWith('.finalCopyOld'))" :key="line.key">{{ t(line.key, line.params) }}</li>
+        <li v-for="line in summary.filter((l) => isPromise(l.key) || isLongCopy(l.key))" :key="line.key">{{ t(line.key, line.params) }}</li>
       </ul>
     </MigrationActionDialog>
     <MigrationActionDialog

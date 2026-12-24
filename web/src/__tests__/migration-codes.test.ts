@@ -15,6 +15,7 @@ import {
   childFailureKeys,
   FAILURE_REASONS,
   failureKey,
+  FULL_CHECK_LINES,
   KEPT_REASONS,
   MIGRATION_STATES,
   NOT_MIGRATABLE_REASONS,
@@ -108,6 +109,12 @@ describe("phase 2 codes have texts", () => {
     expect(failureKey("final_copy_failed", "copy")).toBe("migration.failures.return_copy_failed");
     expect(failureKey("origin_stop_failed", "stop_new")).toBe("migration.failures.return_stop_failed");
     expect(failureKey("origin_stop_failed", "stop")).toBe("migration.failures.origin_stop_failed");
+  });
+
+  it("why the final copy reads every file", () => {
+    const codes = all(/def final_full_check[\s\S]*?\n\n\n/.exec(CENTRAL)![0], /(?:return|if found ==|else) "([a-z_]+)"/g);
+    expect(new Set(codes)).toEqual(new Set(Object.keys(FULL_CHECK_LINES)));
+    expect(missing(Object.keys(FULL_CHECK_LINES), (c) => [FULL_CHECK_LINES[c]!])).toEqual([]);
   });
 
   it("what keeps the old stack stopped after an undo", () => {

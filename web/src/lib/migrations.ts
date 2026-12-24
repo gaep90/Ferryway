@@ -170,6 +170,9 @@ export interface MigrationDetail extends MigrationSummary {
     /** How long its step "data" took (contract, "Fields the web also reads"). */
     data_ms?: number | null;
   } | null;
+  /** Why the copy with the stack stopped reads every file (`FULL_CHECK_LINES`); null: it reads
+   * only what changed. */
+  final_full_check: string | null;
   operation_id: string | null;
   steps: MigrationStep[];
   children: MigrationChild[];
@@ -861,6 +864,21 @@ export function probedAddresses(m: Pick<MigrationDetail, "checks">): { networks:
 
 type SummaryContext = { stack: string; from: string; to: string; date: (s: string) => string; duration?: (ms: number) => string };
 
+/** Text of the switch summary for each reason to read every file with the stack stopped. */
+export const FULL_CHECK_LINES: Record<string, string> = {
+  first_copy: "migration.summary.finalCopyAllFirst",
+  option: "migration.summary.finalCopyAllOption",
+  hidden_change: "migration.summary.finalCopyAllHidden",
+  check_failed: "migration.summary.finalCopyAllCheckFailed",
+  not_compared: "migration.summary.finalCopyAllNotCompared",
+};
+
+/** Whether the copy the pre-copy used is more than a day old: a new one makes the stop shorter. */
+export function copyIsOld(m: Pick<MigrationDetail, "precopy">, now: number): boolean {
+  const at = m.precopy?.copy_time ?? m.precopy?.finished_at;
+  return Boolean(at) && now - Date.parse(at!) > 24 * 3600 * 1000;
+}
+
 /** The switch summary, in order (contract, "Central sequence", phase C). */
 export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: number): Line[] {
   const p = { stack: ctx.stack, from: ctx.from, to: ctx.to };
@@ -868,7 +886,9 @@ export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: numbe
   if (m.checks.some((r) => r.check === "recreate" && r.outcome === "updates_suspended")) lines.push({ key: "migration.summary.pauseUpdates", params: p });
   lines.push({ key: "migration.summary.stop", params: p });
   const copyAt = m.precopy?.copy_time ?? m.precopy?.finished_at ?? null;
-  if (copyAt && now - Date.parse(copyAt) > 24 * 3600 * 1000) {
+  if (m.final_full_check) {
+    lines.push({ key: FULL_CHECK_LINES[m.final_full_check] ?? "migration.summary.finalCopyAll", params: p });
+  } else if (copyAt && copyIsOld(m, now)) {
     lines.push({ key: "migration.summary.finalCopyOld", params: { ...p, date: ctx.date(copyAt) } });
   } else lines.push({ key: "migration.summary.finalCopy", params: p });
   // This step reads every file on the new node, however little changed: with a lot of data it is

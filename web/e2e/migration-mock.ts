@@ -175,6 +175,7 @@ export function example(name: Example, now: number): MigrationDetail {
     checked_at: ago(4 * MIN),
     choices: { accepted: ACCEPTED, macvlan_parents: {} },
     precopy: null,
+    final_full_check: null,
     operation_id: null,
     steps: [],
     children: [child("migration.source.check", "succeeded", FROM), child("migration.check", "succeeded", TO)],
