@@ -11,11 +11,13 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
+from ferryway_central.clock import utcnow
 from ferryway_central.db.models import AuditEntry, Operation, Stack
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
@@ -634,3 +636,71 @@ def test_a_restart_between_the_stop_and_its_record_starts_the_old_stack_again(
         [start] = n.a.of_type("stack.start")
         assert start.stack_start.mode == pb.STACK_START_MODE_HELD
         assert not n.b.of_type("restore.stack.recreate")
+
+
+@pytest.mark.parametrize("lost", ["evaluate", "_start_checks"])
+def test_checks_cut_short_by_a_busy_database_run_again(
+    env: Env, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """The database refuses the last step of the checks, or their start after the pre-copy: the
+    next sweep runs them again. The migration used to stay in its checks until a restart of the
+    central (end-to-end run of 24 Dec)."""
+    migrations = runtime_of(env.client).migrations
+    assert migrations is not None
+    real = getattr(migrations, lost)
+    fail = [False]
+    failed: list[bool] = []
+
+    async def busy(mid: UUID, *more: Any) -> None:
+        if fail[0]:
+            fail[0] = False
+            failed.append(True)
+            raise OperationalError("BEGIN IMMEDIATE", None, Exception("database is locked"))
+        await real(mid, *more)
+
+    monkeypatch.setattr(migrations, lost, busy)
+
+    async def later(seconds: int) -> None:
+        await migrations.sweep(utcnow() + timedelta(seconds=seconds))
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = plan(env, n)
+        accept_all(env, mid)
+        fail[0] = True
+        assert env.client.post(f"/api/v1/migrations/{mid}/precopy").status_code == 202
+        pump(n.agents, lambda: bool(failed), 40)
+        call(env.client, migrations.idle)
+        assert env.state(mid) == "switch_checking"
+        before = len(n.a.of_type("migration.source.check"))
+        call(env.client, later, 5)  # checks still moving are left alone
+        assert len(n.a.of_type("migration.source.check")) == before
+        call(env.client, later, 60)
+        pump(n.agents, lambda: env.state(mid) == "precopied", 40)
+        body = env.get(mid)
+        assert body["checks"] and body["failure_reason"] is None
+
+
+def test_the_outcome_of_a_single_operation_survives_a_busy_database(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An operation outside a stretch (a start by hand) reports once: when the database refuses
+    to store its outcome, it is stored on a later try."""
+    migrations = runtime_of(env.client).migrations
+    assert migrations is not None
+    monkeypatch.setattr("ferryway_central.migration.service.OUTCOME_RETRY", timedelta(0))
+    tries: list[UUID] = []
+
+    async def busy(_mid: UUID, op_id: UUID) -> None:
+        tries.append(op_id)
+        if len(tries) < 3:
+            raise OperationalError("BEGIN IMMEDIATE", None, Exception("database is locked"))
+
+    monkeypatch.setattr(migrations, "_standalone_done", busy)
+
+    async def final() -> None:
+        migrations.child_final(uuid4(), None, uuid4())
+        await migrations.idle()
+
+    call(env.client, final)
+    assert len(tries) == 3 and len(set(tries)) == 1

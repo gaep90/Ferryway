@@ -458,6 +458,7 @@ def main() -> int:
             traceback.print_exc()
         stack.dump_logs()
     finally:
+        stack.report_central()
         stack.down()
     log("PASSED" if ok else "FAILED")
     return 0 if ok else 1

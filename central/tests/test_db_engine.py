@@ -12,6 +12,7 @@ from typing import Any
 import aiosqlite
 import pytest
 from sqlalchemy import column, event, insert, table, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ferryway_central.db import engine as db_engine
@@ -167,6 +168,10 @@ async def test_a_waiting_transaction_is_not_starved(tmp_path: Path) -> None:
                 await asyncio.sleep(0.02)  # a slow event loop between two statements
             done += 1
 
+    # The three connections are open before anything is counted: opening one comes before the
+    # queue and takes its time on a loaded machine.
+    async with eng.connect(), eng.connect(), eng.connect():
+        pass
     passed: list[int] = []
     loopers = [asyncio.ensure_future(busy()) for _ in range(2)]
     try:
@@ -250,3 +255,30 @@ async def test_read_session_neither_waits_for_a_writer_nor_writes(tmp_path: Path
                 await reader.execute(insert(row).values(x=2))
     finally:
         await eng.dispose()
+
+
+async def test_a_refused_transaction_says_who_kept_the_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The words "database is locked" do not tell which task held it, nor for how long."""
+    monkeypatch.setattr(db_engine, "SQLITE_BUSY_TIMEOUT_MS", 200)
+    engine = db_engine.create_engine(f"sqlite+aiosqlite:///{tmp_path / 'busy.db'}")
+
+    async def slow_writer(held: asyncio.Event, end: asyncio.Event) -> None:
+        async with engine.begin():
+            held.set()
+            await end.wait()
+
+    held, end = asyncio.Event(), asyncio.Event()
+    writer = asyncio.create_task(slow_writer(held, end))
+    try:
+        await held.wait()
+        with pytest.raises(OperationalError, match="database is locked"):
+            async with engine.begin():
+                pass
+    finally:
+        end.set()
+        await writer
+        await engine.dispose()
+    [line] = [r.getMessage() for r in caplog.records if "write transaction" in r.getMessage()]
+    assert "slow_writer" in line

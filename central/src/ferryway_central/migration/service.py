@@ -25,7 +25,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, or_, select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -93,6 +93,11 @@ from ferryway_central.stacks.errors import StackError
 log = logging.getLogger(__name__)
 SYSTEM = audit.SYSTEM
 SWEEP_EVERY = timedelta(seconds=2)
+CHECKS_QUIET = timedelta(seconds=30)
+"""Checks with nothing pending on a node and no news for this long were cut short by an error of
+the central (:meth:`MigrationService._restart_checks`); doubled each time, up to ten minutes."""
+CHECKS_QUIET_MAX = timedelta(minutes=10)
+OUTCOME_RETRY = timedelta(seconds=5)
 S = MigrationState
 SPECS_WAITING = 64
 """Most source checks whose network settings wait to be sealed (late results leave theirs)."""
@@ -168,6 +173,7 @@ class MigrationService(ChildLifecycle):
         self._after_final: set[UUID] = set()
         self._repo_ids: dict[UUID, UUID | None] = {}
         self._last_purge: datetime | None = None
+        self._checks_restarted: dict[UUID, int] = {}
         self._network_specs: dict[UUID, dict[str, bytes]] = {}
         """Of a ``migration.source.check`` between its result and :meth:`_check_done`, which
         seals them; a restart in between runs the checks again (:meth:`recover`)."""
@@ -797,7 +803,7 @@ class MigrationService(ChildLifecycle):
         if key == "source" and ok:
             await self._arrival_check(mid)
         elif not (key == "arrival" and ok and await self._stack_check(mid)):
-            await self.evaluate(mid)
+            await self.evaluate(mid, int((op.params or {}).get("generation") or -1))
 
     async def _stack_check(self, mid: UUID) -> bool:
         """``restore.stack.check`` on the arrival node, on the agent route: what the recreate
@@ -1236,13 +1242,15 @@ class MigrationService(ChildLifecycle):
         copy: BackupCopy | None = await db.scalar(query)
         return copy
 
-    async def evaluate(self, mid: UUID) -> None:
+    async def evaluate(self, mid: UUID, generation: int) -> None:
         await self._stack_of(mid)
         route = await self._route(mid)
         async with self.runtime.session_factory() as db:
             mig = await db.get(StackMigration, mid, with_for_update=True)
             if mig is None or mig.state not in (S.CHECKING.value, S.SWITCH_CHECKING.value):
                 return
+            if mig.generation != generation:
+                return  # the checks were started again meanwhile
             facts = await self._facts(db, mig, route)
             rows = ck.build(facts)
             pre = dict(mig.preflight or {})
@@ -4681,7 +4689,7 @@ class MigrationService(ChildLifecycle):
         if mid is None:
             return
         if parent_id is None:
-            self.spawn(self._standalone_done(mid, op_id))
+            self.spawn(self._store_outcome(mid, op_id))
         else:
             self.spawn(self.advance(mid))
 
@@ -4693,6 +4701,57 @@ class MigrationService(ChildLifecycle):
             self._locks.pop(op_id, None)
         if go_on:
             await super().dispatch(op_id)
+
+    async def _store_outcome(self, mid: UUID, op_id: UUID) -> None:
+        """:meth:`_standalone_done`, again while the database refuses: nothing else looks at
+        these operations once they are final. Not for the checks: the sweep runs those again
+        (:meth:`_restart_checks`), because their first result is partly in memory only."""
+        while not self._closing:
+            try:
+                return await self._standalone_done(mid, op_id)
+            except DBAPIError:
+                async with read_session(self.runtime.session_factory) as db:
+                    kind = await db.scalar(select(Operation.type).where(Operation.id == op_id))
+                if kind in _CHECK_FACTS:
+                    raise
+                log.warning("operation %s: outcome not stored, trying again", op_id)
+                await asyncio.sleep(OUTCOME_RETRY.total_seconds())
+
+    async def _restart_checks(self, now: datetime) -> None:
+        """Checks that stopped halfway because the central could not store a step (a busy
+        database): no operation of theirs is pending on a node and nothing moved for a while.
+        They run again from the start; the new generation makes a late result of the old ones
+        void. Without this the migration would stay in its checks until a restart."""
+        async with read_session(self.runtime.session_factory) as db:
+            checking = {
+                mig.id: mig.updated_at
+                for mig in await db.scalars(
+                    select(StackMigration).where(
+                        StackMigration.state.in_((S.CHECKING.value, S.SWITCH_CHECKING.value))
+                    )
+                )
+            }
+            stopped = []
+            for mid, updated_at in checking.items():
+                checks = (
+                    Operation.migration_id == mid,
+                    Operation.parent_id.is_(None),
+                    Operation.type.in_(tuple(_CHECK_FACTS)),
+                )
+                if await db.scalar(
+                    select(Operation.id).where(*checks, Operation.status.in_(ACTIVE)).limit(1)
+                ):
+                    continue
+                ended = await db.scalar(select(func.max(Operation.finished_at)).where(*checks))
+                last = max(updated_at, ended) if ended is not None else updated_at
+                quiet = CHECKS_QUIET * 2 ** min(self._checks_restarted.get(mid, 0), 8)
+                if last <= now - min(quiet, CHECKS_QUIET_MAX):
+                    stopped.append(mid)
+        self._checks_restarted = {k: v for k, v in self._checks_restarted.items() if k in checking}
+        for mid in stopped:
+            self._checks_restarted[mid] = self._checks_restarted.get(mid, 0) + 1
+            log.warning("migration %s: the checks stopped halfway, running them again", mid)
+            await self._start_checks(mid)
 
     async def _standalone_done(self, mid: UUID, op_id: UUID) -> None:
         async with self.runtime.session_factory() as db:
@@ -4945,6 +5004,7 @@ class MigrationService(ChildLifecycle):
             return
         alerts = await self.sweep_children(now)
         del alerts  # operation_unknown is raised by the stage 7 worker for every type
+        await self._restart_checks(now)
         async with self.runtime.session_factory() as db:
             open_ids = list(
                 await db.scalars(

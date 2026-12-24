@@ -140,7 +140,18 @@ of 1,838 (another one), all a wait that ran out, 6 of the 7 while a test connect
 - Fixed: the list holds the running test's environment only; the collection runs when the test has really
   ended; a new check in `tests/conftest.py` fails when a test leaves its application in memory (seen failing
   with the old list). The collection's place is wrong on `main` too: it arrives with this branch.
-- **Not proven yet:** that this alone explains the 8 failures; the full run with a recorder of every stop says it.
+- **Full suites again on `1d2b8ef`, one at a time:** web; SQLite 1,840 passed, 9 skipped, 44 min (it was 53);
+  PostgreSQL 1,838 passed, 11 skipped; `py-test-data`; agent with Docker (backup, restore, migration);
+  `e2e-ui`. None of the 8 failures came back.
+- **`e2e` on 2.45.5 failed after 82 minutes, a real defect:** a write transaction gave up after 5 s
+  ("database is locked") at the last step of a migration's checks, and nothing ran it again: the
+  migration stayed in `switch_checking` until a restart. Fixed: the sweep runs again checks that stopped
+  halfway; the outcome of a single operation (a start by hand) is stored on a later try. Seen failing
+  first. The restore service already looked again at its checks at every sweep.
+- **Not known:** which task kept the database for 5 s. The log now names it and says for how long, and
+  every e2e run prints those lines.
+- `test_a_waiting_transaction_is_not_starved` also counted the time to open a connection, which comes
+  before the queue: shown with a slowed open (10 passed it, 2 in the queue), connections now open first.
 
 ## Backup of Portainer's configuration, web part (24 Dec, `p2-portainer-web`, merged)
 In Settings, on each instance: state per destination, next run, settings, "Back up now", copies and
