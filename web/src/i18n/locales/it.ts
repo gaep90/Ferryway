@@ -3740,7 +3740,7 @@ const it: MessageSchema = {
       recovery_hold: "Questo centrale è stato ricostruito da una copia del catalogo e sospende le migrazioni finché non si conferma che il vecchio centrale è spento.",
       checks_failed: "Un controllo ha trovato un problema. Leggi l'elenco, risolvilo e ripeti i controlli.",
       checks_stale: "I controlli erano troppo vecchi. Ripetili, poi riprova.",
-      definition_changed: "La definizione dello stack è cambiata sul vecchio nodo. Ripeti i controlli, poi riprova.",
+      definition_changed: "Dopo la precopia è cambiata la definizione dello stack. Rifai la precopia, poi il passaggio.",
       origin_stop_failed: "Non è stato possibile fermare lo stack su {from}.",
       origin_stop_unknown: "L'arresto su {from} è stato chiuso senza sapere com'è finito: lo stack lì potrebbe essere fermo.",
       final_copy_failed: "La copia finale non è riuscita.",

@@ -23,6 +23,7 @@ from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restores import model as rmodel
 from ferryway_central.restores import plan as rplan
+from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
 from tests.agents import wait_until
 from tests.fake_portainer import CreatingPortainer, stack_record
@@ -30,6 +31,7 @@ from tests.helpers import step_up
 from tests.migration_fixtures import copy_answer
 from tests.migration_seed import lose
 from tests.restore_fixtures import default_answer
+from tests.stage4 import compose_result
 from tests.stage6 import META, call, runtime_of
 from tests.test_migration_flow import (  # noqa: F401  (fixtures)
     Env,
@@ -704,3 +706,58 @@ def test_the_outcome_of_a_single_operation_survives_a_busy_database(
 
     call(env.client, final)
     assert len(tries) == 3 and len(set(tries)) == 1
+
+
+def test_a_second_switch_after_a_return_knows_the_old_nodes_definition(env: Env) -> None:
+    """The definition read on the new node differs a little from the old node's, and an
+    inventory with the same Compose hashes does not read it again. After a return the pre-copy
+    took the new node's version for the plan and the switch was refused as "the definition
+    changed" (end-to-end run of 24 Dec)."""
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        n.b.reads["compose:example"] = compose_result(dotenv=sx.DOTENV + "ONLY_HERE=1\n")
+
+        def hashes() -> str | None:
+            [row] = env.rows(select(Stack).where(Stack.id == UUID(env.stack_id())))
+            return str(row.definition_signature)
+
+        on_a = hashes()
+        mid = switched(env, n)
+        # The next inventory of the new node: the same Compose hashes as on the old one.
+        ops = runtime_of(env.client).ops
+        assert ops is not None
+        call(env.client, ops.request_inventory, UUID(n.nb.node_id), "system")
+        pump(n.agents, lambda: hashes() == on_a, 20)
+        r = env.client.post(
+            f"/api/v1/migrations/{mid}/return",
+            json={"name": "example", "copy_first": False},
+            headers=env.up(),
+        )
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: env.state(mid) == "returned", 30)
+        r = env.client.post(
+            f"/api/v1/migrations/{mid}/remove-prepared", json={"name": "example"}, headers=env.up()
+        )
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: bool(n.b.of_type("stack.remove")), 20)
+        n.b.inventory = fx.inventory([], inventory_id="inv-b-empty-again")
+        call(env.client, _idle, env)
+        r = post_pumping(env, n.agents, f"/api/v1/migrations/{mid}/retry", {})
+        assert r.status_code == 201, r.text
+        again = str(r.json()["migration_id"])
+        pump(n.agents, lambda: env.state(again) == "ready", 30)
+        accept_all(env, again)
+        r = env.client.post(f"/api/v1/migrations/{again}/precopy")
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: env.state(again) == "precopied", 30)
+        accept_all(env, again)
+        _switch(env, again)
+        pump(n.agents, lambda: env.state(again) in ("pending_confirmation", "precopied"), 40)
+        body = env.get(again)
+        assert (body["state"], body["failure_reason"]) == ("pending_confirmation", None)
+
+
+async def _idle(env: Env) -> None:
+    migrations = runtime_of(env.client).migrations
+    assert migrations is not None
+    await migrations.idle()

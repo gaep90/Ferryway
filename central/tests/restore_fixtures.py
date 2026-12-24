@@ -215,6 +215,8 @@ class FakeAgent:
     """Operation types answered ``BUSY``, every time."""
     unaccepted: set[str] = field(default_factory=set)
     """Operation types run without an "accepted" frame (as when it was lost)."""
+    reads: dict[str, pb.OperationResult] = field(default_factory=dict)
+    """This node's own answer to a definition read, by stack key, instead of ``READS``."""
 
     def of_type(self, type_: str) -> list[pb.Operation]:
         return [o for o in self.ops if o.type == type_]
@@ -269,7 +271,8 @@ class FakeAgent:
             return True
         if op.type == "definition.read":
             result = pb.OperationResult()
-            result.CopyFrom(READS[op.read_definition.stack_key])
+            key = op.read_definition.stack_key
+            result.CopyFrom(self.reads.get(key) or READS[key])
             result.operation_id = op.operation_id
             send(self.ws, pb.Frame(operation_result=result))
             return True

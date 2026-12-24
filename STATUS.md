@@ -148,6 +148,12 @@ of 1,838 (another one), all a wait that ran out, 6 of the 7 while a test connect
   migration stayed in `switch_checking` until a restart. Fixed: the sweep runs again checks that stopped
   halfway; the outcome of a single operation (a start by hand) is stored on a later try. Seen failing
   first. The restore service already looked again at its checks at every sweep.
+- **`FW_E2E_PART=migration` on 2.45.5 then found a second defect:** after a return, the next switch was refused
+  as "the definition changed" with nothing changed. The definition read on the new node differs a little, its
+  Compose hashes do not, so no inventory read it again on the old node, and the pre-copy planned with the new
+  node's version. It depends on when the new node's inventory arrives. Fixed: the pre-copy reads the definition
+  first, as the switch does (test seen failing in that order). The message now says to make the pre-copy again:
+  the checks alone did not help.
 - **Not known:** which task kept the database for 5 s. The log now names it and says for how long, and
   every e2e run prints those lines.
 - `test_a_waiting_transaction_is_not_starved` also counted the time to open a connection, which comes

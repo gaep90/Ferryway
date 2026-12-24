@@ -3741,7 +3741,7 @@ const en = {
       recovery_hold: "This central was rebuilt from a catalog copy and holds migrations until the old central is confirmed off.",
       checks_failed: "A check found a problem. Read the list, solve it and check again.",
       checks_stale: "The checks were too old. Check again, then retry.",
-      definition_changed: "The stack's definition changed on the old node. Check again, then retry.",
+      definition_changed: "The stack's definition changed after the pre-copy. Make the pre-copy again, then switch.",
       origin_stop_failed: "The stack could not be stopped on {from}.",
       origin_stop_unknown: "The stop on {from} was closed without knowing how it ended: the stack may be stopped there.",
       final_copy_failed: "The final copy did not succeed.",

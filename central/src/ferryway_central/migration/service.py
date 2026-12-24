@@ -318,6 +318,14 @@ class MigrationService(ChildLifecycle):
             await asyncio.sleep(0.1)
         return None
 
+    async def _read_definition(self, stack_id: UUID) -> None:
+        """Read the definition on the stack's node now; without an answer the latest stays."""
+        ops = self.runtime.ops
+        if ops is not None:
+            with contextlib.suppress(Exception):
+                read_id, _ = await ops.request_definition_read(stack_id, SYSTEM)
+                await self._wait_op(read_id, m.INVENTORY_FRESH)
+
     def stop_if_closing(self) -> None:
         if self._closing:
             raise _ClosingError
@@ -1671,6 +1679,11 @@ class MigrationService(ChildLifecycle):
             return await self._fail(mid, problem, step="recheck")
         if type_ == m.TYPE_RETURN:
             return await back.first_step(self, mid)
+        if type_ == m.TYPE_PRECOPY:
+            # The switch reads the definition again and refuses one that is not the pre-copy's.
+            # The latest version may be another node's (after a return: the Compose hashes are
+            # the same there, so no inventory reads it again) or older than an edit.
+            await self._read_definition(mig.stack_id)
         first = {
             m.TYPE_PRECOPY: "prepare",
             m.TYPE_SWITCH: "definition",
@@ -2505,11 +2518,7 @@ class MigrationService(ChildLifecycle):
             max_down = stack.max_downtime_minutes
             old_portainer = (mig.origin_portainer_instance_id, mig.origin_portainer_stack_id)
         if step == "definition":
-            ops = self.runtime.ops
-            if ops is not None:
-                with contextlib.suppress(Exception):
-                    read_id, _ = await ops.request_definition_read(mig.stack_id, SYSTEM)
-                    await self._wait_op(read_id, m.INVENTORY_FRESH)
+            await self._read_definition(mig.stack_id)
             async with self.runtime.session_factory() as db:
                 mig2 = await db.get(StackMigration, mid, with_for_update=True)
                 assert mig2 is not None
