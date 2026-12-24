@@ -9,10 +9,12 @@ repository mounted at its host path. Modes:
   agent installation through Portainer, Portainer stack definition, leak checks; then the
   backup (``backup.py``): acceptance tests P3 (data part), P4 (manual part), P5 to P9; the
   rounds (``rounds.py``): P4 (scheduled part), P10, P11; the restore (``restore.py``): P12,
-  P13; the migration (``migration.py``): the phase 2 proofs M1 to M8; the recovery
+  P13; the migration (``migration.py``): the phase 2 proofs M1 to M8; the backup of
+  Portainer's configuration (``portainer_backup.py``): PC1 to PC4; the recovery
   (``recovery.py``): P15, P16, P17 stores. ``FW_E2E_PART=stage4`` skips the stage 3 checks,
-  ``FW_E2E_PART=backup`` stages 3 and 4, ``rounds``, ``restore``, ``migration`` and
-  ``recovery`` also run only that part of the backup test (development only).
+  ``FW_E2E_PART=backup`` stages 3 and 4, ``rounds``, ``restore``, ``migration``,
+  ``routes``, ``portainer-backup`` and ``recovery`` also run only that part
+  of the backup test (development only).
   ``FW_E2E_PART=portainer`` runs the Portainer parts only: stage 4 without the stage 3 checks,
   then the backup setup and the restore (P1 through Portainer, P13 with and without it); with
   ``FW_PORTAINER_VERSION`` it checks one supported Portainer line (``fwportainer.py``).
@@ -59,7 +61,15 @@ from fwe2e import (
 APP_URL = "http://central.example.test:8080"
 STEP_UP = "X-Ferryway-Totp"
 # FW_E2E_PART values that skip stages 3 and 4
-BACKUP_PARTS = ("backup", "rounds", "restore", "migration", "routes", "recovery")
+BACKUP_PARTS = (
+    "backup",
+    "rounds",
+    "restore",
+    "migration",
+    "routes",
+    "portainer-backup",
+    "recovery",
+)
 
 
 def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str, str]:

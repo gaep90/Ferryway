@@ -938,9 +938,10 @@ def test_backup(
     extra: list[str],
 ) -> None:
     """Backup, rounds, restore, migration and recovery. ``FW_E2E_PART=rounds``, ``restore``,
-    ``migration``, ``routes`` or ``recovery`` (development only) runs the setup and only that
-    part; ``portainer`` runs the restore, after stage 4."""
+    ``migration``, ``routes``, ``portainer-backup`` or ``recovery`` (development only) runs the
+    setup and only that part; ``portainer`` runs the restore, after stage 4."""
     import migration  # here: migration, recovery, restore and rounds import this module
+    import portainer_backup
     import recovery
     import restore
     import rounds
@@ -977,22 +978,31 @@ def test_backup(
         ):
             assert key in found, sorted(found)
             prepare_stack(ctx, key, found[key]["id"], dest)
-        if part not in ("restore", "recovery", "migration", "routes"):
+        if part not in ("restore", "recovery", "migration", "routes", "portainer-backup"):
             check_p4(ctx, c)
             # Both nodes still connected: P3 below revokes node D.
             rounds.test_rounds(ctx, c, d)
-        if part not in ("rounds", "restore", "recovery", "migration", "routes"):
+        if part not in ("rounds", "restore", "recovery", "migration", "routes", "portainer-backup"):
             check_p8_p9_p3_p5(ctx, c, d)
             check_p6(ctx, c)
             check_p7(ctx, c)
             check_after_faults(ctx, c)
-        if part not in ("rounds", "recovery", "migration", "routes"):
+        if part not in ("rounds", "recovery", "migration", "routes", "portainer-backup"):
             # Mode 3 moves the Compose stack off node C.
             restore.test_restore(ctx, c, Path(work))
-        if part not in ("rounds", "restore", "recovery"):
+        if part not in ("rounds", "restore", "recovery", "portainer-backup"):
             # Phase 2, on two nodes of its own (F and G, one Portainer).
             migration.test_migration(ctx, Path(work))
-        if part not in ("rounds", "restore", "migration", "routes"):
+        if part not in ("rounds", "restore", "recovery", "migration", "routes"):
+            if part == "portainer-backup":
+                # Alone, no other part backs a stack up: the sweep needs its service containers.
+                key = f"container:{BSINGLE}"
+                op = wait_final(ctx, back_up(ctx, key))
+                assert op["state"] == "succeeded", (op["state"], op["failure_reason"])
+                repository_of(ctx, key)
+            # Phase 2, on a node of its own (P, with its Portainer).
+            portainer_backup.test_portainer_backup(ctx, Path(work))
+        if part not in ("rounds", "restore", "migration", "routes", "portainer-backup"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx, full_run=not part)
         # S11: the collectors of the stage 12 design the parts above do not have, the crawl

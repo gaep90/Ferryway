@@ -100,7 +100,8 @@ def totp_code(secret: str, step: int) -> str:
 class Totp:
     """Codes for one credential. The central accepts one step before and after the current
     one and never a step at or below the last one used (replay protection), so each call
-    returns a code for a fresh step and waits only when the three accepted steps are spent."""
+    returns a code for a fresh step, good for 30 seconds at least, and waits only when the current
+    step and the next one are spent."""
 
     secret: str
     last_step: int = -1
@@ -109,10 +110,9 @@ class Totp:
         while True:
             now = time.time()
             current = int(now) // 30
-            into = now - current * 30
-            # A code for the previous step is safe only early in the current step.
-            low = current - 1 if into < 20 else current
-            step = max(self.last_step + 1, low)
+            # Never a code of the previous step: it can have 10 seconds left, and a busy machine
+            # took longer to answer a request (seen on 24 Dec, "code_rejected" in the setup).
+            step = max(self.last_step + 1, current)
             if step <= current + 1:
                 self.last_step = step
                 return totp_code(self.secret, step)

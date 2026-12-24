@@ -109,7 +109,13 @@ class Portainer:
 
     # --- server -----------------------------------------------------------------------------
 
-    def start(self) -> None:
+    def forget_certificate(self) -> None:
+        """The server presents another certificate now: a new one, or the restored old one."""
+        self._tls = None
+
+    def run_empty(self) -> None:
+        """The server on a new data volume, up to its first page."""
+        self._tls = None
         log(f"starting Portainer CE {self.version} in {self.engine.label}")
         self.engine.load(self.image)
         self.engine.docker(
@@ -126,6 +132,9 @@ class Portainer:
             return True
 
         wait_for("Portainer to answer", up, 90, every=1)
+
+    def start(self) -> None:
+        self.run_empty()
         logs = self.engine.docker("logs", self.container, check=False)
         text = re.sub(r"\x1b\[[0-9;]*m", "", logs.stdout + logs.stderr)
         token = re.search(r"setup_token=\[?([A-Za-z0-9_-]+)", text)

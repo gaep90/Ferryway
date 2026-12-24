@@ -13,6 +13,7 @@ FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the 
 FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
 FW_E2E_PART=migration ./dev e2e # development only: setup, then the migration only
 FW_E2E_PART=routes ./dev e2e   # development only: of the migration, only the routes (routes.py)
+FW_E2E_PART=portainer-backup ./dev e2e # development only: setup, then the backup of Portainer's configuration (portainer_backup.py)
 FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
 FW_E2E_PART=portainer ./dev e2e   # the Portainer parts: stage 4 (P1), then setup and the restore (P13)
 FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e   # the same on the 2.39.x line
