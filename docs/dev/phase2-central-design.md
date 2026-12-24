@@ -558,7 +558,7 @@ agent checks on one node in sequence, as in stage 10.
 | `copy_source` | catalog, stack | – | database stack with an old cold copy (age shown); database stack without a copy: a cold copy with the usual stop will run during the pre-copy; items not in the source copy (fully copied during the switch) |
 | `items` | inventory | nothing to migrate and no definition | – (items excluded from backups are listed green: copied anyway) |
 | `ports` | arrival inventory, `migration.check` | a published port taken (point 19) | the probe is not available for a port range |
-| `networks` | inventories | an external network with the same name and other settings (driver, options, subnets, gateway, range, internal, IPv6, parent after the map) | same settings, other labels |
+| `networks` | inventories | an external network with the same name and other settings (driver, options, subnets, gateway, range, internal, IPv6, parent after the map), or a subnet taken there | same settings, other labels; only a subnet Docker had chosen is taken or differs (`new_subnet`, `other_subnet`: `phase2-design.md`) |
 | `macvlan` | `migration.check` | a parent interface missing on the arrival node and no mapping chosen | – (a mapping chosen is green with a note) |
 | `images` | `migration.check`, old inventory | an image neither pullable on the arrival node nor present on the old node | an image will be copied (must be accepted) |
 | `architecture` | nodes | different | – |

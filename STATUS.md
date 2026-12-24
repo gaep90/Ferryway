@@ -40,8 +40,8 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   - Tests: full web suite 464 passed, before the last small commit; after it 3 files (36 passed) and the
     build. Python: 9 and 13 passed in the two files concerned.
   - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
-- Left in step 3: e2e on Portainer 2.39 and 2.45 (going on, `p2-routes`).
-- Next, in order: the rest of step 3; 4. backup of Portainer's configuration;
+- Step 3: the e2e on Portainer 2.39 and 2.45 is done (24 Dec, "Routes on a real Portainer" below).
+- Next, in order: 4. backup of Portainer's configuration;
   5. merge `main` (done, below; again for the Overview); 6. one review; 7. full suites and e2e, once.
 - Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
   two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
