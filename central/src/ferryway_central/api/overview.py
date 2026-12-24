@@ -51,6 +51,35 @@ class OverviewStackOut(BaseModel):
     last_planned_run_at: datetime | None
 
 
+class StackEventOut(BaseModel):
+    at: datetime
+    outcome: str
+    """``succeeded``, ``incomplete``, ``failed``, ``skipped``, ``cancelled`` or ``unknown``."""
+    round: str | None
+    """The round's name; None for a backup started by hand."""
+    reason: str | None
+    operation_id: UUID | None
+
+
+class StackRowOut(OverviewStackOut):
+    kind: str
+    health: str
+    """As in ``GET /stacks``."""
+    scheduled: bool
+    without_recent_copy: bool
+    last_copy_bytes: int | None
+    next_run_at: datetime | None
+    history: list[StackEventOut]
+    """The last 28 days, oldest first. Times, not days: the browser knows the time zone."""
+
+
+class NextRoundOut(BaseModel):
+    id: UUID
+    name: str
+    at: datetime
+    stacks: int
+
+
 class UnreachableNodeOut(BaseModel):
     id: UUID
     name: str
@@ -86,7 +115,9 @@ class MaintenanceCountsOut(BaseModel):
 class OverviewOut(BaseModel):
     generated_at: datetime
     last_round: LastRoundOut | None
+    next_rounds: list[NextRoundOut]
     stacks_total: int
+    stacks: list[StackRowOut]
     stacks_without_recent_copy: list[OverviewStackOut]
     stacks_unscheduled: list[OverviewStackOut]
     nodes_total: int

@@ -31,6 +31,7 @@ from tests.destinations_fixtures import (
     local_form,
     ready_repository,
     start_operation,
+    without_backup_sweep,
 )
 from tests.helpers import Clock, install_clock, session_of, step_up
 
@@ -77,8 +78,13 @@ class World:
 
 @pytest.fixture
 def w(
-    tmp_path: Path, database_url: str, caplog: pytest.LogCaptureFixture, c: Clock
+    tmp_path: Path,
+    database_url: str,
+    caplog: pytest.LogCaptureFixture,
+    c: Clock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> Iterator[World]:
+    without_backup_sweep(monkeypatch)
     with central(tmp_path, database_url, caplog, c) as env:
         yield World(env)
 

@@ -33,6 +33,9 @@
   --fw-primary-soft: #e6f0fb;
   --fw-primary-ink: #08427d;
   --fw-ring: #0b5cad;
+  /* A day with a copy, the used part of a space bar. */
+  --fw-cell: #3a77b4;
+  --fw-cell-foreground: #ffffff;
 
   /* Status */
   --fw-success: #16744a;
@@ -64,48 +67,51 @@
   --fw-radius: 0.625rem;
 }
 
+/* Dark: a blue that leans to grey (owner decision of 23 Dec), neither navy nor black. */
 .dark {
-  --fw-background: #0a111d;
-  --fw-card: #101a2a;
-  --fw-muted: #172235;
-  --fw-accent: #1d2a40;
-  --fw-foreground: #e5ecf5;
-  --fw-foreground-soft: #c3cedc;
-  --fw-muted-foreground: #9aa9bd;
-  --fw-border: #253349;
-  --fw-input: #66778f;
-  --fw-overlay: rgb(2 6 12 / 0.7);
+  --fw-background: #1b222c;
+  --fw-card: #252e3a;
+  --fw-muted: #2a3441;
+  --fw-accent: #2f3946;
+  --fw-foreground: #e9edf2;
+  --fw-foreground-soft: #ccd5df;
+  --fw-muted-foreground: #a9b4c2;
+  --fw-border: #38434f;
+  --fw-input: #7f8d9e;
+  --fw-overlay: rgb(10 14 20 / 0.7);
   --fw-paper: #ffffff;
 
-  --fw-primary: #5aa6ee;
-  --fw-primary-hover: #7ab8f2;
-  --fw-primary-foreground: #06111f;
-  --fw-primary-soft: #11294a;
-  --fw-primary-ink: #b9d9f8;
-  --fw-ring: #7ab8f2;
+  --fw-primary: #a3c4e8;
+  --fw-primary-hover: #bcd4ef;
+  --fw-primary-foreground: #121820;
+  --fw-primary-soft: #30435a;
+  --fw-primary-ink: #d3e4f6;
+  --fw-ring: #bcd4ef;
+  --fw-cell: #7198c4;
+  --fw-cell-foreground: #111820;
 
-  --fw-success: #4cc38a;
-  --fw-success-soft: #0f2a1f;
-  --fw-success-line: #1f6b47;
-  --fw-success-ink: #b4ecd0;
-  --fw-warning: #e9a23b;
-  --fw-warning-soft: #2c1f0b;
-  --fw-warning-line: #7a5317;
+  --fw-success: #7fcfa4;
+  --fw-success-soft: #263d36;
+  --fw-success-line: #3f7a5e;
+  --fw-success-ink: #c2ead4;
+  --fw-warning: #f0be76;
+  --fw-warning-soft: #3b3428;
+  --fw-warning-line: #b48340;
   --fw-warning-ink: #f8dcae;
-  --fw-danger: #f47b6f;
-  --fw-danger-hover: #f79a90;
-  --fw-danger-foreground: #06111f;
-  --fw-danger-soft: #33151a;
-  --fw-danger-line: #8a2f2a;
-  --fw-danger-ink: #fbc7c1;
-  --fw-info: #5aa6ee;
-  --fw-info-soft: #11294a;
-  --fw-info-line: #2c5d93;
-  --fw-info-ink: #b9d9f8;
+  --fw-danger: #ff9d92;
+  --fw-danger-hover: #ffb5ad;
+  --fw-danger-foreground: #2c0f0c;
+  --fw-danger-soft: #452e32;
+  --fw-danger-line: #a1504c;
+  --fw-danger-ink: #fbcdc8;
+  --fw-info: #a3c4e8;
+  --fw-info-soft: #30435a;
+  --fw-info-line: #5b7da3;
+  --fw-info-ink: #d3e4f6;
 
-  --fw-code: #050a12;
-  --fw-code-foreground: #e5ecf5;
-  --fw-code-muted: #9aa9bd;
+  --fw-code: #12171e;
+  --fw-code-foreground: #e9edf2;
+  --fw-code-muted: #a9b4c2;
   --fw-code-danger: #f8a59d;
   --fw-code-warning: #f3c47a;
 }
@@ -132,6 +138,8 @@
   --color-primary-soft: var(--fw-primary-soft);
   --color-primary-ink: var(--fw-primary-ink);
   --color-ring: var(--fw-ring);
+  --color-cell: var(--fw-cell);
+  --color-cell-foreground: var(--fw-cell-foreground);
 
   --color-success: var(--fw-success);
   --color-success-soft: var(--fw-success-soft);

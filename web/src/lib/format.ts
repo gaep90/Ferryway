@@ -60,3 +60,39 @@ export function formatDuration(ms: number, locale: string): string {
   if (minutes < 120) return new Intl.NumberFormat(locale, { style: "unit", unit: "minute", unitDisplay: "long" }).format(minutes);
   return new Intl.NumberFormat(locale, { style: "unit", unit: "hour", unitDisplay: "long" }).format(Math.round(minutes / 60));
 }
+
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+const shortDayFormats = new Map<string, Intl.DateTimeFormat>();
+
+function cached(map: Map<string, Intl.DateTimeFormat>, locale: string, options: Intl.DateTimeFormatOptions) {
+  let format = map.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, options);
+    map.set(locale, format);
+  }
+  return format;
+}
+
+/** "13:07" in the user's language and this browser's time zone. */
+export function formatClock(value: string, locale: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : cached(clockFormats, locale, { timeStyle: "short" }).format(date);
+}
+
+/** "today, 13:07", "tomorrow, 13:00", else "17 Dec, 18:41": short enough for a table. */
+export function formatDayTime(value: string | null | undefined, now: number, locale: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const today = new Date(now);
+  // Noon to noon: a change to summer time does not move the day.
+  const noon = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime();
+  const days = Math.round((noon(date) - noon(today)) / 86_400_000);
+  const day =
+    Math.abs(days) <= 1
+      ? new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(days, "day")
+      : date.getFullYear() === today.getFullYear()
+        ? cached(shortDayFormats, locale, { day: "numeric", month: "short" }).format(date)
+        : new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
+  return `${day}, ${formatClock(value, locale)}`;
+}

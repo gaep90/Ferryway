@@ -304,6 +304,50 @@ def test_update_own_language(env: tuple[TestClient, Admin], c: Clock) -> None:
     assert client.patch("/api/v1/auth/me", json={"language": "xx"}).status_code == 422
 
 
+def test_overview_preferences_belong_to_the_account(
+    env: tuple[TestClient, Admin], c: Clock
+) -> None:
+    """The view of the Overview and its options follow the user, not the browser."""
+    client, admin = env
+    login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)
+    url = "/api/v1/auth/me"
+    initial = client.get(url).json()["overview"]
+    assert initial == {
+        "view": "table",
+        "sections": ["fix", "stacks", "rounds", "destinations", "repositories"],
+        "hidden": [],
+        "columns": ["kind", "health", "last", "days", "next"],
+        "density": "comfortable",
+        "grouping": "node",
+        "days": 14,
+    }
+    chosen = {
+        **initial,
+        "view": "calendar",
+        "sections": ["stacks", "fix", "rounds", "destinations", "repositories"],
+        "hidden": ["repositories"],
+        "days": 28,
+    }
+    r = client.patch(url, json={"overview": chosen})
+    assert r.status_code == 200 and r.json()["overview"] == chosen
+    # The language alone leaves them as they are, and the other way round.
+    assert client.patch(url, json={"language": "en"}).json()["overview"] == chosen
+    assert client.get(url).json()["overview"] == chosen
+    for wrong in (
+        {"view": "other"},
+        {"days": 5},
+        {"hidden": ["stacks"]},
+        {"sections": ["fix", "stacks"]},
+        {"sections": ["fix", "fix", "stacks", "rounds", "destinations"]},
+        {"columns": ["kind", "kind"]},
+        {"surprise": 1},
+    ):
+        r = client.patch(url, json={"overview": {**chosen, **wrong}})
+        assert r.status_code == 422, wrong
+    assert client.patch(url, json={}).status_code == 422
+    assert client.get(url).json()["overview"] == chosen
+
+
 def test_password_change(env: tuple[TestClient, Admin], c: Clock) -> None:
     client, admin = env
     login(client, c, ADMIN_NAME, ADMIN_PASSWORD, admin.secret)

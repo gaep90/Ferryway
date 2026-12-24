@@ -32,27 +32,49 @@ from datetime import datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import case, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central.db.models import Node, NodeStatus, Operation, Stack, StackStatus
+from ferryway_central.backup.model import TYPE_BACKUP
+from ferryway_central.db.models import (
+    Component,
+    ComponentKind,
+    DefinitionSource,
+    Node,
+    NodeStatus,
+    Operation,
+    OperationStatus,
+    Stack,
+    StackKind,
+    StackStatus,
+)
 from ferryway_central.db.models_alerts import Alert, AlertStatus
 from ferryway_central.db.models_destinations import Destination
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyKind
 from ferryway_central.db.models_schedules import (
+    ItemState,
     RunStatus,
     RunTrigger,
     Schedule,
     ScheduleItem,
     ScheduleRun,
+    ScheduleRunItem,
 )
 from ferryway_central.maintenance.overview import overview_counts
 from ferryway_central.maintenance.plan import OperationWindow, bounded_time
 from ferryway_central.notify.events import Severity
 from ferryway_central.schedule.model import STALL
-from ferryway_central.schedule.service import times_of
+from ferryway_central.schedule.service import next_run, times_of
 from ferryway_central.schedule.times import runs_between
+from ferryway_central.stacks.health import service_containers, stack_health
 
+HISTORY = timedelta(days=28)
+"""How far back the outcomes of each stack go: the longest calendar of the page."""
+_ENDED_WITHOUT_OPERATION = (
+    ItemState.SKIPPED.value,
+    ItemState.CANCELLED.value,
+    ItemState.FAILED.value,
+)
 RECENT_MARGIN = timedelta(hours=1)
 """A copy counts as recent when it is newer than the last planned run minus this margin."""
 LOOKBACK = timedelta(days=15)
@@ -78,6 +100,11 @@ class StackCopyState:
     """The stack belongs to at least one enabled round."""
     last_planned_run_at: datetime | None
     """None for a stack in no enabled round, or in rounds with no planned run to judge by."""
+    kind: str
+    last_copy_bytes: int | None
+    """Size of the newest complete copy; None without one, or when it was not reported."""
+    next_run_at: datetime | None
+    """The next run of any of its enabled rounds."""
 
     @property
     def without_recent_copy(self) -> bool:
@@ -126,8 +153,8 @@ def copy_time(
     return min(at, arrived)
 
 
-async def _last_copies(db: AsyncSession) -> dict[UUID, datetime]:
-    """Time of the newest complete, live copy of each stack (image copies left out), by
+async def _last_copies(db: AsyncSession) -> dict[UUID, tuple[datetime, int | None]]:
+    """Time and size of the newest complete, live copy of each stack (image copies left out), by
     :func:`copy_time`."""
     rows = await db.execute(
         select(
@@ -135,6 +162,7 @@ async def _last_copies(db: AsyncSession) -> dict[UUID, datetime]:
             BackupCopy.snapshot_time,
             BackupCopy.created_at,
             BackupCopy.retention_time,
+            BackupCopy.size_bytes,
             Operation.id,
             Operation.created_at,
             Operation.sent_at,
@@ -148,12 +176,12 @@ async def _last_copies(db: AsyncSession) -> dict[UUID, datetime]:
             BackupCopy.kind != CopyKind.IMAGE.value,
         )
     )
-    out: dict[UUID, datetime] = {}
-    for stack_id, stamp, arrived, kept, op_id, created, sent, started, finished in rows:
+    out: dict[UUID, tuple[datetime, int | None]] = {}
+    for stack_id, stamp, arrived, kept, size, op_id, created, sent, started, finished in rows:
         op = None if op_id is None else OperationWindow(created, sent, started, finished)
         at = copy_time(stamp, arrived, kept, op)
-        if stack_id not in out or at > out[stack_id]:
-            out[stack_id] = at
+        if stack_id not in out or at > out[stack_id][0]:
+            out[stack_id] = (at, size)
     return out
 
 
@@ -161,7 +189,24 @@ async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopySt
     """Every present stack with its newest complete copy and its last planned run."""
     stacks = list(
         await db.execute(
-            select(Stack.id, Stack.name, Node.id, Node.name)
+            select(
+                Stack.id,
+                Stack.name,
+                # As the Stacks page labels it: a Compose project that Portainer deployed.
+                case(
+                    (
+                        (Stack.kind == StackKind.COMPOSE.value)
+                        & (
+                            Stack.portainer_stack_id.is_not(None)
+                            | (Stack.definition_source == DefinitionSource.PORTAINER.value)
+                        ),
+                        StackKind.PORTAINER.value,
+                    ),
+                    else_=Stack.kind,
+                ),
+                Node.id,
+                Node.name,
+            )
             .join(Node, Node.id == Stack.node_id)
             .where(
                 Stack.deleted_at.is_(None),
@@ -200,9 +245,12 @@ async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopySt
         sid: last_planned_run(s, now, running.get(sid, set()), recorded.get(sid, set()))
         for sid, s in rounds.items()
     }
+    upcoming = {sid: next_run(s, now) for sid, s in rounds.items()}
     copies = await _last_copies(db)
     out: list[StackCopyState] = []
-    for stack_id, name, node_id, node_name in stacks:
+    for stack_id, name, kind, node_id, node_name in stacks:
+        ahead = [t for t in (upcoming[sid] for sid in members.get(stack_id, [])) if t is not None]
+        copied_at, size = copies.get(stack_id, (None, None))
         times = [t for t in (planned[sid] for sid in members.get(stack_id, [])) if t is not None]
         out.append(
             StackCopyState(
@@ -210,12 +258,149 @@ async def stack_copy_states(db: AsyncSession, now: datetime) -> list[StackCopySt
                 name=name,
                 node_id=node_id,
                 node=node_name,
-                last_complete_copy_at=copies.get(stack_id),
+                last_complete_copy_at=copied_at,
                 scheduled=stack_id in members,
                 last_planned_run_at=max(times) if times else None,
+                kind=kind,
+                last_copy_bytes=size,
+                next_run_at=min(ahead) if ahead else None,
             )
         )
     return out
+
+
+async def stack_healths(db: AsyncSession) -> dict[UUID, str]:
+    """Health of each stack with containers in its last inventory."""
+    containers: dict[UUID, list[Component]] = defaultdict(list)
+    for c in await db.scalars(
+        select(Component).where(
+            Component.kind == ComponentKind.CONTAINER.value, Component.present.is_(True)
+        )
+    ):
+        containers[c.stack_id].append(c)
+    return {sid: stack_health(service_containers(cs)) for sid, cs in containers.items()}
+
+
+async def stack_history(db: AsyncSession, now: datetime) -> dict[UUID, list[dict[str, Any]]]:
+    """What happened to the backups of each stack in the last :data:`HISTORY`, oldest first:
+    ``{at, outcome, round, reason, operation_id}``. ``outcome`` is the final state of the
+    backup, or ``incomplete`` for a copy with files that could not be read. A backup still
+    running is left out.
+
+    A stack passed over by a round has no operation: it comes from the run's items. A run that
+    never started has no items either: it counts for the stacks now in the round that were
+    already in it at the time (a stack that left the round since is not known any more)."""
+    since = now - HISTORY
+    names = {sid: name for sid, name in await db.execute(select(Schedule.id, Schedule.name))}
+    out: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
+
+    def add(
+        stack_id: UUID | None,
+        at: datetime,
+        outcome: str,
+        schedule_id: UUID | None,
+        reason: str | None,
+        operation_id: UUID | None = None,
+    ) -> None:
+        if stack_id is None:  # left out by the queries already
+            return
+        out[stack_id].append(
+            {
+                "at": at,
+                "outcome": outcome,
+                "round": names.get(schedule_id) if schedule_id is not None else None,
+                "reason": reason,
+                "operation_id": operation_id,
+            }
+        )
+
+    open_states = [s.value for s in OperationStatus.open()]
+    for (
+        op_id,
+        stack_id,
+        status,
+        reason,
+        schedule_id,
+        started,
+        created,
+        complete,
+    ) in await db.execute(
+        select(
+            Operation.id,
+            Operation.stack_id,
+            Operation.status,
+            Operation.failure_reason,
+            Operation.schedule_id,
+            Operation.started_at,
+            Operation.created_at,
+            BackupCopy.complete,
+        )
+        .outerjoin(BackupCopy, BackupCopy.operation_id == Operation.id)
+        .where(
+            Operation.type == TYPE_BACKUP,
+            Operation.stack_id.is_not(None),
+            Operation.status.not_in(open_states),
+            Operation.created_at >= since,
+        )
+    ):
+        partial = status == OperationStatus.SUCCEEDED.value and complete is False
+        outcome = "incomplete" if partial else status
+        add(stack_id, started or created, outcome, schedule_id, reason, op_id)
+    for stack_id, state, reason, schedule_id, at in await db.execute(
+        select(
+            ScheduleRunItem.stack_id,
+            ScheduleRunItem.state,
+            ScheduleRunItem.reason,
+            ScheduleRun.schedule_id,
+            ScheduleRun.planned_at,
+        )
+        .join(ScheduleRun, ScheduleRun.id == ScheduleRunItem.run_id)
+        .where(
+            ScheduleRunItem.stack_id.is_not(None),
+            ScheduleRunItem.operation_id.is_(None),
+            ScheduleRunItem.first_operation_id.is_(None),
+            ScheduleRunItem.state.in_(_ENDED_WITHOUT_OPERATION),
+            ScheduleRun.planned_at >= since,
+        )
+    ):
+        add(stack_id, at, state, schedule_id, reason)
+    for stack_id, reason, schedule_id, at in await db.execute(
+        select(
+            ScheduleItem.stack_id,
+            ScheduleRun.reason,
+            ScheduleRun.schedule_id,
+            ScheduleRun.planned_at,
+        )
+        .join(ScheduleRun, ScheduleRun.schedule_id == ScheduleItem.schedule_id)
+        .where(
+            ScheduleRun.status == RunStatus.SKIPPED.value,
+            ScheduleRun.planned_at >= since,
+            ScheduleItem.created_at <= ScheduleRun.planned_at,
+            ~exists().where(ScheduleRunItem.run_id == ScheduleRun.id),
+        )
+    ):
+        add(stack_id, at, RunStatus.SKIPPED.value, schedule_id, reason)
+    for events in out.values():
+        events.sort(key=lambda e: e["at"])
+    return out
+
+
+async def next_rounds(db: AsyncSession, now: datetime) -> list[dict[str, Any]]:
+    """The enabled rounds by their next run, with how many stacks each has."""
+    counts = {
+        sid: int(n)
+        for sid, n in await db.execute(
+            select(ScheduleItem.schedule_id, func.count()).group_by(ScheduleItem.schedule_id)
+        )
+    }
+    out = []
+    for s in await db.scalars(
+        select(Schedule).where(Schedule.enabled.is_(True), Schedule.deleted_at.is_(None))
+    ):
+        at = next_run(s, now)
+        if at is not None:
+            out.append({"id": s.id, "name": s.name, "at": at, "stacks": counts.get(s.id, 0)})
+    return sorted(out, key=lambda r: (r["at"], r["name"]))
 
 
 async def last_round(db: AsyncSession) -> dict[str, Any] | None:
@@ -323,11 +508,27 @@ def _stack_out(s: StackCopyState) -> dict[str, Any]:
 async def overview(db: AsyncSession, hub: Hub, now: datetime) -> dict[str, Any]:
     """The ``GET /overview`` document."""
     stacks = await stack_copy_states(db, now)
+    healths = await stack_healths(db)
+    history = await stack_history(db, now)
     node_count, unreachable = await nodes_unreachable(db, hub, now)
     return {
         "generated_at": now,
         "last_round": await last_round(db),
+        "next_rounds": await next_rounds(db, now),
         "stacks_total": len(stacks),
+        "stacks": [
+            {
+                **_stack_out(s),
+                "kind": s.kind,
+                "health": healths.get(s.id, "unknown"),
+                "scheduled": s.scheduled,
+                "without_recent_copy": s.without_recent_copy,
+                "last_copy_bytes": s.last_copy_bytes,
+                "next_run_at": s.next_run_at,
+                "history": history.get(s.id, []),
+            }
+            for s in stacks
+        ],
         "stacks_without_recent_copy": [_stack_out(s) for s in stacks if s.without_recent_copy],
         "stacks_unscheduled": [_stack_out(s) for s in stacks if not s.scheduled],
         "nodes_total": node_count,

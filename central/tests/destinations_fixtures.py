@@ -4,6 +4,7 @@ real database rows for stacks, repositories and operations in progress (no test-
 grants come from :func:`ferryway_central.destinations.grants.create`, as the backup stage will
 create them). All values are invented."""
 
+import asyncio
 import logging
 import shutil
 import tempfile
@@ -18,6 +19,7 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
+from ferryway_central.backup.service import BackupService
 from ferryway_central.clock import utcnow
 from ferryway_central.config import Settings
 from ferryway_central.db.models import Operation, OperationStatus, Stack
@@ -155,6 +157,17 @@ def ready_repository(env: Env, stack_id: UUID, destination_id: str | UUID) -> UU
         repo,
     )
     return repo.id
+
+
+def without_backup_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For operations written straight to the database (:func:`start_operation`): their node is
+    not connected, so the central's sweep, every 5 seconds, would make them "outcome unknown"
+    in the middle of a test."""
+
+    async def run(_self: BackupService) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(BackupService, "run", run)
 
 
 def start_operation(

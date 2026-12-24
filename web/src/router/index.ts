@@ -10,6 +10,7 @@ import LoginView from "@/views/LoginView.vue";
 import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import OperationView from "@/views/OperationView.vue";
+import OverviewSettingsView from "@/views/OverviewSettingsView.vue";
 import OverviewView from "@/views/OverviewView.vue";
 import ScheduleDetailView from "@/views/ScheduleDetailView.vue";
 import ScheduleRunView from "@/views/ScheduleRunView.vue";
@@ -45,6 +46,8 @@ export const routes: RouteRecordRaw[] = [
   { path: "/users", name: "users", component: UsersView },
   { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
   { path: "/settings", name: "settings", component: SettingsView },
+  // The user's own choices for the Overview, every role.
+  { path: "/settings/overview", name: "settings-overview", component: OverviewSettingsView },
   { path: "/activity", name: "activity", component: ActivityView },
   { path: "/activity/:id", name: "operation", component: OperationView },
   { path: "/alerts", name: "alerts", component: AlertsView },
