@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-23
 
-## Overview with three views (`overview-views`, 23 Dec, not on `main` yet)
+## Overview with three views (`overview-views`, 23 Dec)
 
 Requirements: `docs/dev/overview-views-design.md`. Table, calendar and docks, chosen by each user
 in **Customise the Overview** (user menu, `/settings/overview`) and stored on the account
@@ -10,7 +10,14 @@ in **Customise the Overview** (user menu, `/settings/overview`) and stored on th
 and the next rounds. The dark theme is the blue-grey the owner approved, on every page.
 
 - Looked at in Chromium with invented data: dark, light and 320 px wide, no page overflow.
-- The other pages have the new colours only; their layout has not been looked at again yet.
+- Nodes, stack and backup pages looked at in dark with the new colours; the rest of the pages not yet.
+- Suites: web 332 passed; central 1394 passed on SQLite and 1393 on PostgreSQL, one failure each,
+  both fixed and rerun alone (the full suites were not repeated); browser end-to-end passed before
+  the two fixes. The API end-to-end was not run for this branch.
+- The SQLite failure: the list of users showed everyone's Overview choices; now only `/auth/me`
+  has them. The PostgreSQL failure was in the test: it wrote an operation for a node that is not
+  connected, and the central's sweep (every 5 s) made it "outcome unknown" when it came in the
+  middle. Reproduced by forcing the sweep; these tests now run without it.
 
 ## Two-pass backup (`hot-pass`, 23 Dec)
 
