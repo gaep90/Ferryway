@@ -52,6 +52,7 @@ def test_vectors_cover_every_label_kind() -> None:
         assert keys.LABEL_DB_SECRETS in labels
         assert keys.LABEL_CATALOG in labels
         assert any(label.startswith(keys.LABEL_REPO_PASSWORD_PREFIX) for label in labels)
+        assert any(label.startswith("ferryway/v1/portainer-backup/") for label in labels)
 
 
 @pytest.mark.parametrize("vector", VECTORS["vectors"], ids=lambda v: v["label"][:30])
@@ -61,6 +62,9 @@ def test_vectors_independent(vector: dict[str, str]) -> None:
     assert okm.hex() == vector["expected_hex"]
     if "repository_id" in vector:
         assert vector["label"] == "ferryway/v1/repo-password/" + vector["repository_id"]
+        assert base64.urlsafe_b64encode(okm).rstrip(b"=").decode() == vector["expected_password"]
+    if "instance_id" in vector:
+        assert vector["label"] == "ferryway/v1/portainer-backup/" + vector["instance_id"]
         assert base64.urlsafe_b64encode(okm).rstrip(b"=").decode() == vector["expected_password"]
 
 
@@ -73,6 +77,12 @@ def test_vectors_implementation(vector: dict[str, str]) -> None:
         assert keys.repository_password(master, repo) == vector["expected_password"]
         upper = UUID(vector["repository_id"].upper())
         assert keys.KeySet(master).repository_password(upper) == vector["expected_password"]
+    if "instance_id" in vector:
+        instance = UUID(vector["instance_id"].upper())
+        password = keys.KeySet(master).portainer_backup_password(instance)
+        assert password == vector["expected_password"]
+        # The archive's password never opens the restic repository that holds it.
+        assert password != keys.KeySet(master).repository_password(instance)
 
 
 def test_keyset_matches_labels() -> None:

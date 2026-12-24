@@ -17,6 +17,7 @@ type vector struct {
 	MasterKey        string `json:"master_key"`
 	Label            string `json:"label"`
 	RepositoryID     string `json:"repository_id"`
+	InstanceID       string `json:"instance_id"`
 	ExpectedHex      string `json:"expected_hex"`
 	ExpectedPassword string `json:"expected_password"`
 }
@@ -40,7 +41,7 @@ func loadVectors(t *testing.T) []vector {
 }
 
 func TestVectors(t *testing.T) {
-	passwords := 0
+	passwords, archives := 0, 0
 	for i, v := range loadVectors(t) {
 		key, err := ParseMasterKey(v.MasterKey)
 		if err != nil {
@@ -52,6 +53,15 @@ func TestVectors(t *testing.T) {
 		}
 		if hex.EncodeToString(got) != v.ExpectedHex {
 			t.Errorf("vector %d (%s): derived bytes differ", i, v.Label)
+		}
+		if v.InstanceID != "" {
+			archives++
+			for _, id := range []string{v.InstanceID, strings.ToUpper(v.InstanceID)} {
+				pw, err := PortainerBackupPassword(key, id)
+				if err != nil || pw != v.ExpectedPassword {
+					t.Errorf("vector %d: archive password differs (err %v)", i, err)
+				}
+			}
 		}
 		if v.RepositoryID == "" {
 			continue
@@ -76,6 +86,9 @@ func TestVectors(t *testing.T) {
 	}
 	if passwords == 0 {
 		t.Fatal("no repository password vectors")
+	}
+	if archives == 0 {
+		t.Fatal("no Portainer archive password vectors")
 	}
 }
 

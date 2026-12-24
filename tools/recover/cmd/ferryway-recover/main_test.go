@@ -43,6 +43,12 @@ func expectedPassword(t *testing.T) string {
 // expectedCatalogPassword reads the catalog password of fakeKey from the shared vectors.
 func expectedCatalogPassword(t *testing.T) string {
 	t.Helper()
+	return expectedFor(t, "ferryway/v1/catalog")
+}
+
+// expectedFor reads the password of fakeKey for one label from the shared vectors.
+func expectedFor(t *testing.T, label string) string {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "key-derivation-vectors.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -58,11 +64,11 @@ func expectedCatalogPassword(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, v := range file.Vectors {
-		if v.MasterKey == fakeKey && v.Label == "ferryway/v1/catalog" && v.ExpectedPassword != "" {
+		if v.MasterKey == fakeKey && v.Label == label && v.ExpectedPassword != "" {
 			return v.ExpectedPassword
 		}
 	}
-	t.Fatal("catalog vector not found")
+	t.Fatalf("vector %s not found", label)
 	return ""
 }
 
@@ -176,6 +182,31 @@ func TestCatalogPasswordRefusals(t *testing.T) {
 		}
 		if strings.Contains(errOut, compact) || strings.Contains(errOut, fakeKey) || strings.Contains(errOut, compact[:20]) {
 			t.Errorf("%s: stderr echoes the key", tc.name)
+		}
+	}
+}
+
+func TestPortainerBackupPassword(t *testing.T) {
+	want := expectedFor(t, "ferryway/v1/portainer-backup/"+repoID) + "\n"
+	for _, id := range []string{repoID, strings.ToUpper(repoID)} {
+		code, out, errOut := call([]string{"portainer-backup-password", "--instance", id}, fakeKey, false)
+		if code != 0 || out != want || errOut != "" {
+			t.Errorf("%s: code %d, stdout ok %v, stderr %q", id, code, out == want, errOut)
+		}
+	}
+	compact := strings.ReplaceAll(fakeKey, "-", "")
+	for _, args := range [][]string{
+		{"portainer-backup-password"},
+		{"portainer-backup-password", "--repository", repoID},
+		{"portainer-backup-password", "--instance", fakeKey},
+		{"portainer-backup-password", "--instance", repoID, compact},
+	} {
+		code, out, errOut := call(args, fakeKey, false)
+		if code != 2 || out != "" || errOut == "" {
+			t.Errorf("%d arguments: code %d, stdout %q", len(args), code, out)
+		}
+		if strings.Contains(errOut, compact[:20]) || strings.Contains(errOut, fakeKey[:20]) {
+			t.Error("stderr echoes the key")
 		}
 	}
 }
