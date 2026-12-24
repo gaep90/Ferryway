@@ -259,6 +259,8 @@ def test_refusals_of_a_backup(env: Env, tmp_path: Path) -> None:
     env.destination("nas-example", tmp_path)
     r = env.client.post(f"{BASE}/{uuid4()}/backups")
     assert (r.status_code, r.json()["code"]) == (404, "not_found")
+    # Its task, or the next tick would end the operation written below.
+    env.service._runs[UUID(env.id)] = None
     env.add(
         Operation(
             type="portainer.backup",
@@ -281,6 +283,7 @@ def test_refusals_of_a_backup(env: Env, tmp_path: Path) -> None:
     env.call(held)
     r = env.client.post(f"{env.base}/backups")
     assert (r.status_code, r.json()["code"]) == (409, "recovery_hold")
+    env.service._runs.clear()
 
 
 def test_a_failure_and_another_destination(env: Env, tmp_path: Path) -> None:

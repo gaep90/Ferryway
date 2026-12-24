@@ -511,16 +511,17 @@ class PortainerBackups:
             waiting = list(
                 await db.scalars(
                     select(Operation)
-                    .where(
-                        Operation.type == TYPE_BACKUP,
-                        Operation.status == OperationStatus.PENDING.value,
-                    )
+                    .where(Operation.type == TYPE_BACKUP, Operation.status.in_(OPEN))
                     .order_by(Operation.created_at)
                 )
             )
         for op in waiting:
             instance_id = UUID(str((op.params or {})["instance_id"]))
-            if instance_id not in self._runs and not self._closing.is_set():
+            if instance_id in self._runs or self._closing.is_set():
+                continue
+            if op.status == OperationStatus.RUNNING.value:
+                await self._broken(op.id)
+            else:
                 task = asyncio.create_task(self._run_logged(op.id))
                 self._runs[instance_id] = task
                 task.add_done_callback(partial(self._ended, instance_id))
@@ -721,8 +722,27 @@ class PortainerBackups:
         except Exception as err:
             # The type only: a message could quote what Portainer or the database holds.
             log.error("the Portainer backup %s failed (%s)", op_id, type(err).__name__)
-            with contextlib.suppress(Exception):
-                await self._finish(op_id, OperationStatus.FAILED, "backup_failed", {})
+            try:
+                await self._broken(op_id)
+            except Exception:  # the next tick finds the operation without its task
+                log.exception("the end of the Portainer backup %s was not recorded", op_id)
+
+    async def _broken(self, op_id: UUID) -> None:
+        """An error nobody expected ends like any failure: told, and tried again."""
+        async with read_session(self.runtime.session_factory) as db:
+            op = await db.get(Operation, op_id)
+            if op is None or op.status not in OPEN:
+                return
+            params = dict(op.params or {})
+            assert self.runtime.keys is not None
+            accesses = await locations.destinations(db, self.runtime.keys)
+        only = params.get("only")
+        outcomes = [
+            await self._record_failure(op_id, params, access, "backup_failed")
+            for access in accesses
+            if only is None or access.destination_id in only
+        ]
+        await self._conclude(op_id, params, "backup_failed", outcomes)
 
     async def _finish(
         self, op_id: UUID, status: OperationStatus, reason: str | None, result: dict[str, Any]

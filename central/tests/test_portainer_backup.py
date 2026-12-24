@@ -233,6 +233,34 @@ async def test_an_archive_over_the_limit_is_refused(make: MakeWorld) -> None:
     assert spooled(w) == []
 
 
+async def test_an_unexpected_error_is_told_and_tried_again(
+    make: MakeWorld, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    w = await make()
+    await tick(w)
+
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("invented " + PORTAINER_ENV_SECRET)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "check", broken)
+        op = await w.back_up()
+    assert (op.status, op.failure_reason) == ("failed", "backup_failed")
+    assert await w.alerts() == [(f"portainer:{w.instance_id}", "backup_failed")]
+    assert spooled(w) == []
+    clock.advance(minutes=16)
+    await tick(w)
+    assert await w.alerts() == [] and len(w.repository().snapshots) == 1
+    # Its end could not even be recorded: the next tick does it.
+    with monkeypatch.context() as patch:
+        patch.setattr(archive, "check", broken)
+        patch.setattr(w.service, "_record_failure", broken)
+        assert (await w.back_up()).status == "running"
+    await tick(w)
+    [last] = [o for o in await w.rows(Operation) if o.failure_reason][-1:]
+    assert last.failure_reason == "backup_failed" and len(await w.alerts()) == 1
+
+
 async def test_two_backups_of_an_instance_are_spaced(make: MakeWorld) -> None:
     w = await make(limits=pb.Limits(gap=timedelta(seconds=0.2), again=timedelta(0)))
     w.fake.backup.backup_modes = ["no_database"]
