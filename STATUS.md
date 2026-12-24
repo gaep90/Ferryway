@@ -130,6 +130,18 @@ reproduced by a test that failed before its fix. No way found for the final copy
 - **Not read by the review:** most of the web, the end-to-end scripts, the parts of the migration
   service unchanged since 22 Dec.
 
+## Full suites of 24 Dec: the waits that ran out, and why
+On `1df2e1e`: Go lint, tests and race passed; `py-test-data` passed; SQLite 7 failed of 1,840, PostgreSQL 1
+of 1,838 (another one), all a wait that ran out, 6 of the 7 while a test connects its first node.
+- **Found: a list in `tests/test_migration_flow.py` kept the environment of every migration test**, about
+  60,000 objects each, over 400,000 in one worker after two minutes. And the collection after each test ran
+  before pytest let go of the test's fixtures, so an application was collected in the middle of a later test.
+  Tests only, not the product. The same kind of defect as on 22 Dec ("Slowness under load").
+- Fixed: the list holds the running test's environment only; the collection runs when the test has really
+  ended; a new check in `tests/conftest.py` fails when a test leaves its application in memory (seen failing
+  with the old list). The collection's place is wrong on `main` too: it arrives with this branch.
+- **Not proven yet:** that this alone explains the 8 failures; the full run with a recorder of every stop says it.
+
 ## Backup of Portainer's configuration, web part (24 Dec, `p2-portainer-web`, merged)
 In Settings, on each instance: state per destination, next run, settings, "Back up now", copies and
 the guided restore; below, the copies of removed instances; a repository that vanished starts again

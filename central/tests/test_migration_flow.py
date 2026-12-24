@@ -122,13 +122,14 @@ def env(
         runtime.backup_alerts = RecordingAlerts()
         with agent_client(client) as agent:
             e = Env(client, agent, admin, c)
-            _ENV.append(e)
+            _ENV[:] = [e]
             runtime.migration_alerts = e.alerts
             yield e
             assert runtime.migrations is not None
             call(client, runtime.migrations.close)
             assert runtime.restores is not None
             call(client, runtime.restores.close)
+    _ENV.clear()
 
 
 def stopped_inventory(inventory_id: str) -> pb.Inventory:
@@ -236,7 +237,7 @@ def switched(env: Env, n: Nodes) -> str:
     return mid
 
 
-_ENV: list[Env] = []
+_ENV: list[Env] = []  # the environment of the running test, for the message of a failed pump
 
 
 def pump(agents: list[FakeAgent], until: Any, timeout: float = 20.0) -> None:
