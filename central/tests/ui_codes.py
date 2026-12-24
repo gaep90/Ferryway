@@ -270,6 +270,7 @@ API_AREAS = {
     "api/nodes.py": "nodes",
     "nodes/": "nodes",
     "api/portainer.py": "portainer",
+    "api/portainer_backups.py": "portainer",
     "portainer/": "portainer",
     "api/stacks.py": "stacks",
     "definitions/": "stacks",

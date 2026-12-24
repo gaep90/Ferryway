@@ -37,7 +37,7 @@ from ferryway_central.db.models import (
     User,
 )
 from ferryway_central.deps import get_keys, get_runtime
-from ferryway_central.portainer import instances
+from ferryway_central.portainer import backup, instances
 from ferryway_central.portainer.client import (
     TYPE_NAMES,
     PortainerError,
@@ -225,6 +225,8 @@ async def create_instance(
     except PortainerError as err:
         await _refused(db, request, admin, "portainer.create", None, err)
         raise
+    await db.flush()
+    await backup.ensure_settings(db, row.id)
     await step_up.spend(db)
     await audit.record(
         db,

@@ -438,6 +438,7 @@ SETUP_UNREACHED = {
     "/api/v1/migrations/{migration_id}",
     "/api/v1/operations/{operation_id}",
     "/api/v1/operations/{operation_id}/logs",
+    "/api/v1/portainer-instances/{instance_id}/backups",
     "/api/v1/portainer-instances/{instance_id}/environments",
     "/api/v1/repositories/{repository_id}/maintenance",
     "/api/v1/restores/{restore_id}",
@@ -934,6 +935,7 @@ REVEAL_RULE = rule(
 )
 # GET routes the round flow has no ids for.
 ROUND_UNREACHED = {
+    "/api/v1/portainer-instances/{instance_id}/backups",
     "/api/v1/portainer-instances/{instance_id}/environments",
     # Phase 2: no migration in this flow (tests/test_migration_secrets.py crawls with one).
     "/api/v1/migrations/{migration_id}",
