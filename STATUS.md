@@ -108,6 +108,30 @@ Work goes on in short tasks, at most two at a time, each closed with a commit an
   (twice: the first fix was incomplete).
 - **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
 
+## Backup of Portainer's configuration, central part (24 Dec, `p2-integration`)
+Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (branch `p2-portainer-web`).
+- **Built:** the archive asked with a derived password, checked, written with restic by the central to
+  every destination; schedule, late run, retries, retention, weekly check, recovery hold, alert
+  `portainer_backup_failed`; put off during a migration step or a restore on another node, which in
+  turn wait for a running backup before their first stop; API, `ferryway-recover
+  portainer-backup-password`, manual. After a restored Portainer an alert (`portainer_stack_elsewhere`)
+  tells of every stack it has on a node the stack left.
+- **Beyond the document:** `GET /portainer-backups/removed`; `status` of a copy; `recreate` in "Back up
+  now" for a vanished repository; an archive that comes back in clear is refused.
+- **To do at the merge with the web:** texts of `portainer_stack_elsewhere` and of the variant
+  `portainer` of `integrity_check_failed` (today only in `notify/catalog.json`), then
+  `./dev ui-codes` and `./dev alerts-catalog`.
+- Snapshots the catalog does not know after a recovery are not adopted: they stay until removed by hand.
+- **Tests:** the new e2e part `FW_E2E_PART=portainer-backup` (PC1 to PC4, secret sweep included) is green
+  on 2.45.5 and on 2.39.9, about 8 minutes each; six runs on 2.45.5 failed before it, all for mistakes
+  of the test script or its helpers. The 15 Python files concerned, with real restic: 349 passed.
+  PostgreSQL, 5 files: 70 passed, 3 skipped. Expected failure until the merge with the web:
+  `test_ui_codes.py::test_codes_json_is_fresh`.
+- `tests/e2e/fwe2e.py`: a 2FA code of the step before is no longer used (refused once on a busy machine);
+  every e2e part uses it, only this part ran with it.
+- **Not verified:** whole suites, the full e2e, the pages of the web against this API; on a real
+  Portainer, the late run, a backup during a migration or a restore, and the notice after a restore.
+
 ## Overview with three views (`overview-views`, 23 Dec)
 
 Requirements: `docs/dev/overview-views-design.md`. Table, calendar and docks, chosen by each user
