@@ -36,7 +36,7 @@ import contextlib
 import hashlib
 import json
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, BinaryIO
@@ -80,6 +80,47 @@ class PortainerError(Exception):
 class UrlError(PortainerError):
     def __init__(self, message: str) -> None:
         super().__init__(message, code="url_invalid", status=422)
+
+
+class BackupWindow:
+    """The backups of one instance's configuration, for its readers: 2.39 closes its database
+    during the copy, and a read with a valid key then gets 401 or 500 (phase 2 Portainer design,
+    2.1). Such an answer says nothing, so it is asked again once the backup has ended."""
+
+    def __init__(self) -> None:
+        self._started = 0
+        self._idle = asyncio.Event()
+        self._idle.set()
+
+    @property
+    def running(self) -> bool:
+        return not self._idle.is_set()
+
+    @contextlib.contextmanager
+    def open(self) -> Iterator[None]:
+        """Around the call to Portainer; one at a time (``PortainerSync.write_lock``)."""
+        self._started += 1
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._idle.set()
+
+    def mark(self) -> int:
+        """Taken before a read, for :meth:`met`."""
+        return self._started - 1 if self.running else self._started
+
+    async def met(self, mark: int) -> bool:
+        """Whether a backup ran at any moment since ``mark``; returns once none runs."""
+        await self._idle.wait()
+        return self._started > mark
+
+    async def wait_idle(self) -> None:
+        await self._idle.wait()
+
+
+READ_REPEATS = 3
+"""How often a read is asked again because a backup ran meanwhile."""
 
 
 def check_url(url: str, *, allow_http: bool) -> str:
@@ -376,7 +417,9 @@ class PortainerClient:
         pinned_cert_pem: str | None = None,
         ca_pem: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        backups: BackupWindow | None = None,
     ) -> None:
+        self._backups = backups
         self.base = check_url(url, allow_http=allow_http)
         self._pinned = bool(pinned_cert_pem)
         kwargs: dict[str, Any] = {}
@@ -442,6 +485,26 @@ class PortainerClient:
         params: dict[str, Any] | None = None,
         body: Any = None,
         ok: tuple[int, ...] = (200,),
+    ) -> httpx.Response:
+        for _ in range(READ_REPEATS if method == "GET" and self._backups is not None else 0):
+            assert self._backups is not None
+            mark = self._backups.mark()
+            try:
+                return await self._request_once(method, path, params=params, body=body, ok=ok)
+            except PortainerError as err:
+                closed = err.code == "key_refused" or err.code.startswith("http_5")
+                if not closed or not await self._backups.met(mark):
+                    raise
+        return await self._request_once(method, path, params=params, body=body, ok=ok)
+
+    async def _request_once(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None,
+        body: Any,
+        ok: tuple[int, ...],
     ) -> httpx.Response:
         try:
             response = await self._http.request(

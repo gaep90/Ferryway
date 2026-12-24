@@ -53,6 +53,7 @@ from ferryway_central.operations.dispatcher import OperationRefusedError
 from ferryway_central.portainer.client import (
     STACK_TYPE_COMPOSE,
     STATUS_UP,
+    BackupWindow,
     Environment,
     PortainerClient,
     PortainerError,
@@ -117,6 +118,7 @@ class PortainerSync:
         self._pending = False
         self.trigger_delay = TRIGGER_DELAY
         self._write_locks: dict[UUID, asyncio.Lock] = {}
+        self._backup_windows: dict[UUID, BackupWindow] = {}
 
     # --- plumbing --------------------------------------------------------------------------
 
@@ -128,7 +130,12 @@ class PortainerSync:
             pinned_cert_pem=access.pinned_cert_pem,
             ca_pem=access.ca_pem,
             transport=self.transport(access) if self.transport is not None else None,
+            backups=self.backup_window(access.id),
         )
+
+    def backup_window(self, instance_id: UUID) -> BackupWindow:
+        """When a backup of the instance's configuration runs inside Portainer."""
+        return self._backup_windows.setdefault(instance_id, BackupWindow())
 
     def write_lock(self, instance_id: UUID) -> asyncio.Lock:
         """Held by a backup of the instance's configuration, and by a migration while it pauses

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
 
+import httpx2 as httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -20,6 +21,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from ferryway_central.nodes import commands
 from ferryway_central.portainer import archive, install
 from ferryway_central.portainer.client import (
+    BackupWindow,
     PortainerClient,
     PortainerError,
     check_url,
@@ -426,3 +428,58 @@ async def test_download_backup_stops_at_the_limit(tmp_path: Path) -> None:
             await c.download_backup(ARCHIVE_PASSWORD, to, limit=100, wait=WAIT)
     assert err.value.code == "archive_too_large"
     assert path.stat().st_size <= 100
+
+
+# --- reads during a backup (2.39 closes its database) --------------------------------------------
+
+
+async def test_a_read_refused_during_a_backup_is_asked_again_after_it(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node("2.39.9")
+    fake.closes_database = True
+    gate = fake.backup.backup_gate = asyncio.Event()
+    window = BackupWindow()
+
+    async def backup() -> None:
+        with window.open(), (tmp_path / "archive").open("wb") as to:
+            async with client(fake) as c:
+                await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+
+    running = asyncio.create_task(backup())
+    while not fake.backup.backup_running:
+        await asyncio.sleep(0)
+    async with PortainerClient(URL, PORTAINER_KEY, transport=fake.transport(), backups=window) as c:
+        read = asyncio.create_task(c.environments())
+        while ("GET", "/api/endpoints") not in fake.requests:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        assert not read.done()
+        gate.set()
+        assert len(await read) == 4
+        await running
+        # With no backup around, a refusal is a refusal at once.
+        fake.key = "ptr_another"
+        before = len(fake.requests)
+        with pytest.raises(PortainerError) as err:
+            await c.environments()
+        assert err.value.code == "key_refused" and len(fake.requests) == before + 1
+
+
+async def test_a_refusal_that_arrives_as_the_backup_ends_is_asked_again() -> None:
+    """The overlap counts, not whether a backup runs when the answer arrives."""
+    fake = FakePortainer.with_node("2.39.9")
+    window = BackupWindow()
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            with window.open():  # began and ended while the read was on its way
+                return httpx.Response(500, json={"message": "database not open"})
+        answer: httpx.Response = fake.handle(request)
+        return answer
+
+    transport = httpx.MockTransport(handle)
+    async with PortainerClient(URL, PORTAINER_KEY, transport=transport, backups=window) as c:
+        assert len(await c.environments()) == 4
+    assert calls == 2
