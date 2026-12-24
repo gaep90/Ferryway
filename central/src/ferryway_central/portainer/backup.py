@@ -430,8 +430,11 @@ class PortainerBackups:
             self._wake.clear()  # before the tick: a request during it is not lost
             try:
                 await self.tick()
-            except Exception:
-                log.exception("the Portainer backup schedule failed; tried again shortly")
+            except Exception as err:  # the type only, as in _run_logged
+                log.error(
+                    "the Portainer backup schedule failed (%s); tried again shortly",
+                    type(err).__name__,
+                )
             if self._closing.is_set():
                 return
             with contextlib.suppress(TimeoutError):
@@ -724,8 +727,9 @@ class PortainerBackups:
             log.error("the Portainer backup %s failed (%s)", op_id, type(err).__name__)
             try:
                 await self._broken(op_id)
-            except Exception:  # the next tick finds the operation without its task
-                log.exception("the end of the Portainer backup %s was not recorded", op_id)
+            except Exception as end:  # the next tick finds the operation without its task
+                kind = type(end).__name__
+                log.error("the end of the Portainer backup %s was not recorded (%s)", op_id, kind)
 
     async def _broken(self, op_id: UUID) -> None:
         """An error nobody expected ends like any failure: told, and tried again."""

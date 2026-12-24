@@ -234,7 +234,10 @@ async def test_an_archive_over_the_limit_is_refused(make: MakeWorld) -> None:
 
 
 async def test_an_unexpected_error_is_told_and_tried_again(
-    make: MakeWorld, monkeypatch: pytest.MonkeyPatch, clock: Clock
+    make: MakeWorld,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     w = await make()
     await tick(w)
@@ -256,9 +259,31 @@ async def test_an_unexpected_error_is_told_and_tried_again(
         patch.setattr(archive, "check", broken)
         patch.setattr(w.service, "_record_failure", broken)
         assert (await w.back_up()).status == "running"
+    assert "was not recorded" in caplog.text
+    assert PORTAINER_ENV_SECRET not in caplog.text, "an error's message is in the log"
     await tick(w)
     [last] = [o for o in await w.rows(Operation) if o.failure_reason][-1:]
     assert last.failure_reason == "backup_failed" and len(await w.alerts()) == 1
+
+
+async def test_a_broken_tick_logs_the_kind_of_error_only(
+    make: MakeWorld, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    w = await make()
+    logged = asyncio.Event()
+
+    async def broken(*_args: Any) -> None:
+        logged.set()
+        raise RuntimeError("invented " + PORTAINER_ENV_SECRET)
+
+    monkeypatch.setattr(w.service, "tick", broken)
+    loop = asyncio.create_task(w.service.run())
+    await asyncio.wait_for(logged.wait(), 5)
+    await asyncio.sleep(0)
+    loop.cancel()
+    await asyncio.gather(loop, return_exceptions=True)
+    assert "schedule failed" in caplog.text
+    assert PORTAINER_ENV_SECRET not in caplog.text, "an error's message is in the log"
 
 
 async def test_two_backups_of_an_instance_are_spaced(make: MakeWorld) -> None:
