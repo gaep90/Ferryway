@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.backup import model as bm
+from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, OperationStatus
 from ferryway_central.db.models_operations import BackupCopy, CopyKind, CopyStatus
 from ferryway_central.migration import model as m
@@ -81,6 +82,41 @@ def data_copy(
         migration_id=op.migration_id,
         hot=not cold,
     )
+
+
+async def final_full_check(
+    db: AsyncSession, last: BackupCopy | None, hot: BackupCopy | None, *, option: bool
+) -> str | None:
+    """Why the final copy reads every file with the stack stopped; None: it may start from
+    ``last``, the newest copy made with the stack stopped (docs/dev/phase2-central-design.md,
+    point 38). The rules are those of every backup, whose first pass compares the files with
+    its parent: here the first pass is ``hot``, the hot pre-copy, when there is one.
+
+    Without it ``last`` counts only if its own operation read or compared every file. Either
+    way nothing says what changed since: the same is accepted in a backup, whose first pass may
+    last :data:`.model.PRECOPY_FRESH`, so older than that it is not compared."""
+    if option:
+        return "option"
+    if last is None:
+        return "first_copy"
+    seen, at = False, last.snapshot_time or last.created_at
+    if hot is not None:
+        op = await db.get(Operation, hot.operation_id) if hot.operation_id else None
+        if op is not None and (op.params or {}).get("parent_snapshot_id") == last.data_snapshot_id:
+            found = ((op.result or {}).get("copy") or {}).get("full_check_reason")
+            if op.status != OperationStatus.SUCCEEDED.value or found is None:
+                return "not_compared"
+            if found:
+                return "hidden_change" if found == "hidden_change" else "check_failed"
+            seen, at = True, hot.snapshot_time or hot.created_at
+    if not seen:
+        op = await db.get(Operation, last.operation_id) if last.operation_id else None
+        result = (op.result if op is not None else None) or {}
+        if op is not None and op.type == m.TYPE_COPY:
+            seen = "full_check" in (op.params or {})  # a final copy made by these rules
+        else:
+            seen = bool(result.get("hot") or result.get("full_check"))
+    return None if seen and utcnow() - at <= m.PRECOPY_FRESH else "not_compared"
 
 
 async def lacking(db: AsyncSession, copy: BackupCopy, items: list[dict[str, Any]]) -> list[str]:

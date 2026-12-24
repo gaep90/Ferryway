@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select, update
 from starlette.testclient import WebSocketTestSession
 
+from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Operation, PortainerInstance, PortainerMatch
 from ferryway_central.migration import model as mm
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
@@ -53,8 +54,6 @@ def link_portainer(client: TestClient, *node_ids: str) -> UUID:
     runtime.portainer.trigger = lambda: None  # type: ignore[union-attr,method-assign]
 
     async def go() -> UUID:
-        from ferryway_central.clock import utcnow
-
         keys = runtime.keys
         assert keys is not None
         async with runtime.session_factory() as db:
@@ -209,7 +208,7 @@ def copy_answer(op: pb.Operation) -> pb.OperationResult:
                 failure=pb.BACKUP_FAILURE_NONE,
                 complete=True,
                 summary=pb.BackupResticSummary(
-                    backup_end="2026-12-16T10:00:00Z", total_bytes_processed=3000
+                    backup_end=utcnow().isoformat(), total_bytes_processed=3000
                 ),
             ),
         ),

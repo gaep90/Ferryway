@@ -897,9 +897,9 @@ message StackStopParams {
   bool set_restart_policy_no = 4;     // SET_NO before the first stop, previous policies journaled
   uint32 hold_idle_timeout_s = 5;     // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
   uint32 timeout_s = 6;               // stop phase: 0 = 600
-  // RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
-  // fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
-  // False (a restore's or a migration's own stop): a stop that fails or is cancelled is undone,
+  // RELOCATE only: the stack must not run here any more (a remnant found running again, the undo
+  // of a migration on the new node). Whatever fails or interrupts this stop, the agent starts
+  // nothing again and the hold stays "held". False (the stop before a move): a stop that fails or is cancelled is undone,
   // one cut by an agent or node restart is finished.
   bool keep_stopped = 7;
 }
@@ -1217,9 +1217,12 @@ enum MigrationCopyMode {
 }
 
 message MigrationCopyParams {
-  // Stack, items, repository, parent as for a backup. FINAL: downtime_limit_s is the time left
-  // of the stack's downtime limit (the central counts it from the stop); past it the copy is
-  // cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. HOT ignores it; health_timeout_s is unused.
+  // Stack, items, repository as for a backup. HOT reads every file and compares it with the
+  // parent, the last copy made with the stack stopped: full_check_reason of its result is why the
+  // final copy must read everything, "" when it may start from that parent. FINAL starts from the
+  // parent, or reads everything when it is "" or full_check is set. downtime_limit_s, FINAL only,
+  // is the time left of the stack's downtime limit (the central counts it from the stop); past it
+  // the copy is cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. health_timeout_s is unused.
   BackupParams backup = 1;
   MigrationCopyMode mode = 2;
   string hold_operation_id = 3;            // FINAL only

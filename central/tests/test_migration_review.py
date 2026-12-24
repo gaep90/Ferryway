@@ -26,7 +26,14 @@ from ferryway_central.migration.service import MigrationService
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests.arrival_fixtures import Arrival
-from tests.migration_fixtures import REFS, arrival_check, export_answer, snap, source_check
+from tests.migration_fixtures import (
+    REFS,
+    arrival_check,
+    copy_answer,
+    export_answer,
+    snap,
+    source_check,
+)
 from tests.migration_seed import DATA, KEY, VOLUME, go_on, seed, seed_running
 from tests.restore_fixtures import default_answer, ok
 from tests.stage4 import WORKDIR
@@ -232,7 +239,54 @@ def test_the_final_copy_never_starts_from_the_hot_one(env: Env, earlier: bool) -
             pb.MIGRATION_COPY_MODE_HOT,
             pb.MIGRATION_COPY_MODE_FINAL,
         ]
-        assert [c.backup.parent_snapshot_id for c in copies] == ["", last if earlier else ""]
+        parent = last if earlier else ""
+        # The hot copy reads everything anyway: the parent is what it compares its files with.
+        assert [c.backup.parent_snapshot_id for c in copies] == [parent, parent]
+        assert [c.backup.full_check for c in copies] == [False, False]
+        assert env.get(mid)["final_full_check"] == (None if earlier else "first_copy")
+
+
+@pytest.mark.parametrize(
+    ("option", "found", "reason"),
+    [
+        (True, "", "option"),
+        (False, "hidden_change", "hidden_change"),
+        (False, "check_failed", "check_failed"),
+    ],
+)
+def test_the_final_copy_reads_everything_like_a_backup(
+    env: Env, option: bool, found: str, reason: str
+) -> None:
+    """The rules of every backup (owner, 23 Dec): the stack's option, a file the hot copy found
+    changed without a sign, a comparison that failed. The page says it before the switch."""
+
+    def answer(op: pb.Operation) -> pb.OperationResult:
+        out = copy_answer(op)
+        if op.migration_copy.mode == pb.MIGRATION_COPY_MODE_HOT:
+            out.migration_copy.copy.full_check_reason = found
+        return out
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack, a={"migration.copy": answer})
+        set_stack(env, database=False, manifest_items=[{"kind": "volume", "name": VOLUME}])
+
+        async def set_option() -> None:
+            async with runtime_of(env.client).session_factory() as db:
+                await db.execute(update(Stack).where(Stack.key == KEY).values(full_check=option))
+                await db.commit()
+
+        call(env.client, set_option)
+        mid = first(env, n)
+        accept_all(env, mid)
+        assert precopy(env, n, mid) == "precopied", env.get(mid)["failure_reason"]
+        assert env.get(mid)["final_full_check"] == reason
+        accept_all(env, mid)
+        r = env.client.post(f"{URL}/{mid}/switch", json={"name": "example"}, headers=env.up())
+        assert r.status_code == 202, r.text
+        pump(n.agents, lambda: ended(env, mid), 40)
+        final = n.a.of_type("migration.copy")[-1].migration_copy
+        assert final.mode == pb.MIGRATION_COPY_MODE_FINAL
+        assert (final.backup.full_check, final.backup.parent_snapshot_id) == (True, "")
 
 
 # --- what an image.export may claim (F25) -------------------------------------------------------

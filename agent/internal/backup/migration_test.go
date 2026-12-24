@@ -68,7 +68,7 @@ func TestMigrationCopyHot(t *testing.T) {
 	}
 	args := strings.Join(e.copyArgs(), " ")
 	if !strings.Contains(args, "fw-kind=data,fw-node="+testNodeID+",fw-copy=precopy,fw-migration="+testMigrationID) ||
-		!strings.Contains(args, "--parent "+parentID) {
+		!strings.Contains(args, "--force") {
 		t.Fatalf("copy args %s", args)
 	}
 	// The result is resent as restore_result (P26), the entry is the backup executor's.
@@ -178,6 +178,46 @@ func TestMigrationCopyAlwaysNamesItsReference(t *testing.T) {
 			if got := r.GetMigrationCopy().GetCopy().GetFullCheckReason(); got != c.reason {
 				t.Fatalf("reason %q, want %q", got, c.reason)
 			}
+		})
+	}
+}
+
+// The hot copy of a migration is the first pass of its final copy: it reads every file and says
+// whether one changed since the parent without a sign restic would see. The final copy is another
+// operation, so the central reads the answer and asks for the full reading.
+func TestMigrationHotCopyLooksForHiddenChanges(t *testing.T) {
+	const f = `/data/volumes/wa6-demo-data/x`
+	node := func(ctime string) string {
+		return `{"message_type":"node","type":"file","path":"` + f + `","size":10,"mtime":"2026-12-01T10:00:00Z","ctime":"` + ctime + `","inode":7}`
+	}
+	changed := []string{`{"message_type":"change","path":"` + f + `","modifier":"M"}`, `{"message_type":"statistics"}`}
+	same := map[string][]string{parentID: {node("2026-12-01T10:00:00Z")}, snapID: {node("2026-12-01T10:00:00Z")}}
+	moved := map[string][]string{parentID: {node("2026-12-01T10:00:00Z")}, snapID: {node("2026-12-02T10:00:00Z")}}
+	for name, c := range map[string]struct {
+		rs     restic
+		reason string
+	}{
+		"touched files only":     {restic{diff: changed, ls: moved}, ""},
+		"changed without a sign": {restic{diff: changed, ls: same}, fullHiddenChange},
+		"comparison failed":      {restic{diffExit: 1}, fullCheckFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFakeStack()
+			e.script = c.rs.script
+			h := newHarness(t, e)
+			h.ex.Handle(migOp("op-hot", hot, "", params()), h.send)
+			r := h.result("op-hot")
+			copy := r.GetMigrationCopy().GetCopy()
+			if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || copy.GetSnapshotId() != snapID {
+				t.Fatalf("got %v", r)
+			}
+			if args := h.service(isCold).spec.Cmd; !slices.Contains(args, "--force") || slices.Contains(args, "--parent") {
+				t.Errorf("the hot copy must read every file: %v", args)
+			}
+			if got := copy.GetFullCheckReason(); got != c.reason {
+				t.Errorf("reason %q, want %q", got, c.reason)
+			}
+			h.untouched()
 		})
 	}
 }

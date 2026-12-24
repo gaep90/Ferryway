@@ -152,8 +152,7 @@ async def next_step(svc: "MigrationService", mid: UUID, step: str) -> bool:
         copy_id = bag.get("return_copy_id")
         copy = await db.get(BackupCopy, UUID(str(copy_id))) if copy_id else None
         repo = await svc._repository(db, mig.stack_id)
-        newest = await svc._newest_copy(db, mig.stack_id, repo, hot_ok=False)
-        parent_snapshot = newest.data_snapshot_id if newest is not None else ""
+        parent_snapshot, full = await svc._final_reference(db, mig.stack_id, repo)
     if bag.get("way_back"):
         return await _way_next(svc, mid)
     if step == "stop_new":
@@ -173,6 +172,7 @@ async def next_step(svc: "MigrationService", mid: UUID, step: str) -> bool:
             mid,
             mode="final",
             parent_snapshot=parent_snapshot,
+            full_check=full,
             limit_s=max(60, left),
             node_id=target,
             hold_id=str(bag.get("return_stop") or ""),

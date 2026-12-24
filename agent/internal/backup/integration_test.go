@@ -433,9 +433,12 @@ func TestIntegrationBackup(t *testing.T) {
 		return ins.Container.State.StartedAt
 	}
 	before := startedAt("fw-bit-db")
+	// It reads every file and compares them with the last copy.
+	p.ParentSnapshotId = r2.GetBackup().GetSnapshotId()
 	ex.Handle(mop("0193a1b2-0000-7000-8000-00000000it15", agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_HOT, ""), it.send)
 	rh := it.result("0193a1b2-0000-7000-8000-00000000it15")
 	if rh.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || rh.GetMigrationCopy().GetCopy().GetSnapshotId() == "" ||
+		rh.GetMigrationCopy().GetCopy().GetSummary().GetFilesUnmodified() != 0 || rh.GetMigrationCopy().GetCopy().GetFullCheckReason() != "" ||
 		startedAt("fw-bit-db") != before || !it.running("fw-bit-app") {
 		t.Fatalf("hot copy %v\nlog:\n%s", rh, it.logText(rh.GetOperationId()))
 	}

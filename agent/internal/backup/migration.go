@@ -22,8 +22,11 @@ import (
 //     used). downtime_limit_s is the time left of the stack's limit; past it the copy is
 //     interrupted (BACKUP_FAILURE_DOWNTIME_LIMIT) and the stack stays stopped.
 //
-// Both name their reference, like a backup: the parent the central gives (never a hot snapshot,
-// hot.go) or --force. Without either restic would pick the newest snapshot of the node by itself.
+// The two are the two passes of a backup (hot.go), in two operations. HOT reads every file
+// (--force) and compares what it read with the parent the central gives: the result's
+// full_check_reason says what the final copy must do. FINAL names that parent (never a hot
+// snapshot), or reads every file when the central gives none or asks for it (full_check): without
+// either restic would pick the newest snapshot of the node by itself.
 //
 // Neither mode ever stops or starts a container, also after an agent restart (Recover).
 

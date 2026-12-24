@@ -2052,7 +2052,12 @@ class MigrationService(ChildLifecycle):
                 except StorageError as err:
                     log.info("migration %s: repository not ready (%s)", mid, err.code)
                     return await self._fail(mid, "precopy_failed")
-            await self._copy_child(mid, mode="hot")
+            # It reads every file and compares them with the parent of the final copy.
+            async with self.runtime.session_factory() as db:
+                last = await self._newest_copy(db, stack.id, repo, hot_ok=False)
+            await self._copy_child(
+                mid, mode="hot", parent_snapshot=last.data_snapshot_id if last else ""
+            )
             return False
         if step == "data":
             if source_copy is None or state.get("data_sent"):
@@ -2105,6 +2110,38 @@ class MigrationService(ChildLifecycle):
             return await self._precopy_close(mid)
         return False
 
+    async def _final_reference(
+        self,
+        db: AsyncSession,
+        stack_id: UUID,
+        repo: Repository | None,
+        source_copy_id: UUID | None = None,
+    ) -> tuple[str, str | None]:
+        """What a copy made under the hold starts from: the parent snapshot, or "" and why every
+        file is read (:func:`.copies.final_full_check`)."""
+        stack = await db.get(Stack, stack_id)
+        last = await self._newest_copy(db, stack_id, repo, hot_ok=False)
+        source = await db.get(BackupCopy, source_copy_id) if source_copy_id else None
+        full = await mc.final_full_check(
+            db,
+            last,
+            source if source is not None and source.hot else None,
+            option=bool(stack is not None and stack.full_check),
+        )
+        return (last.data_snapshot_id if last is not None and full is None else ""), full
+
+    async def _final_full_check(self, db: AsyncSession, mig: StackMigration) -> str | None:
+        """For the page: why the switch's copy will read (or read) every file with the stack
+        stopped. None before the pre-copy too, which may change it."""
+        bag = mig.result or {}
+        if mig.state in (S.PRECOPIED.value, S.SWITCH_CHECKING.value, S.ROLLED_BACK.value):
+            if not bag.get("precopy"):
+                return None
+            repo = await self._repository(db, mig.stack_id)
+            return (await self._final_reference(db, mig.stack_id, repo, mig.source_copy_id))[1]
+        found: str | None = bag.get("final_full_check")
+        return found
+
     async def _choose_source(self, mid: UUID, repo: Repository | None, has_db: bool) -> UUID | None:
         """Design point 7: the newest live data copy, younger than 24 h and with every volume
         and folder in it, or for a database stack any (never a hot one); None: a copy must be
@@ -2130,6 +2167,7 @@ class MigrationService(ChildLifecycle):
         *,
         mode: str,
         parent_snapshot: str = "",
+        full_check: str | None = None,
         limit_s: int = 0,
         node_id: UUID | None = None,
         hold_id: str | None = None,
@@ -2169,6 +2207,7 @@ class MigrationService(ChildLifecycle):
                 "binds": [i["source"] for i in items if i["kind"] == "bind"],
                 "containers": containers,
                 "parent_snapshot_id": parent_snapshot,
+                "full_check": full_check,
                 "downtime_limit_s": limit_s,
                 "health_timeout_s": health,
                 "hold_operation_id": hold_id if mode == "final" else "",
@@ -2452,12 +2491,16 @@ class MigrationService(ChildLifecycle):
                     return await self._fail(mid, "items_changed", step="definition")
                 repo = await self._repository(db, mig2.stack_id)
                 # Never the hot pre-copy: a write through a memory map may leave a file's dates as
-                # they were, and restic would keep the content it read while the stack ran. With
-                # no copy made with the stack stopped the node reads every file.
-                newest = await self._newest_copy(db, mig2.stack_id, repo, hot_ok=False)
-                parent_snap = newest.data_snapshot_id if newest is not None else ""
+                # they were, and restic would keep the content it read while the stack ran.
+                parent_snap, full = await self._final_reference(
+                    db, mig2.stack_id, repo, mig2.source_copy_id
+                )
                 await self._goto(db, mig2, "updates", done="definition")
-                mig2.result = {**(mig2.result or {}), "final_parent": parent_snap}
+                mig2.result = {
+                    **(mig2.result or {}),
+                    "final_parent": parent_snap,
+                    "final_full_check": full,
+                }
                 await db.commit()
             return True
         if step == "updates":
@@ -2490,6 +2533,7 @@ class MigrationService(ChildLifecycle):
                 mid,
                 mode="final",
                 parent_snapshot=str(state.get("final_parent") or ""),
+                full_check=state.get("final_full_check"),
                 limit_s=max(60, left),
             )
             return False
@@ -4403,6 +4447,8 @@ class MigrationService(ChildLifecycle):
                         parent_snapshot_id=str(params.get("parent_snapshot_id") or ""),
                         downtime_limit_s=int(params.get("downtime_limit_s") or 0),
                         health_timeout_s=int(params.get("health_timeout_s") or 0),
+                        # Why is the central's to say: the node reports "option".
+                        full_check=params.get("full_check") not in (None, "first_copy"),
                     ),
                     mode=pb.MIGRATION_COPY_MODE_FINAL
                     if params.get("mode") == "final"
@@ -5068,6 +5114,12 @@ class MigrationService(ChildLifecycle):
 
     async def detail(self, mid: UUID, *, admin: bool) -> dict[str, Any]:
         async with read_session(self.runtime.session_factory) as db:
+            stack_id = await db.scalar(
+                select(StackMigration.stack_id).where(StackMigration.id == mid)
+            )
+        if stack_id is not None and stack_id not in self._repo_ids:  # after a restart
+            await self._repo_id(stack_id)
+        async with read_session(self.runtime.session_factory) as db:
             mig = await db.get(StackMigration, mid)
             if mig is None:
                 raise MigrationRefusedError("migration not found", code="not_found", status=404)
@@ -5160,6 +5212,7 @@ class MigrationService(ChildLifecycle):
                         if k not in ("definition_version_id", "items")
                     }
                     or None,
+                    "final_full_check": await self._final_full_check(db, mig),
                     "operation_id": str(parent.id) if parent is not None else None,
                     "steps": steps,
                     "children": children,

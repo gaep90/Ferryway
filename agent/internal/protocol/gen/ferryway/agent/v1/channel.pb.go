@@ -7749,9 +7749,9 @@ type StackStopParams struct {
 	SetRestartPolicyNo bool                   `protobuf:"varint,4,opt,name=set_restart_policy_no,json=setRestartPolicyNo,proto3" json:"set_restart_policy_no,omitempty"` // SET_NO before the first stop, previous policies journaled
 	HoldIdleTimeoutS   uint32                 `protobuf:"varint,5,opt,name=hold_idle_timeout_s,json=holdIdleTimeoutS,proto3" json:"hold_idle_timeout_s,omitempty"`       // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
 	TimeoutS           uint32                 `protobuf:"varint,6,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"`                                   // stop phase: 0 = 600
-	// RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
-	// fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
-	// False (a restore's or a migration's own stop): a stop that fails or is cancelled is undone,
+	// RELOCATE only: the stack must not run here any more (a remnant found running again, the undo
+	// of a migration on the new node). Whatever fails or interrupts this stop, the agent starts
+	// nothing again and the hold stays "held". False (the stop before a move): a stop that fails or is cancelled is undone,
 	// one cut by an agent or node restart is finished.
 	KeepStopped   bool `protobuf:"varint,7,opt,name=keep_stopped,json=keepStopped,proto3" json:"keep_stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -9537,9 +9537,12 @@ func (x *MigrationCheckResult) GetHostView() bool {
 
 type MigrationCopyParams struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Stack, items, repository, parent as for a backup. FINAL: downtime_limit_s is the time left
-	// of the stack's downtime limit (the central counts it from the stop); past it the copy is
-	// cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. HOT ignores it; health_timeout_s is unused.
+	// Stack, items, repository as for a backup. HOT reads every file and compares it with the
+	// parent, the last copy made with the stack stopped: full_check_reason of its result is why the
+	// final copy must read everything, "" when it may start from that parent. FINAL starts from the
+	// parent, or reads everything when it is "" or full_check is set. downtime_limit_s, FINAL only,
+	// is the time left of the stack's downtime limit (the central counts it from the stop); past it
+	// the copy is cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. health_timeout_s is unused.
 	Backup          *BackupParams     `protobuf:"bytes,1,opt,name=backup,proto3" json:"backup,omitempty"`
 	Mode            MigrationCopyMode `protobuf:"varint,2,opt,name=mode,proto3,enum=ferryway.agent.v1.MigrationCopyMode" json:"mode,omitempty"`
 	HoldOperationId string            `protobuf:"bytes,3,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"` // FINAL only

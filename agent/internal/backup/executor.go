@@ -959,7 +959,8 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	_ = e.save(r) // startService saves again and stops on failure
 	e.step(r, StepCopy, StepRunning, "")
 	args := e.backupArgs(r, "data")
-	if r.entry.FullCheck == "" {
+	hot := r.mig != nil && !r.mig.final()
+	if r.entry.FullCheck == "" && !hot {
 		args = append(args, "--parent", r.p.GetParentSnapshotId())
 	} else {
 		args = append(args, "--force")
@@ -985,6 +986,9 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 			r.warnings = append(r.warnings, "copy_incomplete")
 		}
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "%s", msg)
+		if hot && r.entry.FullCheck == "" {
+			r.entry.FullCheck = e.compareWithParent(r, rec.SnapshotID)
+		}
 		e.step(r, StepCopy, StepDone, "")
 		return 0, ""
 	case p.interrupted:

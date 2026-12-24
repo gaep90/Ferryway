@@ -198,8 +198,8 @@ and is repeated under "Owner questions".
 8. **The final cold copy is incremental on the last copy made with the stack stopped** (changed on
    23 Dec: it was the pre-copy, hot or cold). A hot snapshot is never a parent: a write through a
    memory map may leave a file's dates as they were, and restic would keep the content it read
-   while the stack ran (STATUS.md, "Two-pass backup"). With no such copy the node reads every file
-   (`--force`): only differences are uploaded, but the stack is down for the whole reading.
+   while the stack ran (STATUS.md, "Two-pass backup"). When point 38 says so the node reads every
+   file (`--force`): only differences are uploaded, but the stack is down for the whole reading.
 9. **Definition used for the new stack.** The switch requests a definition read on the old node
    before the stop (C0). The final copy points to that definition version (stage 6 metadata), and
    phase C creates the stack from it. If its signature differs from the definition version the
@@ -480,6 +480,23 @@ and is repeated under "Owner questions".
     (the newest live data snapshot of the stack, never a hot one: point 8), checked live in the
     same transaction. The stage
     6 probe refuses a parent that is gone, and that refusal would come after the stop.
+
+    **When it reads every file** (owner's rule of 23 Dec: every copy of every stack is as safe as
+    a backup; `migration/copies.py`, `final_full_check`; shown before the switch as
+    `final_full_check` of the migration). First match:
+    1. `option`: the stack's "Read everything again while stopped".
+    2. `first_copy`: no live copy made with the stack stopped.
+    3. The hot pre-copy, which reads every file, compared them with this same parent (the agent's
+       code of the two-pass backup): `hidden_change` or `check_failed` when it says so.
+    4. No such comparison (a database stack, a recent backup used as pre-copy, a newer backup, the
+       way back): the parent counts by itself only when its own operation compared or read every
+       file. A backup of an agent without the first pass did not: `not_compared`.
+    5. That check (the hot pre-copy, or the parent) is older than 24 h: `not_compared`. A backup
+       accepts what changes without a sign between its first pass and the stop, and that pass may
+       last 24 h; a migration may wait for weeks. A new pre-copy or a backup removes the reason.
+
+    The agent only gets `full_check`; the central keeps the reason (the node reports `option`).
+    The way back follows the same rules with no hot pre-copy of its own.
 
 ## Lifecycle
 

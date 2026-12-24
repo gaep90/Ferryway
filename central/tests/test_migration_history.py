@@ -14,10 +14,12 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ferryway_central.backup.service import ORPHAN_ADOPTED, ORPHAN_HOT, BackupService
+from ferryway_central.clock import utcnow
 from ferryway_central.db.models import AuditEntry, Component, Operation
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_operations import BackupCopy, OperationLog, OperationStep
+from ferryway_central.migration import copies as mc
 from ferryway_central.migration.service import MigrationService
 from tests.maintenance_fixtures import FakeAccess, World, add_copy, hexid, make_world
 from tests.stage6 import RecordingAlerts
@@ -193,6 +195,75 @@ async def test_the_two_kinds_of_hot_snapshot_are_told_apart(world: World) -> Non
     await backups.close()
     [copy] = (await copies(world)).values()
     assert (copy.data_snapshot_id, copy.hot, copy.migration_id) == (HOT, True, mid)
+
+
+async def _backup(world: World, age: timedelta, seed: int, **result: Any) -> BackupCopy:
+    copy_id, op_id = await add_copy(world, utcnow() - age, data_id=hexid(seed, "b"))
+    async with world.sessions() as db:
+        op = await db.get(Operation, op_id)
+        copy = await db.get(BackupCopy, copy_id)
+        assert op is not None and copy is not None
+        op.result = {"outcome": "succeeded", "hot": None, "full_check": None, **result}
+        await db.commit()
+        return copy
+
+
+async def _hot(world: World, mid: UUID, age: timedelta, parent: str, found: str) -> BackupCopy:
+    op_id = await operation(
+        world,
+        mid,
+        "migration.copy",
+        params={**params(world, "hot"), "parent_snapshot_id": parent},
+        result=copy_result(HOT, full_check_reason=found),
+    )
+    async with world.sessions() as db:
+        op = await db.get(Operation, op_id)
+        assert op is not None
+        copy = mc.data_copy(op, world.repository_id, HOT, utcnow() - age)
+        db.add(copy)
+        await db.commit()
+        return copy
+
+
+HOUR, OLD = timedelta(hours=1), timedelta(hours=25)
+READ = {"hot": {"total_bytes_processed": 1}}
+
+
+@pytest.mark.parametrize(
+    ("last", "hot", "reason"),
+    [
+        # The hot copy compared its files with the last copy, not long ago.
+        ((3 * OLD, {}), (HOUR, True, ""), None),
+        ((3 * OLD, {}), (OLD, True, ""), "not_compared"),
+        # What it found stays true however old it is.
+        ((3 * OLD, {}), (OLD, True, "hidden_change"), "hidden_change"),
+        ((3 * OLD, {}), (HOUR, True, "check_failed"), "check_failed"),
+        # A newer copy than the one it compared with: only what that backup checked counts.
+        ((HOUR, READ), (HOUR, False, ""), None),
+        ((HOUR, {}), (HOUR, False, ""), "not_compared"),
+        # No hot copy: a database stack, a recent backup, the way back.
+        ((HOUR, READ), None, None),
+        ((HOUR, {"full_check": "first_copy"}), None, None),
+        ((HOUR, {}), None, "not_compared"),
+        ((OLD, READ), None, "not_compared"),
+        (None, None, "first_copy"),
+    ],
+)
+async def test_when_the_final_copy_may_start_from_the_last_one(
+    world: World,
+    last: tuple[timedelta, dict[str, Any]] | None,
+    hot: tuple[timedelta, bool, str] | None,
+    reason: str | None,
+) -> None:
+    mid = await migration(world, "precopied")
+    copy = await _backup(world, last[0], 1, **last[1]) if last else None
+    pre = None
+    if hot is not None and copy is not None:
+        age, same, found = hot
+        pre = await _hot(world, mid, age, copy.data_snapshot_id if same else HOT, found)
+    async with world.sessions() as db:
+        assert await mc.final_full_check(db, copy, pre, option=False) == reason
+        assert await mc.final_full_check(db, copy, pre, option=True) == "option"
 
 
 async def test_snapshots_of_a_running_migration_step_wait_for_its_result(world: World) -> None:
