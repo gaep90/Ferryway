@@ -154,6 +154,11 @@ of 1,838 (another one), all a wait that ran out, 6 of the 7 while a test connect
   node's version. It depends on when the new node's inventory arrives. Fixed: the pre-copy reads the definition
   first, as the switch does (test seen failing in that order). The message now says to make the pre-copy again:
   the checks alone did not help.
+- **Last round on `09bfd57` (26 Dec), all green:** web 548 passed; migration and engine tests on SQLite with
+  restic 250 passed, 1 skipped; on PostgreSQL 248 passed, 3 skipped; `FW_E2E_PART=migration` on 2.45.5 in 37 minutes.
+  Before it, with the same fixes: migration and portainer-backup on 2.39.9, recovery on 2.45.5; portainer-backup
+  on 2.45.5 was green one commit earlier (`9a52349`). **Not done:** the whole suites and one single full e2e after the last
+  two fixes; they ran whole on `1d2b8ef`. What is left is the merge into `main`, which waits for the owner.
 - **Not known:** which task kept the database for 5 s. The log now names it and says for how long, and
   every e2e run prints those lines.
 - `test_a_waiting_transaction_is_not_starved` also counted the time to open a connection, which comes
