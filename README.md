@@ -13,7 +13,7 @@ Self-hosted, with one web interface. Compose projects, Portainer stacks and stan
 > **Pre-release.** There is no published version yet. Do not trust Ferryway with data you cannot
 > afford to lose, and keep another backup.
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp"><img alt="The Overview page: which stacks have a recent copy, what needs attention, the last 14 days" src="docs/images/overview-light.webp"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp"><img alt="The Overview page: every stack with its health, last copy, last 14 days and next copy" src="docs/images/overview-light.webp"></picture>
 
 <div align="center"><sub>The Overview, with sample data.</sub></div>
 
@@ -88,52 +88,28 @@ sign-in, with an audit log. The interface is in English and Italian.
 
 ## How a backup runs
 
-```mermaid
-flowchart LR
-    A["<b>First pass</b><br/>stack on"] --> B["<b>Stop</b>"]
-    B --> C["<b>Copy</b><br/>only what changed"]
-    C --> D["<b>Start</b><br/>in every case"]
-    D --> E["<b>Health check</b>"]
-    classDef on fill:#0b5cad,stroke:#0b5cad,color:#ffffff
-    classDef off fill:#fcefdc,stroke:#a35c00,color:#12202f
-    class A,D,E on
-    class B,C off
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/backup-dark-phone.webp">
+  <source media="(max-width: 600px)" srcset="docs/images/backup-light-phone.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/backup-dark.webp">
+  <img alt="The common way keeps the stack stopped for the whole copy. Ferryway copies everything new while the stack is on, then stops it only to send the files that changed meanwhile." src="docs/images/backup-light.webp">
+</picture>
 
-Blue: the stack is on. Orange: the stack is stopped. How long the stop lasts depends on how much
-changed; some cases, such as the first copy on a destination, read everything again while stopped.
-[When and why](docs/manual/backups-and-rounds.md#what-is-read-again-while-the-stack-is-stopped).
+The copy you restore is always taken with the stack stopped, databases included. How long the stop
+lasts depends on how much changed. Some cases, such as the first copy on a destination, read
+everything again while stopped: [when and why](docs/manual/backups-and-rounds.md#what-is-read-again-while-the-stack-is-stopped).
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-    subgraph N["Your Docker nodes"]
-        A1["Agent + restic"]
-        A2["Agent + restic"]
-    end
-    subgraph C["Central, on its own machine"]
-        P["Agent port 8443<br/>mutual TLS"]
-        W["Web interface and API<br/>port 8080"]
-        R["rclone<br/>append-only"]
-    end
-    subgraph D["Your destinations"]
-        S["Folder or NFS · SMB<br/>SFTP · FTP · S3"]
-    end
-    A1 --> P
-    A2 --> P
-    P -- commands --> W
-    P -- encrypted data --> R
-    R --> S
-    classDef blue fill:#0b5cad,stroke:#0b5cad,color:#ffffff
-    class A1,A2,P,W,R,S blue
-    classDef area fill:transparent,stroke:#8193a7
-    class N,C,D area
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/architecture-dark-phone.webp">
+  <source media="(max-width: 600px)" srcset="docs/images/architecture-light-phone.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.webp">
+  <img alt="Agents on the Docker nodes encrypt the data and send it to the central over mutual TLS. The central writes it to your destinations; a node can add copies, never delete them." src="docs/images/architecture-light.webp">
+</picture>
 
 - **Nodes open the connection, never the central.** No inbound port on the nodes.
 - **An agent runs a closed list of operations:** no shell and no free Docker command.
-- **Only the central knows the destination credentials.**
 - **A master key, shown once at installation, protects every secret and repository.** Without it
   nobody can read the backups: keep it outside Ferryway.
 
