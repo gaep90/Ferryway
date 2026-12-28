@@ -46,6 +46,9 @@ const (
 	// ActionComposeConfig reads the project model (Compose config) and returns only the
 	// settings the host-access rule needs: never values.
 	ActionComposeConfig = "compose-config"
+	// ActionTest checks the free space, restores with --verify and counts what is there
+	// (restore.test).
+	ActionTest = "test"
 )
 
 // HostRoot is where the probe mounts the host's root directory, read-only, to resolve
@@ -67,6 +70,8 @@ const (
 	HErrCompose        = "compose_failed"
 	HErrTooLarge       = "too_large"
 	HErrInterrupted    = "interrupted"
+	HErrNoSpace        = "no_space"
+	HErrCount          = "count_failed"
 )
 
 // Limits.
@@ -112,6 +117,7 @@ type HelperRequest struct {
 	Source        string      `json:"source,omitempty"` // path inside the snapshot
 	Target        string      `json:"target,omitempty"` // mount point inside the container
 	AllowNonEmpty bool        `json:"allow_non_empty,omitempty"`
+	Bytes         uint64      `json:"bytes,omitempty"` // test: size of the source, for the free space check
 	Probe         []string    `json:"probe,omitempty"`
 	Paths         []string    `json:"paths,omitempty"`   // probe: host paths to resolve under HostRoot
 	Sources       []string    `json:"sources,omitempty"` // sources: paths inside the snapshot
@@ -188,6 +194,7 @@ type HelperResult struct {
 	Differ      []string            `json:"differ,omitempty"`
 	Paths       map[string]PathInfo `json:"paths,omitempty"`
 	Config      *ComposeModel       `json:"config,omitempty"`
+	Counts      *TreeCounts         `json:"counts,omitempty"`
 	// ResticErrors are restic's own fatal messages (paths and codes, no secrets: restic
 	// never prints the password and masks URL credentials). Logged by the agent, never
 	// sent to the central.
@@ -250,6 +257,11 @@ func (h *helperRun) do(ctx context.Context) *HelperResult {
 			return &HelperResult{Error: HErrInvalid}
 		}
 		return h.restore(ctx)
+	case ActionTest:
+		if r.Repo == nil || !isAbsClean(r.Source) || !isAbsClean(r.Target) || !snapshotPattern.MatchString(r.Snapshot) || r.AllowNonEmpty {
+			return &HelperResult{Error: HErrInvalid}
+		}
+		return h.test(ctx)
 	case ActionDump:
 		if r.Repo == nil || !isAbsClean(r.DumpPath) || !snapshotPattern.MatchString(r.Snapshot) {
 			return &HelperResult{Error: HErrInvalid}
@@ -608,6 +620,9 @@ func (h *helperRun) restore(ctx context.Context) *HelperResult {
 	// root (spikes/stage0 C3, stage10 R1). Status and summary lines are forwarded.
 	res := &HelperResult{WasEmpty: empty}
 	args := append(slices.Clone(global), "restore", r.Snapshot+":"+r.Source, "--target", r.Target, "--delete")
+	if r.Action == ActionTest {
+		args = append(args, "--verify") // read the written files back
+	}
 	code, errs, err = h.resticRun(ctx, env, args, func(line []byte) error {
 		var m struct {
 			MessageType string `json:"message_type"`

@@ -24,6 +24,9 @@ func validateVolumeCreate(op *agentv1.Operation) error {
 	if !objectNamePattern.MatchString(p.GetName()) || len(p.GetName()) == 64 && isHex(p.GetName()) {
 		return invalid("invalid volume name") // anonymous (64-hex) names are never recreated
 	}
+	if strings.HasPrefix(p.GetName(), testVolumePrefix) {
+		return invalid("reserved volume name")
+	}
 	if d := p.GetDriver(); d != "" && !driverPattern.MatchString(d) {
 		return invalid("invalid volume driver")
 	}

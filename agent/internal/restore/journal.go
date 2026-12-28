@@ -249,6 +249,8 @@ func setTypedFailure(res *agentv1.OperationResult, opType string, code agentv1.R
 		res.TypedResult = &agentv1.OperationResult_RestoreStackRecreate{RestoreStackRecreate: &agentv1.RestoreStackRecreateResult{}}
 	case TypeStackCheck:
 		res.TypedResult = &agentv1.OperationResult_RestoreStackCheck{RestoreStackCheck: &agentv1.RestoreStackRecreateResult{}}
+	case TypeTest:
+		res.TypedResult = &agentv1.OperationResult_RestoreTest{RestoreTest: &agentv1.RestoreTestResult{}}
 	case TypeRestartPolicy:
 		res.TypedResult = &agentv1.OperationResult_RestoreRestartPolicy{RestoreRestartPolicy: &agentv1.RestoreRestartPolicyResult{}}
 	}
@@ -265,7 +267,8 @@ func (e *Executor) logOpen(id string, op *agentv1.Operation) {
 	}
 	var secrets []string
 	for _, r := range []*agentv1.RestoreRepository{op.GetRestoreData().GetRepository(), op.GetRestoreDataCheck().GetRepository(),
-		op.GetRestoreImagesCheck().GetRepository(), op.GetRestoreStackRecreate().GetRepository(), op.GetRestoreStackCheck().GetRepository()} {
+		op.GetRestoreImagesCheck().GetRepository(), op.GetRestoreStackRecreate().GetRepository(), op.GetRestoreStackCheck().GetRepository(),
+		op.GetRestoreTest().GetRepository()} {
 		if r.GetPassword() != "" {
 			secrets = append(secrets, r.GetPassword())
 		}

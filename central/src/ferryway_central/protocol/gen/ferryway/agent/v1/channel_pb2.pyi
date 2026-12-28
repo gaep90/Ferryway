@@ -142,6 +142,7 @@ class RestoreFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     RESTORE_FAILURE_UNSAFE_SETTING: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_TARGET_OUTSIDE_STACK: _ClassVar[RestoreFailure]
     RESTORE_FAILURE_STATE: _ClassVar[RestoreFailure]
+    RESTORE_FAILURE_NO_SPACE: _ClassVar[RestoreFailure]
 
 class RestoreItemKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -399,6 +400,7 @@ RESTORE_FAILURE_OWN_CONTAINER: RestoreFailure
 RESTORE_FAILURE_UNSAFE_SETTING: RestoreFailure
 RESTORE_FAILURE_TARGET_OUTSIDE_STACK: RestoreFailure
 RESTORE_FAILURE_STATE: RestoreFailure
+RESTORE_FAILURE_NO_SPACE: RestoreFailure
 RESTORE_ITEM_KIND_UNSPECIFIED: RestoreItemKind
 RESTORE_ITEM_KIND_VOLUME: RestoreItemKind
 RESTORE_ITEM_KIND_BIND: RestoreItemKind
@@ -678,7 +680,7 @@ class LogLine(_message.Message):
     def __init__(self, seq: _Optional[int] = ..., at_unix_ms: _Optional[int] = ..., level: _Optional[_Union[LogLevel, str]] = ..., text: _Optional[str] = ...) -> None: ...
 
 class OperationResult(_message.Message):
-    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
+    __slots__ = ("operation_id", "outcome", "detail", "payload", "inventory", "definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "restore_test", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     OUTCOME_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
@@ -696,6 +698,7 @@ class OperationResult(_message.Message):
     STACK_START_FIELD_NUMBER: _ClassVar[int]
     RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_TEST_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_SOURCE_CHECK_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_CHECK_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_COPY_FIELD_NUMBER: _ClassVar[int]
@@ -720,6 +723,7 @@ class OperationResult(_message.Message):
     stack_start: StackStartResult
     restore_data_check: RestoreDataResult
     restore_stack_check: RestoreStackRecreateResult
+    restore_test: RestoreTestResult
     migration_source_check: MigrationSourceCheckResult
     migration_check: MigrationCheckResult
     migration_copy: MigrationCopyResult
@@ -727,7 +731,7 @@ class OperationResult(_message.Message):
     image_import: ImageImportResult
     network_address_probe: NetworkAddressProbeResult
     stack_remove: StackRemoveResult
-    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopResult, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartResult, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckResult, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckResult, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyResult, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportResult, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportResult, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeResult, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveResult, _Mapping]] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., outcome: _Optional[_Union[OperationOutcome, str]] = ..., detail: _Optional[str] = ..., payload: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryResult, _Mapping]] = ..., definition: _Optional[_Union[DefinitionResult, _Mapping]] = ..., backup: _Optional[_Union[BackupResult, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateResult, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateResult, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckResult, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyResult, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopResult, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartResult, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataResult, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateResult, _Mapping]] = ..., restore_test: _Optional[_Union[RestoreTestResult, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckResult, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckResult, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyResult, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportResult, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportResult, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeResult, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveResult, _Mapping]] = ...) -> None: ...
 
 class Resync(_message.Message):
     __slots__ = ("entries",)
@@ -795,7 +799,7 @@ class Refused(_message.Message):
     def __init__(self, reason: _Optional[_Union[RefusedReason, str]] = ..., detail: _Optional[str] = ...) -> None: ...
 
 class Operation(_message.Message):
-    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
+    __slots__ = ("operation_id", "type", "deadline_unix_ms", "params", "inventory", "read_definition", "backup", "restore_volume_create", "restore_network_create", "restore_data", "restore_images_check", "restore_stack_recreate", "restore_restart_policy", "stack_stop", "stack_start", "restore_data_check", "restore_stack_check", "restore_test", "migration_source_check", "migration_check", "migration_copy", "image_export", "image_import", "network_address_probe", "stack_remove")
     OPERATION_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
     DEADLINE_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
@@ -813,6 +817,7 @@ class Operation(_message.Message):
     STACK_START_FIELD_NUMBER: _ClassVar[int]
     RESTORE_DATA_CHECK_FIELD_NUMBER: _ClassVar[int]
     RESTORE_STACK_CHECK_FIELD_NUMBER: _ClassVar[int]
+    RESTORE_TEST_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_SOURCE_CHECK_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_CHECK_FIELD_NUMBER: _ClassVar[int]
     MIGRATION_COPY_FIELD_NUMBER: _ClassVar[int]
@@ -837,6 +842,7 @@ class Operation(_message.Message):
     stack_start: StackStartParams
     restore_data_check: RestoreDataParams
     restore_stack_check: RestoreStackRecreateParams
+    restore_test: RestoreTestParams
     migration_source_check: MigrationSourceCheckParams
     migration_check: MigrationCheckParams
     migration_copy: MigrationCopyParams
@@ -844,7 +850,7 @@ class Operation(_message.Message):
     image_import: ImageImportParams
     network_address_probe: NetworkAddressProbeParams
     stack_remove: StackRemoveParams
-    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopParams, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartParams, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckParams, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckParams, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyParams, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportParams, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportParams, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeParams, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveParams, _Mapping]] = ...) -> None: ...
+    def __init__(self, operation_id: _Optional[str] = ..., type: _Optional[str] = ..., deadline_unix_ms: _Optional[int] = ..., params: _Optional[bytes] = ..., inventory: _Optional[_Union[InventoryParams, _Mapping]] = ..., read_definition: _Optional[_Union[ReadDefinitionParams, _Mapping]] = ..., backup: _Optional[_Union[BackupParams, _Mapping]] = ..., restore_volume_create: _Optional[_Union[RestoreVolumeCreateParams, _Mapping]] = ..., restore_network_create: _Optional[_Union[RestoreNetworkCreateParams, _Mapping]] = ..., restore_data: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_images_check: _Optional[_Union[RestoreImagesCheckParams, _Mapping]] = ..., restore_stack_recreate: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_restart_policy: _Optional[_Union[RestoreRestartPolicyParams, _Mapping]] = ..., stack_stop: _Optional[_Union[StackStopParams, _Mapping]] = ..., stack_start: _Optional[_Union[StackStartParams, _Mapping]] = ..., restore_data_check: _Optional[_Union[RestoreDataParams, _Mapping]] = ..., restore_stack_check: _Optional[_Union[RestoreStackRecreateParams, _Mapping]] = ..., restore_test: _Optional[_Union[RestoreTestParams, _Mapping]] = ..., migration_source_check: _Optional[_Union[MigrationSourceCheckParams, _Mapping]] = ..., migration_check: _Optional[_Union[MigrationCheckParams, _Mapping]] = ..., migration_copy: _Optional[_Union[MigrationCopyParams, _Mapping]] = ..., image_export: _Optional[_Union[ImageExportParams, _Mapping]] = ..., image_import: _Optional[_Union[ImageImportParams, _Mapping]] = ..., network_address_probe: _Optional[_Union[NetworkAddressProbeParams, _Mapping]] = ..., stack_remove: _Optional[_Union[StackRemoveParams, _Mapping]] = ...) -> None: ...
 
 class Cancel(_message.Message):
     __slots__ = ("operation_id",)
@@ -1454,6 +1460,62 @@ class RestoreDataResult(_message.Message):
     failure: RestoreFailure
     items: _containers.RepeatedCompositeFieldContainer[RestoreItemResult]
     def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., items: _Optional[_Iterable[_Union[RestoreItemResult, _Mapping]]] = ...) -> None: ...
+
+class RestoreTestItem(_message.Message):
+    __slots__ = ("kind", "source", "expected_bytes")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_BYTES_FIELD_NUMBER: _ClassVar[int]
+    kind: RestoreItemKind
+    source: str
+    expected_bytes: int
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., expected_bytes: _Optional[int] = ...) -> None: ...
+
+class RestoreTestParams(_message.Message):
+    __slots__ = ("repository", "snapshot_id", "items", "timeout_s")
+    REPOSITORY_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    TIMEOUT_S_FIELD_NUMBER: _ClassVar[int]
+    repository: RestoreRepository
+    snapshot_id: str
+    items: _containers.RepeatedCompositeFieldContainer[RestoreTestItem]
+    timeout_s: int
+    def __init__(self, repository: _Optional[_Union[RestoreRepository, _Mapping]] = ..., snapshot_id: _Optional[str] = ..., items: _Optional[_Iterable[_Union[RestoreTestItem, _Mapping]]] = ..., timeout_s: _Optional[int] = ...) -> None: ...
+
+class RestoreTestItemResult(_message.Message):
+    __slots__ = ("kind", "source", "done", "regular_files", "regular_file_bytes", "dirs", "symlinks", "other_nodes", "restic_exit_code", "failure")
+    KIND_FIELD_NUMBER: _ClassVar[int]
+    SOURCE_FIELD_NUMBER: _ClassVar[int]
+    DONE_FIELD_NUMBER: _ClassVar[int]
+    REGULAR_FILES_FIELD_NUMBER: _ClassVar[int]
+    REGULAR_FILE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    DIRS_FIELD_NUMBER: _ClassVar[int]
+    SYMLINKS_FIELD_NUMBER: _ClassVar[int]
+    OTHER_NODES_FIELD_NUMBER: _ClassVar[int]
+    RESTIC_EXIT_CODE_FIELD_NUMBER: _ClassVar[int]
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    kind: RestoreItemKind
+    source: str
+    done: bool
+    regular_files: int
+    regular_file_bytes: int
+    dirs: int
+    symlinks: int
+    other_nodes: int
+    restic_exit_code: int
+    failure: RestoreFailure
+    def __init__(self, kind: _Optional[_Union[RestoreItemKind, str]] = ..., source: _Optional[str] = ..., done: _Optional[bool] = ..., regular_files: _Optional[int] = ..., regular_file_bytes: _Optional[int] = ..., dirs: _Optional[int] = ..., symlinks: _Optional[int] = ..., other_nodes: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., failure: _Optional[_Union[RestoreFailure, str]] = ...) -> None: ...
+
+class RestoreTestResult(_message.Message):
+    __slots__ = ("failure", "items", "leftover_volumes")
+    FAILURE_FIELD_NUMBER: _ClassVar[int]
+    ITEMS_FIELD_NUMBER: _ClassVar[int]
+    LEFTOVER_VOLUMES_FIELD_NUMBER: _ClassVar[int]
+    failure: RestoreFailure
+    items: _containers.RepeatedCompositeFieldContainer[RestoreTestItemResult]
+    leftover_volumes: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, failure: _Optional[_Union[RestoreFailure, str]] = ..., items: _Optional[_Iterable[_Union[RestoreTestItemResult, _Mapping]]] = ..., leftover_volumes: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class RestoreImageStatus(_message.Message):
     __slots__ = ("reference", "state", "reason", "containers", "differs_from_copy")

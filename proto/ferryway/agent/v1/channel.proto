@@ -166,6 +166,7 @@ message OperationResult {
     StackStartResult stack_start = 311;
     RestoreDataResult restore_data_check = 312;           // restore.data.check
     RestoreStackRecreateResult restore_stack_check = 313; // restore.stack.check
+    RestoreTestResult restore_test = 320;                 // restore.test (phase 3)
     // Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
     MigrationSourceCheckResult migration_source_check = 400; // migration.source.check
     MigrationCheckResult migration_check = 401;              // migration.check
@@ -265,6 +266,7 @@ message Operation {
     StackStartParams stack_start = 311;
     RestoreDataParams restore_data_check = 312;           // restore.data.check
     RestoreStackRecreateParams restore_stack_check = 313; // restore.stack.check
+    RestoreTestParams restore_test = 320;                 // restore.test (phase 3)
     // Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
     MigrationSourceCheckParams migration_source_check = 400; // migration.source.check
     MigrationCheckParams migration_check = 401;              // migration.check
@@ -660,6 +662,7 @@ enum RestoreFailure {
   RESTORE_FAILURE_UNSAFE_SETTING = 28;     // the definition asks for host-level access (privileged, ...)
   RESTORE_FAILURE_TARGET_OUTSIDE_STACK = 29; // the target does not belong to the stack being restored
   RESTORE_FAILURE_STATE = 30;              // the agent could not write its state directory
+  RESTORE_FAILURE_NO_SPACE = 31;           // restore.test: the largest item does not fit
 }
 
 // restore.volume.create: create a volume with the settings the central read from the
@@ -755,6 +758,46 @@ message RestoreItemResult {
 message RestoreDataResult {
   RestoreFailure failure = 1;
   repeated RestoreItemResult items = 2;
+}
+
+// restore.test (phase 3, docs/dev/phase3-restore-test-design.md): restore a data snapshot into
+// temporary volumes, one item at a time, count what was written and remove the volumes. No
+// volume, folder or container of a stack is read or written. The central compares the counts
+// with the copy's manifest.
+message RestoreTestItem {
+  RestoreItemKind kind = 1;                // VOLUME or BIND_TO_VOLUME
+  string source = 2;                       // volume name or host path, as in the copy
+  uint64 expected_bytes = 3;               // size in the manifest, for the free space check
+}
+
+message RestoreTestParams {
+  RestoreRepository repository = 1;
+  string snapshot_id = 2;                  // data snapshot, 64 hex
+  repeated RestoreTestItem items = 3;
+  uint32 timeout_s = 4;                    // 0 = 24 h
+}
+
+message RestoreTestItemResult {
+  RestoreItemKind kind = 1;
+  string source = 2;
+  bool done = 3;                           // restored, read back and counted
+  // Counted with lstat under the rules of the manifest: a hard link counts once per path,
+  // the item's own root is not counted.
+  uint64 regular_files = 4;
+  uint64 regular_file_bytes = 5;
+  uint64 dirs = 6;
+  uint64 symlinks = 7;
+  uint64 other_nodes = 8;
+  int32 restic_exit_code = 9;
+  RestoreFailure failure = 10;
+}
+
+message RestoreTestResult {
+  RestoreFailure failure = 1;
+  repeated RestoreTestItemResult items = 2;
+  // Temporary volumes the Engine did not remove: tried again at the next test and at the
+  // agent's start.
+  repeated string leftover_volumes = 3;
 }
 
 enum RestoreImageState {
