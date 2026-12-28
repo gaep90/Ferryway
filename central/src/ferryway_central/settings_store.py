@@ -5,6 +5,7 @@ with :func:`get` / :func:`set_value`. Values are validated with pydantic on both
 as JSON. A missing row means the default. Never store secrets here (values are not encrypted).
 """
 
+import os
 from dataclasses import dataclass
 from typing import Annotated, Any
 
@@ -82,9 +83,10 @@ Agents renew at two thirds of it. At most 90 days; short values are for tests on
 AGENT_IMAGE = SettingDef[str](
     "nodes.agent_image",
     Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")],
-    "ferryway-agent:dev",
+    os.environ.get("FERRYWAY_AGENT_IMAGE") or "ferryway-agent:dev",
 )
-"""Agent container image used in the enrolment command."""
+"""Agent container image used in the enrolment command. A published central proposes the agent
+of its own version (docs/dev/publishing-images.md)."""
 
 # --- stacks -------------------------------------------------------------------------------
 

@@ -63,14 +63,20 @@ COPY deploy/licenses/argon2-cffi-bindings-26.2.0 /usr/share/doc/ferryway/third-p
 COPY deploy/licenses/cryptography-51.0.1 /usr/share/doc/ferryway/third-party/cryptography-51.0.1
 COPY deploy/licenses/texts /usr/share/doc/ferryway/third-party/texts
 COPY --from=web /out/licenses/web /usr/share/doc/ferryway/third-party/web
+# Published images only (docs/dev/publishing-images.md): empty means 0.0.0 and ferryway-agent:dev.
+ARG VERSION=
+ARG AGENT_IMAGE=
 ENV PATH=/opt/ferryway/venv/bin:$PATH \
+    FERRYWAY_VERSION=$VERSION \
+    FERRYWAY_AGENT_IMAGE=$AGENT_IMAGE \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FERRYWAY_DATA_DIR=/data \
     FERRYWAY_WEB_DIR=/opt/ferryway/web
 # Inventories of the nodes exclude every container with this label (image labels are part of a
 # container's Config.Labels), so a central that runs on a node is never backed up as a stack.
-LABEL io.ferryway.component=central
+LABEL io.ferryway.component=central \
+      org.opencontainers.image.source=https://github.com/gaep90/Ferryway
 # Same user and group id as the internal proxy (caddy) in compose.yaml: it reads the agent
 # port key written here with mode 0600.
 USER 10001:10001
