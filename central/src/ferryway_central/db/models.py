@@ -670,4 +670,8 @@ class DefinitionVersion(Entity):
 
 # Stage 6 models live in their own modules; importing them here registers their tables on
 # ``Base.metadata`` for migrations and for every user of this module.
-from ferryway_central.db import models_operations  # noqa: E402, F401
+from ferryway_central.db import (  # noqa: E402
+    models_operations,  # noqa: F401
+    models_restoretest,  # noqa: F401
+    models_seconds,  # noqa: F401
+)

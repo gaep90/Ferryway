@@ -26,6 +26,7 @@
     "restore_test_failed",
     "round_skipped",
     "round_summary",
+    "second_copy_failed",
     "stack_not_restarted",
     "stack_running_on_left_node",
     "stack_running_on_two_nodes",
@@ -115,6 +116,7 @@
     "host_key_required",
     "invalid_settings",
     "invalid_snapshot",
+    "is_second_destination",
     "migration_open",
     "name_mismatch",
     "name_taken",
@@ -222,7 +224,8 @@
     "destination_failing",
     "no_old_copies",
     "not_found",
-    "repository_busy"
+    "repository_busy",
+    "second_destination"
   ],
   "api_errors_portainer": [
     "agent_container_exists",
@@ -331,6 +334,19 @@
     "unavailable",
     "unknown_stack",
     "unknown_time_zone"
+  ],
+  "api_errors_second_destination": [
+    "destination_change_running",
+    "destination_disabled",
+    "migration_open",
+    "name_mismatch",
+    "no_main_destination",
+    "no_second",
+    "not_found",
+    "restore_in_progress",
+    "same_destination",
+    "second_copy_running",
+    "second_empty"
   ],
   "api_errors_stacks": [
     "component_locked",
@@ -580,6 +596,7 @@
   "operation_types": [
     "backup",
     "check",
+    "copy.second",
     "definition.read",
     "destination.change",
     "forget",
@@ -938,6 +955,26 @@
     "same_time_overlap",
     "stack_missing"
   ],
+  "second_copy_reasons": [
+    "copy_failed",
+    "copy_timeout",
+    "destination_disabled",
+    "destination_unavailable",
+    "internal_error",
+    "interrupted",
+    "mapping_incomplete",
+    "repository_busy",
+    "source_missing",
+    "source_password_mismatch",
+    "source_snapshot_missing",
+    "source_unreachable",
+    "target_init_failed",
+    "target_mismatch",
+    "target_missing",
+    "target_password_mismatch",
+    "target_unreachable",
+    "verify_failed"
+  ],
   "setup_steps": [
     "admin",
     "admin_totp",
@@ -986,7 +1023,9 @@
   ],
   "step_messages": [
     "central_checks",
+    "copies_copied",
     "copies_kept",
+    "copies_to_copy",
     "copies_to_move",
     "node_busy",
     "snapshots_copied",

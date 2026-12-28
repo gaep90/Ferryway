@@ -8,6 +8,7 @@ import { nodesApi, stacksApi } from "@/api/endpoints";
 import type { StackComponent, StackDetail } from "@/api/types";
 import BackupSettingsForm from "@/components/backup/BackupSettingsForm.vue";
 import StackBackups from "@/components/backup/StackBackups.vue";
+import SecondDestination from "@/components/destinations/SecondDestination.vue";
 import StackDestination from "@/components/destinations/StackDestination.vue";
 import StackRetention from "@/components/maintenance/StackRetention.vue";
 import StackRestores from "@/components/restore/StackRestores.vue";
@@ -244,6 +245,7 @@ async function onRemove(typed: string) {
             <DatabaseSetting :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
             <BackupSettingsForm :stack="stack" :admin="auth.isAdmin" @updated="onStackUpdated" />
             <StackDestination :stack-id="stack.id" :admin="auth.isAdmin" :stack-name="stack.name" />
+            <SecondDestination :stack-id="stack.id" :admin="auth.isAdmin" :stack-name="stack.name" />
           </div>
         </div>
       </div>

@@ -455,6 +455,7 @@ SETUP_UNREACHED = {
     "/api/v1/stacks/{stack_id}/downtime",
     "/api/v1/stacks/{stack_id}/estimate",
     "/api/v1/stacks/{stack_id}/restore-tests",
+    "/api/v1/stacks/{stack_id}/second-destination",
     "/api/v1/stacks/{stack_id}/retention",
     "/api/v1/stacks/{stack_id}/schedules",
 }

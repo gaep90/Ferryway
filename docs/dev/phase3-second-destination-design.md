@@ -3,7 +3,7 @@
 Phase 3. The specification: the node writes only to the main destination; the central feeds the
 second one with `restic copy` after the stack has started again, so the stop does not grow; the
 same retention rules apply there; when the main destination is lost, the second one becomes the
-main one. Status: design, nothing built.
+main one. Status: central, web and manual written.
 
 ## Points
 
@@ -29,11 +29,15 @@ main one. Status: design, nothing built.
    time: `build_mapping`), then `check` of the structure. Not `--read-data` at every copy: it
    would read the whole copy again from the second destination each time. The weekly check reads
    its share there as on any repository.
-7. **When.** After a backup whose stack is running again and whose metadata snapshot is written,
-   and at a sweep that finds a copy missing there. One at a time in the installation. Never inside
+7. **When.** A sweep every minute finds the stacks with a complete copy missing there. It never
+   starts while a round runs: the network belongs to the backups, so the stops do not grow (a
+   copy already running when a round starts goes on). One at a time in the installation. Never inside
    a backup: a failure here changes neither its outcome nor its stop.
-8. **Locks.** SHARED on both repositories, no node lock: backups and restores go on, maintenance
-   waits. While a round waits to run maintenance, no new second copy starts.
+8. **Locks.** SHARED on the main repository, no node lock: backups and restores go on, its
+   maintenance waits. The second repository is held alone, through the maintenance lock: the
+   scan for unknown copies skips it until the rows are written. Rows are written every 10
+   copies. After a restart nothing resumes: the operation ends `interrupted` and the sweep plans
+   again. A cut between copy and rows leaves snapshots without a row until that next run.
 9. **Retention.** The stack's rules run on the second repository by its own list. A pin applies
    to both places. A copy that retention removed from the main one is not copied afterwards. The
    last good copy is protected in each repository.
@@ -61,5 +65,6 @@ is not shown.
   opened and closed, retention and pins in both places, promotion, restart of the central.
 - With the real restic: two repositories, a copy repeated after a kill, promotion followed by a
   backup that adds no data already there.
-- End to end: the stop of a stack with a second destination on a slow link is as long as without;
-  the main destination is made unreachable, the second becomes the main one and a restore works.
+- End to end (`FW_E2E_PART=second-destination`): copies reach an SFTP second destination by
+  themselves with the stack untouched; the main one is disabled, the second takes its place, its
+  copy passes a restore test and the next backup goes there; then the way back.

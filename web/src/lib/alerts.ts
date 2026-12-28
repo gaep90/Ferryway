@@ -79,6 +79,7 @@ const REASON_GROUPS: Record<string, string> = {
   integrity_check_failed: "alerts.checkReasons",
   portainer_backup_failed: "alerts.portainerBackupReasons",
   restore_test_failed: "alerts.restoreTestReasons",
+  second_copy_failed: "alerts.secondCopyReasons",
   // A restore, unless the alert's variant says otherwise (below).
   stack_not_restarted: "alerts.restoreReasons",
 };

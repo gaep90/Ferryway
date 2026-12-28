@@ -225,6 +225,7 @@ const CODES: Record<string, string> = {
   destination_has_copies: "destinations.errors.hasCopies",
   destination_not_disabled: "destinations.errors.notDisabled",
   no_copies: "destinations.change.errors.noCopies",
+  is_second_destination: "destinations.change.errors.isSecond",
   same_destination: "destinations.change.errors.sameDestination",
   source_disabled: "destinations.change.errors.sourceDisabled",
   source_not_ready: "destinations.change.errors.sourceNotReady",
@@ -242,6 +243,7 @@ const CODES: Record<string, string> = {
 /** Message key of an error in the destination flows. */
 /** Refusals of "delete the copies on an old destination", with texts of their own. */
 const OLD_COPIES_CODES: Record<string, string> = {
+  second_destination: "destinations.oldCopies.errors.secondDestination",
   current_destination: "destinations.oldCopies.errors.currentDestination",
   no_old_copies: "destinations.oldCopies.errors.noOldCopies",
   copy_pinned: "destinations.oldCopies.errors.copyPinned",

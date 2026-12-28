@@ -8,6 +8,9 @@ All notable changes are listed here. Versions follow major.minor.patch.
   longest ago into temporary volumes, checks it against the list saved with the copy and removes
   it. The stack is not stopped. Runs on the stack's node or on a test node; "Test now" on every
   stack; a critical alert when a copy does not come back.
+- **Second destination:** chosen stack by stack. Ferryway copies every backup there once the stack is
+  running again, with the same retention rules. If the main destination is lost, the second one
+  becomes the main one, for one stack or for all of them.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

@@ -42,6 +42,7 @@ class EventId(enum.StrEnum):
     RESTORE_TEST_FAILED = "restore_test_failed"
     BACKUP_FAILED = "backup_failed"
     ROUND_SKIPPED = "round_skipped"
+    SECOND_COPY_FAILED = "second_copy_failed"
     STACK_SKIPPED_NODE_UNREACHABLE = "stack_skipped_node_unreachable"
     NODE_UNREACHABLE = "node_unreachable"
     OPERATION_UNKNOWN = "operation_unknown"
@@ -84,6 +85,7 @@ _TABLE = (
     Event(EventId.RESTORE_TEST_FAILED, Severity.CRITICAL),
     Event(EventId.BACKUP_FAILED, Severity.HIGH),
     Event(EventId.ROUND_SKIPPED, Severity.HIGH),
+    Event(EventId.SECOND_COPY_FAILED, Severity.HIGH),
     Event(EventId.STACK_SKIPPED_NODE_UNREACHABLE, Severity.HIGH),
     Event(EventId.NODE_UNREACHABLE, Severity.HIGH),
     Event(EventId.OPERATION_UNKNOWN, Severity.HIGH),

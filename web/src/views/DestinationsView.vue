@@ -10,7 +10,7 @@ import {
   HardDrive,
   Pencil,
   Plus,
-  Power,
+  Power, Replace,
   Trash2,
   TriangleAlert,
 } from "@lucide/vue";
@@ -20,6 +20,7 @@ import { type Destination, destinationsApi, type Repository, type TestResult } f
 import EmptyState from "@/components/EmptyState.vue";
 import DestinationForm from "@/components/destinations/DestinationForm.vue";
 import TestSteps from "@/components/destinations/TestSteps.vue";
+import { secondDestinationApi } from "@/lib/secondDestination";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -218,6 +219,34 @@ function onForgetTyped(typed: string) {
   });
 }
 
+// A lost destination (failing or disabled): the stacks that have it as main go to their second.
+const replacing = ref<Destination | null>(null);
+const replaceOpen = ref(false);
+function askReplace(d: Destination) {
+  success.value = "";
+  replacing.value = d;
+  replaceOpen.value = true;
+}
+function onReplaceTyped(typed: string) {
+  const d = replacing.value;
+  if (!d) return;
+  let done = "";
+  Object.assign(stepUp, {
+    open: true,
+    danger: true,
+    confirmLabel: t("secondDestination.all.button"),
+    summary: t("secondDestination.all.summary", { name: d.name }),
+    after: () => {
+      success.value = done;
+    },
+  });
+  stepUp.action = guarded(async (code) => {
+    const out = await secondDestinationApi.promoteAll(d.id, typed, code);
+    done = t("secondDestination.all.done", { n: out.promoted });
+    if (out.left.length) done += " " + t("secondDestination.all.left", { name: d.name, stacks: out.left.map((s) => s.name).join(", ") });
+  });
+}
+
 async function onStepUpDone() {
   stepUp.after();
   await load();
@@ -315,6 +344,16 @@ async function onStepUpDone() {
                 {{ t("destinations.actions.delete") }}
               </UiButton>
               <UiButton
+                v-if="!d.enabled || d.status === 'failing'"
+                variant="secondary"
+                size="sm"
+                :data-testid="`destination-replace-${d.name}`"
+                @click="askReplace(d)"
+              >
+                <Replace class="size-4" aria-hidden="true" />
+                {{ t("secondDestination.all.button") }}
+              </UiButton>
+              <UiButton
                 v-if="canForget(d)"
                 variant="secondary"
                 size="sm"
@@ -401,6 +440,17 @@ async function onStepUpDone() {
       :mismatch-text="t('destinations.forget.mismatch', { name: forgetting?.name ?? '' })"
       :confirm-label="t('common.continue')"
       @confirm="onForgetTyped"
+    />
+
+    <TypedNameDialog
+      v-model:open="replaceOpen"
+      :name="replacing?.name ?? ''"
+      :title="t('secondDestination.all.title', { name: replacing?.name ?? '' })"
+      :description="t('secondDestination.all.intro', { name: replacing?.name ?? '' })"
+      :typed-label="t('secondDestination.all.label', { name: replacing?.name ?? '' })"
+      :mismatch-text="t('secondDestination.all.mismatch', { name: replacing?.name ?? '' })"
+      :confirm-label="t('common.continue')"
+      @confirm="onReplaceTyped"
     />
 
     <StepUpDialog

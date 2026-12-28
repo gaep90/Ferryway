@@ -199,6 +199,10 @@ class BackupCopy(Entity):
     parent of a backup, kept only while its migration is open."""
     image_refs: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     """Kind ``image``: ``[{reference, image_id, tar_bytes, sha256}]``."""
+    # --- phase 3 (second destination), revision ``0019`` ---
+    origin_copy_id: Mapped[UUID | None] = mapped_column(index=True)
+    """Set on the copy of a copy, in the stack's second repository: the copy it was made from
+    (no foreign key: it may outlive it). Always null in the main repository."""
 
 
 Index(

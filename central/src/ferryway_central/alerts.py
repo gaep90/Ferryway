@@ -455,6 +455,24 @@ async def restore_test_passed(db: AsyncSession, stack_id: UUID) -> bool:
     return await close_alert(db, EventId.RESTORE_TEST_FAILED, stack_key(stack_id))
 
 
+async def second_copy_failed(
+    db: AsyncSession, stack: Stack, destination_name: str, reason: str | None
+) -> Alert:
+    """A copy has been missing on the stack's second destination for a day (phase 3)."""
+    return await raise_alert(
+        db,
+        EventId.SECOND_COPY_FAILED,
+        stack_key(stack.id),
+        {"stack": stack.name, "destination": destination_name, "reason": reason},
+        node_id=stack.node_id,
+        stack_id=stack.id,
+    )
+
+
+async def second_copy_done(db: AsyncSession, stack_id: UUID) -> bool:
+    return await close_alert(db, EventId.SECOND_COPY_FAILED, stack_key(stack_id))
+
+
 async def unknown_copy(
     db: AsyncSession,
     repository_id: UUID,

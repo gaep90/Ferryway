@@ -62,6 +62,13 @@ async def back_up_now(
     return BackupStarted(operation_id=op_id, queued=queued)
 
 
+class CopyPlace(BaseModel):
+    copy_id: UUID
+    destination_id: UUID | None
+    destination_name: str | None
+    status: str
+
+
 class CopyOut(BaseModel):
     id: UUID
     operation_id: UUID | None
@@ -100,6 +107,8 @@ class CopyOut(BaseModel):
     destination_name: str | None = None
     """Where the copy lives: a stack's copies may sit on several destinations after a change
     that kept them (owner decision of 11 Dec)."""
+    other_places: list[CopyPlace] = []
+    """The same backup on the stack's second destination (phase 3)."""
 
 
 @router.get("/stacks/{stack_id}/copies")
@@ -115,8 +124,8 @@ async def list_copies(
     query = (
         select(BackupCopy)
         .where(BackupCopy.stack_id == stack_id)
-        .order_by(BackupCopy.created_at.desc())
-        .limit(limit)
+        .order_by(BackupCopy.created_at.desc(), BackupCopy.id)
+        .limit(limit * 2)  # a backup may have a row on each of two destinations
     )
     if not include_forgotten:
         # The 180-day history of removed copies only on request; missing copies and copies
@@ -129,6 +138,14 @@ async def list_copies(
         rows = [c for c in rows if "moved" not in (c.warnings or [])]
     # Phase 2 (design point 28): a hot pre-copy is never listed as a copy of the stack.
     rows = [c for c in rows if not c.hot]
+    # Phase 3: a backup is one line. Its copy elsewhere is listed alone once the original is gone.
+    listed = {c.id for c in rows if c.status != CopyStatus.FORGOTTEN.value}
+    elsewhere: dict[UUID, list[BackupCopy]] = {}
+    for c in rows:
+        if c.origin_copy_id in listed and c.status != CopyStatus.FORGOTTEN.value:
+            elsewhere.setdefault(c.origin_copy_id, []).append(c)
+    folded = {c.id for others in elsewhere.values() for c in others}
+    rows = [c for c in rows if c.id not in folded][:limit]
     places: dict[UUID, tuple[UUID, str]] = {
         repo_id: (dest_id, dest_name)
         for repo_id, dest_id, dest_name in await db.execute(
@@ -174,6 +191,15 @@ async def list_copies(
                 forgotten_at=c.forgotten_at,
                 destination_id=places.get(c.repository_id, (None, None))[0],
                 destination_name=places.get(c.repository_id, (None, None))[1],
+                other_places=[
+                    CopyPlace(
+                        copy_id=o.id,
+                        destination_id=places.get(o.repository_id, (None, None))[0],
+                        destination_name=places.get(o.repository_id, (None, None))[1],
+                        status=o.status,
+                    )
+                    for o in elsewhere.get(c.id, [])
+                ],
             )
         )
     return out

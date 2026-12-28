@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from ferryway_central.restores.service import RestoreService
     from ferryway_central.restoretest.service import RestoreTestService
     from ferryway_central.schedule.service import ScheduleService
+    from ferryway_central.seconds.service import SecondCopyService
 
 ENROLL_MAX_PER_CLIENT = 10
 ENROLL_WINDOW = timedelta(minutes=1)
@@ -137,6 +138,7 @@ class Runtime:
     restores: "RestoreService | None" = field(default=None, repr=False)
     """Restores (stage 10); set by the application lifespan."""
     restore_tests: "RestoreTestService | None" = field(default=None, repr=False)
+    second_copies: "SecondCopyService | None" = field(default=None, repr=False)
     """Automatic restore tests (phase 3); set by the application lifespan."""
     restore_alerts: RestoreAlerts = field(default_factory=LogRestoreAlerts, repr=False)
     """Alert hooks of the restore (stage 7 adapter goes here)."""

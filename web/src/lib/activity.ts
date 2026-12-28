@@ -38,6 +38,7 @@ export const KNOWN_TYPES = [
   "destination.change",
   "portainer.backup",
   "restore.test",
+  "copy.second",
   // Phase 2: the four stretches of a migration (parent operations).
   "migration.precopy",
   "migration.switch",
@@ -206,6 +207,7 @@ function reasonGroup(type: string | null | undefined, code: string): string | nu
   if (type === "restore") return "restore.failures";
   if (type === "portainer.backup") return "alerts.portainerBackupReasons";
   if (type === "restore.test") return "alerts.restoreTestReasons";
+  if (type === "copy.second") return "alerts.secondCopyReasons";
   if (type === "stack.stop" || type === "stack.start") return "activity.stackReasons";
   // The refusals explain a check; its own "cancelled" and the codes without a reason do not fit.
   if (type?.startsWith("restore.") && !["cancelled", "unknown", "unspecified"].includes(code)) return "restore.refusals";
@@ -252,6 +254,9 @@ export const STEP_MESSAGES = [
   "snapshots_verified",
   "copies_moved",
   "copies_kept",
+  // Second destination (phase 3).
+  "copies_to_copy",
+  "copies_copied",
   "old_copies_removed",
   "old_copies_forgotten",
   "old_copies_left",

@@ -651,6 +651,8 @@ export interface BackupCopy {
    * copies on several destinations. */
   destination_id?: string | null;
   destination_name?: string | null;
+  /** The same backup on the stack's second destination (phase 3). */
+  other_places?: { copy_id: string; destination_id: string | null; destination_name: string | null; status: string }[];
 }
 
 export interface BackupDowntime {

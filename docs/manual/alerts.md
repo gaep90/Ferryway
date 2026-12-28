@@ -31,6 +31,7 @@ the channels tab).
 | **Integrity check failed** | Critical | A repository (of a stack, of the catalog copy or of the copies of Portainer's configuration) failed its integrity check |
 | **Restore test failed** | Critical | A copy could not be restored, or what came out is not what it lists (the reason is in the message). Closes when the next test of the stack passes |
 | **Backup failed** | High | A backup of a stack failed (the reason is in the message) |
+| **Second copy missing** | High | A copy of a stack has been missing on its second destination for a day (the reason is in the message). Closes when every copy is there |
 | **Round skipped** | High | A round did not run at its time (central off or not working, rounds suspended, internal error) |
 | **Stacks skipped, node unreachable** | High | A round skipped stacks because their node was unreachable |
 | **Node unreachable for 10 minutes** | High | A node has not been heard from for 10 minutes |

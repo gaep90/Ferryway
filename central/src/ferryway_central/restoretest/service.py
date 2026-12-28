@@ -239,6 +239,7 @@ class RestoreTestService(ChildLifecycle):
                 BackupCopy.status == CopyStatus.OK.value,
                 BackupCopy.kind != CopyKind.IMAGE.value,
                 BackupCopy.hot.is_(False),
+                BackupCopy.origin_copy_id.is_(None),  # not its copy on a second destination
             )
             .order_by(
                 func.coalesce(

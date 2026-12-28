@@ -412,7 +412,10 @@ def wait_copy_running(ctx: Ctx, op_id: str, timeout: float = 180, *, step: str =
 
 
 def repository_of(ctx: Ctx, key: str) -> str:
-    repos = ctx.api.call("GET", f"/repositories?stack_id={ctx.stacks[key]}")
+    """The stack's repository on its main destination (a second destination adds another)."""
+    main = ctx.api.call("GET", f"/stacks/{ctx.stacks[key]}/destination")["destination_id"]
+    found = ctx.api.call("GET", f"/repositories?stack_id={ctx.stacks[key]}")
+    repos = [r for r in found if r["destination_id"] == main]
     assert len(repos) == 1, repos
     ctx.repos[key] = str(repos[0]["id"])
     return ctx.repos[key]
@@ -940,14 +943,16 @@ def test_backup(
     extra: list[str],
 ) -> None:
     """Backup, rounds, restore, migration and recovery. ``FW_E2E_PART=rounds``, ``restore``,
-    ``restore-test``, ``migration``, ``routes``, ``portainer-backup`` or ``recovery`` (development
-    only) runs the setup and only that part; ``portainer`` runs the restore, after stage 4."""
+    ``restore-test``, ``second-destination``, ``migration``, ``routes``, ``portainer-backup``
+    or ``recovery`` (development only) runs the setup and only that part; ``portainer`` runs the
+    restore, after stage 4."""
     import migration  # here: migration, recovery, restore and rounds import this module
     import portainer_backup
     import recovery
     import restore
     import restoretest
     import rounds
+    import seconddest
     import sweep
 
     part = os.environ.get("FW_E2E_PART", "")
@@ -999,6 +1004,8 @@ def test_backup(
         if runs("restore-test"):
             # Phase 3; before mode 3 moves the stack away.
             restoretest.test_restore_test(ctx, c)
+        if runs("second-destination"):
+            seconddest.test_second_destination(ctx, c)
         if runs("restore"):
             # Mode 3 moves the Compose stack off node C.
             restore.test_restore(ctx, c, Path(work))

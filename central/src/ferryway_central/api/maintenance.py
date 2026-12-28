@@ -68,6 +68,7 @@ from ferryway_central.maintenance.service import (
 )
 from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
+from ferryway_central.seconds import choice as seconds
 from ferryway_central.stacks.errors import StackError
 
 router = APIRouter(tags=["maintenance"], dependencies=[Depends(require_ready)])
@@ -482,10 +483,12 @@ async def pin_copy(
     copy_id: UUID, body: PinIn, request: Request, admin: AdminUser, db: Db
 ) -> CopyPinOut:
     copy = await _copy(db, copy_id)
-    copy.pinned = True
-    copy.pinned_at = utcnow()
-    copy.pinned_by = str(admin.id)
-    copy.pin_note = unknowns.clean(body.note, limit=PIN_NOTE_MAX) if body.note else None
+    now = utcnow()
+    for place in await seconds.same_backup(db, copy):
+        place.pinned = True
+        place.pinned_at = now
+        place.pinned_by = str(admin.id)
+        place.pin_note = unknowns.clean(body.note, limit=PIN_NOTE_MAX) if body.note else None
     await _audit(db, request, admin, "copy.pin", f"copy:{copy_id}", {"stack": str(copy.stack_id)})
     await db.commit()
     return CopyPinOut(id=copy.id, pinned=True, pin_note=copy.pin_note)
@@ -494,10 +497,11 @@ async def pin_copy(
 @router.post("/copies/{copy_id}/unpin")
 async def unpin_copy(copy_id: UUID, request: Request, admin: AdminUser, db: Db) -> CopyPinOut:
     copy = await _copy(db, copy_id)
-    copy.pinned = False
-    copy.pinned_at = None
-    copy.pinned_by = None
-    copy.pin_note = None
+    for place in await seconds.same_backup(db, copy):
+        place.pinned = False
+        place.pinned_at = None
+        place.pinned_by = None
+        place.pin_note = None
     await _audit(db, request, admin, "copy.unpin", f"copy:{copy_id}", {"stack": str(copy.stack_id)})
     await db.commit()
     return CopyPinOut(id=copy.id, pinned=False, pin_note=None)
@@ -656,6 +660,11 @@ async def delete_old_copies(
             raise StackError(
                 "this is the stack's current destination: its copies there follow retention",
                 code="current_destination",
+            )
+        if await seconds.is_second(db, stack_id, body.destination_id):
+            raise StackError(
+                "this is the stack's second destination: remove it from the stack first",
+                code="second_destination",
             )
         repo = await moves.repository_of(db, stack_id, body.destination_id)
         rows = (

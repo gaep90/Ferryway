@@ -291,6 +291,8 @@ API_AREAS = {
     "restores/": "restores",
     "api/restore_tests.py": "restore_tests",
     "restoretest/": "restore_tests",
+    "api/seconds.py": "second_destination",
+    "seconds/": "second_destination",
     "api/migrations.py": "migration",
     "migration/": "migration",
 }
@@ -564,6 +566,7 @@ def collect() -> dict[str, list[str]]:
     from ferryway_central.restores import model as restore_model
     from ferryway_central.restoretest import service as restore_test
     from ferryway_central.retention import policy as retention
+    from ferryway_central.seconds import service as second_copies
     from ferryway_central.setup import wizard
 
     modules = list(_sources())
@@ -581,6 +584,7 @@ def collect() -> dict[str, list[str]]:
     codes["step_names"] += [
         *backup_model.STEPS,
         *(name for name, _ in moves.STEPS),
+        *(name for name, _ in second_copies.STEPS),
         *(name for name, _ in maintenance.CHILD_STEPS),
     ]
     codes["step_states"] += [s.value for s in models_operations.StepState]
@@ -660,6 +664,7 @@ def collect() -> dict[str, list[str]]:
     codes["child_problems"] += [restore_model.OUTCOME_LOST]
     # Restore test (phase 3): its reasons, why nothing can be tested, its outcomes.
     codes["restore_test_reasons"] += restore_test.REASONS
+    codes["second_copy_reasons"] += second_copies.REASONS
     codes["restore_test_blocked"] += [
         restore_test.NO_STACK,
         restore_test.NO_COPY,

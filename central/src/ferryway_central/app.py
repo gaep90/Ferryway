@@ -79,6 +79,7 @@ from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import hooks as schedule_hooks
 from ferryway_central.schedule.finish import FinishedRun
 from ferryway_central.schedule.service import ScheduleService
+from ferryway_central.seconds.service import SecondCopyService
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
 from ferryway_central.web.headers import SecurityHeadersMiddleware
@@ -260,6 +261,8 @@ def create_app(
             log.exception("the migrations of the restored catalog could not be closed")
         restore_tests = runtime.restore_tests = RestoreTestService(runtime)  # phase 3
         await restore_tests.recover()
+        second_copies = runtime.second_copies = SecondCopyService(runtime)
+        await second_copies.recover()
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -305,6 +308,7 @@ def create_app(
             asyncio.create_task(restores.run()),
             asyncio.create_task(migrations.run()),
             asyncio.create_task(restore_tests.run()),
+            asyncio.create_task(second_copies.run()),
             asyncio.create_task(portainer_backups.run()),
         ]
         await maintenance.start()
@@ -330,6 +334,7 @@ def create_app(
             await restores.close()
             await migrations.close()
             await restore_tests.close()
+            await second_copies.close()
             await portainer_backups.close()
             await portainer.close()
             await rclone_sup.close()

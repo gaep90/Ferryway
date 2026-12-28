@@ -19,6 +19,7 @@ import { nodeWarnings } from "@/lib/nodes";
 import { catalogCopyErrorKey, installationErrorKey } from "@/lib/recovery";
 import { portainerErrorKey, refusalKey } from "@/lib/restores";
 import { restoreTestErrorKey } from "@/lib/restoreTests";
+import { secondErrorKey } from "@/lib/secondDestination";
 import { pingErrorKey, reasonText, scheduleErrorKey } from "@/lib/schedules";
 import { resumePoint } from "@/lib/setupSteps";
 import { isKnownWarning } from "@/lib/stacks";
@@ -112,6 +113,8 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   api_errors_migration: inContext("migration"),
   // StackRestoreTests, RestoreTestSettings; the alert, OperationView.
   api_errors_restore_tests: apiError(restoreTestErrorKey),
+  api_errors_second_destination: apiError(secondErrorKey),
+  second_copy_reasons: (c) => operationReasonKey("copy.second", c, has),
   restore_test_reasons: (c) => operationReasonKey("restore.test", c, has),
   restore_test_blocked: prefix("restoreTest.blocked"),
   restore_test_outcomes: prefix("restoreTest.outcomes"),

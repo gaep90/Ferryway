@@ -915,7 +915,7 @@ class DestinationChangeService:
             return "cancelled"
         await self._step(op_id, "prepare", StepState.RUNNING)
         try:
-            problem = await self._prepare_target(op_id, source, target)
+            problem = await self.prepare_target(op_id, source, target)
         except mr.AccessError as err:
             problem = await self._unusable(op_id, err, source=source)
         if problem is not None:
@@ -1045,7 +1045,7 @@ class DestinationChangeService:
         )
         return side_reason(side, None)
 
-    async def _prepare_target(self, op_id: UUID, source: UUID, target: UUID) -> str | None:
+    async def prepare_target(self, op_id: UUID, source: UUID, target: UUID) -> str | None:
         """Open the new repository; initialise it with the old one's chunker parameters when
         it never was (deduplication between copied and new data, restic docs "Copying
         snapshots between repositories")."""

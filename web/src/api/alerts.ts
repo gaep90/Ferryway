@@ -12,6 +12,7 @@ export type AlertEventId =
   | "restore_test_failed"
   | "backup_failed"
   | "round_skipped"
+  | "second_copy_failed"
   | "stack_skipped_node_unreachable"
   | "node_unreachable"
   | "operation_unknown"

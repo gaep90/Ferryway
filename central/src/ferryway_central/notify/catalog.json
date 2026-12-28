@@ -27,6 +27,11 @@
         "title": "Backup of {stack} on {node} failed",
         "resolved": "Backup of {stack} on {node} succeeded again"
       },
+      "second_copy_failed": {
+        "name": "Second copy missing",
+        "title": "{stack} has had copies missing on {destination} for a day",
+        "resolved": "All the copies of {stack} are on its second destination too"
+      },
       "round_skipped": {
         "name": "Round skipped",
         "title": "Backup rounds skipped: {rounds}",
@@ -324,6 +329,26 @@
         "repository_busy": "The repository was under maintenance.",
         "central_restarted": "The test was waiting when the central server was recovered.",
         "not_started": "The test did not start."
+      },
+      "second_copy": {
+        "source_missing": "The stack's repository is not found on the main destination. Check that destination.",
+        "source_password_mismatch": "The repository on the main destination does not open with its password.",
+        "source_unreachable": "The main destination could not be reached.",
+        "source_snapshot_missing": "Some copies are no longer in the repository on the main destination. Run an integrity check of that repository.",
+        "target_missing": "The stack's repository is no longer found on the second destination. Check that destination.",
+        "target_password_mismatch": "The repository on the second destination does not open with its password.",
+        "target_unreachable": "The second destination could not be reached.",
+        "target_mismatch": "Another repository answers at the second destination's path. Check that destination.",
+        "target_init_failed": "The repository could not be created on the second destination. Check its permissions and free space.",
+        "copy_failed": "restic could not copy to the second destination. See the operation's log.",
+        "copy_timeout": "The copy did not finish in time. What is already there is not copied again.",
+        "mapping_incomplete": "Some copies could not be found on the second destination after the copy.",
+        "verify_failed": "The check of the repository on the second destination found errors. Run an integrity check of it.",
+        "destination_unavailable": "One of the two destinations could not be used: it may be disabled or not answering.",
+        "destination_disabled": "The second destination is disabled.",
+        "interrupted": "The central restarted during the copy. It starts again by itself.",
+        "repository_busy": "The repository on the second destination was in use. The copy starts again by itself.",
+        "internal_error": "Ferryway hit an internal error. See the service log."
       }
     }
   },
@@ -354,6 +379,11 @@
         "name": "Backup fallito",
         "title": "Il backup di {stack} su {node} è fallito",
         "resolved": "Il backup di {stack} su {node} è di nuovo riuscito"
+      },
+      "second_copy_failed": {
+        "name": "Seconda copia mancante",
+        "title": "Da un giorno mancano copie di {stack} su {destination}",
+        "resolved": "Tutte le copie di {stack} sono anche sulla seconda destinazione"
       },
       "round_skipped": {
         "name": "Giro saltato",
@@ -652,6 +682,26 @@
         "repository_busy": "Il repository era in manutenzione.",
         "central_restarted": "Il test era in attesa quando il server centrale è stato ripristinato.",
         "not_started": "Il test non è partito."
+      },
+      "second_copy": {
+        "source_missing": "Il repository dello stack non si trova sulla destinazione principale. Controlla quella destinazione.",
+        "source_password_mismatch": "Il repository sulla destinazione principale non si apre con la sua password.",
+        "source_unreachable": "La destinazione principale non era raggiungibile.",
+        "source_snapshot_missing": "Alcune copie non sono più nel repository sulla destinazione principale. Verifica l'integrità di quel repository.",
+        "target_missing": "Il repository dello stack non si trova più sulla seconda destinazione. Controlla quella destinazione.",
+        "target_password_mismatch": "Il repository sulla seconda destinazione non si apre con la sua password.",
+        "target_unreachable": "La seconda destinazione non era raggiungibile.",
+        "target_mismatch": "Al percorso della seconda destinazione risponde un altro repository. Controlla quella destinazione.",
+        "target_init_failed": "Non è stato possibile creare il repository sulla seconda destinazione. Controllane i permessi e lo spazio libero.",
+        "copy_failed": "restic non è riuscito a copiare sulla seconda destinazione. Guarda il log dell'operazione.",
+        "copy_timeout": "La copia non è finita in tempo. Quello che è già lì non si copia di nuovo.",
+        "mapping_incomplete": "Alcune copie non si trovano sulla seconda destinazione dopo la copia.",
+        "verify_failed": "La verifica del repository sulla seconda destinazione ha trovato errori. Verificane l'integrità.",
+        "destination_unavailable": "Una delle due destinazioni non si poteva usare: forse è disattivata o non risponde.",
+        "destination_disabled": "La seconda destinazione è disattivata.",
+        "interrupted": "La centrale si è riavviata durante la copia. Riparte da sola.",
+        "repository_busy": "Il repository sulla seconda destinazione era in uso. La copia riparte da sola.",
+        "internal_error": "Errore interno di Ferryway. Guarda il log del servizio."
       }
     }
   }

@@ -175,6 +175,7 @@ async def _last_copies(db: AsyncSession) -> dict[UUID, tuple[datetime, int | Non
             BackupCopy.status.in_(LIVE_COPY_STATES),
             BackupCopy.kind != CopyKind.IMAGE.value,
             BackupCopy.hot.is_(False),
+            BackupCopy.origin_copy_id.is_(None),  # its copy on a second destination
         )
     )
     out: dict[UUID, tuple[datetime, int | None]] = {}
