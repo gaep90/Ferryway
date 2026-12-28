@@ -85,7 +85,26 @@ to the destination.
   first.
 - Firewall suggestion: allow 8080 only from the reverse proxy and 8443 only from the nodes.
 
-## Build the images
+## Get the images
+
+### Published images
+
+Every version is published for amd64 and arm64 on GitHub's registry. You still need a checkout of
+the repository for the Compose file. Choose the version, with no `latest`, so that an upgrade is
+always your decision:
+
+```sh
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.1.0
+docker compose -f deploy/central/compose.yaml pull
+docker compose -f deploy/central/compose.yaml up -d --no-build
+```
+
+Keep the variable in a file passed with `--env-file` (see
+[Compose variables](#compose-variables)), or the next `up` goes back to the local image. A
+published central puts the agent image of its own version in the install command, and the nodes
+pull it by themselves.
+
+### Build them yourself
 
 On the central machine, from the repository root:
 
@@ -97,7 +116,7 @@ This builds `ferryway-central:dev` and `ferryway-agent:dev`. Only Docker and bas
 the toolchains run in containers.
 
 The agent image must also exist on every node, because the command that installs the agent
-starts `ferryway-agent:dev`. Until images are published, copy it over, for example through SSH:
+starts `ferryway-agent:dev`. Copy it over, for example through SSH:
 
 ```sh
 docker save ferryway-agent:dev | ssh admin@node-example.example.test docker load
@@ -271,7 +290,7 @@ Ferryway stores and every backup is protected with keys derived from it.
 ## Add a node with the pasted command
 
 Before you start, make sure the agent image is on the node (see
-[Build the images](#build-the-images)) and that the node can reach the agent port.
+[Get the images](#get-the-images)) and that the node can reach the agent port.
 
 1. Open **Nodes → Add node**.
 2. Enter a **node name** (1 to 64 characters: letters, digits, `.`, `_`, `-`; for example
@@ -368,7 +387,7 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `agent_image` | `ferryway-agent:dev` | Image name put in the install command, for example `registry.example.test/ferryway-agent:dev` |
+| `agent_image` | `ferryway-agent:dev`; in a published central, the agent of its version | Image name put in the install command, for example `registry.example.test/ferryway-agent:dev` |
 | `cert_lifetime_seconds` | 90 days | Lifetime of node certificates issued from now on; at most 90 days |
 
 ## Upgrades

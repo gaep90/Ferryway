@@ -188,13 +188,15 @@ cmd_proto() {
 # Build the container images locally (never pushed): ferryway-central:dev, and
 # ferryway-agent:dev when deploy/agent/Dockerfile exists. Build context: the repository root.
 # Optional arguments: other tags for the two images (the e2e tests use fw-e2e-<id>-*).
+# FW_VERSION and FW_AGENT_IMAGE are set only by the publishing workflow.
 cmd_images() {
   local central=${1:-ferryway-central:dev} agent=${2:-ferryway-agent:dev}
   docker build -f deploy/central/Dockerfile -t "$central" \
     --build-arg PYTHON_IMAGE="$PY_IMG" --build-arg NODE_IMAGE="$NODE_IMG" \
-    --build-arg UV_VERSION="$UV_VERSION" .
+    --build-arg UV_VERSION="$UV_VERSION" --build-arg VERSION="${FW_VERSION:-}" \
+    --build-arg AGENT_IMAGE="${FW_AGENT_IMAGE:-}" .
   if [ -f deploy/agent/Dockerfile ]; then
-    docker build -f deploy/agent/Dockerfile -t "$agent" .
+    docker build -f deploy/agent/Dockerfile --build-arg VERSION="${FW_VERSION:-0.0.0-dev}" -t "$agent" .
   fi
 }
 

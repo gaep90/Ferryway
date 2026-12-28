@@ -67,7 +67,8 @@ RUN GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go list -deps \
 
 FROM scratch
 # Every container carrying this label is left out of the inventory.
-LABEL io.ferryway.component=agent
+LABEL io.ferryway.component=agent \
+      org.opencontainers.image.source=https://github.com/gaep90/Ferryway
 # The agent trusts only the pinned Ferryway CA; system CA certificates are kept
 # for later stages (registries, destinations reached by the service container).
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
