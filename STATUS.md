@@ -13,13 +13,15 @@ Last updated: 2026-12-28
   (owner, 28 Dec): central, web and manual written. Copy, cut and restart proven with the real
   restic on SQLite. End to end green (`FW_E2E_PART=second-destination`): copies arrive by
   themselves on an SFTP server, the main destination is disabled and replaced, its copy passes a
-  restore test, then the way back. Missing: PostgreSQL and the complete suites.
+  restore test, then the way back. Its tests pass on PostgreSQL too. Missing: the complete suites.
 - Block 4, open a copy and download from it (`docs/dev/phase3-browse-copy-design.md`): central, web
-  and manual written, proven with the real restic on SQLite. Not tried in a real browser nor with
-  a remote destination.
+  and manual written, proven with the real restic on SQLite and PostgreSQL. Not tried in a real
+  browser nor with a remote destination.
 - Block 3, alerts by email (`docs/dev/phase3-email-design.md`): central, web and manual written,
   proven with a local SMTP server (STARTTLS, TLS, clear). Not tried with a real mail provider.
-- Then: automatic agent updates, OIDC and API tokens, optional telemetry.
+- Block 5, automatic agent updates: designed (`docs/dev/phase3-agent-update-design.md`), one point
+  waits for the owner. No code yet.
+- Then: OIDC and API tokens, optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
