@@ -477,8 +477,11 @@ Failures in the first runs:
 - Owner decision of 28 Dec: the first version is 0.1.0, without the migration (planned for 0.2.0).
 - `.github/workflows/images.yml` publishes both images when a version tag is pushed, only if `ci`
   is green on `main` for that commit (`docs/dev/publishing-images.md`).
+- Published on 28 Dec (`v0.1.0` on `f6bc2a6`), amd64 and arm64, readable by anyone. The amd64
+  central was pulled without an account and is healthy.
 - Tried here for amd64: build, central healthy, version and agent image as expected; 104 tests
-  around the change passed. Not tried: arm64, and the workflow itself until the first tag.
+  around the change passed. Not tried: running the arm64 images
+  beyond the start check of the central in the workflow.
 
 ## Next steps
 1. First instance on a real host, with images built locally: the host is the owner's choice.

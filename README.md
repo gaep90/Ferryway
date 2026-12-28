@@ -10,8 +10,7 @@ Self-hosted, with one web interface. Compose projects, Portainer stacks and stan
 </div>
 
 > [!WARNING]
-> **Pre-release.** There is no published version yet. Do not trust Ferryway with data you cannot
-> afford to lose, and keep another backup.
+> **Early version.** 0.1.0 is the first one. Keep another backup of data you cannot afford to lose.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp"><img alt="The Overview page: every stack with its health, last copy, last 14 days and next copy" src="docs/images/overview-light.webp"></picture>
 
@@ -128,12 +127,12 @@ More in [architecture](docs/architecture.md) and [security](docs/security.md).
 ## Quick start
 
 You need a Linux machine of its own for the central, with Docker Engine 28 or later, the Compose
-plugin and bash. There are no published images yet, so you build them:
+plugin. Images are published for amd64 and arm64:
 
 ```sh
 git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
-./dev images
-docker compose -f deploy/central/compose.yaml up -d
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.1.0
+docker compose -f deploy/central/compose.yaml up -d --no-build
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 ```
 
@@ -142,8 +141,8 @@ docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 3. Add a destination, then your nodes: one command to paste, or through Portainer.
 4. Choose a destination for each stack and create a backup round.
 
-The [installation guide](docs/install.md) explains every step, including how to get the agent image
-onto the nodes.
+The [installation guide](docs/install.md) explains every step, and how to build the images
+yourself.
 
 ## Documentation
 
