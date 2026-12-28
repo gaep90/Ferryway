@@ -8,7 +8,9 @@ Last updated: 2026-12-28
   manual written. Agent proven with real Docker and restic (good copy, single-file bind, no space,
   repository damaged on purpose; no volume left). Missing: PostgreSQL, end to end with a real
   central and agent, the complete suites.
-- Then: secondary destinations, browse a copy, automatic agent updates, email, OIDC and API
+- Block 2, second destination: designed (`docs/dev/phase3-second-destination-design.md`), waits for
+  one answer of the owner (choice per stack, or a fixed role of the destination).
+- Then: browse a copy, automatic agent updates, email, OIDC and API
   tokens, optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)
