@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- Source of docs/images/backup-*.webp and architecture-*.webp. Open with ?d=backup|architecture&t=light|dark&p=1 (phone).
+     Fonts: Space Grotesk and Inter (branding/licenses). -->
+<meta charset="utf-8">
+<style>
+:root{--bg:#f5f8fc;--card:#fff;--fg:#12202f;--mut:#52657a;--line:#cfdbe8;--blue:#0b5cad;--soft:#dcebfa;--mid:#7fb2e6;--off:#d9822b;--offsoft:#fdeedb;--offink:#8a4b00;--on:#fff}
+.dark{--bg:#111b27;--card:#192737;--fg:#e8eff7;--mut:#a3b4c6;--line:#33475c;--blue:#3b8de0;--soft:#1d3a58;--mid:#4f83b8;--off:#f0a04b;--offsoft:#43301a;--offink:#ffd29b;--on:#fff}
+*{box-sizing:border-box}body{margin:0;font:400 16px/1.4 Inter,sans-serif;color:var(--fg);background:var(--bg)}
+b,h3{font-family:"Space Grotesk",sans-serif;font-weight:600}h3{margin:0;font-size:21px}p{margin:0;color:var(--mut)}
+#root{padding:36px 40px}.lane{display:grid;grid-template-columns:120px 1fr;gap:10px 16px;align-items:center}
+.lane+.lane{margin-top:26px;padding-top:26px;border-top:1px solid var(--line)}.lane h3,.lane .sub{grid-column:1/-1}.lane .sub{margin:-8px 0 4px}
+.lab{color:var(--mut);font-size:15px}.bar,.work{display:grid;gap:4px}.bar{height:46px}.seg{display:flex;align-items:center;justify-content:center;border-radius:8px;background:var(--blue);color:#fff;font:600 16px "Space Grotesk";white-space:nowrap;min-width:0}
+.off{background:var(--offsoft);color:var(--offink);border:2px solid var(--off)}.w{border-radius:8px;border:1px solid var(--line);background:var(--card);padding:12px;min-width:0}
+.none{border-color:transparent;background:none}.files{display:flex;flex-wrap:wrap;gap:5px}.files i{width:19px;height:19px;border-radius:4px;background:var(--mid)}.files i.c{background:var(--off)}
+.w small{display:block;margin-top:9px;font-size:14px;line-height:1.35;color:var(--mut)}
+.key{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:26px;font-size:15px;color:var(--mut)}.key span{display:flex;gap:8px;align-items:center}.key i{width:16px;height:16px;border-radius:4px;background:var(--mid)}
+/* architecture */.group{border:1px dashed var(--mid);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}.group .node{flex:1}
+.arch{display:grid;grid-template-columns:280px 112px 1fr 112px 226px;align-items:stretch}.col{display:flex;flex-direction:column;gap:14px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.box>b{font-size:17px}.box>p{font-size:15px;margin-top:3px}.chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chips span{background:var(--soft);border-radius:6px;padding:3px 9px;font-size:14px}
+.act{background:var(--blue);color:#fff;border-radius:8px;padding:10px 12px;font-size:15px;line-height:1.35}.act b{display:block;font-size:16px}.dark .act,.dark .seg:not(.off){background:#1f6fc0}
+.central{border:2px solid var(--blue);display:grid;grid-template-rows:auto 1fr 1fr;gap:14px;padding:18px}.sub2{border:1px solid var(--line);border-radius:9px;padding:14px;background:var(--bg);display:flex;flex-direction:column;justify-content:center}.sub2 p{font-size:15px;margin-top:3px}
+.link{display:grid;grid-template-rows:62px 1fr 1fr}.link div{display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:14px;line-height:1.25;color:var(--mut)}.link svg{display:block;width:100%;height:16px;margin:5px 0}
+.cmd{stroke:var(--mut);stroke-width:2;stroke-dasharray:5 5}.dat{stroke:var(--blue);stroke-width:5}.cmdh{fill:var(--mut)}.dath{fill:var(--blue)}
+.you{display:flex;align-items:center;justify-content:center;gap:12px;margin:0 380px 14px;color:var(--mut);font-size:15px;white-space:nowrap}
+.dest{flex:1;display:flex;flex-direction:column;justify-content:center}
+.phone #root{padding:20px 18px}.phone .lane{grid-template-columns:1fr;gap:6px}.phone .lane .sub{margin:-2px 0 4px}.phone .files i{width:11px;height:11px;border-radius:3px}.phone .files{gap:3px}.phone .w{padding:8px}.phone .w small{font-size:12.5px}.phone .seg{font-size:14px}.phone .bar{height:38px}
+.phone .arch{display:flex;flex-direction:column}.phone .link{display:flex;justify-content:center;gap:28px;padding:10px 0}.phone .link div:first-child:empty{display:none}.phone .link svg{width:16px;height:34px;margin:4px auto}.phone .you{margin:0 0 12px;white-space:normal;text-align:center}.phone .central{grid-template-rows:auto}
+</style>
+<div id="root"></div>
+<script>
+const q=new URLSearchParams(location.search),phone=q.has('p');
+document.documentElement.className=(q.get('t')||'light')+(phone?' phone':'');
+const files=(n,ch=[])=>`<div class="files">${Array.from({length:n},(_,i)=>`<i class="${ch.includes(i)?'c':''}"></i>`).join('')}</div>`;
+const seg=(w,t,c='')=>`<div class="seg ${c}"">${t}</div>`,w=(f,h,c='')=>`<div class="w ${c}">${h}</div>`;
+const cols=(...f)=>`style="grid-template-columns:${f.map(x=>`minmax(0,${x}fr)`).join(' ')}"`,A=[10,68,22],B=phone?[56,22,22]:[64,14,22];
+const CH=[6,17,38,51],N=60;
+const backup=()=>`
+<section class="lane"><h3>The common way: stop, copy, start</h3>
+<div class="lab">Your stack</div><div class="bar" ${cols(...A)}>${seg(10,'On')}${seg(68,'Stopped for the whole copy','off')}${seg(22,'On')}</div>
+<div class="lab">The copy</div><div class="work" ${cols(...A)}>${w(10,'','none')}${w(68,files(N)+'<small>Every file is read while nobody can use the stack.</small>')}${w(22,'','none')}</div></section>
+<section class="lane"><h3>Ferryway: two passes</h3>
+<div class="lab">Your stack</div><div class="bar" ${cols(...B)}>${seg(phone?56:64,'On: people keep working')}${seg(phone?22:14,'Stopped','off')}${seg(22,'On')}</div>
+<div class="lab">The copy</div><div class="work" ${cols(...B)}>${w(phone?56:64,files(N,CH)+'<small><b>First pass.</b> Everything new goes out, encrypted on the node. Meanwhile some files change.</small>')}${w(phone?22:14,files(4,[0,1,2,3])+'<small><b>Second pass.</b> Sends only those.</small>')}${w(22,'<small style="margin:0"><b>Started again in every case</b>, even after an error, then checked for health.</small>')}</div></section>
+<div class="key"><span><i></i>File</span><span><i style="background:var(--off)"></i>File that changed during the first pass</span><span>Illustration, not to scale</span></div>`;
+const arrow=(k,both)=>phone?`<svg viewBox="0 0 16 34"><path class="${k}" d="M8 ${both?9:0}V25"/><path class="${k}h" d="M1 23h14l-7 11z"/>${both?`<path class="${k}h" d="M1 11h14l-7-11z"/>`:''}</svg>`
+:`<svg viewBox="0 0 110 16"><path class="${k}" d="M${both?14:4} 8H96"/><path class="${k}h" d="M94 1v14l12-7z"/>${both?`<path class="${k}h" d="M16 1v14l-12-7z"/>`:''}</svg>`;
+const node=(n,s)=>`<div class="box"><b>${n}</b><div class="chips">${s.map(x=>`<span>${x}</span>`).join('')}</div><div class="act"><b>Agent + restic</b>Encrypts before sending</div></div>`;
+const architecture=()=>`${phone?'':'<div class="you"><b>You</b> browser, through your own HTTPS proxy ↓</div>'}
+<div class="arch"><div class="group"><h3>Your Docker nodes</h3>${node('Node 1',['wiki','ticketing','notes'])}${node('Node 2',['git','monitoring'])}</div>
+<div class="link"><div></div><div>commands${arrow('cmd',1)}mutual TLS</div><div>encrypted data${arrow('dat',1)}port 8443</div></div>
+<div class="box central"><div><h3>Central</h3><p>On its own machine${phone?'. You reach it with a browser, through your HTTPS proxy':', away from the nodes'}</p></div>
+<div class="sub2"><b>Web interface, API, scheduler</b><p>Knows every stack and every copy. Keeps the destination passwords: the nodes never see them.</p></div>
+<div class="sub2"><b>Append-only door (rclone)</b><p>A node can add copies. It cannot delete or overwrite one.</p></div></div>
+<div class="link"><div></div><div></div><div>encrypted data${arrow('dat',1)}</div></div>
+<div class="group"><h3>Your destinations</h3>${[['NAS','Folder, NFS, SMB'],['Server','SFTP, FTP, FTPS'],['Object storage','S3 and compatible']].map(([a,b])=>`<div class="box dest"><b>${a}</b><p>${b}</p></div>`).join('')}</div></div>`;
+document.getElementById('root').innerHTML={backup,architecture}[q.get('d')||'backup']();
+</script>

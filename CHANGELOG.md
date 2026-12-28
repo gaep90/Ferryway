@@ -2,8 +2,31 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
-## Unreleased
+## 0.2.0
 
-- Repository skeleton: central (FastAPI), agent (Go), web UI (Vue 3, English and Italian),
-  agent channel schema (Protocol Buffers), containerised developer tooling.
-- Stage 0 checks of external tools (`spikes/stage0/`).
+- **Migration:** move a whole stack, with its data, to another node. Checks on both nodes, a first
+  copy while the stack runs, a short switch, then confirm or go back. The stack never runs on two
+  nodes at once. Works between Docker and Portainer nodes in every combination; images built
+  locally and external networks (macvlan included) go along.
+- **Backup of Portainer's configuration** to every active destination, at the time you choose, with
+  a guided restore. Every archive is opened and checked before it counts as a copy.
+- **Restore on another node** pauses the Git updates of a Portainer stack and puts them back.
+- Update the central first, then every agent: an older agent does not know the new operations.
+
+## 0.1.0
+
+First version, an early one: keep another backup of data you cannot afford to lose.
+
+- **Nodes and agents:** one agent container per Docker host, enrolled with one command or through
+  Portainer, connected to the central over mutual TLS. Agents run a closed list of operations.
+- **Inventory and definitions:** Compose projects, Portainer stacks and standalone containers,
+  with their volumes, bind folders, networks and images. Definitions are stored encrypted.
+- **Destinations:** local or NFS folder, SMB, SFTP, FTP/FTPS and S3, append-only for the nodes.
+- **Backups in two passes:** a first copy while the stack is on, then a short stop to copy only
+  what changed. Scheduled rounds, heartbeat address, optional full read while stopped.
+- **Retention and checks:** rules per stack, weekly clean-up and repository checks.
+- **Restore:** in place after a safety copy, into new volumes, or the whole stack on another node.
+- **Recovery:** encrypted copy of the catalog next to the backups, and an offline tool that needs
+  only the master key.
+- **Users and alerts:** two roles, mandatory two-factor sign-in, audit log, Telegram and webhook.
+- **Web interface** in English and Italian, with three Overview layouts chosen by each user.

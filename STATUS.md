@@ -1,6 +1,11 @@
 # Ferryway – status
 
-Last updated: 2026-12-24
+Last updated: 2026-12-28
+
+## Phase 2 goes to main (28 Dec)
+- Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
+  first real instance. `main` with 0.1.0 is merged here first; every suite and the whole
+  end-to-end run again on the result before the merge (results below when done).
 
 ## Where phase 2 stands (23 Dec)
 Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
@@ -803,6 +808,25 @@ Failures in the first runs:
 - Prepared on branch `prep-stage5`: stage 5/6 designs and tool checks, retention and schedule modules.
 - Owner questions collected locally, work continues with the stated defaults.
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
+
+## The repository is public (28 Dec)
+- Public since 28 Dec; private vulnerability reporting on, social preview uploaded. The whole
+  history was searched for private names, addresses and common key formats: only fake test keys.
+- `ci` was red on `main` from 23 Dec. Two causes, both in the tests: the fake agent still listed as
+  running a stack it had stopped, so the central stopped it again; the agent's journal waited for a
+  busy disk inside the 2 s a backup test gives (`./dev go-test` now has `/tmp` in memory).
+- Suites on the fix: Python 1399, with restic 1434, web 334, Go all passed. PostgreSQL and the
+  end-to-end tests not run again: no product code changed.
+
+## Images and version 0.1.0 (28 Dec)
+- Owner decision of 28 Dec: the first version is 0.1.0, without the migration (planned for 0.2.0).
+- `.github/workflows/images.yml` publishes both images when a version tag is pushed, only if `ci`
+  is green on `main` for that commit (`docs/dev/publishing-images.md`).
+- Published on 28 Dec (`v0.1.0` on `f6bc2a6`), amd64 and arm64, readable by anyone. The amd64
+  central was pulled without an account and is healthy.
+- Tried here for amd64: build, central healthy, version and agent image as expected; 104 tests
+  around the change passed. Not tried: running the arm64 images
+  beyond the start check of the central in the workflow.
 
 ## Next steps
 1. First instance on a real host, with images built locally: the host is the owner's choice.

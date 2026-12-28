@@ -100,9 +100,12 @@ cmd_py_migration() {
 cmd_py_fmt() { py "uv sync --frozen --extra dev -q && uv run --frozen ruff check --fix src tests ../tests/e2e ../tools/notices && uv run --frozen ruff format src tests ../tests/e2e ../tools/notices"; }
 
 cmd_go_tidy() { for m in $GO_MODULES; do go_ "cd $m && go mod tidy"; done; }
-# /tmp in memory as in py-test: the journals sync every write, and with several suites on one disk
-# that alone took longer than the health times of the tests.
-cmd_go_test() { GO_ARGS=(--tmpfs /tmp:exec); for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done; }
+# /tmp in memory: the agent's journal waits for the disk at every step, and on a busy disk those
+# waits used up the short health times the tests give.
+cmd_go_test() {
+  local m GO_ARGS=(--tmpfs /tmp:exec)
+  for m in $GO_MODULES; do go_ "cd $m && go test ./..."; done
+}
 cmd_go_lint() { for m in $GO_MODULES; do go_ "cd $m && go vet ./... && test -z \"\$(gofmt -l .)\""; done; }
 cmd_go_fmt() { for m in $GO_MODULES; do go_ "cd $m && gofmt -w ."; done; }
 # Go integration tests (build tag "integration") against a real engine: a throwaway privileged
@@ -304,13 +307,15 @@ cmd_proto() {
 # Build the container images locally (never pushed): ferryway-central:dev, and
 # ferryway-agent:dev when deploy/agent/Dockerfile exists. Build context: the repository root.
 # Optional arguments: other tags for the two images (the e2e tests use fw-e2e-<id>-*).
+# FW_VERSION and FW_AGENT_IMAGE are set only by the publishing workflow.
 cmd_images() {
   local central=${1:-ferryway-central:dev} agent=${2:-ferryway-agent:dev}
   docker build -f deploy/central/Dockerfile -t "$central" \
     --build-arg PYTHON_IMAGE="$PY_IMG" --build-arg NODE_IMAGE="$NODE_IMG" \
-    --build-arg UV_VERSION="$UV_VERSION" .
+    --build-arg UV_VERSION="$UV_VERSION" --build-arg VERSION="${FW_VERSION:-}" \
+    --build-arg AGENT_IMAGE="${FW_AGENT_IMAGE:-}" .
   if [ -f deploy/agent/Dockerfile ]; then
-    docker build -f deploy/agent/Dockerfile -t "$agent" .
+    docker build -f deploy/agent/Dockerfile --build-arg VERSION="${FW_VERSION:-0.0.0-dev}" -t "$agent" .
   fi
 }
 

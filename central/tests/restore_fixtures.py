@@ -288,8 +288,26 @@ class FakeAgent:
         result = answer(op)
         if result is not None:
             result.operation_id = op.operation_id
+            self._containers_after(op, result)
             send(self.ws, pb.Frame(operation_result=result))
         return True
+
+    def _containers_after(self, op: pb.Operation, result: pb.OperationResult) -> None:
+        """The inventories sent from now on say what the operation did, as a node's do: a stack
+        stopped to leave the node is not running there any more (or the central, which asks for
+        an inventory at the end of a restore, would rightly stop it again)."""
+        if result.outcome != pb.OPERATION_OUTCOME_SUCCEEDED:
+            return
+        if op.type == "stack.stop" and op.stack_stop.set_restart_policy_no:
+            key, state, policy = op.stack_stop.stack_key, "exited", "no"
+        elif op.type == "stack.start":
+            key, state, policy = op.stack_start.stack_key, "running", "unless-stopped"
+        else:
+            return
+        for stack in self.inventory.stacks:
+            if stack.key == key:
+                for c in stack.containers:
+                    c.state, c.restart_policy = state, policy
 
 
 def pump(agents: list[FakeAgent], until: Callable[[], bool], timeout: float = 20.0) -> None:

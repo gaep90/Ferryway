@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select
 
 from ferryway_central.db.models import Operation
-from ferryway_central.db.models_restore import Restore
+from ferryway_central.db.models_restore import Restore, StackKeyClaim
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restores.alerting import StackRef
 from tests.agents import add_node, send
@@ -211,6 +211,25 @@ def test_full_stack_step_runs_once_after_an_error(
         assert body["run_state"] == "succeeded", body["failure_reason"]
         assert len(broken.hits) == 2 and broken.hits[0] == broken.hits[1]
         assert _handled(env)
+
+
+def test_a_stack_left_stopped_on_its_old_node_is_not_stopped_again(env: Env) -> None:
+    """The central asks the old node for an inventory at the end of the restore: the stack is
+    stopped there, so nothing more is sent."""
+    with ExitStack() as stack:
+        a, b, rid = _full_stack(env, stack, {}, {})
+        body = run_to_end(env, [a, b], rid)
+        assert body["run_state"] == "succeeded", body["failure_reason"]
+
+        def seen() -> list[dict[str, str]]:
+            [claim] = env.rows(select(StackKeyClaim).where(StackKeyClaim.closed_at.is_(None)))
+            found: list[dict[str, str]] = (claim.detail or {}).get("containers") or []
+            return found
+
+        pump([a, b], lambda: bool(seen()))
+        assert {(c["state"], c["restart_policy"]) for c in seen()} == {("exited", "no")}
+        stops = env.rows(select(Operation).where(Operation.type == "stack.stop"))
+        assert len(stops) == 1, [s.params for s in stops]
 
 
 def test_a_refused_volume_still_ends_the_run_after_an_error(

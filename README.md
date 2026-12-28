@@ -1,115 +1,158 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="branding/github/readme-dark.png">
-  <img alt="Ferryway" src="branding/github/readme-light.png">
-</picture>
+<div align="center">
 
-Self-hosted backup and restore of Docker stacks and standalone containers across a few Docker
-hosts, from one web interface.
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/github/readme-dark.png"><img alt="Ferryway: backup, restore and migration of Docker stacks" src="branding/github/readme-light.png"></picture>
 
-> **Status: pre-release.** Ferryway is under active development and has no published release
-> yet. Do not trust it with data you cannot afford to lose, and keep another backup until a
-> release says otherwise.
+**Back up your Docker stacks across a few hosts, and bring them back where you need them.**<br>
+Self-hosted, with one web interface. Compose projects, Portainer stacks and standalone containers.
+
+[Quick start](#quick-start) · [Installation guide](docs/install.md) · [User manual](docs/manual/README.md) · [Security](SECURITY.md)
+
+</div>
+
+> [!WARNING]
+> **Early version.** Ferryway is young. Keep another backup of data you cannot afford to lose.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.webp"><img alt="The Overview page: every stack with its health, last copy, last 14 days and next copy" src="docs/images/overview-light.webp"></picture>
+
+<div align="center"><sub>The Overview, with sample data.</sub></div>
 
 ## What it does
 
-The first version covers four things: **nodes, agents, backup and restore**. Moving a stack
-from one node to another while it keeps running (migration) comes in a later version.
+<table>
+<tr>
+<td width="33%" valign="top" align="center">
 
-- **Nodes and agents.** Each Docker host runs a small agent container. You add a host by
-  pasting one `docker run` command, or through Portainer if the host is managed there.
-- **Inventory.** The agent finds every Compose project, Portainer stack and standalone
-  container on its host, with their volumes, bind folders, networks and images. You choose
-  which volumes and folders go into the backup; system folders are always left out.
-- **Definitions.** Ferryway saves what is needed to recreate each stack: the Compose files and
-  `.env`, the Portainer stack, or the container description read from Docker. Definitions are
-  stored encrypted and never appear in logs or notifications.
-- **Backups.** A backup stops the stack, copies its data with restic, starts it again in every
-  case and checks that it is healthy. Backup rounds run a list of stacks at a set time, one stack
-  at a time per node, and can call a heartbeat address for an external monitor.
-- **Retention and integrity.** Old copies are removed by rules you set per stack (by default 7
-  daily, 4 weekly and 6 monthly), and a weekly maintenance window frees space and checks the
-  repositories.
-- **Restore.** A guided restore puts a copy back in place (after a safety copy of the current
-  data), into new volumes, or recreates the whole stack on another node.
-- **Alerts.** Problems show in the web interface and can be sent to Telegram or to any webhook.
-- **Recovery.** An encrypted copy of Ferryway's own catalog is kept next to the backups. With
-  the master key and one destination you can rebuild a lost central, or open any backup with
-  plain restic and a small offline tool.
-- **Users.** Local accounts with mandatory two-factor sign-in, two roles (administrator and
-  observer) and an audit log. The interface is in English and Italian.
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/web/features/consistent-backup-dark.svg"><img alt="" src="branding/web/features/consistent-backup-light.svg" height="150"></picture>
+
+**A short stop**
+
+The first copy runs while the stack is on. The stack then stops only to copy what changed.
+
+</td>
+<td width="33%" valign="top" align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/web/features/restore-anywhere-dark.svg"><img alt="" src="branding/web/features/restore-anywhere-light.svg" height="150"></picture>
+
+**Restore where you need it**
+
+In place, into new volumes, or the whole stack on another node.
+
+</td>
+<td width="33%" valign="top" align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/web/features/encrypted-append-only-dark.svg"><img alt="" src="branding/web/features/encrypted-append-only-light.svg" height="150"></picture>
+
+**Encrypted on the node**
+
+restic encrypts before the data leaves. A node can add copies, never delete them.
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top" align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/web/features/integrity-checks-dark.svg"><img alt="" src="branding/web/features/integrity-checks-light.svg" height="150"></picture>
+
+**Checked every week**
+
+Old copies go by your rules, and the repositories are verified in a maintenance window.
+
+</td>
+<td width="33%" valign="top" align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/web/features/alerts-monitoring-dark.svg"><img alt="" src="branding/web/features/alerts-monitoring-light.svg" height="150"></picture>
+
+**It tells you**
+
+Alerts in the interface, on Telegram or to a webhook. Heartbeat for an external monitor.
+
+</td>
+<td width="33%" valign="top" align="center">
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="branding/app/setup-master-key-dark.svg"><img alt="" src="branding/app/setup-master-key-light.svg" height="150"></picture>
+
+**Survives its own loss**
+
+With the master key and one destination you rebuild a lost central, or open the backups with plain restic.
+
+</td>
+</tr>
+</table>
+
+Ferryway also saves what is needed to recreate each stack: the Compose files and `.env`, the
+Portainer stack, or the container description. Accounts have two roles and mandatory two-factor
+sign-in, with an audit log. The interface is in English and Italian.
+
+**Migration.** A guided procedure moves a whole stack to another node: checks first, a first copy
+while it runs, a short switch, and a way back until you confirm. The stack never runs on two nodes
+at once. Nodes can be in Portainer or not. [How it works](docs/manual/migration.md).
+
+## How a backup runs
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/backup-dark-phone.webp">
+  <source media="(max-width: 600px)" srcset="docs/images/backup-light-phone.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/backup-dark.webp">
+  <img alt="The common way keeps the stack stopped for the whole copy. Ferryway copies everything new while the stack is on, then stops it only to send the files that changed meanwhile." src="docs/images/backup-light.webp">
+</picture>
+
+The copy you restore is always taken with the stack stopped, databases included. How long the stop
+lasts depends on how much changed. Some cases, such as the first copy on a destination, read
+everything again while stopped: [when and why](docs/manual/backups-and-rounds.md#what-is-read-again-while-the-stack-is-stopped).
 
 ## How it fits together
 
-```text
- Docker node                         Central (dedicated VM or LXC)              Destinations
- +--------------------------+        +------------------------------------+    +----------------+
- | agent container          | --->   | Caddy, port 8443 (mutual TLS)      |    | local / NFS    |
- |  - opens the channel     |        |   commands  -> application         |    | SMB            |
- |  - fixed operations only |        |   data      -> rclone serve restic | -> | SFTP           |
- | restic (short-lived      | --->   |               (append-only for     |    | FTP / FTPS     |
- |  service container)      |        |                the nodes)          |    | S3             |
- +--------------------------+        | application, port 8080             |    +----------------+
-                                     |   web interface, API, scheduler,   |
-                                     |   catalog, certificate authority   |
-                                     +------------------------------------+
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/architecture-dark-phone.webp">
+  <source media="(max-width: 600px)" srcset="docs/images/architecture-light-phone.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.webp">
+  <img alt="Agents on the Docker nodes encrypt the data and send it to the central over mutual TLS. The central writes it to your destinations; a node can add copies, never delete them." src="docs/images/architecture-light.webp">
+</picture>
 
-- **The central** is one Docker Compose project on a machine of its own. It serves the web
-  interface and the API on port 8080 (behind your HTTPS reverse proxy), plans the work, keeps the
-  catalog and is the only part that knows the destination credentials.
-- **The agent** on each node opens a connection to the central's agent port, 8443, and keeps it
-  open; the central never connects to a node. Caddy on the central checks each node's client
-  certificate (mutual TLS). The agent runs only a closed list of fixed operations: no shell and
-  no free Docker command.
-- **The data path.** restic runs on the node, encrypts the data there and sends it through the
-  agent port to `rclone serve restic` on the central, which writes it to the destination.
-  rclone runs in append-only mode for the nodes: a node can add data but cannot delete or
-  overwrite a copy. Each stack has its own restic repository on its destination (one per
-  destination it has used, when its copies were kept on an older one after a change).
-- **Keys.** A master key, created at the first installation and shown once, protects every
-  stored secret and every repository. Without it nobody can read the backups.
+- **Nodes open the connection, never the central.** No inbound port on the nodes.
+- **An agent runs a closed list of operations:** no shell and no free Docker command.
+- **A master key, shown once at installation, protects every secret and repository.** Without it
+  nobody can read the backups: keep it outside Ferryway.
+
+More in [architecture](docs/architecture.md) and [security](docs/security.md).
+
+## Restore
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/restore-dark.webp"><img alt="The guided restore: in place, into new volumes, or the full stack on another node" src="docs/images/restore-light.webp"></picture>
+
+| Mode | What happens to the stack |
+| --- | --- |
+| **In place** | It stops, the copy takes the place of its data, it starts again. A safety copy of the current data is made first. |
+| **Into new volumes** | It is not touched. You mount the new volumes where you need them. |
+| **Full stack on another node** | It is recreated there with its data, and keeps its copies and history. |
 
 ## Quick start
 
-There are no published images yet: you build them from this repository. You need a Linux
-machine with Docker Engine 28 or later, the Compose plugin and bash.
+You need a Linux machine of its own for the central, with Docker Engine 28 or later and the
+Compose plugin. Images are published for amd64 and arm64:
 
 ```sh
-git clone <this repository> ferryway && cd ferryway
-./dev images                                     # builds ferryway-central:dev and ferryway-agent:dev
-docker compose -f deploy/central/compose.yaml up -d
+git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.2.0
+docker compose -f deploy/central/compose.yaml up -d --no-build
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 ```
 
-Then put an HTTPS reverse proxy in front of port 8080, open the web interface and follow the
-setup wizard: setup code, administrator, two-factor sign-in, master key, agent address. Save the
-master key outside Ferryway. Add a destination, add your nodes, choose a destination for each
-stack and create a backup round.
+1. Put your HTTPS reverse proxy in front of port 8080 and set `FERRYWAY_TRUSTED_PROXIES`.
+2. Open the web interface and follow the wizard with the setup code. **Save the master key.**
+3. Add a destination, then your nodes: one command to paste, or through Portainer.
+4. Choose a destination for each stack and create a backup round.
 
-The [installation guide](docs/install.md) explains every step, including the settings you must
-change (`FERRYWAY_TRUSTED_PROXIES`) and how to get the agent image onto the nodes.
+The [installation guide](docs/install.md) explains every step, and how to build the images
+yourself.
 
 ## Documentation
 
-- [Installation guide](docs/install.md): requirements, the central, first sign-in, nodes,
-  upgrades, uninstall.
-- [User manual](docs/manual/README.md): concepts, destinations, stacks, backups and rounds,
-  retention, restore, alerts, users, recovery, troubleshooting, security.
-- [Offline recovery tool](tools/recover/README.md).
-- [Reporting a vulnerability](SECURITY.md).
-
-## Repository layout
-
-| Path | Content |
-| --- | --- |
-| `central/` | Python application (FastAPI): API, scheduler, catalog, migrations, tests |
-| `agent/` | Go agent |
-| `web/` | Vue 3 web interface and its message catalogs |
-| `proto/` | Agent channel schema, shared by the Go and Python code |
-| `deploy/` | Dockerfiles and the Compose file of the central |
-| `tools/recover/` | Offline recovery tool |
-| `docs/` | Installation guide, user manual, architecture |
-| `spikes/` | Checks of the external tools Ferryway relies on |
+- **[Installation guide](docs/install.md):** requirements, ports, first sign-in, nodes, upgrades.
+- **[User manual](docs/manual/README.md):** destinations, stacks, rounds, retention, restore,
+  alerts, users.
+- **[Offline recovery tool](tools/recover/README.md):** open the backups without a central.
+- **[Changelog](CHANGELOG.md)** and **[security policy](SECURITY.md)**.
 
 ## Development
 
@@ -124,18 +167,7 @@ Only Docker and bash are needed on the host; the toolchains run in pinned contai
 ./dev e2e-ui      # the same stack driven by a browser
 ```
 
-The Python suites (`./dev py-test`, on PostgreSQL `./dev py-test-pg`, with real restic
-`./dev py-test-restic`, and their variants) run in parallel worker processes (pytest-xdist).
-Each worker has its own temporary directories, SQLite files, PostgreSQL databases (one
-throwaway server, a database per test) and local ports.
-
-| Variable | Effect |
-| --- | --- |
-| `FW_TEST_WORKERS` | Number of worker processes; default two thirds of the CPUs, at least 1 and at most 4. `FW_TEST_WORKERS=1` runs the tests in one process, as needed for `-s` or `--pdb`. |
-| `FW_TEST_GC_PROBE` | A file path under the repository (for example `.cache/gc.log`): every full garbage collection longer than 1 s is logged there with its test, the heap size and the worker; every 100 tests of a worker a heap line is added. Off by default. |
-| `FW_TEST_PREFIX`, `FW_TEST_NAME_PREFIX` | Prefix of the throwaway containers and networks of `py-test-pg-prefixed` and the restic commands, for jobs sharing one Docker Engine. |
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+Repository layout, test options and rules for contributions: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
