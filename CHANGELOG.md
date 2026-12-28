@@ -2,9 +2,9 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
-## Unreleased
+## 0.1.0
 
-No version has been released yet. The `main` branch contains:
+First version, an early one: keep another backup of data you cannot afford to lose.
 
 - **Nodes and agents:** one agent container per Docker host, enrolled with one command or through
   Portainer, connected to the central over mutual TLS. Agents run a closed list of operations.

@@ -473,6 +473,13 @@ Failures in the first runs:
 - Suites on the fix: Python 1399, with restic 1434, web 334, Go all passed. PostgreSQL and the
   end-to-end tests not run again: no product code changed.
 
+## Images and version 0.1.0 (28 Dec)
+- Owner decision of 28 Dec: the first version is 0.1.0, without the migration (planned for 0.2.0).
+- `.github/workflows/images.yml` publishes both images when a version tag is pushed, only if `ci`
+  is green on `main` for that commit (`docs/dev/publishing-images.md`).
+- Tried here for amd64: build, central healthy, version and agent image as expected; 104 tests
+  around the change passed. Not tried: arm64, and the workflow itself until the first tag.
+
 ## Next steps
 1. First instance on a real host, with images built locally: the host is the owner's choice.
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
