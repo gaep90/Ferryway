@@ -2,6 +2,13 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## Unreleased
+
+- **Automatic restore test:** once a month Ferryway restores the latest copy of the stack tested
+  longest ago into temporary volumes, checks it against the list saved with the copy and removes
+  it. The stack is not stopped. Runs on the stack's node or on a test node; "Test now" on every
+  stack; a critical alert when a copy does not come back.
+
 ## 0.2.0
 
 - **Migration:** move a whole stack, with its data, to another node. Checks on both nodes, a first

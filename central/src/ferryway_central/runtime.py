@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from ferryway_central.portainer.sync import PortainerSync
     from ferryway_central.recovery.copier import CatalogCopier
     from ferryway_central.restores.service import RestoreService
+    from ferryway_central.restoretest.service import RestoreTestService
     from ferryway_central.schedule.service import ScheduleService
 
 ENROLL_MAX_PER_CLIENT = 10
@@ -135,6 +136,8 @@ class Runtime:
     """Copies held by started restores (stage 10 ``restores.open_copies`` adapter goes here)."""
     restores: "RestoreService | None" = field(default=None, repr=False)
     """Restores (stage 10); set by the application lifespan."""
+    restore_tests: "RestoreTestService | None" = field(default=None, repr=False)
+    """Automatic restore tests (phase 3); set by the application lifespan."""
     restore_alerts: RestoreAlerts = field(default_factory=LogRestoreAlerts, repr=False)
     """Alert hooks of the restore (stage 7 adapter goes here)."""
     destination_changes: "DestinationChangeService | None" = field(default=None, repr=False)

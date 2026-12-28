@@ -65,13 +65,14 @@ export const InlineTeleport = defineComponent({
   },
 });
 
-export async function mountApp(component: Component, opts: { locale?: Locale; path?: string } = {}) {
+export async function mountApp(component: Component, opts: { locale?: Locale; path?: string; props?: Record<string, unknown> } = {}) {
   const pinia = createPinia();
   setActivePinia(pinia);
   const router = createRouter({ history: createMemoryHistory(), routes });
   await router.push(opts.path ?? "/");
   await router.isReady();
   const wrapper = mount(component, {
+    props: opts.props,
     attachTo: document.body,
     global: { plugins: [pinia, router, createAppI18n(opts.locale ?? "en")], stubs: { teleport: InlineTeleport } },
   });

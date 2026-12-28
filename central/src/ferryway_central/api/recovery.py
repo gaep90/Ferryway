@@ -144,6 +144,8 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
             closed = await runtime.restores.close_inherited()
             if closed:
                 log.warning("%d restores of the catalog were open: closed, nothing sent", closed)
+        if runtime.restore_tests is not None:
+            await runtime.restore_tests.recover()
         if runtime.maintenance is not None:
             await runtime.maintenance.recover()
     except Exception:

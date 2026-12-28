@@ -124,10 +124,10 @@ LONG_STACK_TYPES = (
     "migration.switch",
     "migration.return",
     "migration.cleanup",
-    "restore_test",
 )
 """Long operations of later phases that make a stack busy for a round: the four stretches of
-a migration (phase 2; never while it waits for the switch or the confirmation)."""
+a migration (phase 2; never while it waits for the switch or the confirmation). A restore test
+(phase 3) is not one: it leaves the stack alone, and a round waits for the node instead."""
 
 
 def validate_ping_url(url: str) -> str:

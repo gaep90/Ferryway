@@ -283,14 +283,7 @@ class RestoreService(ChildLifecycle):
         return node_id is not None and self.runtime.channels.get(node_id) is not None
 
     async def _repository_url(self, db: AsyncSession, repo: Repository) -> str:
-        host = await settings_store.get(db, settings_store.AGENT_HOST)
-        port = await settings_store.get(db, settings_store.AGENT_PORT)
-        authority = host or "localhost"
-        if ":" in authority and not authority.startswith("["):
-            authority = f"[{authority}]"
-        if port and port != 443:
-            authority = f"{authority}:{port}"
-        return f"rest:https://{authority}/repo/{repo.destination_id}/{repo.id}/"
+        return await settings_store.repository_url(db, repo.destination_id, repo.id)
 
     @staticmethod
     def _check_index(r: Restore) -> dict[str, dict[str, Any]]:

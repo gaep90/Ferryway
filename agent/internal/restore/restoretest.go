@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -211,7 +212,7 @@ func (h *helperRun) test(ctx context.Context) *HelperResult {
 		return &HelperResult{Error: HErrNoSpace}
 	}
 	res := h.restore(ctx)
-	if res.Error != "" {
+	if res.Error != "" || res.Counts != nil {
 		return res
 	}
 	counts, err := countTree(ctx, h.req.Target)
@@ -224,6 +225,15 @@ func (h *helperRun) test(ctx context.Context) *HelperResult {
 	res.Counts = counts
 	return res
 }
+
+// singleFile are the restore arguments for a source that is a file (a bind of one file): restic
+// has no subfolder for it, so its folder is restored with a pattern for that name only.
+func singleFile(snapshot, source string) []string {
+	name := globEscaper.Replace(path.Base(source))
+	return []string{snapshot + ":" + path.Dir(source), "--include", "/" + name}
+}
+
+var globEscaper = strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`, "]", `\]`)
 
 // spaceFits: after writing need bytes, 10% of the disk and at least 1 GiB stay free.
 func spaceFits(need, avail, total uint64) bool {

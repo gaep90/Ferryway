@@ -605,8 +605,17 @@ func (h *helperRun) restore(ctx context.Context) *HelperResult {
 	if root == nil {
 		return &HelperResult{Error: HErrSourceMissing, What: r.Source}
 	}
+	from := []string{r.Snapshot + ":" + r.Source}
 	if root.Type != "dir" {
-		return &HelperResult{Error: HErrNotDir, What: r.Source}
+		switch {
+		case r.Action == ActionTest && root.Type == "file":
+			from = singleFile(r.Snapshot, r.Source)
+		case r.Action == ActionTest && root.Type != "symlink":
+			// A socket, a pipe or a device: nothing restic would restore for sure.
+			return &HelperResult{Counts: &TreeCounts{OtherNodes: 1}}
+		default:
+			return &HelperResult{Error: HErrNotDir, What: r.Source}
+		}
 	}
 	// 2. Never overwrite a non-empty target without the explicit confirmation.
 	empty, err := dirEmpty(r.Target)
@@ -619,9 +628,12 @@ func (h *helperRun) restore(ctx context.Context) *HelperResult {
 	// 3. restore --delete: identical content, modes, owners, times and links below the
 	// root (spikes/stage0 C3, stage10 R1). Status and summary lines are forwarded.
 	res := &HelperResult{WasEmpty: empty}
-	args := append(slices.Clone(global), "restore", r.Snapshot+":"+r.Source, "--target", r.Target, "--delete")
+	args := append(append(slices.Clone(global), "restore"), from...)
+	args = append(args, "--target", r.Target)
 	if r.Action == ActionTest {
-		args = append(args, "--verify") // read the written files back
+		args = append(args, "--verify") // a new volume; read the written files back
+	} else {
+		args = append(args, "--delete")
 	}
 	code, errs, err = h.resticRun(ctx, env, args, func(line []byte) error {
 		var m struct {
@@ -652,6 +664,9 @@ func (h *helperRun) restore(ctx context.Context) *HelperResult {
 		return &HelperResult{Error: HErrRestic, What: fmt.Sprintf("restic_exit_%d", code), ExitCode: code, ResticErrors: errs}
 	}
 	// 4. restic leaves the target root as it was (R1): owner, mode and times from the copy.
+	if root.Type != "dir" {
+		return res
+	}
 	if err := fixRoot(r.Target, root); err != nil {
 		return &HelperResult{Error: HErrRootFix, What: r.Target, Summary: res.Summary}
 	}

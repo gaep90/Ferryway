@@ -37,6 +37,7 @@ from ferryway_central.db.models import Node, Operation, OperationStatus, Stack, 
 from ferryway_central.db.models_operations import BackupCopy, OperationLog, OperationStep
 from ferryway_central.deps import get_runtime
 from ferryway_central.moves import service as moves
+from ferryway_central.restores.model import TYPE_TEST
 from ferryway_central.runtime import Runtime
 from ferryway_central.stacks.errors import StackError
 
@@ -370,9 +371,10 @@ async def cancel_operation(
     runtime: RuntimeDep,
 ) -> CancelOut:
     op = await _operation(db, operation_id)
-    if op.type not in (m.TYPE_BACKUP, moves.TYPE_CHANGE):
+    if op.type not in (m.TYPE_BACKUP, moves.TYPE_CHANGE, TYPE_TEST):
         raise StackError(
-            "only backups and destination changes can be cancelled", code="not_cancellable"
+            "only backups, destination changes and restore tests can be cancelled",
+            code="not_cancellable",
         )
     actor, name = admin.id, admin.username
     await db.commit()
@@ -381,6 +383,12 @@ async def cancel_operation(
         if changes is None:
             raise StackError("operations are not available", code="unavailable", status=503)
         status = await changes.cancel(operation_id)
+    elif op.type == TYPE_TEST:
+        if runtime.restore_tests is None:
+            raise StackError("operations are not available", code="unavailable", status=503)
+        await runtime.restore_tests.cancel_child(operation_id)
+        status = (await _operation(db, operation_id)).status
+        await db.commit()
     else:
         status = await service.cancel(operation_id)
     op = await _operation(db, operation_id)

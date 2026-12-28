@@ -289,6 +289,8 @@ API_AREAS = {
     "maintenance/": "maintenance",
     "api/restores.py": "restores",
     "restores/": "restores",
+    "api/restore_tests.py": "restore_tests",
+    "restoretest/": "restore_tests",
     "api/migrations.py": "migration",
     "migration/": "migration",
 }
@@ -302,6 +304,7 @@ PASSED_ON: dict[tuple[str, str], str] = {
     ),
     ("auth/flow.py", "_refuse"): "the fifth argument of its calls",
     ("migration/service.py", "_check_gate"): "what migration/checks.py verdict returns",
+    ("restoretest/service.py", "request"): "what _candidate returns",
     ("recovery/restore.py", "_error_from"): "the constructions of LocationError and CatalogError",
 }
 
@@ -314,6 +317,7 @@ def _passed_codes(by_rel: dict[str, ast.Module], values: "_Values") -> dict[str,
         ("maintenance", "maintenance/plan.py", "protected_reason"),
         ("old_copies", "maintenance/service.py", "old_copies_destination_problem"),
         ("migration", "migration/checks.py", "verdict"),
+        ("restore_tests", "restoretest/service.py", "_candidate"),
     ):
         for fn in _functions(by_rel[rel], name):
             found[area] += _returned(fn, values)
@@ -547,6 +551,7 @@ def collect() -> dict[str, list[str]]:
         models_maintenance,
         models_operations,
         models_restore,
+        models_restoretest,
         models_schedules,
     )
     from ferryway_central.destinations import backup_storage
@@ -557,6 +562,7 @@ def collect() -> dict[str, list[str]]:
     from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
     from ferryway_central.restores import children as restore_children
     from ferryway_central.restores import model as restore_model
+    from ferryway_central.restoretest import service as restore_test
     from ferryway_central.retention import policy as retention
     from ferryway_central.setup import wizard
 
@@ -652,6 +658,15 @@ def collect() -> dict[str, list[str]]:
         for fn in _functions(by_rel[rel], "_child_problem"):
             codes["child_problems"] += _first_returned(fn, values)
     codes["child_problems"] += [restore_model.OUTCOME_LOST]
+    # Restore test (phase 3): its reasons, why nothing can be tested, its outcomes.
+    codes["restore_test_reasons"] += restore_test.REASONS
+    codes["restore_test_blocked"] += [
+        restore_test.NO_STACK,
+        restore_test.NO_COPY,
+        restore_test.NODE_AWAY,
+        restore_test.OUTDATED,
+    ]
+    codes["restore_test_outcomes"] += [o.value for o in models_restoretest.RestoreTestOutcome]
 
     # Rounds (stage 8).
     codes["schedule_reasons"] += _section_constants(

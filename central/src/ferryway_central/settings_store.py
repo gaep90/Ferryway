@@ -8,6 +8,7 @@ as JSON. A missing row means the default. Never store secrets here (values are n
 import os
 from dataclasses import dataclass
 from typing import Annotated, Any
+from uuid import UUID
 
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import delete
@@ -122,3 +123,15 @@ async def set_value[T](session: AsyncSession, definition: SettingDef[T], value: 
 async def reset(session: AsyncSession, definition: SettingDef[Any]) -> None:
     """Remove the stored value so the default applies again."""
     await session.execute(delete(Setting).where(Setting.key == definition.key))
+
+
+async def repository_url(session: AsyncSession, destination_id: UUID, repository_id: UUID) -> str:
+    """The restic address of a repository, as a node reaches it."""
+    host = await get(session, AGENT_HOST)
+    port = await get(session, AGENT_PORT)
+    authority = host or "localhost"
+    if ":" in authority and not authority.startswith("["):
+        authority = f"[{authority}]"
+    if port and port != 443:
+        authority = f"{authority}:{port}"
+    return f"rest:https://{authority}/repo/{destination_id}/{repository_id}/"

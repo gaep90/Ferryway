@@ -194,3 +194,29 @@ func TestSpaceFits(t *testing.T) {
 		}
 	}
 }
+
+// A bind of a single file: restic restores no subfolder that is a file, so the parent is
+// restored with a pattern for that name only. A socket has nothing to restore.
+func TestHelperTestOfASingleFile(t *testing.T) {
+	node := func(kind string) string {
+		return `echo '{"message_type":"node","type":"` + kind + `","path":"/data/binds/srv/a*[1].conf"}'`
+	}
+	req := &HelperRequest{Action: ActionTest, Repo: testRepo(), Snapshot: snap, Source: "/data/binds/srv/a*[1].conf"}
+
+	dir := t.TempDir()
+	req.Target = t.TempDir()
+	res, _, _ := runHelperMain(t, fakeBin(t, dir, `case $cmd in ls) `+node("file")+` ;; restore) echo data > "$target/x" ;; esac`), req)
+	if res.Error != "" || res.Counts == nil || res.Counts.RegularFiles != 1 {
+		t.Fatalf("got %+v", res)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args"))
+	if want := "restore " + snap + `:/data/binds/srv --include /a\*\[1\].conf --target ` + req.Target; !strings.Contains(string(args), want) {
+		t.Fatalf("args lack %q:\n%s", want, args)
+	}
+
+	dir, req.Target = t.TempDir(), t.TempDir()
+	res, _, _ = runHelperMain(t, fakeBin(t, dir, `case $cmd in ls) `+node("socket")+` ;; restore) exit 1 ;; esac`), req)
+	if res.Error != "" || res.Counts == nil || *res.Counts != (TreeCounts{OtherNodes: 1}) {
+		t.Fatalf("got %+v", res)
+	}
+}

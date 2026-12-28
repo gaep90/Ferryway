@@ -1,4 +1,4 @@
-# Retention and integrity checks
+# Retention, integrity checks and restore test
 
 Only the central removes copies. Nodes can add copies but never delete them.
 
@@ -120,6 +120,36 @@ When a check finds a problem, the repository becomes **To verify** and the criti
 
 The weekly window does not prune a repository to verify: pruning a damaged repository can lose
 more data. A prune by hand then asks you to type the stack name.
+
+## The restore test
+
+An integrity check reads the repository; the restore test proves that a copy comes back. Ferryway
+picks the stack tested longest ago, restores its latest copy into temporary volumes, reads every
+file again, compares files, sizes, folders and links with the list saved with the copy, and
+removes the volumes. The stack is not stopped or touched. The test covers the data: it does not
+start the application.
+
+**Settings → Restore test** (administrators change it):
+
+- **Automatic test**: on or off;
+- **Every how many days**: 30, from 7 to 365. The test starts within 24 hours after the
+  maintenance window opens, when no round and no maintenance is running;
+- **Where to run the test**: on the stack's node, or always on one node you choose. That node only
+  needs an agent; it does not have to run any stack.
+
+The test restores one volume or folder at a time, so the node needs free space for the largest
+one, plus a tenth of the disk (at least 1 GiB) that stays free. While it runs, backups on that
+node wait.
+
+The **Backups** tab of a stack shows the **Last tested restore**, and **Test now** starts one by
+hand. A running test can be cancelled from Activity.
+
+A failed test opens the critical alert **Restore test failed**; the next one that passes closes
+it. A test that could not run (node away or busy, agent restarted) is listed as **Not run**, with
+no alert: it says nothing about the copy. The automatic test tries again while its 24 hours last.
+
+Not tested: copies of the definition only, and network volumes (NFS, CIFS), which a copy records
+but does not contain.
 
 ## Unknown copies
 

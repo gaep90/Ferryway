@@ -434,13 +434,17 @@ async def portainer_check_passed(db: AsyncSession, instance_id: UUID, destinatio
 
 
 async def restore_test_failed(
-    db: AsyncSession, stack: Stack, operation_id: UUID | None = None
+    db: AsyncSession,
+    stack: Stack,
+    operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
 ) -> Alert:
     return await raise_alert(
         db,
         EventId.RESTORE_TEST_FAILED,
         stack_key(stack.id),
-        {"stack": stack.name, "operation_id": _id(operation_id)},
+        {"stack": stack.name, "reason": reason, "operation_id": _id(operation_id)},
         node_id=stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,

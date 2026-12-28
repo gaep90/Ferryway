@@ -4,7 +4,10 @@ Last updated: 2026-12-28
 
 ## Phase 3 (from 28 Dec), local branch `p3-integration`, not pushed
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
-- Block 1, automatic restore test: designed (`docs/dev/phase3-restore-test-design.md`), agent next.
+- Block 1, automatic restore test (`docs/dev/phase3-restore-test-design.md`): agent, central, web and
+  manual written. Agent proven with real Docker and restic (good copy, single-file bind, no space,
+  repository damaged on purpose; no volume left). Missing: PostgreSQL, end to end with a real
+  central and agent, the complete suites.
 - Then: secondary destinations, browse a copy, automatic agent updates, email, OIDC and API
   tokens, optional telemetry.
 

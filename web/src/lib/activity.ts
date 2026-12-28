@@ -37,6 +37,7 @@ export const KNOWN_TYPES = [
   "check",
   "destination.change",
   "portainer.backup",
+  "restore.test",
   // Phase 2: the four stretches of a migration (parent operations).
   "migration.precopy",
   "migration.switch",
@@ -204,6 +205,7 @@ export function isKnownReason(code: string | null | undefined): code is KnownRea
 function reasonGroup(type: string | null | undefined, code: string): string | null {
   if (type === "restore") return "restore.failures";
   if (type === "portainer.backup") return "alerts.portainerBackupReasons";
+  if (type === "restore.test") return "alerts.restoreTestReasons";
   if (type === "stack.stop" || type === "stack.start") return "activity.stackReasons";
   // The refusals explain a check; its own "cancelled" and the codes without a reason do not fit.
   if (type?.startsWith("restore.") && !["cancelled", "unknown", "unspecified"].includes(code)) return "restore.refusals";

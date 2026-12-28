@@ -300,6 +300,30 @@
         "central_restarted": "The central restarted before the backup could start. Run it now if you need it.",
         "backup_disabled": "The backup of this instance was switched off before it started.",
         "no_destination": "No destination was enabled, so no copy was made."
+      },
+      "restore_test": {
+        "different": "The restored data is not what the copy lists: files are missing, or sizes or folders do not match. Make a new backup, then repeat the test.",
+        "docker": "Docker on the node returned an error during the test. See the agent's log.",
+        "source_missing": "A volume or folder of the stack is not in the copy. Make a new backup, then repeat the test.",
+        "unsupported_path": "An item of the copy is neither a folder nor a file, so it cannot be restored.",
+        "repository": "The node could not open the repository. Check the destination.",
+        "restic": "restic could not restore the copy: it may be damaged. Check the integrity of the repository and make a new backup.",
+        "helper": "The agent's service container failed during the test. See the agent's log.",
+        "own_container": "The agent did not find its own container.",
+        "state": "The agent could not write its state folder. Check the free space on the node.",
+        "no_space": "The node does not have enough free space to restore the copy. Free some space, or choose a test node in the settings.",
+        "timed_out": "The test did not finish in time.",
+        "failed": "The node gave no reason. See the agent's log.",
+        "node_not_connected": "The node was not connected.",
+        "agent_outdated": "The node's agent is too old for the restore test. Update it.",
+        "agent_restarted": "The agent restarted during the test.",
+        "copy_gone": "The copy is no longer there.",
+        "outcome_lost": "The node never reported the outcome.",
+        "node_busy": "The node was busy with other operations.",
+        "node_revoked": "The node was revoked.",
+        "repository_busy": "The repository was under maintenance.",
+        "central_restarted": "The test was waiting when the central server was recovered.",
+        "not_started": "The test did not start."
       }
     }
   },
@@ -604,6 +628,30 @@
         "central_restarted": "Il centrale si è riavviato prima che il backup partisse. Eseguilo adesso se serve.",
         "backup_disabled": "Il backup di questa istanza è stato spento prima che partisse.",
         "no_destination": "Nessuna destinazione era attiva, quindi non è stata fatta nessuna copia."
+      },
+      "restore_test": {
+        "different": "I dati ripristinati non sono quelli elencati nella copia: mancano file, oppure dimensioni o cartelle non coincidono. Fai un nuovo backup, poi ripeti il test.",
+        "docker": "Docker sul nodo ha dato un errore durante il test. Guarda il log dell'agente.",
+        "source_missing": "Un volume o una cartella dello stack non è nella copia. Fai un nuovo backup, poi ripeti il test.",
+        "unsupported_path": "Un elemento della copia non è né una cartella né un file, quindi non si può ripristinare.",
+        "repository": "Il nodo non è riuscito ad aprire il repository. Controlla la destinazione.",
+        "restic": "restic non è riuscito a ripristinare la copia: può essere danneggiata. Controlla l'integrità del repository e fai un nuovo backup.",
+        "helper": "Il container di servizio dell'agente è fallito durante il test. Guarda il log dell'agente.",
+        "own_container": "L'agente non ha trovato il proprio container.",
+        "state": "L'agente non è riuscito a scrivere la sua cartella di stato. Controlla lo spazio libero sul nodo.",
+        "no_space": "Sul nodo non c'è abbastanza spazio libero per ripristinare la copia. Libera spazio, oppure scegli un nodo di prova nelle impostazioni.",
+        "timed_out": "Il test non è finito in tempo.",
+        "failed": "Il nodo non ha dato un motivo. Guarda il log dell'agente.",
+        "node_not_connected": "Il nodo non era collegato.",
+        "agent_outdated": "L'agente del nodo è troppo vecchio per il test di ripristino. Aggiornalo.",
+        "agent_restarted": "L'agente si è riavviato durante il test.",
+        "copy_gone": "La copia non c'è più.",
+        "outcome_lost": "Il nodo non ha mai comunicato l'esito.",
+        "node_busy": "Il nodo era occupato con altre operazioni.",
+        "node_revoked": "Il nodo è stato revocato.",
+        "repository_busy": "Il repository era in manutenzione.",
+        "central_restarted": "Il test era in attesa quando il server centrale è stato ripristinato.",
+        "not_started": "Il test non è partito."
       }
     }
   }

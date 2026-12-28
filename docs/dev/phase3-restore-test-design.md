@@ -37,14 +37,20 @@ stack is never stopped or touched. Phase 3 lives on the local branch `p3-integra
    records sockets and does not create them again.
 6. **Nested bind folders** go to the longest path in the manifest, while restoring the outer
    folder brings the inner one too: only outer folders are restored, and expected counts are added.
+   A bind of a single file has no restic subfolder: its parent is restored with `--include` for
+   that name only (tried with restic 0.20.0, names with `*`, `[` and `\` included).
 7. **Not testable:** definition-only copies, hot copies, copies without a manifest, network
    volumes (recreated only). Incomplete copies are tested: the manifest lists what was saved.
-8. **When.** The test is due when the last one began at least the interval ago. It starts in the
-   six hours after the maintenance window opens. It takes the node (exclusive) and the repository
-   (shared) like any long operation, so it waits for backups, checks and restores.
+8. **When.** The automatic test is due when the last automatic one began at least the interval ago.
+   It starts in the 24 hours after the maintenance window opens (the window is weekly and its own
+   work may be long), never while a round or the maintenance runs. It takes the node (exclusive)
+   and the repository (shared) like any long operation. With the default 30 days it runs at the
+   first window after them. A round waits for the node, it does not skip the stack.
 9. **Not run is not failed.** A stack whose node (or the test node) is not connected, or has an
    agent without `restore.test`, is not chosen; the settings page says why nothing could be
-   tested. Once started, every end but success or cancel raises the alert with its reason.
+   tested. A test the node never ran (busy, refused), cut by a restart of the agent, or whose
+   outcome is lost ends `not_run` with no alert and is tried again, after 15 minutes, while the
+   24 hours last. Every other end but success or cancel raises the alert with its reason.
 10. **History** in its own table, `restore_tests`: operations expire after 180 days, the date of
     the last tested restore must not.
 11. **Test now** for one stack (administrator): added by us, not in the specification; needed to
@@ -53,9 +59,9 @@ stack is never stopped or touched. Phase 3 lives on the local branch `p3-integra
 ## Data
 
 - `restore_tests`: stack, copy (null once purged), node, operation, requested by, started,
-  finished, outcome (`running`, `passed`, `failed`, `cancelled`), reason, files, bytes, time of
+  finished, outcome (`open`, `passed`, `failed`, `cancelled`, `not_run`), reason, files, bytes, time of
   the copy.
-- Settings: `restore_test.enabled` (true), `restore_test.interval_days` (30, from 1 to 365),
+- Settings: `restore_test.enabled` (true), `restore_test.interval_days` (30, from 7 to 365: the window is weekly),
   `restore_test.node_id` (null: the stack's node).
 
 ## API

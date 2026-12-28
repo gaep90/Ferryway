@@ -92,6 +92,5 @@ change anything, start operations or see stack definitions. See
 ## Limits of this version
 
 - One destination per stack. Copying backups to a second destination comes in a later version.
-- No automatic restore tests yet.
 - Locally built images are not copied: when a stack is recreated on another node, its images
   must be pullable there or loaded by hand.

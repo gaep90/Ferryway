@@ -3,6 +3,8 @@
 package restore
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,8 +26,12 @@ func TestIntegrationTest(t *testing.T) {
 head -c 300000 /dev/urandom > /v/sub/deep/big && chown -R 999:999 /v && chmod 400 /v/sub/deep/big && mkfifo /v/pipe`},
 		&container.HostConfig{Binds: []string{src + ":/v"}, NetworkMode: "none"}, false)
 	before := env.manifest(src)
-	folder := "/srv/example/files"
-	env.restic([]string{src + ":/data/volumes/" + src + ":ro", src + ":/data/binds" + folder + ":ro"},
+	folder, file := "/srv/example/files", "/srv/example/we*ird [1].conf"
+	conf := filepath.Join(env.work, "app.conf") // a bind of one file: restic has no subfolder for it
+	if err := os.WriteFile(conf, []byte("example\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env.restic([]string{src + ":/data/volumes/" + src + ":ro", src + ":/data/binds" + folder + ":ro", conf + ":/data/binds" + file + ":ro"},
 		"backup", "--host", "node-example", "--tag", "fw-kind=data", "/data")
 	id := snapshotID(t, env.restic(nil, "snapshots", "--json", "--tag", "fw-kind=data"))
 	mk := func(bytes uint64) *agentv1.Operation {
@@ -33,6 +39,7 @@ head -c 300000 /dev/urandom > /v/sub/deep/big && chown -R 999:999 /v && chmod 40
 			Repository: repoParams(env), SnapshotId: id, Items: []*agentv1.RestoreTestItem{
 				{Kind: agentv1.RestoreItemKind_RESTORE_ITEM_KIND_VOLUME, Source: src, ExpectedBytes: bytes},
 				{Kind: agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME, Source: folder, ExpectedBytes: bytes},
+				{Kind: agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME, Source: file, ExpectedBytes: 8},
 			}}}}
 	}
 	clean := func(t *testing.T) {
@@ -50,10 +57,14 @@ head -c 300000 /dev/urandom > /v/sub/deep/big && chown -R 999:999 /v && chmod 40
 
 	t.Run("good copy", func(t *testing.T) {
 		r := env.op(mk(300008))
-		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(r.GetRestoreTest().GetItems()) != 2 {
+		if r.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || len(r.GetRestoreTest().GetItems()) != 3 {
 			t.Fatalf("got %v", r)
 		}
-		for _, it := range r.GetRestoreTest().GetItems() {
+		items := r.GetRestoreTest().GetItems()
+		if it := items[2]; !it.GetDone() || it.GetRegularFiles() != 1 || it.GetRegularFileBytes() != 8 || it.GetDirs() != 0 {
+			t.Errorf("single file: %v", it)
+		}
+		for _, it := range items[:2] {
 			if !it.GetDone() || it.GetRegularFiles() != 3 || it.GetRegularFileBytes() != 300008 || it.GetDirs() != 2 ||
 				it.GetSymlinks() != 1 || it.GetOtherNodes() != 1 {
 				t.Errorf("item %v", it)

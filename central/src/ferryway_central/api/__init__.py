@@ -16,6 +16,7 @@ from ferryway_central.api import (
     overview,
     portainer,
     portainer_backups,
+    restore_tests,
     schedules,
     setup,
     stacks,
@@ -44,4 +45,5 @@ router.include_router(schedules.router)
 router.include_router(maintenance.router)
 router.include_router(restores_api.router)
 router.include_router(migrations.router)
+router.include_router(restore_tests.router)
 router.include_router(overview.router)

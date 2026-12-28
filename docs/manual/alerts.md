@@ -29,6 +29,7 @@ the channels tab).
 | **Stack not running after an operation** | Critical | A stack did not come back healthy after a backup, a restore or a step of a migration |
 | **Stack may be running on two nodes** | Critical | A stack was started again on a node it had left and Ferryway could not stop it there (or does not know whether it did). Stop it by hand on that node; Ferryway tries again after an hour. Closes when the stack no longer runs there |
 | **Integrity check failed** | Critical | A repository (of a stack, of the catalog copy or of the copies of Portainer's configuration) failed its integrity check |
+| **Restore test failed** | Critical | A copy could not be restored, or what came out is not what it lists (the reason is in the message). Closes when the next test of the stack passes |
 | **Backup failed** | High | A backup of a stack failed (the reason is in the message) |
 | **Round skipped** | High | A round did not run at its time (central off or not working, rounds suspended, internal error) |
 | **Stacks skipped, node unreachable** | High | A round skipped stacks because their node was unreachable |

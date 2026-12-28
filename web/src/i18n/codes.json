@@ -272,6 +272,15 @@
     "setup_completed",
     "snapshot_gone"
   ],
+  "api_errors_restore_tests": [
+    "agent_outdated",
+    "no_testable_copy",
+    "node_not_connected",
+    "node_unknown",
+    "not_found",
+    "test_open",
+    "unavailable"
+  ],
   "api_errors_restores": [
     "arrival_running",
     "arrival_unreachable",
@@ -587,6 +596,7 @@
     "restore.network.create",
     "restore.stack.check",
     "restore.stack.recreate",
+    "restore.test",
     "restore.volume.create",
     "stack.remove",
     "stack.start",
@@ -727,6 +737,7 @@
     "image_unavailable",
     "in_use",
     "network_missing",
+    "no_space",
     "not_healthy",
     "own_container",
     "repository",
@@ -762,6 +773,7 @@
     "image_unavailable",
     "in_use",
     "network_missing",
+    "no_space",
     "not_healthy",
     "own_container",
     "repository",
@@ -823,6 +835,43 @@
     "stop",
     "switch",
     "volumes"
+  ],
+  "restore_test_blocked": [
+    "agent_outdated",
+    "no_stack",
+    "no_testable_copy",
+    "node_not_connected"
+  ],
+  "restore_test_outcomes": [
+    "cancelled",
+    "failed",
+    "not_run",
+    "open",
+    "passed"
+  ],
+  "restore_test_reasons": [
+    "agent_outdated",
+    "agent_restarted",
+    "central_restarted",
+    "copy_gone",
+    "different",
+    "docker",
+    "failed",
+    "helper",
+    "no_space",
+    "node_busy",
+    "node_not_connected",
+    "node_revoked",
+    "not_started",
+    "outcome_lost",
+    "own_container",
+    "repository",
+    "repository_busy",
+    "restic",
+    "source_missing",
+    "state",
+    "timed_out",
+    "unsupported_path"
   ],
   "retention_rules": [
     "daily",
