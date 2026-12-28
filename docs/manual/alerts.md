@@ -26,9 +26,9 @@ the channels tab).
 
 | Event | Severity | When |
 | --- | --- | --- |
-| **Stack not running after an operation** | Critical | A stack did not come back healthy after a backup or a restore |
+| **Stack not running after an operation** | Critical | A stack did not come back healthy after a backup, a restore or a step of a migration |
 | **Stack may be running on two nodes** | Critical | A stack was started again on a node it had left and Ferryway could not stop it there (or does not know whether it did). Stop it by hand on that node; Ferryway tries again after an hour. Closes when the stack no longer runs there |
-| **Integrity check failed** | Critical | A repository (or a catalog copy) failed its integrity check |
+| **Integrity check failed** | Critical | A repository (of a stack, of the catalog copy or of the copies of Portainer's configuration) failed its integrity check |
 | **Backup failed** | High | A backup of a stack failed (the reason is in the message) |
 | **Round skipped** | High | A round did not run at its time (central off or not working, rounds suspended, internal error) |
 | **Stacks skipped, node unreachable** | High | A round skipped stacks because their node was unreachable |
@@ -36,11 +36,15 @@ the channels tab).
 | **Operation outcome unknown for over an hour** | High | A node has not reported the outcome of an operation for an hour |
 | **Unknown copy in a repository** | High | A copy the catalog does not know was found in a repository |
 | **Catalog copy failed** | High | The catalog copy could not be written to a destination |
+| **Portainer configuration backup failed** | High | The configuration of a Portainer instance could not be saved: Portainer did not give a good file, or a destination did not take it (one alert per destination). Closes with the next good copy, or when the backup of that instance is switched off |
 | **Restore failed partway through the write** | High | An in-place restore failed after it had written data: a stack that was running runs again on partly restored data, one that was stopped stays stopped. Closes when a later full-stack restore of the stack succeeds, or a later in-place restore that writes again every volume and folder the failed one was writing |
 | **Stack running on the node it left** | High (notice) | Containers that a restore left stopped on a node (the old node after a move, or the new node after a failed restore) were found running and are being stopped again |
+| **Migration rolled back** | High (notice) | The switch of a migration failed and was undone: the stack runs on its old node again (see [Migration](migration.md#when-the-switch-fails)). |
 | **Incomplete copy** | Medium | Some files of a stack could not be read during a backup |
 | **Agent certificate not renewed** | Medium | A node's certificate is getting close to its end and was not renewed |
 | **Repeated failed sign-ins** | Medium | A user was locked after repeated failed sign-ins |
+| **Portainer has a stack on the node it left** | Medium | Portainer lists a stack on a node the stack was moved away from, usually because Portainer was restored from an older copy. Do not start or update it there: it would run twice. Closes when the record is removed. If you close it, it is not raised again for the same record |
+| **Migration waiting for confirmation for 7 days** | Low | A stack was moved to another node over 7 days ago and nobody confirmed or went back. Closes when the migration ends |
 | **End of round summary** | Information (notice) | A round finished: succeeded, failed and skipped stacks, with duration and downtime |
 
 A central rebuilt from its catalog copy also keeps a high-severity alert open, "Central suspended

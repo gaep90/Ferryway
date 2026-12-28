@@ -89,6 +89,14 @@ type Entry struct {
 	CreatedAt time.Time       `json:"created_at"`
 	UpdatedAt time.Time       `json:"updated_at"`
 	Reported  bool            `json:"reported"`
+	// Mode, HoldID and MigrationID describe a migration.copy (phase 2): "hot" or "final", the
+	// RELOCATE hold a final copy runs under, and the migration of the fw-migration tag.
+	Mode        string `json:"mode,omitempty"`
+	HoldID      string `json:"hold_id,omitempty"`
+	MigrationID string `json:"migration_id,omitempty"`
+	// Plan lists what a destructive phase 2 operation removes (stack.remove), journaled
+	// before the first removal.
+	Plan json.RawMessage `json:"plan,omitempty"`
 	// Hold is the stack hold of a stack.stop entry (stage 10, restore package): the
 	// entry outlives its operation while the hold is active (State is not "finished").
 	Hold json.RawMessage `json:"hold,omitempty"`
@@ -98,7 +106,10 @@ type Entry struct {
 
 // IsBackup reports whether the entry is a backup's: the journal directory is shared with
 // the stage 10 restore and stack operations, which have their own kinds and recovery.
-func (e *Entry) IsBackup() bool { return e.Kind == "" || e.Kind == TypeBackup }
+// A migration.copy (phase 2) is a backup without stop or start: same executor, same entry.
+func (e *Entry) IsBackup() bool {
+	return e.Kind == "" || e.Kind == TypeBackup || e.Kind == TypeMigrationCopy
+}
 
 // Finished reports whether the operation reached its outcome.
 func (e *Entry) Finished() bool { return e.State == StateFinished }
@@ -190,6 +201,9 @@ func OpenJournal(dir string, now func() time.Time) (*Journal, error) {
 
 func (j *Journal) path(id string) string    { return filepath.Join(j.dir, id+".json") }
 func (j *Journal) logPath(id string) string { return filepath.Join(j.dir, id+".log") }
+
+// Dir is the journal's directory.
+func (j *Journal) Dir() string { return j.dir }
 
 // Has reports whether an entry exists for id.
 func (j *Journal) Has(id string) bool {

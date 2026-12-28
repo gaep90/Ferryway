@@ -68,6 +68,15 @@ const SAME_IN_ITALIAN: Record<string, string> = {
   "alerts.channels.webApp": TERM,
   "restore.checkLevels.green": TERM,
   "stack.settings.no": "the same word in Italian",
+  "migration.target.portainer": NAME,
+  "portainer.backup.version": NAME,
+  "migration.checkLevels.green": TERM,
+  "migration.items.portContainer": TERM,
+  "migration.items.stack": TERM,
+  "migration.items.portainerStack": "\"in\" is the same word in Italian",
+  "migration.kinds.container": TERM,
+  "migration.kinds.volume": TERM,
+  "migration.list.columns.stack": TERM,
 };
 
 // A message with no word left once placeholders are removed (`{name}: {state}.`).

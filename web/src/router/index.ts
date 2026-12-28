@@ -7,6 +7,9 @@ import AuditView from "@/views/AuditView.vue";
 import DestinationsView from "@/views/DestinationsView.vue";
 import ForbiddenView from "@/views/ForbiddenView.vue";
 import LoginView from "@/views/LoginView.vue";
+import MigrationsView from "@/views/MigrationsView.vue";
+import MigrationTargetView from "@/views/MigrationTargetView.vue";
+import MigrationView from "@/views/MigrationView.vue";
 import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import OperationView from "@/views/OperationView.vue";
@@ -59,6 +62,10 @@ export const routes: RouteRecordRaw[] = [
   { path: "/restores", name: "restore", component: RestoresView },
   { path: "/stacks/:id/restore", name: "restore-wizard", component: RestoreWizardView, meta: { admin: true } },
   { path: "/restores/:id", name: "restore-run", component: RestoreProgressView },
+  // Phase 2: migration (menu page, arrival node, the migration's own page).
+  { path: "/migrations", name: "migrations", component: MigrationsView },
+  { path: "/stacks/:id/migrate", name: "migration-target", component: MigrationTargetView, meta: { admin: true } },
+  { path: "/migrations/:id", name: "migration", component: MigrationView },
   // Where an observer lands on an administrators-only page.
   { path: "/forbidden", name: "forbidden", component: ForbiddenView },
   { path: "/:pathMatch(.*)*", name: "not-found", component: NotFoundView },

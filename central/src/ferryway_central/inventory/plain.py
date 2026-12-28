@@ -22,23 +22,46 @@ class InventoryError(Exception):
     """An inventory (or a chunk of it) breaks a limit or a rule; the message is safe to log."""
 
 
+def _map_value(field: FieldDescriptor) -> FieldDescriptor | None:
+    """The value field of a ``map<K, V>`` field (a repeated message of a map entry type), or
+    None for any other field."""
+    if field.type != FieldDescriptor.TYPE_MESSAGE or not field.message_type.GetOptions().map_entry:
+        return None
+    value: FieldDescriptor = field.message_type.fields_by_name["value"]
+    return value
+
+
+def _check_value(field: FieldDescriptor, item: Any, name: str) -> None:
+    if field.type == FieldDescriptor.TYPE_STRING:
+        if len(item.encode("utf-8")) > MAX_STRING_BYTES:
+            raise InventoryError(f"{name}: text longer than {MAX_STRING_BYTES} bytes")
+    elif field.type == FieldDescriptor.TYPE_BYTES:
+        if len(item) > MAX_STRING_BYTES:
+            raise InventoryError(f"{name}: value longer than {MAX_STRING_BYTES} bytes")
+    elif field.type == FieldDescriptor.TYPE_MESSAGE:
+        check(item, name + ".")
+
+
 def check(message: Message, path: str = "") -> None:
-    """Raise :class:`InventoryError` when a list is longer than :data:`MAX_LIST` or a string
-    longer than :data:`MAX_STRING_BYTES` anywhere in ``message``."""
+    """Raise :class:`InventoryError` when a list (or map) is longer than :data:`MAX_LIST` or a
+    string longer than :data:`MAX_STRING_BYTES` anywhere in ``message``."""
     for field, value in message.ListFields():
         name = f"{path}{field.name}"
+        map_value = _map_value(field)
+        if map_value is not None:
+            # A map (phase 2: ``IpamPool.aux_addresses``): iterating it gives its keys only.
+            if len(value) > MAX_LIST:
+                raise InventoryError(f"{name}: more than {MAX_LIST} entries")
+            key_field = field.message_type.fields_by_name["key"]
+            for key, item in value.items():
+                _check_value(key_field, key, name)
+                _check_value(map_value, item, name)
+            continue
         items = list(value) if field.is_repeated else [value]
         if field.is_repeated and len(items) > MAX_LIST:
             raise InventoryError(f"{name}: more than {MAX_LIST} entries")
         for item in items:
-            if field.type == FieldDescriptor.TYPE_STRING:
-                if len(item.encode("utf-8")) > MAX_STRING_BYTES:
-                    raise InventoryError(f"{name}: text longer than {MAX_STRING_BYTES} bytes")
-            elif field.type == FieldDescriptor.TYPE_BYTES:
-                if len(item) > MAX_STRING_BYTES:
-                    raise InventoryError(f"{name}: value longer than {MAX_STRING_BYTES} bytes")
-            elif field.type == FieldDescriptor.TYPE_MESSAGE:
-                check(item, name + ".")
+            _check_value(field, item, name)
 
 
 _PREFIXES: dict[str, str] = {}
@@ -81,7 +104,13 @@ def plain(message: Message) -> dict[str, Any]:
         if field.type == FieldDescriptor.TYPE_BYTES:
             continue
         value = getattr(message, field.name)
-        if field.is_repeated:
+        map_value = _map_value(field)
+        if map_value is not None:
+            out[field.name] = {
+                clean_text(str(k), MAX_STRING_BYTES): _scalar(map_value, v)
+                for k, v in sorted(value.items())
+            }
+        elif field.is_repeated:
             out[field.name] = [_scalar(field, item) for item in value]
         elif field.type == FieldDescriptor.TYPE_MESSAGE:
             out[field.name] = plain(value) if message.HasField(field.name) else None

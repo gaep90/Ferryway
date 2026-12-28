@@ -4,8 +4,7 @@ How to install the Ferryway central with Docker Compose, finish the setup wizard
 master key, sign in, connect your Docker nodes, upgrade and uninstall. For day-to-day use, see
 the [user manual](manual/README.md).
 
-> **Early version.** 0.1.0 is the first one. Keep another backup of data you cannot afford to
-> lose.
+> **Early version.** Ferryway is young. Keep another backup of data you cannot afford to lose.
 
 All names and addresses below are invented examples (`example.test`, the documentation
 addresses `192.0.2.x`, `node-example`). Replace them with your own.
@@ -94,7 +93,7 @@ the repository for the Compose file. Choose the version, with no `latest`, so th
 always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.1.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.2.0
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```
@@ -392,14 +391,13 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 ## Upgrades
 
-0.1.0 is the first version, so no upgrade between versions has been tried yet. What the code
-does today:
+From 0.1.0 to 0.2.0, and for the versions after them:
 
 1. **Back up first.** Make sure the last catalog copy is recent (**Settings → Catalog copy →
    Copy now**). With PostgreSQL, take a dump of the database.
 2. **Update the central first.** Check out the new version of the repository, change the version
-   in `FERRYWAY_CENTRAL_IMAGE` (or run `./dev images` if you build them), then `docker compose ... up -d`. At startup the central applies the database
-   schema changes by itself. With SQLite it first copies the database to
+   in `FERRYWAY_CENTRAL_IMAGE` (or run `./dev images` if you build them), then
+   `docker compose ... up -d`. At startup the central applies the database schema changes by itself. With SQLite it first copies the database to
    `backups/ferryway-<time>-<revision>.sqlite` in the `data` volume; these copies are never
    deleted automatically. With PostgreSQL it copies nothing.
 3. **Then the agents.** This version speaks one protocol version, the first, so every agent of

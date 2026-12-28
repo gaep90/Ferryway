@@ -2,6 +2,17 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## 0.2.0
+
+- **Migration:** move a whole stack, with its data, to another node. Checks on both nodes, a first
+  copy while the stack runs, a short switch, then confirm or go back. The stack never runs on two
+  nodes at once. Works between Docker and Portainer nodes in every combination; images built
+  locally and external networks (macvlan included) go along.
+- **Backup of Portainer's configuration** to every active destination, at the time you choose, with
+  a guided restore. Every archive is opened and checked before it counts as a copy.
+- **Restore on another node** pauses the Git updates of a Portainer stack and puts them back.
+- Update the central first, then every agent: an older agent does not know the new operations.
+
 ## 0.1.0
 
 First version, an early one: keep another backup of data you cannot afford to lose.

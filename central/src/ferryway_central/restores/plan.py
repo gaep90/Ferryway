@@ -4,6 +4,7 @@ network settings, images, ports, the Portainer body). Nothing here logs or retur
 text: callers keep the bundle in memory only (design point 34)."""
 
 import hashlib
+import ipaddress
 import re
 from datetime import datetime
 from typing import Any
@@ -180,8 +181,46 @@ def networks_needed(desc: dict[str, Any], route: str) -> list[str]:
     return out
 
 
+_DOCKER_POOLS = (
+    (ipaddress.IPv4Network("172.16.0.0/12"), 16),
+    (ipaddress.IPv4Network("192.168.0.0/16"), 20),
+)
+"""Where Docker takes the subnet of a network made without one, and how large it is
+(``default-address-pools`` when the daemon's configuration names none)."""
+
+
+def docker_chose(driver: str, pools: list[tuple[str, str]]) -> bool:
+    """The subnets (with their range) look like Docker's own choice: inspected, they cannot be
+    told from ones the user wrote. Any other subnet is the user's."""
+    if driver not in ("", "bridge") or not pools:
+        return False
+    for subnet, ip_range in pools:
+        try:
+            net = ipaddress.ip_network(subnet)
+        except ValueError:
+            return False
+        if ip_range or not any(
+            isinstance(net, ipaddress.IPv4Network) and net.prefixlen == size and net.subnet_of(pool)
+            for pool, size in _DOCKER_POOLS
+        ):
+            return False
+    return True
+
+
+def _fixed_address(desc: dict[str, Any], name: str) -> bool:
+    for c in desc["containers"]:
+        nets = ((c.get("NetworkSettings") or {}).get("Networks")) or {}
+        ends = (nets.get(name) if isinstance(nets, dict) else None) or {}
+        config = ends.get("IPAMConfig") or {}
+        if config.get("IPv4Address") or config.get("IPv6Address"):
+            return True
+    return False
+
+
 def network_spec(desc: dict[str, Any], name: str) -> dict[str, Any]:
-    """Settings of a network for ``restore.network.create`` (an unknown one: a plain bridge)."""
+    """Settings of a network for ``restore.network.create`` (an unknown one: a plain bridge). The
+    project's own network goes without a subnet that Docker had chosen, unless a container has a
+    fixed address there."""
     spec = next((n for n in desc["networks"] if n.get("Name") == name), None) or {}
     ipam = spec.get("IPAM") or {}
     pools = []
@@ -195,6 +234,12 @@ def network_spec(desc: dict[str, Any], name: str) -> dict[str, Any]:
                 }
             )
     driver = str(spec.get("Driver") or "bridge")
+    if (
+        project_of(desc) == _str_map(spec.get("Labels")).get(COMPOSE_PROJECT, "")
+        and not _fixed_address(desc, name)
+        and docker_chose(driver, [(p["subnet"], p["ip_range"]) for p in pools])
+    ):
+        pools = []
     return {
         "name": name,
         "driver": driver,

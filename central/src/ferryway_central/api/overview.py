@@ -112,6 +112,24 @@ class MaintenanceCountsOut(BaseModel):
     unknown_copies: int
 
 
+class MigrationCardOut(BaseModel):
+    id: UUID
+    stack_id: UUID
+    stack_name: str | None
+    from_node_name: str | None
+    to_node_name: str | None
+    state: str
+    since: datetime
+    waiting_days: int | None
+    percent: int | None
+
+
+class MigrationsOut(BaseModel):
+    pending: list[MigrationCardOut] = []
+    running: list[MigrationCardOut] = []
+    attention: list[MigrationCardOut] = []
+
+
 class OverviewOut(BaseModel):
     generated_at: datetime
     last_round: LastRoundOut | None
@@ -125,6 +143,7 @@ class OverviewOut(BaseModel):
     destinations: list[DestinationSpaceOut]
     alerts: AlertCountsOut
     maintenance: MaintenanceCountsOut
+    migrations: MigrationsOut = MigrationsOut()
 
 
 @router.get("/overview")

@@ -1530,13 +1530,16 @@ def test_locks_of_final_operations_are_freed(env: Env, node: EnrolledNode) -> No
                         mode=LockMode.SHARED.value,
                     )
                 )
+                await db.flush()
+                assert len(list(await db.scalars(select(ResourceLock)))) == 1
                 await db.commit()
 
         def leave_lock() -> None:
             call(env.client, add_lock)
 
+        # The service's own 2-second sweep may free it before the calls below (seen under
+        # load on PostgreSQL): the lock is only checked inside its transaction.
         leave_lock()
-        assert len(env.rows(select(ResourceLock))) == 1
         call(env.client, runtime.backups.recover)
         assert env.rows(select(ResourceLock)) == []
         leave_lock()

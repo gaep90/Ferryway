@@ -100,6 +100,26 @@ Tests added with the decisions of 11 Dec (not tied to one P row):
 - The recovery hold: `test_recovery_admin.py`, `test_restores.py::test_recovery_hold_*`,
   `test_destination_change.py::test_a_held_central_*`, web `recovery-hold.test.ts`.
 
+## Phase 2 proofs (M1–M8, branch `p2-integration`)
+
+The eight phase 2 proofs of the specification ("prove della fase 2"), numbered M1–M8 as in
+`docs/dev/phase2-design.md` ("Proofs to tests"). The end-to-end test is
+`tests/e2e/migration.py`, part of `./dev e2e` (`FW_E2E_PART=migration ./dev e2e` alone); its
+fixture and checks are described in `tests/e2e/README.md`. Status: integration branch, not yet
+on `main`; a full `./dev e2e` passed on `9e8ffb7` (16 Dec, migration part 387 s) and again after
+the review fixes (see `STATUS.md`, "Phase 2 integration").
+
+| M | Proof (specification) | Proven by | Status | Gaps |
+| --- | --- | --- | --- | --- |
+| M1 | A stack with a database migrates without hot copies and its data arrive identical | E2E `check_precopy` (cold stage 6 backup, no `migration.copy` child, `precopy.hot` false), `check_m1_data` (trees on the arrival equal the stopped ones on the old node, files written after the pre-copy included; no `fw-copy=precopy` snapshot in the repository); unit `test_migration_flow.py`; `test_migration_safety.py::test_an_incomplete_final_copy_rolls_back` (a final copy with unreadable files never reaches the new node) | Proven | The database is a busybox service marked as a database, not a real database engine. |
+| M2 | A stack with a fixed macvlan address never has two containers answering it | E2E `AddressSampler` (both engines twice a second through a failed and a successful switch: never on two, seen on each); one `network.address_probe` before each create; Go `./dev go-it-migration` (ARP probe answered while the container runs, silent after the stop) | Partial | The two engines share a Linux bridge, not a physical switch; the sampling reads Docker's view, not ARP answers on the wire during the switch. |
+| M3 | A port taken on the arrival node blocks at the checks, stack still running | E2E `check_m3` (listener on the arrival's host: red `ports.taken` with that port, pre-copy 409 `checks_failed`, start times unchanged, `ports.free` after the listener stops); unit `test_migration_units.py::test_ports_holders_map_to_levels` | Proven | The container holders (`container_running`, `container_restarts`) are covered by the Go integration test and the unit test only. |
+| M4 | An error caused during the switch puts the stack back on the old node by itself | E2E `check_m4` (failing health on the arrival: `rolled_back` with `not_healthy`, old stack healthy with policies `always` back, no container or Portainer stack left on the arrival, filled volume kept, `migration_rolled_back` alert); unit `test_migration_flow.py::test_rollback_waits_for_the_arrival_stop`, `::test_rollback_blocked_then_start_on_the_old_node`; `test_migration_safety.py` (Portainer route: still deploying, delete refused, name taken after the checks, lost create answer; incomplete final copy, recreate that created nothing, admin-closed stop, retry of the arrival stop) | Proven | One failure point in the e2e (health, Portainer route); the others (stop, final copy, data, probe, create, central restart, Portainer deploy and delete failures) by the unit flow tests with fake agents and a fake Portainer. |
+| M5 | Rebooting the old node after the switch keeps the old stack off | E2E `check_m5` (`docker restart` of the old node's engine: daemon and agent; policy `always` on the fixture; no start event, policy "no", while a control container with `always` stopped by hand starts again) | Proven | A daemon restart, not a power loss of the whole host. |
+| M6 | A locally built image reaches the new node and the stack starts | E2E `check_switch` (image made with `docker commit` on the old node: `images.copy`, export and import through the repository, same image id on the arrival, stack running); Go `./dev go-it-migration` on Engine 28.0.4 and 29.10.0 | Partial | No run across engines of different image stores (28 classic to 29 containerd or back). |
+| M7 | After the migration rounds go on in the same repository and the history stays | E2E `check_m7` (a round made before the migration runs on the new node into the same repository; every copy listed before is still listed) | Proven | The parent snapshot of the round's copy is not checked. |
+| M8 | Nothing is deleted from the old node before the final confirmation | E2E `check_m8_before` (same container ids, volume tree, network and Portainer stack; no `stack.remove` to the old node; checked after the switch, after M5 and after M7) and `check_confirm` (`stack.remove` only after `confirmed_at`; then containers, volume and Portainer stack gone, bind folder kept); unit `test_migration_flow.py::test_switch_confirm_and_cleanup` | Proven | |
+
 ## Notes
 
 - Third-party notices (stage 12 design item 18, not a P row): `THIRD-PARTY-NOTICES.md` is

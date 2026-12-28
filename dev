@@ -170,8 +170,121 @@ it_restore_cleanup() { # it_restore_cleanup <prefix> <dir>...
   done
 }
 
+# Integration test of the phase 2 migration operations (agent/internal/migration/integration_test.go)
+# inside a privileged Docker-in-Docker engine (FW_IT_DIND, default the minimum Engine $DIND_IMG; run it
+# with docker:29.10.0-dind too): macvlan networks on its eth0, listeners, committed images and restart
+# policies stay inside it. The pinned images are copied in from this host (no pull inside). Every object
+# is named $FW_IT_PREFIX-* (default fw-it-migration); the engine container is removed at the end.
+# FW_IT_RUN=<go test -run pattern> runs only that part, e.g. "TestIntegrationMigration/slow".
+cmd_go_it_migration() {
+  local p=${FW_IT_PREFIX:-fw-it-migration} dind=${FW_IT_DIND:-$DIND_IMG} out=.cache/it-migration im i
+  local images="restic/restic:0.20.0 rclone/rclone:1.76.1 alpine:3.22 busybox:1.37"
+  # shellcheck disable=SC2064
+  trap "docker rm -f -v $p-engine >/dev/null 2>&1 || true" EXIT
+  rm -rf "$out"; mkdir -p "$out"
+  go_ "cd agent && go vet -tags integration ./internal/migration/ && \
+       go test -c -tags integration -o /src/$out/migration.test ./internal/migration"
+  for im in $images; do docker image inspect "$im" >/dev/null 2>&1 || docker pull -q "$im" >/dev/null; done
+  docker run -d --privileged --name "$p-engine" "$dind" >/dev/null
+  for i in $(seq 1 60); do
+    docker exec "$p-engine" docker info >/dev/null 2>&1 && break
+    [ "$i" = 60 ] && { echo "engine did not start" >&2; docker logs "$p-engine" >&2; return 1; }
+    sleep 1
+  done
+  # shellcheck disable=SC2086
+  docker save $images | docker exec -i "$p-engine" docker load >/dev/null
+  docker exec "$p-engine" mkdir -p /fw-it/bin /fw-it/work
+  docker cp "$out/migration.test" "$p-engine:/fw-it/bin/" >/dev/null
+  docker exec "$p-engine" docker network create "$p-net" >/dev/null
+  docker exec "$p-engine" docker run --rm --name "$p-runner" --label io.ferryway.component=agent --network "$p-net" \
+    -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
+    -e FW_IT_WORK=/fw-it/work -e FW_IT_PREFIX="$p" --entrypoint /fw-it/bin/migration.test alpine:3.22 \
+    -test.v -test.count=1 -test.timeout 20m -test.run "${FW_IT_RUN:-.}"
+}
+
+# Two engines with different image stores (agent/internal/migration/cross_integration_test.go):
+# 28.0.4 (classic) and 29.10.0 (containerd store) as Docker-in-Docker on a private network, one
+# repository both reach. A locally built image goes 28 -> 29 -> 28 and 29 -> 28 -> 29 through
+# image.export and image.import; then each engine restarts with a stack held by a relocate stop
+# and one whose stop was cut by the death of the agent. Every host object is named $FW_IT_PREFIX-*
+# (default fw-it-cross) and removed at the end; FW_IT_CROSS=restart runs the restart part only.
+cmd_go_it_migration_cross() {
+  local p=${FW_IT_PREFIX:-fw-it-cross} out=.cache/it-cross im i n addr e other
+  local images="restic/restic:0.20.0 alpine:3.22 busybox:1.37" rclone=rclone/rclone:1.76.1
+  # shellcheck disable=SC2064
+  trap "docker rm -f -v $p-e28 $p-e29 $p-rclone $p-pki >/dev/null 2>&1 || true; docker network rm $p-net >/dev/null 2>&1 || true" EXIT
+  rm -rf "$out"; mkdir -p "$out/bin" "$out/work/pki"
+  go_ "cd agent && go vet -tags integration ./internal/migration/ && \
+       go test -c -tags integration -o /src/$out/bin/migration.test ./internal/migration"
+  for im in $images $rclone; do docker image inspect "$im" >/dev/null 2>&1 || docker pull -q "$im" >/dev/null; done
+  docker network create "$p-net" >/dev/null
+  docker run -d --privileged --name "$p-e28" --network "$p-net" docker:28.0.4-dind >/dev/null
+  docker run -d --privileged --name "$p-e29" --network "$p-net" docker:29.10.0-dind >/dev/null
+  # The server waits for its certificate, which names the address the engine gave it.
+  docker run -d --name "$p-rclone" --network "$p-net" -v "$ROOT/$out/work/pki:/pki:ro" --tmpfs /data --entrypoint sh "$rclone" -c \
+    'until [ -s /pki/server.pem ]; do sleep 0.2; done; sleep 0.5; exec rclone serve restic --addr :8443 --cert /pki/server.pem --key /pki/server.key --client-ca /pki/ca.pem /data' >/dev/null
+  addr=$(docker inspect "$p-rclone" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
+  docker run --rm --name "$p-pki" -u "$(id -u):$(id -g)" -v "$ROOT/$out:/w" -e FW_IT_WORK=/w/work -e "FW_IT_PHASE=pki $addr" \
+    --entrypoint /w/bin/migration.test alpine:3.22 -test.run '^TestCross$'
+  local url="rest:https://$addr:8443/repo/0193b8a0-0000-7000-8000-00000000000a/0193b8a0-0000-7000-8000-00000000000b/"
+  cross_ready() { # cross_ready <engine>
+    local k
+    for k in $(seq 1 90); do
+      docker exec "$1" docker info >/dev/null 2>&1 && return 0
+      sleep 1
+    done
+    echo "engine $1 did not start" >&2; docker logs --tail 50 "$1" >&2; return 1
+  }
+  cross_phase() { # cross_phase <engine> <phase>
+    echo "=== $1: $2"
+    docker exec "$1" docker run --rm --name "$p-runner" --label io.ferryway.component=agent --network "$p-net" \
+      -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
+      -e FW_IT_WORK=/fw-it/work -e FW_IT_PREFIX="$p" -e FW_IT_URL="$url" -e "FW_IT_PHASE=$2" \
+      --entrypoint /fw-it/bin/migration.test alpine:3.22 -test.v -test.count=1 -test.run '^TestCross$' -test.timeout 15m
+  }
+  cross_facts() { # cross_facts <from> <to> <n>
+    docker exec "$1" cat "/fw-it/work/facts-$3.json" | docker exec -i "$2" sh -c "cat > /fw-it/work/facts-$3.json"
+  }
+  for e in "$p-e28" "$p-e29"; do
+    cross_ready "$e"
+    # shellcheck disable=SC2086
+    docker save $images | docker exec -i "$e" docker load >/dev/null
+    docker exec "$e" mkdir -p /fw-it/bin /fw-it/work
+    docker cp "$out/bin/migration.test" "$e:/fw-it/bin/" >/dev/null
+    docker cp "$out/work/pki" "$e:/fw-it/work/" >/dev/null
+    docker exec "$e" docker network create "$p-net" >/dev/null
+  done
+  if [ "${FW_IT_CROSS:-}" != restart ]; then
+    docker exec "$p-e28" docker run --rm --name "$p-init" --network "$p-net" -v /fw-it/work/pki:/pki:ro \
+      -e RESTIC_PASSWORD=test-only-it-password restic/restic:0.20.0 -r "$url" --cacert /pki/ca.pem \
+      --tls-client-cert /pki/client.pem --no-cache init >/dev/null
+    n=0
+    for e in "$p-e28" "$p-e29"; do
+      n=$((n + 1)); other=$p-e29; [ "$e" = "$p-e29" ] && other=$p-e28
+      # A real local build (BuildKit), 4 MB that do not compress.
+      printf 'FROM busybox:1.37\nENV EXAMPLE=node-example\nRUN echo node-example > /etc/example-app && head -c 4000000 /dev/urandom > /blob\nCMD ["sleep","3600"]\n' |
+        docker exec -i "$e" docker build -q -t "$p/local-app:$n" - >/dev/null
+      cross_phase "$e" "export $n"
+      cross_facts "$e" "$other" "$n"
+      cross_phase "$other" "import $n"
+      cross_facts "$other" "$e" "$n"
+      cross_phase "$e" "back $n"
+    done
+  fi
+  for e in "$p-e28" "$p-e29"; do
+    cross_phase "$e" hold
+    i=0; cross_phase "$e" cut || i=$?
+    [ "$i" = 137 ] || { echo "the agent was not killed (exit $i)" >&2; return 1; }
+    docker restart "$e" >/dev/null
+    cross_ready "$e"
+    cross_phase "$e" restarted
+  done
+  echo "cross-store and restart phases passed"
+}
+
 cmd_web_install() { node_ "npm install --no-audit --no-fund"; }
-cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test"; }
+# Usage: ./dev web-test [test files]; FW_TEST_WORKERS limits the parallel test files here too.
+cmd_web_test() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run typecheck && npm test -- ${FW_TEST_WORKERS:+--maxWorkers $FW_TEST_WORKERS} ${*:-}"; }
 cmd_web_build() { node_ "npm ci --no-audit --no-fund >/dev/null && npm run build"; }
 
 # Regenerate protocol code for Go and Python from proto/. Output is committed.
@@ -210,7 +323,8 @@ cmd_images() {
 # network and drive them from a runner container (Docker CLI + host socket). Agents, Portainer
 # and the test stacks run in Docker-in-Docker node engines on that network, never on this host's
 # engine. Every resource, the central and agent images included, is named fw-e2e-<id>-* and
-# removed at the end, also on failure or interrupt. FW_E2E_PART=stage4 skips the stage 3 checks,
+# removed at the end, also on failure or interrupt (FW_E2E_PREFIX=fw-e2e-<name> replaces "fw-e2e", to
+# tell apart the objects of checkouts that run at the same time). FW_E2E_PART=stage4 skips the stage 3 checks,
 # FW_E2E_PART=backup skips stages 3 and 4, rounds and restore also run only that part of the
 # backup test, portainer runs stage 4 and the restore only (development only).
 # FW_PORTAINER_VERSION=2.39 (or 2.45, the default, or an exact tag) picks the Portainer line.
@@ -239,7 +353,7 @@ e2e_run() { # e2e_run <mode: api | ui> <runner base image>
     --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMG" - < tests/e2e/Dockerfile >/dev/null
   docker run --rm --name "$p-runner" -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
     -e HOME=/tmp -e FW_PROJECT="$p" -e FW_RUNNER="$p-runner" -e FW_E2E_PART -e FW_PORTAINER_VERSION \
-    -e FW_RECOVER_BIN \
+    -e FW_RECOVER_BIN -e FW_FROM_CENTRAL -e FW_FROM_AGENT \
     -e FERRYWAY_CENTRAL_IMAGE="$p-central" -e FW_AGENT_IMAGE="$p-agent" -v "$sock:$sock" \
     -v "$ROOT:$ROOT" -w "$ROOT/tests/e2e" "$p-runner" python3 run.py "$1"
 }
@@ -248,6 +362,14 @@ cmd_e2e() {
   go_ "cd tools/recover && go build -trimpath -o /src/.cache/e2e-bin/ferryway-recover ./cmd/ferryway-recover"
   export FW_RECOVER_BIN="$ROOT/.cache/e2e-bin/ferryway-recover"
   e2e_run api "$PY_IMG"
+}
+# Upgrade of an installation of a published version to this build (tests/e2e/upgrade.py).
+# FW_FROM=<version> picks the old one.
+cmd_e2e_upgrade() {
+  local from=${FW_FROM:-0.1.0}
+  export FW_FROM_CENTRAL="ghcr.io/gaep90/ferryway-central:$from" FW_FROM_AGENT="ghcr.io/gaep90/ferryway-agent:$from"
+  docker pull -q "$FW_FROM_CENTRAL" >/dev/null && docker pull -q "$FW_FROM_AGENT" >/dev/null
+  e2e_run upgrade "$PY_IMG"
 }
 cmd_e2e_ui() {
   local pinned

@@ -10,6 +10,8 @@
 //     encoded as base64url without padding.
 //   - catalog password (restic password of the catalog repositories): label
 //     "ferryway/v1/catalog", same encoding.
+//   - password of a Portainer configuration archive: label
+//     "ferryway/v1/portainer-backup/<instance-uuid-lowercase>", same encoding.
 //
 // Errors never contain key material.
 package keys
@@ -37,6 +39,8 @@ const (
 	LabelCatalog = "ferryway/v1/catalog"
 	// LabelRepoPasswordPrefix is the HKDF label prefix of repository passwords.
 	LabelRepoPasswordPrefix = "ferryway/v1/repo-password/"
+	// LabelPortainerBackupPrefix is the HKDF label prefix of the archive passwords.
+	LabelPortainerBackupPrefix = "ferryway/v1/portainer-backup/"
 )
 
 // masterKeyChars is the length of the unpadded base32 text of a master key (ceil(256/5)).
@@ -47,6 +51,8 @@ var (
 	ErrMasterKey = errors.New("invalid master key")
 	// ErrRepositoryID reports a repository id that is not a UUID.
 	ErrRepositoryID = errors.New("invalid repository id: expected a UUID such as 01890a5d-ac96-774b-bcce-b302099a8057")
+	// ErrInstanceID reports a Portainer instance id that is not a UUID.
+	ErrInstanceID = errors.New("invalid instance id: expected a UUID such as 01890a5d-ac96-774b-bcce-b302099a8057")
 )
 
 var b32 = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -128,6 +134,21 @@ func RepositoryPassword(masterKey []byte, repositoryID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return password(masterKey, label)
+}
+
+// PortainerBackupPassword returns the password of the configuration archives of a Portainer
+// instance, as Portainer asks for it when an archive is restored.
+func PortainerBackupPassword(masterKey []byte, instanceID string) (string, error) {
+	id, err := NormalizeRepositoryID(instanceID)
+	if err != nil {
+		return "", ErrInstanceID
+	}
+	return password(masterKey, LabelPortainerBackupPrefix+id)
+}
+
+// password returns the bytes derived for label, encoded as base64url without padding.
+func password(masterKey []byte, label string) (string, error) {
 	raw, err := Derive(masterKey, label)
 	if err != nil {
 		return "", err
@@ -140,10 +161,5 @@ func RepositoryPassword(masterKey []byte, repositoryID string) (string, error) {
 // "catalog" under the Ferryway root of every destination): the catalog key encoded as
 // base64url without padding.
 func CatalogPassword(masterKey []byte) (string, error) {
-	raw, err := Derive(masterKey, LabelCatalog)
-	if err != nil {
-		return "", err
-	}
-	defer clear(raw)
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	return password(masterKey, LabelCatalog)
 }

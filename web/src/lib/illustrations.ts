@@ -19,6 +19,7 @@ export const ILLUSTRATIONS = [
   "server-error",
   "access-denied",
   "restore",
+  "migration",
 ] as const;
 export type IllustrationName = (typeof ILLUSTRATIONS)[number];
 

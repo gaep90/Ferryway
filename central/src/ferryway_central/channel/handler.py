@@ -22,6 +22,7 @@
    6), which also fills ``Welcome.log_acks``. More than
    :data:`MAX_FRAMES_PER_WINDOW` frames or :data:`MAX_BYTES_PER_WINDOW` bytes in
    :data:`FRAME_WINDOW_SECONDS` close the connection.
+   An error while handling one frame stays with it (:mod:`.contain`): the connection goes on.
 5. On close the node is marked disconnected only if this is still its current connection.
    The node monitor closes a connection whose certificate has expired.
 
@@ -44,12 +45,13 @@ import logging
 import time
 from collections import deque
 from datetime import datetime, timedelta
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy import update
 from starlette.websockets import WebSocket
 
-from ferryway_central.channel import identity, protocol, renewal
+from ferryway_central.channel import contain, identity, protocol, renewal
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
 from ferryway_central.db.engine import read_session
@@ -81,6 +83,8 @@ _OPERATION_FRAMES = frozenset(
     {"inventory", "operation_accepted", "operation_rejected", "operation_result"}
 )
 _BACKUP_FRAMES = frozenset({"progress", "log_lines", "backup_step_event"})
+_RETRIED_FRAMES = frozenset({"operation_accepted", "operation_rejected", "operation_result"})
+"""Frames the agent sends once per connection: handled again after an error."""
 _admission_log = {"last": float("-inf")}
 
 
@@ -91,6 +95,16 @@ def _text(value: str, field: str) -> str | None:
 
 def _ms(at: datetime) -> int:
     return int(at.timestamp() * 1000)
+
+
+def _frame_operation(frame: pb.Frame) -> UUID | None:
+    """The operation a frame is about (None: none, or not an id)."""
+    body = frame.WhichOneof("body")
+    text = getattr(getattr(frame, body), "operation_id", "") if body else ""
+    try:
+        return UUID(str(text))
+    except ValueError:
+        return None
 
 
 class _Closed(Exception):
@@ -281,6 +295,8 @@ class ChannelSession:
         )
         if self.runtime.restores is not None:
             log_acks.update(await self.runtime.restores.log_acks(conn.node_id))
+        if self.runtime.migrations is not None:
+            log_acks.update(await self.runtime.migrations.log_acks(conn.node_id))
         await conn.send(
             pb.Frame(
                 welcome=pb.Welcome(
@@ -299,7 +315,7 @@ class ChannelSession:
         )
         while True:
             frame = await _receive_frame(conn, self._window)
-            await self._dispatch(conn, frame)
+            await self._handle(conn, frame)
 
     async def _update_node(
         self,
@@ -352,12 +368,47 @@ class ChannelSession:
             arch = _text(hello.architecture, "architecture")
             if arch is not None:
                 node.architecture = arch
+            # Phase 2 (P3): the operation types the agent runs; none from an older agent.
+            types = sorted(
+                {t for t in (protocol.clean_text(x, 32) for x in hello.operation_types[:128]) if t}
+            )
+            node.agent_operation_types = types or None
             node.last_seen_at = now
             if connect:
                 node.connected = True
             await db.commit()
         self._last_seen_written = now
         return None
+
+    async def _handle(self, conn: Connection, frame: pb.Frame) -> None:
+        """:meth:`_dispatch`, with an error contained to the frame (:mod:`.contain`)."""
+        try:
+            await self._dispatch(conn, frame)
+        except (_Closed, ConnectionClosedError):
+            raise
+        except Exception as err:
+            body = str(frame.WhichOneof("body"))
+            op_id = _frame_operation(frame)
+            what = f"{body} of operation {op_id}" if op_id is not None else body
+            log.error("node %s: %s not handled: %s", conn.node_name, what, contain.describe(err))
+            ops = self.runtime.ops
+            if op_id is None or ops is None or body not in _RETRIED_FRAMES:
+                return
+            give_up = (
+                partial(ops.outcome_unknown, conn.node_id, op_id)
+                if body == "operation_result"
+                else None
+            )
+            if contain.retry(
+                self.hub, conn, what, partial(self._operation_frame, conn, frame), give_up=give_up
+            ):
+                return
+            log.error("node %s: too many frames wait for a retry", conn.node_name)
+            if give_up is not None:
+                try:
+                    await give_up()
+                except Exception as err2:
+                    log.error("node %s: %s: %s", conn.node_name, what, contain.describe(err2))
 
     async def _dispatch(self, conn: Connection, frame: pb.Frame) -> None:
         now = utcnow()
@@ -366,17 +417,19 @@ class ChannelSession:
         if body == "heartbeat":
             await self._heartbeat(conn, frame.heartbeat, now)
             return
-        await self._touch(conn.node_id, now)
+        try:
+            await self._touch(conn.node_id, now)
+        except Exception as err:  # the frame itself is still handled
+            log.error(
+                "node %s: last frame time not stored: %s", conn.node_name, contain.describe(err)
+            )
         if body == "certificate_renewal_request":
             await self._renewal_request(conn, frame.certificate_renewal_request.csr_pem, now)
         elif body == "certificate_installed":
             await self._installed(conn, frame.certificate_installed.serial, now)
         elif body == "resync":
             log.debug("node %s resync: %d entries", conn.node_name, len(frame.resync.entries))
-            if self.runtime.backups is not None:
-                await self.runtime.backups.on_resync(conn, frame.resync)
-            if self.runtime.restores is not None:
-                await self.runtime.restores.on_resync(conn, frame.resync)
+            await self._resync(conn, frame.resync)
         elif self.runtime.backups is not None and body in _BACKUP_FRAMES:
             backups = self.runtime.backups
             restores = self.runtime.restores
@@ -384,10 +437,14 @@ class ChannelSession:
                 await backups.on_progress(conn, frame.progress)
                 if restores is not None:
                     await restores.on_progress(conn, frame.progress)
+                if self.runtime.migrations is not None:
+                    await self.runtime.migrations.on_progress(conn, frame.progress)
             elif body == "log_lines":
                 await backups.on_logs(conn, frame.log_lines)
                 if restores is not None:
                     await restores.on_logs(conn, frame.log_lines)
+                if self.runtime.migrations is not None:
+                    await self.runtime.migrations.on_logs(conn, frame.log_lines)
             else:
                 await backups.on_step(conn, frame.backup_step_event)
         elif body in (
@@ -403,17 +460,45 @@ class ChannelSession:
             await conn.close(protocol.CLOSE_PROTOCOL_ERROR, f"unexpected frame {body}")
             raise _Closed
         elif self.runtime.ops is not None and body in _OPERATION_FRAMES:
-            ops = self.runtime.ops
-            if body == "inventory":
-                await ops.on_inventory(conn, frame.inventory)
-            elif body == "operation_accepted":
-                await ops.on_accepted(conn, frame.operation_accepted)
-            elif body == "operation_rejected":
-                await ops.on_rejected(conn, frame.operation_rejected)
-            else:
-                await ops.on_result(conn, frame.operation_result)
+            await self._operation_frame(conn, frame)
         else:
             log.debug("node %s sent %s; not handled yet", conn.node_name, body)
+
+    async def _operation_frame(self, conn: Connection, frame: pb.Frame) -> None:
+        ops = self.runtime.ops
+        if ops is None:
+            return
+        body = frame.WhichOneof("body")
+        if body == "inventory":
+            await ops.on_inventory(conn, frame.inventory)
+        elif body == "operation_accepted":
+            await ops.on_accepted(conn, frame.operation_accepted)
+        elif body == "operation_rejected":
+            await ops.on_rejected(conn, frame.operation_rejected)
+        else:
+            await ops.on_result(conn, frame.operation_result)
+
+    async def _resync(self, conn: Connection, msg: pb.Resync) -> None:
+        """Each service reads the Resync on its own: until it has, it sends nothing to the
+        node, so one that failed tries again (one bad entry is contained in the service)."""
+        runtime = self.runtime
+        for name, service in (
+            ("backups", runtime.backups),
+            ("restores", runtime.restores),
+            ("migrations", runtime.migrations),
+        ):
+            if service is None:
+                continue
+            try:
+                await service.on_resync(conn, msg)
+            except ConnectionClosedError:
+                raise
+            except Exception as err:
+                what = f"resync ({name})"
+                log.error(
+                    "node %s: %s not handled: %s", conn.node_name, what, contain.describe(err)
+                )
+                contain.retry(self.hub, conn, what, partial(service.on_resync, conn, msg))
 
     async def _touch(self, node_id: UUID, now: datetime) -> None:
         """Write ``last_seen_at`` if the stored value is older than :data:`LAST_SEEN_FLUSH`."""
@@ -496,6 +581,7 @@ class ChannelSession:
         """Forget the connection; mark the node disconnected unless a newer connection took
         over. The database write runs in its own task, shielded: it completes even when the
         handler is cancelled (server shutdown, client gone)."""
+        conn.end()
         if not self.hub.unregister(conn):
             return
         log.info("node %s disconnected", conn.node_name)
@@ -505,6 +591,8 @@ class ChannelSession:
             self.runtime.backups.spawn(self.runtime.backups.on_disconnect(conn.node_id))
         if self.runtime.restores is not None:
             self.runtime.restores.spawn(self.runtime.restores.on_disconnect(conn.node_id))
+        if self.runtime.migrations is not None:
+            self.runtime.migrations.spawn(self.runtime.migrations.on_disconnect(conn.node_id))
         task = asyncio.ensure_future(self._mark_disconnected(conn))
         self.hub.track(task)
         await asyncio.shield(task)

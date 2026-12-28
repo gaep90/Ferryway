@@ -38,6 +38,16 @@ Ferryway's security rests on four boundaries.
    before they leave the node. Secrets in the database are encrypted with AES-256-GCM under a key
    derived from the master key. The master key is shown once and must be kept outside Ferryway.
 
+The copies of **Portainer's configuration** follow the same rules. The archive holds every
+stack's variables, Git credentials and API keys, so Portainer encrypts it with a password before
+it leaves Portainer (AES-256-GCM, the key from the password with Argon2id); Ferryway always sends
+one, and refuses an archive that comes back in clear. The password is derived from the master key
+and the instance id: it is never stored, logged or audited. The archive waits in the central's
+data folder (`spool/`, readable by the central's user only) until it is written with restic, and is
+then deleted. Nodes cannot reach these repositories: their data endpoint serves `repos/` only.
+Downloading a copy and showing its password are for administrators, each with a fresh two-factor
+code, and both are in the audit log.
+
 ## Threat scenarios
 
 | Scenario | What the attacker can do | What limits it |

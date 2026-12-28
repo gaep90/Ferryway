@@ -5,6 +5,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import StepUpDialog from "@/components/StepUpDialog.vue";
+import GitUpdates from "@/components/migration/GitUpdates.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
@@ -14,7 +15,7 @@ import { ApiError } from "@/api/client";
 import { errorKey } from "@/lib/errors";
 import { formatDuration } from "@/lib/format";
 import { usePolling } from "@/lib/polling";
-import { canCancel, canSwitchRoute, failureActions, isLive, portainerErrorKey, restoresApi, type RestoreChild, type RestoreDetail, type StackClaim } from "@/lib/restores";
+import { canCancel, canSwitchRoute, failureActions, isLive, portainerErrorKey, restoresApi, updatesOpen, type RestoreChild, type RestoreDetail, type StackClaim } from "@/lib/restores";
 import { useAuthStore } from "@/stores/auth";
 
 const { t, locale } = useI18n();
@@ -33,14 +34,17 @@ const anywayOpen = ref(false);
 const anywayRefused = ref("");
 const id = computed(() => String(route.params.id));
 
-/** Loads go on until a finished restore and what it left behind were both read. */
+/** Loads go on until a finished restore and what it left behind were both read; after that only
+ * the Git updates may still change: every 10 s until they are settled. */
 let settled = false;
+let lastFetch = 0;
 const { refresh } = usePolling(async ({ background }) => {
-  if (settled && background) return;
+  if (settled && background && !(updatesOpen(restore.value) && Date.now() - lastFetch >= 10_000)) return;
   settled = false;
   try {
     const r = await restoresApi.get(id.value, { background });
     restore.value = r;
+    lastFetch = Date.now();
     if (!isLive(r)) {
       if (r.mode === "full_stack") {
         claims.value = (await restoresApi.claims(r.stack_id, { background })).claims.filter((c) => c.restore_id === r.id);
@@ -66,6 +70,19 @@ const portainerError = computed(() => {
   if (typeof code !== "string" || !code) return "";
   return t(portainerErrorKey(code), { code });
 });
+/** Why the Git updates of the old stack are still paused once the run has ended. */
+const updatesPaused = computed(() => {
+  const r = restore.value;
+  if (!r || isLive(r)) return "";
+  if (r.switched_at) return t("migration.updates.oldStack");
+  return r.failure_reason === "rollback_blocked" ? t("migration.updates.blocked") : "";
+});
+/** "Try now" for the Git updates: refused when they were put back in the meantime. */
+async function retryUpdates() {
+  await restoresApi.portainerRetry(id.value).catch((err: unknown) => {
+    if (!(err instanceof ApiError && err.code === "not_waiting")) throw err;
+  });
+}
 const actions = computed(() => (restore.value && auth.isAdmin ? failureActions(restore.value) : []));
 const tone = (s: string) =>
   s === "done" || s === "succeeded" ? "success" : s === "failed" ? "danger" : s === "running" ? "info" : s === "unknown" ? "warning" : "neutral";
@@ -151,6 +168,7 @@ async function forget(claim: StackClaim) {
         <UiButton v-if="canSwitchRoute(restore)" size="sm" variant="secondary" data-testid="switch-route" @click="act(() => restoresApi.route(restore!.id))">{{ t("restore.wizard.switchRoute") }}</UiButton>
       </div>
     </UiAlert>
+    <GitUpdates :updates="restore.updates" :admin="auth.isAdmin && restore.phase !== 'waiting_portainer'" :paused="updatesPaused" @retry="act(retryUpdates)" />
     <p v-if="restore.downtime_ms !== null" class="text-sm">{{ t("restore.progress.downtime", { duration: formatDuration(restore.downtime_ms, locale) }) }}</p>
 
     <section class="space-y-2">

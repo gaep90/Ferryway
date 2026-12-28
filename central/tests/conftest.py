@@ -4,6 +4,7 @@
 import gc
 import os
 import resource
+import sys
 import time
 import uuid
 from collections.abc import AsyncIterator, Generator, Iterator
@@ -13,6 +14,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from argon2 import PasswordHasher
+from fastapi import FastAPI
 from psycopg import sql
 from sqlalchemy.dialects.postgresql.base import PGDialect
 from sqlalchemy.engine import make_url
@@ -80,6 +82,9 @@ _gc_probe_file = os.environ.get("FW_TEST_GC_PROBE")
 GC_PROBE = GcProbe(REPO_ROOT / _gc_probe_file) if _gc_probe_file else None
 
 
+USED_DATABASE: list[bool] = []
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(
     item: pytest.Item, nextitem: pytest.Item | None
@@ -89,6 +94,9 @@ def pytest_runtest_protocol(
     try:
         return (yield)
     finally:
+        if USED_DATABASE:  # only now pytest has let go of the test's fixtures
+            USED_DATABASE.clear()
+            gc.collect()
         if GC_PROBE is not None:
             GC_PROBE.after(item.nodeid)
 
@@ -104,6 +112,33 @@ def pytest_collection_finish(session: pytest.Session) -> None:
     gc.freeze()
 
 
+LAST_TEST = [""]
+
+
+def _applications() -> int:
+    return sum(type(o) is FastAPI for o in gc.get_objects())
+
+
+@pytest.fixture(autouse=True)
+def no_application_left(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The test before this one let go of its application.
+
+    One application is about 60,000 objects. A list that kept them all (24 Dec) made the full
+    collections of a worker stop the process for seconds, and waits of 5 s in unrelated tests ran
+    out. The applications found are frozen, so each is reported once; after a failed test pytest
+    itself holds its frames (``sys.last_value``), nothing is checked then."""
+    before, LAST_TEST[0] = LAST_TEST[0], request.node.nodeid
+    if getattr(sys, "last_value", None) is None:
+        left = _applications()
+        if left:  # perhaps only not collected yet: a test without a database
+            gc.collect()
+            left = _applications()
+        if left:
+            gc.freeze()
+        assert not left, f"{left} applications still in memory after {before}"
+    yield
+
+
 @pytest.fixture(autouse=True)
 def forget_compiled_statements() -> Iterator[None]:
     """Drop what the test's engine left in the process-wide mappers.
@@ -114,7 +149,8 @@ def forget_compiled_statements() -> Iterator[None]:
     there; here every test makes an engine and each entry would keep its dialect, compiled
     statements and identifiers alive: about 3,700 objects per test, over a million in a worker,
     and full collections that stop the process for seconds. The application of the test (about
-    60,000 objects in cycles) is collected here too, between tests and not in a later wait.
+    60,000 objects in cycles) is collected right after (:func:`pytest_runtest_protocol`), between
+    tests and not in a later wait.
 
     The PostgreSQL dialect keeps the catalog queries of the migrations' reflection in the same
     way (``functools.lru_cache`` on its methods, 128 entries keyed by the dialect instance):
@@ -130,7 +166,7 @@ def forget_compiled_statements() -> Iterator[None]:
         if PG_URL:
             for query in DIALECT_QUERIES:
                 query.cache_clear()
-        gc.collect()
+        USED_DATABASE.append(True)
 
 
 @pytest.fixture(autouse=True)

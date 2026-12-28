@@ -94,6 +94,10 @@ type opsLong interface {
 	Disconnected()
 }
 
+// typeLister is implemented by Operations that announce their operation types (phase 2:
+// Hello.operation_types, P3).
+type typeLister interface{ OperationTypes() []string }
+
 // resyncer is implemented by Operations that report long operations in Resync (stage 10).
 type resyncer interface {
 	ResyncEntries(send func(*agentv1.Frame) error) []*agentv1.JournalEntry
@@ -581,7 +585,12 @@ func (s *session) run(ctx context.Context) (res result) {
 
 func (s *session) hello() *agentv1.Frame {
 	h := s.c.o.Docker.Snapshot()
+	var types []string
+	if tl, ok := s.c.o.Ops.(typeLister); ok {
+		types = tl.OperationTypes()
+	}
 	return &agentv1.Frame{Body: &agentv1.Frame_Hello{Hello: &agentv1.Hello{
+		OperationTypes:   types,
 		AgentVersion:     version.Version,
 		ProtocolVersions: slices.Clone(version.ProtocolVersions),
 		NodeName:         s.c.o.NodeName(),

@@ -31,13 +31,15 @@ import asyncio
 import contextlib
 import logging
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.backup import locks
+from ferryway_central.channel import contain
 from ferryway_central.channel.protocol import clean_text
 from ferryway_central.channel.registry import Connection, ConnectionClosedError
 from ferryway_central.clock import utcnow
@@ -128,7 +130,7 @@ def failure_code(result: dict[str, Any] | None) -> str:
     if not result:
         return "unknown"
     raw = str(result.get("failure") or "")
-    for prefix in ("RESTORE_FAILURE_", "STACK_FAILURE_"):
+    for prefix in ("RESTORE_FAILURE_", "STACK_FAILURE_", "MIGRATION_FAILURE_"):
         raw = raw.removeprefix(prefix)
     return raw.lower() or "unspecified"
 
@@ -148,10 +150,19 @@ def summarize(msg: pb.OperationResult) -> dict[str, Any]:
 
 
 class ChildLifecycle:
-    """Mixin of :class:`~ferryway_central.restores.service.RestoreService` (needs
-    ``runtime``, ``spawn``, ``build_frame``, ``child_final``, ``child_accepted``)."""
+    """Mixin of :class:`~ferryway_central.restores.service.RestoreService` and of the phase 2
+    :class:`~ferryway_central.migration.service.MigrationService` (needs ``runtime``,
+    ``spawn``, ``build_frame``, ``child_final``, ``child_accepted``).
+
+    Ownership: the restore's children are the operations of :data:`.model.CHILD_TYPES` with
+    no ``migration_id``; a migration's are the operations of its own type set with one (it
+    reuses the restore's agent types). Every query and frame check goes through
+    :meth:`_scope` and :meth:`_mine`, so the two services never handle each other's
+    children. ``owner`` passed to :meth:`child_final` is the restore or migration id."""
 
     runtime: Any
+    child_types: frozenset[str] = m.CHILD_TYPES
+    owned_by_migration: bool = False
     progress: dict[UUID, dict[str, Any]]
     _child_ids: set[UUID]
     _resynced: dict[UUID, UUID]
@@ -171,13 +182,49 @@ class ChildLifecycle:
 
     # --- ownership ----------------------------------------------------------------------
 
+    def _scope(self) -> ColumnElement[bool]:
+        """SQL condition of this service's children."""
+        owner = (
+            Operation.migration_id.is_not(None)
+            if self.owned_by_migration
+            else Operation.migration_id.is_(None)
+        )
+        return and_(Operation.type.in_(self.child_types), owner)
+
+    def _mine(self, op: Operation) -> bool:
+        return op.type in self.child_types and (op.migration_id is not None) == (
+            self.owned_by_migration
+        )
+
+    def _owner(self, op: Operation) -> UUID | None:
+        """The restore or migration the child belongs to."""
+        return op.migration_id if self.owned_by_migration else op.restore_id
+
+    def summarize_result(self, msg: pb.OperationResult) -> dict[str, Any]:
+        """The stored summary of a child's result (:func:`summarize`)."""
+        return summarize(msg)
+
+    def grant_mode(self, op: Operation) -> GrantMode | None:
+        """The stage 5 grant a child needs when it is sent (None: no repository)."""
+        return GrantMode.READ if op.type in m.READING_TYPES else None
+
     async def owns(self, op_id: UUID) -> bool:
-        """True when ``op_id`` is a restore child (frames are routed here)."""
+        """True when ``op_id`` is a child of this service (frames are routed here)."""
         if op_id in self._child_ids:
             return True
+        # Asked for every frame of an agent: a read that never queues at SQLite's write gate (a
+        # busy gate would otherwise fail the frame with "database is locked", seen under load).
         async with read_session(self.runtime.session_factory) as db:
-            type_ = await db.scalar(select(Operation.type).where(Operation.id == op_id))
-        if type_ in m.CHILD_TYPES:
+            row = (
+                await db.execute(
+                    select(Operation.type, Operation.migration_id).where(Operation.id == op_id)
+                )
+            ).first()
+        if (
+            row is not None
+            and row[0] in self.child_types
+            and ((row[1] is not None) == self.owned_by_migration)
+        ):
             self._child_ids.add(op_id)
             return True
         return False
@@ -202,6 +249,7 @@ class ChildLifecycle:
         requested_by: str,
         params: dict[str, Any],
         now: datetime,
+        migration_id: UUID | None = None,
     ) -> Operation:
         """A pending child (flushes; the caller commits, then calls :meth:`kick_child`).
         ``params`` are safe: names and ids, never a secret or definition text."""
@@ -216,6 +264,7 @@ class ChildLifecycle:
             created_at=now,
             parent_id=parent_id,
             restore_id=restore_id,
+            migration_id=migration_id,
         )
         db.add(op)
         await db.flush()
@@ -278,14 +327,15 @@ class ChildLifecycle:
                         else OperationStatus.FAILED
                     )
                     await self.finalize_child(db, op, status, reason, now)
-                    parent_id, restore_id = op.parent_id, op.restore_id
+                    parent_id, restore_id = op.parent_id, self._owner(op)
                     await db.commit()
                     self.child_final(op_id, parent_id, restore_id)
                 return
+            grant_mode = self.grant_mode(op)
             if op.parent_id is None:
                 wanted = [(LockResource.NODE, op.node_id, LockMode.EXCLUSIVE)]
                 repo_id = (op.params or {}).get("repository_id")
-                if op.type in m.READING_TYPES and repo_id:
+                if grant_mode is not None and repo_id:
                     wanted.append((LockResource.REPOSITORY, UUID(repo_id), LockMode.SHARED))
                 created = op.created_at  # read before the rollback expires the row
                 # No repository row lock here: the read grant below is created and committed
@@ -298,14 +348,14 @@ class ChildLifecycle:
             frame = await self.build_frame(db, op)
             if frame is None:
                 await self.finalize_child(db, op, OperationStatus.FAILED, "plan_invalid", now)
-                parent_id, restore_id = op.parent_id, op.restore_id
+                parent_id, restore_id = op.parent_id, self._owner(op)
                 await db.commit()
                 self.child_final(op_id, parent_id, restore_id)
                 return
             delivery = now + m.DELIVERY
             node_id = op.node_id  # read before a rollback expires the row
             refused: str | None = None
-            if op.type in m.READING_TYPES:
+            if grant_mode is not None:
                 repo = await db.get(Repository, UUID(str((op.params or {})["repository_id"])))
                 try:
                     if repo is None:
@@ -316,7 +366,7 @@ class ChildLifecycle:
                             db,
                             operation=op,
                             repository=repo,
-                            mode=GrantMode.READ,
+                            mode=grant_mode,
                             now=now,
                             expires_at=delivery + child_timeout(op) + m.GRANT_MARGIN,
                         )
@@ -333,11 +383,12 @@ class ChildLifecycle:
                 op = await db.get(Operation, op_id, with_for_update=True)
                 if op is not None and op.status == OperationStatus.PENDING.value:
                     await self.finalize_child(db, op, OperationStatus.FAILED, refused, utcnow())
-                    parent_id, restore_id = op.parent_id, op.restore_id
+                    parent_id, restore_id = op.parent_id, self._owner(op)
                     await db.commit()
                     self.child_final(op_id, parent_id, restore_id)
             return
         frame.deadline_unix_ms = _ms(delivery)
+        frame_type = frame.type
         conn = self.ready_conn(node_id)
         try:
             if conn is None:
@@ -346,7 +397,7 @@ class ChildLifecycle:
         except ConnectionClosedError:
             await self.to_unknown([op_id], "node_disconnected")
         del frame
-        log.info("restore child %s sent to node %s", op_id, node_id)
+        log.info("child %s (%s) sent to node %s", op_id, frame_type, node_id)
 
     @staticmethod
     async def _mark_sent(
@@ -411,7 +462,7 @@ class ChildLifecycle:
             op.cancel_requested_at = op.cancel_requested_at or now
             if op.status == OperationStatus.PENDING.value:
                 await self.finalize_child(db, op, OperationStatus.CANCELLED, "cancelled", now)
-                parent_id, restore_id = op.parent_id, op.restore_id
+                parent_id, restore_id = op.parent_id, self._owner(op)
                 await db.commit()
                 self.child_final(op_id, parent_id, restore_id)
                 return
@@ -426,7 +477,7 @@ class ChildLifecycle:
 
     async def _own(self, db: AsyncSession, node_id: UUID, op_id: UUID) -> Operation | None:
         op = await db.get(Operation, op_id, with_for_update=True, populate_existing=True)
-        if op is None or op.type not in m.CHILD_TYPES or op.node_id != node_id:
+        if op is None or not self._mine(op) or op.node_id != node_id:
             return None
         return op
 
@@ -485,7 +536,7 @@ class ChildLifecycle:
                     **(op.params or {}),
                     "busy_since": busy_since,
                     "retry_at": (now + m.BUSY_RETRY).isoformat(),
-                    "queue_deadline": (now + m.BUSY_RETRY + m.DELIVERY).isoformat(),
+                    "queue_deadline": self._queue_until(op, now + m.BUSY_RETRY + m.DELIVERY),
                 }
                 await data_grants.end_for_operation(db, op.id, GrantEndReason.CANCELLED, now)
                 await db.commit()
@@ -501,7 +552,7 @@ class ChildLifecycle:
             op.detail = clean_text(msg.detail, 256)
             await self.finalize_child(db, op, OperationStatus.FAILED, code, now)
             op.result = {"outcome": "failed", "failure": code, "rejected": True}
-            parent_id, restore_id = op.parent_id, op.restore_id
+            parent_id, restore_id = op.parent_id, self._owner(op)
             await db.commit()
         self.child_final(op_id, parent_id, restore_id)
 
@@ -595,11 +646,11 @@ class ChildLifecycle:
             op = await db.get(Operation, op_id, with_for_update=True, populate_existing=True)
             if op is None:
                 return True
-            if op.type not in m.CHILD_TYPES or op.node_id != node_id:
+            if not self._mine(op) or op.node_id != node_id:
                 return False
             if op.result is not None and op.result.get("from_agent"):
                 return True
-            summary = summarize(msg)
+            summary = self.summarize_result(msg)
             was = op.status
             if op.status in FINAL:
                 # Late: the child was closed meanwhile (admin close); kept for the record.
@@ -623,7 +674,7 @@ class ChildLifecycle:
             op.started_at = op.started_at or now
             await self.finalize_child(db, op, status, reason, now)
             op.result = summary
-            parent_id, restore_id = op.parent_id, op.restore_id
+            parent_id, restore_id = op.parent_id, self._owner(op)
             # An agent result means the agent ran the operation, even when its "accepted"
             # frame was lost with an earlier connection.
             ran_unaccepted = op.type == m.TYPE_DATA and was != OperationStatus.RUNNING.value
@@ -641,7 +692,7 @@ class ChildLifecycle:
                 await db.scalars(
                     select(Operation.id).where(
                         Operation.node_id == node_id,
-                        Operation.type.in_(m.CHILD_TYPES),
+                        self._scope(),
                         Operation.status.in_(
                             (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
                         ),
@@ -650,31 +701,44 @@ class ChildLifecycle:
             )
         await self.to_unknown(ids, "node_disconnected")
 
+    async def _resync_entry(self, conn: Connection, op_id: UUID, entry: pb.JournalEntry) -> None:
+        if entry.HasField("stack_hold"):
+            await self.on_hold_state(conn.node_id, entry.stack_hold)
+        if entry.state == "finished" and entry.HasField("restore_result"):
+            result = pb.OperationResult()
+            result.CopyFrom(entry.restore_result)
+            result.operation_id = str(op_id)
+            if await self.apply_result(conn.node_id, op_id, result):
+                with contextlib.suppress(ConnectionClosedError):
+                    await conn.send(
+                        pb.Frame(
+                            backup_result_ack=pb.BackupResultAck(operation_id=entry.operation_id)
+                        )
+                    )
+        elif entry.state == "running":
+            async with self.runtime.session_factory() as db:
+                op = await self._own(db, conn.node_id, op_id)
+                if op is not None and op.status in IN_FLIGHT:
+                    self._revive(op, utcnow())
+                    await db.commit()
+
     async def on_resync(self, conn: Connection, msg: pb.Resync) -> None:
         """Close what the journal says; children never accepted and absent from it go back
         to the queue; hold states go to :meth:`on_hold_state`."""
         entries = {e.operation_id: e for e in msg.entries}
         for text, entry in entries.items():
             op_id = _uuid(text)
-            if op_id is None or (entry.type and entry.type not in m.CHILD_TYPES):
+            if op_id is None or (entry.type and entry.type not in self.child_types):
                 continue
-            if entry.HasField("stack_hold"):
-                await self.on_hold_state(conn.node_id, entry.stack_hold)
-            if entry.state == "finished" and entry.HasField("restore_result"):
-                result = pb.OperationResult()
-                result.CopyFrom(entry.restore_result)
-                result.operation_id = text
-                if await self.apply_result(conn.node_id, op_id, result):
-                    with contextlib.suppress(ConnectionClosedError):
-                        await conn.send(
-                            pb.Frame(backup_result_ack=pb.BackupResultAck(operation_id=text))
-                        )
-            elif entry.state == "running":
-                async with self.runtime.session_factory() as db:
-                    op = await self._own(db, conn.node_id, op_id)
-                    if op is not None and op.status in IN_FLIGHT:
-                        self._revive(op, utcnow())
-                        await db.commit()
+            # One entry that cannot be applied never keeps the node's other work back. The
+            # restore and the migration service read the same entries: each its own retry.
+            owner = "migration" if self.owned_by_migration else "restore"
+            await contain.entry(
+                self.runtime.channels,
+                conn,
+                f"resync entry of operation {op_id} ({owner})",
+                partial(self._resync_entry, conn, op_id, entry),
+            )
         now = utcnow()
         requeued: list[UUID] = []
         async with self.runtime.session_factory() as db:
@@ -682,7 +746,7 @@ class ChildLifecycle:
                 select(Operation)
                 .where(
                     Operation.node_id == conn.node_id,
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status.in_(IN_FLIGHT),
                 )
                 .with_for_update()
@@ -710,6 +774,12 @@ class ChildLifecycle:
         """A hold reported by the agent (released by itself, or found running)."""
 
     @staticmethod
+    def _queue_until(op: Operation, until: datetime) -> str:
+        """The new queue deadline: never earlier than the one the child was made with."""
+        text = (op.params or {}).get("queue_deadline")
+        return max(until, datetime.fromisoformat(text) if text else until).isoformat()
+
+    @staticmethod
     def _admission_over(op: Operation, now: datetime) -> bool:
         return op.deadline_at is not None and now > op.deadline_at + m.ADMISSION_GRACE
 
@@ -721,7 +791,7 @@ class ChildLifecycle:
         op.detail = "resent: the node had not received it"
         op.params = {
             **(op.params or {}),
-            "queue_deadline": (now + m.DELIVERY).isoformat(),
+            "queue_deadline": self._queue_until(op, now + m.DELIVERY),
             "busy_since": None,
             _ABSENT: now.isoformat(),
         }
@@ -739,7 +809,7 @@ class ChildLifecycle:
                 .join(Operation, Operation.id == OperationLog.operation_id)
                 .where(
                     Operation.node_id == node_id,
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     or_(Operation.status.in_(ACTIVE), Operation.finished_at >= since),
                 )
                 .group_by(OperationLog.operation_id)
@@ -754,7 +824,7 @@ class ChildLifecycle:
             await db.execute(
                 update(Operation)
                 .where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status.in_(
                         (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
                     ),
@@ -768,7 +838,7 @@ class ChildLifecycle:
             )
             for op in await db.scalars(
                 select(Operation).where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status == OperationStatus.PENDING.value,
                     Operation.parent_id.is_(None),
                 )
@@ -782,9 +852,7 @@ class ChildLifecycle:
         async with read_session(self.runtime.session_factory) as db:
             active = list(
                 await db.scalars(
-                    select(Operation).where(
-                        Operation.type.in_(m.CHILD_TYPES), Operation.status.in_(ACTIVE)
-                    )
+                    select(Operation).where(self._scope(), Operation.status.in_(ACTIVE))
                 )
             )
         silent: list[UUID] = []
@@ -811,10 +879,7 @@ class ChildLifecycle:
         async with read_session(self.runtime.session_factory) as db:
             found = await db.scalar(
                 select(Operation.id)
-                .where(
-                    Operation.type.in_(m.CHILD_TYPES),
-                    Operation.status == OperationStatus.UNKNOWN.value,
-                )
+                .where(self._scope(), Operation.status == OperationStatus.UNKNOWN.value)
                 .limit(1)
             )
         return found is not None
@@ -831,7 +896,7 @@ class ChildLifecycle:
             for op in await db.scalars(
                 select(Operation)
                 .where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status == OperationStatus.UNKNOWN.value,
                     Operation.started_at.is_(None),
                     Operation.sent_at.is_not(None),
@@ -844,6 +909,7 @@ class ChildLifecycle:
             for op in await db.scalars(
                 select(Operation)
                 .where(
+                    self._scope(),
                     Operation.type == m.TYPE_STACK_STOP,
                     Operation.parent_id.is_(None),
                     Operation.status == OperationStatus.UNKNOWN.value,
@@ -853,11 +919,11 @@ class ChildLifecycle:
             ):
                 if _outcome_lost(op, now):
                     await self.finalize_child(db, op, OperationStatus.FAILED, m.OUTCOME_LOST, now)
-                    lost.append((op.id, op.parent_id, op.restore_id))
+                    lost.append((op.id, op.parent_id, self._owner(op)))
             for op in await db.scalars(
                 select(Operation)
                 .where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status == OperationStatus.UNKNOWN.value,
                     Operation.unknown_alerted_at.is_(None),
                     Operation.unknown_since <= now - m.UNKNOWN_ALERT_AFTER,
@@ -880,7 +946,7 @@ class ChildLifecycle:
             if late is None or late.status != OperationStatus.PENDING.value:
                 return
             await self.finalize_child(db, late, OperationStatus.FAILED, "node_busy", now)
-            parent_id, restore_id = late.parent_id, late.restore_id
+            parent_id, restore_id = late.parent_id, self._owner(late)
             await db.commit()
         self.child_final(op_id, parent_id, restore_id)
 
@@ -901,8 +967,8 @@ class ChildLifecycle:
             op = await db.get(Operation, op_id, with_for_update=True)
             if (
                 op is None
-                or op.type not in m.CHILD_TYPES
-                or (restore_id is not None and op.restore_id != restore_id)
+                or not self._mine(op)
+                or (restore_id is not None and self._owner(op) != restore_id)
             ):
                 raise LookupError("not_found")
             if op.status != OperationStatus.UNKNOWN.value:
@@ -917,7 +983,7 @@ class ChildLifecycle:
                 now,
                 grant_reason=GrantEndReason.REVOKED,
             )
-            parent_id, restore_id = op.parent_id, op.restore_id
+            parent_id, restore_id = op.parent_id, self._owner(op)
             if confirm is not None:
                 await confirm(db)
             await db.commit()

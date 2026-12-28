@@ -160,8 +160,15 @@ class StackOut(BaseModel):
         )
 
 
+class MigrationRefOut(BaseModel):
+    id: UUID
+    state: str
+
+
 class StackDetailOut(StackOut):
     components: list[ComponentOut]
+    migration: MigrationRefOut | None = None
+    """The open migration of the stack (phase 2)."""
 
 
 async def _components(db: Db, stack_ids: list[UUID]) -> dict[UUID, list[Component]]:
@@ -188,7 +195,18 @@ async def _detail(db: Db, stack: Stack) -> StackDetailOut:
     node = await db.get(Node, stack.node_id)
     comps = (await _components(db, [stack.id]))[stack.id]
     base = StackOut.of(stack, node.name if node else None, comps)
-    return StackDetailOut(**base.model_dump(), components=[ComponentOut.of(c) for c in comps])
+    from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+    mig = await db.scalar(
+        select(StackMigration).where(
+            StackMigration.stack_id == stack.id, StackMigration.state.notin_(FINAL_STATES)
+        )
+    )
+    return StackDetailOut(
+        **base.model_dump(),
+        components=[ComponentOut.of(c) for c in comps],
+        migration=MigrationRefOut(id=mig.id, state=mig.state) if mig is not None else None,
+    )
 
 
 async def _audit(

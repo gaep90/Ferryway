@@ -397,16 +397,17 @@ def check_remnant_stopped_again(ctx: Ctx, c: Node, e: Node) -> None:
     assert "stack_running_on_two_nodes" not in events, events
 
 
-def register_portainer(ctx: Ctx, e: Node) -> tuple[Portainer, int]:
+def register_portainer(ctx: Ctx, e: Node, name: str = PORTAINER_INSTANCE) -> tuple[Portainer, int]:
+    """A Portainer CE of its own in a node's engine, registered in the central."""
     portainer = Portainer(e.engine)
     ensure_images(portainer.image)
     portainer.start()
     ctx.hidden += [portainer.api_key, portainer.password]
-    endpoint = portainer.add_local_environment("fw-e2e-local-e")
+    endpoint = portainer.add_local_environment("fw-e2e-local")
     portainer.wait_environment_up(endpoint)
     cert = ctx.api.call("POST", "/portainer-instances/certificate", {"url": portainer.url})
     body = {
-        "name": PORTAINER_INSTANCE,
+        "name": name,
         "url": portainer.url,
         "api_key": portainer.api_key,
         "pinned_cert_pem": cert["pem"],
@@ -417,9 +418,9 @@ def register_portainer(ctx: Ctx, e: Node) -> tuple[Portainer, int]:
         n = next(n for n in ctx.api.call("GET", "/nodes") if n["id"] == e.id)
         return n if n["portainer_match"] == "matched" else None
 
-    node = wait_for("node E linked to its Portainer environment", linked, 90, every=2)
+    node = wait_for(f"{e.name} linked to its Portainer environment", linked, 90, every=2)
     assert node["portainer_endpoint_id"] == endpoint, node
-    log("Portainer CE in node E's engine registered, local environment linked to node E")
+    log(f"Portainer CE registered, its local environment linked to {e.name}")
     return portainer, endpoint
 
 

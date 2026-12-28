@@ -1,0 +1,38 @@
+== p2-design-agent-a (28.0.4)
+  r-onf137 exit code 137
+  r-onf0 exit code 0
+  after node restart: r-always always running
+  after node restart: r-unless unless-stopped exited
+  after node restart: r-onf137 on-failure running
+  after node restart: r-onf0 on-failure exited
+  after node restart: r-no no exited
+  after node restart: r-setno no exited
+  after node restart: r-setno-onf no exited
+  after node restart: r-running always running
+PASS: p2-design-agent-a: stopped 'always' container comes back after a node restart
+PASS: p2-design-agent-a: stopped 'on-failure' container with a non-zero exit (docker stop timeout, 137) comes back too
+PASS: p2-design-agent-a: 'on-failure' with exit 0 stays stopped
+PASS: p2-design-agent-a: 'unless-stopped' stays stopped
+PASS: p2-design-agent-a: policy set to 'no' after the stop: both stay stopped
+PASS: p2-design-agent-a: running 'always' container restarted with the node (control)
+PASS: p2-design-agent-a: putting the policy back on a stopped container does not start it
+PASS: p2-design-agent-a: on-failure retry count put back
+== p2-design-agent-b (29.10.0)
+  r-onf137 exit code 137
+  r-onf0 exit code 0
+  after node restart: r-always always running
+  after node restart: r-unless unless-stopped exited
+  after node restart: r-onf137 on-failure running
+  after node restart: r-onf0 on-failure exited
+  after node restart: r-no no exited
+  after node restart: r-setno no exited
+  after node restart: r-setno-onf no exited
+  after node restart: r-running always running
+PASS: p2-design-agent-b: stopped 'always' container comes back after a node restart
+PASS: p2-design-agent-b: stopped 'on-failure' container with a non-zero exit (docker stop timeout, 137) comes back too
+PASS: p2-design-agent-b: 'on-failure' with exit 0 stays stopped
+PASS: p2-design-agent-b: 'unless-stopped' stays stopped
+PASS: p2-design-agent-b: policy set to 'no' after the stop: both stay stopped
+PASS: p2-design-agent-b: running 'always' container restarted with the node (control)
+PASS: p2-design-agent-b: putting the policy back on a stopped container does not start it
+PASS: p2-design-agent-b: on-failure retry count put back

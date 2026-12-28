@@ -9,6 +9,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
 	"ferryway/agent/internal/backup"
@@ -142,7 +143,7 @@ func finishStack(ctx context.Context, opType string, res *agentv1.OperationResul
 			res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED
 		}
 		setStackFailure(res, opType, fe.code, false)
-	case err == nil && cancelled:
+	case err == nil && cancelled && opType != TypeStackStop: // a stop that ended is a success
 		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED, "cancelled"
 		setStackFailure(res, opType, agentv1.StackFailure_STACK_FAILURE_CANCELLED, false)
 	case err == nil:
@@ -242,6 +243,21 @@ func (e *Executor) holdContainersWith(st *inventory.Stack, wasRunning func(id st
 	return out
 }
 
+// stackVolumes are the named volumes the stack's containers mount, with those already known,
+// sorted. A hold records them because stack.remove needs them after the containers are gone.
+func stackVolumes(st *inventory.Stack, known []string) []string {
+	out := slices.Clone(known)
+	for _, c := range st.Containers {
+		for _, m := range c.Inspect.Mounts {
+			if m.Type == mount.TypeVolume && m.Name != "" {
+				out = append(out, m.Name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
 	p := op.GetStackStop()
 	res := &agentv1.StackStopResult{}
@@ -273,7 +289,7 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		return e.stopRemnant(ctx, r, p, st)
 	}
 	h := &holdRecord{Purpose: purposeName(p.GetPurpose()), State: holdStopping, IdleTimeoutS: p.GetHoldIdleTimeoutS(),
-		Containers: e.holdContainers(st)}
+		Containers: e.holdContainers(st), Volumes: stackVolumes(st, nil), PolicyNo: p.GetSetRestartPolicyNo()}
 	if h.IdleTimeoutS == 0 {
 		h.IdleTimeoutS = uint32(defaultHoldIdle / time.Second)
 	}
@@ -289,6 +305,13 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		return out, sfail(agentv1.StackFailure_STACK_FAILURE_JOURNAL, "")
 	}
 	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "hold of %s written (%s)", st.Key, h.Purpose)
+	if relocate {
+		// From here an agent shutdown (docker stop, a node reboot) lets the stop go on, and what
+		// it does not finish the next start does (finishRelocateStop). A cancel by the central
+		// still undoes it.
+		e.keepOnShutdown(r.id)
+		defer e.keepOnShutdown("")
+	}
 	health := 5 * time.Minute
 	undo := func(code agentv1.StackFailure, what string) error {
 		r.logf(agentv1.LogLevel_LOG_LEVEL_WARN, "stop failed (%s): starting again what was stopped", strings.ToLower(code.String()))
@@ -354,6 +377,11 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 		}
 		res.Stopped = append(res.Stopped, c.Name)
 	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// Cancelled while the last one stopped: undone like any other cancel. From here on the
+		// stop is done and reported as held.
+		return out, undo(agentv1.StackFailure_STACK_FAILURE_CANCELLED, "")
+	}
 	h.State, h.HeldAt = holdHeld, e.now()
 	if err := e.saveHold(en, h); err != nil {
 		return out, undo(agentv1.StackFailure_STACK_FAILURE_JOURNAL, "")
@@ -362,7 +390,9 @@ func runStackStop(ctx context.Context, e *Executor, r *run, op *agentv1.Operatio
 	if !h.StoppedAt.IsZero() {
 		res.StoppedAtUnixMs = h.StoppedAt.UnixMilli()
 	}
-	res.Containers = e.containerStates(ctx, h.Containers)
+	stateCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer done()
+	res.Containers = e.containerStates(stateCtx, h.Containers)
 	r.logf(agentv1.LogLevel_LOG_LEVEL_INFO, "stack held stopped: %d stopped, %d already stopped", len(res.Stopped), len(res.AlreadyStopped))
 	return out, nil
 }
@@ -407,6 +437,7 @@ func runStackStart(ctx context.Context, e *Executor, r *run, op *agentv1.Operati
 		if en != nil && h.State != holdReleased && en.StackKey == p.GetStackKey() {
 			r.progress("start", -1)
 			rel := e.releaseHold(wctx, en, h, releasedByStart, p.GetRestoreRestartPolicy(), p.GetPolicies(), health, logf)
+			e.finishHeldStop(en) // a stop cut by a restart and not finished yet has no result
 			res.Started, res.AlreadyRunning, res.Missing = rel.started, rel.alreadyRunning, rel.missing
 			res.PoliciesRestored, res.HoldReleased, res.Healthy, res.Containers = rel.policiesRestored, true, rel.healthy, rel.states
 			if rel.healthy {

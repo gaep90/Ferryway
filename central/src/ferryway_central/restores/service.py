@@ -60,6 +60,7 @@ from ferryway_central.db.models_restore import (
     StackNodeHistory,
 )
 from ferryway_central.definitions import bundle as bundles
+from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restores import model as m
@@ -123,6 +124,21 @@ class OpenRestoreCopies:
 
     async def open_copies(self, db: AsyncSession, repository_id: UUID) -> set[UUID]:
         return set(await open_copies(db, repository_id))
+
+
+async def migration_open_refusal(db: AsyncSession, stack_id: UUID) -> None:
+    """Phase 2 (P28): restores of a stack are refused while a migration of it is open, also
+    while it waits for its confirmation."""
+    from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+    if await db.scalar(
+        select(StackMigration.id).where(
+            StackMigration.stack_id == stack_id, StackMigration.state.notin_(FINAL_STATES)
+        )
+    ):
+        raise RestoreRefusedError(
+            "a migration of this stack is open: confirm it or go back first", code="migration_open"
+        )
 
 
 def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
@@ -302,8 +318,15 @@ class RestoreService(ChildLifecycle):
             if stack is None or stack.deleted_at is not None:
                 raise RestoreRefusedError("stack not found", code="not_found", status=404)
             copy = await db.get(BackupCopy, copy_id)
-            if copy is None or copy.stack_id != stack_id or not _live(copy):
+            if (
+                copy is None
+                or copy.stack_id != stack_id
+                or not _live(copy)
+                or copy.hot  # phase 2: a hot pre-copy is never offered (design point 28)
+                or copy.kind == CopyKind.IMAGE.value
+            ):
                 raise RestoreRefusedError("copy not found", code="copy_gone", status=404)
+            await migration_open_refusal(db, stack_id)
             if copy.definition_only and mode != RestoreMode.FULL_STACK.value:
                 # Owner decision of 11 Dec: such a copy recreates the stack, it has no data.
                 raise RestoreRefusedError(
@@ -1088,6 +1111,7 @@ class RestoreService(ChildLifecycle):
             stack = await db.get(Stack, r.stack_id)
             if stack is None or stack.deleted_at is not None:
                 raise RestoreRefusedError("stack not found", code="not_found", status=404)
+            await migration_open_refusal(db, r.stack_id)
             if (
                 r.mode in (RestoreMode.IN_PLACE.value, RestoreMode.FULL_STACK.value)
                 and name != stack.name
@@ -1431,6 +1455,9 @@ class RestoreService(ChildLifecycle):
                         await db2.commit()
                     return False
             await db.commit()
+        if self.runtime.portainer_backups is not None:
+            # As a migration step: a backup of Portainer in progress ends before the first stop.
+            await self.runtime.portainer_backups.let_finish(r)
         # The recheck: fresh inventory of the target, then the fast checks on the central.
         fresh = await self._fresh_inventory(r.target_node_id)
         problem = await self._recheck(restore_id)
@@ -1649,6 +1676,10 @@ class RestoreService(ChildLifecycle):
                     },
                 )
                 return False
+            reachable = bool(state.get("origin_reachable")) and r.source_node_id is not None
+            if not await self._suspend_updates(restore_id) and reachable:
+                # A webhook or Portainer's polling would start the old stack again.
+                return await self._fail_path(restore_id, "updates_not_suspended", step_failed=True)
             if not state.get("origin_reachable") or r.source_node_id is None:
                 async with self.runtime.session_factory() as db:
                     r2 = await db.get(Restore, restore_id, with_for_update=True)
@@ -1708,6 +1739,10 @@ class RestoreService(ChildLifecycle):
             await self._new_child(restore_id, m.TYPE_STACK_START, r.target_node_id, params)
             return False
         if step == "recreate":
+            if r.origin_action != OriginAction.UNREACHABLE.value and (
+                not await updates.surely_suspended(self.runtime, Restore, restore_id, asyncio.sleep)
+            ):
+                return await self._fail_path(restore_id, "updates_not_suspended", step_failed=True)
             await self._patch(restore_id, recreate_attempted=True)
             if r.recreate_route == "portainer":
                 return await self._portainer_create(restore_id)
@@ -1763,6 +1798,36 @@ class RestoreService(ChildLifecycle):
         if step == "close":
             return await self._close(restore_id)
         return False
+
+    @staticmethod
+    async def _run_open(db: AsyncSession, r: Restore) -> bool:
+        parent = await db.get(Operation, r.operation_id) if r.operation_id else None
+        return parent is not None and parent.status not in FINAL
+
+    async def _suspend_updates(self, restore_id: UUID) -> bool:
+        """Portainer's Git updates of the stack that stays on the old node
+        (:mod:`ferryway_central.portainer.updates`). False: they could not be suspended."""
+        async with self.runtime.session_factory() as db:
+            r = await db.get(Restore, restore_id)
+            assert r is not None
+            stack = await db.get(Stack, r.stack_id)
+            assert stack is not None
+            node_id, key = r.source_node_id, self._stack_key(r)
+            instance, stack_id = stack.portainer_instance_id, stack.portainer_stack_id
+
+        async def pause(seconds: float) -> None:
+            await asyncio.sleep(seconds)
+
+        return await updates.suspend(
+            self.runtime,
+            Restore,
+            restore_id,
+            node_id=node_id,
+            instance=instance,
+            stack_id=stack_id,
+            key=key,
+            pause=pause,
+        )
 
     def _volume_queue(self, r: Restore, networks: list[str]) -> list[dict[str, Any]]:
         # Networks first (agent design R2); their settings come from the copy's definition
@@ -2203,6 +2268,8 @@ class RestoreService(ChildLifecycle):
             assert r is not None
             ref = await self._ref(db, r, r.source_node_id)
         await self.runtime.restore_alerts.stack_not_restarted(ref, [], "rollback_blocked")
+        # The new stack may run: a webhook of the old one stays suspended until "start anyway".
+        await self._patch(restore_id, updates_blocked=True)
         await self._fail(restore_id, "rollback_blocked", step_failed=True)
 
     async def _fail_path(self, restore_id: UUID, reason: str, *, step_failed: bool = False) -> bool:
@@ -2525,7 +2592,7 @@ class RestoreService(ChildLifecycle):
     async def _portainer_create(self, restore_id: UUID) -> bool:
         """Create the stack through the arrival node's Portainer instance, then check its
         health with ``stack.start`` CHECK. A lost answer is never retried blindly."""
-        from ferryway_central.portainer.client import PortainerError
+        from ferryway_central.portainer.client import NO_ANSWER, PortainerError
 
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id)
@@ -2572,7 +2639,7 @@ class RestoreService(ChildLifecycle):
                 # nothing for this run.
                 await self._patch(restore_id, portainer_create_sent=False)
                 return await self._to_agent_route(restore_id, "portainer_refused")
-            if err.code in ("unreachable", "timeout"):
+            if err.code in NO_ANSWER:
                 return await self._wait_portainer(restore_id)
             await self._patch(restore_id, first_failure="recreate_failed", portainer_error=err.code)
             await self._rollback(restore_id, step_failed=True)
@@ -2681,53 +2748,25 @@ class RestoreService(ChildLifecycle):
         sent_at: datetime | None = None,
         trust_after: timedelta | None = None,
     ) -> str:
-        """Wait while Portainer still deploys a stack this run created (2.45 answers the create
-        before ``compose up`` has run). ``deployed``, ``failed``, ``absent`` (no such stack),
-        or ``unknown``: still deploying, or no answer, when ``limit`` is reached. The stack
-        is read by id, or by name on the arrival environment when the create's answer was
-        lost. By name, "no such stack" counts only once ``trust_after`` (default ``limit``)
-        has passed since the latest create (``sent_at``, unknown: never): Portainer may not
-        have stored a create it is still processing."""
-        from ferryway_central.portainer.client import (
-            STACK_DEPLOY_FAILED,
-            STACK_DEPLOYING,
-            PortainerError,
-        )
+        """Wait while Portainer still deploys a stack this run created
+        (:func:`ferryway_central.portainer.settle.settle_stack`, shared with the migration)."""
+        from ferryway_central.portainer.settle import settle_stack
 
-        sync = self.runtime.portainer
-        if sync is None:
-            return "unknown"
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + limit.total_seconds()
-        pause = 0.25
-        while True:
+        def check() -> None:
             if self._closing:
                 raise _ClosingError
-            status: int | None = None
-            try:
-                async with sync.client(access) as client:
-                    if stack_id is not None:
-                        status = (await client.stack(stack_id)).status
-                    else:
-                        found = [s for s in await client.stacks(endpoint) if s.name == name]
-                        if not found:
-                            wait = limit if trust_after is None else trust_after
-                            if sent_at is not None and utcnow() - sent_at >= wait:
-                                return "absent"
-                            status = STACK_DEPLOYING  # maybe not stored yet: as deploying
-                        else:
-                            status = found[0].status
-            except PortainerError as err:
-                if err.code == "not_found":
-                    return "absent"
-            if status == STACK_DEPLOY_FAILED:
-                return "failed"
-            if status is not None and status != STACK_DEPLOYING:
-                return "deployed"
-            if loop.time() >= deadline:
-                return "unknown"
-            await asyncio.sleep(pause)
-            pause = min(2.0, pause * 2)
+
+        return await settle_stack(
+            self.runtime.portainer,
+            access,
+            endpoint,
+            name,
+            stack_id,
+            limit,
+            sent_at=sent_at,
+            trust_after=trust_after,
+            check=check,
+        )
 
     async def _arrival_settled(self, restore_id: UUID, health: int) -> bool:
         """Before the rollback's arrival stop on the Portainer route: a stack Portainer may
@@ -2818,6 +2857,10 @@ class RestoreService(ChildLifecycle):
     async def portainer_retry(self, restore_id: UUID) -> None:
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id, with_for_update=True)
+            if r is not None and r.phase != "waiting_portainer" and await updates.retry_now(db, r):
+                await db.commit()
+                self.spawn(updates.put_back(self.runtime, Restore, restore_id))
+                return
             if r is None or r.phase != "waiting_portainer":
                 raise RestoreRefusedError(
                     "the restore is not waiting for Portainer", code="not_waiting"
@@ -3054,6 +3097,7 @@ class RestoreService(ChildLifecycle):
             never_ran = op.sent_at is None
         alerts = self.runtime.restore_alerts
         if healthy:
+            await self._patch(r.id, updates_blocked=False)
             await alerts.stack_restarted(ref)
             return
         down = [
@@ -3233,7 +3277,7 @@ class RestoreService(ChildLifecycle):
                     select(Operation)
                     .where(
                         Operation.parent_id == r.operation_id,
-                        Operation.type.in_(m.CHILD_TYPES),
+                        self._scope(),
                         Operation.status == OperationStatus.PENDING.value,
                     )
                     .with_for_update()
@@ -3274,7 +3318,7 @@ class RestoreService(ChildLifecycle):
             for op in await db.scalars(
                 select(Operation)
                 .where(
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.parent_id.is_(None),
                     Operation.status == pending,
                     Operation.created_at < limit,
@@ -3306,12 +3350,13 @@ class RestoreService(ChildLifecycle):
                 "central_restarted": True,
                 "restart_handled": True,
                 "first_failure": (r.result or {}).get("first_failure") or hold.REASON,
+                "updates_blocked": bool((r.result or {}).get("recreate_attempted")),
             }
             for child in await db.scalars(
                 select(Operation)
                 .where(
                     Operation.parent_id == parent.id,
-                    Operation.type.in_(m.CHILD_TYPES),
+                    self._scope(),
                     Operation.status == OperationStatus.PENDING.value,
                 )
                 .with_for_update()
@@ -3404,6 +3449,8 @@ class RestoreService(ChildLifecycle):
         if self._last_purge is None or now - self._last_purge >= timedelta(hours=1):
             self._last_purge = now
             await self.purge(now)
+        for rid in await updates.due(self.runtime, Restore, self._run_open, now):
+            self.spawn(updates.put_back(self.runtime, Restore, rid))
         alerts = await self.sweep_children(now)
         for op, since in alerts:
             await self._after_remnant_stop(op.id)
@@ -3670,6 +3717,15 @@ class RestoreService(ChildLifecycle):
                 raise RestoreRefusedError("claim not found", code="not_found", status=404)
             if claim.kind != ClaimKind.REMNANT.value:
                 raise RestoreRefusedError("only a remnant can be forgotten", code="not_remnant")
+            if claim.migration_id is not None:
+                from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+                mig = await db.get(StackMigration, claim.migration_id)
+                if mig is not None and mig.state not in FINAL_STATES:
+                    # It is what stops the old stack if someone starts it again.
+                    raise RestoreRefusedError(
+                        "a migration of this stack is open", code="migration_open"
+                    )
             claim.closed_at, claim.closed_reason = utcnow(), "forgotten"
             await db.commit()
 

@@ -1143,6 +1143,19 @@ async def set_stack_destination(
                     "finished",
                     code="restore_in_progress",
                 )
+            from ferryway_central.db.models_migration import FINAL_STATES, StackMigration
+
+            if await db.scalar(
+                select(StackMigration.id).where(
+                    StackMigration.stack_id == stack_id, StackMigration.state.notin_(FINAL_STATES)
+                )
+            ):
+                # Phase 2: the migration keeps "the same repository" until it is final.
+                raise DestinationError(
+                    "a migration of this stack is open; change the destination when it has "
+                    "finished",
+                    code="migration_open",
+                )
             source = await moves.repository_of(db, stack_id, link.destination_id)
             kept = len(await moves.live_copies(db, source.id)) if source is not None else 0
             if kept and not body.keep_copies:

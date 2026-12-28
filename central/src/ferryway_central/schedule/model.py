@@ -119,8 +119,15 @@ REFUSAL_REASONS = {
 
 RESTORE_TYPE = "restore"
 """Stage 10 parent operation type: while one is open on a stack, rounds skip that stack."""
-LONG_STACK_TYPES = ("migration", "restore_test")
-"""Long operations of later phases that make a stack busy for a round."""
+LONG_STACK_TYPES = (
+    "migration.precopy",
+    "migration.switch",
+    "migration.return",
+    "migration.cleanup",
+    "restore_test",
+)
+"""Long operations of later phases that make a stack busy for a round: the four stretches of
+a migration (phase 2; never while it waits for the switch or the confirmation)."""
 
 
 def validate_ping_url(url: str) -> str:

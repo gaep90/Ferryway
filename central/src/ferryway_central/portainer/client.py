@@ -36,10 +36,10 @@ import contextlib
 import hashlib
 import json
 import ssl
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, BinaryIO
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx2 as httpx
@@ -51,6 +51,7 @@ TIMEOUT = 10.0
 PULL_TIMEOUT = 600.0
 """Reading the image pull progress can take minutes on a slow registry."""
 MAX_BODY = 8 * 1024 * 1024
+BACKUP_CHUNK = 1024 * 1024
 SUPPORTED_TYPES = (1, 2)
 TYPE_NAMES = {
     1: "docker",
@@ -79,6 +80,47 @@ class PortainerError(Exception):
 class UrlError(PortainerError):
     def __init__(self, message: str) -> None:
         super().__init__(message, code="url_invalid", status=422)
+
+
+class BackupWindow:
+    """The backups of one instance's configuration, for its readers: 2.39 closes its database
+    during the copy, and a read with a valid key then gets 401 or 500 (phase 2 Portainer design,
+    2.1). Such an answer says nothing, so it is asked again once the backup has ended."""
+
+    def __init__(self) -> None:
+        self._started = 0
+        self._idle = asyncio.Event()
+        self._idle.set()
+
+    @property
+    def running(self) -> bool:
+        return not self._idle.is_set()
+
+    @contextlib.contextmanager
+    def open(self) -> Iterator[None]:
+        """Around the call to Portainer; one at a time (``PortainerSync.write_lock``)."""
+        self._started += 1
+        self._idle.clear()
+        try:
+            yield
+        finally:
+            self._idle.set()
+
+    def mark(self) -> int:
+        """Taken before a read, for :meth:`met`."""
+        return self._started - 1 if self.running else self._started
+
+    async def met(self, mark: int) -> bool:
+        """Whether a backup ran at any moment since ``mark``; returns once none runs."""
+        await self._idle.wait()
+        return self._started > mark
+
+    async def wait_idle(self) -> None:
+        await self._idle.wait()
+
+
+READ_REPEATS = 3
+"""How often a read is asked again because a backup ran meanwhile."""
 
 
 def check_url(url: str, *, allow_http: bool) -> str:
@@ -247,8 +289,35 @@ class PortainerStack:
     """Portainer's ``Status``: 1 active, 2 inactive; 2.45 also answers 3 while a new stack is
     still deploying (``POST /api/stacks/create/...`` returns before ``compose up`` ends) and 4
     when that deployment failed."""
+    webhook: bool = False
+    polling: bool = False
+    """Automatic Git updates (``AutoUpdate``). The webhook's id is never kept here."""
+    access: bool = False
+    """Somebody besides the administrators has access (``ResourceControl``)."""
 
 
+@dataclass(frozen=True)
+class RawStack:
+    """A stack with its record as Portainer sent it, for the calls that write everything they
+    are given. It holds the environment values, the Git login's user and the webhook's id: in
+    memory only, never logged."""
+
+    stack: PortainerStack
+    raw: dict[str, Any] = field(repr=False)
+
+    @property
+    def auto_update(self) -> dict[str, Any] | None:
+        value = self.raw.get("AutoUpdate")
+        return dict(value) if isinstance(value, dict) else None
+
+    @property
+    def git_source_id(self) -> int:
+        """The Git source of the stack (2.44 and later), 0 when Portainer has none."""
+        return _int(self.raw.get("GitSourceId"))
+
+
+STACK_ACTIVE = 1
+STACK_INACTIVE = 2
 STACK_DEPLOYING = 3
 STACK_DEPLOY_FAILED = 4
 
@@ -299,6 +368,10 @@ def parse_stack(raw: Any) -> PortainerStack | None:
         if isinstance(item, dict):
             env.append((_str(item.get("name")), _str(item.get("value"))))
     files = [f for f in (raw.get("AdditionalFiles") or []) if isinstance(f, str)]
+    auto = raw.get("AutoUpdate")
+    auto = auto if isinstance(auto, dict) else {}
+    access = raw.get("ResourceControl")
+    access = access if isinstance(access, dict) else {}
     return PortainerStack(
         id=_int(raw.get("Id")),
         name=_str(raw.get("Name")),
@@ -310,6 +383,9 @@ def parse_stack(raw: Any) -> PortainerStack | None:
         additional_files=files,
         git=parse_git(raw.get("GitConfig")),
         status=_int(raw.get("Status")),
+        webhook=bool(_str(auto.get("Webhook"))),
+        polling=bool(_str(auto.get("Interval"))),
+        access=any(access.get(key) for key in ("Public", "UserAccesses", "TeamAccesses")),
     )
 
 
@@ -328,6 +404,22 @@ def split_image(reference: str) -> tuple[str, str | None]:
 # --- client --------------------------------------------------------------------------------
 
 
+NO_ANSWER = frozenset({"unreachable", "timeout", "http_502", "http_503", "http_504"})
+"""Codes that say nothing about Portainer's own state: it did not answer, or a proxy before it
+answered in its place. Where a stack is stopped they mean "ask again", never "no"."""
+
+
+def _portainers_own(response: httpx.Response) -> bool:
+    """Portainer's errors, and those of a Docker it asks, are a JSON object with ``message``. A
+    reverse proxy that has lost Portainer (a restart, an update) answers 404 with a text or page of
+    its own: that must never read as "the stack was deleted"."""
+    try:
+        data = response.json()
+    except ValueError:
+        return False
+    return isinstance(data, dict) and "message" in data
+
+
 class PortainerClient:
     """One instance. Use as an async context manager. ``transport`` replaces the network
     (tests)."""
@@ -341,7 +433,9 @@ class PortainerClient:
         pinned_cert_pem: str | None = None,
         ca_pem: str | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        backups: BackupWindow | None = None,
     ) -> None:
+        self._backups = backups
         self.base = check_url(url, allow_http=allow_http)
         self._pinned = bool(pinned_cert_pem)
         kwargs: dict[str, Any] = {}
@@ -394,6 +488,8 @@ class PortainerClient:
                 code="key_refused",
             )
         if status == 404:
+            if not _portainers_own(response):
+                return PortainerError("Portainer could not be reached", code="unreachable")
             return PortainerError("not found in Portainer", code="not_found")
         if status == 409:
             return PortainerError("conflict in Portainer", code="conflict")
@@ -407,6 +503,26 @@ class PortainerClient:
         params: dict[str, Any] | None = None,
         body: Any = None,
         ok: tuple[int, ...] = (200,),
+    ) -> httpx.Response:
+        for _ in range(READ_REPEATS if method == "GET" and self._backups is not None else 0):
+            assert self._backups is not None
+            mark = self._backups.mark()
+            try:
+                return await self._request_once(method, path, params=params, body=body, ok=ok)
+            except PortainerError as err:
+                closed = err.code == "key_refused" or err.code.startswith("http_5")
+                if not closed or not await self._backups.met(mark):
+                    raise
+        return await self._request_once(method, path, params=params, body=body, ok=ok)
+
+    async def _request_once(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None,
+        body: Any,
+        ok: tuple[int, ...],
     ) -> httpx.Response:
         try:
             response = await self._http.request(
@@ -467,6 +583,86 @@ class PortainerClient:
             raise PortainerError("unexpected stack answer", code="bad_answer")
         return found
 
+    async def raw_stack(self, stack_id: int) -> RawStack:
+        data = await self._json(f"/api/stacks/{int(stack_id)}")
+        found = parse_stack(data)
+        if found is None or found.id != int(stack_id):
+            raise PortainerError("unexpected stack answer", code="bad_answer")
+        return RawStack(found, data)
+
+    async def set_auto_update(self, record: RawStack, auto: dict[str, Any] | None) -> None:
+        """``POST /api/stacks/{id}/git`` with everything as ``record`` has it and ``AutoUpdate``
+        replaced (spike B2; ``stack_update_git.go`` of 2.39.9 and 2.45.5: every field left out
+        is emptied). 2.45 takes the address and login from ``SourceID``. 2.39 keeps the stored
+        password when it is sent empty, and asks the Git server when there is a login."""
+        raw = record.raw
+        git = raw.get("GitConfig") if isinstance(raw.get("GitConfig"), dict) else {}
+        assert isinstance(git, dict)
+        login = git.get("Authentication") if isinstance(git.get("Authentication"), dict) else None
+        body: dict[str, Any] = {
+            "AutoUpdate": auto,
+            "Env": raw.get("Env") or [],
+            "RepositoryReferenceName": _str(git.get("ReferenceName")),
+            "TLSSkipVerify": git.get("TLSSkipVerify") is True,
+            "RepositoryAuthentication": login is not None,
+            "RepositoryUsername": _str((login or {}).get("Username")),
+            "RepositoryPassword": "",
+        }
+        if record.git_source_id:
+            body["SourceID"] = record.git_source_id
+        else:
+            body["RepositoryAuthorizationType"] = _int((login or {}).get("AuthorizationType"))
+        await self._request(
+            "POST",
+            f"/api/stacks/{record.stack.id}/git",
+            params={"endpointId": record.stack.endpoint_id},
+            body=body,
+        )
+
+    async def associate_stack(self, stack_id: int, endpoint_id: int, *, running: bool) -> None:
+        """``PUT /api/stacks/{id}/associate`` (spike A1, B3, M5): the record and its access rule
+        go to ``endpoint_id``, active or inactive; no container is touched. Portainer writes the
+        access rule before it checks the environment, so an environment it does not have is
+        refused here."""
+        if endpoint_id not in {env.id for env in await self.environments()}:
+            raise PortainerError("Portainer has no such environment", code="environment_gone")
+        await self._request(
+            "PUT",
+            f"/api/stacks/{int(stack_id)}/associate",
+            params={
+                "endpointId": int(endpoint_id),
+                "orphanedRunning": "true" if running else "false",
+            },
+        )
+
+    async def start_stack(self, stack_id: int, endpoint_id: int, wait: timedelta) -> str:
+        """``POST /api/stacks/{id}/start``: ``compose up`` from Portainer's own files. It answers
+        when that ended, and goes on when the caller left (spike A4). Only Portainer's own error
+        body counts as its answer; what a proxy says does not.
+
+        ``started``; ``refused`` (4xx: its checks said no, nothing was run); ``failed`` (the
+        ``compose up`` failed, containers may be left); ``not_sent``; ``unclear``."""
+        try:
+            response = await self._http.request(
+                "POST",
+                f"/api/stacks/{int(stack_id)}/start",
+                params={"endpointId": int(endpoint_id)},
+                timeout=httpx.Timeout(TIMEOUT, read=wait.total_seconds()),
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            return "not_sent"
+        except httpx.HTTPError:
+            return "unclear"
+        if response.status_code == 200:
+            return "started"
+        try:
+            data = response.json()
+        except ValueError:
+            return "unclear"
+        if not isinstance(data, dict) or not {"message", "details"} <= data.keys():
+            return "unclear"
+        return "refused" if 400 <= response.status_code < 500 else "failed"
+
     async def stack_file(self, stack_id: int) -> str:
         data = await self._json(f"/api/stacks/{int(stack_id)}/file")
         if not isinstance(data, dict) or not isinstance(data.get("StackFileContent"), str):
@@ -493,6 +689,33 @@ class PortainerClient:
         if not isinstance(data, dict) or not isinstance(data.get("Id"), int):
             raise PortainerError("unexpected stack answer", code="bad_answer")
         return int(data["Id"])
+
+    async def delete_stack(self, stack_id: int, endpoint_id: int) -> bool:
+        """``DELETE /api/stacks/{id}?endpointId=<id>`` (phase 2: rollback on the arrival node,
+        phase D on the old node). Portainer removes the stack's containers and keeps its named
+        volumes (phase 2 central design, Verified 2, on 2.39.9 and 2.45.5). False when the
+        stack was already gone (404)."""
+        try:
+            await self._request(
+                "DELETE",
+                f"/api/stacks/{int(stack_id)}",
+                params={"endpointId": int(endpoint_id)},
+                ok=(200, 204),
+            )
+        except PortainerError as err:
+            if err.code == "not_found":
+                return False
+            raise
+        return True
+
+    async def endpoint_public_address(self, endpoint_id: int) -> str:
+        """``PublicURL`` of an environment (``GET /api/endpoints/{id}``), the address shown in
+        the reverse-proxy reminder; "" when Portainer has none. Read from Portainer's source
+        (``portainer.Endpoint.PublicURL``), not yet from a running instance (open point 5)."""
+        data = await self._json(f"/api/endpoints/{int(endpoint_id)}")
+        if not isinstance(data, dict):
+            raise PortainerError("unexpected environment answer", code="bad_answer")
+        return _str(data.get("PublicURL"))[:255]
 
     # --- Docker proxy (agent installation) --------------------------------------------
 
@@ -581,6 +804,46 @@ class PortainerClient:
 
     async def remove_volume(self, endpoint_id: int, name: str) -> None:
         await self._request("DELETE", self._docker(endpoint_id, f"/volumes/{name}"), ok=(204,))
+
+    # --- configuration backup ----------------------------------------------------------------
+
+    async def download_backup(
+        self, password: str, to: BinaryIO, *, limit: int, wait: timedelta
+    ) -> tuple[int, str]:
+        """``POST /api/backup`` (phase 2 Portainer design, 2.1): the archive, encrypted by
+        Portainer with ``password``, written to ``to`` as it comes. Returns its size and SHA-256.
+        ``wait`` is how long Portainer may be silent: a backup waits for every deployment in
+        progress. More than ``limit`` bytes: ``archive_too_large``. A cut body raises
+        ``unreachable``; a whole one is still no proof of a good archive
+        (:mod:`ferryway_central.portainer.archive`)."""
+        size, digest = 0, hashlib.sha256()
+
+        def write(chunk: bytes) -> None:
+            digest.update(chunk)
+            to.write(chunk)
+
+        try:
+            async with self._http.stream(
+                "POST",
+                "/api/backup",
+                content=json.dumps({"password": password}).encode(),
+                headers={"Content-Type": "application/json"},
+                timeout=httpx.Timeout(TIMEOUT, read=wait.total_seconds()),
+            ) as response:
+                if response.status_code == 408:
+                    raise PortainerError("Portainer is busy", code="timeout")
+                if response.status_code != 200:
+                    raise self._status_error(response)
+                async for chunk in response.aiter_bytes(BACKUP_CHUNK):
+                    size += len(chunk)
+                    if size > limit:
+                        raise PortainerError(
+                            "Portainer's backup is too large", code="archive_too_large"
+                        )
+                    await asyncio.to_thread(write, chunk)
+        except httpx.HTTPError as err:
+            raise self._transport_error(err) from None
+        return size, digest.hexdigest()
 
 
 async def _lines(chunks: AsyncIterator[bytes]) -> AsyncIterator[bytes]:

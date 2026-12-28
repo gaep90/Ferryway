@@ -4,6 +4,7 @@ import { ApiError } from "@/api/client";
 import type { ActivityState, ActivityStepState } from "@/api/types";
 import { type ErrorContext, errorKey } from "@/lib/errors";
 import { isMaintenanceType, reasonCodeKey } from "@/lib/maintenance";
+import { MIGRATION_CHILD_TYPES, MIGRATION_PARENT_TYPES } from "@/lib/migrations";
 
 /** Activity list refresh (design: every 5 s, as a background request). */
 export const ACTIVITY_POLL_MS = 5000;
@@ -35,6 +36,12 @@ export const KNOWN_TYPES = [
   "prune",
   "check",
   "destination.change",
+  "portainer.backup",
+  // Phase 2: the four stretches of a migration (parent operations).
+  "migration.precopy",
+  "migration.switch",
+  "migration.return",
+  "migration.cleanup",
 ] as const;
 
 /** Operations a restore (stage 10) runs on the nodes, named like on its progress page. */
@@ -55,6 +62,8 @@ export function typeKey(type: string): string | null {
   if (isMaintenanceType(type)) return `maintenance.activity.types.${type}`;
   if (type === "restore") return "restore.activityType";
   if (RESTORE_CHILD_TYPES.includes(type)) return `restore.childTypes.${type.replaceAll(".", "_")}`;
+  // Phase 2: operations a migration sends to the nodes.
+  if ((MIGRATION_CHILD_TYPES as readonly string[]).includes(type)) return `migration.childTypes.${type.replaceAll(".", "_")}`;
   return (KNOWN_TYPES as readonly string[]).includes(type) ? `activity.types.${type.replace(".", "_")}` : null;
 }
 
@@ -176,6 +185,7 @@ export const KNOWN_REASONS = [
   "node_busy",
   "node_disconnected",
   "plan_invalid",
+  "migration_in_progress",
   "recheck",
   "restore_in_progress",
   // Child operations of a restore: why the central did not send one, or lost its outcome.
@@ -193,6 +203,7 @@ export function isKnownReason(code: string | null | undefined): code is KnownRea
 
 function reasonGroup(type: string | null | undefined, code: string): string | null {
   if (type === "restore") return "restore.failures";
+  if (type === "portainer.backup") return "alerts.portainerBackupReasons";
   if (type === "stack.stop" || type === "stack.start") return "activity.stackReasons";
   // The refusals explain a check; its own "cancelled" and the codes without a reason do not fit.
   if (type?.startsWith("restore.") && !["cancelled", "unknown", "unspecified"].includes(code)) return "restore.refusals";
@@ -220,6 +231,8 @@ export function stepNameKey(type: string | null | undefined, name: string, te: (
   if (isMaintenanceType(name)) return `maintenance.activity.types.${name}`;
   // A restore parent (stage 10) has its own steps, named as on its progress page.
   if (type === "restore" && te(`restore.steps.${name}`)) return `restore.steps.${name}`;
+  // A migration stretch (phase 2) names its steps as on the migration page.
+  if ((MIGRATION_PARENT_TYPES as readonly string[]).includes(type ?? "") && te(`migration.stepNames.${name}`)) return `migration.stepNames.${name}`;
   return (STEP_NAMES as readonly string[]).includes(name) ? `activity.steps.names.${name}` : null;
 }
 

@@ -65,6 +65,8 @@ class Connection:
     _send_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _closing: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
     close_code: int | None = None
+    retrying: set[str] = field(default_factory=set, repr=False)
+    """Frames being handled again (:mod:`.contain`)."""
 
     @property
     def closing(self) -> bool:
@@ -91,6 +93,19 @@ class Connection:
                 if refused is not None:
                     await self.websocket.send_bytes(protocol.encode(refused))
                 await self.websocket.close(code, reason)
+
+    def end(self) -> None:
+        """The handler is over: nothing is sent any more and the waits on it end."""
+        self._closing.set()
+
+    async def ended_within(self, seconds: float) -> bool:
+        """Wait up to ``seconds``; True as soon as the connection is closing or over."""
+        try:
+            async with asyncio.timeout(seconds):
+                await self._closing.wait()
+        except TimeoutError:
+            return False
+        return True
 
     async def next_message(self) -> dict[str, Any] | None:
         """Next ASGI message from the agent, or None once :meth:`close` was called or the

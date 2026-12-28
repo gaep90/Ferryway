@@ -8,7 +8,15 @@ import DriftBadge from "./DriftBadge.vue";
 
 /** What the definition state means and what to do about it. Visible to every role: it holds
  * no definition content. */
-const props = defineProps<{ stack: StackSummary }>();
+const props = withDefaults(
+  defineProps<{
+    stack: StackSummary;
+    /** False hides "looks like a Portainer stack": a stack that a migration recreated keeps the
+     * labels Portainer gave it. */
+    portainerHint?: boolean;
+  }>(),
+  { portainerHint: true },
+);
 const { t } = useI18n();
 
 const state = computed(() => driftState(props.stack));
@@ -44,7 +52,7 @@ const flags = computed(() => {
   const list: { key: string; text: string }[] = [];
   if (f.working_dir_mixed) list.push({ key: "working_dir_mixed", text: t("stack.drift.flags.working_dir_mixed") });
   if (f.portainer_unreachable) list.push({ key: "portainer_unreachable", text: t("stack.drift.flags.portainer_unreachable") });
-  if (f.portainer_hint) list.push({ key: "portainer_hint", text: t("stack.drift.flags.portainer_hint") });
+  if (f.portainer_hint && props.portainerHint) list.push({ key: "portainer_hint", text: t("stack.drift.flags.portainer_hint") });
   return list;
 });
 

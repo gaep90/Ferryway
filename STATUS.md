@@ -1,6 +1,214 @@
 # Ferryway – status
 
-Last updated: 2026-12-23
+Last updated: 2026-12-28
+
+## Phase 2 goes to main (28 Dec)
+- Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
+  first real instance. `main` with 0.1.0 is merged here first; every suite and the whole
+  end-to-end run again on the result before the merge.
+- **Results on 4c69df0, all green:** lint; agent (Go); web 548; central on SQLite with real restic
+  1849 passed, 9 skipped; on PostgreSQL 1809 passed, 49 skipped; data path with the real programs 4;
+  agent against real Docker (`go-it`, `go-it-restore`, `go-it-migration`, `go-it-migration-cross`,
+  `go-integration-backup`); whole end-to-end in one run, Portainer 2.45 (79 min); migration part on
+  Portainer 2.39 (37 min); browser.
+- **Upgrade from the published 0.1.0, green** (`./dev e2e-upgrade`, new): recorded data kept and the
+  database copied, 0.1.0 agents still back up and are refused as migration nodes, agents replaced
+  without a new enrolment, a 0.1.0 copy restored in place and into new volumes, the stack moved to
+  the other node with the same data. SQLite and amd64 only: the upgrade was not tried on PostgreSQL
+  nor on arm64.
+
+## Where phase 2 stands (23 Dec)
+Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
+- **Steps 1 and 2 are done.** `p2-fix-agent`, `p2-fix-central` and `p2-fix-web` are merged into
+  `p2-integration`, web and central agree on every code, and the 49 defects of the phase 2 review
+  were looked up one by one in the merged code (the place of the fix and its test, not a second
+  review): all 49 have their fix, 47 a test that runs.
+  - F1: the old stack found running again is stopped, or a critical alert says it was not. The
+    migration page lists it (closed on 23 Dec, step 3).
+  - F46 (manual) was checked by reading only. F49 (what e2e M7 and M8 prove) is a change of the e2e
+    itself, written and never run.
+  - F13 (space of the image export) has unit tests; the slow repository that showed it was not
+    repeated against the agent.
+  - Found open at the merge and closed: the central's half of F16 (a size that could not be read
+    counted as 0), F19 (VLAN number added twice at the create) and F20 (image by digest announced
+    as copied); the reason of a clean-up Docker refused in part (F17); the
+    link from the waiting and "not running" alerts to their migration, with both nodes (F47).
+  - A network whose chosen parent was not checked is not created: tested as a function only.
+- **Not verified:** e2e, images, PostgreSQL, real restic and the Go integration tests on the merged
+  tree. The new pages were not looked at in a browser. Portainer is simulated in the tests of F7,
+  F22 and F24.
+- **Step 3, central part, is done** (1f9fe2f, merged into `p2-integration`): Docker and Portainer
+  nodes in every combination, Git updates paused and put back (also in a restore to another node),
+  Portainer moves its own stack with `associate` + `start`. Revision `portainer_routes_backup`.
+  - Tests: 298 passed, 4 failed on one fixture error, then three defects found and fixed, then only
+    the 8 most affected files again: 200 passed. PostgreSQL: the revision tests only (3 passed).
+  - Not verified: anything on a real Portainer (the `RepositoryAuthorizationType` field sent to 2.39
+    comes from its source); a switch or restore closed by the recovery hold with a moved record or
+    paused updates; the periodic `sync_all` during a move; half-made containers after a failed start.
+  - Every migration and Portainer test file on 394ac83: 255 passed, 1 skipped, 1 failed. The failure was
+    a wait of the test on a busy machine, corrected on `main` (`tests/agents.py::recv`), here with step 5.
+- **Step 3, web and manual, is done** (ac10dbd): Docker and Portainer nodes can be chosen in every
+  combination, with who creates the stack and what is lost; Git updates paused and put back are shown on
+  the migration and restore pages, with "Try now"; the Portainer hint is hidden after a migration.
+  - Fixed on the way: `portainer-retry` of a restore refused a pending put back; on `portainer_move` the
+    page said to delete the original stack in Portainer.
+  - Tests: full web suite 464 passed, before the last small commit; after it 3 files (36 passed) and the
+    build. Python: 9 and 13 passed in the two files concerned.
+  - Not verified: the pages in a browser, e2e, PostgreSQL, a real Portainer.
+- Step 3: the e2e on Portainer 2.39 and 2.45 is done (24 Dec, "Routes on a real Portainer" below).
+- Step 4, backup of Portainer's configuration: done, central and web (24 Dec, below).
+- Next, in order:
+  5. merge `main` (done, below; again for the Overview); 6. one review; 7. full suites and e2e, once.
+- Owner answers of 22 Dec for step 3, which replace the defaults in `docs/dev/phase2-portainer-design.md`:
+  two environments of one Portainer use `associate` + `start` at the switch, not `migrate`; Portainer's Git
+  updates are suspended before the stop and restored at the end, else no switch; from Portainer to plain
+  Docker the agent recreates the stack and writes no Compose file.
+
+## Everything of phase 2 on one branch (23 Dec, `p2-integration`)
+`p2-routes` and `main` (b1f59ac, with the two-pass backup) are merged in. Where the sides differed:
+- A relocate stop cut by a restart of the agent is finished (phase 2); one with `keep_stopped` ends
+  failed and still held (`main`).
+- Database revisions: `main` ends at 0014 (the Overview's choices); `stack_migrations` is 0015,
+  `portainer_routes_backup` 0016. Only the two files change, everything else names them by name.
+- **Defect closed: the final copy of a migration could start from the hot pre-copy**, and restic
+  would then keep old content for a file written through a memory map. The central named the hot
+  snapshot itself; without a parent the agent sent none, and restic chose one. Now the parent is the
+  last copy made with the stack stopped, else every file is read (`--force`).
+  - The price: a stack never copied while stopped is down for the whole reading, and the switch is
+    undone if that takes more than its maximum downtime.
+- The two kinds of hot snapshot stay apart: `fw-kind=hot` is no copy and the next forget removes it;
+  `fw-copy=precopy` is in the catalog and goes when the migration ends.
+- A backup skipped because of a migration showed a raw code: it has a text now.
+- **The final copy is now as safe as a backup** (24 Dec): it reads everything with the stack's option
+  on, when the hot pre-copy (which reads every file and compares it with the last copy) found a file
+  changed without a sign or could not compare, and when nothing was checked in the last 24 hours.
+  Rule: `docs/dev/phase2-central-design.md`, point 38. The page gives the reason before the switch.
+- **Defect closed: the undo's stop on the new node** started the stack there again when it failed; with
+  that node then lost, the old one could be started too. It now has `keep_stopped`. The restore on
+  another node sends the same stop without it (`restores/service.py`, step `arrival_stop`), but has no
+  start on the old node without an answer from the new one (read in the code, no test).
+- **Defect closed: "Try again" right after a return checked nothing**, because the central did not know
+  yet what the stack had on the node it came back to. It asks that node first (point 39).
+- **Leak closed:** the agent's journal kept the values of network labels and options for days (result of
+  `migration.source.check`). They leave it as soon as the central has the result.
+- **`subnet_overlap` in the end-to-end test was a defect of the product**, not of the fixture: an
+  external network made without a subnet has the first of Docker's, taken on the other node too. It
+  gets a free one there (`new_subnet`), or the network already there is used (`other_subnet`), once
+  the user accepts it. Subnets somebody wrote stay red.
+- A database made by an earlier build of this branch must be created again: its revision numbers
+  now mean something else.
+- Checked on 23 and 24 Dec, targeted files only: `go-lint`, `go-test`, `py-lint`, `web-build`;
+  `web-test` 502 passed and 1 failed (alert catalog not generated again; after that its file and
+  `codes.test.ts` passed); Python 71, 228 (8 skipped, every `test_migration_*` and `test_recovery_copy.py`), 349 (3 skipped) and
+  178 passed; `go-integration-backup` once, with real restic.
+- Checked again on 24 Dec after the fixes above: every `test_migration_*` 223 passed, 2 skipped;
+  `web-test` 505 passed; `web-build`, `go-test`, `go-lint`, `py-lint`; the end-to-end runs below.
+- **Not verified:** full suites, PostgreSQL (the renumbered revisions too), the other parts of the
+  end-to-end test, the merged pages in a browser. The end-to-end runs do not show the new cases by
+  name: option on, hidden change, failed stop on the new node (unit and central tests only).
+- **`main` with the new Overview (0441fd4) merged on 24 Dec.** Open migrations are shown above the
+  sections of every view, whatever the user hid. `py-lint`, `web-test` (519) and `web-build` passed;
+  six central files 71 passed; the revisions and the Overview on PostgreSQL passed. No browser yet.
+- `go-integration-backup` ignores `FW_IT_PREFIX` (always `fw-bit-*`): two checkouts cannot run it
+  together.
+
+## Routes on a real Portainer (23 Dec, `p2-routes`, merged)
+- **Proven in separate runs on 2.45.5 and 2.39.9:** move inside one Portainer with Git polling and
+  webhook, rollback, return with the data, Portainer to and from Docker, Docker to Docker, two
+  Portainer instances, Git updates fired on a stopped stack, restore of a Git stack on another node.
+  On 2.45 the secret sweep covered the Docker routes only.
+- Four product or build defects and one intermittent test fixed; the simulated Portainer corrected.
+- **Complete `migration` part green on both lines** (24 Dec, `p2-integration`, secret sweep included):
+  2.45.5 in 46 minutes, 2.39.9 in 52. On 2.45.5 four runs failed before, each for a cause found and
+  closed: a helper `main` had removed, "Try again" after a return, the labels in the agent's journal
+  (twice: the first fix was incomplete).
+- **Not verified:** whole suites, PostgreSQL, web and e2e-ui tests on this branch.
+
+## The one review of phase 2 (24 Dec) and its fixes
+One reader, on what the review of 22 Dec had not seen: 1 serious defect, 2 medium, 3 minor, every one
+reproduced by a test that failed before its fix. No way found for the final copy to keep old content.
+- **Serious: a reverse proxy's own 404 was read as "Portainer deleted the stack"**, while Portainer
+  restarts. Git updates were not paused (the old stack could start next to the new one), their saved
+  settings were dropped, and a rollback started the old node too early. Only a 404 with Portainer's
+  JSON error counts now; anything else is "no answer".
+- Medium: the new node was not asked about a recreate by the agent when Portainer could have taken the
+  definition, so a refusal came after the stop. And "Start on the old node" could wait for a whole
+  backup of Portainer's configuration: 30 seconds at most now.
+- Minor: 502, 503 and 504 of a proxy mean "ask again" where the stack is stopped; what the agent would
+  refuse no longer blocks a stack Portainer moves itself; an unexpected error in the backup of
+  Portainer's configuration marks only the destinations without the new copy.
+- Every Portainer, migration and restore test file after the fixes: 493 passed, 5 skipped; `py-lint` clean.
+- **Accepted limits:** a second switch within 24 hours of the last checked copy compares nothing again
+  (point 38). A node unlinked from Portainer keeps the paused Git updates "to put back", with "Try now"
+  on the page. A central rebuilt from a catalog saved in the seconds between the pause and the stop
+  puts the updates back on the old node once the recovery is confirmed.
+- **Not read by the review:** most of the web, the end-to-end scripts, the parts of the migration
+  service unchanged since 22 Dec.
+
+## Full suites of 24 Dec: the waits that ran out, and why
+On `1df2e1e`: Go lint, tests and race passed; `py-test-data` passed; SQLite 7 failed of 1,840, PostgreSQL 1
+of 1,838 (another one), all a wait that ran out, 6 of the 7 while a test connects its first node.
+- **Found: a list in `tests/test_migration_flow.py` kept the environment of every migration test**, about
+  60,000 objects each, over 400,000 in one worker after two minutes. And the collection after each test ran
+  before pytest let go of the test's fixtures, so an application was collected in the middle of a later test.
+  Tests only, not the product. The same kind of defect as on 22 Dec ("Slowness under load").
+- Fixed: the list holds the running test's environment only; the collection runs when the test has really
+  ended; a new check in `tests/conftest.py` fails when a test leaves its application in memory (seen failing
+  with the old list). The collection's place is wrong on `main` too: it arrives with this branch.
+- **Full suites again on `1d2b8ef`, one at a time:** web; SQLite 1,840 passed, 9 skipped, 44 min (it was 53);
+  PostgreSQL 1,838 passed, 11 skipped; `py-test-data`; agent with Docker (backup, restore, migration);
+  `e2e-ui`. None of the 8 failures came back.
+- **`e2e` on 2.45.5 failed after 82 minutes, a real defect:** a write transaction gave up after 5 s
+  ("database is locked") at the last step of a migration's checks, and nothing ran it again: the
+  migration stayed in `switch_checking` until a restart. Fixed: the sweep runs again checks that stopped
+  halfway; the outcome of a single operation (a start by hand) is stored on a later try. Seen failing
+  first. The restore service already looked again at its checks at every sweep.
+- **`FW_E2E_PART=migration` on 2.45.5 then found a second defect:** after a return, the next switch was refused
+  as "the definition changed" with nothing changed. The definition read on the new node differs a little, its
+  Compose hashes do not, so no inventory read it again on the old node, and the pre-copy planned with the new
+  node's version. It depends on when the new node's inventory arrives. Fixed: the pre-copy reads the definition
+  first, as the switch does (test seen failing in that order). The message now says to make the pre-copy again:
+  the checks alone did not help.
+- **Last round on `09bfd57` (26 Dec), all green:** web 548 passed; migration and engine tests on SQLite with
+  restic 250 passed, 1 skipped; on PostgreSQL 248 passed, 3 skipped; `FW_E2E_PART=migration` on 2.45.5 in 37 minutes.
+  Before it, with the same fixes: migration and portainer-backup on 2.39.9, recovery on 2.45.5; portainer-backup
+  on 2.45.5 was green one commit earlier (`9a52349`). **Not done:** the whole suites and one single full e2e after the last
+  two fixes; they ran whole on `1d2b8ef`. What is left is the merge into `main`, which waits for the owner.
+- **Not known:** which task kept the database for 5 s. The log now names it and says for how long, and
+  every e2e run prints those lines.
+- `test_a_waiting_transaction_is_not_starved` also counted the time to open a connection, which comes
+  before the queue: shown with a slowed open (10 passed it, 2 in the queue), connections now open first.
+
+## Backup of Portainer's configuration, web part (24 Dec, `p2-portainer-web`, merged)
+In Settings, on each instance: state per destination, next run, settings, "Back up now", copies and
+the guided restore; below, the copies of removed instances; a repository that vanished starts again
+only when an administrator asks.
+- `web-test` 548 passed, `web-build`, `py-lint`; the central's files on the backup, the alerts and the
+  codes 107 passed, 2 skipped. Looked at in Chromium with invented data, light, dark and 320 px wide.
+- **Not verified:** these pages against a real central; a download of many megabytes (the browser
+  holds the whole file in memory; the limit is 2 GiB).
+
+## Backup of Portainer's configuration, central part (24 Dec, `p2-integration`)
+Part 2 of `docs/dev/phase2-portainer-design.md`, everything except the web (branch `p2-portainer-web`).
+- **Built:** the archive asked with a derived password, checked, written with restic by the central to
+  every destination; schedule, late run, retries, retention, weekly check, recovery hold, alert
+  `portainer_backup_failed`; put off during a migration step or a restore on another node, which in
+  turn wait for a running backup before their first stop; API, `ferryway-recover
+  portainer-backup-password`, manual. After a restored Portainer an alert (`portainer_stack_elsewhere`)
+  tells of every stack it has on a node the stack left.
+- **Beyond the document:** `GET /portainer-backups/removed`; `status` of a copy; `recreate` in "Back up
+  now" for a vanished repository; an archive that comes back in clear is refused.
+- Snapshots the catalog does not know after a recovery are not adopted: they stay until removed by hand.
+- **Tests:** the new e2e part `FW_E2E_PART=portainer-backup` (PC1 to PC4, secret sweep included) is green
+  on 2.45.5 and on 2.39.9, about 8 minutes each; seven runs on 2.45.5 failed before it, all for mistakes
+  of the test script or its helpers. The 15 Python files concerned, with real restic: 349 passed.
+  PostgreSQL, 5 files: 70 passed, 3 skipped (two need restic, one is about SQLite). After them only
+  what the log says of an unexpected error changed: its file 32 passed, 2 skipped, and the e2e part
+  green again on 2.45.5.
+- `tests/e2e/fwe2e.py`: a 2FA code of the step before is no longer used (refused once on a busy machine);
+  every e2e part uses it, only this part ran with it.
+- **Not verified:** whole suites, the full e2e, the pages of the web against this API; on a real
+  Portainer, the late run, a backup during a migration or a restore, and the notice after a restore.
 
 ## Overview with three views (`overview-views`, 23 Dec)
 
@@ -53,9 +261,6 @@ decisions of 23 Dec). Agent, central, web, manual, migration 0013.
   its old content; the next copy finds it. The option of the stack closes this.
 - The write grant of a backup now lasts up to a day more; it still ends with the operation.
 - Compatible both ways: an older agent ignores the first pass, an older central does not ask for it.
-- `p2-integration`: its migrations 0013 and 0014 must be renumbered when `main` goes in, and its
-  final migration copy sends no `--parent` when the central gives none, so restic could pick the
-  hot pre-copy by itself; the agent of this branch always names its reference.
 
 ## State
 Phase 1. Stages 0–4 done. Stages 5, 6, 7, 8, 9, 10 and 11 built in parallel tracks and
@@ -79,6 +284,10 @@ Merged into `main` on 22 Dec: `v0-notices`, `v0-portainer239`, `v0-forget-disabl
 `v0-p17p18`, `fix-remnant`, `fix-stall`, the fixes of the review of `main` (25 points),
 `v0-bundled-licences` and `v0-restore-step`. Every suite passed (23 Dec, next table); **pushed**
 on 23 Dec.
+
+Phase 2 (migration of a stack between nodes) is built in three tracks (agent, central, web)
+and integrated on the branch `p2-integration`, not yet on `main` (below, "Phase 2
+integration").
 
 ## Done
 - Stage 0: 12 checks of external tools, `spikes/stage0/REPORT.md`.
@@ -255,6 +464,142 @@ on 23 Dec.
   unreachable; a stack that moves back to a node where its old containers were removed keeps a
   stale hold, which refuses backups and in-place stops until the daily prune or an agent restart.
 
+## Phase 2 integration (16 Dec, branch `p2-integration`)
+- Contract `docs/dev/phase2-design.md` (commit on `p2-contract`), then `p2-agent`, `p2-central`
+  and `p2-web` merged in that order with `--no-ff`, then `main` merged in (SQLite write queue,
+  definition read logging; the top bar and fonts were already in the contract's base). No
+  Alembic renumbering was needed (`main` ends at 0012, phase 2 adds 0013) and no proto change
+  came from `main`.
+- Fixed at integration (each in `phase2-design.md`, "Integration notes"): web alert texts for
+  the migration events; a repository never created no longer blocks the checks, and the hot
+  pre-copy opens it first; protobuf maps in the inventory and in child results (a macvlan
+  network with an auxiliary address made the node's inventory fail); check row params as the
+  web reads them (ports, architecture, macvlan candidates, disk sizes, image users); the
+  rollback on the Portainer route now prunes the arrival stop's hold (backups of the stack were
+  refused as held after a later switch).
+- End-to-end proofs M1–M8: `tests/e2e/migration.py` (`docs/dev/acceptance-matrix.md`, "Phase 2
+  proofs").
+- Review of the integrated branch (16 Dec), every critical, high and medium finding fixed
+  with tests (`central/tests/test_migration_safety.py`, units in `test_migration_units.py`),
+  details in `docs/dev/phase2-design.md`, "Review fixes":
+  - Portainer route: stage 10's deploy wait reused (`portainer/settle.py`); a deployment that
+    does not end leaves the stack down on both nodes (`portainer_deploy_unknown`) instead of
+    starting the old one; the rollback's arrival stop and "Start on the old node" check
+    Portainer first; a lost create answer is not sent twice too soon.
+  - The rollback blocks when the Portainer `DELETE` fails or the stack still runs on the new
+    node; a recreate that created nothing touches nothing on the new node.
+  - A final copy with unreadable files rolls back (`final_copy_incomplete`).
+  - An admin-closed stop on the old node keeps its possible hold (`origin_stop_unknown`).
+  - New action "Stop it again on {new node}" (`POST /migrations/{id}/arrival-stop`); "Start on
+    the old node" refuses containers on the new node whose restart policy is not "no", and the
+    migration stays
+    `rollback_failed` until the start is healthy.
+  - "Remove what was left" deletes the Portainer stack on the new node first.
+  - The copy made before "back to the old node" is kept while the stack stays on the new node;
+    it and the final copy of a confirmed migration then follow the normal retention rules.
+  - The idle migration sweep reads only (no wait at SQLite's write gate; it did not remove the
+    setup stalls, below); the rolled-back alert only when the stack runs again.
+  - Not changed: the aux-address comparison (finding 12) already ignores older copies (Go test
+    added).
+- Manual page `docs/manual/migration.md`; acceptance matrix rows M1 and M4 updated.
+- Test results after the fixes, one suite at a time, 4 workers, load average 6–13 from other
+  work on the machine. Commits: `0955082` review fixes; `498259d`, `3a8e0d1`, `aa33401` test
+  fixes; `37596d0` frame routing without the write gate (product); the last commit makes the
+  "Start on the old node" gate stricter (targeted tests only, below).
+
+  | Suite | Commit | Result | Wall time |
+  | --- | --- | --- | --- |
+  | py-lint | every commit | clean | 15 s |
+  | py-test (SQLite) | `77426b2` | 1324 passed, 43 skipped | 18 min |
+  | py-test-pg-prefixed | `77426b2`, then `498259d` | run 1: 1 failed (open, below); run 2: 1323 passed, 44 skipped | 22 + 19 min |
+  | py-test-restic | `77426b2`, `3a8e0d1`, `aa33401`, `37596d0` | run 1: 1 failed, 1 error; run 2: 4 failed; run 3: 3 failed; run 4: **1361 passed, 7 skipped** | 26, 28, 28, 25 min |
+  | go-lint, go-test | `aa33401` | clean; 19 packages ok | 12 s, 39 s |
+  | go-it-restore | `aa33401` | 80 tests and 64 subtests passed | 2 min 44 s |
+  | web-test | `aa33401` | 345 passed in 30 files (typecheck clean) | 1 min 20 s |
+  | web-build | `aa33401` | built; the main chunk warning stays | 1 min 9 s |
+  | images | `aa33401` | central and agent built (unique tags, removed) | 2 min 51 s |
+  | e2e | `aa33401` | **passed** (M1–M8, migration part 477 s; 1609 answers, 7 logs, 22 alert deliveries clean) | 43 min |
+  | e2e-ui | `aa33401` | passed | 6 min 28 s |
+
+  py-test, the PostgreSQL suite, images, e2e and e2e-ui ran before `37596d0` and the last
+  commit; those two were checked with `test_migration_safety.py`, `test_migration_flow.py`,
+  `test_restores.py`, `test_backup.py`, `test_destinations_authz.py` on SQLite and
+  `test_migration_safety.py` on PostgreSQL.
+
+  - **Product bug found by the suites (fixed, `37596d0`):** every agent frame asks the backup,
+    restore and migration services whether its operation is theirs (phase 2 added the
+    migration's question first); each was a transaction queued at SQLite's write gate, and
+    under load the gate's 5 s wait ran out and "database is locked" ended the agent's channel.
+    The lookups now read in a deferred transaction (regression test fails without it). That an
+    exception while routing a frame ended the whole channel is fixed too (22 Dec, below).
+  - **The stall under load: fixed on branch `fix-stall`, merged here on 22 Dec** (reads queued at
+    SQLite's write lock, work done on the event loop, heaps that grew from test to test; "Slowness
+    under load", below). The setup waits of `aa33401` are back to 5 s. The slow-hashing check of
+    `3a8e0d1`, back at 0.3 s, failed again (0.39 s; measured: only CPU time and waits for a CPU,
+    no wait at the write lock), so it now checks the order of the steps and no seconds. The full
+    suites have not run on the merge yet. What was seen on 16 Dec: the restic runs 1–3 each failed a
+    different set of tests, nearly all waits running out (5 s setup waits for the definition
+    reads, a 20 s restore pump) or a background sweep acting during a slow test, at load average
+    9–13. The two py-test setup timeouts of the first pass are of the same kind: the idle
+    migration sweep fix (finding 8) did **not** remove them (they came back in restic run 2,
+    after it). The test-only changes (setup waits 5 s → 30 s, the secrets pump 20 s → 60 s, the
+    slow-hashing bound 0.3 s → 0.5 s, the node monitor stopped in one alert test, two races with
+    the backup sweep and the "accepted" frame) made the suites pass but hid this slowness.
+  - **Open, not reproduced:** `test_stacks_api.py::test_requested_inventory_and_operation_states`
+    on PostgreSQL (run 1): the requested inventory stayed `running` 5 s after its result, two
+    `GET /operations` in those 5 s, and at teardown psycopg's "query cancellation interrupted
+    (CancelledError)" (a query still waiting). Passed alone and in a 4-worker run of three
+    modules. Same module and signature as the PostgreSQL stall of 15 Dec; the teardown warning
+    suggests a database wait, not only a frozen loop.
+  - **Fixed (22 Dec):** the unraisable `ResourceWarning` of restic run 1 (an unclosed subprocess
+    transport, `returncode=-9`, both pipes still open). Two leaks, each reproduced by a test that
+    fails on the old code: `Process.wait()` returns at the exit, not when the pipes close, and
+    after a cancelled or timed out call nobody closed them; and asyncio's own clean-up of a
+    process cancelled while it starts skips the pipes it has not connected yet
+    (`subprocesses.py`). The first gives the warning seen; which call left it is not known.
+- Open for phase 2 (after the merge of 22 Dec):
+  - "Back to the old node" must bring back the data written on the new node (owner decision of
+    17 Dec): not built, the stack goes back to the data it had at the switch. Migration without
+    Portainer (17 Dec) is not built either.
+  - An image pinned by digest is refused at the pre-copy (`BY_DIGEST`, with its own text): no
+    check row before it.
+  - The central waits 10 min for `stack.remove`, the agent may take 30.
+  - The e2e-ui walk opens the migration pages with invented answers (no second engine); the new
+    parts of `./dev e2e` and `./dev e2e-ui` have not run yet.
+  - Many lookups of the migration service (`migration/service.py`) that only read still take
+    SQLite's write lock for a moment; its GET routes, idle sweep and frame routing do not.
+  - By decision, no remnant claim is opened on the new node after `rollback_failed` (owner
+    question 47, default accepted).
+- Closed by the web on branch `p2-open-web` (22 Dec): texts for `not_held`, `remove_failed` and
+  every other code (`migration-codes.test.ts`); the walk of the migration pages; the secrets
+  crawl of the migration routes (`test_migration_secrets.py`).
+- Closed by the central on branch `p2-open-central` (22 Dec; `docs/dev/phase2-design.md`, "Open
+  points closed by the central"; targeted tests only, full suites and e2e still to run): errors
+  contained to one agent frame, with results and Resync handled again in the background; the
+  orphan scan adopts the snapshots of `migration.copy` and `image.export` and no longer raises
+  a false "unknown copy" during an export; operations of migrations final for 180 days are
+  purged; `restore.stack.check` on the agent route; the migration's own reason texts for
+  `stack_not_restarted`; pipes of a killed restic or rclone closed. Found on the way and fixed:
+  a finished step whose record failed (busy database, restart) was run again or, for the stop
+  on the old node, taken for "nothing changed" with the stack left stopped. The restore's step
+  machine (stage 10, `restores/service.py` `_advance_once`) has the same window (seen by reading
+  the code, not reproduced): open.
+- Owner questions of phase 2: 1–42 in `docs/dev/phase2-design.md`, plus 52–53 from the central's
+  open points (migration rows never expire; red `recreate` row) and 43–51 from the review
+  (same file, "Owner questions"): incomplete final copy rolls back; the copy before a return is
+  kept while the stack stays on the new node; the final copy after a confirmation counts as a
+  manual copy; "Stop it again on the new node" without name or 2FA and not during a recovery
+  hold; "Start on the old node" refused while a container on the new node has a restart policy
+  other than "no" (no remnant claim); an admin-closed stop gives `rollback_failed`; Portainer still deploying gives
+  `rollback_failed`; "Remove what was left" refused when Portainer does not delete; a failed
+  Portainer delete or a stack still running blocks the rollback.
+- Not merged into `main` and not pushed: the owner reviews phase 2 first.
+- Agent open points (22 Dec, branch `p2-open-agent`; `docs/dev/phase2-agent-design.md`, "Open points
+  closed"): image export and import pass between 28.0.4 (classic store) and 29.10.0 (containerd) in
+  both directions (`./dev go-it-migration-cross`); a restart never undoes a relocate stop;
+  `stack.remove` stays inside its stack; `restore.stack.check` goes on without the images. Not
+  tried: a physical switch, a real host reboot, a node with a system containerd.
+
 ## Slowness under load (22 Dec, `fix-stall`)
 The main causes of the waits that ran out on a loaded machine (the "open" stalls below) were
 found; one failure stays unexplained (`test_cancel_before_the_portainer_create_wins`, below):
@@ -311,9 +656,19 @@ Still open:
   (6.9 s in one loaded run): three background checks gave up after 5 s with "database is locked",
   logged it and go on at their next turn. The test passed.
 - Under this load the event loop still stops for up to 1.6 s (CPU shared by about 20 processes).
-- Merging `p2-integration`: conflicts in `backup/service.py`, `operations/dispatcher.py` and
-  `restores/children.py`. A GET that writes now answers 500
-  (`ReadOnlyTransactionError`): new GET routes must use `write_session` to record something.
+- A GET that writes answers 500 (`ReadOnlyTransactionError`): new GET routes must use
+  `write_session` to record something.
+
+## Merge of the review fixes (23 Dec, `p2-integration`)
+One run on the merged tree, 2 workers, while other suites ran on the machine. No full suites.
+
+| Target | Result |
+| --- | --- |
+| `go-lint`, `go-test` | passed |
+| `py-lint` | passed; before, 4 lines too long, then 2 |
+| `web-test` | 446 passed. First run after the merge: 3 failed (alert catalog not regenerated, two codes without a text). One early run overlapped `py-lint` and a unit test file |
+| Python: `test_migration_*`, `test_alerts_api`, `test_alerts_service`, `test_restore_integration`, `test_restores` | 269 passed, 2 failed, 4 skipped in 28 min. Both failures were one cause: an alert text (`central_restarted`) for a reason the central never sends. Text removed; the three files with alert tests then gave 84 passed, 2 skipped, and `web-test` (446) and `py-lint` passed again. The 40 s limit in `test_migration_safety.py` was not hit |
+| After the F47 fix: `test_restore_integration`, `test_alerts_*`, `test_migration_review`, `_secrets`, `_defects` | 124 passed, 3 skipped; `web-test` 446 and `py-lint` passed. The other `test_migration_*` files were not run again |
 
 ## Merged `main` (22 Dec, 8b09298)
 - py-lint and go-test clean, web-test 289 passed (`mrg-web-test.log`, this tree; the last run on
@@ -485,6 +840,7 @@ Failures in the first runs:
 
 ## Next steps
 1. First instance on a real host, with images built locally: the host is the owner's choice.
+   For phase 2: full suites and e2e on `p2-integration`, once, at the end.
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
    yet; `master_key_check_due` not built. Acceptance gaps:
    P17 Python-suite items (write-route crawl, migration flow, Portainer routes, destination
@@ -633,7 +989,9 @@ Still open from 14–15 Dec:
 
 ## Open points
 - Message format: Protocol Buffers (spec proposal) adopted.
-- Docker Engine 28 as minimum: not tested yet (only 29.10).
+- Docker Engine 28 as minimum: the node engines of the e2e harness are 28.0.4 (`tests/e2e/README.md`),
+  and the agent's phase 2 integration tests run on 28.0.4 and 29.10.0; no 28 node outside
+  Docker-in-Docker yet.
 - Apprise: not assigned to any phase.
 - C7 (macvlan) tested on one host only.
 - SECURITY.md: response time and supported versions to define before the first release.

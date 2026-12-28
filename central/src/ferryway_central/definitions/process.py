@@ -50,7 +50,7 @@ MAX_FILE = 1024 * 1024
 MAX_FILES_TOTAL = 2 * 1024 * 1024
 MAX_DOCKER = 1024 * 1024
 MAX_WARNINGS = 20
-_PORTAINER_PATH = re.compile(r"^/data/compose/\d+$")
+PORTAINER_PATH = re.compile(r"^/data/compose/\d+$")
 
 
 class DefinitionError(Exception):
@@ -243,7 +243,7 @@ async def apply_result(
     if (
         snap.stack_kind == StackKind.COMPOSE.value
         and drift == DefinitionDrift.MOVED.value
-        and _PORTAINER_PATH.match(result.working_dir or "")
+        and PORTAINER_PATH.match(result.working_dir or "")
     ):
         flags["portainer_hint"] = True
 

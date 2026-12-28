@@ -9,11 +9,13 @@ from ferryway_central.api import (
     backups,
     destinations,
     maintenance,
+    migrations,
     node_settings,
     nodes,
     operations,
     overview,
     portainer,
+    portainer_backups,
     schedules,
     setup,
     stacks,
@@ -31,6 +33,8 @@ router.include_router(nodes.router)
 router.include_router(node_settings.router)
 router.include_router(stacks.router)
 router.include_router(portainer.router)
+router.include_router(portainer_backups.router)
+router.include_router(portainer_backups.removed_router)
 router.include_router(destinations.router)
 router.include_router(operations.router)
 router.include_router(backups.router)
@@ -39,4 +43,5 @@ router.include_router(alerts_api.router)
 router.include_router(schedules.router)
 router.include_router(maintenance.router)
 router.include_router(restores_api.router)
+router.include_router(migrations.router)
 router.include_router(overview.router)

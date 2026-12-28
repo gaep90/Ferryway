@@ -464,3 +464,72 @@ func TestStackStopCancelled(t *testing.T) {
 		t.Fatalf("policy not put back: %+v", p)
 	}
 }
+
+// A cancel that arrives while the last container stops undoes the stop as well: the answer is
+// never "cancelled" with the stack left stopped and held, which nobody would start again.
+func TestStackStopCancelledAtTheLastContainer(t *testing.T) {
+	for _, purpose := range []agentv1.StackHoldPurpose{agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE,
+		agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RESTORE_IN_PLACE} {
+		h := newHarness(t)
+		withJournal(t, h)
+		holdStack(h)
+		h.f.onStop = func(name string) {
+			if name == "wb10-app-db-1" { // the last one: web depends on it
+				h.e.Cancel("c1")
+			}
+		}
+		res, _ := h.do(stopOp("c1", purpose))
+		if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED || res.GetStackStop().GetHeld() || h.e.Held("compose:wb10-app") {
+			t.Fatalf("%v: got %v", purpose, res)
+		}
+		if !slices.Equal(h.f.started, []string{"wb10-app-db-1", "wb10-app-web-1"}) {
+			t.Fatalf("%v: not undone: started %v", purpose, h.f.started)
+		}
+	}
+	// A stop that ended is a success, also when a cancel came after its last step.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res := finishStack(ctx, TypeStackStop, &agentv1.OperationResult{TypedResult: &agentv1.OperationResult_StackStop{
+		StackStop: &agentv1.StackStopResult{Held: true}}}, nil, false)
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || res.GetStackStop().GetFailure() != agentv1.StackFailure_STACK_FAILURE_NONE {
+		t.Fatalf("got %v", res)
+	}
+}
+
+// The hold keeps the names of the volumes its containers mount: once they are gone (Portainer
+// deletes the stack and its containers first) stack.remove still knows them as the stack's.
+func TestHoldKeepsTheVolumes(t *testing.T) {
+	h := newHarness(t)
+	withJournal(t, h)
+	c := composeContainer("wb10-app", "web", "running")
+	c.Mounts = []dockerfake.Mount{{Type: "volume", Name: "wb10-ext", Destination: "/a"}, {Type: "bind", Source: "/srv/wb10", Destination: "/b"},
+		{Type: "volume", Name: "wb10-app_data", Destination: "/c"}}
+	h.f.AddContainer(c.JSON())
+	if res, _ := h.do(stopOp("c1", relocate)); !res.GetStackStop().GetHeld() {
+		t.Fatalf("stop: %v", res)
+	}
+	volumes := func() []string {
+		info, _, _, ok := h.e.HoldRecord("compose:wb10-app", "c1")
+		if !ok {
+			t.Fatal("no hold")
+		}
+		return info.Volumes
+	}
+	if v := volumes(); !slices.Equal(v, []string{"wb10-app_data", "wb10-ext"}) {
+		t.Fatalf("volumes %v", v)
+	}
+	// Recreated with another volume and stopped again: both are the stack's.
+	h.f.RemoveContainer(dockerfake.ID(c.Name))
+	c.ID, c.Mounts = dockerfake.ID(c.Name+"/new"), []dockerfake.Mount{{Type: "volume", Name: "wb10-new", Destination: "/a"}}
+	h.f.AddContainer(c.JSON())
+	h.f.status[c.Name] = "running"
+	if res, _ := h.do(stopOp("c2", relocate)); res.GetStackStop().GetHoldOperationId() != "c1" {
+		t.Fatalf("second stop: %v", res)
+	}
+	if v := volumes(); !slices.Equal(v, []string{"wb10-app_data", "wb10-ext", "wb10-new"}) {
+		t.Fatalf("volumes %v", v)
+	}
+	if _, ok := h.e.RelocateHold("compose:wb10-app", "c2"); ok {
+		t.Fatal("the second stop has a hold of its own")
+	}
+}

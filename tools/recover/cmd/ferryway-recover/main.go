@@ -22,10 +22,15 @@ const maxKeyInput = 4096
 const usage = `Usage:
   ferryway-recover repo-password --repository <uuid> < master.key
   ferryway-recover catalog-password < master.key
+  ferryway-recover portainer-backup-password --instance <uuid> < master.key
 
 Commands:
-  repo-password      print the restic password of a stack repository (folder repos/<uuid>)
+  repo-password      print the restic password of a stack repository (folder repos/<uuid>), or
+                     of the backups of a Portainer instance (folder portainer/<uuid>)
   catalog-password   print the restic password of the catalog repository (folder catalog)
+  portainer-backup-password
+                     print the password of a Portainer configuration archive, which Portainer
+                     asks for when it is restored
 
 The master key (text form, as written in the master key file or on the recovery sheet)
 is read from standard input, which must be a file or a pipe, not a terminal.
@@ -52,7 +57,9 @@ func run(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer
 	}
 	switch args[0] {
 	case "repo-password":
-		return repoPassword(args[1:], stdin, stdinTTY, stdout, stderr)
+		return idPassword(args[0], "repository", keys.RepositoryPassword, args[1:], stdin, stdinTTY, stdout, stderr)
+	case "portainer-backup-password":
+		return idPassword(args[0], "instance", keys.PortainerBackupPassword, args[1:], stdin, stdinTTY, stdout, stderr)
 	case "catalog-password":
 		return catalogPassword(args[1:], stdin, stdinTTY, stdout, stderr)
 	case "help", "-h", "-help", "--help":
@@ -65,12 +72,13 @@ func run(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer
 	}
 }
 
-func repoPassword(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("repo-password", flag.ContinueOnError)
+// idPassword runs a command that prints the password derived for the UUID given with --option.
+func idPassword(command, option string, derive func([]byte, string) (string, error), args []string, stdin io.Reader, stdinTTY bool, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	// The flag package quotes offending arguments in its errors; keep it silent so that a
 	// master key pasted on the command line by mistake is never echoed back.
 	fs.SetOutput(io.Discard)
-	repository := fs.String("repository", "", "")
+	id := fs.String(option, "", "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fmt.Fprint(stdout, usage)
@@ -84,16 +92,16 @@ func repoPassword(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr 
 		fmt.Fprintln(stderr, "ferryway-recover: unexpected arguments; the master key is read from standard input only")
 		return 2
 	}
-	if *repository == "" {
-		fmt.Fprintln(stderr, "ferryway-recover: --repository is required")
+	if *id == "" {
+		fmt.Fprintf(stderr, "ferryway-recover: --%s is required\n", option)
 		return 2
 	}
-	if _, err := keys.NormalizeRepositoryID(*repository); err != nil {
-		fmt.Fprintf(stderr, "ferryway-recover: %v\n", err)
+	if _, err := keys.NormalizeRepositoryID(*id); err != nil {
+		fmt.Fprintf(stderr, "ferryway-recover: invalid %s id: expected a UUID such as 01890a5d-ac96-774b-bcce-b302099a8057\n", option)
 		return 2
 	}
 	if stdinTTY {
-		fmt.Fprintln(stderr, "ferryway-recover: standard input is a terminal (or another character device); pass the master key through a file or a pipe, for example: ferryway-recover repo-password --repository <uuid> < master.key")
+		fmt.Fprintf(stderr, "ferryway-recover: standard input is a terminal (or another character device); pass the master key through a file or a pipe, for example: ferryway-recover %s --%s <uuid> < master.key\n", command, option)
 		return 2
 	}
 
@@ -104,7 +112,7 @@ func repoPassword(args []string, stdin io.Reader, stdinTTY bool, stdout, stderr 
 	}
 	defer clear(masterKey)
 
-	password, err := keys.RepositoryPassword(masterKey, *repository)
+	password, err := derive(masterKey, *id)
 	if err != nil {
 		fmt.Fprintf(stderr, "ferryway-recover: %v\n", err)
 		return 1

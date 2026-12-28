@@ -128,6 +128,9 @@ type Executor struct {
 	// Held reports a stack held stopped by a stack.stop (stage 10): a backup would
 	// start it again, so it is refused (INVALID, stack_held). nil: no hold.
 	Held func(stackKey string) bool
+	// RelocateHold reports that holdID is the active RELOCATE hold of stackKey (phase 2:
+	// a FINAL migration.copy needs it). nil: no hold is ever active.
+	RelocateHold func(stackKey, holdID string) bool
 
 	link   Link
 	logs   *LogBook
@@ -171,6 +174,9 @@ type run struct {
 	unreadableN   uint32
 	lastExitErr   string
 	summary       *Summary
+
+	// migration.copy (phase 2): never stops or starts a container; nil for a backup.
+	mig *migrationRun
 
 	// Run goroutine only.
 	probeKilled bool     // the preflight probe needed SIGKILL: a lock may be left
@@ -279,11 +285,21 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 	}
 
 	p := op.GetBackup()
-	settings, err := ValidateShape(p, e.RepositoryBase)
+	var mig *migrationRun
+	var err error
+	if op.GetType() == TypeMigrationCopy {
+		mig, err = validateMigrationCopy(op.GetMigrationCopy())
+		p = op.GetMigrationCopy().GetBackup()
+	}
+	settings, verr := ValidateShape(p, e.RepositoryBase)
+	if err == nil {
+		err = verr
+	}
 	if err == nil && (e.NodeID == nil || e.NodeID() == "") {
 		err = invalid("node id unknown")
 	}
-	if err == nil && e.Held != nil && e.Held(p.GetStackKey()) {
+	// A migration copy on a held stack is decided by its mode, in the run (a typed failure).
+	if err == nil && mig == nil && e.Held != nil && e.Held(p.GetStackKey()) {
 		err = invalid("stack_held: the stack is held stopped by a restore")
 	}
 	if err != nil {
@@ -317,10 +333,13 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 		return
 	}
 
-	r := &run{id: id, p: p, settings: settings, plan: plan}
+	r := &run{id: id, p: p, settings: settings, plan: plan, mig: mig}
 	r.ctx, r.abort = context.WithCancelCause(rootCtx)
 	r.entry = &Entry{OperationID: id, Kind: TypeBackup, StackKey: p.GetStackKey(), State: StatePreparing,
 		HealthTimeoutS: uint32(settings.HealthTimeout / time.Second)}
+	if mig != nil {
+		r.entry.Kind, r.entry.Mode, r.entry.HoldID, r.entry.MigrationID = TypeMigrationCopy, mig.modeName(), mig.holdID, mig.migrationID
+	}
 	if plan != nil {
 		r.entry.Containers = journalContainers(plan)
 	}
@@ -356,6 +375,8 @@ func (e *Executor) Handle(op *agentv1.Operation, send Sender) {
 			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_STACK_CHANGED, "stack_changed", true)
 		case planErr != nil:
 			e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED, "docker_unreachable", true)
+		case mig != nil:
+			e.executeMigration(r)
 		default:
 			e.execute(r)
 		}
@@ -521,7 +542,11 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 	if !stepDone(r.entry, StepPrepare) {
 		e.step(r, StepPrepare, StepFailed, detail)
 	}
-	for _, s := range []string{StepStop, StepCopy, StepStart, StepHealth} {
+	skipped := []string{StepStop, StepCopy, StepStart, StepHealth}
+	if r.mig != nil {
+		skipped = []string{StepCopy}
+	}
+	for _, s := range skipped {
 		e.step(r, s, StepSkipped, "")
 	}
 	outcome := agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
@@ -574,12 +599,7 @@ func (e *Executor) execute(r *run) {
 		return
 	}
 	e.step(r, StepPrepare, StepDone, "")
-	switch {
-	case r.p.GetFullCheck():
-		r.entry.FullCheck = fullOption
-	case r.p.GetParentSnapshotId() == "":
-		r.entry.FullCheck = fullFirstCopy
-	}
+	r.entry.FullCheck = fullCheckOf(r.p)
 
 	// First pass, stack running; it may last hours, so the stack is read again after it.
 	if r.settings.HotLimit > 0 {
@@ -747,7 +767,14 @@ func (e *Executor) downtimeTimer(r *run) {
 		ended := r.copyEnded
 		r.mu.Unlock()
 		if !ended {
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "downtime limit of %s reached: interrupting the copy and restarting the stack", r.settings.DowntimeLimit)
+			what, limit := "interrupting the copy and restarting the stack", "downtime limit"
+			switch {
+			case r.mig != nil && r.mig.final():
+				what = "interrupting the copy (the stack stays stopped)"
+			case r.mig != nil:
+				what, limit = "interrupting the copy (the stack keeps running)", "time limit"
+			}
+			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "%s of %s reached: %s", limit, r.settings.DowntimeLimit, what)
 			r.abort(errDeadline)
 		}
 	}
@@ -932,7 +959,8 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 	_ = e.save(r) // startService saves again and stops on failure
 	e.step(r, StepCopy, StepRunning, "")
 	args := e.backupArgs(r, "data")
-	if r.entry.FullCheck == "" {
+	hot := r.mig != nil && !r.mig.final()
+	if r.entry.FullCheck == "" && !hot {
 		args = append(args, "--parent", r.p.GetParentSnapshotId())
 	} else {
 		args = append(args, "--force")
@@ -958,6 +986,9 @@ func (e *Executor) copy(r *run) (agentv1.BackupFailure, string) {
 			r.warnings = append(r.warnings, "copy_incomplete")
 		}
 		e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "%s", msg)
+		if hot && r.entry.FullCheck == "" {
+			r.entry.FullCheck = e.compareWithParent(r, rec.SnapshotID)
+		}
 		e.step(r, StepCopy, StepDone, "")
 		return 0, ""
 	case p.interrupted:
@@ -1294,6 +1325,9 @@ func stepDone(en *Entry, name string) bool {
 func (e *Executor) finish(r *run, outcome agentv1.OperationOutcome, detail string, br *agentv1.BackupResult, journaled bool) {
 	res := &agentv1.OperationResult{OperationId: r.id, Outcome: outcome, Detail: clip(detail, maxDetail),
 		TypedResult: &agentv1.OperationResult_Backup{Backup: br}}
+	if r.mig != nil {
+		res.Outcome, res.TypedResult = r.mig.result(outcome, br)
+	}
 	r.entry.State = StateFinished
 	r.entry.Outcome = outcome.String()
 	r.entry.Failure = br.GetFailure().String()
@@ -1367,6 +1401,9 @@ func (e *Executor) ResyncEntries() []*agentv1.JournalEntry {
 				// the frame small; every result is also resent as OperationResult.
 				if withResult < maxResyncResults {
 					je.Backup = r.GetBackup()
+					if en.Kind == TypeMigrationCopy { // phase 2 results travel as restore_result (P26)
+						je.RestoreResult = r
+					}
 					withResult++
 				}
 			}
@@ -1377,8 +1414,12 @@ func (e *Executor) ResyncEntries() []*agentv1.JournalEntry {
 	for _, id := range sortedKeys(e.results) {
 		if !seen[id] { // journal write failed: kept in memory only
 			r := e.results[id]
-			out = append(out, &agentv1.JournalEntry{OperationId: id, Type: TypeBackup, State: "finished",
-				Outcome: r.GetOutcome(), Detail: r.GetDetail(), Backup: r.GetBackup()})
+			je := &agentv1.JournalEntry{OperationId: id, Type: TypeBackup, State: "finished",
+				Outcome: r.GetOutcome(), Detail: r.GetDetail(), Backup: r.GetBackup()}
+			if r.GetMigrationCopy() != nil {
+				je.Type, je.RestoreResult = TypeMigrationCopy, r
+			}
+			out = append(out, je)
 		}
 	}
 	e.mu.Unlock()
@@ -1392,7 +1433,9 @@ func (e *Executor) AckResult(id string) {
 	_, known := e.results[id]
 	delete(e.results, id)
 	e.mu.Unlock()
-	if en, err := e.Journal.Load(id); err == nil && en.Finished() && !en.Reported {
+	// The channel gives every acknowledgement to this executor and to the restore's: each marks
+	// its own entries only.
+	if en, err := e.Journal.Load(id); err == nil && en.IsBackup() && en.Finished() && !en.Reported {
 		en.Reported = true
 		e.saveEntry(en)
 	} else if !known {
@@ -1531,7 +1574,8 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 		}
 	}
 	healthy := true
-	if en.State != StatePreparing {
+	// A migration copy never stopped anything: nothing to start (the hold keeps a FINAL stack down).
+	if en.State != StatePreparing && en.Kind != TypeMigrationCopy {
 		healthy = e.restart(en)
 	}
 	if en.Copy == nil && killed {
@@ -1545,6 +1589,10 @@ func (e *Executor) recoverEntry(ctx context.Context, en *Entry) {
 	}
 	res := &agentv1.OperationResult{OperationId: id, Outcome: agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED,
 		Detail: "interrupted: the agent restarted during the operation", TypedResult: &agentv1.OperationResult_Backup{Backup: br}}
+	if en.Kind == TypeMigrationCopy {
+		res.TypedResult = &agentv1.OperationResult_MigrationCopy{MigrationCopy: &agentv1.MigrationCopyResult{
+			Failure: agentv1.MigrationFailure_MIGRATION_FAILURE_COPY, Copy: br}}
+	}
 	en.State, en.Outcome, en.Failure, en.Detail = StateFinished, res.Outcome.String(), br.Failure.String(), res.Detail
 	if err := en.SetResult(res); err != nil {
 		e.Log.Error("result not encodable: not journaled", "operation_id", id, "error", err.Error())

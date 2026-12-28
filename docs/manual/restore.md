@@ -141,6 +141,13 @@ started by hand at the node's next inventory (every 10 minutes). The restore pag
 **Left on the original node**, the stack page under **Left on another node**; remove them by hand (or in Portainer) when
 you no longer need them, then **Forget** them in Ferryway.
 
+**Git updates of a Portainer stack.** A webhook, or Portainer checking the Git repository, would
+start the original stack again after the move. So Ferryway pauses them in Portainer before it stops
+the stack; if Portainer does not confirm it, the restore does not go on. After a successful move they
+stay paused until you remove the old stack, and the restore page says so. If the restore is
+undone they go back on. When Portainer does not answer at that moment, Ferryway tries again every 2
+minutes, and **Try now** asks at once.
+
 If a reverse proxy pointed at the original node, point it at the new one: the restore page reminds
 you.
 

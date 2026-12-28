@@ -417,6 +417,60 @@ func TestIntegrationBackup(t *testing.T) {
 
 	it.twoPasses(ex, p, filepath.Join(bind, "map.bin"), r2.GetBackup().GetSnapshotId())
 
+	// Phase 2 migration.copy HOT: a copy of the running stack, never stopped; precopy tags.
+	ex.Held = func(string) bool { return false }
+	ex.RelocateHold = func(key, hold string) bool {
+		return key == "compose:"+itProject && hold == "0193a1b2-0000-7000-8000-00000000it0s"
+	}
+	mop := func(id string, mode agentv1.MigrationCopyMode, hold string) *agentv1.Operation {
+		o := op(id, p)
+		o.Type, o.TypedParams = TypeMigrationCopy, &agentv1.Operation_MigrationCopy{MigrationCopy: &agentv1.MigrationCopyParams{
+			Backup: p, Mode: mode, HoldOperationId: hold, MigrationId: "0193a1b2-0000-7000-8000-0000000000m1"}}
+		return o
+	}
+	startedAt := func(n string) string {
+		ins, _ := dc.ContainerInspect(ctx, n, client.ContainerInspectOptions{})
+		return ins.Container.State.StartedAt
+	}
+	before := startedAt("fw-bit-db")
+	// It reads every file and compares them with the last copy.
+	p.ParentSnapshotId = r2.GetBackup().GetSnapshotId()
+	ex.Handle(mop("0193a1b2-0000-7000-8000-00000000it15", agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_HOT, ""), it.send)
+	rh := it.result("0193a1b2-0000-7000-8000-00000000it15")
+	if rh.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || rh.GetMigrationCopy().GetCopy().GetSnapshotId() == "" ||
+		rh.GetMigrationCopy().GetCopy().GetSummary().GetFilesUnmodified() != 0 || rh.GetMigrationCopy().GetCopy().GetFullCheckReason() != "" ||
+		startedAt("fw-bit-db") != before || !it.running("fw-bit-app") {
+		t.Fatalf("hot copy %v\nlog:\n%s", rh, it.logText(rh.GetOperationId()))
+	}
+	code, out = it.runOnce("fw-bit-hot", itResticIm, []string{"restic", "-r", "rest:" + repoURL, "snapshots", "--json",
+		"--tag", "fw-copy=precopy,fw-migration=0193a1b2-0000-7000-8000-0000000000m1"},
+		[]string{"RESTIC_PASSWORD=" + itPassword, "RESTIC_CACHE_DIR=/tmp/c"}, nil)
+	if code != 0 || !strings.Contains(out, rh.GetMigrationCopy().GetCopy().GetSnapshotId()) {
+		t.Fatalf("hot snapshot tags: %d %s", code, out)
+	}
+	// FINAL: the stack stopped under its hold (stopped by hand here); it stays stopped.
+	for _, n := range []string{"fw-bit-app", "fw-bit-db"} {
+		if _, err := dc.ContainerStop(ctx, n, client.ContainerStopOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No copy to start from: every file is read, where restic by itself would have started from
+	// the hot snapshot just made.
+	p.ParentSnapshotId = ""
+	ex.Handle(mop("0193a1b2-0000-7000-8000-00000000it16", agentv1.MigrationCopyMode_MIGRATION_COPY_MODE_FINAL,
+		"0193a1b2-0000-7000-8000-00000000it0s"), it.send)
+	rf := it.result("0193a1b2-0000-7000-8000-00000000it16")
+	if rf.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || rf.GetMigrationCopy().GetCopy().GetSnapshotId() == "" ||
+		rf.GetMigrationCopy().GetCopy().GetSummary().GetFilesUnmodified() != 0 ||
+		rf.GetMigrationCopy().GetCopy().GetFullCheckReason() != fullFirstCopy || it.running("fw-bit-db") || it.running("fw-bit-app") {
+		t.Fatalf("final copy %v\nlog:\n%s", rf, it.logText(rf.GetOperationId()))
+	}
+	for _, n := range []string{"fw-bit-db", "fw-bit-app"} {
+		if _, err := dc.ContainerStart(ctx, n, client.ContainerStartOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// Wrong password: refused before the stop, stack untouched.
 	p.RepositoryPassword = "wa6-wrong-password"
 	ex.Handle(op("0193a1b2-0000-7000-8000-00000000it03", p), it.send)

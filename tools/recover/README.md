@@ -25,12 +25,17 @@ With a local Go toolchain: `cd tools/recover && go build ./cmd/ferryway-recover`
 ```sh
 ferryway-recover repo-password --repository <repository-uuid> < master.key
 ferryway-recover catalog-password < master.key
+ferryway-recover portainer-backup-password --instance <instance-uuid> < master.key
 ```
 
 - `repo-password`: the password of a stack repository (folder `repos/<repository-uuid>` under the
   Ferryway folder of a destination).
 - `catalog-password`: the password of the catalog repository (folder `catalog`), which holds the
   encrypted copies of the central's database (HKDF label `ferryway/v1/catalog`, base64url).
+- `portainer-backup-password`: the password of the configuration archives of a Portainer instance
+  (HKDF label `ferryway/v1/portainer-backup/<instance-uuid>`, base64url), which Portainer asks for
+  when an archive is restored. The restic repository that holds them is `portainer/<instance-uuid>`
+  and opens with `repo-password --repository <instance-uuid>`.
 
 - The master key is read from **standard input only**: a file (such as the central's
   `master.key`) or a pipe. It is never taken from the command line (process list, shell

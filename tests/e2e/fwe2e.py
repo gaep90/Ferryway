@@ -100,7 +100,8 @@ def totp_code(secret: str, step: int) -> str:
 class Totp:
     """Codes for one credential. The central accepts one step before and after the current
     one and never a step at or below the last one used (replay protection), so each call
-    returns a code for a fresh step and waits only when the three accepted steps are spent."""
+    returns a code for a fresh step, good for 30 seconds at least, and waits only when the current
+    step and the next one are spent."""
 
     secret: str
     last_step: int = -1
@@ -109,10 +110,9 @@ class Totp:
         while True:
             now = time.time()
             current = int(now) // 30
-            into = now - current * 30
-            # A code for the previous step is safe only early in the current step.
-            low = current - 1 if into < 20 else current
-            step = max(self.last_step + 1, low)
+            # Never a code of the previous step: it can have 10 seconds left, and a busy machine
+            # took longer to answer a request (seen on 24 Dec, "code_rejected" in the setup).
+            step = max(self.last_step + 1, current)
             if step <= current + 1:
                 self.last_step = step
                 return totp_code(self.secret, step)
@@ -441,6 +441,19 @@ class Stack:
             "{{.Names}}",
             check=False,
         ).stdout.split()
+
+    def report_central(self) -> None:
+        """What the central logged about itself, also when every check passed: a transaction
+        that gave up, a migration's checks started again, an error with its first own line."""
+        words = ("write transaction", "running them again", "trying again", " failed", "Error:")
+        lines = [
+            line[:300]
+            for line in self.logs(self.container("app")).splitlines()
+            if any(w in line for w in words) and not line.startswith(" ")
+        ]
+        log(f"the central's own log: {len(lines)} lines to look at")
+        for line in lines[-40:]:
+            print("  " + line, file=sys.stderr)
 
     def dump_logs(self) -> None:
         for name in [self.container("app"), self.container("caddy")]:

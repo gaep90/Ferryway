@@ -5,14 +5,17 @@
         "name": "Stack not running after an operation",
         "title": "Stack {stack} on {node} did not come back up after an operation (container {container}: {container_state})",
         "resolved": "Stack {stack} on {node} is running again",
-        "titleRestore": "Stack {stack} on {node} is not running after a restore"
+        "titleRestore": "Stack {stack} on {node} is not running after a restore",
+        "titleMigration": "Stack {stack} on {node} is not running after a migration step"
       },
       "integrity_check_failed": {
         "name": "Integrity check failed",
         "title": "Integrity check failed for {stack} on destination {destination}",
         "resolved": "Integrity check of {stack} on destination {destination} passed again",
         "titleCatalog": "Integrity check failed for the catalog repository on destination {destination}",
-        "resolvedCatalog": "Integrity check of the catalog repository on destination {destination} passed again"
+        "resolvedCatalog": "Integrity check of the catalog repository on destination {destination} passed again",
+        "titlePortainer": "Integrity check failed for the configuration backups of Portainer {portainer} on destination {destination}",
+        "resolvedPortainer": "Integrity check of the configuration backups of Portainer {portainer} on destination {destination} passed again"
       },
       "restore_test_failed": {
         "name": "Restore test failed",
@@ -103,10 +106,25 @@
         "title": "The agent on node {node} needs an update (version {version})",
         "resolved": "The agent on node {node} is up to date"
       },
+      "portainer_backup_failed": {
+        "name": "Portainer configuration backup failed",
+        "title": "The configuration backup of Portainer {portainer} failed",
+        "resolved": "The configuration of Portainer {portainer} is backed up again"
+      },
+      "portainer_stack_elsewhere": {
+        "name": "Portainer has a stack on the node it left",
+        "title": "Portainer {portainer} has {stack} on node {node}, which it left: do not start or update it there",
+        "resolved": "Portainer {portainer} no longer has {stack} on node {node}, which it left"
+      },
       "migration_waiting": {
         "name": "Migration waiting for confirmation for 7 days",
-        "title": "Migration of {stack} has been waiting for confirmation for 7 days",
+        "title": "Migration of {stack} from {from_node} to {to_node} has been waiting for confirmation for 7 days",
         "resolved": "Migration of {stack} is no longer waiting"
+      },
+      "migration_rolled_back": {
+        "name": "Migration rolled back",
+        "title": "The switch of {stack} to another node failed: the stack runs on {node} again",
+        "resolved": "The switch of {stack} to another node failed: the stack runs on {node} again"
       },
       "round_summary": {
         "name": "End of round summary",
@@ -126,6 +144,7 @@
       "closedByUser": "Closed by an administrator",
       "closedGone": "No longer monitored",
       "operation": "Operation: {link}",
+      "migration": "Migration: {link}",
       "reasonCode": "Failure code: {code}",
       "details": "Details: {link}",
       "testTitle": "Test message from Ferryway: channel {channel} works"
@@ -205,6 +224,7 @@
         "plan_invalid": "The restore plan no longer fits the node, so this part was not sent. Check the restore again, then start it once more.",
         "recheck": "A check failed when the restore started; nothing was changed. Check the restore again.",
         "restore_in_progress": "A restore of the stack started, so this backup was skipped. Start it again after the restore.",
+        "migration_in_progress": "A step of the stack's migration started, so this backup was skipped. Start it again when that step has ended.",
         "central_restarted": "The central was rebuilt or restarted before this operation was sent. Nothing was done on the node.",
         "claim_closed": "The stack is no longer watched on that node, so the operation was not sent.",
         "origin_moved": "The stack is no longer on that node, so the operation was not sent.",
@@ -249,6 +269,37 @@
         "stop_outcome_unknown": "An administrator closed the stop on the original node, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack as it is\" on the restore page.",
         "start_anyway_not_healthy": "The stack was started as it is, but not every container became healthy in time.",
         "start_anyway_not_run": "The node did not start the stack: it was busy or not connected until the time ran out. The stack is still stopped; try again when the node is free."
+      },
+      "migration": {
+        "origin_not_healthy": "The switch was undone and the stack was started again on {node}, but not every container became healthy in time. Check its containers there.",
+        "return_not_healthy": "The stack was brought back to {node} and started, but not every container became healthy in time. Check its containers there.",
+        "rollback_blocked": "The switch could not be undone safely: Ferryway is not sure that the stack is stopped on the new node, so it did not start it on {node}. It may be stopped on both. The migration page has the commands to stop it there again and to start it on {node}.",
+        "portainer_deploy_unknown": "Portainer was still deploying the stack on the new node when the wait ended: it may still start there, so Ferryway did not start it on {node}. Check the stack in Portainer, then use the migration page.",
+        "stop_outcome_unknown": "An administrator closed the stop on {node}, whose outcome was unknown. The stack may still be held stopped there: use \"Start the stack on {node}\" on the migration page.",
+        "start_origin_not_healthy": "The stack was started on {node} from the migration page, but not every container became healthy in time. Check its containers there.",
+        "return_stop_unknown": "An administrator closed the stop on {node}, whose outcome was unknown, while the stack was going back to the old node. The stack may be stopped on both nodes: use \"Start the stack on {node}\" on the migration page.",
+        "arrival_not_healthy": "Going back to the old node did not work. The stack was started again on {node}, but not every container became healthy. Check its containers there; the migration page can start it again.",
+        "origin_waiting": "The stack is stopped on both nodes: its start on {node} waits for the node to connect. Switch {node} on or restore its connection.",
+        "arrival_waiting": "The stack is stopped on both nodes: its start on {node} waits for the node to connect. Switch {node} on or restore its connection.",
+        "recovery_hold": "The catalog was restored while a migration of this stack was under way, so Ferryway closed that step without touching the nodes. The stack may be stopped on {node}: check it there, then use the migration page."
+      },
+      "portainer": {
+        "key_refused": "Portainer refused the API key. Create a new key for an administrator in Portainer and save it in the instance.",
+        "unreachable": "Portainer did not answer. Check that it is running and that this server can reach it.",
+        "timeout": "Portainer did not finish in time: a deployment may have been running. Ferryway tries again.",
+        "certificate_changed": "Portainer presents a different certificate from the one you trusted. If you renewed it, edit the instance and trust the new one.",
+        "archive_incomplete": "Portainer gave an incomplete file, so it was not kept. Ferryway tries again.",
+        "archive_unknown_format": "Portainer gave a file in a format Ferryway does not know. The copy is kept, but it is not checked.",
+        "archive_too_large": "The file is larger than 2 GiB, the most Ferryway saves. Portainer puts a copy of the repository of every Git stack in it.",
+        "destination_unreachable": "The destination could not be reached or did not accept the write. Check the destination.",
+        "repository_missing": "The repository of these copies is missing at the destination, although copies were written there before. Check that the destination is mounted.",
+        "repository_locked": "The repository of these copies was locked at the destination. Ferryway tries again.",
+        "master_key_wrong": "The repository of these copies does not open with this installation's master key.",
+        "backup_failed": "The backup failed. The central's log has the details.",
+        "interrupted": "The central restarted during the backup. Run it now if you need it.",
+        "central_restarted": "The central restarted before the backup could start. Run it now if you need it.",
+        "backup_disabled": "The backup of this instance was switched off before it started.",
+        "no_destination": "No destination was enabled, so no copy was made."
       }
     }
   },
@@ -258,14 +309,17 @@
         "name": "Stack non ripartito dopo un'operazione",
         "title": "Lo stack {stack} su {node} non è ripartito dopo un'operazione (container {container}: {container_state})",
         "resolved": "Lo stack {stack} su {node} è di nuovo in funzione",
-        "titleRestore": "Lo stack {stack} su {node} non è in esecuzione dopo un ripristino"
+        "titleRestore": "Lo stack {stack} su {node} non è in esecuzione dopo un ripristino",
+        "titleMigration": "Lo stack {stack} su {node} non è in esecuzione dopo un passo della migrazione"
       },
       "integrity_check_failed": {
         "name": "Controllo di integrità fallito",
         "title": "Controllo di integrità fallito per {stack} sulla destinazione {destination}",
         "resolved": "Il controllo di integrità di {stack} sulla destinazione {destination} è di nuovo riuscito",
         "titleCatalog": "Controllo di integrità fallito per il repository del catalogo sulla destinazione {destination}",
-        "resolvedCatalog": "Il controllo di integrità del repository del catalogo sulla destinazione {destination} è di nuovo riuscito"
+        "resolvedCatalog": "Il controllo di integrità del repository del catalogo sulla destinazione {destination} è di nuovo riuscito",
+        "titlePortainer": "Controllo di integrità fallito per i backup della configurazione di Portainer {portainer} sulla destinazione {destination}",
+        "resolvedPortainer": "Il controllo di integrità dei backup della configurazione di Portainer {portainer} sulla destinazione {destination} è di nuovo riuscito"
       },
       "restore_test_failed": {
         "name": "Test di ripristino fallito",
@@ -356,10 +410,25 @@
         "title": "L'agente sul nodo {node} va aggiornato (versione {version})",
         "resolved": "L'agente sul nodo {node} è aggiornato"
       },
+      "portainer_backup_failed": {
+        "name": "Backup della configurazione di Portainer non riuscito",
+        "title": "Il backup della configurazione di Portainer {portainer} non è riuscito",
+        "resolved": "La configurazione di Portainer {portainer} è di nuovo salvata"
+      },
+      "portainer_stack_elsewhere": {
+        "name": "Portainer ha uno stack sul nodo che ha lasciato",
+        "title": "Portainer {portainer} ha {stack} sul nodo {node}, che lo stack ha lasciato: non avviarlo né aggiornarlo lì",
+        "resolved": "Portainer {portainer} non ha più {stack} sul nodo {node}, che lo stack ha lasciato"
+      },
       "migration_waiting": {
         "name": "Migrazione in attesa di conferma da 7 giorni",
-        "title": "La migrazione di {stack} attende la conferma da 7 giorni",
+        "title": "La migrazione di {stack} da {from_node} a {to_node} attende la conferma da 7 giorni",
         "resolved": "La migrazione di {stack} non è più in attesa"
+      },
+      "migration_rolled_back": {
+        "name": "Migrazione tornata indietro",
+        "title": "Il passaggio di {stack} a un altro nodo non è riuscito: lo stack gira di nuovo su {node}",
+        "resolved": "Il passaggio di {stack} a un altro nodo non è riuscito: lo stack gira di nuovo su {node}"
       },
       "round_summary": {
         "name": "Riepilogo di fine giro",
@@ -379,6 +448,7 @@
       "closedByUser": "Chiuso da un amministratore",
       "closedGone": "Non più controllato",
       "operation": "Operazione: {link}",
+      "migration": "Migrazione: {link}",
       "reasonCode": "Codice dell'errore: {code}",
       "details": "Dettagli: {link}",
       "testTitle": "Messaggio di prova da Ferryway: il canale {channel} funziona"
@@ -458,6 +528,7 @@
         "plan_invalid": "Il piano di ripristino non corrisponde più al nodo, quindi questa parte non è stata inviata. Ricontrolla il ripristino, poi avvialo di nuovo.",
         "recheck": "Un controllo è fallito all'avvio del ripristino; non è cambiato niente. Ricontrolla il ripristino.",
         "restore_in_progress": "È partito un ripristino dello stack, quindi questo backup è stato saltato. Avvialo di nuovo dopo il ripristino.",
+        "migration_in_progress": "È partito un passo della migrazione dello stack, quindi questo backup è stato saltato. Avvialo di nuovo quando quel passo è finito.",
         "central_restarted": "Il centrale è stato ricostruito o riavviato prima di inviare questa operazione. Sul nodo non è stato fatto nulla.",
         "claim_closed": "Lo stack non è più sorvegliato su quel nodo, quindi l'operazione non è stata inviata.",
         "origin_moved": "Lo stack non è più su quel nodo, quindi l'operazione non è stata inviata.",
@@ -502,6 +573,37 @@
         "stop_outcome_unknown": "Un amministratore ha chiuso l'arresto sul nodo di origine, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack così com'è» nella pagina del ripristino.",
         "start_anyway_not_healthy": "Lo stack è stato avviato così com'è, ma non tutti i container sono diventati sani in tempo.",
         "start_anyway_not_run": "Il nodo non ha avviato lo stack: è rimasto occupato o non collegato fino alla scadenza. Lo stack è ancora fermo; riprova quando il nodo è libero."
+      },
+      "migration": {
+        "origin_not_healthy": "Il passaggio è stato annullato e lo stack è ripartito su {node}, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+        "return_not_healthy": "Lo stack è tornato su {node} ed è stato avviato, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+        "rollback_blocked": "Non è stato possibile annullare il passaggio in sicurezza: Ferryway non è certo che lo stack sia fermo sul nuovo nodo, quindi non lo ha avviato su {node}. Potrebbe essere fermo su entrambi. Nella pagina della migrazione ci sono i comandi per fermarlo di nuovo lì e per avviarlo su {node}.",
+        "portainer_deploy_unknown": "Alla fine dell'attesa Portainer stava ancora distribuendo lo stack sul nuovo nodo: potrebbe ancora partire lì, quindi Ferryway non lo ha avviato su {node}. Controlla lo stack in Portainer, poi usa la pagina della migrazione.",
+        "stop_outcome_unknown": "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto. Lo stack potrebbe essere ancora tenuto fermo lì: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
+        "start_origin_not_healthy": "Lo stack è stato avviato su {node} dalla pagina della migrazione, ma non tutti i container sono diventati sani in tempo. Controllali lì.",
+        "return_stop_unknown": "Un amministratore ha chiuso l'arresto su {node}, il cui esito era sconosciuto, mentre lo stack tornava sul vecchio nodo. Lo stack potrebbe essere fermo su entrambi i nodi: usa «Avvia lo stack su {node}» nella pagina della migrazione.",
+        "arrival_not_healthy": "Il ritorno sul vecchio nodo non è riuscito. Lo stack è stato riavviato su {node}, ma non tutti i container sono diventati sani. Controllali lì; dalla pagina della migrazione puoi avviarlo di nuovo.",
+        "origin_waiting": "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
+        "arrival_waiting": "Lo stack è fermo su entrambi i nodi: il suo avvio su {node} attende che il nodo si colleghi. Accendi {node} o ripristina la connessione.",
+        "recovery_hold": "Il catalogo è stato ripristinato mentre una migrazione di questo stack era in corso, quindi Ferryway ha chiuso quel passo senza toccare i nodi. Lo stack potrebbe essere fermo su {node}: controllalo lì, poi usa la pagina della migrazione."
+      },
+      "portainer": {
+        "key_refused": "Portainer ha rifiutato la chiave API. Crea in Portainer una nuova chiave per un amministratore e salvala nell'istanza.",
+        "unreachable": "Portainer non ha risposto. Controlla che sia attivo e che questo server lo raggiunga.",
+        "timeout": "Portainer non ha finito in tempo: forse era in corso un deploy. Ferryway riprova.",
+        "certificate_changed": "Portainer presenta un certificato diverso da quello di cui ti sei fidato. Se lo hai rinnovato, modifica l'istanza e fidati di quello nuovo.",
+        "archive_incomplete": "Portainer ha dato un file incompleto, che non è stato tenuto. Ferryway riprova.",
+        "archive_unknown_format": "Portainer ha dato un file in un formato che Ferryway non conosce. La copia è stata tenuta, ma non è controllata.",
+        "archive_too_large": "Il file supera i 2 GiB, il massimo che Ferryway salva. Portainer ci mette una copia del repository di ogni stack Git.",
+        "destination_unreachable": "La destinazione non era raggiungibile o non ha accettato la scrittura. Controlla la destinazione.",
+        "repository_missing": "Il repository di queste copie manca sulla destinazione, anche se ne erano già state scritte. Controlla che la destinazione sia montata.",
+        "repository_locked": "Il repository di queste copie era bloccato sulla destinazione. Ferryway riprova.",
+        "master_key_wrong": "Il repository di queste copie non si apre con la chiave madre di questa installazione.",
+        "backup_failed": "Il backup non è riuscito. I dettagli sono nel log del centrale.",
+        "interrupted": "Il centrale si è riavviato durante il backup. Eseguilo adesso se serve.",
+        "central_restarted": "Il centrale si è riavviato prima che il backup partisse. Eseguilo adesso se serve.",
+        "backup_disabled": "Il backup di questa istanza è stato spento prima che partisse.",
+        "no_destination": "Nessuna destinazione era attiva, quindi non è stata fatta nessuna copia."
       }
     }
   }

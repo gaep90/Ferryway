@@ -17,3 +17,5 @@
 **/__pycache__
 **/node_modules
 **/.venv
+# Tests are checked by ./dev web-test; one of them reads web/e2e, which is not sent.
+web/src/__tests__

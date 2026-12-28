@@ -119,19 +119,20 @@ async def deliveries(factory: Factory) -> list[AlertDelivery]:
 
 
 def test_events_table() -> None:
-    assert len(EVENTS) == 21
+    assert len(EVENTS) == 24
     counts: dict[Severity, int] = {}
     for event in EVENTS.values():
         counts[event.severity] = counts.get(event.severity, 0) + 1
     assert counts == {
         Severity.CRITICAL: 4,
-        Severity.HIGH: 10,
-        Severity.MEDIUM: 4,
+        Severity.HIGH: 12,
+        Severity.MEDIUM: 5,
         Severity.LOW: 2,
         Severity.INFO: 1,
     }
     assert [e.id for e in EVENTS.values() if e.kind == Kind.ONE_SHOT] == [
         EventId.STACK_RUNNING_ON_LEFT_NODE,
+        EventId.MIGRATION_ROLLED_BACK,
         EventId.ROUND_SUMMARY,
     ]
     assert EVENTS[EventId.NODE_UNREACHABLE].severity == Severity.HIGH

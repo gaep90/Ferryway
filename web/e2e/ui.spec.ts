@@ -5,7 +5,9 @@
 // standalone container), include/exclude choices that persist, the definition shown in clear
 // only after the step-up code, the Portainer instance form; stage 8: a round made in the editor;
 // the Restore and Activity pages; then every route in English and in Italian (P18, walk.ts),
-// with a local destination and a round run behind the detail pages.
+// with a local destination and a round run behind the detail pages; the page of a migration in
+// every state of migration-mock.ts, whose detail alone is answered by the browser (this central
+// has one node, so no migration can start here).
 //
 // Values are invented; the password is generated per run. Environment (set by tests/e2e/run.py):
 // FW_SETUP_CODE, FW_PROJECT, FW_AGENT_HOST, FW_AGENT_PORT, FW_APP_SECRET (planted in the
@@ -14,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { example, exampleId, EXAMPLES } from "./migration-mock";
 import { bareProblems, walk } from "./walk";
 
 const ADMIN = "admin-example";
@@ -528,10 +531,24 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
       `/schedule-runs/${runId}`,
       "/restores",
       `/restores/${restoreId}`,
+      // The central's own answers: no migration yet, no node to receive the stack.
+      "/migrations",
+      `/stacks/${app.id}/migrate`,
+      ...EXAMPLES.map((name) => `/migrations/${exampleId(name)}`),
       `/activity/${ops[0]!.id}`,
       `/alerts/${alertId}`,
       "/no-such-page",
     );
+  });
+
+  await test.step("answer the detail of the example migrations", async () => {
+    for (const name of EXAMPLES) {
+      await page.route(`**/api/v1/migrations/${exampleId(name)}`, (route) => route.fulfill({ json: example(name, Date.now()) }));
+    }
+    // With the real central: the only node holds the stack, so the arrival page offers none.
+    await page.goto(paths.find((p) => p.endsWith("/migrate"))!);
+    await expect(page.getByTestId("migration-target-title")).toContainText(APP);
+    await expect(page.getByTestId("migration-target-none")).toBeVisible();
   });
 
   await test.step("every screen in English (P18)", async () => {
@@ -553,6 +570,9 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
     await nav(page, "Ripristino");
     await expect(page.getByRole("heading", { name: "Ripristino", level: 1 })).toBeVisible();
+    await nav(page, "Migrazione");
+    await expect(page.getByRole("heading", { name: "Migrazione", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("migrations-empty")).toBeVisible();
   });
 
   await test.step("every screen in Italian (P18)", async () => {

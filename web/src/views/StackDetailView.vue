@@ -13,6 +13,8 @@ import StackRetention from "@/components/maintenance/StackRetention.vue";
 import StackRestores from "@/components/restore/StackRestores.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
 import StackSchedules from "@/components/schedules/StackSchedules.vue";
+import MigrateButton from "@/components/migration/MigrateButton.vue";
+import MigrationBanner from "@/components/migration/MigrationBanner.vue";
 import DatabaseSetting from "@/components/stacks/DatabaseSetting.vue";
 import DefinitionPanel from "@/components/stacks/DefinitionPanel.vue";
 import DriftExplanation from "@/components/stacks/DriftExplanation.vue";
@@ -24,6 +26,7 @@ import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { errorKey } from "@/lib/errors";
 import { type PollRun, usePolling } from "@/lib/polling";
+import { restoresApi } from "@/lib/restores";
 import { containerCounts, hasDatabase, STACKS_POLL_MS, stackHealth, stackKind } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
@@ -39,10 +42,25 @@ const loadError = ref("");
 const notFound = ref(false);
 const refreshFailed = ref(false);
 
+/** The hint "looks like a Portainer stack" is wrong for a stack that a migration recreated outside
+ * Portainer: shown only once its last change of node is known (or cannot be read). */
+const portainerHint = ref(false);
+let hintAsked = "";
+async function checkHint(s: StackDetail) {
+  const key = `${s.id}:${s.node_id}`;
+  if (!s.definition_flags?.portainer_hint || hintAsked === key) return;
+  hintAsked = key;
+  portainerHint.value = false;
+  const answer = await restoresApi.claims(s.id, { background: true }).catch(() => null);
+  // The history comes newest first.
+  if (hintAsked === key) portainerHint.value = answer?.history[0]?.reason !== "migration";
+}
+
 async function load(run: PollRun = { background: false }) {
   try {
     const next = await stacksApi.get(id.value, { background: run.background });
     stack.value = next;
+    void checkHint(next);
     loadError.value = "";
     refreshFailed.value = false;
     if (next.node_name) nodeName.value = next.node_name;
@@ -151,7 +169,10 @@ async function onRemove(typed: string) {
 
     <template v-else>
       <header class="space-y-2">
-        <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <h1 class="text-2xl font-semibold break-all" data-testid="stack-name">{{ stack.name }}</h1>
+          <MigrateButton v-if="auth.isAdmin" :stack-id="stack.id" :missing="stack.status === 'missing'" :migration-open="!!stack.migration" />
+        </div>
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-foreground-soft">
           <StackKindLabel :kind="kind" />
           <span class="inline-flex items-center gap-1.5">
@@ -167,6 +188,8 @@ async function onRemove(typed: string) {
         </div>
       </header>
 
+      <MigrationBanner v-if="stack.migration" :migration="stack.migration" />
+
       <UiAlert v-if="refreshFailed" variant="warning">
         {{ t("stack.stale") }}
       </UiAlert>
@@ -180,10 +203,10 @@ async function onRemove(typed: string) {
       </UiAlert>
       <UiAlert v-if="removeError" variant="error">{{ removeError }}</UiAlert>
 
-      <DriftExplanation :stack="stack" />
+      <DriftExplanation :stack="stack" :portainer-hint="portainerHint" />
 
       <div>
-        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 border-b border-border">
+        <div role="tablist" :aria-label="t('stack.tabs.label')" class="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
           <button
             v-for="(tb, i) in tabs"
             :id="`tab-${tb.id}`"
@@ -195,7 +218,7 @@ async function onRemove(typed: string) {
             :tabindex="tab === tb.id ? 0 : -1"
             :data-testid="`tab-${tb.id}`"
             :class="[
-              '-mb-px border-b-2 px-3 py-2 text-sm font-medium',
+              'shrink-0 border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap focus-visible:-outline-offset-2',
               tab === tb.id
                 ? 'border-primary text-primary-ink'
                 : 'border-transparent text-muted-foreground hover:text-foreground',

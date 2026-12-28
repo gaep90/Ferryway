@@ -5,12 +5,16 @@ containers started with the command the central shows or installed through Porta
 Docker and bash are needed on the host.
 
 ```sh
-./dev e2e      # API test: tests/e2e/run.py api (about 35 minutes: stages 3-4, backup, rounds, restore, recovery)
+./dev e2e      # API test: tests/e2e/run.py api (about 45 minutes: stages 3-4, backup, rounds, restore, migration, recovery)
 ./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 5 minutes)
+./dev e2e-upgrade  # an installation of the published 0.1.0 (FW_FROM) becomes this build
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
 FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
+FW_E2E_PART=migration ./dev e2e # development only: setup, then the migration only
+FW_E2E_PART=routes ./dev e2e   # development only: of the migration, only the routes (routes.py)
+FW_E2E_PART=portainer-backup ./dev e2e # development only: setup, then the backup of Portainer's configuration (portainer_backup.py)
 FW_E2E_PART=recovery ./dev e2e # development only: setup, then the recovery only
 FW_E2E_PART=portainer ./dev e2e   # the Portainer parts: stage 4 (P1), then setup and the restore (P13)
 FW_PORTAINER_VERSION=2.39 FW_E2E_PART=portainer ./dev e2e   # the same on the 2.39.x line
@@ -237,7 +241,103 @@ trees are compared entry by entry: type, mode, owner, group, modification time (
   recreated containers on node E hold it (`docker inspect`, positive control), and it is
   scanned for in every other collector of the run (below).
 
-Recovery, API test (`recovery.py`, stage 11), run after the restore. `./dev e2e` builds the
+Migration, API test (`migration.py`, phase 2), run after the restore, on two node engines of
+its own: `mnode` (node-example-f, the old node) and `mnode2` (node-example-g, the arrival node).
+Both are environments of one Portainer CE 2.45.5: the server runs in `mnode2` (local-socket
+environment) and a Portainer Agent with restart policy `always` in `mnode` (agent environment),
+so it is back after `mnode`'s restart. The stack `fw-e2e-mapp` is created through Portainer on
+node F, so Portainer moves its own stack at the switch (route `portainer_move`): `db` (marked as a database) runs an image made
+on node F with `docker commit` (never pullable) and a named volume; `web` publishes port 18080,
+has a bind folder and a health check that needs the file `/run/fw-e2e-mapp/ok` of its node (a
+system path, never copied: the test creates it per node); `edge` has the fixed address
+192.0.2.10 on the external macvlan network `fw-e2e-mnet` (RFC 5737 subnet, parent `eth0` of the
+engine; both engines' `eth0` sit on the test network's bridge, so ARP between them works). Every
+container has restart policy `always`: Docker restarts such a container on a daemon restart even
+when it was stopped by hand (Docker docs, "Start containers automatically", restart policies),
+which is what the restart policy "no" of the switch must prevent. One migration walks all the
+proofs:
+
+- M3: a listener on port 18080 of node G's host (`nc` in the engine container): the checks
+  show the red `ports.taken` row with that port, the pre-copy answers 409 `checks_failed`, and
+  the stack on node F keeps its start times. The listener stopped, a new check shows
+  `ports.free`.
+- M1 and M6: the yellow rows accepted (among them `copy_source.database_none` and
+  `images.copy` naming the local image), the pre-copy runs a cold stage 6 backup (no
+  `migration.copy` child, `precopy.hot` false), creates the macvlan network and the volume on
+  node G, fills them, and copies the image through the repository (`image.export`,
+  `image.import`). The image is 80 MB, more than the 64 MB `/tmp` of a service container; after
+  the pre-copy no row calls it "another image". Files are then written into the volume and the
+  bind folder on node F.
+- M4: the first switch: node G has no marker file, so `web` is unhealthy after the create, and
+  the switch rolls back by itself (`rolled_back`, reason `not_healthy`): the stack is healthy on
+  node F again with its policies `always`, the same Portainer stack is active on node F's
+  environment, node G has no container of it, the filled volume stays on node G, the `migration_rolled_back` alert is raised.
+- The second switch, after the marker is created on node G and the checks are run again: the
+  stack runs healthy on node G, and the same Portainer stack is on node G's environment;
+  the old containers are stopped with policy "no"; the image on node G has the id it has on
+  node F; the reminder lists port 18080 and the macvlan address.
+- M2: during both switches a sampler reads both engines twice a second (`docker network
+  inspect` of the macvlan network): 192.0.2.10 is never on two running containers, and it was
+  seen on each node; the address probe ran on node G before each create.
+- M1: the volume and the bind folder on node G are identical to the stopped ones on node F
+  (the same tree comparison as the restore test), the late files included; `restic snapshots`
+  of the repository has no snapshot tagged `fw-copy=precopy`.
+- M8: before the confirmation, node F keeps the same container ids, the volume and the bind
+  folder with the trees they had at the stop, the macvlan network and the Portainer stack, and no
+  `stack.remove` was sent there
+  (checked again after M5 and M7).
+- M5: node F's engine restarted (`docker restart`: daemon and agent): once its agent is
+  connected again and for 20 seconds more, the old containers stay stopped with policy "no" and
+  Docker records no start of them, while a control container with policy `always`, stopped by
+  hand before, is started by the daemon.
+- While the migration waits, two old containers are started by hand on node F: they are stopped
+  again with policy "no", the alert `stack_running_on_left_node` opens, the stack on node G keeps
+  its start times and `stack_running_on_two_nodes` is not raised.
+- M7: a round created before the migration (disabled) is enabled for the next minute: it
+  succeeds, its backup runs on node G into the same repository, and every copy listed before
+  is still listed. After the confirmation, once the forget it starts has removed the copies that
+  served only the migration, the round's copy and the pinned final copy (made on node F) are
+  listed and `restic snapshots` has them, and the round still holds the stack, on node G.
+- Confirmation (typed name, step-up): the migration closes; `stack.remove` reached node F only
+  after `confirmed_at`; the old containers and the volume are gone, the Portainer stack stays (it
+  moved), the bind folder is kept with the same tree (it is never removed) and listed as kept, and the stack
+  still runs on node G.
+
+Then the stack `fw-e2e-aapp`, which Portainer cannot express (`env_file`), goes the agent's
+Compose route. It has no database, a service that runs once and ends, a volume to which a line a
+second is appended, a bind folder and an external network whose label holds a canary:
+
+- the network on node G has the label, and no answer about the migration and its operations holds
+  its value, in clear or as base64;
+- an empty volume of the same name on node G is used, also after the pre-copy has filled it;
+- a volume added after the pre-copy is copied by the next one;
+- a migration cancelled after its pre-copy, then "Try again": volumes and folder filled before
+  give yellow rows and the pre-copy succeeds;
+- "Back to the old node" after the switch, with files written and deleted on node G: both nodes
+  have the same files, and node F has every line that node G had written;
+- "Remove what was left" on node G, a new migration, the confirmation: the service that has ended
+  does not prevent it;
+- a last migration from node G to node F, which is revoked before the confirmation: the return
+  with `arrival_lost`, refused before (`arrival_not_lost`), starts the stack on node G with its
+  data as at the switch, and a backup of it succeeds. Node F stays revoked.
+
+Routes between Docker and Portainer nodes, and the pause of Portainer's Git updates (`routes.py`,
+part of the migration): the head of the file says what each scenario proves (R1 to R6 of
+`docs/dev/phase2-portainer-design.md`, 1.8). It adds node H (`mnode3`, node-example-h, Docker only) and
+uses node C. What makes the proofs worth something:
+
+- the Git server (`gitserver.py`, in the runner) asks for a login, and the stack's image comes from
+  a registry in each engine: Portainer's Git redeploy always pulls, and with an image it cannot
+  pull "nothing started" would be true for the wrong reason;
+- the controls come first: the webhook, and the polling alone, start a stack stopped by hand;
+- where nothing may start, a push, a webhook call and 75 seconds (the polling's interval is one
+  minute) pass on a stopped stack; the final copy is slowed down to make room for them;
+- the Docker events of both engines are followed from beginning to end (`RunWatch`): a stack never has
+  containers running on two nodes, not even between two looks;
+- the webhook id, the Git password and a value of the stack are among the secrets that no answer,
+  alert or log may hold.
+
+Recovery, API test (`recovery.py`, stage 11), run after the migration. `./dev e2e` builds the
 offline tool `ferryway-recover` from `tools/recover` (static, `.cache/e2e-bin`) for it. The source
 is a fresh copy of `fw-e2e-bapp` on the node that holds it, then a catalog copy on every
 destination ("copy now") and a first comparison.
@@ -329,3 +429,25 @@ even one whose key is built at run time), and in Italian on any text node or lab
 (code, the lines of an operation's log and the audit table's action codes excepted). The screens before sign-in (every setup wizard
 step, the "restore an existing installation" form, both sign-in steps) are checked the same way
 in Italian and English through the page's language switcher, without reloading the wizard.
+
+The walk also opens the migration pages: the list, the arrival node page (no other node here) and
+`/migrations/{id}` in every state of `web/e2e/migration-mock.ts` (checks with red and yellow rows,
+pre-copy, ready to switch, switching, rolled back, rollback failed, waiting for the confirmation,
+returned, closed...). Only the answer of that one route is invented: a real migration needs a
+second node, and `./dev e2e` makes it (`migration.py`).
+
+The same examples give the migration screenshots, without a central (not part of `./dev e2e-ui`):
+every state and the whole way from the stack page to the confirmation and to the return, on a
+desktop and a phone, in both languages. Each screen is also checked for missing texts, browser
+errors and a page wider than the window.
+
+```sh
+./dev web-build
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e FW_SHOTS_DIR=/shots \
+  -v <output directory>:/shots -v "$PWD:/src" -w /src/web \
+  mcr.microsoft.com/playwright:v1.65.2-noble \
+  npx playwright test --config e2e/migration-shots.config.ts
+```
+
+`e2e/portainer-backup-shots.config.ts`, run the same way, shows the backup of Portainer's
+configuration in Settings and its guided restore.

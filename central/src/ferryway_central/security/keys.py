@@ -26,6 +26,7 @@ LABEL_DB_SECRETS = "ferryway/v1/db-secrets"
 LABEL_CATALOG = "ferryway/v1/catalog"
 LABEL_DEFINITION_HMAC = "ferryway/v1/definition-hmac"
 LABEL_REPO_PASSWORD_PREFIX = "ferryway/v1/repo-password/"  # noqa: S105 - HKDF label
+LABEL_PORTAINER_BACKUP_PREFIX = "ferryway/v1/portainer-backup/"
 
 _GROUP = 4
 
@@ -167,6 +168,14 @@ def catalog_password(master_key: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
+def portainer_backup_password(master_key: bytes, instance_id: UUID) -> str:
+    """Password Portainer encrypts the backup of its configuration with: derived bytes,
+    base64url without padding. The restic repository that holds the archive has its own
+    (:func:`repository_password` with the instance's id)."""
+    raw = derive(master_key, LABEL_PORTAINER_BACKUP_PREFIX + str(instance_id).lower())
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class KeySet:
     """The loaded master key and the keys derived from it. ``repr`` hides everything."""
@@ -185,6 +194,10 @@ class KeySet:
     def repository_password(self, repository_id: UUID) -> str:
         """restic password of ``repository_id``."""
         return repository_password(self.master, repository_id)
+
+    def portainer_backup_password(self, instance_id: UUID) -> str:
+        """Password of the configuration archives of a Portainer instance."""
+        return portainer_backup_password(self.master, instance_id)
 
     def catalog_password(self) -> str:
         """restic password of the catalog repositories."""

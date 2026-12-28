@@ -22,6 +22,7 @@ On every destination, under the Ferryway folder (default `ferryway/`):
 | --- | --- | --- |
 | `repos/<repository-id>/` | One restic repository per stack (and per destination the stack has used), named by a random id so the destination learns nothing about your stacks | Derived from the master key and the repository id |
 | `catalog/` | The **catalog copy**: one restic repository holding encrypted copies of the central's whole database | Derived from the master key |
+| `portainer/<instance-id>/` | One restic repository per Portainer instance, with the copies of its configuration as Portainer encrypted them | Derived from the master key and the instance id; the file inside has a second password, derived too |
 
 The catalog copy contains nodes, stacks, rounds, destinations (with their credentials,
 encrypted), copies, stack definitions (encrypted), users with their password hashes and
@@ -55,7 +56,7 @@ and the destinations (**Compare again**).
 | The central's database | Master key and one destination | Install a new central, then **Restore an existing installation** |
 | The central's machine | Master key and one destination | The same, on a new machine |
 | A node | Another node with an agent | Restore the stack on the other node (mode **Full stack on another node**, see [Restore](restore.md)) |
-| Portainer | Nothing | Backups and restores go on; the definitions are in the catalog and in every copy |
+| Portainer | A copy of its configuration | Backups and restores of the stacks go on. Put Portainer back from its copy ([below](#restore-portainers-configuration)) |
 | The central and every catalog copy | Master key and destination access | The offline tool and plain restic (below) |
 | The master key, central still running | The central | The key file is still on the central (`master.key` in the `data` volume): copy it again to a safe place. The interface never shows it a second time |
 | The master key and the central | Nothing | The backups cannot be read any more |
@@ -153,10 +154,49 @@ versions) there. A wrong confirmation on a test central would harm the real inst
 real destinations (no NAS mount, no network route to the SFTP or S3 servers), restore from that
 copy, check the result, then stop and delete the test central.
 
+## Restore Portainer's configuration
+
+Ferryway saves the configuration of every Portainer instance: users, access rules, environments,
+stack files with their variables, and API keys. It does not save the containers or their data:
+those are in the copies of the stacks. By default a copy is made every day at 04:00 in the
+installation time zone; **Settings → Portainer** changes the days, the time and how many copies
+are kept, and makes one at once (**Back up now**). A run missed while the central was off is made
+at its next start, and a destination that failed is tried again after 15 minutes, then every
+hour. A backup waits while a migration or a restore on another node uses that Portainer.
+
+Portainer accepts a copy only when it is new and has no administrator yet, so you do the restore
+yourself. **Restore…** on a copy shows these steps:
+
+1. **Switch the old Portainer off for good.** Two instances with the same configuration would
+   both control the same nodes, and both would update the stacks from Git.
+2. Download the file and show its password. Each of the two asks for its own two-factor code.
+3. Start a new Portainer on an **empty** data volume, with the same name and ports. Use the version
+   of the copy, or a newer supported one.
+4. On its first page choose **Restore Portainer from backup**. Give it the file, the password and
+   the setup token, which is in the new container's log (`docker logs <container>`, line
+   `setup_token=`). Portainer locks itself five minutes after its first start: if that happens,
+   restart its container.
+5. Portainer loads the copy by itself. Sign in with the old users.
+6. Press **Test** on the instance in Ferryway. Its API key is in the copy, so the saved one works
+   again.
+
+**Stacks moved since the copy.** Portainer comes back with every stack where it was when the copy
+was made. A stack that was moved to another node after that has its record on the **old** node:
+starting or updating it there would run it twice, on old data. Each copy lists these stacks. After
+the restore Ferryway raises the alert **Portainer has a stack on the node it left** for each of
+them; remove that record in Portainer without starting it.
+
+A copy marked **Not checked** has a format Ferryway does not know (for example the one of a FIPS
+build of Portainer): it is kept, but Ferryway could not open it to look inside.
+
+The copies of an instance removed from Ferryway stay on the destinations and can still be
+downloaded. They are no longer thinned out.
+
 ## Without Ferryway: the offline tool and plain restic
 
 Every repository is a standard restic repository. With the master key, the offline tool
-`ferryway-recover` gives the restic password of a stack repository or of the catalog. It needs
+`ferryway-recover` gives the restic password of a stack repository, of the catalog or of the
+copies of a Portainer instance. It needs
 neither the central nor the network, and it reads the master key only from standard input (a
 file or a pipe), never from the command line. How to build it and all its options:
 [`tools/recover/README.md`](../../tools/recover/README.md).
@@ -272,10 +312,29 @@ docker run --rm -v app_data:/dst -v /srv/restore/app_data:/src:ro \
 
 `cp -a` keeps owners, permissions and file times, but not the times of symbolic links.
 
+### 4. Get a copy of Portainer's configuration
+
+The folder name under `portainer/` is the instance id. Two passwords are needed: the one of the
+restic repository and the one of the file inside, which Portainer asks for.
+
+```sh
+ID=0190f1a2-0000-7000-8000-00000000cdef
+ferryway-recover repo-password --repository $ID < master.key > portainer-repo.pass
+ferryway-recover portainer-backup-password --instance $ID < master.key > portainer-file.pass
+REPO=/mnt/nas/ferryway/portainer/$ID
+restic -r $REPO --password-file portainer-repo.pass snapshots
+restic -r $REPO --password-file portainer-repo.pass \
+  dump <snapshot id> /portainer-backup.tar.gz.encrypted > portainer-backup.tar.gz.encrypted
+```
+
+The tag `fw-portainer=<version>` of a snapshot is the version Portainer had. Then go on from step 1
+of [Restore Portainer's configuration](#restore-portainers-configuration).
+
 Finally remove the password files and the restored copy:
 
 ```sh
-rm catalog.pass repo.pass catalog.json
+rm -f catalog.pass repo.pass catalog.json
+rm -f portainer-repo.pass portainer-file.pass portainer-backup.tar.gz.encrypted
 rm -r /srv/restore
 ```
 

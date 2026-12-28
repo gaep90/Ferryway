@@ -153,14 +153,21 @@ describe("alert catalog for the central", () => {
     const exported = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
     const expected = Object.fromEntries(
       SUPPORTED_LOCALES.map((l) => {
-        const { events, severities, message, catalogReasons, checkReasons, restoreReasons } = messages[l]!.alerts;
+        const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons } = messages[l]!.alerts;
         return [
           l,
           {
             events,
             severities,
             message,
-            reasons: { backup: messages[l]!.activity.reasons, catalog: catalogReasons, check: checkReasons, restore: restoreReasons },
+            reasons: {
+              backup: messages[l]!.activity.reasons,
+              catalog: catalogReasons,
+              check: checkReasons,
+              restore: restoreReasons,
+              migration: migrationReasons,
+              portainer: portainerBackupReasons,
+            },
           },
         ];
       }),
@@ -187,6 +194,9 @@ describe("alert helpers", () => {
       "alerts.events.integrity_check_failed.title",
     );
     expect(reasonKey("integrity_check_failed", "check_errors", known)).toEqual({ key: "alerts.checkReasons.check_errors", code: "check_errors" });
+    const all = () => true;
+    expect(reasonKey("stack_not_restarted", "rollback_blocked", all, "migration")?.key).toBe("alerts.migrationReasons.rollback_blocked");
+    expect(reasonKey("stack_not_restarted", "rollback_blocked", all, "restore")?.key).toBe("alerts.restoreReasons.rollback_blocked");
     expect(reasonKey("integrity_check_failed", "weird", known)).toEqual({ key: "alerts.message.reasonCode", code: "weird" });
     for (const l of SUPPORTED_LOCALES) {
       const ev = messages[l]!.alerts.events.integrity_check_failed;

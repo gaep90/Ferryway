@@ -100,6 +100,7 @@ async def stack_not_restarted(
     reason: str | None = None,
     variant: str | None = None,
     node_id: UUID | None = None,
+    migration: dict[str, str | None] | None = None,
 ) -> Alert:
     """The stack is not up after an operation (most severe event). ``container`` is the
     container that did not come back and ``container_state`` the last state the calling stage
@@ -107,7 +108,8 @@ async def stack_not_restarted(
 
     Stage 10 passes ``variant="restore"`` (title ``titleRestore``), a fixed ``reason`` code
     (explained under ``alerts.restoreReasons``) and ``node_id``, the node where the stack
-    should run (in a restore to another node it is not yet the stack's node)."""
+    should run (in a restore to another node it is not yet the stack's node). Phase 2 passes
+    ``variant="migration"``, whose codes are explained under ``alerts.migrationReasons``."""
     params: dict[str, Any] = {
         **_stack_params(stack, node_name),
         "operation_id": _id(operation_id),
@@ -118,6 +120,7 @@ async def stack_not_restarted(
         params["reason"] = reason
     if variant is not None:
         params["variant"] = variant
+    params |= migration or {}
     return await raise_alert(
         db,
         EventId.STACK_NOT_RESTARTED,
@@ -325,6 +328,7 @@ def unknown_copy_key(repository_id: UUID, snapshot: str) -> str:
 
 
 CATALOG_VARIANT = "catalog"
+PORTAINER_VARIANT = "portainer"
 """``variant`` parameter of an alert about a destination's catalog repository: its texts are the
 event's ``titleCatalog`` / ``resolvedCatalog`` (no stack)."""
 
@@ -392,6 +396,41 @@ async def catalog_check_failed(
 
 async def catalog_check_passed(db: AsyncSession, destination_id: UUID) -> bool:
     return await close_alert(db, EventId.INTEGRITY_CHECK_FAILED, catalog_key(str(destination_id)))
+
+
+async def portainer_check_failed(
+    db: AsyncSession,
+    instance_id: UUID,
+    instance_name: str,
+    destination_id: UUID,
+    destination_name: str,
+    operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
+    num_errors: int | None = None,
+) -> Alert:
+    """The same event for the configuration backups of a Portainer instance (phase 2)."""
+    return await raise_alert(
+        db,
+        EventId.INTEGRITY_CHECK_FAILED,
+        portainer_backup_key(instance_id, destination_id),
+        {
+            "stack": None,
+            "portainer": instance_name,
+            "destination": destination_name,
+            "variant": PORTAINER_VARIANT,
+            "reason": reason,
+            "num_errors": num_errors,
+            "operation_id": _id(operation_id),
+        },
+        operation_id=operation_id,
+    )
+
+
+async def portainer_check_passed(db: AsyncSession, instance_id: UUID, destination_id: UUID) -> bool:
+    return await close_alert(
+        db, EventId.INTEGRITY_CHECK_FAILED, portainer_backup_key(instance_id, destination_id)
+    )
 
 
 async def restore_test_failed(
@@ -495,6 +534,102 @@ async def catalog_copy_failed(
 
 async def catalog_copy_written(db: AsyncSession, target_key: str) -> bool:
     return await close_alert(db, EventId.CATALOG_COPY_FAILED, catalog_key(target_key))
+
+
+# --- Portainer configuration backup (phase 2) ------------------------------------------------
+
+
+def portainer_backup_key(instance_id: UUID, destination_id: UUID | None) -> str:
+    """One alert per destination of an instance; without a destination for a run that got no
+    good archive from Portainer."""
+    key = f"portainer:{instance_id}"
+    return f"{key}:{destination_id}" if destination_id is not None else key
+
+
+async def portainer_backup_failed(
+    db: AsyncSession,
+    instance_id: UUID,
+    instance_name: str,
+    reason: str,
+    *,
+    destination_id: UUID | None = None,
+    destination_name: str | None = None,
+    operation_id: UUID | None = None,
+) -> Alert:
+    """``reason`` is one of ``portainer.backup.FAILURE_CODES``."""
+    return await raise_alert(
+        db,
+        EventId.PORTAINER_BACKUP_FAILED,
+        portainer_backup_key(instance_id, destination_id),
+        {
+            "portainer": instance_name,
+            "destination": destination_name,
+            "reason": reason,
+            "operation_id": _id(operation_id),
+        },
+        operation_id=operation_id,
+    )
+
+
+async def portainer_backup_written(
+    db: AsyncSession, instance_id: UUID, destination_id: UUID | None
+) -> bool:
+    return await close_alert(
+        db, EventId.PORTAINER_BACKUP_FAILED, portainer_backup_key(instance_id, destination_id)
+    )
+
+
+async def portainer_backups_unwatched(
+    db: AsyncSession, instances: Collection[UUID], destinations: Collection[UUID]
+) -> list[str]:
+    """Keys of the open alerts of instances and destinations other than these (the backup was
+    switched off, the instance or the destination removed)."""
+    kept_instances = {str(i) for i in instances}
+    kept_destinations = {str(d) for d in destinations}
+    out = []
+    for key in await service.open_keys(db, EventId.PORTAINER_BACKUP_FAILED):
+        _, instance, *destination = key.split(":")
+        if instance not in kept_instances or not kept_destinations.issuperset(destination):
+            out.append(key)
+    return out
+
+
+async def portainer_backup_gone(db: AsyncSession, key: str) -> None:
+    """Close, as "no longer monitored", an alert of :func:`portainer_backups_unwatched`."""
+    await close_alert(db, EventId.PORTAINER_BACKUP_FAILED, key, gone=True)
+
+
+def portainer_elsewhere_key(stack_id: UUID, node_id: UUID) -> str:
+    return f"stack:{stack_id}:{node_id}"
+
+
+async def portainer_elsewhere_open(db: AsyncSession) -> dict[str, UUID]:
+    """The old node of every open notice, by key."""
+    keys = await service.open_keys(db, EventId.PORTAINER_STACK_ELSEWHERE)
+    return {key: UUID(key.rsplit(":", 1)[1]) for key in keys}
+
+
+async def portainer_stack_elsewhere(
+    db: AsyncSession, stack: Stack, old_node: Node, instance_name: str, portainer_stack_id: int
+) -> Alert:
+    """Portainer has the stack on ``old_node``, which it left."""
+    return await raise_alert(
+        db,
+        EventId.PORTAINER_STACK_ELSEWHERE,
+        portainer_elsewhere_key(stack.id, old_node.id),
+        {
+            "stack": stack.name,
+            "node": old_node.name,
+            "portainer": instance_name,
+            "portainer_stack_id": portainer_stack_id,
+        },
+        node_id=stack.node_id,
+        stack_id=stack.id,
+    )
+
+
+async def portainer_stack_not_elsewhere(db: AsyncSession, key: str, *, gone: bool = False) -> bool:
+    return await close_alert(db, EventId.PORTAINER_STACK_ELSEWHERE, key, gone=gone)
 
 
 # --- recovery hold (stage 11, owner decision of 11 Dec) -------------------------------------
@@ -624,12 +759,35 @@ async def agent_up_to_date(db: AsyncSession, node_id: UUID) -> bool:
     return await close_alert(db, EventId.AGENT_OUTDATED, node_key(node_id))
 
 
-async def migration_waiting(db: AsyncSession, migration_id: UUID, stack: Stack) -> Alert:
+async def migration_waiting(
+    db: AsyncSession, migration: dict[str, str | None], stack: Stack
+) -> Alert:
+    """``migration``, here and below: ``migration_id``, ``from_node`` and ``to_node`` (names)."""
     return await raise_alert(
         db,
         EventId.MIGRATION_WAITING,
-        f"migration:{migration_id}",
-        {"stack": stack.name},
+        f"migration:{migration['migration_id']}",
+        {"stack": stack.name, **migration},
+        stack_id=stack.id,
+    )
+
+
+async def migration_rolled_back(
+    db: AsyncSession,
+    migration: dict[str, str | None],
+    stack: Stack,
+    node_id: UUID | None,
+    node_name: str | None,
+    reason: str,
+) -> Alert:
+    """Phase 2: the switch of a migration failed and the stack runs on its old node again
+    (one-shot, high); ``reason`` is a failure code of the migration."""
+    return await raise_alert(
+        db,
+        EventId.MIGRATION_ROLLED_BACK,
+        f"migration:{migration['migration_id']}",
+        {**_stack_params(stack, node_name), "reason": reason, **migration},
+        node_id=node_id,
         stack_id=stack.id,
     )
 

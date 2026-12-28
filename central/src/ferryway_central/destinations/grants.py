@@ -48,9 +48,9 @@ END_REASON = {
 }
 """Final operation states that end its grants (``unknown`` keeps them)."""
 
-WRITE_TYPES = frozenset({"backup"})
-"""Operation types that may write to their stack's repository (stage 6 ``backup``). Later
-stages that write (e.g. the source side of a migration, if it is not a ``backup``) add theirs."""
+WRITE_TYPES = frozenset({"backup", "migration.copy", "image.export"})
+"""Operation types that may write to their stack's repository, always by the stack's node:
+stage 6 ``backup``; phase 2 ``migration.copy`` (hot or final copy) and ``image.export``."""
 
 NON_DATA_TYPES = frozenset(
     {
@@ -64,6 +64,15 @@ NON_DATA_TYPES = frozenset(
         "restore.volume.create",
         "restore.network.create",
         "restore.restart_policy",
+        # Phase 2: the migration stretches and the agent operations that do not read it.
+        "migration.precopy",
+        "migration.switch",
+        "migration.return",
+        "migration.cleanup",
+        "migration.source.check",
+        "migration.check",
+        "network.address_probe",
+        "stack.remove",
     }
 )
 """Operation types that never reach a repository: refused for any grant."""

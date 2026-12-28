@@ -1,0 +1,4 @@
+Portainer CE 2.39.9
+10s of reads, no backup: {200: 2338}
+10s of reads, 13 backups meanwhile: {200: 2235, 401: 18}
+failed reads: 18, of which during a backup: 18

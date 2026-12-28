@@ -78,6 +78,48 @@
       "repository_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
       "expected_hex": "6170699b2b34dd6ac44bd85886e3ca3eebacf7ce77c2351b550533a105597d3e",
       "expected_password": "YXBpmys03WrES9hYhuPKPuus9853wjUbVQUzoQVZfT4"
+    },
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/portainer-backup/01890a5d-ac96-774b-bcce-b302099a8057",
+      "instance_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "b27ee01659ba52388c4214a8576e81b98a2b7ce2596359e9bbc526b6c798ce49",
+      "expected_password": "sn7gFlm6UjiMQhSoV26BuYorfOJZY1npu8UmtseYzkk"
+    },
+    {
+      "master_key": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA",
+      "label": "ferryway/v1/portainer-backup/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "instance_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "c6b04bb46a2927a3d46e75aff75dbc6be892ebce86510f37627da9cf9a4c100a",
+      "expected_password": "xrBLtGopJ6PUbnWv9128a-iS686GUQ83Yn2pz5pMEAo"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/portainer-backup/01890a5d-ac96-774b-bcce-b302099a8057",
+      "instance_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "e4b67598ce60aff9da5e2f5e2e392da69936ebf2bb6ee90b87b37c4bb09f6b56",
+      "expected_password": "5LZ1mM5gr_naXi9eLjktppk26_K7bukLh7N8S7Cfa1Y"
+    },
+    {
+      "master_key": "AAAQ-EAYE-AUDA-OCAJ-BIFQ-YDIO-B4IB-CEQT-CQKR-MFYY-DENB-WHA5-DYPQ",
+      "label": "ferryway/v1/portainer-backup/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "instance_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "6375a5340ba9c76ce38d633df6a5e158c7347f7a5778abc2e7135e8361360357",
+      "expected_password": "Y3WlNAupx2zjjWM99qXhWMc0f3pXeKvC5xNeg2E2A1c"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/portainer-backup/01890a5d-ac96-774b-bcce-b302099a8057",
+      "instance_id": "01890a5d-ac96-774b-bcce-b302099a8057",
+      "expected_hex": "2bd077d79a910c33116351f6bdebb832736501c1ad1322f39b77615427643376",
+      "expected_password": "K9B315qRDDMRY1H2veu4MnNlAcGtEyLzm3dhVCdkM3Y"
+    },
+    {
+      "master_key": "AA74-JHVM-PDE5-MQL7-6IXR-LS3T-TWMN-RYD2-XY44-3R2O-L65V-UJ2G-5L7Q",
+      "label": "ferryway/v1/portainer-backup/019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "instance_id": "019b0a3e-5f2c-7d41-9a6e-0c1d2e3f4a5b",
+      "expected_hex": "e4bab6f76da3ffd07cca4808ba4ecdf6f1c302711c85df9c0cff78b0306d629d",
+      "expected_password": "5Lq2922j_9B8ykgIuk7N9vHDAnEchd-cDP94sDBtYp0"
     }
   ]
 }

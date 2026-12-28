@@ -47,11 +47,14 @@ from ferryway_central.db.models import (
     StackKind,
     StackStatus,
 )
+from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.inventory.apply import working_dir
 from ferryway_central.operations.dispatcher import OperationRefusedError
+from ferryway_central.portainer import elsewhere
 from ferryway_central.portainer.client import (
     STACK_TYPE_COMPOSE,
     STATUS_UP,
+    BackupWindow,
     Environment,
     PortainerClient,
     PortainerError,
@@ -115,6 +118,8 @@ class PortainerSync:
         self._lock = asyncio.Lock()
         self._pending = False
         self.trigger_delay = TRIGGER_DELAY
+        self._write_locks: dict[UUID, asyncio.Lock] = {}
+        self._backup_windows: dict[UUID, BackupWindow] = {}
 
     # --- plumbing --------------------------------------------------------------------------
 
@@ -126,7 +131,18 @@ class PortainerSync:
             pinned_cert_pem=access.pinned_cert_pem,
             ca_pem=access.ca_pem,
             transport=self.transport(access) if self.transport is not None else None,
+            backups=self.backup_window(access.id),
         )
+
+    def backup_window(self, instance_id: UUID) -> BackupWindow:
+        """When a backup of the instance's configuration runs inside Portainer."""
+        return self._backup_windows.setdefault(instance_id, BackupWindow())
+
+    def write_lock(self, instance_id: UUID) -> asyncio.Lock:
+        """Held by a backup of the instance's configuration, and by a migration while it pauses
+        or puts back Git updates: Portainer makes every write wait for the backup. Never taken
+        between the stop of a stack and its start."""
+        return self._write_locks.setdefault(instance_id, asyncio.Lock())
 
     def spawn(self, coro: Coroutine[Any, Any, Any]) -> None:
         task = asyncio.ensure_future(coro)
@@ -373,6 +389,8 @@ class PortainerSync:
                 continue
             results = await self._apply_stacks(node_id, instance_id, endpoint_id, stacks, None)
             await self._reread([sid for sid, (_m, changed) in results.items() if changed])
+            await elsewhere.check(self.runtime, node_id, stacks)
+        await elsewhere.forget_nodes(self.runtime, {n.id for n in nodes})
 
     async def _apply_stacks(
         self,
@@ -399,7 +417,11 @@ class PortainerSync:
             if only is not None:
                 query = query.where(Stack.id == only)
             stacks = list(await db.scalars(query))
+            moving = await self._moving(db, [s.id for s in stacks])
             for stack in stacks:
+                if stack.id in moving:
+                    result[stack.id] = (stack.portainer_stack_id is not None, False)
+                    continue
                 comps = list(
                     await db.scalars(select(Component).where(Component.stack_id == stack.id))
                 )
@@ -428,6 +450,20 @@ class PortainerSync:
                 result[stack.id] = (match is not None, changed)
             await db.commit()
         return result
+
+    @staticmethod
+    async def _moving(db: AsyncSession, stack_ids: list[UUID]) -> set[UUID]:
+        """Stacks whose Portainer record a migration has on another environment than the
+        stack's node, or may have: their match is not judged until it is put right."""
+        return set(
+            await db.scalars(
+                select(StackMigration.stack_id).where(
+                    StackMigration.stack_id.in_(stack_ids),
+                    StackMigration.recreate_route == "portainer_move",
+                    StackMigration.updates_state.in_(("suspended", "restore_pending")),
+                )
+            )
+        )
 
     @staticmethod
     async def _stack_place(db: AsyncSession, stack_id: UUID) -> tuple[Stack, Node | None] | None:

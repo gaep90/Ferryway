@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
@@ -112,10 +113,11 @@ type Executor struct {
 	// HoldTick is how often the holds are checked (idle timeout, pruning): 30 s.
 	HoldTick time.Duration
 
-	holdMu    sync.Mutex
-	memHolds  map[string]*backup.Entry // holds without a journal (unit tests)
-	lastBusy  time.Time                // the slot was last seen busy
-	lastPrune time.Time
+	holdMu     sync.Mutex
+	memHolds   map[string]*backup.Entry // holds without a journal (unit tests)
+	lastBusy   time.Time                // the slot was last seen busy
+	lastPrune  time.Time
+	unfinished []string // relocate stops cut by a restart, still to finish (recoverHolds)
 
 	// helper replaces the service container in unit tests (package-internal).
 	helper func(ctx context.Context, own *inventory.Container, s *svcSpec) (*HelperResult, error)
@@ -123,10 +125,14 @@ type Executor struct {
 	policyOnce sync.Once
 	policies   *policyStore
 
+	extMu sync.Mutex
+	ext   map[string]Extension // phase 2 types (Register)
+
 	mu       sync.Mutex
 	running  string
 	cancel   context.CancelFunc
 	stopping bool          // Shutdown called: no new operation, short stop grace
+	keep     string        // operation id Shutdown does not cancel (a relocate stop past its hold)
 	idle     chan struct{} // closed when the running operation ends
 	seen     map[string]bool
 	order    []string
@@ -178,6 +184,9 @@ func bounded(s uint32, def, max time.Duration) time.Duration {
 // Handles reports whether t is one of this package's operation types (unknown restore.*
 // types are answered UNKNOWN_TYPE here).
 func (e *Executor) Handles(t string) bool {
+	if _, ok := e.extension(t); ok {
+		return true
+	}
 	return strings.HasPrefix(t, TypePrefix) || t == TypeStackStop || t == TypeStackStart
 }
 
@@ -218,6 +227,12 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 		return
 	}
 	spec, ok := specs[op.GetType()]
+	if x, isExt := e.extension(op.GetType()); isExt {
+		spec, ok = opSpec{validate: x.Validate, timeout: x.Timeout,
+			run: func(ctx context.Context, _ *Executor, r *run, op *agentv1.Operation) (*agentv1.OperationResult, error) {
+				return x.Run(ctx, &Op{r: r}, op)
+			}}, true
+	}
 	if !ok {
 		reject(agentv1.RejectReason_REJECT_REASON_UNKNOWN_TYPE, "operation type not supported by this agent version")
 		return
@@ -323,19 +338,31 @@ func (e *Executor) Shutdown(ctx context.Context) {
 	e.mu.Lock()
 	e.stopping = true
 	id, idle := e.running, e.idle
-	if e.cancel != nil {
+	keep := id != "" && e.keep == id
+	if e.cancel != nil && !keep {
 		e.cancel()
 	}
 	e.mu.Unlock()
 	if idle == nil {
 		return
 	}
-	e.log().Warn("agent stopping: restore operation cancelled", "operation_id", id)
+	if keep {
+		e.log().Warn("agent stopping: the stack stop goes on; the next start finishes what is left", "operation_id", id)
+	} else {
+		e.log().Warn("agent stopping: restore operation cancelled", "operation_id", id)
+	}
 	select {
 	case <-idle:
 	case <-ctx.Done():
 		e.log().Warn("agent stopping: restore operation still ending", "operation_id", id)
 	}
+}
+
+// keepOnShutdown marks the running operation id as one Shutdown must not cancel ("" clears).
+func (e *Executor) keepOnShutdown(id string) {
+	e.mu.Lock()
+	e.keep = id
+	e.mu.Unlock()
 }
 
 func (e *Executor) isStopping() bool {
@@ -355,6 +382,7 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var failed error
 	for _, it := range list.Items {
 		c, err := e.API.ContainerInspect(ctx, it.ID, client.ContainerInspectOptions{})
 		if err != nil || c.Container.Config == nil {
@@ -365,12 +393,15 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 			continue
 		}
 		if _, err := e.API.ContainerRemove(ctx, it.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
-			return n, err
+			if !cerrdefs.IsNotFound(err) {
+				failed = errors.Join(failed, err)
+			}
+			continue
 		}
 		e.log().Warn("leftover restore service container removed", "operation_id", l[LabelOperation])
 		n++
 	}
-	return n, nil
+	return n, failed
 }
 
 // Cancel cancels the running operation with that id; other ids are ignored.
@@ -398,6 +429,9 @@ func (e *Executor) finish(ctx context.Context, opType, id string, res *agentv1.O
 	if isStackType(opType) {
 		return finishStack(ctx, opType, res, err, e.isStopping())
 	}
+	if x, ok := e.extension(opType); ok {
+		return e.finishExt(ctx, x, res, err)
+	}
 	var fe *failErr
 	switch {
 	case err == nil:
@@ -422,11 +456,34 @@ func (e *Executor) finish(ctx context.Context, opType, id string, res *agentv1.O
 	return res
 }
 
+// finishExt maps the outcome of an extension operation; the extension writes its typed
+// failure and the detail of a failed run.
+func (e *Executor) finishExt(ctx context.Context, x Extension, res *agentv1.OperationResult, err error) *agentv1.OperationResult {
+	switch {
+	case err == nil:
+		res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_TIMED_OUT, "timed_out"
+		err = context.DeadlineExceeded
+	case errors.Is(ctx.Err(), context.Canceled):
+		res.Outcome, res.Detail = agentv1.OperationOutcome_OPERATION_OUTCOME_CANCELLED, "cancelled"
+		if e.isStopping() {
+			res.Detail = "cancelled: agent_stopping"
+		}
+		err = context.Canceled
+	default:
+		res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	}
+	x.Finish(res, err)
+	res.Detail = bound(res.GetDetail())
+	return res
+}
+
 // deliver sends the result on the operation's connection, else on the latest one; it
 // is kept for the Resync frames of the retention window either way.
 func (e *Executor) deliver(res *agentv1.OperationResult, send Sender) {
 	frame := &agentv1.Frame{Body: &agentv1.Frame_OperationResult{OperationResult: res}}
-	ok := send(frame) == nil
+	ok := send != nil && send(frame) == nil
 	if !ok {
 		e.mu.Lock()
 		latest := e.latest

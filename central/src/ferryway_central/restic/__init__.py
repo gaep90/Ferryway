@@ -8,7 +8,6 @@ restic error line with any line holding the password dropped.
 """
 
 import asyncio
-import contextlib
 import json
 import logging
 import os
@@ -16,6 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+
+from ferryway_central import subprocesses
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +135,7 @@ class ResticProcess:
         secrets = [v for k, v in self.env.items() if "PASS" in k or "SECRET" in k]
         secrets += [v for v in self.hidden if v]
         try:
-            proc = await asyncio.create_subprocess_exec(
+            proc = await subprocesses.start(
                 *argv,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
@@ -148,18 +149,14 @@ class ResticProcess:
             async with asyncio.timeout(self.timeout):
                 stdout, stderr = await proc.communicate()
         except TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await subprocesses.kill(proc)
             raise ResticError(
                 f"restic {args[0]} did not finish within {self.timeout:.0f} s", code="timeout"
             ) from None
         except BaseException:
             # Cancelled (shutdown, a stopped operation): restic is stopped and reaped, never
             # left running on its own, nor its pipes left open.
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
-                await proc.wait()
+            await subprocesses.kill(proc)
             raise
         code = proc.returncode or 0
         if code not in ok:

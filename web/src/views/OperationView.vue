@@ -30,6 +30,7 @@ import {
 import { destinationErrorKey } from "@/lib/destinations";
 import { errorKey } from "@/lib/errors";
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
+import { childFailureKeys, failureKey, MIGRATION_PARENT_TYPES, migrationsApi } from "@/lib/migrations";
 import { type PollRun, usePolling } from "@/lib/polling";
 import { useAuthStore } from "@/stores/auth";
 
@@ -59,6 +60,15 @@ let emptyAfterEnd = 0;
 const level = ref<LogLevel>("info");
 const follow = ref(true);
 const logBox = ref<HTMLElement | null>(null);
+
+/** The two nodes of the operation's migration, for the texts that name them (read once). */
+const migrationNodes = ref<{ id: string; from: string; to: string } | null>(null);
+async function loadMigrationNodes() {
+  const mid = op.value?.migration_id;
+  if (!mid || !op.value?.failure_reason || migrationNodes.value?.id === mid) return;
+  const m = await migrationsApi.get(mid, { background: true }).catch(() => null);
+  migrationNodes.value = { id: mid, from: m?.from_node_name ?? "–", to: m?.to_node_name ?? "–" };
+}
 
 const active = computed(() => !!op.value && isActive(op.value.state));
 // The agent's result makes a backup final; the central's own steps (metadata snapshot, close)
@@ -94,6 +104,7 @@ async function load(run: PollRun = { background: false }) {
     op.value = await activityApi.get(id.value, { background: run.background });
     loadError.value = "";
     stale.value = false;
+    void loadMigrationNodes();
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) notFound.value = true;
     else if (op.value) stale.value = true;
@@ -126,6 +137,8 @@ watch(id, () => {
   void refresh();
 });
 
+/** The four stretches of a migration (not its children, whose steps are their own). */
+const isMigrationStretch = (type: string | undefined) => (MIGRATION_PARENT_TYPES as readonly string[]).includes(type ?? "");
 const typeLabel = computed(() => {
   const type = op.value?.type ?? "";
   const key = typeKey(type);
@@ -144,6 +157,8 @@ const requester = computed(() => {
 });
 const steps = computed(() => {
   const known = op.value?.steps ?? [];
+  // A migration stretch (phase 2) lists its steps in its own order.
+  if (isMigrationStretch(op.value?.type)) return known;
   // Backups list every step; other operations have none.
   return [...known].sort(
     (a, b) =>
@@ -151,7 +166,10 @@ const steps = computed(() => {
   );
 });
 /** A step message: the central's codes translated, a node's own detail shown as it came. */
-function stepMessage(message: string | null): string {
+function stepMessage(message: string | null, step = ""): string {
+  if (message && isMigrationStretch(op.value?.type) && te(failureKey(message, step))) {
+    return t(failureKey(message, step), { from: migrationNodes.value?.from ?? "–", to: migrationNodes.value?.to ?? "–" });
+  }
   return stepTexts(message)
     .map((p) => {
       if (p.kind === "step") return t(`activity.steps.messages.${p.key}`, { value: p.value });
@@ -177,8 +195,20 @@ const percent = computed(() => {
 const reason = computed(() => {
   const code = op.value?.failure_reason;
   if (!code) return "";
+  // A stretch of a migration and the operations it sends to the nodes have their own codes; an
+  // operation of a restore shares the agent's (phase 2). A backup keeps the backup's texts.
+  if (op.value?.migration_id && op.value.type !== "backup") {
+    const names = { from: migrationNodes.value?.from ?? "–", to: migrationNodes.value?.to ?? "–" };
+    if (isMigrationStretch(op.value.type)) {
+      const failed = op.value.steps.find((s) => s.state === "failed")?.name;
+      const key = failureKey(code, failed);
+      if (te(key)) return t(key, names);
+    }
+    const key = childFailureKeys(code).find((k) => te(k));
+    if (key) return t(key, names);
+  }
   const key = operationReasonKey(op.value?.type, code, te);
-  if (!key) return code;
+  if (!key) return te(`migration.childFailures.${code}`) ? t(`migration.childFailures.${code}`) : code;
   const text = t(key); // a node's refusal is written as the end of a sentence
   return text.charAt(0).toUpperCase() + text.slice(1);
 });
@@ -299,6 +329,14 @@ async function onClosed() {
             </RouterLink>
           </dd>
         </div>
+        <div v-if="op.migration_id">
+          <dt class="text-muted-foreground">{{ t("migration.links.migration") }}</dt>
+          <dd>
+            <RouterLink :to="{ name: 'migration', params: { id: op.migration_id } }" class="text-primary hover:underline" data-testid="operation-migration">
+              {{ t("migration.links.open") }}
+            </RouterLink>
+          </dd>
+        </div>
         <div v-if="op.parent_id">
           <dt class="text-muted-foreground">{{ t("restore.links.parent") }}</dt>
           <dd>
@@ -344,7 +382,7 @@ async function onClosed() {
             <span class="w-40 font-medium">{{ stepLabel(s.name) }}</span>
             <UiBadge :tone="stateLook(s.state).tone" :icon="stateLook(s.state).icon">{{ t(`activity.steps.states.${s.state}`) }}</UiBadge>
             <span v-if="s.duration_s !== null" class="text-muted-foreground">{{ shortDuration(s.duration_s) }}</span>
-            <span v-if="s.message" class="w-full text-foreground-soft sm:w-auto">{{ stepMessage(s.message) }}</span>
+            <span v-if="s.message" class="w-full text-foreground-soft sm:w-auto">{{ stepMessage(s.message, s.name) }}</span>
           </li>
         </ol>
       </section>

@@ -25,6 +25,7 @@ from ferryway_central.restores.alerting import StackRef
 from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
 from tests.agents import EnrolledNode, add_node, agent_client, send, wait_until
+from tests.fake_portainer import CreatingPortainer
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -1278,70 +1279,6 @@ def test_portainer_route_rules() -> None:
     )
 
 
-class CreatingPortainer:
-    """The fake Portainer of stage 4 plus the stack creation of stage 10."""
-
-    def __init__(self) -> None:
-        from tests.fake_portainer import FakePortainer
-
-        self.fake = FakePortainer.with_node()
-        self.created: list[dict[str, Any]] = []
-        self.conflict = False
-        # Statuses the created stack reports on each read (the last one stays): Portainer
-        # 2.45 answers the create while it still deploys (3), then active (1) or failed (4).
-        self.deploy_states: list[int] = []
-        self.status_reads = 0
-        self.read_error = False  # reads of the created stack answer HTTP 500
-        self.create_error = False  # the create is done, but its answer is HTTP 500
-        # The create reaches Portainer, which has not stored the stack yet, and its answer is
-        # lost (connection error).
-        self.create_lost = False
-        # A refused create (409) finds the stack of an earlier lost create stored meanwhile.
-        self.store_on_conflict = False
-
-    def transport(self, _access: Any = None) -> Any:
-        import httpx2 as httpx
-
-        return httpx.MockTransport(self.handle)
-
-    def handle(self, request: Any) -> Any:
-        import json
-
-        import httpx2 as httpx
-
-        from tests.fake_portainer import stack_record
-
-        if request.method == "POST" and request.url.path == "/api/stacks/create/standalone/string":
-            if self.fake.down or self.create_lost:
-                raise httpx.ConnectError("refused", request=request)
-            if self.conflict:
-                if self.store_on_conflict:
-                    body = json.loads(request.content)
-                    eid = int(request.url.params["endpointId"])
-                    self.fake.stacks.append(stack_record(77, body["name"], eid))
-                return httpx.Response(409, json={"message": "name already used"})
-            body = json.loads(request.content)
-            eid = int(request.url.params["endpointId"])
-            self.created.append({**body, "endpoint": eid})
-            record = stack_record(77, body["name"], eid)
-            if self.deploy_states:
-                record["Status"] = self.deploy_states[0]
-            self.fake.stacks.append(record)
-            if self.create_error:
-                return httpx.Response(500, json={"message": "internal"})
-            return httpx.Response(200, json={"Id": 77, "Name": body["name"], "Status": 3})
-        if request.method == "GET" and request.url.path == "/api/stacks/77":
-            self.status_reads += 1
-            if self.read_error:
-                return httpx.Response(500, json={"message": "internal"})
-            for record in self.fake.stacks:
-                if record["Id"] == 77 and self.deploy_states:
-                    record["Status"] = self.deploy_states.pop(0)
-                    if not self.deploy_states:
-                        self.deploy_states.append(record["Status"])
-        return self.fake.handle(request)
-
-
 @pytest.fixture
 def portainer_env(env: Env, monkeypatch: pytest.MonkeyPatch) -> tuple[Env, CreatingPortainer]:
     from ferryway_central.restores import plan as rplan
@@ -1961,6 +1898,12 @@ def test_admin_close_of_an_unknown_child(env: Env) -> None:
         rid = _start_in_place(env, a, copy_id)
         pump([a], lambda: bool(a.of_type("restore.data")))
         data = UUID(a.of_type("restore.data")[0].operation_id)
+        # The agent's "accepted" frame is handled first: handled after ``to_unknown`` it would
+        # revive the child (a sign of life), and the close below would be refused.
+        wait_until(
+            lambda: env.rows(select(Operation).where(Operation.id == data))[0].status == "running",
+            10,
+        )
         runtime = runtime_of(env.client)
         assert runtime.restores is not None
         call(env.client, runtime.restores.to_unknown, [data], "node_silent")
@@ -3381,3 +3324,35 @@ def test_a_started_restore_whose_copy_moved_stops_before_the_stack(env: Env) -> 
         body = run_to_end(env, [a], rid)
         assert body["run_state"] == "failed" and body["failure_reason"] == "preflight_stale", body
         assert not a.of_type("stack.stop") and not a.of_type("restore.data")
+
+
+def test_the_projects_own_network_goes_without_the_subnet_docker_chose() -> None:
+    """Docker's choice on the old node is often another network's on the new one: asked for
+    again, the network is refused ("pool overlaps") and the restore fails."""
+    from ferryway_central.restores import plan as rplan
+
+    def spec(subnet: str, *, project: str = "example", fixed: str = "") -> list[str]:
+        ends = {"IPAMConfig": {"IPv4Address": fixed} if fixed else None}
+        desc = {
+            "containers": [
+                {
+                    "Config": {"Labels": {"com.docker.compose.project": "example"}},
+                    "NetworkSettings": {"Networks": {"example_default": ends}},
+                }
+            ],
+            "networks": [
+                {
+                    "Name": "example_default",
+                    "Driver": "bridge",
+                    "Labels": {"com.docker.compose.project": project},
+                    "IPAM": {"Driver": "default", "Config": [{"Subnet": subnet}]},
+                }
+            ],
+        }
+        return [p["subnet"] for p in rplan.network_spec(desc, "example_default")["ipam"]]
+
+    assert spec("172.23.0.0/16") == [] and spec("192.168.48.0/20") == []
+    assert spec("172.23.0.0/16", fixed="172.23.0.10") == ["172.23.0.0/16"]
+    assert spec("10.20.30.0/24") == ["10.20.30.0/24"]
+    assert spec("172.23.4.0/24") == ["172.23.4.0/24"]
+    assert spec("172.23.0.0/16", project="another") == ["172.23.0.0/16"], "an external network"

@@ -85,9 +85,8 @@ expired rows, serve. A second central pointed at the same database refuses to st
 
 The agent is one static Go binary in a minimal image (amd64 and arm64). Status: **built** for
 enrolment, channel, certificate renewal, Docker health, the two read operations (inventory, read a
-definition), the backup, the restore operations and stop and start of a stack as operations of
-their own; **planned** for image export and import and the pre-migration checks (a later
-version).
+definition), the backup, the restore operations, stop and start of a stack as operations of
+their own, image export and import and the pre-migration checks.
 
 - It mounts the Docker socket and a small state volume (private key, certificate, CA
   certificate, operation journal).
@@ -95,7 +94,7 @@ version).
   filesystem.
 - It executes only fixed, typed operations: inventory, read a definition, back up, restore,
   create a volume or network, check images, recreate a stack, change restart policy, stop and
-  start a stack, cancel (built); export and import an image, pre-migration checks (planned).
+  start a stack, cancel, export and import an image, pre-migration checks (built).
   There is no free-form Docker command, no shell, no free path and no image chosen by the
   central. Names in parameters must belong to the node's inventory.
 - One long operation at a time (a backup or a restore); the queue lives on the central
@@ -130,9 +129,9 @@ nor in `docker logs`, nor in `docker diff` (see
 Vue 3, served by the central, using the same public API as scripts, in English and Italian.
 Built: setup wizard (new installation or restore of an existing one), sign-in with TOTP,
 Overview, Nodes, Stacks and stack pages (components, include/exclude choices, definitions,
-copies, rounds, retention, restores), Rounds, Activity, Restore wizard and progress, Destinations,
-Alerts and channels, Users, Audit log, Settings (Portainer included). Planned: the migration
-wizard (a later version).
+copies, rounds, retention, restores), Rounds, Activity, Restore wizard and progress, Migration
+wizard and progress, Destinations,
+Alerts and channels, Users, Audit log, Settings (Portainer included).
 
 ## The three flows
 

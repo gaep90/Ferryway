@@ -93,6 +93,19 @@ export interface OverviewMaintenance {
   unknown_copies: number;
 }
 
+/** Phase 2: one open migration on the Overview card. */
+export interface OverviewMigration {
+  id: string;
+  stack_id: string;
+  stack_name: string;
+  from_node_name: string | null;
+  to_node_name: string | null;
+  state: string;
+  since: string | null;
+  waiting_days: number | null;
+  percent: number | null;
+}
+
 export interface Overview {
   generated_at: string;
   last_round: OverviewLastRound | null;
@@ -106,6 +119,8 @@ export interface Overview {
   destinations: OverviewDestination[];
   alerts: { open: number; open_by_severity: Partial<Record<Severity, number>> };
   maintenance: OverviewMaintenance;
+  /** Phase 2: open migrations; absent from a central without migrations. */
+  migrations?: { pending: OverviewMigration[]; running: OverviewMigration[]; attention: OverviewMigration[] };
 }
 
 export const overviewApi = {

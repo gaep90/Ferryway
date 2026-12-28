@@ -261,7 +261,17 @@ async def forget_repository(
         policy, source = await plans.stack_policy(db, stack_id)
         tz = await plans.installation_zone(db)
         in_use = await runtime.copies_in_use.open_copies(db, repository_id)
-        view = plans.build_plan(live, policy, now=now, tz=tz, in_use=in_use)
+        ctx = await plans.migration_context(db, stack_id)
+        view = plans.build_plan(
+            live,
+            policy,
+            now=now,
+            tz=tz,
+            in_use=in_use,
+            pending=ctx.pending,
+            image_refs=ctx.image_refs,
+            regular=ctx.regular,
+        )
         for copy_id, reasons in view.reasons.items():
             copy = view.copies[copy_id]
             copy.retention_reasons = reasons

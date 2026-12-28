@@ -346,8 +346,17 @@ class Dispatcher:
         restores = self.runtime.restores
         return op_id is not None and restores is not None and await restores.owns(op_id)
 
+    async def _migration(self, op_id: UUID | None) -> bool:
+        """True when the frame is about a migration child (phase 2)."""
+        migrations = self.runtime.migrations
+        return op_id is not None and migrations is not None and await migrations.owns(op_id)
+
     async def on_accepted(self, conn: Connection, msg: pb.OperationAccepted) -> None:
         op_id = _uuid(msg.operation_id)
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            assert op_id is not None
+            await self.runtime.migrations.on_accepted(conn, op_id)
+            return
         if op_id is not None and self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_accepted(conn, op_id)
             return
@@ -368,6 +377,9 @@ class Dispatcher:
             return
         if self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_rejected(conn, msg)
+            return
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            await self.runtime.migrations.on_rejected(conn, msg)
             return
         reason = msg.reason
         if reason == pb.REJECT_REASON_BUSY:
@@ -456,13 +468,16 @@ class Dispatcher:
         if self.runtime.restores is not None and await self._restore(op_id):
             await self.runtime.restores.on_result(conn, msg)
             return
+        if self.runtime.migrations is not None and await self._migration(op_id):
+            await self.runtime.migrations.on_result(conn, msg)
+            return
         async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)
         if op is None or op.node_id != conn.node_id or op.status not in store.OPEN:
             log.debug("node %s: result for an unknown or finished operation", conn.node_name)
             return
         if op.type == store.TYPE_INVENTORY:
-            applied = self._inventory_done.pop(op_id, None)
+            applied = self._inventory_done.get(op_id)
             if msg.outcome != pb.OPERATION_OUTCOME_SUCCEEDED:
                 await store.finish(
                     self.runtime,
@@ -486,6 +501,8 @@ class Dispatcher:
                 await store.finish(
                     self.runtime, op_id, conn.node_id, OperationStatus.SUCCEEDED, None
                 )
+            # Only now: a result handled again after an error needs it.
+            self._inventory_done.pop(op_id, None)
             return
         if op.type == store.TYPE_DEFINITION_READ:
             result = msg.definition if msg.WhichOneof("typed_result") == "definition" else None
@@ -495,6 +512,34 @@ class Dispatcher:
                     self.runtime, op_id, conn.node_id, msg.outcome, msg.detail, result
                 )
             )
+
+    async def outcome_unknown(self, node_id: UUID, op_id: UUID) -> None:
+        """The result of ``op_id`` arrived but could not be stored, again and again
+        (:mod:`ferryway_central.channel.contain`): the operation becomes ``unknown`` instead of
+        running for ever. The agent keeps the result of a long operation, so the node's next
+        Resync closes it with the real outcome, or an administrator does; locks and grant stay
+        with it, as for every unknown outcome. A fast read has no journal: it ends here."""
+        now = utcnow()
+        fast = Operation.type.in_(store.FAST_TYPES)
+        unknown = {"status": OperationStatus.UNKNOWN.value, "detail": "result_not_stored"}
+        async with self.runtime.session_factory() as db:
+            for which, at in (
+                (fast, {"finished_at": now}),
+                (~fast, {"unknown_since": now}),
+            ):
+                await db.execute(
+                    update(Operation)
+                    .where(
+                        Operation.id == op_id,
+                        Operation.node_id == node_id,
+                        which,
+                        Operation.status.in_(
+                            (OperationStatus.SENT.value, OperationStatus.RUNNING.value)
+                        ),
+                    )
+                    .values(**unknown, **at)
+                )
+            await db.commit()
 
     async def on_disconnect(self, node_id: UUID, before: datetime | None = None) -> None:
         """The node's connection closed (or was replaced by a newer one, registered at

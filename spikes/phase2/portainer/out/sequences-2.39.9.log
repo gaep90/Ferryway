@@ -1,0 +1,148 @@
+Portainer CE 2.39.9, agents 2.39.9, node a Engine 28.0.4, node b 29.10.0
+
+== B1 associate + start with a string stack, and its rollback
+  created: id=1 name=b1 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  the old node's Portainer agent is off from here to the start
+  answer: HTTP 200 after 0.0s 
+  PASS: associate answers 200
+  answer: HTTP 200 after 0.9s 
+  PASS: start answers 200 (only the new node is called)
+    +  0.42s node b: create b1-app-1
+    +  0.93s node b: start b1-app-1
+  record: id=1 name=b1 node=b status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('b1-app-1', 'exited')] volumes=['b1_data'] networks=['b1_default'] | b: containers=[('b1-app-1', 'running')] volumes=['b1_data'] networks=['b1_default']
+  PASS: the old containers are INTACT on a
+  PASS: runs on b only
+  PASS: the filled volume was adopted on b
+  PASS: file kept
+  PASS: access control kept
+  rollback:
+  answer: HTTP 200 after 0.0s 
+  PASS: associate back answers 200
+  record: id=1 name=b1 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('b1-app-1', 'running')] volumes=['b1_data'] networks=['b1_default'] | b: containers=[] volumes=['b1_data'] networks=['b1_default']
+  PASS: the SAME old containers run again
+  PASS: container layer kept
+  PASS: anonymous volume kept
+
+== B2 automatic Git updates suspended before the stop, put back after (login kept)
+  created: id=2 name=b2 node=a status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=True interval=-
+  named by source id: False
+  answer: HTTP 200 after 0.1s 
+  PASS: suspend answers 200
+  record: id=2 name=b2 node=a status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=-
+  webhook answers 404
+  PASS: the webhook is unknown while suspended
+  PASS: nothing starts on either node
+  answer: HTTP 200 after 0.9s 
+  PASS: start on b answers 200
+  named by source id: False
+  answer: HTTP 200 after 0.0s 
+  PASS: the same webhook is accepted again
+  PASS: same webhook id
+  PASS: env kept
+  webhook answers 204
+  PASS: the webhook answers 204
+  the redeploy pulled from the repository that asks for the login: password kept
+  PASS: nothing on a
+  PASS: old containers intact
+
+== B3 the 1m Git poll (own repository), with a control for each step
+  created: id=3 name=b3 node=a status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=1m
+  PASS: control: the poll redeploys a running stack after a commit
+  PASS: HAZARD: the poll STARTS a held stack on the old node
+  named by source id: False
+  answer: HTTP 200 after 0.0s 
+  answer: HTTP 200 after 0.8s 
+  PASS: associate to its OWN environment, not running: 200
+  record: id=3 name=b3 node=a status=2 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=-
+  PASS: that call touched no container
+  PASS: AutoUpdate null + inactive record: no start in 130s
+
+== B4 Git stack of two Compose files with an env_file from the repository
+  created: id=4 name=b4 node=a status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=-
+  answer: HTTP 200 after 2.7s 
+  PASS: start on b answers 200
+  record: id=4 name=b4 node=b status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=-
+  a: containers=[('b4-extra-1', 'exited'), ('b4-app-1', 'exited')] volumes=[] networks=['b4_default'] | b: containers=[('b4-app-1', 'running'), ('b4-extra-1', 'running')] volumes=[] networks=['b4_default']
+  PASS: both files' services run on b
+  PASS: the env_file was read
+
+== B5 after a move: DELETE of the stack with the OLD node's environment id
+  created: id=5 name=b5 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 200 after 1.3s 
+  PASS: start on b answers 200
+  answer: HTTP 204 after 0.4s 
+  record: {'gone': 404}
+  a: containers=[] volumes=['b5_data'] networks=[] | b: containers=[('b5-app-1', 'running')] volumes=['b5_data'] networks=['b5_default']
+  PASS: HAZARD: the live stack's record is deleted
+  PASS: its containers still run on b, now unknown to Portainer
+  PASS: the old containers are deleted on a
+
+== M2 migrate at the confirmation, the deploy fails (port taken meanwhile)
+  created: id=6 name=m2 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 1.1s failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint m2-app-1 (20b10cd5080962bc79f366168a2fed45397e7420ffdfbf2107e27cdc5a701d4f): Bind for 0.0.0.0:8090 failed: port is already allocated / Failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint m2-app-1 (20b10cd5080962bc79f366168a2fed45397e7420ffdfbf2107e27cdc5a701d4f): B
+  PASS: migrate answers 500
+  record: id=6 name=m2 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('m2-app-1', 'exited')] volumes=['m2_data'] networks=['m2_default'] | b: containers=[('m2-app-1', 'created')] volumes=['m2_data'] networks=['m2_default']
+  PASS: the confirmed stack is DOWN on both nodes
+  PASS: the old containers are still there
+  way back: the temporary text stack again, cause still there, then gone
+    POST /api/stacks/create/standalone/string -> 500 failed to deploy a stack: compose up operation failed: Error response from daemon: failed to set up c
+  PASS: cause still there: the stack is still down on b
+  PASS: cause gone: the stack is UP on b
+  PASS: with its named volume
+  PASS: nothing runs on a
+
+== M3 migrate at the confirmation, the old node's agent does not answer
+  created: id=10 name=m3 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 500 after 1.9s failed to remove a stack: compose down operation failed: Error response from daemon: Proxy failure / Failed to remove a stack: compose down operation failed: Error response from daemon: Proxy failure
+  PASS: migrate answers 500
+  record: id=10 name=m3 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  a: containers=[('m3-app-1', 'exited')] volumes=['m3_data'] networks=['m3_default'] | b: containers=[('m3-app-1', 'running')] volumes=['m3_data'] networks=['m3_default']
+  PASS: the record still points to a, the stack runs on b
+  answer: HTTP 409 after 0.1s A stack with the name 'm3' is already running on endpoint 'node-example-b' / A stack with the name 'm3' is already running on endpoint 'node-example-b'
+  PASS: a retry is refused: one more stop is needed
+  PASS: way back: the text stack again, UP on b after one more stop
+  PASS: volume kept, a still off
+  answer: HTTP 200 after 2.4s 
+  PASS: with the old node's agent back, migrate works
+
+== M4 migrate to an environment this Portainer does not have
+  created: id=13 name=m4 node=a status=1 env=['GREETING'] access(users=1,adminOnly=False) git=False webhook=False interval=-
+  answer: HTTP 404 after 0.0s Unable to find an endpoint with the specified identifier inside the database / Object not found inside the database (bucket=endpoints, key=999)
+  PASS: 404: the call works inside one Portainer only
+  PASS: nothing was touched
+
+== M5 the whole sequence with migrate at the confirmation, on a Git stack with a webhook
+  created: id=14 name=m5 node=a status=1 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=True interval=-
+  named by source id: False
+  answer: HTTP 200 after 0.0s 
+  webhook answers 404
+  PASS: after the switch: b only
+  PASS: the old containers are intact
+  the confirmation:
+  answer: HTTP 200 after 4.1s 
+  PASS: migrate answers 200
+  record: id=14 name=m5 node=b status=2 env=['GREETING'] access(users=0,adminOnly=True) git=True webhook=False interval=-
+  PASS: a record made inactive stays inactive although it runs (as S3)
+  answer: HTTP 200 after 0.0s 
+  PASS: associate to its own environment, running
+  PASS: active again, no container touched
+  named by source id: False
+  answer: HTTP 200 after 0.0s 
+  PASS: the webhook is put back
+  webhook answers 204
+  a: containers=[] volumes=['m5_data'] networks=[] | b: containers=[('m5-app-1', 'created')] volumes=['m5_data'] networks=['m5_default']
+  PASS: no start on a from the suspension to the end
+  PASS: named volume kept
+
+== M6 what must already be on the target
+  answer: HTTP 500 after 0.3s failed to deploy a stack: compose up operation failed: network m6ext declared as external, but could not be found / Failed to deploy a stack: compose up operation failed: network m6ext declared as external, but could not be found
+  PASS: an external network missing on b: 500
+  PASS: the source keeps running
+  answer: HTTP 500 after 0.9s failed to deploy a stack: compose up operation failed: Error response from daemon: pull access denied for example/only-on-a, repository does not exist or may require 'docker login' / Failed to deploy a stack: compose up operation failed: Error response from daemon: pull access denied for example/only-on-a, repository does not exist or may require 'docker login'
+  PASS: a local image missing on b: 500
+  PASS: the source keeps running
+
+61 PASS, 0 FAIL, script errors: none

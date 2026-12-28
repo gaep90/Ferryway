@@ -95,6 +95,7 @@ The reason of a failed backup is on its operation page under **What happened**. 
 | "The definition asks for host-level access" | Download the definition and recreate the stack by hand |
 | Waiting for Portainer | Portainer does not answer; Ferryway retries for 24 hours. **Try now**, or **Recreate with Ferryway instead** |
 | "A Portainer stack named ... already exists" | A stack with that name exists in Portainer on the target environment, for example from an earlier failed attempt: remove it in Portainer, then check again |
+| "Git updates are still paused" | Portainer does not answer or refuses the request: bring it back, then **Try now**. See [Git updates pause during the switch](migration.md#git-updates-pause-during-the-switch) |
 | The stack is down on both nodes | The stop on the new node could not be confirmed. Check both nodes, then **Start the stack as it is** |
 
 ## Alerts and channels

@@ -18,11 +18,10 @@ import (
 // RELOCATE stop must stop it under the first hold. Invented names only ("wb10-…").
 
 const (
-	relocate = agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RELOCATE
-	inPlace  = agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RESTORE_IN_PLACE
-	wbKey    = "compose:wb10-app"
-	wbWeb    = "wb10-app-web-1"
-	wbDB     = "wb10-app-db-1"
+	inPlace = agentv1.StackHoldPurpose_STACK_HOLD_PURPOSE_RESTORE_IN_PLACE
+	wbKey   = "compose:wb10-app"
+	wbWeb   = "wb10-app-web-1"
+	wbDB    = "wb10-app-db-1"
 )
 
 // heldRemnant is a harness whose stack is held stopped by the RELOCATE stop "c1".
@@ -180,6 +179,19 @@ func TestRelocateStopAgainCancelledStartsNothing(t *testing.T) {
 	if len(h.f.started) != 0 {
 		t.Fatalf("started: %v", h.f.started)
 	}
+}
+
+// Every container was stopped when the cancel came: that is a success, or the central would say
+// that the stack still runs on two nodes.
+func TestRelocateStopAgainCancelledAtTheEnd(t *testing.T) {
+	h, _ := heldRemnant(t)
+	h.f.status[wbDB] = "running"
+	h.f.onStop = func(string) { h.e.Cancel("c2") }
+	res, _ := h.do(stopOp("c2", relocate))
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || h.f.status[wbDB] != "exited" {
+		t.Fatalf("stop: %v", res)
+	}
+	wantHeldBy(t, res.GetStackStop(), "c1")
 }
 
 // The agent stops while it stops the stack again: at its next start nothing is started, the

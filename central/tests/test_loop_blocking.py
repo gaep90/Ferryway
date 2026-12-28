@@ -130,8 +130,11 @@ def test_get_requests_do_not_wait_for_a_writer(
             writer = runtime.session_factory()
             portal.call(writer.execute, text("SELECT 1"))  # BEGIN IMMEDIATE: the write lock
             try:
-                for path in ("auth/me", "stacks", "operations", "nodes", "overview"):
+                for path in ("auth/me", "stacks", "operations", "nodes", "overview", "migrations"):
                     assert client.get(f"/api/v1/{path}").status_code == 200, path
+                # Read through the migration service, not the request's session: nothing found.
+                for path in (f"migrations/{uuid4()}", f"migrations/targets?stack_id={uuid4()}"):
+                    assert client.get(f"/api/v1/{path}").status_code == 404, path
             finally:
                 portal.call(writer.close)
         assert client.get("/api/v1/auth/me").status_code == 200
@@ -160,8 +163,9 @@ def test_idle_sweeps_do_not_take_the_write_lock(
         portal = client.portal
         assert portal is not None
         notifier = client.app.state.notifier  # type: ignore[attr-defined]
-        for service in (runtime.backups, runtime.restores, notifier):  # the hourly purges
-            service._last_purge = c.now  # are not idle
+        # The hourly purges are not idle.
+        for service in (runtime.backups, runtime.restores, runtime.migrations, notifier):
+            service._last_purge = c.now
         notifier._last_check = None  # the checks of every minute run too
         writer = runtime.session_factory()
         portal.call(writer.execute, text("SELECT 1"))  # BEGIN IMMEDIATE: the write lock
@@ -169,6 +173,7 @@ def test_idle_sweeps_do_not_take_the_write_lock(
             portal.call(runtime.ops.sweep, c.now)
             portal.call(runtime.backups.sweep, c.now)
             portal.call(runtime.restores.sweep, c.now)
+            portal.call(runtime.migrations.sweep, c.now)
             portal.call(runtime.schedules.engine.advance_all, c.now)
             portal.call(notifier.tick, c.now)
             # After every child without a parent (a check of a plan, "start anyway").

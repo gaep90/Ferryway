@@ -17,8 +17,11 @@ export type ErrorContext =
   | "portainer"
   | "deletePortainer"
   | "portainerInstall"
+  | "portainerBackup"
   // Stage 10
-  | "restore";
+  | "restore"
+  // Phase 2
+  | "migration";
 
 /** Message key for each machine code the central sends in error bodies (`code`). */
 const CODE_KEYS: Record<string, string> = {
@@ -99,6 +102,9 @@ const CODE_KEYS: Record<string, string> = {
   agent_container_exists: "errors.agentContainerExists",
   pull_failed: "errors.agentImagePull",
   not_portainer: "errors.nodeNotPortainer",
+  // Phase 2: restores, destination changes and "back up now" refused while a migration is open.
+  migration_open: "errors.migrationOpen",
+  migration_in_progress: "errors.migrationInProgress",
   agent_in_use: "errors.agentInUse",
   conflict: "errors.portainerConflict",
 };
@@ -106,6 +112,13 @@ const CODE_KEYS: Record<string, string> = {
 /** Codes whose meaning depends on the flow (the same code is used for nodes and instances). */
 const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> = {
   portainer: { name_taken: "errors.portainerNameTaken", name_invalid: "errors.invalidInput" },
+  // Backup of Portainer's configuration (docs/dev/phase2-portainer-design.md, "API").
+  portainerBackup: {
+    backup_running: "errors.portainerBackupRunning",
+    no_destination: "errors.portainerBackupNoDestination",
+    copy_not_found: "errors.portainerBackupCopyGone",
+    destination_unreachable: "errors.portainerBackupDestination",
+  },
   deletePortainer: { name_mismatch: "errors.portainerNameMismatch" },
   deleteStack: { name_mismatch: "errors.stackNameMismatch", not_unknown: "backup.errors.not_unknown" },
   // Codes of RestoreRefusedError (central/src/ferryway_central/restores/service.py).
@@ -131,6 +144,34 @@ const CONTEXT_CODE_KEYS: Partial<Record<ErrorContext, Record<string, string>>> =
     target_missing: "errors.restoreTargetMissing",
     unconfirmed: "errors.restoreUnconfirmed",
     portainer_create_sent: "errors.restorePortainerCreateSent",
+  },
+  // Codes of the migration routes (docs/dev/phase2-design.md, "Error codes").
+  migration: {
+    stack_not_migratable: "errors.migrationNotMigratable",
+    target_not_eligible: "errors.migrationTargetNotEligible",
+    checks_failed: "errors.migrationChecksFailed",
+    checks_stale: "errors.migrationChecksStale",
+    warnings_not_accepted: "errors.migrationWarningsNotAccepted",
+    macvlan_choice_missing: "errors.migrationMacvlanChoice",
+    node_busy: "errors.migrationNodeBusy",
+    round_running: "errors.migrationRoundRunning",
+    arrival_running: "errors.migrationArrivalRunning",
+    arrival_unreachable: "errors.migrationArrivalUnreachable",
+    arrival_not_running: "errors.migrationArrivalNotRunning",
+    origin_unreachable: "errors.migrationOriginUnreachable",
+    origin_gone: "errors.migrationOriginGone",
+    remnant_running: "errors.migrationRemnantRunning",
+    wrong_state: "errors.migrationWrongState",
+    name_mismatch: "errors.migrationNameMismatch",
+    outcome_unknown: "errors.migrationOutcomeUnknown",
+    origin_data_partial: "errors.migrationOriginDataPartial",
+    arrival_not_lost: "errors.migrationArrivalNotLost",
+    origin_key_taken: "errors.migrationOriginKeyTaken",
+    old_stack_running: "errors.migrationOldStackRunning",
+    items_changed: "errors.migrationItemsChanged",
+    arrival_restart_policy: "errors.migrationArrivalRestartPolicy",
+    portainer_deploying: "errors.migrationPortainerDeploying",
+    portainer_other_instance: "errors.migrationPortainerOtherInstance",
   },
 };
 

@@ -14,6 +14,7 @@ import { apiErrorKey, deliveryErrorKey } from "@/lib/alerts";
 import { destinationErrorKey, oldCopiesErrorKey } from "@/lib/destinations";
 import { type ErrorContext, errorKey } from "@/lib/errors";
 import { maintenanceErrorKey, reasonCodeKey, reasonMessage } from "@/lib/maintenance";
+import { failureKey } from "@/lib/migrations";
 import { nodeWarnings } from "@/lib/nodes";
 import { catalogCopyErrorKey, installationErrorKey } from "@/lib/recovery";
 import { portainerErrorKey, refusalKey } from "@/lib/restores";
@@ -46,8 +47,9 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   operation_states: prefix("activity.states"),
   step_names: (c) => stepNameKey(null, c, has),
   step_states: prefix("activity.steps.states"),
-  // OperationView: a reason of any operation type (a destination change may use its own).
-  operation_reasons: (c) => operationReasonKey(null, c, has),
+  // OperationView: a reason of any operation type (a destination change may use its own; a
+  // stretch of a migration has the migration's texts).
+  operation_reasons: (c) => operationReasonKey(null, c, has) ?? (has(failureKey(c)) ? failureKey(c) : null),
   // The same page for a restore, its operations on the node, and the stops and starts of a stack.
   restore_operation_reasons: (c) => operationReasonKey("restore.data", c, has),
   stack_operation_reasons: (c) => operationReasonKey("stack.stop", c, has),
@@ -95,7 +97,8 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   // API errors, by the area of the central that raises them (API_AREAS in ui_codes.py).
   api_errors_access: inContext("generic"),
   api_errors_nodes: inContext("generic"),
-  api_errors_portainer: inContext("portainer"),
+  // PortainerSettings; PortainerBackups for the backup of the configuration.
+  api_errors_portainer: (c) => inContext("portainer")(c) ?? inContext("portainerBackup")(c),
   api_errors_stacks: inContext("nodeOperation"),
   // ChannelsPanel, ChannelDialog, AlertsView: apiErrorKey, then errorKey.
   api_errors_alerts: (c) => apiErrorKey(c) ?? inContext("generic")(c),
@@ -105,6 +108,7 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   api_errors_schedules: apiError(scheduleErrorKey),
   api_errors_maintenance: apiError(maintenanceErrorKey),
   api_errors_restores: inContext("restore"),
+  api_errors_migration: inContext("migration"),
   api_errors_recovery: apiError(installationErrorKey),
   backup_warnings: (c) => {
     const { key } = backupWarning(c);
@@ -153,6 +157,16 @@ const NOT_SHOWN: Record<string, Record<string, string>> = {
   },
   api_errors_restores: {
     repository_not_ready: "raised while a child operation is prepared; the restore shows its own failure",
+  },
+  // Raised inside a step of a migration, which stores its own reason (migration-codes.test.ts).
+  api_errors_migration: {
+    other_instance: "the step stores portainer_other_instance or a kept reason",
+    portainer_ambiguous: "the operation stores it as its reason, with the migration's text",
+    stack_changed: "the switch stores portainer_stack_changed",
+  },
+  api_errors_portainer: {
+    environment_gone: "refuses to move a stack record; the switch stores recreate_failed",
+    archive_too_large: "ends a run of the configuration backup, whose reasons have their text (portainer-backups.test.ts)",
   },
   restore_route_reasons: { chosen: "the user chose the route: the wizard shows no reason (RestoreWizardView)" },
   child_problems: { parent_lock: "the child waits for its parent's lock: never a final reason" },

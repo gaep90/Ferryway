@@ -21,6 +21,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     text,
 )
@@ -122,6 +123,9 @@ class Restore(Entity):
     failure_reason: Mapped[str | None] = mapped_column(String(64))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     """Safe summary: per-item restic counts, health states, created objects."""
+    # --- Portainer's Git updates of the origin, as in ``stack_migrations`` ---
+    origin_auto_update: Mapped[bytes | None] = mapped_column(LargeBinary)
+    updates_state: Mapped[str | None] = mapped_column(String(16))
 
 
 def remnant_runs(containers: Iterable[Mapping[str, Any]]) -> bool:
@@ -162,6 +166,9 @@ class StackKeyClaim(Entity):
     """When a remnant found running was last stopped again (point 31), once that stop succeeded."""
     closed_at: Mapped[datetime | None]
     closed_reason: Mapped[str | None] = mapped_column(String(16))
+    """``switched``, ``rolled_back``, ``forgotten``, ``removed`` (phase 2 cleanup), ..."""
+    migration_id: Mapped[UUID | None]
+    """The migration that reserved the key or left the remnant (phase 2)."""
 
 
 class StackNodeHistory(Entity):

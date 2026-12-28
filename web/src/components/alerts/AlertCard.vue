@@ -29,8 +29,16 @@ const title = computed(() => {
 /** What happened (failure code of a backup, a catalog copy or an integrity check), in the
  * user's language. */
 const reason = computed(() => {
-  const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key));
+  const found = reasonKey(props.alert.event, props.alert.params.reason, (key) => te(key), props.alert.params.variant);
   return found ? t(found.key, { ...titleParams(props.alert, (iso) => when(iso)), code: found.code }) : "";
+});
+/** An alert of a migration leads to its page; one written before the central named the migration
+ * leads to the stack, whose banner opens it. */
+const migrationLink = computed(() => {
+  const { migration_id: id, variant } = props.alert.params;
+  if (typeof id === "string" && id) return { name: "migration", params: { id } };
+  if ((variant === "migration" || props.alert.event === "migration_waiting") && props.alert.stack_id) return { name: "stack", params: { id: props.alert.stack_id } };
+  return null;
 });
 const closedText = computed(() =>
   props.alert.closed_by === "user"
@@ -82,6 +90,11 @@ function deliveryError(code: string | null): string {
           </template>
         </p>
         <p v-if="reason" class="text-sm break-words" data-testid="alert-reason">{{ reason }}</p>
+        <p v-if="migrationLink" class="text-sm">
+          <RouterLink :to="migrationLink" class="font-medium text-primary-ink underline underline-offset-2 hover:no-underline" data-testid="alert-migration">
+            {{ t("migration.open") }}
+          </RouterLink>
+        </p>
         <p v-if="alert.operation_id" class="text-xs text-muted-foreground">
           <RouterLink
             :to="{ name: 'operation', params: { id: alert.operation_id } }"

@@ -594,7 +594,8 @@ async def enroll_through_portainer(
         ca_fingerprint=ca.fingerprint,
     )
     try:
-        async with sync.client(access) as client:
+        # Not during a backup of the instance's configuration.
+        async with sync.write_lock(body.instance_id), sync.client(access) as client:
             container_id = await install.install_agent(client, body.endpoint_id, spec)
     except PortainerError as err:
         await enrollment.expire_token(db, token_id, clock.utcnow())

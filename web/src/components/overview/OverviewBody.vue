@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { Overview, OverviewDestination } from "@/api/overview";
 import type { OverviewPrefs } from "@/api/types";
+import PendingMigrations from "@/components/migration/PendingMigrations.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import { useLocale } from "@/i18n";
 import { formatBytes, formatDateTime, formatDayTime, formatNumber } from "@/lib/format";
@@ -25,6 +26,12 @@ const round = computed(() => props.data.last_round);
 const num = (value: number) => formatNumber(value, locale.value);
 const when = (value: string | null | undefined) => formatDateTime(value, locale.value);
 const short = (value: string | null | undefined) => formatDayTime(value, props.now, locale.value);
+
+/** Not a section to order or hide: shown only while a migration is open. */
+const openMigrations = computed(() => {
+  const m = props.data.migrations;
+  return m && m.pending.length + m.running.length + m.attention.length > 0 ? m : null;
+});
 
 const maintenance = computed(() => {
   const m = props.data.maintenance;
@@ -53,6 +60,12 @@ function usedShare(d: OverviewDestination): number | null {
 
 <template>
   <div class="grid grid-cols-1 items-start gap-x-10 gap-y-8 md:grid-cols-2 xl:grid-cols-3">
+    <section v-if="openMigrations" class="col-span-full min-w-0 text-sm" data-testid="overview-migrations">
+      <h2 class="mb-2.5 text-lg font-semibold">{{ t("overview.migrations.title") }}</h2>
+      <PendingMigrations :migrations="openMigrations" :now="now" />
+      <RouterLink :to="{ name: 'migrations' }" class="mt-2 inline-block text-primary hover:underline">{{ t("overview.migrations.all") }}</RouterLink>
+    </section>
+
     <template v-for="section in sections" :key="section">
       <OverviewProblems v-if="section === 'fix'" class="col-span-full" :data="data" :now="now" />
 

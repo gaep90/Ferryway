@@ -21,8 +21,10 @@ from ferryway_central.db.models_destinations import Repository
 from ferryway_central.db.models_operations import LockMode, LockResource
 from ferryway_central.db.models_restore import Restore, StackKeyClaim
 from ferryway_central.maintenance import locks as maintenance_locks
-from ferryway_central.notify import service
+from ferryway_central.migration.alerting import NOT_RESTARTED_REASONS, MigrationRef
+from ferryway_central.notify import catalog, service
 from ferryway_central.notify.events import EventId
+from ferryway_central.notify.migration_hooks import AlertMigrationHooks
 from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.worker import Notifier
 from ferryway_central.recovery import hold
@@ -504,3 +506,66 @@ async def test_check_send_leaves_the_repository_row_free(world: World) -> None:
             assert row == world.repository_id
             await other.rollback()
         await db.rollback()
+
+
+# --- the migration's own reasons (phase 2) --------------------------------------------------
+
+
+@pytest.mark.parametrize("language", ["en", "it"])
+async def test_every_migration_reason_has_its_own_text(world: World, language: str) -> None:
+    """Variant ``migration``: never the restore's explanations, which name its page."""
+    ref = MigrationRef(
+        migration_id=uuid4(),
+        stack_id=world.stack_id,
+        stack_name="example",
+        node_id=world.node_id,
+        node_name="node-example",
+        from_node="node-example-a",
+        to_node="node-example-b",
+    )
+    hooks = AlertMigrationHooks(world.sessions)
+    reasons = catalog._catalogs()[language]["reasons"]
+    assert set(reasons["migration"]) == NOT_RESTARTED_REASONS
+    for reason in sorted(NOT_RESTARTED_REASONS):
+        await hooks.stack_not_restarted(ref, [], reason)
+        found = await _alerts(world, EventId.STACK_NOT_RESTARTED)
+        [alert] = [a for a in found if a.status == "open"]
+        assert alert.params["reason"] == reason
+        msg = service.build_message(
+            alert, language=language, resolved=False, web_url=None, zone=ZONE
+        )
+        assert reasons["migration"][reason].format(node="node-example") in msg.text
+        assert reasons["restore"].get(reason) not in msg.text.splitlines()
+        await hooks.stack_restarted(ref)
+
+
+async def test_every_migration_alert_leads_to_its_migration(world: World) -> None:
+    """F47: the page the user needs, and the two nodes by name."""
+    ref = MigrationRef(
+        migration_id=uuid4(),
+        stack_id=world.stack_id,
+        stack_name="example",
+        node_id=world.node_id,
+        node_name="node-example-a",
+        from_node="node-example-a",
+        to_node="node-example-b",
+    )
+    hooks = AlertMigrationHooks(world.sessions)
+    await hooks.stack_not_restarted(ref, [], "rollback_blocked")
+    await hooks.rolled_back(ref, "not_healthy")
+    await hooks.waiting(ref)
+    for event in (
+        EventId.STACK_NOT_RESTARTED,
+        EventId.MIGRATION_ROLLED_BACK,
+        EventId.MIGRATION_WAITING,
+    ):
+        [alert] = await _alerts(world, event)
+        assert alert.params["migration_id"] == str(ref.migration_id), event
+        nodes = (alert.params["from_node"], alert.params["to_node"])
+        assert nodes == ("node-example-a", "node-example-b"), event
+        msg = service.build_message(
+            alert, language="en", resolved=False, web_url="https://central.example.test", zone=ZONE
+        )
+        assert f"https://central.example.test/migrations/{ref.migration_id}" in msg.text, event
+        if event is EventId.MIGRATION_WAITING:
+            assert "node-example-a" in msg.title and "node-example-b" in msg.title

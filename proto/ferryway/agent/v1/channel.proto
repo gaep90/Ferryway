@@ -55,6 +55,9 @@ message Hello {
   string docker_api_version = 6;
   // amd64 | arm64
   string architecture = 7;
+  // Phase 2: the operation types this agent executes ("migration.check", ...). Empty from
+  // older agents; the central then treats the node as "agent too old for migration".
+  repeated string operation_types = 8;
 }
 
 // Every 30 seconds.
@@ -163,6 +166,14 @@ message OperationResult {
     StackStartResult stack_start = 311;
     RestoreDataResult restore_data_check = 312;           // restore.data.check
     RestoreStackRecreateResult restore_stack_check = 313; // restore.stack.check
+    // Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
+    MigrationSourceCheckResult migration_source_check = 400; // migration.source.check
+    MigrationCheckResult migration_check = 401;              // migration.check
+    MigrationCopyResult migration_copy = 402;                // migration.copy
+    ImageExportResult image_export = 403;                    // image.export
+    ImageImportResult image_import = 404;                    // image.import
+    NetworkAddressProbeResult network_address_probe = 405;   // network.address_probe
+    StackRemoveResult stack_remove = 406;                    // stack.remove
   }
 }
 
@@ -191,6 +202,8 @@ message JournalEntry {
   string type = 201;              // operation type, e.g. "backup"
   // Stage 10: the full result of a restore.* operation (typed result included), so
   // the central can close an operation whose result was lost with the connection.
+  // Phase 2: also the full result of every phase 2 type (migration.*, image.*,
+  // network.address_probe, stack.remove); JournalEntry.type names the type.
   OperationResult restore_result = 300;
   // Stage 10, central side: a stack hold (stack.stop) not yet released and reported, or
   // released by the agent itself (idle timeout, agent start, pruned).
@@ -252,6 +265,14 @@ message Operation {
     StackStartParams stack_start = 311;
     RestoreDataParams restore_data_check = 312;           // restore.data.check
     RestoreStackRecreateParams restore_stack_check = 313; // restore.stack.check
+    // Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
+    MigrationSourceCheckParams migration_source_check = 400; // migration.source.check
+    MigrationCheckParams migration_check = 401;              // migration.check
+    MigrationCopyParams migration_copy = 402;                // migration.copy
+    ImageExportParams image_export = 403;                    // image.export
+    ImageImportParams image_import = 404;                    // image.import
+    NetworkAddressProbeParams network_address_probe = 405;   // network.address_probe
+    StackRemoveParams stack_remove = 406;                    // stack.remove
   }
 }
 
@@ -394,6 +415,9 @@ message IpamPool {
   string subnet = 1;
   string gateway = 2;
   string ip_range = 3;
+  // Phase 2: IPAM.Config[].AuxiliaryAddresses (host name -> address), filled by the inventory
+  // and by migration.source.check, compared and created by restore.network.create.
+  map<string, string> aux_addresses = 4;
 }
 
 message InvImage {
@@ -665,6 +689,9 @@ message RestoreNetworkCreateParams {
   bool enable_ipv6 = 7;
   string ipam_driver = 8;                  // "" = default
   repeated IpamPool ipam = 9;              // an empty gateway is never invented (K8)
+  // Phase 2: EnableIPv4 as read on the old node (API 1.48); unset = the Engine's default.
+  // Compared in existed/conflict when set. Sent only to agents announcing migration.check.
+  optional bool enable_ipv4 = 10;
 }
 
 message RestoreNetworkCreateResult {
@@ -870,9 +897,10 @@ message StackStopParams {
   bool set_restart_policy_no = 4;     // SET_NO before the first stop, previous policies journaled
   uint32 hold_idle_timeout_s = 5;     // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
   uint32 timeout_s = 6;               // stop phase: 0 = 600
-  // RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
-  // fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
-  // False (a restore's own stop of the origin): what was stopped is started again.
+  // RELOCATE only: the stack must not run here any more (a remnant found running again, the undo
+  // of a migration on the new node). Whatever fails or interrupts this stop, the agent starts
+  // nothing again and the hold stays "held". False (the stop before a move): a stop that fails or is cancelled is undone,
+  // one cut by an agent or node restart is finished.
   bool keep_stopped = 7;
 }
 
@@ -929,4 +957,392 @@ message StackHoldState {               // Resync, for every hold not yet release
   int64 released_at_unix_ms = 6;
   bool healthy = 7;                   // after a release by the agent itself
   repeated string running = 8;        // RELOCATE: containers of the hold found running (started by hand)
+}
+
+// ---------------------------------------------------------------- migration (phase 2)
+//
+// docs/dev/phase2-design.md. Operation types: migration.source.check, migration.check,
+// migration.copy, image.export, image.import, network.address_probe, stack.remove. Each takes
+// the agent's single long-operation slot. Operation.deadline_unix_ms is the delivery deadline
+// only; the run is bounded by timeout_s (or the type's default). Results are acknowledged with
+// BackupResultAck and resent in Resync (JournalEntry.restore_result) until then. The agent
+// reports facts; the central turns them into check levels. A detail never carries a secret,
+// file content, image content, a definition or an Engine error text.
+
+// Why a phase 2 operation failed as a whole (per-item outcomes are in the typed results).
+enum MigrationFailure {
+  MIGRATION_FAILURE_UNSPECIFIED = 0;
+  MIGRATION_FAILURE_NONE = 1;
+  MIGRATION_FAILURE_DOCKER = 2;               // an Engine call failed (class only)
+  MIGRATION_FAILURE_HELPER = 3;               // the service container could not be created or run
+  MIGRATION_FAILURE_STACK_UNKNOWN = 4;        // no container of that key on the node
+  MIGRATION_FAILURE_STACK_HELD = 5;           // migration.copy HOT on a held stack
+  MIGRATION_FAILURE_HOLD_MISSING = 6;         // hold_operation_id is not the active RELOCATE hold of the key
+  MIGRATION_FAILURE_RUNNING = 7;              // a container of the key runs (FINAL copy, stack.remove)
+  MIGRATION_FAILURE_STARTED_DURING_COPY = 8;  // FINAL: a container started while restic ran
+  MIGRATION_FAILURE_COPY = 9;                 // MigrationCopyResult.copy.failure says why
+  MIGRATION_FAILURE_REPOSITORY = 10;          // missing, wrong password, unreachable
+  MIGRATION_FAILURE_RESTIC = 11;              // restic failed: its message is in the agent's log
+  MIGRATION_FAILURE_IMAGE_MISSING = 12;       // reference not on the node
+  MIGRATION_FAILURE_NOT_IN_STACK = 13;        // reference is not Config.Image of a container of the stack
+  MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY = 14; // the reference names another image than the containers run
+  MIGRATION_FAILURE_STREAM = 15;              // the Engine's image stream failed or was cut
+  MIGRATION_FAILURE_UNEXPECTED_TAG = 16;      // the tar would apply a name not in the expected references
+  MIGRATION_FAILURE_TAG_EXISTS = 17;          // a reference names another image here (replace_tag not set)
+  MIGRATION_FAILURE_TAG_IN_USE = 18;          // ...and a container uses it: never replaced
+  MIGRATION_FAILURE_IMAGE_CORRUPT = 19;       // byte count or sha256 differs, or the tar's names are unreadable or missing
+  MIGRATION_FAILURE_LOAD = 20;                // the Engine's load stream reported an error
+  MIGRATION_FAILURE_NETWORK_MISSING = 21;
+  MIGRATION_FAILURE_NOT_PROBEABLE = 22;       // ipvlan L3 or IPv6 only: no ARP probe possible
+  MIGRATION_FAILURE_CANCELLED = 23;
+  MIGRATION_FAILURE_TIMED_OUT = 24;
+  MIGRATION_FAILURE_JOURNAL = 25;             // journal not written: nothing changed
+  MIGRATION_FAILURE_HOST_VIEW = 26;           // migration.check: the probe could not run at all
+  // image.export of "name@sha256:...": the tar would carry no name, so the arrival node could not
+  // create the stack from it. The image can only be pulled there. (STREAM from an older agent.)
+  MIGRATION_FAILURE_BY_DIGEST = 27;
+}
+
+// ---- migration.source.check (old node, read-only)
+
+message MigrationSourceCheckParams {
+  string stack_key = 1;                    // InvStack.key
+  string stack_id = 2;                     // central stack UUID (logs only)
+  repeated string volumes = 3;             // each mounted by a container of the stack
+  repeated string binds = 4;               // each a bind source of the stack
+  uint32 timeout_s = 5;                    // 0 = 30 min, at most 2 h
+}
+
+message MigrationItemSize {
+  RestoreItemKind kind = 1;                // VOLUME | BIND
+  string name = 2;                         // volume name or host path
+  uint64 bytes = 3;                        // apparent size (st_size; sparse files count in full)
+  uint64 files = 4;
+  bool measured = 5;                       // false: unreadable, bytes and files are 0
+  bool is_file = 6;                        // BIND whose source is a single file
+}
+
+message MigrationNetwork {
+  RestoreNetworkCreateParams spec = 1;     // as read at API 1.48, ready for restore.network.create
+  bool external = 2;                       // not a network of this Compose project
+  repeated string containers = 3;          // containers of the stack attached to it
+}
+
+message MigrationFixedAddress {
+  string container = 1;
+  string network = 2;
+  string ipv4 = 3;                         // IPAMConfig.IPv4Address, "" when none
+  string ipv6 = 4;                         // IPAMConfig.IPv6Address, "" when none
+}
+
+message MigrationImageFact {
+  string reference = 1;                    // Config.Image of the containers below
+  string image_id = 2;                     // Id of the image the reference names now
+  repeated string repo_digests = 3;
+  int64 size_bytes = 4;
+  string os = 5;
+  string architecture = 6;
+  string variant = 7;
+  ImageOrigin origin = 8;
+  repeated string containers = 9;          // containers of the stack using the reference
+  // The reference still names the image every one of those containers runs (Id == .Image).
+  // false: rebuilt locally since the containers were created (image.export refuses it).
+  bool matches_containers = 10;
+}
+
+message MigrationSourceCheckResult {
+  MigrationFailure failure = 1;
+  repeated MigrationItemSize items = 2;
+  repeated MigrationNetwork networks = 3;
+  repeated MigrationFixedAddress fixed_addresses = 4;
+  repeated MigrationImageFact images = 5;
+  string platform = 6;                     // linux/amd64 | linux/arm64 | linux/arm/v7 | ... (uname -m mapped)
+  repeated string host_network_containers = 7; // network mode host: ports not declared
+}
+
+// ---- migration.check (arrival node, read-only)
+
+message MigrationNetworkCheck {
+  RestoreNetworkCreateParams spec = 1;     // as returned by migration.source.check
+  string parent_override = 2;              // the user's interface choice (see MigrationNetworkState.parent)
+  repeated string fixed_ipv4 = 3;          // fixed addresses on this network (probe feasibility)
+  repeated string fixed_ipv6 = 4;
+}
+
+message MigrationSpaceItem {
+  string kind = 1;                         // volume | bind | image
+  string name = 2;                         // volume name, bind target path, image reference
+  uint64 bytes = 3;                        // needed bytes as the central counts them (images: 2 x size)
+}
+
+message MigrationCheckParams {
+  string project_key = 1;                  // expected stack key on this node
+  repeated string container_names = 2;
+  repeated RestoreVolumeCreateParams volumes = 3; // as restore.volume.create will receive them
+  repeated string bind_paths = 4;          // bind targets, stage 10 path rules
+  repeated PublishedPort ports = 5;        // published ports of the definition (container_port ignored)
+  repeated MigrationNetworkCheck networks = 6; // external networks and macvlan/ipvlan project networks
+  repeated string image_refs = 7;
+  repeated MigrationSpaceItem space = 8;
+  // Volumes labelled io.ferryway.migration=<one of these> and bind paths listed here were
+  // written by this migration or the attempt it retries: reported OWN instead of not empty.
+  repeated string own_migration_ids = 9;
+  repeated string own_paths = 10;
+  uint32 timeout_s = 11;                   // 0 = 10 min, at most 30 min
+}
+
+enum MigrationPortHolder {
+  MIGRATION_PORT_HOLDER_UNSPECIFIED = 0;
+  MIGRATION_PORT_HOLDER_NONE = 1;              // free
+  MIGRATION_PORT_HOLDER_LISTENER = 2;          // a host listener (/proc/1/net), Docker's proxy included
+  MIGRATION_PORT_HOLDER_CONTAINER_RUNNING = 3; // PortBindings of a running container
+  MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS = 4; // stopped, policy always or on-failure: comes back at reboot
+  MIGRATION_PORT_HOLDER_CONTAINER_STOPPED = 5; // stopped or created, any other policy
+  MIGRATION_PORT_HOLDER_ADDRESS_MISSING = 6;   // the specific host_ip is not an address of this node
+  MIGRATION_PORT_HOLDER_NOT_AVAILABLE = 7;     // host listeners unreadable: never reported free
+}
+
+message MigrationPortState {
+  PublishedPort port = 1;
+  MigrationPortHolder holder = 2;
+  string container = 3;                    // the holding container's name, when one
+}
+
+enum MigrationNetworkStatus {
+  MIGRATION_NETWORK_STATUS_UNSPECIFIED = 0;
+  MIGRATION_NETWORK_STATUS_ABSENT = 1;         // will be created
+  MIGRATION_NETWORK_STATUS_SAME = 2;           // same name and settings: reused
+  MIGRATION_NETWORK_STATUS_LABELS_DIFFER = 3;
+  MIGRATION_NETWORK_STATUS_CONFLICT = 4;       // same name, other settings (differences)
+  MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP = 5; // a pool overlaps another network's (overlaps_with)
+}
+
+enum MigrationParentStatus {
+  MIGRATION_PARENT_STATUS_UNSPECIFIED = 0;
+  MIGRATION_PARENT_STATUS_NOT_APPLICABLE = 1;  // not macvlan or ipvlan
+  MIGRATION_PARENT_STATUS_PRESENT = 2;
+  MIGRATION_PARENT_STATUS_VLAN_CREATED = 3;    // <base>.<vlan> with the base present: Docker creates it
+  MIGRATION_PARENT_STATUS_MISSING = 4;         // candidates in MigrationCheckResult.interfaces
+  MIGRATION_PARENT_STATUS_BUSY = 5;            // the other driver on this parent with a running container
+  MIGRATION_PARENT_STATUS_SHARED_IDLE = 6;     // the other driver on this parent, no running container
+}
+
+message MigrationNetworkState {
+  string name = 1;
+  MigrationNetworkStatus status = 2;
+  repeated string differences = 3;         // setting names only
+  string overlaps_with = 4;                // network name
+  MigrationParentStatus parent_status = 5;
+  // The parent to create the network with, after parent_override: the central uses this value and
+  // does not repeat the rule (a VLAN interface is taken as it is, any other gets the VLAN suffix).
+  string parent = 6;
+  bool addresses_probeable = 7;            // false: ipvlan L3, or fixed IPv6 addresses only
+}
+
+enum MigrationImageAvailability {
+  MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED = 0;
+  MIGRATION_IMAGE_AVAILABILITY_PULLABLE = 1;             // /distribution answered 200
+  MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE = 2;         // 401, 403 or 404
+  MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE = 3; // 500 or a timeout
+}
+
+message MigrationImageState {
+  string reference = 1;
+  MigrationImageAvailability availability = 2;
+  string registry_digest = 3;              // PULLABLE: the digest the registry answers
+  bool present = 4;                        // the reference exists on this node
+  string present_image_id = 5;
+  repeated string used_by = 6;             // containers on this node using the reference (tag_in_use)
+}
+
+enum MigrationPathStatus {
+  MIGRATION_PATH_STATUS_UNSPECIFIED = 0;
+  MIGRATION_PATH_STATUS_ABSENT = 1;
+  MIGRATION_PATH_STATUS_EMPTY = 2;
+  MIGRATION_PATH_STATUS_NON_EMPTY = 3;
+  MIGRATION_PATH_STATUS_OWN = 4;           // non-empty, listed in own_paths
+  MIGRATION_PATH_STATUS_FILE = 5;          // a file, not a folder
+  MIGRATION_PATH_STATUS_SYSTEM = 6;        // on the fixed system list
+  MIGRATION_PATH_STATUS_UNSUPPORTED = 7;   // symlink, ':' in the path, protected path
+}
+
+message MigrationPathState {
+  string path = 1;
+  MigrationPathStatus status = 2;
+}
+
+enum MigrationNameStatus {
+  MIGRATION_NAME_STATUS_UNSPECIFIED = 0;
+  MIGRATION_NAME_STATUS_FREE = 1;
+  MIGRATION_NAME_STATUS_TAKEN = 2;             // project key or container name in use
+  MIGRATION_NAME_STATUS_VOLUME_EMPTY = 3;      // reusable (driver and options equal)
+  MIGRATION_NAME_STATUS_VOLUME_OWN = 4;        // labelled by an own migration id: reusable, overwritten
+  MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY = 5;
+  MIGRATION_NAME_STATUS_VOLUME_DIFFERS = 6;    // other driver or options
+}
+
+message MigrationNameState {
+  string kind = 1;                         // project | container | volume
+  string name = 2;
+  MigrationNameStatus status = 3;
+  string own_migration_id = 4;             // VOLUME_OWN: which one
+}
+
+message MigrationFilesystem {
+  repeated string items = 1;               // "<kind>:<name>" of MigrationSpaceItem
+  uint64 need_bytes = 2;                   // sum of the items' bytes
+  uint64 free_bytes = 3;                   // statfs f_bavail x f_bsize
+  bool measured = 4;                       // false: free space unknown
+}
+
+message MigrationCheckResult {
+  MigrationFailure failure = 1;
+  string platform = 2;
+  repeated MigrationPortState ports = 3;
+  repeated MigrationNetworkState networks = 4;
+  repeated string interfaces = 5;          // candidate parents (no lo, docker0, br-*, veth*, Docker's links)
+  repeated MigrationImageState images = 6;
+  repeated MigrationNameState names = 7;
+  repeated MigrationPathState paths = 8;
+  repeated MigrationFilesystem filesystems = 9;
+  bool host_view = 10;                     // /host/proc/1/net and /host/sys/class/net were readable
+}
+
+// ---- migration.copy (old node): a stage 6 copy that never stops or starts a container
+
+enum MigrationCopyMode {
+  MIGRATION_COPY_MODE_UNSPECIFIED = 0;
+  MIGRATION_COPY_MODE_HOT = 1;             // stack running, refused when held; tags + fw-copy=precopy
+  MIGRATION_COPY_MODE_FINAL = 2;           // stack held by hold_operation_id (RELOCATE) and stopped
+}
+
+message MigrationCopyParams {
+  // Stack, items, repository as for a backup. HOT reads every file and compares it with the
+  // parent, the last copy made with the stack stopped: full_check_reason of its result is why the
+  // final copy must read everything, "" when it may start from that parent. FINAL starts from the
+  // parent, or reads everything when it is "" or full_check is set. downtime_limit_s, FINAL only,
+  // is the time left of the stack's downtime limit (the central counts it from the stop); past it
+  // the copy is cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. health_timeout_s is unused.
+  BackupParams backup = 1;
+  MigrationCopyMode mode = 2;
+  string hold_operation_id = 3;            // FINAL only
+  string migration_id = 4;                 // tag fw-migration=<id>
+}
+
+message MigrationCopyResult {
+  MigrationFailure failure = 1;
+  // The copy's result as for a backup: stack_touched is always false; snapshot_id is set when a
+  // snapshot was written (with STARTED_DURING_COPY it must not be used).
+  BackupResult copy = 2;
+}
+
+// ---- image.export (old node) and image.import (arrival node)
+
+message ImageExportParams {
+  string stack_key = 1;
+  string stack_id = 2;                     // tag fw-stack
+  RestoreRepository repository = 3;        // write grant for this operation
+  repeated string references = 4;          // each Config.Image of a container of the stack
+  string platform = 5;                     // the node's platform from migration.source.check
+  uint32 timeout_s = 6;                    // 0 = 60 min, at most 6 h
+}
+
+message ImageExported {
+  string reference = 1;
+  string image_id = 2;                     // source image Id (the tar is /images/<id hex>.tar)
+  uint64 tar_bytes = 3;
+  string sha256 = 4;                       // of the tar stream
+  string snapshot_id = 5;                  // one snapshot per image, tag fw-kind=image
+  uint64 data_added = 6;
+  MigrationFailure failure = 7;
+}
+
+message ImageExportResult {
+  MigrationFailure failure = 1;
+  repeated ImageExported images = 2;
+}
+
+message ImageImportItem {
+  string snapshot_id = 1;
+  string source_image_id = 2;              // names the file in the snapshot
+  repeated string references = 3;         // the only names the tar may apply
+  uint64 tar_bytes = 4;
+  string sha256 = 5;
+  bool replace_tag = 6;                    // the user accepted moving an existing tag (never when in use)
+}
+
+message ImageImportParams {
+  RestoreRepository repository = 1;        // read grant
+  repeated ImageImportItem images = 2;
+  string platform = 3;
+  uint32 timeout_s = 4;                    // 0 = 60 min, at most 6 h
+}
+
+message ImageImported {
+  string snapshot_id = 1;
+  repeated string references = 2;
+  string image_id = 3;                     // Id on this node (differs across image stores)
+  bool loaded = 4;
+  MigrationFailure failure = 5;
+}
+
+message ImageImportResult {
+  MigrationFailure failure = 1;
+  repeated ImageImported images = 2;
+}
+
+// ---- network.address_probe (arrival node): do the fixed addresses still answer?
+
+message NetworkAddressProbeParams {
+  string network = 1;                      // an existing macvlan or ipvlan L2 network
+  repeated string ipv4 = 2;                // at most 64
+  uint32 timeout_s = 3;                    // 0 = 2 min
+}
+
+message AddressProbeAnswer {
+  string ipv4 = 1;
+  bool answered = 2;                       // someone answers ARP for it: red
+  string mac = 3;                          // the answering MAC, when answered
+}
+
+message NetworkAddressProbeResult {
+  MigrationFailure failure = 1;
+  repeated AddressProbeAnswer answers = 2;
+}
+
+// ---- stack.remove (old node at phase D; arrival node after a rollback, a return, or for leftovers)
+
+message StackRemoveParams {
+  // With a key: the stack must be held by hold_operation_id (RELOCATE) with nothing running; its
+  // containers are removed. Without a key: only volumes and networks below (leftovers).
+  string stack_key = 1;
+  string stack_id = 2;                     // logs only
+  string hold_operation_id = 3;
+  repeated string volumes = 4;             // of the stack, or labelled io.ferryway.migration=<migration_id>
+  repeated string networks = 5;            // removed only when no container is attached
+  bool remove_project_networks = 6;        // the key's own Compose networks
+  string migration_id = 7;
+  uint32 timeout_s = 8;                    // 0 = 10 min
+}
+
+enum RemovedState {
+  REMOVED_STATE_UNSPECIFIED = 0;
+  REMOVED_STATE_REMOVED = 1;
+  REMOVED_STATE_ALREADY_GONE = 2;
+  REMOVED_STATE_KEPT = 3;                  // reason says why
+}
+
+message RemovedObject {
+  string kind = 1;                         // container | volume | network
+  string name = 2;
+  RemovedState state = 3;
+  // in_use_outside | outside_stack | attached | not_labelled | not_held | remove_failed (Docker
+  // refused: the operation is FAILED after the other objects, and can be repeated)
+  string reason = 4;
+}
+
+message StackRemoveResult {
+  MigrationFailure failure = 1;
+  repeated RemovedObject objects = 2;
+  bool hold_released = 3;                  // the relocate hold was pruned
 }

@@ -270,6 +270,7 @@ API_AREAS = {
     "api/nodes.py": "nodes",
     "nodes/": "nodes",
     "api/portainer.py": "portainer",
+    "api/portainer_backups.py": "portainer",
     "portainer/": "portainer",
     "api/stacks.py": "stacks",
     "definitions/": "stacks",
@@ -288,6 +289,8 @@ API_AREAS = {
     "maintenance/": "maintenance",
     "api/restores.py": "restores",
     "restores/": "restores",
+    "api/migrations.py": "migration",
+    "migration/": "migration",
 }
 # (module, function) that builds a domain error with a code computed elsewhere: where the code
 # comes from (``_passed_codes`` reads it). A place that no longer passes a code on fails the walk.
@@ -298,6 +301,7 @@ PASSED_ON: dict[tuple[str, str], str] = {
         "what maintenance/service.py old_copies_destination_problem returns"
     ),
     ("auth/flow.py", "_refuse"): "the fifth argument of its calls",
+    ("migration/service.py", "_check_gate"): "what migration/checks.py verdict returns",
     ("recovery/restore.py", "_error_from"): "the constructions of LocationError and CatalogError",
 }
 
@@ -309,6 +313,7 @@ def _passed_codes(by_rel: dict[str, ast.Module], values: "_Values") -> dict[str,
     for area, rel, name in (
         ("maintenance", "maintenance/plan.py", "protected_reason"),
         ("old_copies", "maintenance/service.py", "old_copies_destination_problem"),
+        ("migration", "migration/checks.py", "verdict"),
     ):
         for fn in _functions(by_rel[rel], name):
             found[area] += _returned(fn, values)

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -529,16 +530,19 @@ func (f *fakeOps) PushInventory(_ context.Context, send func(*agentv1.Frame) err
 	_ = send(&agentv1.Frame{Body: &agentv1.Frame_Inventory{Inventory: &agentv1.Inventory{InventoryId: "inv-1", ChunkCount: 1}}})
 }
 
+func (f *fakeOps) OperationTypes() []string { return []string{"inventory", "migration.check"} }
+
 func TestOperationsRouted(t *testing.T) {
 	done, finish := doneOnce()
 	ops := &fakeOps{}
+	var hello *agentv1.Hello
 	var pushed, accepted *agentv1.Frame
 	fc := newFakeCentral(t, time.Now().Add(-time.Hour), time.Now().Add(24*time.Hour), func(i int, p *peer) {
 		if i > 0 {
 			finish()
 			return
 		}
-		p.read() // Hello
+		hello = p.read().GetHello()
 		p.welcome()
 		// Unsolicited inventory after Resync.
 		pushed = p.readUntil(func(f *agentv1.Frame) bool { return f.GetInventory() != nil })
@@ -553,6 +557,10 @@ func TestOperationsRouted(t *testing.T) {
 	c.o.Ops = ops
 	c.o.InventoryInterval = 100 * time.Millisecond
 	runUntil(t, c, done)
+	// Phase 2 (P3): the operation types travel in Hello.
+	if !slices.Equal(hello.GetOperationTypes(), []string{"inventory", "migration.check"}) {
+		t.Fatalf("hello types %v", hello.GetOperationTypes())
+	}
 	if pushed.GetInventory().GetInventoryId() != "inv-1" || accepted.GetOperationAccepted().GetOperationId() != "op-7" {
 		t.Fatalf("pushed %v accepted %v", pushed, accepted)
 	}

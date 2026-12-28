@@ -50,6 +50,8 @@ class EventId(enum.StrEnum):
     STACK_RUNNING_ON_TWO_NODES = "stack_running_on_two_nodes"
     RESTORE_DATA_FAILED = "restore_data_failed"
     CATALOG_COPY_FAILED = "catalog_copy_failed"
+    PORTAINER_BACKUP_FAILED = "portainer_backup_failed"
+    PORTAINER_STACK_ELSEWHERE = "portainer_stack_elsewhere"
     RECOVERY_HOLD = "recovery_hold"
     COPY_INCOMPLETE = "copy_incomplete"
     DESTINATION_ALMOST_FULL = "destination_almost_full"
@@ -57,6 +59,7 @@ class EventId(enum.StrEnum):
     FAILED_LOGINS = "failed_logins"
     AGENT_OUTDATED = "agent_outdated"
     MIGRATION_WAITING = "migration_waiting"
+    MIGRATION_ROLLED_BACK = "migration_rolled_back"
     ROUND_SUMMARY = "round_summary"
 
 
@@ -88,6 +91,9 @@ _TABLE = (
     # Not in the specification's table (stage 11 catalog copy): severity chosen by the
     # integration, high like a failed backup (the catalog is what a recovery starts from).
     Event(EventId.CATALOG_COPY_FAILED, Severity.HIGH),
+    # Not in the specification's table (phase 2 Portainer design, Part 2, owner question 10): no
+    # good copy of a Portainer instance's configuration was made. High, like a stack's backup.
+    Event(EventId.PORTAINER_BACKUP_FAILED, Severity.HIGH),
     # Not in the specification's table (owner decision of 11 Dec, stage 11 Resolved 22): a
     # central rebuilt from the catalog keeps rounds and clean-up suspended until an
     # administrator confirms that the old central is off. High: nothing is backed up meanwhile.
@@ -101,10 +107,16 @@ _TABLE = (
     # partly restored data. High and lasting; a later in-place or full-stack restore of the
     # stack that succeeds closes it.
     Event(EventId.RESTORE_DATA_FAILED, Severity.HIGH),
+    # Not in the specification's table (phase 2, owner question 18): a migration's switch
+    # failed and the stack runs on its old node again. High and one-shot.
+    Event(EventId.MIGRATION_ROLLED_BACK, Severity.HIGH, Kind.ONE_SHOT),
     Event(EventId.COPY_INCOMPLETE, Severity.MEDIUM),
     Event(EventId.DESTINATION_ALMOST_FULL, Severity.MEDIUM),
     Event(EventId.CERTIFICATE_NOT_RENEWED, Severity.MEDIUM),
     Event(EventId.FAILED_LOGINS, Severity.MEDIUM),
+    # Not in the specification's table (phase 2 Portainer design, 2.3): Portainer, after a restore
+    # of its configuration, has a stack on the node it left. Starting it there would run it twice.
+    Event(EventId.PORTAINER_STACK_ELSEWHERE, Severity.MEDIUM),
     Event(EventId.AGENT_OUTDATED, Severity.LOW),
     Event(EventId.MIGRATION_WAITING, Severity.LOW),
     Event(EventId.ROUND_SUMMARY, Severity.INFO, Kind.ONE_SHOT),

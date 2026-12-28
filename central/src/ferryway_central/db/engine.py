@@ -50,8 +50,10 @@ password hashes, encrypted secrets or token hashes, and errors end up in logs.
 
 import asyncio
 import contextlib
+import logging
 import sqlite3
 import threading
+import time
 import weakref
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -67,6 +69,8 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import ConnectionPoolEntry
 from sqlalchemy.util import await_only
+
+log = logging.getLogger(__name__)
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
 SQLITE_READ_ONLY = "ferryway_sqlite_read_only"
@@ -149,6 +153,7 @@ class _WriteGate:
             weakref.WeakKeyDictionary()
         )
         self._guard = threading.Lock()
+        self._holder: tuple[str, float] | None = None
 
     def lock(self, loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
         with self._guard:
@@ -167,10 +172,21 @@ class _WriteGate:
         try:
             await_only(asyncio.wait_for(lock.acquire(), timeout))
         except TimeoutError:
-            # As SQLite itself would answer after its busy timeout.
+            # As SQLite itself would answer after its busy timeout. That answer does not tell
+            # who kept the database: a line in the log does.
+            if self._holder is not None:
+                who, since = self._holder
+                log.warning(
+                    "a write transaction waited %.1f s and gave up: the current one, of %s, "
+                    "has been open for %.1f s",
+                    timeout,
+                    who,
+                    time.monotonic() - since,
+                )
             raise exc.OperationalError(
                 "BEGIN IMMEDIATE", None, sqlite3.OperationalError("database is locked")
             ) from None
+        self._holder = (_task_name(), time.monotonic())
         info = conn.info
         info[_GATE_HELD] = (loop, lock)
         try:
@@ -178,6 +194,13 @@ class _WriteGate:
         except BaseException:
             _release(info)
             raise
+
+
+def _task_name() -> str:
+    """The function the current task runs: a name in the code, no data."""
+    task = asyncio.current_task()
+    coro = task.get_coro() if task is not None else None
+    return getattr(coro, "__qualname__", None) or "an unnamed task"
 
 
 def _release(info: dict[Any, Any]) -> None:

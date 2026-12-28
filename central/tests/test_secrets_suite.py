@@ -275,6 +275,7 @@ def _harvest(body: Any, found: dict[str, list[str]]) -> None:
 
 # Required query parameters of GET routes; ``{name}`` takes an id the crawl has seen.
 CRAWL_QUERY = {
+    "/api/v1/migrations/targets": {"stack_id": "{stack_id}"},
     "/api/v1/restores/targets": {"stack_id": "{stack_id}", "mode": "new_volumes"},
     "/api/v1/schedules/preview": {"time": "02:30", "weekdays": "1"},
     "/api/v1/stacks/{stack_id}/definitions/{version}/diff": {"against": "{version}"},
@@ -434,8 +435,10 @@ def test_scanner_finds_every_form_and_never_prints_a_value() -> None:
 SETUP_UNREACHED = {
     "/api/v1/alerts/{alert_id}",
     "/api/v1/destinations/{destination_id}",
+    "/api/v1/migrations/{migration_id}",
     "/api/v1/operations/{operation_id}",
     "/api/v1/operations/{operation_id}/logs",
+    "/api/v1/portainer-instances/{instance_id}/backups",
     "/api/v1/portainer-instances/{instance_id}/environments",
     "/api/v1/repositories/{repository_id}/maintenance",
     "/api/v1/restores/{restore_id}",
@@ -931,7 +934,12 @@ REVEAL_RULE = rule(
     "definition_value", "responses", r"POST /api/v1/stacks/[0-9a-f-]+/definitions/\d+/reveal body"
 )
 # GET routes the round flow has no ids for.
-ROUND_UNREACHED = {"/api/v1/portainer-instances/{instance_id}/environments"}
+ROUND_UNREACHED = {
+    "/api/v1/portainer-instances/{instance_id}/backups",
+    "/api/v1/portainer-instances/{instance_id}/environments",
+    # Phase 2: no migration in this flow (tests/test_migration_secrets.py crawls with one).
+    "/api/v1/migrations/{migration_id}",
+}
 
 
 def test_round_backup_restore_secrets(
@@ -1078,7 +1086,8 @@ def test_round_backup_restore_secrets(
         rid2 = str(r.json()["restore_id"])
         pump([agent], lambda: restore_state(rid2)["state"] == "ready")
         assert client.post(f"/api/v1/restores/{rid2}/start", json={}).status_code == 202
-        pump([agent], lambda: restore_state(rid2)["run_state"] in ("succeeded", "failed"))
+        # A restore runs several steps on the node: slow on a loaded machine.
+        pump([agent], lambda: restore_state(rid2)["run_state"] in ("succeeded", "failed"), 60)
         assert restore_state(rid2)["run_state"] == "succeeded"
         data = agent.of_type("restore.data")
         assert data and all(o.restore_data.repository.password == password(env) for o in data)

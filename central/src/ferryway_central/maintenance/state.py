@@ -17,6 +17,7 @@ from ferryway_central.runtime import Runtime
 
 REPOSITORY_PREFIX = "repository:"
 CATALOG_PREFIX = "catalog:"
+PORTAINER_PREFIX = "portainer:"
 
 
 def repository_target(repository_id: UUID) -> str:
@@ -25,6 +26,12 @@ def repository_target(repository_id: UUID) -> str:
 
 def catalog_target(destination_id: UUID) -> str:
     return f"{CATALOG_PREFIX}{destination_id}"
+
+
+def portainer_target(instance_id: UUID, destination_id: UUID) -> str:
+    """The configuration backups of a Portainer instance on a destination (without the ids'
+    dashes: the column holds 80 characters)."""
+    return f"{PORTAINER_PREFIX}{instance_id.hex}:{destination_id.hex}"
 
 
 async def check_state(

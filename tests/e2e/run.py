@@ -9,9 +9,12 @@ repository mounted at its host path. Modes:
   agent installation through Portainer, Portainer stack definition, leak checks; then the
   backup (``backup.py``): acceptance tests P3 (data part), P4 (manual part), P5 to P9; the
   rounds (``rounds.py``): P4 (scheduled part), P10, P11; the restore (``restore.py``): P12,
-  P13; the recovery (``recovery.py``): P15, P16, P17 stores. ``FW_E2E_PART=stage4`` skips the
-  stage 3 checks, ``FW_E2E_PART=backup`` stages 3 and 4, ``rounds``, ``restore`` and
-  ``recovery`` also run only that part of the backup test (development only).
+  P13; the migration (``migration.py``): the phase 2 proofs M1 to M8; the backup of
+  Portainer's configuration (``portainer_backup.py``): PC1 to PC4; the recovery
+  (``recovery.py``): P15, P16, P17 stores. ``FW_E2E_PART=stage4`` skips the stage 3 checks,
+  ``FW_E2E_PART=backup`` stages 3 and 4, ``rounds``, ``restore``, ``migration``,
+  ``routes``, ``portainer-backup`` and ``recovery`` also run only that part
+  of the backup test (development only).
   ``FW_E2E_PART=portainer`` runs the Portainer parts only: stage 4 without the stage 3 checks,
   then the backup setup and the restore (P1 through Portainer, P13 with and without it); with
   ``FW_PORTAINER_VERSION`` it checks one supported Portainer line (``fwportainer.py``).
@@ -39,6 +42,7 @@ from typing import Any
 
 import backup
 import stage4
+import upgrade
 from fwe2e import (
     ADMIN_USER,
     AGENT_HOST,
@@ -58,7 +62,15 @@ from fwe2e import (
 APP_URL = "http://central.example.test:8080"
 STEP_UP = "X-Ferryway-Totp"
 # FW_E2E_PART values that skip stages 3 and 4
-BACKUP_PARTS = ("backup", "rounds", "restore", "recovery")
+BACKUP_PARTS = (
+    "backup",
+    "rounds",
+    "restore",
+    "migration",
+    "routes",
+    "portainer-backup",
+    "recovery",
+)
 
 
 def complete_setup(api: Api, code: str, password: str, secrets: list[str]) -> tuple[Totp, str, str]:
@@ -253,6 +265,16 @@ def test_api(stack: Stack) -> None:
     log(f"backup checks took {time.monotonic() - t0:.0f}s")
 
 
+def test_upgrade(stack: Stack, new: tuple[str, str]) -> None:
+    api = Api(APP_URL)
+    password = new_password()
+    secrets = [password]
+    totp, _fingerprint, master_key = complete_setup(api, stack.setup_code(), password, secrets)
+    login(api, password, totp)
+    ctx = backup.Ctx(stack, api, totp, master_key, lambda: login(api, password, totp), secrets)
+    upgrade.test_upgrade(ctx, *new)
+
+
 def test_stage3(
     stack: Stack, api: Api, totp: Totp, ca_fingerprint: str, secrets: list[str]
 ) -> dict[str, Any]:
@@ -432,12 +454,15 @@ def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else "api"
     stack = Stack(project=env("FW_PROJECT"), runner=os.environ.get("FW_RUNNER"))
     ok = False
+    new = upgrade.old_version() if mode == "upgrade" else ("", "")
     try:
         stack.up()
         if mode == "api":
             test_api(stack)
         elif mode == "ui":
             test_ui(stack)
+        elif mode == "upgrade":
+            test_upgrade(stack, new)
         else:
             raise SystemExit(f"unknown mode {mode}")
         ok = True
@@ -447,6 +472,7 @@ def main() -> int:
             traceback.print_exc()
         stack.dump_logs()
     finally:
+        stack.report_central()
         stack.down()
     log("PASSED" if ok else "FAILED")
     return 0 if ok else 1

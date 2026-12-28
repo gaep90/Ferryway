@@ -114,6 +114,10 @@ class FakeAccess:
     async def catalog(self, destination_id: UUID) -> AsyncIterator[mr.Command]:
         yield self._command(f"catalog-{destination_id}")
 
+    @asynccontextmanager
+    async def portainer(self, instance_id: UUID, destination_id: UUID) -> AsyncIterator[mr.Command]:
+        yield self._command(f"portainer-{instance_id}-{destination_id}")
+
 
 class LocalAccess:
     """Real restic on local repositories under ``root`` (``repos/<id>``, ``catalog-<id>``)."""
@@ -136,6 +140,10 @@ class LocalAccess:
     @asynccontextmanager
     async def catalog(self, destination_id: UUID) -> AsyncIterator[mr.Command]:
         yield self.command(self.root / f"catalog-{destination_id}")
+
+    @asynccontextmanager
+    async def portainer(self, instance_id: UUID, destination_id: UUID) -> AsyncIterator[mr.Command]:
+        yield self.command(self.root / f"portainer-{instance_id}-{destination_id}")
 
 
 @dataclass

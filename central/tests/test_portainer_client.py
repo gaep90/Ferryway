@@ -3,6 +3,7 @@ against a real loopback TLS server, and the agent install builder."""
 
 import asyncio
 import datetime as dt
+import hashlib
 import shlex
 import ssl
 from collections.abc import AsyncIterator
@@ -10,6 +11,7 @@ from dataclasses import dataclass
 from ipaddress import IPv4Address
 from pathlib import Path
 
+import httpx2 as httpx
 import pytest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -17,8 +19,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from ferryway_central.nodes import commands
-from ferryway_central.portainer import install
+from ferryway_central.portainer import archive, install
 from ferryway_central.portainer.client import (
+    BackupWindow,
     PortainerClient,
     PortainerError,
     check_url,
@@ -71,6 +74,24 @@ async def test_wrong_key_and_unreachable() -> None:
             await c.version()
     assert err.value.code == "unreachable"
     assert PORTAINER_KEY not in str(err.value)
+
+
+async def test_only_portainers_own_404_says_that_something_is_gone() -> None:
+    """A reverse proxy answers 404 by itself while Portainer restarts."""
+    fake = FakePortainer.with_node()
+    async with client(fake) as c:
+        with pytest.raises(PortainerError) as err:
+            await c.raw_stack(4711)
+    assert err.value.code == "not_found"
+    for body in ({"text": "404 page not found"}, {"json": ["x"]}, {"json": {"error": "x"}}):
+        answer = httpx.Response(404, **body)  # type: ignore[arg-type]
+        fake.handle = lambda _r, a=answer: a  # type: ignore[method-assign,misc]
+        async with client(fake) as c:
+            with pytest.raises(PortainerError) as err:
+                await c.raw_stack(4711)
+            assert err.value.code == "unreachable", body
+            with pytest.raises(PortainerError):
+                await c.delete_stack(4711, 1)
 
 
 @pytest.mark.parametrize("version", ["2.45.5", "2.39.9"])
@@ -383,3 +404,100 @@ async def test_presented_certificate(tls: tuple[str, str, TlsServer, Path]) -> N
     assert "localhost" in info.san and "0.0.0.0" in info.san  # noqa: S104
     assert len(info.sha256) == 64
     assert seen.requests == []
+
+
+# --- configuration backup ------------------------------------------------------------------------
+
+ARCHIVE_PASSWORD = "p" * 43
+WAIT = dt.timedelta(minutes=10)
+
+
+async def test_download_backup_writes_the_archive_as_it_comes(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node()
+    path = tmp_path / "archive"
+    async with client(fake) as c:
+        with path.open("wb") as to:
+            size, digest = await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+    sent = fake.backup.archive
+    assert path.read_bytes() == sent
+    assert (size, digest) == (len(sent), hashlib.sha256(sent).hexdigest())
+    archive.check(path, ARCHIVE_PASSWORD)
+
+
+@pytest.mark.parametrize(
+    ("mode", "code"),
+    [("cut", "unreachable"), ("401", "key_refused"), ("408", "timeout"), ("500", "http_500")],
+)
+async def test_download_backup_failures(tmp_path: Path, mode: str, code: str) -> None:
+    fake = FakePortainer.with_node()
+    fake.backup.backup_modes = [mode]
+    async with client(fake) as c:
+        with (tmp_path / "archive").open("wb") as to, pytest.raises(PortainerError) as err:
+            await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+    assert err.value.code == code
+    assert ARCHIVE_PASSWORD not in str(err.value)
+
+
+async def test_download_backup_stops_at_the_limit(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node()
+    path = tmp_path / "archive"
+    async with client(fake) as c:
+        with path.open("wb") as to, pytest.raises(PortainerError) as err:
+            await c.download_backup(ARCHIVE_PASSWORD, to, limit=100, wait=WAIT)
+    assert err.value.code == "archive_too_large"
+    assert path.stat().st_size <= 100
+
+
+# --- reads during a backup (2.39 closes its database) --------------------------------------------
+
+
+async def test_a_read_refused_during_a_backup_is_asked_again_after_it(tmp_path: Path) -> None:
+    fake = FakePortainer.with_node("2.39.9")
+    fake.closes_database = True
+    gate = fake.backup.backup_gate = asyncio.Event()
+    window = BackupWindow()
+
+    async def backup() -> None:
+        with window.open(), (tmp_path / "archive").open("wb") as to:
+            async with client(fake) as c:
+                await c.download_backup(ARCHIVE_PASSWORD, to, limit=10**6, wait=WAIT)
+
+    running = asyncio.create_task(backup())
+    while not fake.backup.backup_running:
+        await asyncio.sleep(0)
+    async with PortainerClient(URL, PORTAINER_KEY, transport=fake.transport(), backups=window) as c:
+        read = asyncio.create_task(c.environments())
+        while ("GET", "/api/endpoints") not in fake.requests:
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.01)
+        assert not read.done()
+        gate.set()
+        assert len(await read) == 4
+        await running
+        # With no backup around, a refusal is a refusal at once.
+        fake.key = "ptr_another"
+        before = len(fake.requests)
+        with pytest.raises(PortainerError) as err:
+            await c.environments()
+        assert err.value.code == "key_refused" and len(fake.requests) == before + 1
+
+
+async def test_a_refusal_that_arrives_as_the_backup_ends_is_asked_again() -> None:
+    """The overlap counts, not whether a backup runs when the answer arrives."""
+    fake = FakePortainer.with_node("2.39.9")
+    window = BackupWindow()
+    calls = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            with window.open():  # began and ended while the read was on its way
+                return httpx.Response(500, json={"message": "database not open"})
+        answer: httpx.Response = fake.handle(request)
+        return answer
+
+    transport = httpx.MockTransport(handle)
+    async with PortainerClient(URL, PORTAINER_KEY, transport=transport, backups=window) as c:
+        assert len(await c.environments()) == 4
+    assert calls == 2

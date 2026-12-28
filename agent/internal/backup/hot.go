@@ -32,6 +32,17 @@ const (
 	fullCheckFailed  = "check_failed"
 )
 
+// fullCheckOf is why the copy the parameters ask for reads every file, "" when it has a parent.
+func fullCheckOf(p *agentv1.BackupParams) string {
+	switch {
+	case p.GetFullCheck():
+		return fullOption
+	case p.GetParentSnapshotId() == "":
+		return fullFirstCopy
+	}
+	return ""
+}
+
 // maxCompared bounds the files compared one by one between the two snapshots; above it
 // the second pass reads everything.
 const maxCompared = 1_000_000
@@ -64,23 +75,31 @@ func (e *Executor) hotPass(r *run) (agentv1.BackupFailure, string) {
 	r.entry.Hot = p.rec
 	e.logf(r, agentv1.LogLevel_LOG_LEVEL_INFO, "first pass done with the stack running: snapshot %s", p.rec.SnapshotID[:min(12, len(p.rec.SnapshotID))])
 	if r.entry.FullCheck == "" {
-		hidden, err := e.hiddenChange(r, r.p.GetParentSnapshotId(), p.rec.SnapshotID)
+		found := e.compareWithParent(r, p.rec.SnapshotID)
 		if c := cause(r); c != nil {
 			f, detail = abortFailure(c)
 			e.step(r, StepHot, StepFailed, detail)
 			return f, detail
 		}
-		switch {
-		case err != nil:
-			r.entry.FullCheck = fullCheckFailed
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "comparison with the last copy failed (%s): every file is read again after the stop", short(err))
-		case hidden:
-			r.entry.FullCheck = fullHiddenChange
-			e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "a file changed without a new date, size or inode: every file is read again after the stop")
-		}
+		r.entry.FullCheck = found
 	}
 	e.step(r, StepHot, StepDone, "")
 	return 0, ""
+}
+
+// compareWithParent is why every file must be read again after the stop, from what the pass with
+// the stack running (snapshot hot) read; "" when the parent can be trusted.
+func (e *Executor) compareWithParent(r *run, hot string) string {
+	hidden, err := e.hiddenChange(r, r.p.GetParentSnapshotId(), hot)
+	switch {
+	case err != nil:
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "comparison with the last copy failed (%s): every file is read again after the stop", short(err))
+		return fullCheckFailed
+	case hidden:
+		e.logf(r, agentv1.LogLevel_LOG_LEVEL_WARN, "a file changed without a new date, size or inode: every file is read again after the stop")
+		return fullHiddenChange
+	}
+	return ""
 }
 
 type digest [16]byte
@@ -208,8 +227,11 @@ func (e *Executor) query(r *run, suffix string, args []string, line func([]byte)
 // central, the retention and the restore only know those snapshots as copies.
 func (e *Executor) backupArgs(r *run, kind string) []string {
 	node := e.NodeID()
-	tags := strings.Join([]string{"fw-stack=" + r.p.GetStackId(), "fw-op=" + r.id, "fw-kind=" + kind, "fw-node=" + node}, ",")
-	return []string{"backup", "--json", "--host", node, "--tag", tags}
+	tags := []string{"fw-stack=" + r.p.GetStackId(), "fw-op=" + r.id, "fw-kind=" + kind, "fw-node=" + node}
+	if r.mig != nil {
+		tags = append(tags, r.mig.extraTags()...)
+	}
+	return []string{"backup", "--json", "--host", node, "--tag", strings.Join(tags, ",")}
 }
 
 // pass is how one restic backup ended.

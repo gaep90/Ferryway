@@ -1192,6 +1192,594 @@ func (StackStartMode) EnumDescriptor() ([]byte, []int) {
 	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{18}
 }
 
+// Why a phase 2 operation failed as a whole (per-item outcomes are in the typed results).
+type MigrationFailure int32
+
+const (
+	MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED           MigrationFailure = 0
+	MigrationFailure_MIGRATION_FAILURE_NONE                  MigrationFailure = 1
+	MigrationFailure_MIGRATION_FAILURE_DOCKER                MigrationFailure = 2  // an Engine call failed (class only)
+	MigrationFailure_MIGRATION_FAILURE_HELPER                MigrationFailure = 3  // the service container could not be created or run
+	MigrationFailure_MIGRATION_FAILURE_STACK_UNKNOWN         MigrationFailure = 4  // no container of that key on the node
+	MigrationFailure_MIGRATION_FAILURE_STACK_HELD            MigrationFailure = 5  // migration.copy HOT on a held stack
+	MigrationFailure_MIGRATION_FAILURE_HOLD_MISSING          MigrationFailure = 6  // hold_operation_id is not the active RELOCATE hold of the key
+	MigrationFailure_MIGRATION_FAILURE_RUNNING               MigrationFailure = 7  // a container of the key runs (FINAL copy, stack.remove)
+	MigrationFailure_MIGRATION_FAILURE_STARTED_DURING_COPY   MigrationFailure = 8  // FINAL: a container started while restic ran
+	MigrationFailure_MIGRATION_FAILURE_COPY                  MigrationFailure = 9  // MigrationCopyResult.copy.failure says why
+	MigrationFailure_MIGRATION_FAILURE_REPOSITORY            MigrationFailure = 10 // missing, wrong password, unreachable
+	MigrationFailure_MIGRATION_FAILURE_RESTIC                MigrationFailure = 11 // restic failed: its message is in the agent's log
+	MigrationFailure_MIGRATION_FAILURE_IMAGE_MISSING         MigrationFailure = 12 // reference not on the node
+	MigrationFailure_MIGRATION_FAILURE_NOT_IN_STACK          MigrationFailure = 13 // reference is not Config.Image of a container of the stack
+	MigrationFailure_MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY MigrationFailure = 14 // the reference names another image than the containers run
+	MigrationFailure_MIGRATION_FAILURE_STREAM                MigrationFailure = 15 // the Engine's image stream failed or was cut
+	MigrationFailure_MIGRATION_FAILURE_UNEXPECTED_TAG        MigrationFailure = 16 // the tar would apply a name not in the expected references
+	MigrationFailure_MIGRATION_FAILURE_TAG_EXISTS            MigrationFailure = 17 // a reference names another image here (replace_tag not set)
+	MigrationFailure_MIGRATION_FAILURE_TAG_IN_USE            MigrationFailure = 18 // ...and a container uses it: never replaced
+	MigrationFailure_MIGRATION_FAILURE_IMAGE_CORRUPT         MigrationFailure = 19 // byte count or sha256 differs, or the tar's names are unreadable or missing
+	MigrationFailure_MIGRATION_FAILURE_LOAD                  MigrationFailure = 20 // the Engine's load stream reported an error
+	MigrationFailure_MIGRATION_FAILURE_NETWORK_MISSING       MigrationFailure = 21
+	MigrationFailure_MIGRATION_FAILURE_NOT_PROBEABLE         MigrationFailure = 22 // ipvlan L3 or IPv6 only: no ARP probe possible
+	MigrationFailure_MIGRATION_FAILURE_CANCELLED             MigrationFailure = 23
+	MigrationFailure_MIGRATION_FAILURE_TIMED_OUT             MigrationFailure = 24
+	MigrationFailure_MIGRATION_FAILURE_JOURNAL               MigrationFailure = 25 // journal not written: nothing changed
+	MigrationFailure_MIGRATION_FAILURE_HOST_VIEW             MigrationFailure = 26 // migration.check: the probe could not run at all
+	// image.export of "name@sha256:...": the tar would carry no name, so the arrival node could not
+	// create the stack from it. The image can only be pulled there. (STREAM from an older agent.)
+	MigrationFailure_MIGRATION_FAILURE_BY_DIGEST MigrationFailure = 27
+)
+
+// Enum value maps for MigrationFailure.
+var (
+	MigrationFailure_name = map[int32]string{
+		0:  "MIGRATION_FAILURE_UNSPECIFIED",
+		1:  "MIGRATION_FAILURE_NONE",
+		2:  "MIGRATION_FAILURE_DOCKER",
+		3:  "MIGRATION_FAILURE_HELPER",
+		4:  "MIGRATION_FAILURE_STACK_UNKNOWN",
+		5:  "MIGRATION_FAILURE_STACK_HELD",
+		6:  "MIGRATION_FAILURE_HOLD_MISSING",
+		7:  "MIGRATION_FAILURE_RUNNING",
+		8:  "MIGRATION_FAILURE_STARTED_DURING_COPY",
+		9:  "MIGRATION_FAILURE_COPY",
+		10: "MIGRATION_FAILURE_REPOSITORY",
+		11: "MIGRATION_FAILURE_RESTIC",
+		12: "MIGRATION_FAILURE_IMAGE_MISSING",
+		13: "MIGRATION_FAILURE_NOT_IN_STACK",
+		14: "MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY",
+		15: "MIGRATION_FAILURE_STREAM",
+		16: "MIGRATION_FAILURE_UNEXPECTED_TAG",
+		17: "MIGRATION_FAILURE_TAG_EXISTS",
+		18: "MIGRATION_FAILURE_TAG_IN_USE",
+		19: "MIGRATION_FAILURE_IMAGE_CORRUPT",
+		20: "MIGRATION_FAILURE_LOAD",
+		21: "MIGRATION_FAILURE_NETWORK_MISSING",
+		22: "MIGRATION_FAILURE_NOT_PROBEABLE",
+		23: "MIGRATION_FAILURE_CANCELLED",
+		24: "MIGRATION_FAILURE_TIMED_OUT",
+		25: "MIGRATION_FAILURE_JOURNAL",
+		26: "MIGRATION_FAILURE_HOST_VIEW",
+		27: "MIGRATION_FAILURE_BY_DIGEST",
+	}
+	MigrationFailure_value = map[string]int32{
+		"MIGRATION_FAILURE_UNSPECIFIED":           0,
+		"MIGRATION_FAILURE_NONE":                  1,
+		"MIGRATION_FAILURE_DOCKER":                2,
+		"MIGRATION_FAILURE_HELPER":                3,
+		"MIGRATION_FAILURE_STACK_UNKNOWN":         4,
+		"MIGRATION_FAILURE_STACK_HELD":            5,
+		"MIGRATION_FAILURE_HOLD_MISSING":          6,
+		"MIGRATION_FAILURE_RUNNING":               7,
+		"MIGRATION_FAILURE_STARTED_DURING_COPY":   8,
+		"MIGRATION_FAILURE_COPY":                  9,
+		"MIGRATION_FAILURE_REPOSITORY":            10,
+		"MIGRATION_FAILURE_RESTIC":                11,
+		"MIGRATION_FAILURE_IMAGE_MISSING":         12,
+		"MIGRATION_FAILURE_NOT_IN_STACK":          13,
+		"MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY": 14,
+		"MIGRATION_FAILURE_STREAM":                15,
+		"MIGRATION_FAILURE_UNEXPECTED_TAG":        16,
+		"MIGRATION_FAILURE_TAG_EXISTS":            17,
+		"MIGRATION_FAILURE_TAG_IN_USE":            18,
+		"MIGRATION_FAILURE_IMAGE_CORRUPT":         19,
+		"MIGRATION_FAILURE_LOAD":                  20,
+		"MIGRATION_FAILURE_NETWORK_MISSING":       21,
+		"MIGRATION_FAILURE_NOT_PROBEABLE":         22,
+		"MIGRATION_FAILURE_CANCELLED":             23,
+		"MIGRATION_FAILURE_TIMED_OUT":             24,
+		"MIGRATION_FAILURE_JOURNAL":               25,
+		"MIGRATION_FAILURE_HOST_VIEW":             26,
+		"MIGRATION_FAILURE_BY_DIGEST":             27,
+	}
+)
+
+func (x MigrationFailure) Enum() *MigrationFailure {
+	p := new(MigrationFailure)
+	*p = x
+	return p
+}
+
+func (x MigrationFailure) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationFailure) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[19].Descriptor()
+}
+
+func (MigrationFailure) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[19]
+}
+
+func (x MigrationFailure) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationFailure.Descriptor instead.
+func (MigrationFailure) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{19}
+}
+
+type MigrationPortHolder int32
+
+const (
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_UNSPECIFIED        MigrationPortHolder = 0
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_NONE               MigrationPortHolder = 1 // free
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_LISTENER           MigrationPortHolder = 2 // a host listener (/proc/1/net), Docker's proxy included
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_CONTAINER_RUNNING  MigrationPortHolder = 3 // PortBindings of a running container
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS MigrationPortHolder = 4 // stopped, policy always or on-failure: comes back at reboot
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_CONTAINER_STOPPED  MigrationPortHolder = 5 // stopped or created, any other policy
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_ADDRESS_MISSING    MigrationPortHolder = 6 // the specific host_ip is not an address of this node
+	MigrationPortHolder_MIGRATION_PORT_HOLDER_NOT_AVAILABLE      MigrationPortHolder = 7 // host listeners unreadable: never reported free
+)
+
+// Enum value maps for MigrationPortHolder.
+var (
+	MigrationPortHolder_name = map[int32]string{
+		0: "MIGRATION_PORT_HOLDER_UNSPECIFIED",
+		1: "MIGRATION_PORT_HOLDER_NONE",
+		2: "MIGRATION_PORT_HOLDER_LISTENER",
+		3: "MIGRATION_PORT_HOLDER_CONTAINER_RUNNING",
+		4: "MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS",
+		5: "MIGRATION_PORT_HOLDER_CONTAINER_STOPPED",
+		6: "MIGRATION_PORT_HOLDER_ADDRESS_MISSING",
+		7: "MIGRATION_PORT_HOLDER_NOT_AVAILABLE",
+	}
+	MigrationPortHolder_value = map[string]int32{
+		"MIGRATION_PORT_HOLDER_UNSPECIFIED":        0,
+		"MIGRATION_PORT_HOLDER_NONE":               1,
+		"MIGRATION_PORT_HOLDER_LISTENER":           2,
+		"MIGRATION_PORT_HOLDER_CONTAINER_RUNNING":  3,
+		"MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS": 4,
+		"MIGRATION_PORT_HOLDER_CONTAINER_STOPPED":  5,
+		"MIGRATION_PORT_HOLDER_ADDRESS_MISSING":    6,
+		"MIGRATION_PORT_HOLDER_NOT_AVAILABLE":      7,
+	}
+)
+
+func (x MigrationPortHolder) Enum() *MigrationPortHolder {
+	p := new(MigrationPortHolder)
+	*p = x
+	return p
+}
+
+func (x MigrationPortHolder) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationPortHolder) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[20].Descriptor()
+}
+
+func (MigrationPortHolder) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[20]
+}
+
+func (x MigrationPortHolder) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationPortHolder.Descriptor instead.
+func (MigrationPortHolder) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{20}
+}
+
+type MigrationNetworkStatus int32
+
+const (
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_UNSPECIFIED    MigrationNetworkStatus = 0
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_ABSENT         MigrationNetworkStatus = 1 // will be created
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_SAME           MigrationNetworkStatus = 2 // same name and settings: reused
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_LABELS_DIFFER  MigrationNetworkStatus = 3
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_CONFLICT       MigrationNetworkStatus = 4 // same name, other settings (differences)
+	MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP MigrationNetworkStatus = 5 // a pool overlaps another network's (overlaps_with)
+)
+
+// Enum value maps for MigrationNetworkStatus.
+var (
+	MigrationNetworkStatus_name = map[int32]string{
+		0: "MIGRATION_NETWORK_STATUS_UNSPECIFIED",
+		1: "MIGRATION_NETWORK_STATUS_ABSENT",
+		2: "MIGRATION_NETWORK_STATUS_SAME",
+		3: "MIGRATION_NETWORK_STATUS_LABELS_DIFFER",
+		4: "MIGRATION_NETWORK_STATUS_CONFLICT",
+		5: "MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP",
+	}
+	MigrationNetworkStatus_value = map[string]int32{
+		"MIGRATION_NETWORK_STATUS_UNSPECIFIED":    0,
+		"MIGRATION_NETWORK_STATUS_ABSENT":         1,
+		"MIGRATION_NETWORK_STATUS_SAME":           2,
+		"MIGRATION_NETWORK_STATUS_LABELS_DIFFER":  3,
+		"MIGRATION_NETWORK_STATUS_CONFLICT":       4,
+		"MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP": 5,
+	}
+)
+
+func (x MigrationNetworkStatus) Enum() *MigrationNetworkStatus {
+	p := new(MigrationNetworkStatus)
+	*p = x
+	return p
+}
+
+func (x MigrationNetworkStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationNetworkStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[21].Descriptor()
+}
+
+func (MigrationNetworkStatus) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[21]
+}
+
+func (x MigrationNetworkStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationNetworkStatus.Descriptor instead.
+func (MigrationNetworkStatus) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{21}
+}
+
+type MigrationParentStatus int32
+
+const (
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_UNSPECIFIED    MigrationParentStatus = 0
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_NOT_APPLICABLE MigrationParentStatus = 1 // not macvlan or ipvlan
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_PRESENT        MigrationParentStatus = 2
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_VLAN_CREATED   MigrationParentStatus = 3 // <base>.<vlan> with the base present: Docker creates it
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_MISSING        MigrationParentStatus = 4 // candidates in MigrationCheckResult.interfaces
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_BUSY           MigrationParentStatus = 5 // the other driver on this parent with a running container
+	MigrationParentStatus_MIGRATION_PARENT_STATUS_SHARED_IDLE    MigrationParentStatus = 6 // the other driver on this parent, no running container
+)
+
+// Enum value maps for MigrationParentStatus.
+var (
+	MigrationParentStatus_name = map[int32]string{
+		0: "MIGRATION_PARENT_STATUS_UNSPECIFIED",
+		1: "MIGRATION_PARENT_STATUS_NOT_APPLICABLE",
+		2: "MIGRATION_PARENT_STATUS_PRESENT",
+		3: "MIGRATION_PARENT_STATUS_VLAN_CREATED",
+		4: "MIGRATION_PARENT_STATUS_MISSING",
+		5: "MIGRATION_PARENT_STATUS_BUSY",
+		6: "MIGRATION_PARENT_STATUS_SHARED_IDLE",
+	}
+	MigrationParentStatus_value = map[string]int32{
+		"MIGRATION_PARENT_STATUS_UNSPECIFIED":    0,
+		"MIGRATION_PARENT_STATUS_NOT_APPLICABLE": 1,
+		"MIGRATION_PARENT_STATUS_PRESENT":        2,
+		"MIGRATION_PARENT_STATUS_VLAN_CREATED":   3,
+		"MIGRATION_PARENT_STATUS_MISSING":        4,
+		"MIGRATION_PARENT_STATUS_BUSY":           5,
+		"MIGRATION_PARENT_STATUS_SHARED_IDLE":    6,
+	}
+)
+
+func (x MigrationParentStatus) Enum() *MigrationParentStatus {
+	p := new(MigrationParentStatus)
+	*p = x
+	return p
+}
+
+func (x MigrationParentStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationParentStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[22].Descriptor()
+}
+
+func (MigrationParentStatus) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[22]
+}
+
+func (x MigrationParentStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationParentStatus.Descriptor instead.
+func (MigrationParentStatus) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{22}
+}
+
+type MigrationImageAvailability int32
+
+const (
+	MigrationImageAvailability_MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED          MigrationImageAvailability = 0
+	MigrationImageAvailability_MIGRATION_IMAGE_AVAILABILITY_PULLABLE             MigrationImageAvailability = 1 // /distribution answered 200
+	MigrationImageAvailability_MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE         MigrationImageAvailability = 2 // 401, 403 or 404
+	MigrationImageAvailability_MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE MigrationImageAvailability = 3 // 500 or a timeout
+)
+
+// Enum value maps for MigrationImageAvailability.
+var (
+	MigrationImageAvailability_name = map[int32]string{
+		0: "MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED",
+		1: "MIGRATION_IMAGE_AVAILABILITY_PULLABLE",
+		2: "MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE",
+		3: "MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE",
+	}
+	MigrationImageAvailability_value = map[string]int32{
+		"MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED":          0,
+		"MIGRATION_IMAGE_AVAILABILITY_PULLABLE":             1,
+		"MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE":         2,
+		"MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE": 3,
+	}
+)
+
+func (x MigrationImageAvailability) Enum() *MigrationImageAvailability {
+	p := new(MigrationImageAvailability)
+	*p = x
+	return p
+}
+
+func (x MigrationImageAvailability) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationImageAvailability) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[23].Descriptor()
+}
+
+func (MigrationImageAvailability) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[23]
+}
+
+func (x MigrationImageAvailability) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationImageAvailability.Descriptor instead.
+func (MigrationImageAvailability) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{23}
+}
+
+type MigrationPathStatus int32
+
+const (
+	MigrationPathStatus_MIGRATION_PATH_STATUS_UNSPECIFIED MigrationPathStatus = 0
+	MigrationPathStatus_MIGRATION_PATH_STATUS_ABSENT      MigrationPathStatus = 1
+	MigrationPathStatus_MIGRATION_PATH_STATUS_EMPTY       MigrationPathStatus = 2
+	MigrationPathStatus_MIGRATION_PATH_STATUS_NON_EMPTY   MigrationPathStatus = 3
+	MigrationPathStatus_MIGRATION_PATH_STATUS_OWN         MigrationPathStatus = 4 // non-empty, listed in own_paths
+	MigrationPathStatus_MIGRATION_PATH_STATUS_FILE        MigrationPathStatus = 5 // a file, not a folder
+	MigrationPathStatus_MIGRATION_PATH_STATUS_SYSTEM      MigrationPathStatus = 6 // on the fixed system list
+	MigrationPathStatus_MIGRATION_PATH_STATUS_UNSUPPORTED MigrationPathStatus = 7 // symlink, ':' in the path, protected path
+)
+
+// Enum value maps for MigrationPathStatus.
+var (
+	MigrationPathStatus_name = map[int32]string{
+		0: "MIGRATION_PATH_STATUS_UNSPECIFIED",
+		1: "MIGRATION_PATH_STATUS_ABSENT",
+		2: "MIGRATION_PATH_STATUS_EMPTY",
+		3: "MIGRATION_PATH_STATUS_NON_EMPTY",
+		4: "MIGRATION_PATH_STATUS_OWN",
+		5: "MIGRATION_PATH_STATUS_FILE",
+		6: "MIGRATION_PATH_STATUS_SYSTEM",
+		7: "MIGRATION_PATH_STATUS_UNSUPPORTED",
+	}
+	MigrationPathStatus_value = map[string]int32{
+		"MIGRATION_PATH_STATUS_UNSPECIFIED": 0,
+		"MIGRATION_PATH_STATUS_ABSENT":      1,
+		"MIGRATION_PATH_STATUS_EMPTY":       2,
+		"MIGRATION_PATH_STATUS_NON_EMPTY":   3,
+		"MIGRATION_PATH_STATUS_OWN":         4,
+		"MIGRATION_PATH_STATUS_FILE":        5,
+		"MIGRATION_PATH_STATUS_SYSTEM":      6,
+		"MIGRATION_PATH_STATUS_UNSUPPORTED": 7,
+	}
+)
+
+func (x MigrationPathStatus) Enum() *MigrationPathStatus {
+	p := new(MigrationPathStatus)
+	*p = x
+	return p
+}
+
+func (x MigrationPathStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationPathStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[24].Descriptor()
+}
+
+func (MigrationPathStatus) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[24]
+}
+
+func (x MigrationPathStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationPathStatus.Descriptor instead.
+func (MigrationPathStatus) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{24}
+}
+
+type MigrationNameStatus int32
+
+const (
+	MigrationNameStatus_MIGRATION_NAME_STATUS_UNSPECIFIED      MigrationNameStatus = 0
+	MigrationNameStatus_MIGRATION_NAME_STATUS_FREE             MigrationNameStatus = 1
+	MigrationNameStatus_MIGRATION_NAME_STATUS_TAKEN            MigrationNameStatus = 2 // project key or container name in use
+	MigrationNameStatus_MIGRATION_NAME_STATUS_VOLUME_EMPTY     MigrationNameStatus = 3 // reusable (driver and options equal)
+	MigrationNameStatus_MIGRATION_NAME_STATUS_VOLUME_OWN       MigrationNameStatus = 4 // labelled by an own migration id: reusable, overwritten
+	MigrationNameStatus_MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY MigrationNameStatus = 5
+	MigrationNameStatus_MIGRATION_NAME_STATUS_VOLUME_DIFFERS   MigrationNameStatus = 6 // other driver or options
+)
+
+// Enum value maps for MigrationNameStatus.
+var (
+	MigrationNameStatus_name = map[int32]string{
+		0: "MIGRATION_NAME_STATUS_UNSPECIFIED",
+		1: "MIGRATION_NAME_STATUS_FREE",
+		2: "MIGRATION_NAME_STATUS_TAKEN",
+		3: "MIGRATION_NAME_STATUS_VOLUME_EMPTY",
+		4: "MIGRATION_NAME_STATUS_VOLUME_OWN",
+		5: "MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY",
+		6: "MIGRATION_NAME_STATUS_VOLUME_DIFFERS",
+	}
+	MigrationNameStatus_value = map[string]int32{
+		"MIGRATION_NAME_STATUS_UNSPECIFIED":      0,
+		"MIGRATION_NAME_STATUS_FREE":             1,
+		"MIGRATION_NAME_STATUS_TAKEN":            2,
+		"MIGRATION_NAME_STATUS_VOLUME_EMPTY":     3,
+		"MIGRATION_NAME_STATUS_VOLUME_OWN":       4,
+		"MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY": 5,
+		"MIGRATION_NAME_STATUS_VOLUME_DIFFERS":   6,
+	}
+)
+
+func (x MigrationNameStatus) Enum() *MigrationNameStatus {
+	p := new(MigrationNameStatus)
+	*p = x
+	return p
+}
+
+func (x MigrationNameStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationNameStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[25].Descriptor()
+}
+
+func (MigrationNameStatus) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[25]
+}
+
+func (x MigrationNameStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationNameStatus.Descriptor instead.
+func (MigrationNameStatus) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{25}
+}
+
+type MigrationCopyMode int32
+
+const (
+	MigrationCopyMode_MIGRATION_COPY_MODE_UNSPECIFIED MigrationCopyMode = 0
+	MigrationCopyMode_MIGRATION_COPY_MODE_HOT         MigrationCopyMode = 1 // stack running, refused when held; tags + fw-copy=precopy
+	MigrationCopyMode_MIGRATION_COPY_MODE_FINAL       MigrationCopyMode = 2 // stack held by hold_operation_id (RELOCATE) and stopped
+)
+
+// Enum value maps for MigrationCopyMode.
+var (
+	MigrationCopyMode_name = map[int32]string{
+		0: "MIGRATION_COPY_MODE_UNSPECIFIED",
+		1: "MIGRATION_COPY_MODE_HOT",
+		2: "MIGRATION_COPY_MODE_FINAL",
+	}
+	MigrationCopyMode_value = map[string]int32{
+		"MIGRATION_COPY_MODE_UNSPECIFIED": 0,
+		"MIGRATION_COPY_MODE_HOT":         1,
+		"MIGRATION_COPY_MODE_FINAL":       2,
+	}
+)
+
+func (x MigrationCopyMode) Enum() *MigrationCopyMode {
+	p := new(MigrationCopyMode)
+	*p = x
+	return p
+}
+
+func (x MigrationCopyMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (MigrationCopyMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[26].Descriptor()
+}
+
+func (MigrationCopyMode) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[26]
+}
+
+func (x MigrationCopyMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use MigrationCopyMode.Descriptor instead.
+func (MigrationCopyMode) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{26}
+}
+
+type RemovedState int32
+
+const (
+	RemovedState_REMOVED_STATE_UNSPECIFIED  RemovedState = 0
+	RemovedState_REMOVED_STATE_REMOVED      RemovedState = 1
+	RemovedState_REMOVED_STATE_ALREADY_GONE RemovedState = 2
+	RemovedState_REMOVED_STATE_KEPT         RemovedState = 3 // reason says why
+)
+
+// Enum value maps for RemovedState.
+var (
+	RemovedState_name = map[int32]string{
+		0: "REMOVED_STATE_UNSPECIFIED",
+		1: "REMOVED_STATE_REMOVED",
+		2: "REMOVED_STATE_ALREADY_GONE",
+		3: "REMOVED_STATE_KEPT",
+	}
+	RemovedState_value = map[string]int32{
+		"REMOVED_STATE_UNSPECIFIED":  0,
+		"REMOVED_STATE_REMOVED":      1,
+		"REMOVED_STATE_ALREADY_GONE": 2,
+		"REMOVED_STATE_KEPT":         3,
+	}
+)
+
+func (x RemovedState) Enum() *RemovedState {
+	p := new(RemovedState)
+	*p = x
+	return p
+}
+
+func (x RemovedState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (RemovedState) Descriptor() protoreflect.EnumDescriptor {
+	return file_ferryway_agent_v1_channel_proto_enumTypes[27].Descriptor()
+}
+
+func (RemovedState) Type() protoreflect.EnumType {
+	return &file_ferryway_agent_v1_channel_proto_enumTypes[27]
+}
+
+func (x RemovedState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use RemovedState.Descriptor instead.
+func (RemovedState) EnumDescriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{27}
+}
+
 // Envelope for every frame on the channel.
 type Frame struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1563,9 +2151,12 @@ type Hello struct {
 	// Docker API version negotiated by the agent's client.
 	DockerApiVersion string `protobuf:"bytes,6,opt,name=docker_api_version,json=dockerApiVersion,proto3" json:"docker_api_version,omitempty"`
 	// amd64 | arm64
-	Architecture  string `protobuf:"bytes,7,opt,name=architecture,proto3" json:"architecture,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Architecture string `protobuf:"bytes,7,opt,name=architecture,proto3" json:"architecture,omitempty"`
+	// Phase 2: the operation types this agent executes ("migration.check", ...). Empty from
+	// older agents; the central then treats the node as "agent too old for migration".
+	OperationTypes []string `protobuf:"bytes,8,rep,name=operation_types,json=operationTypes,proto3" json:"operation_types,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Hello) Reset() {
@@ -1645,6 +2236,13 @@ func (x *Hello) GetArchitecture() string {
 		return x.Architecture
 	}
 	return ""
+}
+
+func (x *Hello) GetOperationTypes() []string {
+	if x != nil {
+		return x.OperationTypes
+	}
+	return nil
 }
 
 // Every 30 seconds.
@@ -2259,6 +2857,13 @@ type OperationResult struct {
 	//	*OperationResult_StackStart
 	//	*OperationResult_RestoreDataCheck
 	//	*OperationResult_RestoreStackCheck
+	//	*OperationResult_MigrationSourceCheck
+	//	*OperationResult_MigrationCheck
+	//	*OperationResult_MigrationCopy
+	//	*OperationResult_ImageExport
+	//	*OperationResult_ImageImport
+	//	*OperationResult_NetworkAddressProbe
+	//	*OperationResult_StackRemove
 	TypedResult   isOperationResult_TypedResult `protobuf_oneof:"typed_result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2446,6 +3051,69 @@ func (x *OperationResult) GetRestoreStackCheck() *RestoreStackRecreateResult {
 	return nil
 }
 
+func (x *OperationResult) GetMigrationSourceCheck() *MigrationSourceCheckResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_MigrationSourceCheck); ok {
+			return x.MigrationSourceCheck
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetMigrationCheck() *MigrationCheckResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_MigrationCheck); ok {
+			return x.MigrationCheck
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetMigrationCopy() *MigrationCopyResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_MigrationCopy); ok {
+			return x.MigrationCopy
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetImageExport() *ImageExportResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_ImageExport); ok {
+			return x.ImageExport
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetImageImport() *ImageImportResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_ImageImport); ok {
+			return x.ImageImport
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetNetworkAddressProbe() *NetworkAddressProbeResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_NetworkAddressProbe); ok {
+			return x.NetworkAddressProbe
+		}
+	}
+	return nil
+}
+
+func (x *OperationResult) GetStackRemove() *StackRemoveResult {
+	if x != nil {
+		if x, ok := x.TypedResult.(*OperationResult_StackRemove); ok {
+			return x.StackRemove
+		}
+	}
+	return nil
+}
+
 type isOperationResult_TypedResult interface {
 	isOperationResult_TypedResult()
 }
@@ -2504,6 +3172,35 @@ type OperationResult_RestoreStackCheck struct {
 	RestoreStackCheck *RestoreStackRecreateResult `protobuf:"bytes,313,opt,name=restore_stack_check,json=restoreStackCheck,proto3,oneof"` // restore.stack.check
 }
 
+type OperationResult_MigrationSourceCheck struct {
+	// Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
+	MigrationSourceCheck *MigrationSourceCheckResult `protobuf:"bytes,400,opt,name=migration_source_check,json=migrationSourceCheck,proto3,oneof"` // migration.source.check
+}
+
+type OperationResult_MigrationCheck struct {
+	MigrationCheck *MigrationCheckResult `protobuf:"bytes,401,opt,name=migration_check,json=migrationCheck,proto3,oneof"` // migration.check
+}
+
+type OperationResult_MigrationCopy struct {
+	MigrationCopy *MigrationCopyResult `protobuf:"bytes,402,opt,name=migration_copy,json=migrationCopy,proto3,oneof"` // migration.copy
+}
+
+type OperationResult_ImageExport struct {
+	ImageExport *ImageExportResult `protobuf:"bytes,403,opt,name=image_export,json=imageExport,proto3,oneof"` // image.export
+}
+
+type OperationResult_ImageImport struct {
+	ImageImport *ImageImportResult `protobuf:"bytes,404,opt,name=image_import,json=imageImport,proto3,oneof"` // image.import
+}
+
+type OperationResult_NetworkAddressProbe struct {
+	NetworkAddressProbe *NetworkAddressProbeResult `protobuf:"bytes,405,opt,name=network_address_probe,json=networkAddressProbe,proto3,oneof"` // network.address_probe
+}
+
+type OperationResult_StackRemove struct {
+	StackRemove *StackRemoveResult `protobuf:"bytes,406,opt,name=stack_remove,json=stackRemove,proto3,oneof"` // stack.remove
+}
+
 func (*OperationResult_Inventory) isOperationResult_TypedResult() {}
 
 func (*OperationResult_Definition) isOperationResult_TypedResult() {}
@@ -2529,6 +3226,20 @@ func (*OperationResult_StackStart) isOperationResult_TypedResult() {}
 func (*OperationResult_RestoreDataCheck) isOperationResult_TypedResult() {}
 
 func (*OperationResult_RestoreStackCheck) isOperationResult_TypedResult() {}
+
+func (*OperationResult_MigrationSourceCheck) isOperationResult_TypedResult() {}
+
+func (*OperationResult_MigrationCheck) isOperationResult_TypedResult() {}
+
+func (*OperationResult_MigrationCopy) isOperationResult_TypedResult() {}
+
+func (*OperationResult_ImageExport) isOperationResult_TypedResult() {}
+
+func (*OperationResult_ImageImport) isOperationResult_TypedResult() {}
+
+func (*OperationResult_NetworkAddressProbe) isOperationResult_TypedResult() {}
+
+func (*OperationResult_StackRemove) isOperationResult_TypedResult() {}
 
 // Sent after Welcome on every (re)connection: state of the operations in the local journal.
 type Resync struct {
@@ -2588,6 +3299,8 @@ type JournalEntry struct {
 	Type   string        `protobuf:"bytes,201,opt,name=type,proto3" json:"type,omitempty"` // operation type, e.g. "backup"
 	// Stage 10: the full result of a restore.* operation (typed result included), so
 	// the central can close an operation whose result was lost with the connection.
+	// Phase 2: also the full result of every phase 2 type (migration.*, image.*,
+	// network.address_probe, stack.remove); JournalEntry.type names the type.
 	RestoreResult *OperationResult `protobuf:"bytes,300,opt,name=restore_result,json=restoreResult,proto3" json:"restore_result,omitempty"`
 	// Stage 10, central side: a stack hold (stack.stop) not yet released and reported, or
 	// released by the agent itself (idle timeout, agent start, pruned).
@@ -2915,6 +3628,13 @@ type Operation struct {
 	//	*Operation_StackStart
 	//	*Operation_RestoreDataCheck
 	//	*Operation_RestoreStackCheck
+	//	*Operation_MigrationSourceCheck
+	//	*Operation_MigrationCheck
+	//	*Operation_MigrationCopy
+	//	*Operation_ImageExport
+	//	*Operation_ImageImport
+	//	*Operation_NetworkAddressProbe
+	//	*Operation_StackRemove
 	TypedParams   isOperation_TypedParams `protobuf_oneof:"typed_params"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3102,6 +3822,69 @@ func (x *Operation) GetRestoreStackCheck() *RestoreStackRecreateParams {
 	return nil
 }
 
+func (x *Operation) GetMigrationSourceCheck() *MigrationSourceCheckParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_MigrationSourceCheck); ok {
+			return x.MigrationSourceCheck
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetMigrationCheck() *MigrationCheckParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_MigrationCheck); ok {
+			return x.MigrationCheck
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetMigrationCopy() *MigrationCopyParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_MigrationCopy); ok {
+			return x.MigrationCopy
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetImageExport() *ImageExportParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_ImageExport); ok {
+			return x.ImageExport
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetImageImport() *ImageImportParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_ImageImport); ok {
+			return x.ImageImport
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetNetworkAddressProbe() *NetworkAddressProbeParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_NetworkAddressProbe); ok {
+			return x.NetworkAddressProbe
+		}
+	}
+	return nil
+}
+
+func (x *Operation) GetStackRemove() *StackRemoveParams {
+	if x != nil {
+		if x, ok := x.TypedParams.(*Operation_StackRemove); ok {
+			return x.StackRemove
+		}
+	}
+	return nil
+}
+
 type isOperation_TypedParams interface {
 	isOperation_TypedParams()
 }
@@ -3160,6 +3943,35 @@ type Operation_RestoreStackCheck struct {
 	RestoreStackCheck *RestoreStackRecreateParams `protobuf:"bytes,313,opt,name=restore_stack_check,json=restoreStackCheck,proto3,oneof"` // restore.stack.check
 }
 
+type Operation_MigrationSourceCheck struct {
+	// Phase 2 (migration, docs/dev/phase2-design.md), field numbers 400-499.
+	MigrationSourceCheck *MigrationSourceCheckParams `protobuf:"bytes,400,opt,name=migration_source_check,json=migrationSourceCheck,proto3,oneof"` // migration.source.check
+}
+
+type Operation_MigrationCheck struct {
+	MigrationCheck *MigrationCheckParams `protobuf:"bytes,401,opt,name=migration_check,json=migrationCheck,proto3,oneof"` // migration.check
+}
+
+type Operation_MigrationCopy struct {
+	MigrationCopy *MigrationCopyParams `protobuf:"bytes,402,opt,name=migration_copy,json=migrationCopy,proto3,oneof"` // migration.copy
+}
+
+type Operation_ImageExport struct {
+	ImageExport *ImageExportParams `protobuf:"bytes,403,opt,name=image_export,json=imageExport,proto3,oneof"` // image.export
+}
+
+type Operation_ImageImport struct {
+	ImageImport *ImageImportParams `protobuf:"bytes,404,opt,name=image_import,json=imageImport,proto3,oneof"` // image.import
+}
+
+type Operation_NetworkAddressProbe struct {
+	NetworkAddressProbe *NetworkAddressProbeParams `protobuf:"bytes,405,opt,name=network_address_probe,json=networkAddressProbe,proto3,oneof"` // network.address_probe
+}
+
+type Operation_StackRemove struct {
+	StackRemove *StackRemoveParams `protobuf:"bytes,406,opt,name=stack_remove,json=stackRemove,proto3,oneof"` // stack.remove
+}
+
 func (*Operation_Inventory) isOperation_TypedParams() {}
 
 func (*Operation_ReadDefinition) isOperation_TypedParams() {}
@@ -3185,6 +3997,20 @@ func (*Operation_StackStart) isOperation_TypedParams() {}
 func (*Operation_RestoreDataCheck) isOperation_TypedParams() {}
 
 func (*Operation_RestoreStackCheck) isOperation_TypedParams() {}
+
+func (*Operation_MigrationSourceCheck) isOperation_TypedParams() {}
+
+func (*Operation_MigrationCheck) isOperation_TypedParams() {}
+
+func (*Operation_MigrationCopy) isOperation_TypedParams() {}
+
+func (*Operation_ImageExport) isOperation_TypedParams() {}
+
+func (*Operation_ImageImport) isOperation_TypedParams() {}
+
+func (*Operation_NetworkAddressProbe) isOperation_TypedParams() {}
+
+func (*Operation_StackRemove) isOperation_TypedParams() {}
 
 type Cancel struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -4197,10 +5023,13 @@ func (x *InvNetwork) GetParent() string {
 }
 
 type IpamPool struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Subnet        string                 `protobuf:"bytes,1,opt,name=subnet,proto3" json:"subnet,omitempty"`
-	Gateway       string                 `protobuf:"bytes,2,opt,name=gateway,proto3" json:"gateway,omitempty"`
-	IpRange       string                 `protobuf:"bytes,3,opt,name=ip_range,json=ipRange,proto3" json:"ip_range,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Subnet  string                 `protobuf:"bytes,1,opt,name=subnet,proto3" json:"subnet,omitempty"`
+	Gateway string                 `protobuf:"bytes,2,opt,name=gateway,proto3" json:"gateway,omitempty"`
+	IpRange string                 `protobuf:"bytes,3,opt,name=ip_range,json=ipRange,proto3" json:"ip_range,omitempty"`
+	// Phase 2: IPAM.Config[].AuxiliaryAddresses (host name -> address), filled by the inventory
+	// and by migration.source.check, compared and created by restore.network.create.
+	AuxAddresses  map[string]string `protobuf:"bytes,4,rep,name=aux_addresses,json=auxAddresses,proto3" json:"aux_addresses,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4254,6 +5083,13 @@ func (x *IpamPool) GetIpRange() string {
 		return x.IpRange
 	}
 	return ""
+}
+
+func (x *IpamPool) GetAuxAddresses() map[string]string {
+	if x != nil {
+		return x.AuxAddresses
+	}
+	return nil
 }
 
 type InvImage struct {
@@ -5646,16 +6482,19 @@ func (x *RestoreVolumeCreateResult) GetLabelsDiffer() bool {
 
 // restore.network.create: same rules for a network (spikes/stage0 C7, stage10 R2).
 type RestoreNetworkCreateParams struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Driver        string                 `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"` // bridge | macvlan | ipvlan ("" = bridge)
-	Options       map[string]string      `protobuf:"bytes,3,rep,name=options,proto3" json:"options,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Labels        map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Internal      bool                   `protobuf:"varint,5,opt,name=internal,proto3" json:"internal,omitempty"`
-	Attachable    bool                   `protobuf:"varint,6,opt,name=attachable,proto3" json:"attachable,omitempty"`
-	EnableIpv6    bool                   `protobuf:"varint,7,opt,name=enable_ipv6,json=enableIpv6,proto3" json:"enable_ipv6,omitempty"`
-	IpamDriver    string                 `protobuf:"bytes,8,opt,name=ipam_driver,json=ipamDriver,proto3" json:"ipam_driver,omitempty"` // "" = default
-	Ipam          []*IpamPool            `protobuf:"bytes,9,rep,name=ipam,proto3" json:"ipam,omitempty"`                               // an empty gateway is never invented (K8)
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Name       string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Driver     string                 `protobuf:"bytes,2,opt,name=driver,proto3" json:"driver,omitempty"` // bridge | macvlan | ipvlan ("" = bridge)
+	Options    map[string]string      `protobuf:"bytes,3,rep,name=options,proto3" json:"options,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Labels     map[string]string      `protobuf:"bytes,4,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Internal   bool                   `protobuf:"varint,5,opt,name=internal,proto3" json:"internal,omitempty"`
+	Attachable bool                   `protobuf:"varint,6,opt,name=attachable,proto3" json:"attachable,omitempty"`
+	EnableIpv6 bool                   `protobuf:"varint,7,opt,name=enable_ipv6,json=enableIpv6,proto3" json:"enable_ipv6,omitempty"`
+	IpamDriver string                 `protobuf:"bytes,8,opt,name=ipam_driver,json=ipamDriver,proto3" json:"ipam_driver,omitempty"` // "" = default
+	Ipam       []*IpamPool            `protobuf:"bytes,9,rep,name=ipam,proto3" json:"ipam,omitempty"`                               // an empty gateway is never invented (K8)
+	// Phase 2: EnableIPv4 as read on the old node (API 1.48); unset = the Engine's default.
+	// Compared in existed/conflict when set. Sent only to agents announcing migration.check.
+	EnableIpv4    *bool `protobuf:"varint,10,opt,name=enable_ipv4,json=enableIpv4,proto3,oneof" json:"enable_ipv4,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5751,6 +6590,13 @@ func (x *RestoreNetworkCreateParams) GetIpam() []*IpamPool {
 		return x.Ipam
 	}
 	return nil
+}
+
+func (x *RestoreNetworkCreateParams) GetEnableIpv4() bool {
+	if x != nil && x.EnableIpv4 != nil {
+		return *x.EnableIpv4
+	}
+	return false
 }
 
 type RestoreNetworkCreateResult struct {
@@ -6903,9 +7749,10 @@ type StackStopParams struct {
 	SetRestartPolicyNo bool                   `protobuf:"varint,4,opt,name=set_restart_policy_no,json=setRestartPolicyNo,proto3" json:"set_restart_policy_no,omitempty"` // SET_NO before the first stop, previous policies journaled
 	HoldIdleTimeoutS   uint32                 `protobuf:"varint,5,opt,name=hold_idle_timeout_s,json=holdIdleTimeoutS,proto3" json:"hold_idle_timeout_s,omitempty"`       // RESTORE_IN_PLACE: 0 = 3600; ignored for RELOCATE
 	TimeoutS           uint32                 `protobuf:"varint,6,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"`                                   // stop phase: 0 = 600
-	// RELOCATE only: the stack lives on another node now (a remnant found running again). Whatever
-	// fails or interrupts this stop, the agent starts nothing again and the hold stays "held".
-	// False (a restore's own stop of the origin): what was stopped is started again.
+	// RELOCATE only: the stack must not run here any more (a remnant found running again, the undo
+	// of a migration on the new node). Whatever fails or interrupts this stop, the agent starts
+	// nothing again and the hold stays "held". False (the stop before a move): a stop that fails or is cancelled is undone,
+	// one cut by an agent or node restart is finished.
 	KeepStopped   bool `protobuf:"varint,7,opt,name=keep_stopped,json=keepStopped,proto3" json:"keep_stopped,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7394,6 +8241,2340 @@ func (x *StackHoldState) GetRunning() []string {
 	return nil
 }
 
+type MigrationSourceCheckParams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StackKey      string                 `protobuf:"bytes,1,opt,name=stack_key,json=stackKey,proto3" json:"stack_key,omitempty"`  // InvStack.key
+	StackId       string                 `protobuf:"bytes,2,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"`     // central stack UUID (logs only)
+	Volumes       []string               `protobuf:"bytes,3,rep,name=volumes,proto3" json:"volumes,omitempty"`                    // each mounted by a container of the stack
+	Binds         []string               `protobuf:"bytes,4,rep,name=binds,proto3" json:"binds,omitempty"`                        // each a bind source of the stack
+	TimeoutS      uint32                 `protobuf:"varint,5,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 30 min, at most 2 h
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationSourceCheckParams) Reset() {
+	*x = MigrationSourceCheckParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationSourceCheckParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationSourceCheckParams) ProtoMessage() {}
+
+func (x *MigrationSourceCheckParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationSourceCheckParams.ProtoReflect.Descriptor instead.
+func (*MigrationSourceCheckParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *MigrationSourceCheckParams) GetStackKey() string {
+	if x != nil {
+		return x.StackKey
+	}
+	return ""
+}
+
+func (x *MigrationSourceCheckParams) GetStackId() string {
+	if x != nil {
+		return x.StackId
+	}
+	return ""
+}
+
+func (x *MigrationSourceCheckParams) GetVolumes() []string {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckParams) GetBinds() []string {
+	if x != nil {
+		return x.Binds
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type MigrationItemSize struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          RestoreItemKind        `protobuf:"varint,1,opt,name=kind,proto3,enum=ferryway.agent.v1.RestoreItemKind" json:"kind,omitempty"` // VOLUME | BIND
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                         // volume name or host path
+	Bytes         uint64                 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"`                                      // apparent size (st_size; sparse files count in full)
+	Files         uint64                 `protobuf:"varint,4,opt,name=files,proto3" json:"files,omitempty"`
+	Measured      bool                   `protobuf:"varint,5,opt,name=measured,proto3" json:"measured,omitempty"`           // false: unreadable, bytes and files are 0
+	IsFile        bool                   `protobuf:"varint,6,opt,name=is_file,json=isFile,proto3" json:"is_file,omitempty"` // BIND whose source is a single file
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationItemSize) Reset() {
+	*x = MigrationItemSize{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationItemSize) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationItemSize) ProtoMessage() {}
+
+func (x *MigrationItemSize) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationItemSize.ProtoReflect.Descriptor instead.
+func (*MigrationItemSize) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *MigrationItemSize) GetKind() RestoreItemKind {
+	if x != nil {
+		return x.Kind
+	}
+	return RestoreItemKind_RESTORE_ITEM_KIND_UNSPECIFIED
+}
+
+func (x *MigrationItemSize) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MigrationItemSize) GetBytes() uint64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *MigrationItemSize) GetFiles() uint64 {
+	if x != nil {
+		return x.Files
+	}
+	return 0
+}
+
+func (x *MigrationItemSize) GetMeasured() bool {
+	if x != nil {
+		return x.Measured
+	}
+	return false
+}
+
+func (x *MigrationItemSize) GetIsFile() bool {
+	if x != nil {
+		return x.IsFile
+	}
+	return false
+}
+
+type MigrationNetwork struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Spec          *RestoreNetworkCreateParams `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`             // as read at API 1.48, ready for restore.network.create
+	External      bool                        `protobuf:"varint,2,opt,name=external,proto3" json:"external,omitempty"`    // not a network of this Compose project
+	Containers    []string                    `protobuf:"bytes,3,rep,name=containers,proto3" json:"containers,omitempty"` // containers of the stack attached to it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationNetwork) Reset() {
+	*x = MigrationNetwork{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationNetwork) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationNetwork) ProtoMessage() {}
+
+func (x *MigrationNetwork) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationNetwork.ProtoReflect.Descriptor instead.
+func (*MigrationNetwork) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *MigrationNetwork) GetSpec() *RestoreNetworkCreateParams {
+	if x != nil {
+		return x.Spec
+	}
+	return nil
+}
+
+func (x *MigrationNetwork) GetExternal() bool {
+	if x != nil {
+		return x.External
+	}
+	return false
+}
+
+func (x *MigrationNetwork) GetContainers() []string {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+type MigrationFixedAddress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
+	Network       string                 `protobuf:"bytes,2,opt,name=network,proto3" json:"network,omitempty"`
+	Ipv4          string                 `protobuf:"bytes,3,opt,name=ipv4,proto3" json:"ipv4,omitempty"` // IPAMConfig.IPv4Address, "" when none
+	Ipv6          string                 `protobuf:"bytes,4,opt,name=ipv6,proto3" json:"ipv6,omitempty"` // IPAMConfig.IPv6Address, "" when none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationFixedAddress) Reset() {
+	*x = MigrationFixedAddress{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationFixedAddress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationFixedAddress) ProtoMessage() {}
+
+func (x *MigrationFixedAddress) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationFixedAddress.ProtoReflect.Descriptor instead.
+func (*MigrationFixedAddress) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *MigrationFixedAddress) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *MigrationFixedAddress) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *MigrationFixedAddress) GetIpv4() string {
+	if x != nil {
+		return x.Ipv4
+	}
+	return ""
+}
+
+func (x *MigrationFixedAddress) GetIpv6() string {
+	if x != nil {
+		return x.Ipv6
+	}
+	return ""
+}
+
+type MigrationImageFact struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Reference    string                 `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`            // Config.Image of the containers below
+	ImageId      string                 `protobuf:"bytes,2,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"` // Id of the image the reference names now
+	RepoDigests  []string               `protobuf:"bytes,3,rep,name=repo_digests,json=repoDigests,proto3" json:"repo_digests,omitempty"`
+	SizeBytes    int64                  `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	Os           string                 `protobuf:"bytes,5,opt,name=os,proto3" json:"os,omitempty"`
+	Architecture string                 `protobuf:"bytes,6,opt,name=architecture,proto3" json:"architecture,omitempty"`
+	Variant      string                 `protobuf:"bytes,7,opt,name=variant,proto3" json:"variant,omitempty"`
+	Origin       ImageOrigin            `protobuf:"varint,8,opt,name=origin,proto3,enum=ferryway.agent.v1.ImageOrigin" json:"origin,omitempty"`
+	Containers   []string               `protobuf:"bytes,9,rep,name=containers,proto3" json:"containers,omitempty"` // containers of the stack using the reference
+	// The reference still names the image every one of those containers runs (Id == .Image).
+	// false: rebuilt locally since the containers were created (image.export refuses it).
+	MatchesContainers bool `protobuf:"varint,10,opt,name=matches_containers,json=matchesContainers,proto3" json:"matches_containers,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *MigrationImageFact) Reset() {
+	*x = MigrationImageFact{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationImageFact) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationImageFact) ProtoMessage() {}
+
+func (x *MigrationImageFact) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationImageFact.ProtoReflect.Descriptor instead.
+func (*MigrationImageFact) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *MigrationImageFact) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+func (x *MigrationImageFact) GetImageId() string {
+	if x != nil {
+		return x.ImageId
+	}
+	return ""
+}
+
+func (x *MigrationImageFact) GetRepoDigests() []string {
+	if x != nil {
+		return x.RepoDigests
+	}
+	return nil
+}
+
+func (x *MigrationImageFact) GetSizeBytes() int64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *MigrationImageFact) GetOs() string {
+	if x != nil {
+		return x.Os
+	}
+	return ""
+}
+
+func (x *MigrationImageFact) GetArchitecture() string {
+	if x != nil {
+		return x.Architecture
+	}
+	return ""
+}
+
+func (x *MigrationImageFact) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
+}
+
+func (x *MigrationImageFact) GetOrigin() ImageOrigin {
+	if x != nil {
+		return x.Origin
+	}
+	return ImageOrigin_IMAGE_ORIGIN_UNSPECIFIED
+}
+
+func (x *MigrationImageFact) GetContainers() []string {
+	if x != nil {
+		return x.Containers
+	}
+	return nil
+}
+
+func (x *MigrationImageFact) GetMatchesContainers() bool {
+	if x != nil {
+		return x.MatchesContainers
+	}
+	return false
+}
+
+type MigrationSourceCheckResult struct {
+	state                 protoimpl.MessageState   `protogen:"open.v1"`
+	Failure               MigrationFailure         `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Items                 []*MigrationItemSize     `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	Networks              []*MigrationNetwork      `protobuf:"bytes,3,rep,name=networks,proto3" json:"networks,omitempty"`
+	FixedAddresses        []*MigrationFixedAddress `protobuf:"bytes,4,rep,name=fixed_addresses,json=fixedAddresses,proto3" json:"fixed_addresses,omitempty"`
+	Images                []*MigrationImageFact    `protobuf:"bytes,5,rep,name=images,proto3" json:"images,omitempty"`
+	Platform              string                   `protobuf:"bytes,6,opt,name=platform,proto3" json:"platform,omitempty"`                                                          // linux/amd64 | linux/arm64 | linux/arm/v7 | ... (uname -m mapped)
+	HostNetworkContainers []string                 `protobuf:"bytes,7,rep,name=host_network_containers,json=hostNetworkContainers,proto3" json:"host_network_containers,omitempty"` // network mode host: ports not declared
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *MigrationSourceCheckResult) Reset() {
+	*x = MigrationSourceCheckResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationSourceCheckResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationSourceCheckResult) ProtoMessage() {}
+
+func (x *MigrationSourceCheckResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationSourceCheckResult.ProtoReflect.Descriptor instead.
+func (*MigrationSourceCheckResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{72}
+}
+
+func (x *MigrationSourceCheckResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *MigrationSourceCheckResult) GetItems() []*MigrationItemSize {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckResult) GetNetworks() []*MigrationNetwork {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckResult) GetFixedAddresses() []*MigrationFixedAddress {
+	if x != nil {
+		return x.FixedAddresses
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckResult) GetImages() []*MigrationImageFact {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+func (x *MigrationSourceCheckResult) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *MigrationSourceCheckResult) GetHostNetworkContainers() []string {
+	if x != nil {
+		return x.HostNetworkContainers
+	}
+	return nil
+}
+
+type MigrationNetworkCheck struct {
+	state          protoimpl.MessageState      `protogen:"open.v1"`
+	Spec           *RestoreNetworkCreateParams `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`                                           // as returned by migration.source.check
+	ParentOverride string                      `protobuf:"bytes,2,opt,name=parent_override,json=parentOverride,proto3" json:"parent_override,omitempty"` // the user's interface choice (see MigrationNetworkState.parent)
+	FixedIpv4      []string                    `protobuf:"bytes,3,rep,name=fixed_ipv4,json=fixedIpv4,proto3" json:"fixed_ipv4,omitempty"`                // fixed addresses on this network (probe feasibility)
+	FixedIpv6      []string                    `protobuf:"bytes,4,rep,name=fixed_ipv6,json=fixedIpv6,proto3" json:"fixed_ipv6,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MigrationNetworkCheck) Reset() {
+	*x = MigrationNetworkCheck{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationNetworkCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationNetworkCheck) ProtoMessage() {}
+
+func (x *MigrationNetworkCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationNetworkCheck.ProtoReflect.Descriptor instead.
+func (*MigrationNetworkCheck) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *MigrationNetworkCheck) GetSpec() *RestoreNetworkCreateParams {
+	if x != nil {
+		return x.Spec
+	}
+	return nil
+}
+
+func (x *MigrationNetworkCheck) GetParentOverride() string {
+	if x != nil {
+		return x.ParentOverride
+	}
+	return ""
+}
+
+func (x *MigrationNetworkCheck) GetFixedIpv4() []string {
+	if x != nil {
+		return x.FixedIpv4
+	}
+	return nil
+}
+
+func (x *MigrationNetworkCheck) GetFixedIpv6() []string {
+	if x != nil {
+		return x.FixedIpv6
+	}
+	return nil
+}
+
+type MigrationSpaceItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`    // volume | bind | image
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`    // volume name, bind target path, image reference
+	Bytes         uint64                 `protobuf:"varint,3,opt,name=bytes,proto3" json:"bytes,omitempty"` // needed bytes as the central counts them (images: 2 x size)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationSpaceItem) Reset() {
+	*x = MigrationSpaceItem{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationSpaceItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationSpaceItem) ProtoMessage() {}
+
+func (x *MigrationSpaceItem) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationSpaceItem.ProtoReflect.Descriptor instead.
+func (*MigrationSpaceItem) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *MigrationSpaceItem) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *MigrationSpaceItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MigrationSpaceItem) GetBytes() uint64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+type MigrationCheckParams struct {
+	state          protoimpl.MessageState       `protogen:"open.v1"`
+	ProjectKey     string                       `protobuf:"bytes,1,opt,name=project_key,json=projectKey,proto3" json:"project_key,omitempty"` // expected stack key on this node
+	ContainerNames []string                     `protobuf:"bytes,2,rep,name=container_names,json=containerNames,proto3" json:"container_names,omitempty"`
+	Volumes        []*RestoreVolumeCreateParams `protobuf:"bytes,3,rep,name=volumes,proto3" json:"volumes,omitempty"`                      // as restore.volume.create will receive them
+	BindPaths      []string                     `protobuf:"bytes,4,rep,name=bind_paths,json=bindPaths,proto3" json:"bind_paths,omitempty"` // bind targets, stage 10 path rules
+	Ports          []*PublishedPort             `protobuf:"bytes,5,rep,name=ports,proto3" json:"ports,omitempty"`                          // published ports of the definition (container_port ignored)
+	Networks       []*MigrationNetworkCheck     `protobuf:"bytes,6,rep,name=networks,proto3" json:"networks,omitempty"`                    // external networks and macvlan/ipvlan project networks
+	ImageRefs      []string                     `protobuf:"bytes,7,rep,name=image_refs,json=imageRefs,proto3" json:"image_refs,omitempty"`
+	Space          []*MigrationSpaceItem        `protobuf:"bytes,8,rep,name=space,proto3" json:"space,omitempty"`
+	// Volumes labelled io.ferryway.migration=<one of these> and bind paths listed here were
+	// written by this migration or the attempt it retries: reported OWN instead of not empty.
+	OwnMigrationIds []string `protobuf:"bytes,9,rep,name=own_migration_ids,json=ownMigrationIds,proto3" json:"own_migration_ids,omitempty"`
+	OwnPaths        []string `protobuf:"bytes,10,rep,name=own_paths,json=ownPaths,proto3" json:"own_paths,omitempty"`
+	TimeoutS        uint32   `protobuf:"varint,11,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 10 min, at most 30 min
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *MigrationCheckParams) Reset() {
+	*x = MigrationCheckParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationCheckParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationCheckParams) ProtoMessage() {}
+
+func (x *MigrationCheckParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationCheckParams.ProtoReflect.Descriptor instead.
+func (*MigrationCheckParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *MigrationCheckParams) GetProjectKey() string {
+	if x != nil {
+		return x.ProjectKey
+	}
+	return ""
+}
+
+func (x *MigrationCheckParams) GetContainerNames() []string {
+	if x != nil {
+		return x.ContainerNames
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetVolumes() []*RestoreVolumeCreateParams {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetBindPaths() []string {
+	if x != nil {
+		return x.BindPaths
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetPorts() []*PublishedPort {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetNetworks() []*MigrationNetworkCheck {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetImageRefs() []string {
+	if x != nil {
+		return x.ImageRefs
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetSpace() []*MigrationSpaceItem {
+	if x != nil {
+		return x.Space
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetOwnMigrationIds() []string {
+	if x != nil {
+		return x.OwnMigrationIds
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetOwnPaths() []string {
+	if x != nil {
+		return x.OwnPaths
+	}
+	return nil
+}
+
+func (x *MigrationCheckParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type MigrationPortState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Port          *PublishedPort         `protobuf:"bytes,1,opt,name=port,proto3" json:"port,omitempty"`
+	Holder        MigrationPortHolder    `protobuf:"varint,2,opt,name=holder,proto3,enum=ferryway.agent.v1.MigrationPortHolder" json:"holder,omitempty"`
+	Container     string                 `protobuf:"bytes,3,opt,name=container,proto3" json:"container,omitempty"` // the holding container's name, when one
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationPortState) Reset() {
+	*x = MigrationPortState{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationPortState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationPortState) ProtoMessage() {}
+
+func (x *MigrationPortState) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationPortState.ProtoReflect.Descriptor instead.
+func (*MigrationPortState) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *MigrationPortState) GetPort() *PublishedPort {
+	if x != nil {
+		return x.Port
+	}
+	return nil
+}
+
+func (x *MigrationPortState) GetHolder() MigrationPortHolder {
+	if x != nil {
+		return x.Holder
+	}
+	return MigrationPortHolder_MIGRATION_PORT_HOLDER_UNSPECIFIED
+}
+
+func (x *MigrationPortState) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+type MigrationNetworkState struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Name         string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Status       MigrationNetworkStatus `protobuf:"varint,2,opt,name=status,proto3,enum=ferryway.agent.v1.MigrationNetworkStatus" json:"status,omitempty"`
+	Differences  []string               `protobuf:"bytes,3,rep,name=differences,proto3" json:"differences,omitempty"`                       // setting names only
+	OverlapsWith string                 `protobuf:"bytes,4,opt,name=overlaps_with,json=overlapsWith,proto3" json:"overlaps_with,omitempty"` // network name
+	ParentStatus MigrationParentStatus  `protobuf:"varint,5,opt,name=parent_status,json=parentStatus,proto3,enum=ferryway.agent.v1.MigrationParentStatus" json:"parent_status,omitempty"`
+	// The parent to create the network with, after parent_override: the central uses this value and
+	// does not repeat the rule (a VLAN interface is taken as it is, any other gets the VLAN suffix).
+	Parent             string `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`
+	AddressesProbeable bool   `protobuf:"varint,7,opt,name=addresses_probeable,json=addressesProbeable,proto3" json:"addresses_probeable,omitempty"` // false: ipvlan L3, or fixed IPv6 addresses only
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *MigrationNetworkState) Reset() {
+	*x = MigrationNetworkState{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationNetworkState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationNetworkState) ProtoMessage() {}
+
+func (x *MigrationNetworkState) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationNetworkState.ProtoReflect.Descriptor instead.
+func (*MigrationNetworkState) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *MigrationNetworkState) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MigrationNetworkState) GetStatus() MigrationNetworkStatus {
+	if x != nil {
+		return x.Status
+	}
+	return MigrationNetworkStatus_MIGRATION_NETWORK_STATUS_UNSPECIFIED
+}
+
+func (x *MigrationNetworkState) GetDifferences() []string {
+	if x != nil {
+		return x.Differences
+	}
+	return nil
+}
+
+func (x *MigrationNetworkState) GetOverlapsWith() string {
+	if x != nil {
+		return x.OverlapsWith
+	}
+	return ""
+}
+
+func (x *MigrationNetworkState) GetParentStatus() MigrationParentStatus {
+	if x != nil {
+		return x.ParentStatus
+	}
+	return MigrationParentStatus_MIGRATION_PARENT_STATUS_UNSPECIFIED
+}
+
+func (x *MigrationNetworkState) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
+}
+
+func (x *MigrationNetworkState) GetAddressesProbeable() bool {
+	if x != nil {
+		return x.AddressesProbeable
+	}
+	return false
+}
+
+type MigrationImageState struct {
+	state          protoimpl.MessageState     `protogen:"open.v1"`
+	Reference      string                     `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
+	Availability   MigrationImageAvailability `protobuf:"varint,2,opt,name=availability,proto3,enum=ferryway.agent.v1.MigrationImageAvailability" json:"availability,omitempty"`
+	RegistryDigest string                     `protobuf:"bytes,3,opt,name=registry_digest,json=registryDigest,proto3" json:"registry_digest,omitempty"` // PULLABLE: the digest the registry answers
+	Present        bool                       `protobuf:"varint,4,opt,name=present,proto3" json:"present,omitempty"`                                    // the reference exists on this node
+	PresentImageId string                     `protobuf:"bytes,5,opt,name=present_image_id,json=presentImageId,proto3" json:"present_image_id,omitempty"`
+	UsedBy         []string                   `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"` // containers on this node using the reference (tag_in_use)
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MigrationImageState) Reset() {
+	*x = MigrationImageState{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationImageState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationImageState) ProtoMessage() {}
+
+func (x *MigrationImageState) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationImageState.ProtoReflect.Descriptor instead.
+func (*MigrationImageState) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *MigrationImageState) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+func (x *MigrationImageState) GetAvailability() MigrationImageAvailability {
+	if x != nil {
+		return x.Availability
+	}
+	return MigrationImageAvailability_MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED
+}
+
+func (x *MigrationImageState) GetRegistryDigest() string {
+	if x != nil {
+		return x.RegistryDigest
+	}
+	return ""
+}
+
+func (x *MigrationImageState) GetPresent() bool {
+	if x != nil {
+		return x.Present
+	}
+	return false
+}
+
+func (x *MigrationImageState) GetPresentImageId() string {
+	if x != nil {
+		return x.PresentImageId
+	}
+	return ""
+}
+
+func (x *MigrationImageState) GetUsedBy() []string {
+	if x != nil {
+		return x.UsedBy
+	}
+	return nil
+}
+
+type MigrationPathState struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Status        MigrationPathStatus    `protobuf:"varint,2,opt,name=status,proto3,enum=ferryway.agent.v1.MigrationPathStatus" json:"status,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationPathState) Reset() {
+	*x = MigrationPathState{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationPathState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationPathState) ProtoMessage() {}
+
+func (x *MigrationPathState) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationPathState.ProtoReflect.Descriptor instead.
+func (*MigrationPathState) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *MigrationPathState) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *MigrationPathState) GetStatus() MigrationPathStatus {
+	if x != nil {
+		return x.Status
+	}
+	return MigrationPathStatus_MIGRATION_PATH_STATUS_UNSPECIFIED
+}
+
+type MigrationNameState struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Kind           string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // project | container | volume
+	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Status         MigrationNameStatus    `protobuf:"varint,3,opt,name=status,proto3,enum=ferryway.agent.v1.MigrationNameStatus" json:"status,omitempty"`
+	OwnMigrationId string                 `protobuf:"bytes,4,opt,name=own_migration_id,json=ownMigrationId,proto3" json:"own_migration_id,omitempty"` // VOLUME_OWN: which one
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *MigrationNameState) Reset() {
+	*x = MigrationNameState{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationNameState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationNameState) ProtoMessage() {}
+
+func (x *MigrationNameState) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationNameState.ProtoReflect.Descriptor instead.
+func (*MigrationNameState) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *MigrationNameState) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *MigrationNameState) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MigrationNameState) GetStatus() MigrationNameStatus {
+	if x != nil {
+		return x.Status
+	}
+	return MigrationNameStatus_MIGRATION_NAME_STATUS_UNSPECIFIED
+}
+
+func (x *MigrationNameState) GetOwnMigrationId() string {
+	if x != nil {
+		return x.OwnMigrationId
+	}
+	return ""
+}
+
+type MigrationFilesystem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Items         []string               `protobuf:"bytes,1,rep,name=items,proto3" json:"items,omitempty"`                           // "<kind>:<name>" of MigrationSpaceItem
+	NeedBytes     uint64                 `protobuf:"varint,2,opt,name=need_bytes,json=needBytes,proto3" json:"need_bytes,omitempty"` // sum of the items' bytes
+	FreeBytes     uint64                 `protobuf:"varint,3,opt,name=free_bytes,json=freeBytes,proto3" json:"free_bytes,omitempty"` // statfs f_bavail x f_bsize
+	Measured      bool                   `protobuf:"varint,4,opt,name=measured,proto3" json:"measured,omitempty"`                    // false: free space unknown
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationFilesystem) Reset() {
+	*x = MigrationFilesystem{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationFilesystem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationFilesystem) ProtoMessage() {}
+
+func (x *MigrationFilesystem) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationFilesystem.ProtoReflect.Descriptor instead.
+func (*MigrationFilesystem) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *MigrationFilesystem) GetItems() []string {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *MigrationFilesystem) GetNeedBytes() uint64 {
+	if x != nil {
+		return x.NeedBytes
+	}
+	return 0
+}
+
+func (x *MigrationFilesystem) GetFreeBytes() uint64 {
+	if x != nil {
+		return x.FreeBytes
+	}
+	return 0
+}
+
+func (x *MigrationFilesystem) GetMeasured() bool {
+	if x != nil {
+		return x.Measured
+	}
+	return false
+}
+
+type MigrationCheckResult struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	Failure       MigrationFailure         `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Platform      string                   `protobuf:"bytes,2,opt,name=platform,proto3" json:"platform,omitempty"`
+	Ports         []*MigrationPortState    `protobuf:"bytes,3,rep,name=ports,proto3" json:"ports,omitempty"`
+	Networks      []*MigrationNetworkState `protobuf:"bytes,4,rep,name=networks,proto3" json:"networks,omitempty"`
+	Interfaces    []string                 `protobuf:"bytes,5,rep,name=interfaces,proto3" json:"interfaces,omitempty"` // candidate parents (no lo, docker0, br-*, veth*, Docker's links)
+	Images        []*MigrationImageState   `protobuf:"bytes,6,rep,name=images,proto3" json:"images,omitempty"`
+	Names         []*MigrationNameState    `protobuf:"bytes,7,rep,name=names,proto3" json:"names,omitempty"`
+	Paths         []*MigrationPathState    `protobuf:"bytes,8,rep,name=paths,proto3" json:"paths,omitempty"`
+	Filesystems   []*MigrationFilesystem   `protobuf:"bytes,9,rep,name=filesystems,proto3" json:"filesystems,omitempty"`
+	HostView      bool                     `protobuf:"varint,10,opt,name=host_view,json=hostView,proto3" json:"host_view,omitempty"` // /host/proc/1/net and /host/sys/class/net were readable
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationCheckResult) Reset() {
+	*x = MigrationCheckResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationCheckResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationCheckResult) ProtoMessage() {}
+
+func (x *MigrationCheckResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationCheckResult.ProtoReflect.Descriptor instead.
+func (*MigrationCheckResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *MigrationCheckResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *MigrationCheckResult) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *MigrationCheckResult) GetPorts() []*MigrationPortState {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetNetworks() []*MigrationNetworkState {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetInterfaces() []string {
+	if x != nil {
+		return x.Interfaces
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetImages() []*MigrationImageState {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetNames() []*MigrationNameState {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetPaths() []*MigrationPathState {
+	if x != nil {
+		return x.Paths
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetFilesystems() []*MigrationFilesystem {
+	if x != nil {
+		return x.Filesystems
+	}
+	return nil
+}
+
+func (x *MigrationCheckResult) GetHostView() bool {
+	if x != nil {
+		return x.HostView
+	}
+	return false
+}
+
+type MigrationCopyParams struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Stack, items, repository as for a backup. HOT reads every file and compares it with the
+	// parent, the last copy made with the stack stopped: full_check_reason of its result is why the
+	// final copy must read everything, "" when it may start from that parent. FINAL starts from the
+	// parent, or reads everything when it is "" or full_check is set. downtime_limit_s, FINAL only,
+	// is the time left of the stack's downtime limit (the central counts it from the stop); past it
+	// the copy is cancelled with BACKUP_FAILURE_DOWNTIME_LIMIT. health_timeout_s is unused.
+	Backup          *BackupParams     `protobuf:"bytes,1,opt,name=backup,proto3" json:"backup,omitempty"`
+	Mode            MigrationCopyMode `protobuf:"varint,2,opt,name=mode,proto3,enum=ferryway.agent.v1.MigrationCopyMode" json:"mode,omitempty"`
+	HoldOperationId string            `protobuf:"bytes,3,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"` // FINAL only
+	MigrationId     string            `protobuf:"bytes,4,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"`               // tag fw-migration=<id>
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *MigrationCopyParams) Reset() {
+	*x = MigrationCopyParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationCopyParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationCopyParams) ProtoMessage() {}
+
+func (x *MigrationCopyParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationCopyParams.ProtoReflect.Descriptor instead.
+func (*MigrationCopyParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *MigrationCopyParams) GetBackup() *BackupParams {
+	if x != nil {
+		return x.Backup
+	}
+	return nil
+}
+
+func (x *MigrationCopyParams) GetMode() MigrationCopyMode {
+	if x != nil {
+		return x.Mode
+	}
+	return MigrationCopyMode_MIGRATION_COPY_MODE_UNSPECIFIED
+}
+
+func (x *MigrationCopyParams) GetHoldOperationId() string {
+	if x != nil {
+		return x.HoldOperationId
+	}
+	return ""
+}
+
+func (x *MigrationCopyParams) GetMigrationId() string {
+	if x != nil {
+		return x.MigrationId
+	}
+	return ""
+}
+
+type MigrationCopyResult struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Failure MigrationFailure       `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	// The copy's result as for a backup: stack_touched is always false; snapshot_id is set when a
+	// snapshot was written (with STARTED_DURING_COPY it must not be used).
+	Copy          *BackupResult `protobuf:"bytes,2,opt,name=copy,proto3" json:"copy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MigrationCopyResult) Reset() {
+	*x = MigrationCopyResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MigrationCopyResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MigrationCopyResult) ProtoMessage() {}
+
+func (x *MigrationCopyResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MigrationCopyResult.ProtoReflect.Descriptor instead.
+func (*MigrationCopyResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *MigrationCopyResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *MigrationCopyResult) GetCopy() *BackupResult {
+	if x != nil {
+		return x.Copy
+	}
+	return nil
+}
+
+type ImageExportParams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StackKey      string                 `protobuf:"bytes,1,opt,name=stack_key,json=stackKey,proto3" json:"stack_key,omitempty"`
+	StackId       string                 `protobuf:"bytes,2,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"`     // tag fw-stack
+	Repository    *RestoreRepository     `protobuf:"bytes,3,opt,name=repository,proto3" json:"repository,omitempty"`              // write grant for this operation
+	References    []string               `protobuf:"bytes,4,rep,name=references,proto3" json:"references,omitempty"`              // each Config.Image of a container of the stack
+	Platform      string                 `protobuf:"bytes,5,opt,name=platform,proto3" json:"platform,omitempty"`                  // the node's platform from migration.source.check
+	TimeoutS      uint32                 `protobuf:"varint,6,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 60 min, at most 6 h
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageExportParams) Reset() {
+	*x = ImageExportParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageExportParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageExportParams) ProtoMessage() {}
+
+func (x *ImageExportParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageExportParams.ProtoReflect.Descriptor instead.
+func (*ImageExportParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *ImageExportParams) GetStackKey() string {
+	if x != nil {
+		return x.StackKey
+	}
+	return ""
+}
+
+func (x *ImageExportParams) GetStackId() string {
+	if x != nil {
+		return x.StackId
+	}
+	return ""
+}
+
+func (x *ImageExportParams) GetRepository() *RestoreRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ImageExportParams) GetReferences() []string {
+	if x != nil {
+		return x.References
+	}
+	return nil
+}
+
+func (x *ImageExportParams) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *ImageExportParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type ImageExported struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Reference     string                 `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
+	ImageId       string                 `protobuf:"bytes,2,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"` // source image Id (the tar is /images/<id hex>.tar)
+	TarBytes      uint64                 `protobuf:"varint,3,opt,name=tar_bytes,json=tarBytes,proto3" json:"tar_bytes,omitempty"`
+	Sha256        string                 `protobuf:"bytes,4,opt,name=sha256,proto3" json:"sha256,omitempty"`                           // of the tar stream
+	SnapshotId    string                 `protobuf:"bytes,5,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"` // one snapshot per image, tag fw-kind=image
+	DataAdded     uint64                 `protobuf:"varint,6,opt,name=data_added,json=dataAdded,proto3" json:"data_added,omitempty"`
+	Failure       MigrationFailure       `protobuf:"varint,7,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageExported) Reset() {
+	*x = ImageExported{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageExported) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageExported) ProtoMessage() {}
+
+func (x *ImageExported) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageExported.ProtoReflect.Descriptor instead.
+func (*ImageExported) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *ImageExported) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+func (x *ImageExported) GetImageId() string {
+	if x != nil {
+		return x.ImageId
+	}
+	return ""
+}
+
+func (x *ImageExported) GetTarBytes() uint64 {
+	if x != nil {
+		return x.TarBytes
+	}
+	return 0
+}
+
+func (x *ImageExported) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ImageExported) GetSnapshotId() string {
+	if x != nil {
+		return x.SnapshotId
+	}
+	return ""
+}
+
+func (x *ImageExported) GetDataAdded() uint64 {
+	if x != nil {
+		return x.DataAdded
+	}
+	return 0
+}
+
+func (x *ImageExported) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+type ImageExportResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Failure       MigrationFailure       `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Images        []*ImageExported       `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageExportResult) Reset() {
+	*x = ImageExportResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageExportResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageExportResult) ProtoMessage() {}
+
+func (x *ImageExportResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageExportResult.ProtoReflect.Descriptor instead.
+func (*ImageExportResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *ImageExportResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *ImageExportResult) GetImages() []*ImageExported {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+type ImageImportItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SnapshotId    string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	SourceImageId string                 `protobuf:"bytes,2,opt,name=source_image_id,json=sourceImageId,proto3" json:"source_image_id,omitempty"` // names the file in the snapshot
+	References    []string               `protobuf:"bytes,3,rep,name=references,proto3" json:"references,omitempty"`                              // the only names the tar may apply
+	TarBytes      uint64                 `protobuf:"varint,4,opt,name=tar_bytes,json=tarBytes,proto3" json:"tar_bytes,omitempty"`
+	Sha256        string                 `protobuf:"bytes,5,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	ReplaceTag    bool                   `protobuf:"varint,6,opt,name=replace_tag,json=replaceTag,proto3" json:"replace_tag,omitempty"` // the user accepted moving an existing tag (never when in use)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageImportItem) Reset() {
+	*x = ImageImportItem{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageImportItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageImportItem) ProtoMessage() {}
+
+func (x *ImageImportItem) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageImportItem.ProtoReflect.Descriptor instead.
+func (*ImageImportItem) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *ImageImportItem) GetSnapshotId() string {
+	if x != nil {
+		return x.SnapshotId
+	}
+	return ""
+}
+
+func (x *ImageImportItem) GetSourceImageId() string {
+	if x != nil {
+		return x.SourceImageId
+	}
+	return ""
+}
+
+func (x *ImageImportItem) GetReferences() []string {
+	if x != nil {
+		return x.References
+	}
+	return nil
+}
+
+func (x *ImageImportItem) GetTarBytes() uint64 {
+	if x != nil {
+		return x.TarBytes
+	}
+	return 0
+}
+
+func (x *ImageImportItem) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ImageImportItem) GetReplaceTag() bool {
+	if x != nil {
+		return x.ReplaceTag
+	}
+	return false
+}
+
+type ImageImportParams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Repository    *RestoreRepository     `protobuf:"bytes,1,opt,name=repository,proto3" json:"repository,omitempty"` // read grant
+	Images        []*ImageImportItem     `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
+	Platform      string                 `protobuf:"bytes,3,opt,name=platform,proto3" json:"platform,omitempty"`
+	TimeoutS      uint32                 `protobuf:"varint,4,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 60 min, at most 6 h
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageImportParams) Reset() {
+	*x = ImageImportParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[89]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageImportParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageImportParams) ProtoMessage() {}
+
+func (x *ImageImportParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[89]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageImportParams.ProtoReflect.Descriptor instead.
+func (*ImageImportParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{89}
+}
+
+func (x *ImageImportParams) GetRepository() *RestoreRepository {
+	if x != nil {
+		return x.Repository
+	}
+	return nil
+}
+
+func (x *ImageImportParams) GetImages() []*ImageImportItem {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+func (x *ImageImportParams) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *ImageImportParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type ImageImported struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SnapshotId    string                 `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
+	References    []string               `protobuf:"bytes,2,rep,name=references,proto3" json:"references,omitempty"`
+	ImageId       string                 `protobuf:"bytes,3,opt,name=image_id,json=imageId,proto3" json:"image_id,omitempty"` // Id on this node (differs across image stores)
+	Loaded        bool                   `protobuf:"varint,4,opt,name=loaded,proto3" json:"loaded,omitempty"`
+	Failure       MigrationFailure       `protobuf:"varint,5,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageImported) Reset() {
+	*x = ImageImported{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageImported) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageImported) ProtoMessage() {}
+
+func (x *ImageImported) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageImported.ProtoReflect.Descriptor instead.
+func (*ImageImported) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *ImageImported) GetSnapshotId() string {
+	if x != nil {
+		return x.SnapshotId
+	}
+	return ""
+}
+
+func (x *ImageImported) GetReferences() []string {
+	if x != nil {
+		return x.References
+	}
+	return nil
+}
+
+func (x *ImageImported) GetImageId() string {
+	if x != nil {
+		return x.ImageId
+	}
+	return ""
+}
+
+func (x *ImageImported) GetLoaded() bool {
+	if x != nil {
+		return x.Loaded
+	}
+	return false
+}
+
+func (x *ImageImported) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+type ImageImportResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Failure       MigrationFailure       `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Images        []*ImageImported       `protobuf:"bytes,2,rep,name=images,proto3" json:"images,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageImportResult) Reset() {
+	*x = ImageImportResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageImportResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageImportResult) ProtoMessage() {}
+
+func (x *ImageImportResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageImportResult.ProtoReflect.Descriptor instead.
+func (*ImageImportResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *ImageImportResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *ImageImportResult) GetImages() []*ImageImported {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+type NetworkAddressProbeParams struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Network       string                 `protobuf:"bytes,1,opt,name=network,proto3" json:"network,omitempty"`                    // an existing macvlan or ipvlan L2 network
+	Ipv4          []string               `protobuf:"bytes,2,rep,name=ipv4,proto3" json:"ipv4,omitempty"`                          // at most 64
+	TimeoutS      uint32                 `protobuf:"varint,3,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 2 min
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NetworkAddressProbeParams) Reset() {
+	*x = NetworkAddressProbeParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkAddressProbeParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkAddressProbeParams) ProtoMessage() {}
+
+func (x *NetworkAddressProbeParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkAddressProbeParams.ProtoReflect.Descriptor instead.
+func (*NetworkAddressProbeParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *NetworkAddressProbeParams) GetNetwork() string {
+	if x != nil {
+		return x.Network
+	}
+	return ""
+}
+
+func (x *NetworkAddressProbeParams) GetIpv4() []string {
+	if x != nil {
+		return x.Ipv4
+	}
+	return nil
+}
+
+func (x *NetworkAddressProbeParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type AddressProbeAnswer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ipv4          string                 `protobuf:"bytes,1,opt,name=ipv4,proto3" json:"ipv4,omitempty"`
+	Answered      bool                   `protobuf:"varint,2,opt,name=answered,proto3" json:"answered,omitempty"` // someone answers ARP for it: red
+	Mac           string                 `protobuf:"bytes,3,opt,name=mac,proto3" json:"mac,omitempty"`            // the answering MAC, when answered
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AddressProbeAnswer) Reset() {
+	*x = AddressProbeAnswer{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AddressProbeAnswer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AddressProbeAnswer) ProtoMessage() {}
+
+func (x *AddressProbeAnswer) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AddressProbeAnswer.ProtoReflect.Descriptor instead.
+func (*AddressProbeAnswer) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *AddressProbeAnswer) GetIpv4() string {
+	if x != nil {
+		return x.Ipv4
+	}
+	return ""
+}
+
+func (x *AddressProbeAnswer) GetAnswered() bool {
+	if x != nil {
+		return x.Answered
+	}
+	return false
+}
+
+func (x *AddressProbeAnswer) GetMac() string {
+	if x != nil {
+		return x.Mac
+	}
+	return ""
+}
+
+type NetworkAddressProbeResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Failure       MigrationFailure       `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Answers       []*AddressProbeAnswer  `protobuf:"bytes,2,rep,name=answers,proto3" json:"answers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NetworkAddressProbeResult) Reset() {
+	*x = NetworkAddressProbeResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkAddressProbeResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkAddressProbeResult) ProtoMessage() {}
+
+func (x *NetworkAddressProbeResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkAddressProbeResult.ProtoReflect.Descriptor instead.
+func (*NetworkAddressProbeResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *NetworkAddressProbeResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *NetworkAddressProbeResult) GetAnswers() []*AddressProbeAnswer {
+	if x != nil {
+		return x.Answers
+	}
+	return nil
+}
+
+type StackRemoveParams struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// With a key: the stack must be held by hold_operation_id (RELOCATE) with nothing running; its
+	// containers are removed. Without a key: only volumes and networks below (leftovers).
+	StackKey              string   `protobuf:"bytes,1,opt,name=stack_key,json=stackKey,proto3" json:"stack_key,omitempty"`
+	StackId               string   `protobuf:"bytes,2,opt,name=stack_id,json=stackId,proto3" json:"stack_id,omitempty"` // logs only
+	HoldOperationId       string   `protobuf:"bytes,3,opt,name=hold_operation_id,json=holdOperationId,proto3" json:"hold_operation_id,omitempty"`
+	Volumes               []string `protobuf:"bytes,4,rep,name=volumes,proto3" json:"volumes,omitempty"`                                                             // of the stack, or labelled io.ferryway.migration=<migration_id>
+	Networks              []string `protobuf:"bytes,5,rep,name=networks,proto3" json:"networks,omitempty"`                                                           // removed only when no container is attached
+	RemoveProjectNetworks bool     `protobuf:"varint,6,opt,name=remove_project_networks,json=removeProjectNetworks,proto3" json:"remove_project_networks,omitempty"` // the key's own Compose networks
+	MigrationId           string   `protobuf:"bytes,7,opt,name=migration_id,json=migrationId,proto3" json:"migration_id,omitempty"`
+	TimeoutS              uint32   `protobuf:"varint,8,opt,name=timeout_s,json=timeoutS,proto3" json:"timeout_s,omitempty"` // 0 = 10 min
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *StackRemoveParams) Reset() {
+	*x = StackRemoveParams{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StackRemoveParams) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StackRemoveParams) ProtoMessage() {}
+
+func (x *StackRemoveParams) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StackRemoveParams.ProtoReflect.Descriptor instead.
+func (*StackRemoveParams) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *StackRemoveParams) GetStackKey() string {
+	if x != nil {
+		return x.StackKey
+	}
+	return ""
+}
+
+func (x *StackRemoveParams) GetStackId() string {
+	if x != nil {
+		return x.StackId
+	}
+	return ""
+}
+
+func (x *StackRemoveParams) GetHoldOperationId() string {
+	if x != nil {
+		return x.HoldOperationId
+	}
+	return ""
+}
+
+func (x *StackRemoveParams) GetVolumes() []string {
+	if x != nil {
+		return x.Volumes
+	}
+	return nil
+}
+
+func (x *StackRemoveParams) GetNetworks() []string {
+	if x != nil {
+		return x.Networks
+	}
+	return nil
+}
+
+func (x *StackRemoveParams) GetRemoveProjectNetworks() bool {
+	if x != nil {
+		return x.RemoveProjectNetworks
+	}
+	return false
+}
+
+func (x *StackRemoveParams) GetMigrationId() string {
+	if x != nil {
+		return x.MigrationId
+	}
+	return ""
+}
+
+func (x *StackRemoveParams) GetTimeoutS() uint32 {
+	if x != nil {
+		return x.TimeoutS
+	}
+	return 0
+}
+
+type RemovedObject struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Kind  string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"` // container | volume | network
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	State RemovedState           `protobuf:"varint,3,opt,name=state,proto3,enum=ferryway.agent.v1.RemovedState" json:"state,omitempty"`
+	// in_use_outside | outside_stack | attached | not_labelled | not_held | remove_failed (Docker
+	// refused: the operation is FAILED after the other objects, and can be repeated)
+	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemovedObject) Reset() {
+	*x = RemovedObject{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemovedObject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemovedObject) ProtoMessage() {}
+
+func (x *RemovedObject) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemovedObject.ProtoReflect.Descriptor instead.
+func (*RemovedObject) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *RemovedObject) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *RemovedObject) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RemovedObject) GetState() RemovedState {
+	if x != nil {
+		return x.State
+	}
+	return RemovedState_REMOVED_STATE_UNSPECIFIED
+}
+
+func (x *RemovedObject) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type StackRemoveResult struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Failure       MigrationFailure       `protobuf:"varint,1,opt,name=failure,proto3,enum=ferryway.agent.v1.MigrationFailure" json:"failure,omitempty"`
+	Objects       []*RemovedObject       `protobuf:"bytes,2,rep,name=objects,proto3" json:"objects,omitempty"`
+	HoldReleased  bool                   `protobuf:"varint,3,opt,name=hold_released,json=holdReleased,proto3" json:"hold_released,omitempty"` // the relocate hold was pruned
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StackRemoveResult) Reset() {
+	*x = StackRemoveResult{}
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StackRemoveResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StackRemoveResult) ProtoMessage() {}
+
+func (x *StackRemoveResult) ProtoReflect() protoreflect.Message {
+	mi := &file_ferryway_agent_v1_channel_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StackRemoveResult.ProtoReflect.Descriptor instead.
+func (*StackRemoveResult) Descriptor() ([]byte, []int) {
+	return file_ferryway_agent_v1_channel_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *StackRemoveResult) GetFailure() MigrationFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return MigrationFailure_MIGRATION_FAILURE_UNSPECIFIED
+}
+
+func (x *StackRemoveResult) GetObjects() []*RemovedObject {
+	if x != nil {
+		return x.Objects
+	}
+	return nil
+}
+
+func (x *StackRemoveResult) GetHoldReleased() bool {
+	if x != nil {
+		return x.HoldReleased
+	}
+	return false
+}
+
 var File_ferryway_agent_v1_channel_proto protoreflect.FileDescriptor
 
 const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
@@ -7421,7 +10602,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\alog_ack\x18\x19 \x01(\v2\x19.ferryway.agent.v1.LogAckH\x00R\x06logAck\x12P\n" +
 	"\x11backup_step_event\x18( \x01(\v2\".ferryway.agent.v1.BackupStepEventH\x00R\x0fbackupStepEvent\x12P\n" +
 	"\x11backup_result_ack\x18) \x01(\v2\".ferryway.agent.v1.BackupResultAckH\x00R\x0fbackupResultAckB\x06\n" +
-	"\x04body\"\x99\x02\n" +
+	"\x04body\"\xc2\x02\n" +
 	"\x05Hello\x12#\n" +
 	"\ragent_version\x18\x01 \x01(\tR\fagentVersion\x12+\n" +
 	"\x11protocol_versions\x18\x02 \x03(\rR\x10protocolVersions\x12\x1b\n" +
@@ -7429,7 +10610,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x0edocker_version\x18\x04 \x01(\tR\rdockerVersion\x12(\n" +
 	"\x10docker_engine_id\x18\x05 \x01(\tR\x0edockerEngineId\x12,\n" +
 	"\x12docker_api_version\x18\x06 \x01(\tR\x10dockerApiVersion\x12\"\n" +
-	"\farchitecture\x18\a \x01(\tR\farchitecture\"\xa3\x01\n" +
+	"\farchitecture\x18\a \x01(\tR\farchitecture\x12'\n" +
+	"\x0foperation_types\x18\b \x03(\tR\x0eoperationTypes\"\xa3\x01\n" +
 	"\tHeartbeat\x127\n" +
 	"\x06docker\x18\x01 \x01(\v2\x1f.ferryway.agent.v1.DockerHealthR\x06docker\x120\n" +
 	"\x14current_operation_id\x18\x02 \x01(\tR\x12currentOperationId\x12+\n" +
@@ -7482,8 +10664,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\n" +
 	"at_unix_ms\x18\x02 \x01(\x03R\batUnixMs\x121\n" +
 	"\x05level\x18\x03 \x01(\x0e2\x1b.ferryway.agent.v1.LogLevelR\x05level\x12\x12\n" +
-	"\x04text\x18\x04 \x01(\tR\x04text\"\x8f\n" +
-	"\n" +
+	"\x04text\x18\x04 \x01(\tR\x04text\"\xe7\x0e\n" +
 	"\x0fOperationResult\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12=\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2#.ferryway.agent.v1.OperationOutcomeR\aoutcome\x12\x16\n" +
@@ -7505,7 +10686,14 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\vstack_start\x18\xb7\x02 \x01(\v2#.ferryway.agent.v1.StackStartResultH\x00R\n" +
 	"stackStart\x12U\n" +
 	"\x12restore_data_check\x18\xb8\x02 \x01(\v2$.ferryway.agent.v1.RestoreDataResultH\x00R\x10restoreDataCheck\x12`\n" +
-	"\x13restore_stack_check\x18\xb9\x02 \x01(\v2-.ferryway.agent.v1.RestoreStackRecreateResultH\x00R\x11restoreStackCheckB\x0e\n" +
+	"\x13restore_stack_check\x18\xb9\x02 \x01(\v2-.ferryway.agent.v1.RestoreStackRecreateResultH\x00R\x11restoreStackCheck\x12f\n" +
+	"\x16migration_source_check\x18\x90\x03 \x01(\v2-.ferryway.agent.v1.MigrationSourceCheckResultH\x00R\x14migrationSourceCheck\x12S\n" +
+	"\x0fmigration_check\x18\x91\x03 \x01(\v2'.ferryway.agent.v1.MigrationCheckResultH\x00R\x0emigrationCheck\x12P\n" +
+	"\x0emigration_copy\x18\x92\x03 \x01(\v2&.ferryway.agent.v1.MigrationCopyResultH\x00R\rmigrationCopy\x12J\n" +
+	"\fimage_export\x18\x93\x03 \x01(\v2$.ferryway.agent.v1.ImageExportResultH\x00R\vimageExport\x12J\n" +
+	"\fimage_import\x18\x94\x03 \x01(\v2$.ferryway.agent.v1.ImageImportResultH\x00R\vimageImport\x12c\n" +
+	"\x15network_address_probe\x18\x95\x03 \x01(\v2,.ferryway.agent.v1.NetworkAddressProbeResultH\x00R\x13networkAddressProbe\x12J\n" +
+	"\fstack_remove\x18\x96\x03 \x01(\v2$.ferryway.agent.v1.StackRemoveResultH\x00R\vstackRemoveB\x0e\n" +
 	"\ftyped_result\"C\n" +
 	"\x06Resync\x129\n" +
 	"\aentries\x18\x01 \x03(\v2\x1f.ferryway.agent.v1.JournalEntryR\aentries\"\xfc\x02\n" +
@@ -7533,7 +10721,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"[\n" +
 	"\aRefused\x128\n" +
 	"\x06reason\x18\x01 \x01(\x0e2 .ferryway.agent.v1.RefusedReasonR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xfb\t\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xd3\x0e\n" +
 	"\tOperation\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12(\n" +
@@ -7553,7 +10741,14 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\vstack_start\x18\xb7\x02 \x01(\v2#.ferryway.agent.v1.StackStartParamsH\x00R\n" +
 	"stackStart\x12U\n" +
 	"\x12restore_data_check\x18\xb8\x02 \x01(\v2$.ferryway.agent.v1.RestoreDataParamsH\x00R\x10restoreDataCheck\x12`\n" +
-	"\x13restore_stack_check\x18\xb9\x02 \x01(\v2-.ferryway.agent.v1.RestoreStackRecreateParamsH\x00R\x11restoreStackCheckB\x0e\n" +
+	"\x13restore_stack_check\x18\xb9\x02 \x01(\v2-.ferryway.agent.v1.RestoreStackRecreateParamsH\x00R\x11restoreStackCheck\x12f\n" +
+	"\x16migration_source_check\x18\x90\x03 \x01(\v2-.ferryway.agent.v1.MigrationSourceCheckParamsH\x00R\x14migrationSourceCheck\x12S\n" +
+	"\x0fmigration_check\x18\x91\x03 \x01(\v2'.ferryway.agent.v1.MigrationCheckParamsH\x00R\x0emigrationCheck\x12P\n" +
+	"\x0emigration_copy\x18\x92\x03 \x01(\v2&.ferryway.agent.v1.MigrationCopyParamsH\x00R\rmigrationCopy\x12J\n" +
+	"\fimage_export\x18\x93\x03 \x01(\v2$.ferryway.agent.v1.ImageExportParamsH\x00R\vimageExport\x12J\n" +
+	"\fimage_import\x18\x94\x03 \x01(\v2$.ferryway.agent.v1.ImageImportParamsH\x00R\vimageImport\x12c\n" +
+	"\x15network_address_probe\x18\x95\x03 \x01(\v2,.ferryway.agent.v1.NetworkAddressProbeParamsH\x00R\x13networkAddressProbe\x12J\n" +
+	"\fstack_remove\x18\x96\x03 \x01(\v2$.ferryway.agent.v1.StackRemoveParamsH\x00R\vstackRemoveB\x0e\n" +
 	"\ftyped_params\"+\n" +
 	"\x06Cancel\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\"|\n" +
@@ -7654,11 +10849,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x0fcompose_network\x18\t \x01(\tR\x0ecomposeNetwork\x12/\n" +
 	"\x04ipam\x18\n" +
 	" \x03(\v2\x1b.ferryway.agent.v1.IpamPoolR\x04ipam\x12\x16\n" +
-	"\x06parent\x18\v \x01(\tR\x06parent\"W\n" +
+	"\x06parent\x18\v \x01(\tR\x06parent\"\xec\x01\n" +
 	"\bIpamPool\x12\x16\n" +
 	"\x06subnet\x18\x01 \x01(\tR\x06subnet\x12\x18\n" +
 	"\agateway\x18\x02 \x01(\tR\agateway\x12\x19\n" +
-	"\bip_range\x18\x03 \x01(\tR\aipRange\"\xd9\x01\n" +
+	"\bip_range\x18\x03 \x01(\tR\aipRange\x12R\n" +
+	"\raux_addresses\x18\x04 \x03(\v2-.ferryway.agent.v1.IpamPool.AuxAddressesEntryR\fauxAddresses\x1a?\n" +
+	"\x11AuxAddressesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd9\x01\n" +
 	"\bInvImage\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\trepo_tags\x18\x02 \x03(\tR\brepoTags\x12!\n" +
@@ -7802,7 +11001,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12\x18\n" +
 	"\acreated\x18\x02 \x01(\bR\acreated\x12\x18\n" +
 	"\aexisted\x18\x03 \x01(\bR\aexisted\x12#\n" +
-	"\rlabels_differ\x18\x04 \x01(\bR\flabelsDiffer\"\x97\x04\n" +
+	"\rlabels_differ\x18\x04 \x01(\bR\flabelsDiffer\"\xcd\x04\n" +
 	"\x1aRestoreNetworkCreateParams\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06driver\x18\x02 \x01(\tR\x06driver\x12T\n" +
@@ -7816,13 +11015,17 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"enableIpv6\x12\x1f\n" +
 	"\vipam_driver\x18\b \x01(\tR\n" +
 	"ipamDriver\x12/\n" +
-	"\x04ipam\x18\t \x03(\v2\x1b.ferryway.agent.v1.IpamPoolR\x04ipam\x1a:\n" +
+	"\x04ipam\x18\t \x03(\v2\x1b.ferryway.agent.v1.IpamPoolR\x04ipam\x12$\n" +
+	"\venable_ipv4\x18\n" +
+	" \x01(\bH\x00R\n" +
+	"enableIpv4\x88\x01\x01\x1a:\n" +
 	"\fOptionsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a9\n" +
 	"\vLabelsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd4\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x0e\n" +
+	"\f_enable_ipv4\"\xd4\x01\n" +
 	"\x1aRestoreNetworkCreateResult\x12;\n" +
 	"\afailure\x18\x01 \x01(\x0e2!.ferryway.agent.v1.RestoreFailureR\afailure\x12\x18\n" +
 	"\acreated\x18\x02 \x01(\bR\acreated\x12\x18\n" +
@@ -7980,7 +11183,220 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"releasedBy\x12-\n" +
 	"\x13released_at_unix_ms\x18\x06 \x01(\x03R\x10releasedAtUnixMs\x12\x18\n" +
 	"\ahealthy\x18\a \x01(\bR\ahealthy\x12\x18\n" +
-	"\arunning\x18\b \x03(\tR\arunning*\xb8\x01\n" +
+	"\arunning\x18\b \x03(\tR\arunning\"\xa1\x01\n" +
+	"\x1aMigrationSourceCheckParams\x12\x1b\n" +
+	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
+	"\bstack_id\x18\x02 \x01(\tR\astackId\x12\x18\n" +
+	"\avolumes\x18\x03 \x03(\tR\avolumes\x12\x14\n" +
+	"\x05binds\x18\x04 \x03(\tR\x05binds\x12\x1b\n" +
+	"\ttimeout_s\x18\x05 \x01(\rR\btimeoutS\"\xc0\x01\n" +
+	"\x11MigrationItemSize\x126\n" +
+	"\x04kind\x18\x01 \x01(\x0e2\".ferryway.agent.v1.RestoreItemKindR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\x04R\x05bytes\x12\x14\n" +
+	"\x05files\x18\x04 \x01(\x04R\x05files\x12\x1a\n" +
+	"\bmeasured\x18\x05 \x01(\bR\bmeasured\x12\x17\n" +
+	"\ais_file\x18\x06 \x01(\bR\x06isFile\"\x91\x01\n" +
+	"\x10MigrationNetwork\x12A\n" +
+	"\x04spec\x18\x01 \x01(\v2-.ferryway.agent.v1.RestoreNetworkCreateParamsR\x04spec\x12\x1a\n" +
+	"\bexternal\x18\x02 \x01(\bR\bexternal\x12\x1e\n" +
+	"\n" +
+	"containers\x18\x03 \x03(\tR\n" +
+	"containers\"w\n" +
+	"\x15MigrationFixedAddress\x12\x1c\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x18\n" +
+	"\anetwork\x18\x02 \x01(\tR\anetwork\x12\x12\n" +
+	"\x04ipv4\x18\x03 \x01(\tR\x04ipv4\x12\x12\n" +
+	"\x04ipv6\x18\x04 \x01(\tR\x04ipv6\"\xe4\x02\n" +
+	"\x12MigrationImageFact\x12\x1c\n" +
+	"\treference\x18\x01 \x01(\tR\treference\x12\x19\n" +
+	"\bimage_id\x18\x02 \x01(\tR\aimageId\x12!\n" +
+	"\frepo_digests\x18\x03 \x03(\tR\vrepoDigests\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\x12\x0e\n" +
+	"\x02os\x18\x05 \x01(\tR\x02os\x12\"\n" +
+	"\farchitecture\x18\x06 \x01(\tR\farchitecture\x12\x18\n" +
+	"\avariant\x18\a \x01(\tR\avariant\x126\n" +
+	"\x06origin\x18\b \x01(\x0e2\x1e.ferryway.agent.v1.ImageOriginR\x06origin\x12\x1e\n" +
+	"\n" +
+	"containers\x18\t \x03(\tR\n" +
+	"containers\x12-\n" +
+	"\x12matches_containers\x18\n" +
+	" \x01(\bR\x11matchesContainers\"\xbe\x03\n" +
+	"\x1aMigrationSourceCheckResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x12:\n" +
+	"\x05items\x18\x02 \x03(\v2$.ferryway.agent.v1.MigrationItemSizeR\x05items\x12?\n" +
+	"\bnetworks\x18\x03 \x03(\v2#.ferryway.agent.v1.MigrationNetworkR\bnetworks\x12Q\n" +
+	"\x0ffixed_addresses\x18\x04 \x03(\v2(.ferryway.agent.v1.MigrationFixedAddressR\x0efixedAddresses\x12=\n" +
+	"\x06images\x18\x05 \x03(\v2%.ferryway.agent.v1.MigrationImageFactR\x06images\x12\x1a\n" +
+	"\bplatform\x18\x06 \x01(\tR\bplatform\x126\n" +
+	"\x17host_network_containers\x18\a \x03(\tR\x15hostNetworkContainers\"\xc1\x01\n" +
+	"\x15MigrationNetworkCheck\x12A\n" +
+	"\x04spec\x18\x01 \x01(\v2-.ferryway.agent.v1.RestoreNetworkCreateParamsR\x04spec\x12'\n" +
+	"\x0fparent_override\x18\x02 \x01(\tR\x0eparentOverride\x12\x1d\n" +
+	"\n" +
+	"fixed_ipv4\x18\x03 \x03(\tR\tfixedIpv4\x12\x1d\n" +
+	"\n" +
+	"fixed_ipv6\x18\x04 \x03(\tR\tfixedIpv6\"R\n" +
+	"\x12MigrationSpaceItem\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05bytes\x18\x03 \x01(\x04R\x05bytes\"\x87\x04\n" +
+	"\x14MigrationCheckParams\x12\x1f\n" +
+	"\vproject_key\x18\x01 \x01(\tR\n" +
+	"projectKey\x12'\n" +
+	"\x0fcontainer_names\x18\x02 \x03(\tR\x0econtainerNames\x12F\n" +
+	"\avolumes\x18\x03 \x03(\v2,.ferryway.agent.v1.RestoreVolumeCreateParamsR\avolumes\x12\x1d\n" +
+	"\n" +
+	"bind_paths\x18\x04 \x03(\tR\tbindPaths\x126\n" +
+	"\x05ports\x18\x05 \x03(\v2 .ferryway.agent.v1.PublishedPortR\x05ports\x12D\n" +
+	"\bnetworks\x18\x06 \x03(\v2(.ferryway.agent.v1.MigrationNetworkCheckR\bnetworks\x12\x1d\n" +
+	"\n" +
+	"image_refs\x18\a \x03(\tR\timageRefs\x12;\n" +
+	"\x05space\x18\b \x03(\v2%.ferryway.agent.v1.MigrationSpaceItemR\x05space\x12*\n" +
+	"\x11own_migration_ids\x18\t \x03(\tR\x0fownMigrationIds\x12\x1b\n" +
+	"\town_paths\x18\n" +
+	" \x03(\tR\bownPaths\x12\x1b\n" +
+	"\ttimeout_s\x18\v \x01(\rR\btimeoutS\"\xa8\x01\n" +
+	"\x12MigrationPortState\x124\n" +
+	"\x04port\x18\x01 \x01(\v2 .ferryway.agent.v1.PublishedPortR\x04port\x12>\n" +
+	"\x06holder\x18\x02 \x01(\x0e2&.ferryway.agent.v1.MigrationPortHolderR\x06holder\x12\x1c\n" +
+	"\tcontainer\x18\x03 \x01(\tR\tcontainer\"\xcd\x02\n" +
+	"\x15MigrationNetworkState\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12A\n" +
+	"\x06status\x18\x02 \x01(\x0e2).ferryway.agent.v1.MigrationNetworkStatusR\x06status\x12 \n" +
+	"\vdifferences\x18\x03 \x03(\tR\vdifferences\x12#\n" +
+	"\roverlaps_with\x18\x04 \x01(\tR\foverlapsWith\x12M\n" +
+	"\rparent_status\x18\x05 \x01(\x0e2(.ferryway.agent.v1.MigrationParentStatusR\fparentStatus\x12\x16\n" +
+	"\x06parent\x18\x06 \x01(\tR\x06parent\x12/\n" +
+	"\x13addresses_probeable\x18\a \x01(\bR\x12addressesProbeable\"\x8c\x02\n" +
+	"\x13MigrationImageState\x12\x1c\n" +
+	"\treference\x18\x01 \x01(\tR\treference\x12Q\n" +
+	"\favailability\x18\x02 \x01(\x0e2-.ferryway.agent.v1.MigrationImageAvailabilityR\favailability\x12'\n" +
+	"\x0fregistry_digest\x18\x03 \x01(\tR\x0eregistryDigest\x12\x18\n" +
+	"\apresent\x18\x04 \x01(\bR\apresent\x12(\n" +
+	"\x10present_image_id\x18\x05 \x01(\tR\x0epresentImageId\x12\x17\n" +
+	"\aused_by\x18\x06 \x03(\tR\x06usedBy\"h\n" +
+	"\x12MigrationPathState\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12>\n" +
+	"\x06status\x18\x02 \x01(\x0e2&.ferryway.agent.v1.MigrationPathStatusR\x06status\"\xa6\x01\n" +
+	"\x12MigrationNameState\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12>\n" +
+	"\x06status\x18\x03 \x01(\x0e2&.ferryway.agent.v1.MigrationNameStatusR\x06status\x12(\n" +
+	"\x10own_migration_id\x18\x04 \x01(\tR\x0eownMigrationId\"\x85\x01\n" +
+	"\x13MigrationFilesystem\x12\x14\n" +
+	"\x05items\x18\x01 \x03(\tR\x05items\x12\x1d\n" +
+	"\n" +
+	"need_bytes\x18\x02 \x01(\x04R\tneedBytes\x12\x1d\n" +
+	"\n" +
+	"free_bytes\x18\x03 \x01(\x04R\tfreeBytes\x12\x1a\n" +
+	"\bmeasured\x18\x04 \x01(\bR\bmeasured\"\xb5\x04\n" +
+	"\x14MigrationCheckResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x12\x1a\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\x12;\n" +
+	"\x05ports\x18\x03 \x03(\v2%.ferryway.agent.v1.MigrationPortStateR\x05ports\x12D\n" +
+	"\bnetworks\x18\x04 \x03(\v2(.ferryway.agent.v1.MigrationNetworkStateR\bnetworks\x12\x1e\n" +
+	"\n" +
+	"interfaces\x18\x05 \x03(\tR\n" +
+	"interfaces\x12>\n" +
+	"\x06images\x18\x06 \x03(\v2&.ferryway.agent.v1.MigrationImageStateR\x06images\x12;\n" +
+	"\x05names\x18\a \x03(\v2%.ferryway.agent.v1.MigrationNameStateR\x05names\x12;\n" +
+	"\x05paths\x18\b \x03(\v2%.ferryway.agent.v1.MigrationPathStateR\x05paths\x12H\n" +
+	"\vfilesystems\x18\t \x03(\v2&.ferryway.agent.v1.MigrationFilesystemR\vfilesystems\x12\x1b\n" +
+	"\thost_view\x18\n" +
+	" \x01(\bR\bhostView\"\xd7\x01\n" +
+	"\x13MigrationCopyParams\x127\n" +
+	"\x06backup\x18\x01 \x01(\v2\x1f.ferryway.agent.v1.BackupParamsR\x06backup\x128\n" +
+	"\x04mode\x18\x02 \x01(\x0e2$.ferryway.agent.v1.MigrationCopyModeR\x04mode\x12*\n" +
+	"\x11hold_operation_id\x18\x03 \x01(\tR\x0fholdOperationId\x12!\n" +
+	"\fmigration_id\x18\x04 \x01(\tR\vmigrationId\"\x89\x01\n" +
+	"\x13MigrationCopyResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x123\n" +
+	"\x04copy\x18\x02 \x01(\v2\x1f.ferryway.agent.v1.BackupResultR\x04copy\"\xea\x01\n" +
+	"\x11ImageExportParams\x12\x1b\n" +
+	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
+	"\bstack_id\x18\x02 \x01(\tR\astackId\x12D\n" +
+	"\n" +
+	"repository\x18\x03 \x01(\v2$.ferryway.agent.v1.RestoreRepositoryR\n" +
+	"repository\x12\x1e\n" +
+	"\n" +
+	"references\x18\x04 \x03(\tR\n" +
+	"references\x12\x1a\n" +
+	"\bplatform\x18\x05 \x01(\tR\bplatform\x12\x1b\n" +
+	"\ttimeout_s\x18\x06 \x01(\rR\btimeoutS\"\xfc\x01\n" +
+	"\rImageExported\x12\x1c\n" +
+	"\treference\x18\x01 \x01(\tR\treference\x12\x19\n" +
+	"\bimage_id\x18\x02 \x01(\tR\aimageId\x12\x1b\n" +
+	"\ttar_bytes\x18\x03 \x01(\x04R\btarBytes\x12\x16\n" +
+	"\x06sha256\x18\x04 \x01(\tR\x06sha256\x12\x1f\n" +
+	"\vsnapshot_id\x18\x05 \x01(\tR\n" +
+	"snapshotId\x12\x1d\n" +
+	"\n" +
+	"data_added\x18\x06 \x01(\x04R\tdataAdded\x12=\n" +
+	"\afailure\x18\a \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\"\x8c\x01\n" +
+	"\x11ImageExportResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x128\n" +
+	"\x06images\x18\x02 \x03(\v2 .ferryway.agent.v1.ImageExportedR\x06images\"\xd0\x01\n" +
+	"\x0fImageImportItem\x12\x1f\n" +
+	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
+	"snapshotId\x12&\n" +
+	"\x0fsource_image_id\x18\x02 \x01(\tR\rsourceImageId\x12\x1e\n" +
+	"\n" +
+	"references\x18\x03 \x03(\tR\n" +
+	"references\x12\x1b\n" +
+	"\ttar_bytes\x18\x04 \x01(\x04R\btarBytes\x12\x16\n" +
+	"\x06sha256\x18\x05 \x01(\tR\x06sha256\x12\x1f\n" +
+	"\vreplace_tag\x18\x06 \x01(\bR\n" +
+	"replaceTag\"\xce\x01\n" +
+	"\x11ImageImportParams\x12D\n" +
+	"\n" +
+	"repository\x18\x01 \x01(\v2$.ferryway.agent.v1.RestoreRepositoryR\n" +
+	"repository\x12:\n" +
+	"\x06images\x18\x02 \x03(\v2\".ferryway.agent.v1.ImageImportItemR\x06images\x12\x1a\n" +
+	"\bplatform\x18\x03 \x01(\tR\bplatform\x12\x1b\n" +
+	"\ttimeout_s\x18\x04 \x01(\rR\btimeoutS\"\xc2\x01\n" +
+	"\rImageImported\x12\x1f\n" +
+	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
+	"snapshotId\x12\x1e\n" +
+	"\n" +
+	"references\x18\x02 \x03(\tR\n" +
+	"references\x12\x19\n" +
+	"\bimage_id\x18\x03 \x01(\tR\aimageId\x12\x16\n" +
+	"\x06loaded\x18\x04 \x01(\bR\x06loaded\x12=\n" +
+	"\afailure\x18\x05 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\"\x8c\x01\n" +
+	"\x11ImageImportResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x128\n" +
+	"\x06images\x18\x02 \x03(\v2 .ferryway.agent.v1.ImageImportedR\x06images\"f\n" +
+	"\x19NetworkAddressProbeParams\x12\x18\n" +
+	"\anetwork\x18\x01 \x01(\tR\anetwork\x12\x12\n" +
+	"\x04ipv4\x18\x02 \x03(\tR\x04ipv4\x12\x1b\n" +
+	"\ttimeout_s\x18\x03 \x01(\rR\btimeoutS\"V\n" +
+	"\x12AddressProbeAnswer\x12\x12\n" +
+	"\x04ipv4\x18\x01 \x01(\tR\x04ipv4\x12\x1a\n" +
+	"\banswered\x18\x02 \x01(\bR\banswered\x12\x10\n" +
+	"\x03mac\x18\x03 \x01(\tR\x03mac\"\x9b\x01\n" +
+	"\x19NetworkAddressProbeResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x12?\n" +
+	"\aanswers\x18\x02 \x03(\v2%.ferryway.agent.v1.AddressProbeAnswerR\aanswers\"\xa5\x02\n" +
+	"\x11StackRemoveParams\x12\x1b\n" +
+	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
+	"\bstack_id\x18\x02 \x01(\tR\astackId\x12*\n" +
+	"\x11hold_operation_id\x18\x03 \x01(\tR\x0fholdOperationId\x12\x18\n" +
+	"\avolumes\x18\x04 \x03(\tR\avolumes\x12\x1a\n" +
+	"\bnetworks\x18\x05 \x03(\tR\bnetworks\x126\n" +
+	"\x17remove_project_networks\x18\x06 \x01(\bR\x15removeProjectNetworks\x12!\n" +
+	"\fmigration_id\x18\a \x01(\tR\vmigrationId\x12\x1b\n" +
+	"\ttimeout_s\x18\b \x01(\rR\btimeoutS\"\x86\x01\n" +
+	"\rRemovedObject\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x125\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x1f.ferryway.agent.v1.RemovedStateR\x05state\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xb3\x01\n" +
+	"\x11StackRemoveResult\x12=\n" +
+	"\afailure\x18\x01 \x01(\x0e2#.ferryway.agent.v1.MigrationFailureR\afailure\x12:\n" +
+	"\aobjects\x18\x02 \x03(\v2 .ferryway.agent.v1.RemovedObjectR\aobjects\x12#\n" +
+	"\rhold_released\x18\x03 \x01(\bR\fholdReleased*\xb8\x01\n" +
 	"\fRejectReason\x12\x1d\n" +
 	"\x19REJECT_REASON_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15REJECT_REASON_EXPIRED\x10\x01\x12\x1b\n" +
@@ -8137,7 +11553,92 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1cSTACK_START_MODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15STACK_START_MODE_HELD\x10\x01\x12\x1a\n" +
 	"\x16STACK_START_MODE_CHECK\x10\x02\x12\x1b\n" +
-	"\x17STACK_START_MODE_LISTED\x10\x03B@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3"
+	"\x17STACK_START_MODE_LISTED\x10\x03*\xcc\a\n" +
+	"\x10MigrationFailure\x12!\n" +
+	"\x1dMIGRATION_FAILURE_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16MIGRATION_FAILURE_NONE\x10\x01\x12\x1c\n" +
+	"\x18MIGRATION_FAILURE_DOCKER\x10\x02\x12\x1c\n" +
+	"\x18MIGRATION_FAILURE_HELPER\x10\x03\x12#\n" +
+	"\x1fMIGRATION_FAILURE_STACK_UNKNOWN\x10\x04\x12 \n" +
+	"\x1cMIGRATION_FAILURE_STACK_HELD\x10\x05\x12\"\n" +
+	"\x1eMIGRATION_FAILURE_HOLD_MISSING\x10\x06\x12\x1d\n" +
+	"\x19MIGRATION_FAILURE_RUNNING\x10\a\x12)\n" +
+	"%MIGRATION_FAILURE_STARTED_DURING_COPY\x10\b\x12\x1a\n" +
+	"\x16MIGRATION_FAILURE_COPY\x10\t\x12 \n" +
+	"\x1cMIGRATION_FAILURE_REPOSITORY\x10\n" +
+	"\x12\x1c\n" +
+	"\x18MIGRATION_FAILURE_RESTIC\x10\v\x12#\n" +
+	"\x1fMIGRATION_FAILURE_IMAGE_MISSING\x10\f\x12\"\n" +
+	"\x1eMIGRATION_FAILURE_NOT_IN_STACK\x10\r\x12+\n" +
+	"'MIGRATION_FAILURE_IMAGE_CHANGED_LOCALLY\x10\x0e\x12\x1c\n" +
+	"\x18MIGRATION_FAILURE_STREAM\x10\x0f\x12$\n" +
+	" MIGRATION_FAILURE_UNEXPECTED_TAG\x10\x10\x12 \n" +
+	"\x1cMIGRATION_FAILURE_TAG_EXISTS\x10\x11\x12 \n" +
+	"\x1cMIGRATION_FAILURE_TAG_IN_USE\x10\x12\x12#\n" +
+	"\x1fMIGRATION_FAILURE_IMAGE_CORRUPT\x10\x13\x12\x1a\n" +
+	"\x16MIGRATION_FAILURE_LOAD\x10\x14\x12%\n" +
+	"!MIGRATION_FAILURE_NETWORK_MISSING\x10\x15\x12#\n" +
+	"\x1fMIGRATION_FAILURE_NOT_PROBEABLE\x10\x16\x12\x1f\n" +
+	"\x1bMIGRATION_FAILURE_CANCELLED\x10\x17\x12\x1f\n" +
+	"\x1bMIGRATION_FAILURE_TIMED_OUT\x10\x18\x12\x1d\n" +
+	"\x19MIGRATION_FAILURE_JOURNAL\x10\x19\x12\x1f\n" +
+	"\x1bMIGRATION_FAILURE_HOST_VIEW\x10\x1a\x12\x1f\n" +
+	"\x1bMIGRATION_FAILURE_BY_DIGEST\x10\x1b*\xdc\x02\n" +
+	"\x13MigrationPortHolder\x12%\n" +
+	"!MIGRATION_PORT_HOLDER_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aMIGRATION_PORT_HOLDER_NONE\x10\x01\x12\"\n" +
+	"\x1eMIGRATION_PORT_HOLDER_LISTENER\x10\x02\x12+\n" +
+	"'MIGRATION_PORT_HOLDER_CONTAINER_RUNNING\x10\x03\x12,\n" +
+	"(MIGRATION_PORT_HOLDER_CONTAINER_RESTARTS\x10\x04\x12+\n" +
+	"'MIGRATION_PORT_HOLDER_CONTAINER_STOPPED\x10\x05\x12)\n" +
+	"%MIGRATION_PORT_HOLDER_ADDRESS_MISSING\x10\x06\x12'\n" +
+	"#MIGRATION_PORT_HOLDER_NOT_AVAILABLE\x10\a*\x8a\x02\n" +
+	"\x16MigrationNetworkStatus\x12(\n" +
+	"$MIGRATION_NETWORK_STATUS_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fMIGRATION_NETWORK_STATUS_ABSENT\x10\x01\x12!\n" +
+	"\x1dMIGRATION_NETWORK_STATUS_SAME\x10\x02\x12*\n" +
+	"&MIGRATION_NETWORK_STATUS_LABELS_DIFFER\x10\x03\x12%\n" +
+	"!MIGRATION_NETWORK_STATUS_CONFLICT\x10\x04\x12+\n" +
+	"'MIGRATION_NETWORK_STATUS_SUBNET_OVERLAP\x10\x05*\xab\x02\n" +
+	"\x15MigrationParentStatus\x12'\n" +
+	"#MIGRATION_PARENT_STATUS_UNSPECIFIED\x10\x00\x12*\n" +
+	"&MIGRATION_PARENT_STATUS_NOT_APPLICABLE\x10\x01\x12#\n" +
+	"\x1fMIGRATION_PARENT_STATUS_PRESENT\x10\x02\x12(\n" +
+	"$MIGRATION_PARENT_STATUS_VLAN_CREATED\x10\x03\x12#\n" +
+	"\x1fMIGRATION_PARENT_STATUS_MISSING\x10\x04\x12 \n" +
+	"\x1cMIGRATION_PARENT_STATUS_BUSY\x10\x05\x12'\n" +
+	"#MIGRATION_PARENT_STATUS_SHARED_IDLE\x10\x06*\xdb\x01\n" +
+	"\x1aMigrationImageAvailability\x12,\n" +
+	"(MIGRATION_IMAGE_AVAILABILITY_UNSPECIFIED\x10\x00\x12)\n" +
+	"%MIGRATION_IMAGE_AVAILABILITY_PULLABLE\x10\x01\x12-\n" +
+	")MIGRATION_IMAGE_AVAILABILITY_NOT_PULLABLE\x10\x02\x125\n" +
+	"1MIGRATION_IMAGE_AVAILABILITY_REGISTRY_UNREACHABLE\x10\x03*\xac\x02\n" +
+	"\x13MigrationPathStatus\x12%\n" +
+	"!MIGRATION_PATH_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cMIGRATION_PATH_STATUS_ABSENT\x10\x01\x12\x1f\n" +
+	"\x1bMIGRATION_PATH_STATUS_EMPTY\x10\x02\x12#\n" +
+	"\x1fMIGRATION_PATH_STATUS_NON_EMPTY\x10\x03\x12\x1d\n" +
+	"\x19MIGRATION_PATH_STATUS_OWN\x10\x04\x12\x1e\n" +
+	"\x1aMIGRATION_PATH_STATUS_FILE\x10\x05\x12 \n" +
+	"\x1cMIGRATION_PATH_STATUS_SYSTEM\x10\x06\x12%\n" +
+	"!MIGRATION_PATH_STATUS_UNSUPPORTED\x10\a*\xa1\x02\n" +
+	"\x13MigrationNameStatus\x12%\n" +
+	"!MIGRATION_NAME_STATUS_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aMIGRATION_NAME_STATUS_FREE\x10\x01\x12\x1f\n" +
+	"\x1bMIGRATION_NAME_STATUS_TAKEN\x10\x02\x12&\n" +
+	"\"MIGRATION_NAME_STATUS_VOLUME_EMPTY\x10\x03\x12$\n" +
+	" MIGRATION_NAME_STATUS_VOLUME_OWN\x10\x04\x12*\n" +
+	"&MIGRATION_NAME_STATUS_VOLUME_NOT_EMPTY\x10\x05\x12(\n" +
+	"$MIGRATION_NAME_STATUS_VOLUME_DIFFERS\x10\x06*t\n" +
+	"\x11MigrationCopyMode\x12#\n" +
+	"\x1fMIGRATION_COPY_MODE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17MIGRATION_COPY_MODE_HOT\x10\x01\x12\x1d\n" +
+	"\x19MIGRATION_COPY_MODE_FINAL\x10\x02*\x80\x01\n" +
+	"\fRemovedState\x12\x1d\n" +
+	"\x19REMOVED_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15REMOVED_STATE_REMOVED\x10\x01\x12\x1e\n" +
+	"\x1aREMOVED_STATE_ALREADY_GONE\x10\x02\x12\x16\n" +
+	"\x12REMOVED_STATE_KEPT\x10\x03B@Z>ferryway/agent/internal/protocol/gen/ferryway/agent/v1;agentv1b\x06proto3"
 
 var (
 	file_ferryway_agent_v1_channel_proto_rawDescOnce sync.Once
@@ -8151,8 +11652,8 @@ func file_ferryway_agent_v1_channel_proto_rawDescGZIP() []byte {
 	return file_ferryway_agent_v1_channel_proto_rawDescData
 }
 
-var file_ferryway_agent_v1_channel_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
-var file_ferryway_agent_v1_channel_proto_msgTypes = make([]protoimpl.MessageInfo, 72)
+var file_ferryway_agent_v1_channel_proto_enumTypes = make([]protoimpl.EnumInfo, 28)
+var file_ferryway_agent_v1_channel_proto_msgTypes = make([]protoimpl.MessageInfo, 104)
 var file_ferryway_agent_v1_channel_proto_goTypes = []any{
 	(RejectReason)(0),                  // 0: ferryway.agent.v1.RejectReason
 	(LogLevel)(0),                      // 1: ferryway.agent.v1.LogLevel
@@ -8173,203 +11674,304 @@ var file_ferryway_agent_v1_channel_proto_goTypes = []any{
 	(StackHoldPurpose)(0),              // 16: ferryway.agent.v1.StackHoldPurpose
 	(StackFailure)(0),                  // 17: ferryway.agent.v1.StackFailure
 	(StackStartMode)(0),                // 18: ferryway.agent.v1.StackStartMode
-	(*Frame)(nil),                      // 19: ferryway.agent.v1.Frame
-	(*Hello)(nil),                      // 20: ferryway.agent.v1.Hello
-	(*Heartbeat)(nil),                  // 21: ferryway.agent.v1.Heartbeat
-	(*DockerHealth)(nil),               // 22: ferryway.agent.v1.DockerHealth
-	(*Inventory)(nil),                  // 23: ferryway.agent.v1.Inventory
-	(*OperationAccepted)(nil),          // 24: ferryway.agent.v1.OperationAccepted
-	(*OperationRejected)(nil),          // 25: ferryway.agent.v1.OperationRejected
-	(*Progress)(nil),                   // 26: ferryway.agent.v1.Progress
-	(*LogLines)(nil),                   // 27: ferryway.agent.v1.LogLines
-	(*LogLine)(nil),                    // 28: ferryway.agent.v1.LogLine
-	(*OperationResult)(nil),            // 29: ferryway.agent.v1.OperationResult
-	(*Resync)(nil),                     // 30: ferryway.agent.v1.Resync
-	(*JournalEntry)(nil),               // 31: ferryway.agent.v1.JournalEntry
-	(*CertificateRenewalRequest)(nil),  // 32: ferryway.agent.v1.CertificateRenewalRequest
-	(*CertificateInstalled)(nil),       // 33: ferryway.agent.v1.CertificateInstalled
-	(*Welcome)(nil),                    // 34: ferryway.agent.v1.Welcome
-	(*Refused)(nil),                    // 35: ferryway.agent.v1.Refused
-	(*Operation)(nil),                  // 36: ferryway.agent.v1.Operation
-	(*Cancel)(nil),                     // 37: ferryway.agent.v1.Cancel
-	(*NewCertificate)(nil),             // 38: ferryway.agent.v1.NewCertificate
-	(*LogAck)(nil),                     // 39: ferryway.agent.v1.LogAck
-	(*InventoryHost)(nil),              // 40: ferryway.agent.v1.InventoryHost
-	(*InvStack)(nil),                   // 41: ferryway.agent.v1.InvStack
-	(*InvContainer)(nil),               // 42: ferryway.agent.v1.InvContainer
-	(*ComposeLabels)(nil),              // 43: ferryway.agent.v1.ComposeLabels
-	(*ComposeDependency)(nil),          // 44: ferryway.agent.v1.ComposeDependency
-	(*InvMount)(nil),                   // 45: ferryway.agent.v1.InvMount
-	(*PublishedPort)(nil),              // 46: ferryway.agent.v1.PublishedPort
-	(*InvVolume)(nil),                  // 47: ferryway.agent.v1.InvVolume
-	(*InvNetwork)(nil),                 // 48: ferryway.agent.v1.InvNetwork
-	(*IpamPool)(nil),                   // 49: ferryway.agent.v1.IpamPool
-	(*InvImage)(nil),                   // 50: ferryway.agent.v1.InvImage
-	(*InventoryParams)(nil),            // 51: ferryway.agent.v1.InventoryParams
-	(*ReadDefinitionParams)(nil),       // 52: ferryway.agent.v1.ReadDefinitionParams
-	(*InventoryResult)(nil),            // 53: ferryway.agent.v1.InventoryResult
-	(*DefinitionResult)(nil),           // 54: ferryway.agent.v1.DefinitionResult
-	(*DefinitionFile)(nil),             // 55: ferryway.agent.v1.DefinitionFile
-	(*ServiceHash)(nil),                // 56: ferryway.agent.v1.ServiceHash
-	(*BackupParams)(nil),               // 57: ferryway.agent.v1.BackupParams
-	(*BackupResult)(nil),               // 58: ferryway.agent.v1.BackupResult
-	(*BackupResticSummary)(nil),        // 59: ferryway.agent.v1.BackupResticSummary
-	(*BackupContainerState)(nil),       // 60: ferryway.agent.v1.BackupContainerState
-	(*BackupStepEvent)(nil),            // 61: ferryway.agent.v1.BackupStepEvent
-	(*BackupResultAck)(nil),            // 62: ferryway.agent.v1.BackupResultAck
-	(*RestoreRepository)(nil),          // 63: ferryway.agent.v1.RestoreRepository
-	(*RestoreVolumeCreateParams)(nil),  // 64: ferryway.agent.v1.RestoreVolumeCreateParams
-	(*RestoreVolumeCreateResult)(nil),  // 65: ferryway.agent.v1.RestoreVolumeCreateResult
-	(*RestoreNetworkCreateParams)(nil), // 66: ferryway.agent.v1.RestoreNetworkCreateParams
-	(*RestoreNetworkCreateResult)(nil), // 67: ferryway.agent.v1.RestoreNetworkCreateResult
-	(*RestoreDataItem)(nil),            // 68: ferryway.agent.v1.RestoreDataItem
-	(*RestoreDataParams)(nil),          // 69: ferryway.agent.v1.RestoreDataParams
-	(*RestoreItemResult)(nil),          // 70: ferryway.agent.v1.RestoreItemResult
-	(*RestoreDataResult)(nil),          // 71: ferryway.agent.v1.RestoreDataResult
-	(*RestoreImageStatus)(nil),         // 72: ferryway.agent.v1.RestoreImageStatus
-	(*RestoreImagesCheckParams)(nil),   // 73: ferryway.agent.v1.RestoreImagesCheckParams
-	(*RestoreImagesCheckResult)(nil),   // 74: ferryway.agent.v1.RestoreImagesCheckResult
-	(*RestoreStackRecreateParams)(nil), // 75: ferryway.agent.v1.RestoreStackRecreateParams
-	(*RestoreContainerState)(nil),      // 76: ferryway.agent.v1.RestoreContainerState
-	(*RestoreStackRecreateResult)(nil), // 77: ferryway.agent.v1.RestoreStackRecreateResult
-	(*RestoreContainerPolicy)(nil),     // 78: ferryway.agent.v1.RestoreContainerPolicy
-	(*RestoreRestartPolicyParams)(nil), // 79: ferryway.agent.v1.RestoreRestartPolicyParams
-	(*RestoreRestartPolicyResult)(nil), // 80: ferryway.agent.v1.RestoreRestartPolicyResult
-	(*StackStopParams)(nil),            // 81: ferryway.agent.v1.StackStopParams
-	(*StackStopResult)(nil),            // 82: ferryway.agent.v1.StackStopResult
-	(*StackStartParams)(nil),           // 83: ferryway.agent.v1.StackStartParams
-	(*StackStartResult)(nil),           // 84: ferryway.agent.v1.StackStartResult
-	(*StackHoldState)(nil),             // 85: ferryway.agent.v1.StackHoldState
-	nil,                                // 86: ferryway.agent.v1.Welcome.LogAcksEntry
-	nil,                                // 87: ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
-	nil,                                // 88: ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
-	nil,                                // 89: ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
-	nil,                                // 90: ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
+	(MigrationFailure)(0),              // 19: ferryway.agent.v1.MigrationFailure
+	(MigrationPortHolder)(0),           // 20: ferryway.agent.v1.MigrationPortHolder
+	(MigrationNetworkStatus)(0),        // 21: ferryway.agent.v1.MigrationNetworkStatus
+	(MigrationParentStatus)(0),         // 22: ferryway.agent.v1.MigrationParentStatus
+	(MigrationImageAvailability)(0),    // 23: ferryway.agent.v1.MigrationImageAvailability
+	(MigrationPathStatus)(0),           // 24: ferryway.agent.v1.MigrationPathStatus
+	(MigrationNameStatus)(0),           // 25: ferryway.agent.v1.MigrationNameStatus
+	(MigrationCopyMode)(0),             // 26: ferryway.agent.v1.MigrationCopyMode
+	(RemovedState)(0),                  // 27: ferryway.agent.v1.RemovedState
+	(*Frame)(nil),                      // 28: ferryway.agent.v1.Frame
+	(*Hello)(nil),                      // 29: ferryway.agent.v1.Hello
+	(*Heartbeat)(nil),                  // 30: ferryway.agent.v1.Heartbeat
+	(*DockerHealth)(nil),               // 31: ferryway.agent.v1.DockerHealth
+	(*Inventory)(nil),                  // 32: ferryway.agent.v1.Inventory
+	(*OperationAccepted)(nil),          // 33: ferryway.agent.v1.OperationAccepted
+	(*OperationRejected)(nil),          // 34: ferryway.agent.v1.OperationRejected
+	(*Progress)(nil),                   // 35: ferryway.agent.v1.Progress
+	(*LogLines)(nil),                   // 36: ferryway.agent.v1.LogLines
+	(*LogLine)(nil),                    // 37: ferryway.agent.v1.LogLine
+	(*OperationResult)(nil),            // 38: ferryway.agent.v1.OperationResult
+	(*Resync)(nil),                     // 39: ferryway.agent.v1.Resync
+	(*JournalEntry)(nil),               // 40: ferryway.agent.v1.JournalEntry
+	(*CertificateRenewalRequest)(nil),  // 41: ferryway.agent.v1.CertificateRenewalRequest
+	(*CertificateInstalled)(nil),       // 42: ferryway.agent.v1.CertificateInstalled
+	(*Welcome)(nil),                    // 43: ferryway.agent.v1.Welcome
+	(*Refused)(nil),                    // 44: ferryway.agent.v1.Refused
+	(*Operation)(nil),                  // 45: ferryway.agent.v1.Operation
+	(*Cancel)(nil),                     // 46: ferryway.agent.v1.Cancel
+	(*NewCertificate)(nil),             // 47: ferryway.agent.v1.NewCertificate
+	(*LogAck)(nil),                     // 48: ferryway.agent.v1.LogAck
+	(*InventoryHost)(nil),              // 49: ferryway.agent.v1.InventoryHost
+	(*InvStack)(nil),                   // 50: ferryway.agent.v1.InvStack
+	(*InvContainer)(nil),               // 51: ferryway.agent.v1.InvContainer
+	(*ComposeLabels)(nil),              // 52: ferryway.agent.v1.ComposeLabels
+	(*ComposeDependency)(nil),          // 53: ferryway.agent.v1.ComposeDependency
+	(*InvMount)(nil),                   // 54: ferryway.agent.v1.InvMount
+	(*PublishedPort)(nil),              // 55: ferryway.agent.v1.PublishedPort
+	(*InvVolume)(nil),                  // 56: ferryway.agent.v1.InvVolume
+	(*InvNetwork)(nil),                 // 57: ferryway.agent.v1.InvNetwork
+	(*IpamPool)(nil),                   // 58: ferryway.agent.v1.IpamPool
+	(*InvImage)(nil),                   // 59: ferryway.agent.v1.InvImage
+	(*InventoryParams)(nil),            // 60: ferryway.agent.v1.InventoryParams
+	(*ReadDefinitionParams)(nil),       // 61: ferryway.agent.v1.ReadDefinitionParams
+	(*InventoryResult)(nil),            // 62: ferryway.agent.v1.InventoryResult
+	(*DefinitionResult)(nil),           // 63: ferryway.agent.v1.DefinitionResult
+	(*DefinitionFile)(nil),             // 64: ferryway.agent.v1.DefinitionFile
+	(*ServiceHash)(nil),                // 65: ferryway.agent.v1.ServiceHash
+	(*BackupParams)(nil),               // 66: ferryway.agent.v1.BackupParams
+	(*BackupResult)(nil),               // 67: ferryway.agent.v1.BackupResult
+	(*BackupResticSummary)(nil),        // 68: ferryway.agent.v1.BackupResticSummary
+	(*BackupContainerState)(nil),       // 69: ferryway.agent.v1.BackupContainerState
+	(*BackupStepEvent)(nil),            // 70: ferryway.agent.v1.BackupStepEvent
+	(*BackupResultAck)(nil),            // 71: ferryway.agent.v1.BackupResultAck
+	(*RestoreRepository)(nil),          // 72: ferryway.agent.v1.RestoreRepository
+	(*RestoreVolumeCreateParams)(nil),  // 73: ferryway.agent.v1.RestoreVolumeCreateParams
+	(*RestoreVolumeCreateResult)(nil),  // 74: ferryway.agent.v1.RestoreVolumeCreateResult
+	(*RestoreNetworkCreateParams)(nil), // 75: ferryway.agent.v1.RestoreNetworkCreateParams
+	(*RestoreNetworkCreateResult)(nil), // 76: ferryway.agent.v1.RestoreNetworkCreateResult
+	(*RestoreDataItem)(nil),            // 77: ferryway.agent.v1.RestoreDataItem
+	(*RestoreDataParams)(nil),          // 78: ferryway.agent.v1.RestoreDataParams
+	(*RestoreItemResult)(nil),          // 79: ferryway.agent.v1.RestoreItemResult
+	(*RestoreDataResult)(nil),          // 80: ferryway.agent.v1.RestoreDataResult
+	(*RestoreImageStatus)(nil),         // 81: ferryway.agent.v1.RestoreImageStatus
+	(*RestoreImagesCheckParams)(nil),   // 82: ferryway.agent.v1.RestoreImagesCheckParams
+	(*RestoreImagesCheckResult)(nil),   // 83: ferryway.agent.v1.RestoreImagesCheckResult
+	(*RestoreStackRecreateParams)(nil), // 84: ferryway.agent.v1.RestoreStackRecreateParams
+	(*RestoreContainerState)(nil),      // 85: ferryway.agent.v1.RestoreContainerState
+	(*RestoreStackRecreateResult)(nil), // 86: ferryway.agent.v1.RestoreStackRecreateResult
+	(*RestoreContainerPolicy)(nil),     // 87: ferryway.agent.v1.RestoreContainerPolicy
+	(*RestoreRestartPolicyParams)(nil), // 88: ferryway.agent.v1.RestoreRestartPolicyParams
+	(*RestoreRestartPolicyResult)(nil), // 89: ferryway.agent.v1.RestoreRestartPolicyResult
+	(*StackStopParams)(nil),            // 90: ferryway.agent.v1.StackStopParams
+	(*StackStopResult)(nil),            // 91: ferryway.agent.v1.StackStopResult
+	(*StackStartParams)(nil),           // 92: ferryway.agent.v1.StackStartParams
+	(*StackStartResult)(nil),           // 93: ferryway.agent.v1.StackStartResult
+	(*StackHoldState)(nil),             // 94: ferryway.agent.v1.StackHoldState
+	(*MigrationSourceCheckParams)(nil), // 95: ferryway.agent.v1.MigrationSourceCheckParams
+	(*MigrationItemSize)(nil),          // 96: ferryway.agent.v1.MigrationItemSize
+	(*MigrationNetwork)(nil),           // 97: ferryway.agent.v1.MigrationNetwork
+	(*MigrationFixedAddress)(nil),      // 98: ferryway.agent.v1.MigrationFixedAddress
+	(*MigrationImageFact)(nil),         // 99: ferryway.agent.v1.MigrationImageFact
+	(*MigrationSourceCheckResult)(nil), // 100: ferryway.agent.v1.MigrationSourceCheckResult
+	(*MigrationNetworkCheck)(nil),      // 101: ferryway.agent.v1.MigrationNetworkCheck
+	(*MigrationSpaceItem)(nil),         // 102: ferryway.agent.v1.MigrationSpaceItem
+	(*MigrationCheckParams)(nil),       // 103: ferryway.agent.v1.MigrationCheckParams
+	(*MigrationPortState)(nil),         // 104: ferryway.agent.v1.MigrationPortState
+	(*MigrationNetworkState)(nil),      // 105: ferryway.agent.v1.MigrationNetworkState
+	(*MigrationImageState)(nil),        // 106: ferryway.agent.v1.MigrationImageState
+	(*MigrationPathState)(nil),         // 107: ferryway.agent.v1.MigrationPathState
+	(*MigrationNameState)(nil),         // 108: ferryway.agent.v1.MigrationNameState
+	(*MigrationFilesystem)(nil),        // 109: ferryway.agent.v1.MigrationFilesystem
+	(*MigrationCheckResult)(nil),       // 110: ferryway.agent.v1.MigrationCheckResult
+	(*MigrationCopyParams)(nil),        // 111: ferryway.agent.v1.MigrationCopyParams
+	(*MigrationCopyResult)(nil),        // 112: ferryway.agent.v1.MigrationCopyResult
+	(*ImageExportParams)(nil),          // 113: ferryway.agent.v1.ImageExportParams
+	(*ImageExported)(nil),              // 114: ferryway.agent.v1.ImageExported
+	(*ImageExportResult)(nil),          // 115: ferryway.agent.v1.ImageExportResult
+	(*ImageImportItem)(nil),            // 116: ferryway.agent.v1.ImageImportItem
+	(*ImageImportParams)(nil),          // 117: ferryway.agent.v1.ImageImportParams
+	(*ImageImported)(nil),              // 118: ferryway.agent.v1.ImageImported
+	(*ImageImportResult)(nil),          // 119: ferryway.agent.v1.ImageImportResult
+	(*NetworkAddressProbeParams)(nil),  // 120: ferryway.agent.v1.NetworkAddressProbeParams
+	(*AddressProbeAnswer)(nil),         // 121: ferryway.agent.v1.AddressProbeAnswer
+	(*NetworkAddressProbeResult)(nil),  // 122: ferryway.agent.v1.NetworkAddressProbeResult
+	(*StackRemoveParams)(nil),          // 123: ferryway.agent.v1.StackRemoveParams
+	(*RemovedObject)(nil),              // 124: ferryway.agent.v1.RemovedObject
+	(*StackRemoveResult)(nil),          // 125: ferryway.agent.v1.StackRemoveResult
+	nil,                                // 126: ferryway.agent.v1.Welcome.LogAcksEntry
+	nil,                                // 127: ferryway.agent.v1.IpamPool.AuxAddressesEntry
+	nil,                                // 128: ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
+	nil,                                // 129: ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
+	nil,                                // 130: ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
+	nil,                                // 131: ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
 }
 var file_ferryway_agent_v1_channel_proto_depIdxs = []int32{
-	20,  // 0: ferryway.agent.v1.Frame.hello:type_name -> ferryway.agent.v1.Hello
-	21,  // 1: ferryway.agent.v1.Frame.heartbeat:type_name -> ferryway.agent.v1.Heartbeat
-	23,  // 2: ferryway.agent.v1.Frame.inventory:type_name -> ferryway.agent.v1.Inventory
-	24,  // 3: ferryway.agent.v1.Frame.operation_accepted:type_name -> ferryway.agent.v1.OperationAccepted
-	25,  // 4: ferryway.agent.v1.Frame.operation_rejected:type_name -> ferryway.agent.v1.OperationRejected
-	26,  // 5: ferryway.agent.v1.Frame.progress:type_name -> ferryway.agent.v1.Progress
-	27,  // 6: ferryway.agent.v1.Frame.log_lines:type_name -> ferryway.agent.v1.LogLines
-	29,  // 7: ferryway.agent.v1.Frame.operation_result:type_name -> ferryway.agent.v1.OperationResult
-	30,  // 8: ferryway.agent.v1.Frame.resync:type_name -> ferryway.agent.v1.Resync
-	32,  // 9: ferryway.agent.v1.Frame.certificate_renewal_request:type_name -> ferryway.agent.v1.CertificateRenewalRequest
-	33,  // 10: ferryway.agent.v1.Frame.certificate_installed:type_name -> ferryway.agent.v1.CertificateInstalled
-	34,  // 11: ferryway.agent.v1.Frame.welcome:type_name -> ferryway.agent.v1.Welcome
-	35,  // 12: ferryway.agent.v1.Frame.refused:type_name -> ferryway.agent.v1.Refused
-	36,  // 13: ferryway.agent.v1.Frame.operation:type_name -> ferryway.agent.v1.Operation
-	37,  // 14: ferryway.agent.v1.Frame.cancel:type_name -> ferryway.agent.v1.Cancel
-	38,  // 15: ferryway.agent.v1.Frame.new_certificate:type_name -> ferryway.agent.v1.NewCertificate
-	39,  // 16: ferryway.agent.v1.Frame.log_ack:type_name -> ferryway.agent.v1.LogAck
-	61,  // 17: ferryway.agent.v1.Frame.backup_step_event:type_name -> ferryway.agent.v1.BackupStepEvent
-	62,  // 18: ferryway.agent.v1.Frame.backup_result_ack:type_name -> ferryway.agent.v1.BackupResultAck
-	22,  // 19: ferryway.agent.v1.Heartbeat.docker:type_name -> ferryway.agent.v1.DockerHealth
-	40,  // 20: ferryway.agent.v1.Inventory.host:type_name -> ferryway.agent.v1.InventoryHost
-	41,  // 21: ferryway.agent.v1.Inventory.stacks:type_name -> ferryway.agent.v1.InvStack
-	47,  // 22: ferryway.agent.v1.Inventory.volumes:type_name -> ferryway.agent.v1.InvVolume
-	48,  // 23: ferryway.agent.v1.Inventory.networks:type_name -> ferryway.agent.v1.InvNetwork
-	50,  // 24: ferryway.agent.v1.Inventory.images:type_name -> ferryway.agent.v1.InvImage
+	29,  // 0: ferryway.agent.v1.Frame.hello:type_name -> ferryway.agent.v1.Hello
+	30,  // 1: ferryway.agent.v1.Frame.heartbeat:type_name -> ferryway.agent.v1.Heartbeat
+	32,  // 2: ferryway.agent.v1.Frame.inventory:type_name -> ferryway.agent.v1.Inventory
+	33,  // 3: ferryway.agent.v1.Frame.operation_accepted:type_name -> ferryway.agent.v1.OperationAccepted
+	34,  // 4: ferryway.agent.v1.Frame.operation_rejected:type_name -> ferryway.agent.v1.OperationRejected
+	35,  // 5: ferryway.agent.v1.Frame.progress:type_name -> ferryway.agent.v1.Progress
+	36,  // 6: ferryway.agent.v1.Frame.log_lines:type_name -> ferryway.agent.v1.LogLines
+	38,  // 7: ferryway.agent.v1.Frame.operation_result:type_name -> ferryway.agent.v1.OperationResult
+	39,  // 8: ferryway.agent.v1.Frame.resync:type_name -> ferryway.agent.v1.Resync
+	41,  // 9: ferryway.agent.v1.Frame.certificate_renewal_request:type_name -> ferryway.agent.v1.CertificateRenewalRequest
+	42,  // 10: ferryway.agent.v1.Frame.certificate_installed:type_name -> ferryway.agent.v1.CertificateInstalled
+	43,  // 11: ferryway.agent.v1.Frame.welcome:type_name -> ferryway.agent.v1.Welcome
+	44,  // 12: ferryway.agent.v1.Frame.refused:type_name -> ferryway.agent.v1.Refused
+	45,  // 13: ferryway.agent.v1.Frame.operation:type_name -> ferryway.agent.v1.Operation
+	46,  // 14: ferryway.agent.v1.Frame.cancel:type_name -> ferryway.agent.v1.Cancel
+	47,  // 15: ferryway.agent.v1.Frame.new_certificate:type_name -> ferryway.agent.v1.NewCertificate
+	48,  // 16: ferryway.agent.v1.Frame.log_ack:type_name -> ferryway.agent.v1.LogAck
+	70,  // 17: ferryway.agent.v1.Frame.backup_step_event:type_name -> ferryway.agent.v1.BackupStepEvent
+	71,  // 18: ferryway.agent.v1.Frame.backup_result_ack:type_name -> ferryway.agent.v1.BackupResultAck
+	31,  // 19: ferryway.agent.v1.Heartbeat.docker:type_name -> ferryway.agent.v1.DockerHealth
+	49,  // 20: ferryway.agent.v1.Inventory.host:type_name -> ferryway.agent.v1.InventoryHost
+	50,  // 21: ferryway.agent.v1.Inventory.stacks:type_name -> ferryway.agent.v1.InvStack
+	56,  // 22: ferryway.agent.v1.Inventory.volumes:type_name -> ferryway.agent.v1.InvVolume
+	57,  // 23: ferryway.agent.v1.Inventory.networks:type_name -> ferryway.agent.v1.InvNetwork
+	59,  // 24: ferryway.agent.v1.Inventory.images:type_name -> ferryway.agent.v1.InvImage
 	0,   // 25: ferryway.agent.v1.OperationRejected.reason:type_name -> ferryway.agent.v1.RejectReason
-	28,  // 26: ferryway.agent.v1.LogLines.lines:type_name -> ferryway.agent.v1.LogLine
+	37,  // 26: ferryway.agent.v1.LogLines.lines:type_name -> ferryway.agent.v1.LogLine
 	1,   // 27: ferryway.agent.v1.LogLine.level:type_name -> ferryway.agent.v1.LogLevel
 	2,   // 28: ferryway.agent.v1.OperationResult.outcome:type_name -> ferryway.agent.v1.OperationOutcome
-	53,  // 29: ferryway.agent.v1.OperationResult.inventory:type_name -> ferryway.agent.v1.InventoryResult
-	54,  // 30: ferryway.agent.v1.OperationResult.definition:type_name -> ferryway.agent.v1.DefinitionResult
-	58,  // 31: ferryway.agent.v1.OperationResult.backup:type_name -> ferryway.agent.v1.BackupResult
-	65,  // 32: ferryway.agent.v1.OperationResult.restore_volume_create:type_name -> ferryway.agent.v1.RestoreVolumeCreateResult
-	67,  // 33: ferryway.agent.v1.OperationResult.restore_network_create:type_name -> ferryway.agent.v1.RestoreNetworkCreateResult
-	71,  // 34: ferryway.agent.v1.OperationResult.restore_data:type_name -> ferryway.agent.v1.RestoreDataResult
-	74,  // 35: ferryway.agent.v1.OperationResult.restore_images_check:type_name -> ferryway.agent.v1.RestoreImagesCheckResult
-	77,  // 36: ferryway.agent.v1.OperationResult.restore_stack_recreate:type_name -> ferryway.agent.v1.RestoreStackRecreateResult
-	80,  // 37: ferryway.agent.v1.OperationResult.restore_restart_policy:type_name -> ferryway.agent.v1.RestoreRestartPolicyResult
-	82,  // 38: ferryway.agent.v1.OperationResult.stack_stop:type_name -> ferryway.agent.v1.StackStopResult
-	84,  // 39: ferryway.agent.v1.OperationResult.stack_start:type_name -> ferryway.agent.v1.StackStartResult
-	71,  // 40: ferryway.agent.v1.OperationResult.restore_data_check:type_name -> ferryway.agent.v1.RestoreDataResult
-	77,  // 41: ferryway.agent.v1.OperationResult.restore_stack_check:type_name -> ferryway.agent.v1.RestoreStackRecreateResult
-	31,  // 42: ferryway.agent.v1.Resync.entries:type_name -> ferryway.agent.v1.JournalEntry
-	2,   // 43: ferryway.agent.v1.JournalEntry.outcome:type_name -> ferryway.agent.v1.OperationOutcome
-	58,  // 44: ferryway.agent.v1.JournalEntry.backup:type_name -> ferryway.agent.v1.BackupResult
-	29,  // 45: ferryway.agent.v1.JournalEntry.restore_result:type_name -> ferryway.agent.v1.OperationResult
-	85,  // 46: ferryway.agent.v1.JournalEntry.stack_hold:type_name -> ferryway.agent.v1.StackHoldState
-	86,  // 47: ferryway.agent.v1.Welcome.log_acks:type_name -> ferryway.agent.v1.Welcome.LogAcksEntry
-	3,   // 48: ferryway.agent.v1.Refused.reason:type_name -> ferryway.agent.v1.RefusedReason
-	51,  // 49: ferryway.agent.v1.Operation.inventory:type_name -> ferryway.agent.v1.InventoryParams
-	52,  // 50: ferryway.agent.v1.Operation.read_definition:type_name -> ferryway.agent.v1.ReadDefinitionParams
-	57,  // 51: ferryway.agent.v1.Operation.backup:type_name -> ferryway.agent.v1.BackupParams
-	64,  // 52: ferryway.agent.v1.Operation.restore_volume_create:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams
-	66,  // 53: ferryway.agent.v1.Operation.restore_network_create:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
-	69,  // 54: ferryway.agent.v1.Operation.restore_data:type_name -> ferryway.agent.v1.RestoreDataParams
-	73,  // 55: ferryway.agent.v1.Operation.restore_images_check:type_name -> ferryway.agent.v1.RestoreImagesCheckParams
-	75,  // 56: ferryway.agent.v1.Operation.restore_stack_recreate:type_name -> ferryway.agent.v1.RestoreStackRecreateParams
-	79,  // 57: ferryway.agent.v1.Operation.restore_restart_policy:type_name -> ferryway.agent.v1.RestoreRestartPolicyParams
-	81,  // 58: ferryway.agent.v1.Operation.stack_stop:type_name -> ferryway.agent.v1.StackStopParams
-	83,  // 59: ferryway.agent.v1.Operation.stack_start:type_name -> ferryway.agent.v1.StackStartParams
-	69,  // 60: ferryway.agent.v1.Operation.restore_data_check:type_name -> ferryway.agent.v1.RestoreDataParams
-	75,  // 61: ferryway.agent.v1.Operation.restore_stack_check:type_name -> ferryway.agent.v1.RestoreStackRecreateParams
-	4,   // 62: ferryway.agent.v1.InvStack.kind:type_name -> ferryway.agent.v1.StackKind
-	42,  // 63: ferryway.agent.v1.InvStack.containers:type_name -> ferryway.agent.v1.InvContainer
-	43,  // 64: ferryway.agent.v1.InvContainer.compose:type_name -> ferryway.agent.v1.ComposeLabels
-	45,  // 65: ferryway.agent.v1.InvContainer.mounts:type_name -> ferryway.agent.v1.InvMount
-	46,  // 66: ferryway.agent.v1.InvContainer.ports:type_name -> ferryway.agent.v1.PublishedPort
-	44,  // 67: ferryway.agent.v1.ComposeLabels.depends_on:type_name -> ferryway.agent.v1.ComposeDependency
-	5,   // 68: ferryway.agent.v1.InvMount.type:type_name -> ferryway.agent.v1.MountType
-	6,   // 69: ferryway.agent.v1.InvVolume.kind:type_name -> ferryway.agent.v1.VolumeKind
-	49,  // 70: ferryway.agent.v1.InvNetwork.ipam:type_name -> ferryway.agent.v1.IpamPool
-	7,   // 71: ferryway.agent.v1.InvImage.origin:type_name -> ferryway.agent.v1.ImageOrigin
-	55,  // 72: ferryway.agent.v1.DefinitionResult.files:type_name -> ferryway.agent.v1.DefinitionFile
-	9,   // 73: ferryway.agent.v1.DefinitionResult.drift:type_name -> ferryway.agent.v1.DefinitionDrift
-	56,  // 74: ferryway.agent.v1.DefinitionResult.service_hashes:type_name -> ferryway.agent.v1.ServiceHash
-	8,   // 75: ferryway.agent.v1.DefinitionFile.role:type_name -> ferryway.agent.v1.FileRole
-	10,  // 76: ferryway.agent.v1.BackupResult.failure:type_name -> ferryway.agent.v1.BackupFailure
-	59,  // 77: ferryway.agent.v1.BackupResult.summary:type_name -> ferryway.agent.v1.BackupResticSummary
-	60,  // 78: ferryway.agent.v1.BackupResult.containers:type_name -> ferryway.agent.v1.BackupContainerState
-	61,  // 79: ferryway.agent.v1.BackupResult.steps:type_name -> ferryway.agent.v1.BackupStepEvent
-	59,  // 80: ferryway.agent.v1.BackupResult.hot_summary:type_name -> ferryway.agent.v1.BackupResticSummary
-	87,  // 81: ferryway.agent.v1.RestoreVolumeCreateParams.driver_opts:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
-	88,  // 82: ferryway.agent.v1.RestoreVolumeCreateParams.labels:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
-	11,  // 83: ferryway.agent.v1.RestoreVolumeCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	89,  // 84: ferryway.agent.v1.RestoreNetworkCreateParams.options:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
-	90,  // 85: ferryway.agent.v1.RestoreNetworkCreateParams.labels:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
-	49,  // 86: ferryway.agent.v1.RestoreNetworkCreateParams.ipam:type_name -> ferryway.agent.v1.IpamPool
-	11,  // 87: ferryway.agent.v1.RestoreNetworkCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	12,  // 88: ferryway.agent.v1.RestoreDataItem.kind:type_name -> ferryway.agent.v1.RestoreItemKind
-	63,  // 89: ferryway.agent.v1.RestoreDataParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	68,  // 90: ferryway.agent.v1.RestoreDataParams.items:type_name -> ferryway.agent.v1.RestoreDataItem
-	12,  // 91: ferryway.agent.v1.RestoreItemResult.kind:type_name -> ferryway.agent.v1.RestoreItemKind
-	11,  // 92: ferryway.agent.v1.RestoreItemResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	11,  // 93: ferryway.agent.v1.RestoreDataResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	70,  // 94: ferryway.agent.v1.RestoreDataResult.items:type_name -> ferryway.agent.v1.RestoreItemResult
-	13,  // 95: ferryway.agent.v1.RestoreImageStatus.state:type_name -> ferryway.agent.v1.RestoreImageState
-	63,  // 96: ferryway.agent.v1.RestoreImagesCheckParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	11,  // 97: ferryway.agent.v1.RestoreImagesCheckResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	72,  // 98: ferryway.agent.v1.RestoreImagesCheckResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
-	63,  // 99: ferryway.agent.v1.RestoreStackRecreateParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
-	14,  // 100: ferryway.agent.v1.RestoreStackRecreateParams.source:type_name -> ferryway.agent.v1.RestoreDefinitionSource
-	11,  // 101: ferryway.agent.v1.RestoreStackRecreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	72,  // 102: ferryway.agent.v1.RestoreStackRecreateResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
-	76,  // 103: ferryway.agent.v1.RestoreStackRecreateResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	15,  // 104: ferryway.agent.v1.RestoreRestartPolicyParams.action:type_name -> ferryway.agent.v1.RestorePolicyAction
-	78,  // 105: ferryway.agent.v1.RestoreRestartPolicyParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	11,  // 106: ferryway.agent.v1.RestoreRestartPolicyResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
-	78,  // 107: ferryway.agent.v1.RestoreRestartPolicyResult.previous:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	78,  // 108: ferryway.agent.v1.RestoreRestartPolicyResult.applied:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	16,  // 109: ferryway.agent.v1.StackStopParams.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
-	17,  // 110: ferryway.agent.v1.StackStopResult.failure:type_name -> ferryway.agent.v1.StackFailure
-	78,  // 111: ferryway.agent.v1.StackStopResult.previous_policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	76,  // 112: ferryway.agent.v1.StackStopResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	18,  // 113: ferryway.agent.v1.StackStartParams.mode:type_name -> ferryway.agent.v1.StackStartMode
-	78,  // 114: ferryway.agent.v1.StackStartParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
-	17,  // 115: ferryway.agent.v1.StackStartResult.failure:type_name -> ferryway.agent.v1.StackFailure
-	76,  // 116: ferryway.agent.v1.StackStartResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
-	16,  // 117: ferryway.agent.v1.StackHoldState.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
-	118, // [118:118] is the sub-list for method output_type
-	118, // [118:118] is the sub-list for method input_type
-	118, // [118:118] is the sub-list for extension type_name
-	118, // [118:118] is the sub-list for extension extendee
-	0,   // [0:118] is the sub-list for field type_name
+	62,  // 29: ferryway.agent.v1.OperationResult.inventory:type_name -> ferryway.agent.v1.InventoryResult
+	63,  // 30: ferryway.agent.v1.OperationResult.definition:type_name -> ferryway.agent.v1.DefinitionResult
+	67,  // 31: ferryway.agent.v1.OperationResult.backup:type_name -> ferryway.agent.v1.BackupResult
+	74,  // 32: ferryway.agent.v1.OperationResult.restore_volume_create:type_name -> ferryway.agent.v1.RestoreVolumeCreateResult
+	76,  // 33: ferryway.agent.v1.OperationResult.restore_network_create:type_name -> ferryway.agent.v1.RestoreNetworkCreateResult
+	80,  // 34: ferryway.agent.v1.OperationResult.restore_data:type_name -> ferryway.agent.v1.RestoreDataResult
+	83,  // 35: ferryway.agent.v1.OperationResult.restore_images_check:type_name -> ferryway.agent.v1.RestoreImagesCheckResult
+	86,  // 36: ferryway.agent.v1.OperationResult.restore_stack_recreate:type_name -> ferryway.agent.v1.RestoreStackRecreateResult
+	89,  // 37: ferryway.agent.v1.OperationResult.restore_restart_policy:type_name -> ferryway.agent.v1.RestoreRestartPolicyResult
+	91,  // 38: ferryway.agent.v1.OperationResult.stack_stop:type_name -> ferryway.agent.v1.StackStopResult
+	93,  // 39: ferryway.agent.v1.OperationResult.stack_start:type_name -> ferryway.agent.v1.StackStartResult
+	80,  // 40: ferryway.agent.v1.OperationResult.restore_data_check:type_name -> ferryway.agent.v1.RestoreDataResult
+	86,  // 41: ferryway.agent.v1.OperationResult.restore_stack_check:type_name -> ferryway.agent.v1.RestoreStackRecreateResult
+	100, // 42: ferryway.agent.v1.OperationResult.migration_source_check:type_name -> ferryway.agent.v1.MigrationSourceCheckResult
+	110, // 43: ferryway.agent.v1.OperationResult.migration_check:type_name -> ferryway.agent.v1.MigrationCheckResult
+	112, // 44: ferryway.agent.v1.OperationResult.migration_copy:type_name -> ferryway.agent.v1.MigrationCopyResult
+	115, // 45: ferryway.agent.v1.OperationResult.image_export:type_name -> ferryway.agent.v1.ImageExportResult
+	119, // 46: ferryway.agent.v1.OperationResult.image_import:type_name -> ferryway.agent.v1.ImageImportResult
+	122, // 47: ferryway.agent.v1.OperationResult.network_address_probe:type_name -> ferryway.agent.v1.NetworkAddressProbeResult
+	125, // 48: ferryway.agent.v1.OperationResult.stack_remove:type_name -> ferryway.agent.v1.StackRemoveResult
+	40,  // 49: ferryway.agent.v1.Resync.entries:type_name -> ferryway.agent.v1.JournalEntry
+	2,   // 50: ferryway.agent.v1.JournalEntry.outcome:type_name -> ferryway.agent.v1.OperationOutcome
+	67,  // 51: ferryway.agent.v1.JournalEntry.backup:type_name -> ferryway.agent.v1.BackupResult
+	38,  // 52: ferryway.agent.v1.JournalEntry.restore_result:type_name -> ferryway.agent.v1.OperationResult
+	94,  // 53: ferryway.agent.v1.JournalEntry.stack_hold:type_name -> ferryway.agent.v1.StackHoldState
+	126, // 54: ferryway.agent.v1.Welcome.log_acks:type_name -> ferryway.agent.v1.Welcome.LogAcksEntry
+	3,   // 55: ferryway.agent.v1.Refused.reason:type_name -> ferryway.agent.v1.RefusedReason
+	60,  // 56: ferryway.agent.v1.Operation.inventory:type_name -> ferryway.agent.v1.InventoryParams
+	61,  // 57: ferryway.agent.v1.Operation.read_definition:type_name -> ferryway.agent.v1.ReadDefinitionParams
+	66,  // 58: ferryway.agent.v1.Operation.backup:type_name -> ferryway.agent.v1.BackupParams
+	73,  // 59: ferryway.agent.v1.Operation.restore_volume_create:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams
+	75,  // 60: ferryway.agent.v1.Operation.restore_network_create:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
+	78,  // 61: ferryway.agent.v1.Operation.restore_data:type_name -> ferryway.agent.v1.RestoreDataParams
+	82,  // 62: ferryway.agent.v1.Operation.restore_images_check:type_name -> ferryway.agent.v1.RestoreImagesCheckParams
+	84,  // 63: ferryway.agent.v1.Operation.restore_stack_recreate:type_name -> ferryway.agent.v1.RestoreStackRecreateParams
+	88,  // 64: ferryway.agent.v1.Operation.restore_restart_policy:type_name -> ferryway.agent.v1.RestoreRestartPolicyParams
+	90,  // 65: ferryway.agent.v1.Operation.stack_stop:type_name -> ferryway.agent.v1.StackStopParams
+	92,  // 66: ferryway.agent.v1.Operation.stack_start:type_name -> ferryway.agent.v1.StackStartParams
+	78,  // 67: ferryway.agent.v1.Operation.restore_data_check:type_name -> ferryway.agent.v1.RestoreDataParams
+	84,  // 68: ferryway.agent.v1.Operation.restore_stack_check:type_name -> ferryway.agent.v1.RestoreStackRecreateParams
+	95,  // 69: ferryway.agent.v1.Operation.migration_source_check:type_name -> ferryway.agent.v1.MigrationSourceCheckParams
+	103, // 70: ferryway.agent.v1.Operation.migration_check:type_name -> ferryway.agent.v1.MigrationCheckParams
+	111, // 71: ferryway.agent.v1.Operation.migration_copy:type_name -> ferryway.agent.v1.MigrationCopyParams
+	113, // 72: ferryway.agent.v1.Operation.image_export:type_name -> ferryway.agent.v1.ImageExportParams
+	117, // 73: ferryway.agent.v1.Operation.image_import:type_name -> ferryway.agent.v1.ImageImportParams
+	120, // 74: ferryway.agent.v1.Operation.network_address_probe:type_name -> ferryway.agent.v1.NetworkAddressProbeParams
+	123, // 75: ferryway.agent.v1.Operation.stack_remove:type_name -> ferryway.agent.v1.StackRemoveParams
+	4,   // 76: ferryway.agent.v1.InvStack.kind:type_name -> ferryway.agent.v1.StackKind
+	51,  // 77: ferryway.agent.v1.InvStack.containers:type_name -> ferryway.agent.v1.InvContainer
+	52,  // 78: ferryway.agent.v1.InvContainer.compose:type_name -> ferryway.agent.v1.ComposeLabels
+	54,  // 79: ferryway.agent.v1.InvContainer.mounts:type_name -> ferryway.agent.v1.InvMount
+	55,  // 80: ferryway.agent.v1.InvContainer.ports:type_name -> ferryway.agent.v1.PublishedPort
+	53,  // 81: ferryway.agent.v1.ComposeLabels.depends_on:type_name -> ferryway.agent.v1.ComposeDependency
+	5,   // 82: ferryway.agent.v1.InvMount.type:type_name -> ferryway.agent.v1.MountType
+	6,   // 83: ferryway.agent.v1.InvVolume.kind:type_name -> ferryway.agent.v1.VolumeKind
+	58,  // 84: ferryway.agent.v1.InvNetwork.ipam:type_name -> ferryway.agent.v1.IpamPool
+	127, // 85: ferryway.agent.v1.IpamPool.aux_addresses:type_name -> ferryway.agent.v1.IpamPool.AuxAddressesEntry
+	7,   // 86: ferryway.agent.v1.InvImage.origin:type_name -> ferryway.agent.v1.ImageOrigin
+	64,  // 87: ferryway.agent.v1.DefinitionResult.files:type_name -> ferryway.agent.v1.DefinitionFile
+	9,   // 88: ferryway.agent.v1.DefinitionResult.drift:type_name -> ferryway.agent.v1.DefinitionDrift
+	65,  // 89: ferryway.agent.v1.DefinitionResult.service_hashes:type_name -> ferryway.agent.v1.ServiceHash
+	8,   // 90: ferryway.agent.v1.DefinitionFile.role:type_name -> ferryway.agent.v1.FileRole
+	10,  // 91: ferryway.agent.v1.BackupResult.failure:type_name -> ferryway.agent.v1.BackupFailure
+	68,  // 92: ferryway.agent.v1.BackupResult.summary:type_name -> ferryway.agent.v1.BackupResticSummary
+	69,  // 93: ferryway.agent.v1.BackupResult.containers:type_name -> ferryway.agent.v1.BackupContainerState
+	70,  // 94: ferryway.agent.v1.BackupResult.steps:type_name -> ferryway.agent.v1.BackupStepEvent
+	68,  // 95: ferryway.agent.v1.BackupResult.hot_summary:type_name -> ferryway.agent.v1.BackupResticSummary
+	128, // 96: ferryway.agent.v1.RestoreVolumeCreateParams.driver_opts:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.DriverOptsEntry
+	129, // 97: ferryway.agent.v1.RestoreVolumeCreateParams.labels:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams.LabelsEntry
+	11,  // 98: ferryway.agent.v1.RestoreVolumeCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	130, // 99: ferryway.agent.v1.RestoreNetworkCreateParams.options:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.OptionsEntry
+	131, // 100: ferryway.agent.v1.RestoreNetworkCreateParams.labels:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams.LabelsEntry
+	58,  // 101: ferryway.agent.v1.RestoreNetworkCreateParams.ipam:type_name -> ferryway.agent.v1.IpamPool
+	11,  // 102: ferryway.agent.v1.RestoreNetworkCreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	12,  // 103: ferryway.agent.v1.RestoreDataItem.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	72,  // 104: ferryway.agent.v1.RestoreDataParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	77,  // 105: ferryway.agent.v1.RestoreDataParams.items:type_name -> ferryway.agent.v1.RestoreDataItem
+	12,  // 106: ferryway.agent.v1.RestoreItemResult.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	11,  // 107: ferryway.agent.v1.RestoreItemResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	11,  // 108: ferryway.agent.v1.RestoreDataResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	79,  // 109: ferryway.agent.v1.RestoreDataResult.items:type_name -> ferryway.agent.v1.RestoreItemResult
+	13,  // 110: ferryway.agent.v1.RestoreImageStatus.state:type_name -> ferryway.agent.v1.RestoreImageState
+	72,  // 111: ferryway.agent.v1.RestoreImagesCheckParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	11,  // 112: ferryway.agent.v1.RestoreImagesCheckResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	81,  // 113: ferryway.agent.v1.RestoreImagesCheckResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
+	72,  // 114: ferryway.agent.v1.RestoreStackRecreateParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	14,  // 115: ferryway.agent.v1.RestoreStackRecreateParams.source:type_name -> ferryway.agent.v1.RestoreDefinitionSource
+	11,  // 116: ferryway.agent.v1.RestoreStackRecreateResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	81,  // 117: ferryway.agent.v1.RestoreStackRecreateResult.images:type_name -> ferryway.agent.v1.RestoreImageStatus
+	85,  // 118: ferryway.agent.v1.RestoreStackRecreateResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	15,  // 119: ferryway.agent.v1.RestoreRestartPolicyParams.action:type_name -> ferryway.agent.v1.RestorePolicyAction
+	87,  // 120: ferryway.agent.v1.RestoreRestartPolicyParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	11,  // 121: ferryway.agent.v1.RestoreRestartPolicyResult.failure:type_name -> ferryway.agent.v1.RestoreFailure
+	87,  // 122: ferryway.agent.v1.RestoreRestartPolicyResult.previous:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	87,  // 123: ferryway.agent.v1.RestoreRestartPolicyResult.applied:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	16,  // 124: ferryway.agent.v1.StackStopParams.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
+	17,  // 125: ferryway.agent.v1.StackStopResult.failure:type_name -> ferryway.agent.v1.StackFailure
+	87,  // 126: ferryway.agent.v1.StackStopResult.previous_policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	85,  // 127: ferryway.agent.v1.StackStopResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	18,  // 128: ferryway.agent.v1.StackStartParams.mode:type_name -> ferryway.agent.v1.StackStartMode
+	87,  // 129: ferryway.agent.v1.StackStartParams.policies:type_name -> ferryway.agent.v1.RestoreContainerPolicy
+	17,  // 130: ferryway.agent.v1.StackStartResult.failure:type_name -> ferryway.agent.v1.StackFailure
+	85,  // 131: ferryway.agent.v1.StackStartResult.containers:type_name -> ferryway.agent.v1.RestoreContainerState
+	16,  // 132: ferryway.agent.v1.StackHoldState.purpose:type_name -> ferryway.agent.v1.StackHoldPurpose
+	12,  // 133: ferryway.agent.v1.MigrationItemSize.kind:type_name -> ferryway.agent.v1.RestoreItemKind
+	75,  // 134: ferryway.agent.v1.MigrationNetwork.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
+	7,   // 135: ferryway.agent.v1.MigrationImageFact.origin:type_name -> ferryway.agent.v1.ImageOrigin
+	19,  // 136: ferryway.agent.v1.MigrationSourceCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	96,  // 137: ferryway.agent.v1.MigrationSourceCheckResult.items:type_name -> ferryway.agent.v1.MigrationItemSize
+	97,  // 138: ferryway.agent.v1.MigrationSourceCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetwork
+	98,  // 139: ferryway.agent.v1.MigrationSourceCheckResult.fixed_addresses:type_name -> ferryway.agent.v1.MigrationFixedAddress
+	99,  // 140: ferryway.agent.v1.MigrationSourceCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageFact
+	75,  // 141: ferryway.agent.v1.MigrationNetworkCheck.spec:type_name -> ferryway.agent.v1.RestoreNetworkCreateParams
+	73,  // 142: ferryway.agent.v1.MigrationCheckParams.volumes:type_name -> ferryway.agent.v1.RestoreVolumeCreateParams
+	55,  // 143: ferryway.agent.v1.MigrationCheckParams.ports:type_name -> ferryway.agent.v1.PublishedPort
+	101, // 144: ferryway.agent.v1.MigrationCheckParams.networks:type_name -> ferryway.agent.v1.MigrationNetworkCheck
+	102, // 145: ferryway.agent.v1.MigrationCheckParams.space:type_name -> ferryway.agent.v1.MigrationSpaceItem
+	55,  // 146: ferryway.agent.v1.MigrationPortState.port:type_name -> ferryway.agent.v1.PublishedPort
+	20,  // 147: ferryway.agent.v1.MigrationPortState.holder:type_name -> ferryway.agent.v1.MigrationPortHolder
+	21,  // 148: ferryway.agent.v1.MigrationNetworkState.status:type_name -> ferryway.agent.v1.MigrationNetworkStatus
+	22,  // 149: ferryway.agent.v1.MigrationNetworkState.parent_status:type_name -> ferryway.agent.v1.MigrationParentStatus
+	23,  // 150: ferryway.agent.v1.MigrationImageState.availability:type_name -> ferryway.agent.v1.MigrationImageAvailability
+	24,  // 151: ferryway.agent.v1.MigrationPathState.status:type_name -> ferryway.agent.v1.MigrationPathStatus
+	25,  // 152: ferryway.agent.v1.MigrationNameState.status:type_name -> ferryway.agent.v1.MigrationNameStatus
+	19,  // 153: ferryway.agent.v1.MigrationCheckResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	104, // 154: ferryway.agent.v1.MigrationCheckResult.ports:type_name -> ferryway.agent.v1.MigrationPortState
+	105, // 155: ferryway.agent.v1.MigrationCheckResult.networks:type_name -> ferryway.agent.v1.MigrationNetworkState
+	106, // 156: ferryway.agent.v1.MigrationCheckResult.images:type_name -> ferryway.agent.v1.MigrationImageState
+	108, // 157: ferryway.agent.v1.MigrationCheckResult.names:type_name -> ferryway.agent.v1.MigrationNameState
+	107, // 158: ferryway.agent.v1.MigrationCheckResult.paths:type_name -> ferryway.agent.v1.MigrationPathState
+	109, // 159: ferryway.agent.v1.MigrationCheckResult.filesystems:type_name -> ferryway.agent.v1.MigrationFilesystem
+	66,  // 160: ferryway.agent.v1.MigrationCopyParams.backup:type_name -> ferryway.agent.v1.BackupParams
+	26,  // 161: ferryway.agent.v1.MigrationCopyParams.mode:type_name -> ferryway.agent.v1.MigrationCopyMode
+	19,  // 162: ferryway.agent.v1.MigrationCopyResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	67,  // 163: ferryway.agent.v1.MigrationCopyResult.copy:type_name -> ferryway.agent.v1.BackupResult
+	72,  // 164: ferryway.agent.v1.ImageExportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	19,  // 165: ferryway.agent.v1.ImageExported.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	19,  // 166: ferryway.agent.v1.ImageExportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	114, // 167: ferryway.agent.v1.ImageExportResult.images:type_name -> ferryway.agent.v1.ImageExported
+	72,  // 168: ferryway.agent.v1.ImageImportParams.repository:type_name -> ferryway.agent.v1.RestoreRepository
+	116, // 169: ferryway.agent.v1.ImageImportParams.images:type_name -> ferryway.agent.v1.ImageImportItem
+	19,  // 170: ferryway.agent.v1.ImageImported.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	19,  // 171: ferryway.agent.v1.ImageImportResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	118, // 172: ferryway.agent.v1.ImageImportResult.images:type_name -> ferryway.agent.v1.ImageImported
+	19,  // 173: ferryway.agent.v1.NetworkAddressProbeResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	121, // 174: ferryway.agent.v1.NetworkAddressProbeResult.answers:type_name -> ferryway.agent.v1.AddressProbeAnswer
+	27,  // 175: ferryway.agent.v1.RemovedObject.state:type_name -> ferryway.agent.v1.RemovedState
+	19,  // 176: ferryway.agent.v1.StackRemoveResult.failure:type_name -> ferryway.agent.v1.MigrationFailure
+	124, // 177: ferryway.agent.v1.StackRemoveResult.objects:type_name -> ferryway.agent.v1.RemovedObject
+	178, // [178:178] is the sub-list for method output_type
+	178, // [178:178] is the sub-list for method input_type
+	178, // [178:178] is the sub-list for extension type_name
+	178, // [178:178] is the sub-list for extension extendee
+	0,   // [0:178] is the sub-list for field type_name
 }
 
 func init() { file_ferryway_agent_v1_channel_proto_init() }
@@ -8412,6 +12014,13 @@ func file_ferryway_agent_v1_channel_proto_init() {
 		(*OperationResult_StackStart)(nil),
 		(*OperationResult_RestoreDataCheck)(nil),
 		(*OperationResult_RestoreStackCheck)(nil),
+		(*OperationResult_MigrationSourceCheck)(nil),
+		(*OperationResult_MigrationCheck)(nil),
+		(*OperationResult_MigrationCopy)(nil),
+		(*OperationResult_ImageExport)(nil),
+		(*OperationResult_ImageImport)(nil),
+		(*OperationResult_NetworkAddressProbe)(nil),
+		(*OperationResult_StackRemove)(nil),
 	}
 	file_ferryway_agent_v1_channel_proto_msgTypes[17].OneofWrappers = []any{
 		(*Operation_Inventory)(nil),
@@ -8427,14 +12036,22 @@ func file_ferryway_agent_v1_channel_proto_init() {
 		(*Operation_StackStart)(nil),
 		(*Operation_RestoreDataCheck)(nil),
 		(*Operation_RestoreStackCheck)(nil),
+		(*Operation_MigrationSourceCheck)(nil),
+		(*Operation_MigrationCheck)(nil),
+		(*Operation_MigrationCopy)(nil),
+		(*Operation_ImageExport)(nil),
+		(*Operation_ImageImport)(nil),
+		(*Operation_NetworkAddressProbe)(nil),
+		(*Operation_StackRemove)(nil),
 	}
+	file_ferryway_agent_v1_channel_proto_msgTypes[47].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ferryway_agent_v1_channel_proto_rawDesc), len(file_ferryway_agent_v1_channel_proto_rawDesc)),
-			NumEnums:      19,
-			NumMessages:   72,
+			NumEnums:      28,
+			NumMessages:   104,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
