@@ -89,7 +89,7 @@ def test_restore_test(ctx: Ctx, c: Node) -> None:
     log(f"RT1: a test of {picked} started by itself and passed: {test['files']} files")
 
     done = len(_tests(ctx, key))
-    ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test")
+    ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test", expect=202)
     test = _ended(ctx, key, done + 1)
     assert test["outcome"] == "passed", test
     assert _volumes(c) == volumes, _volumes(c) ^ volumes
@@ -107,14 +107,14 @@ def test_restore_test(ctx: Ctx, c: Node) -> None:
         write=True,
     )
     try:
-        ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test")
+        ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test", expect=202)
         test = _ended(ctx, key, done + 2)
         assert (test["outcome"], test["reason"]) == ("failed", "restic"), test
         assert _alert_open(ctx), "no alert for the failed test"
         assert _volumes(c) == volumes, _volumes(c) ^ volumes
     finally:
         in_backup_folder(ctx, f"cp -p {SAVED} {pack} && rm {SAVED}", write=True)
-    ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test")
+    ctx.api.call("POST", f"/stacks/{ctx.stacks[key]}/restore-test", expect=202)
     test = _ended(ctx, key, done + 3)
     assert test["outcome"] == "passed" and not _alert_open(ctx), test
     assert not any(v.startswith(PREFIX) for v in _volumes(c))
