@@ -1,8 +1,8 @@
 # Alerts and notification channels
 
 Ferryway raises an **alert** when something needs attention. The web interface always shows
-every alert; **channels** also send messages outside Ferryway (Telegram, or any service that
-accepts a webhook).
+every alert; **channels** also send messages outside Ferryway (Telegram, email, or any
+service that accepts a webhook).
 
 ## Alerts
 
@@ -72,6 +72,20 @@ On **Alerts → Channels**, administrators add channels with **Add a channel**. 
 - **Chat ID**: the numeric ID of the chat, group or channel, or the public channel name.
 - **Bot API server**: change it only if you run your own Bot API server.
 
+### Email
+
+- **Mail server (SMTP)** and **Port**.
+- **Connection**: **STARTTLS** (usual port 587), **TLS** (465), or **Unencrypted, no sign-in** (25),
+  only for a server on your own network. The server's certificate must be trusted by the central.
+  Ferryway never sends a password on an unencrypted connection.
+- **Sender**, one plain address.
+- **User name** and **Password**: leave the user name empty if the server asks for no sign-in.
+  Providers that only accept a browser sign-in need an app password, or a relay.
+- **Recipients**: up to 20, one per line. They see each other's address.
+
+A message counts as sent when the server accepts it for at least one recipient. **Send a test**
+reports every refused recipient.
+
 ### Generic webhook
 
 - **URL**: the address that receives the message. Put credentials in a header, not in the URL.
@@ -94,16 +108,17 @@ generic webhook channel at it.
 
 ### Secrets of a channel
 
-The bot token, the URL, header values and the signing secret are stored encrypted and never shown
+The bot token, the URL, header values, the signing secret and the mail password are stored encrypted and never shown
 again: leave a field empty to keep the saved value. Editing a channel does not ask for a
-confirmation code, but if you change its address (URL or Bot API server), you must enter the
+confirmation code, but if you change its address (URL, Bot API server, or the server,
+port, connection or user name of an email channel), you must enter the
 secrets again: saved secrets are only sent to the address they were entered for. Deleting a
 channel asks you to type its name; messages waiting for it are dropped.
 
 ### Delivery
 
 **Send a test** sends a test message at once. Messages are sent in the background: any 2xx answer
-counts as delivered. A failed message is tried again after 30 seconds, 2 minutes and 8 minutes; a
+from a webhook counts as delivered. A failed message is tried again after 30 seconds, 2 minutes and 8 minutes; a
 `Retry-After` answer (or Telegram's equivalent) is honoured, up to one hour. Redirects are not
 followed. A message that still fails is marked **Not delivered** on the alert, and the channel
 shows its last failure.

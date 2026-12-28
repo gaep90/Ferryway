@@ -26,6 +26,7 @@ from ferryway_central.notify.migration_hooks import AlertMigrationHooks
 from ferryway_central.notify.restore_hooks import AlertRestoreHooks
 from ferryway_central.notify.schedule_hooks import AlertScheduleHooks
 from ferryway_central.restores.service import OpenRestoreCopies
+from ferryway_central.restoretest.service import OpenTestCopies
 from ferryway_central.schedule import hooks as schedule_hooks
 from tests.fake_receiver import FakeReceiver, fake_receiver
 from tests.helpers import (
@@ -516,8 +517,10 @@ def test_health(
         # and stage 9 keeps the copies of started restores.
         assert "RestoreService.run" in names
         assert isinstance(runtime.restore_alerts, AlertRestoreHooks)
-        assert isinstance(runtime.copies_in_use, OpenMigrationCopies)
-        assert isinstance(runtime.copies_in_use.inner, OpenRestoreCopies)
+        # Outermost the copies of open restore tests (phase 3), then migrations, then restores.
+        assert isinstance(runtime.copies_in_use, OpenTestCopies)
+        assert isinstance(runtime.copies_in_use.inner, OpenMigrationCopies)
+        assert isinstance(runtime.copies_in_use.inner.inner, OpenRestoreCopies)
         # Phase 2: the migration sweep is watched and raises its alerts through stage 7.
         assert "MigrationService.run" in names
         assert isinstance(runtime.migration_alerts, AlertMigrationHooks)

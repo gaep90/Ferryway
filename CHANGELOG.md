@@ -8,6 +8,7 @@ All notable changes are listed here. Versions follow major.minor.patch.
   longest ago into temporary volumes, checks it against the list saved with the copy and removes
   it. The stack is not stopped. Runs on the stack's node or on a test node; "Test now" on every
   stack; a critical alert when a copy does not come back.
+- **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0
 

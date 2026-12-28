@@ -114,7 +114,7 @@ export function deliveryErrorKey(code: string | null): { key: string; status?: s
   if (!code) return { key: "alerts.errors.other" };
   const http = /^http_(\d{3})$/.exec(code);
   if (http) return { key: "alerts.errors.http", status: http[1] };
-  const known = ["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed"];
+  const known = ["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed", "smtp_auth", "smtp_no_tls", "smtp_sender", "smtp_recipient", "smtp_refused"];
   return { key: known.includes(code) ? `alerts.errors.${code}` : "alerts.errors.other" };
 }
 
@@ -126,6 +126,8 @@ export function apiErrorKey(code: string | null): string | null {
     "placeholder_unknown",
     "body_invalid",
     "secret_missing",
+    "address_invalid",
+    "password_in_clear",
     "secrets_required",
     "not_lasting",
     "already_closed",

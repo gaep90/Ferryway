@@ -87,7 +87,7 @@ export interface AlertEvent {
   kind: "lasting" | "one_shot";
 }
 
-export type ChannelKind = "telegram" | "webhook";
+export type ChannelKind = "telegram" | "webhook" | "email";
 export type WebhookMethod = "POST" | "PUT" | "PATCH" | "GET";
 export type BodyFormat = "json" | "form" | "text";
 
@@ -106,6 +106,19 @@ export interface WebhookSummary {
   hmac_set: boolean;
 }
 
+export type MailSecurity = "starttls" | "tls" | "none";
+export const MAIL_PORTS: Record<MailSecurity, number> = { starttls: 587, tls: 465, none: 25 };
+
+export interface EmailSummary {
+  host: string;
+  port: number;
+  security: MailSecurity;
+  username: string | null;
+  password_set: boolean;
+  sender: string;
+  recipients: string[];
+}
+
 export interface AlertChannel {
   id: string;
   name: string;
@@ -114,7 +127,7 @@ export interface AlertChannel {
   language: string;
   min_severity: Severity;
   events: AlertEventId[] | null;
-  summary: Partial<TelegramSummary & WebhookSummary>;
+  summary: Partial<TelegramSummary & WebhookSummary & EmailSummary>;
   last_sent_at: string | null;
   last_error: string | null;
   last_error_at: string | null;
@@ -143,6 +156,17 @@ export interface WebhookInput {
   hmac_remove?: boolean;
 }
 
+export interface EmailInput {
+  host: string;
+  port: number;
+  security: MailSecurity;
+  username: string | null;
+  /** Omitted: the stored one is kept. */
+  password?: string;
+  sender: string;
+  recipients: string[];
+}
+
 export interface ChannelInput {
   name: string;
   enabled: boolean;
@@ -151,6 +175,7 @@ export interface ChannelInput {
   events: AlertEventId[] | null;
   telegram?: TelegramInput;
   webhook?: WebhookInput;
+  email?: EmailInput;
 }
 
 export interface AlertSettings {

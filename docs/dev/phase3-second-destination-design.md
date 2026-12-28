@@ -7,8 +7,8 @@ main one. Status: design, nothing built.
 
 ## Points
 
-1. **Choice.** Each stack may have one second destination besides its main one (a proposal, see
-   the open question). It must be active and different from the main one. No second destination by
+1. **Choice.** Each stack may have one second destination besides its main one (owner
+   decision, below). It must be active and different from the main one. No second destination by
    default.
 2. **Data.** Table `stack_second_destinations` (stack, destination, since, last success, last
    failure and its reason). A second copy is a `backup_copies` row in the second repository, with
@@ -49,12 +49,11 @@ main one. Status: design, nothing built.
     as in use and cannot be deleted.
 13. **Move of the main destination.** Not to the stack's second destination: point 11 is the way.
 
-## Open question for the owner
+## Owner decision (28 Dec)
 
-The specification gives the *destination* a role, main or secondary. This design puts the choice
-on the *stack*: the same destination can be the main one for a stack and the second for another.
-With a fixed role, point 11 would have to change the role of a destination other stacks use as
-second. Until the answer, nothing that depends on it is built.
+The second destination is chosen per stack: the same destination can be the main one for a stack
+and the second for another. A destination has no fixed role; the `role` column stays `primary` and
+is not shown.
 
 ## Tests
 

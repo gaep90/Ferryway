@@ -50,6 +50,7 @@ from ferryway_central.notify import catalog, channels, service
 from ferryway_central.notify import settings as alert_settings
 from ferryway_central.notify.channels import (
     ChannelError,
+    EmailConfig,
     Header,
     TelegramConfig,
     WebhookConfig,
@@ -410,6 +411,22 @@ class WebhookIn(Input):
     hmac_remove: bool = False
 
 
+class EmailIn(Input):
+    host: Annotated[str, Field(min_length=1, max_length=253)]
+    port: Annotated[int, Field(ge=1, le=65535)] | None = None
+    """Omitted: the usual port of ``security``."""
+    security: Literal["starttls", "tls", "none"] = "starttls"
+    username: Annotated[str, Field(min_length=1, max_length=254)] | None = None
+    """None: the server asks for no sign-in."""
+    password: Annotated[str, Field(min_length=1, max_length=1024)] | None = None
+    """None keeps the stored one."""
+    sender: Annotated[str, Field(min_length=3, max_length=254)]
+    recipients: Annotated[
+        list[Annotated[str, Field(min_length=3, max_length=254)]],
+        Field(min_length=1, max_length=channels.MAX_RECIPIENTS),
+    ]
+
+
 class ChannelCommon(Input):
     enabled: bool = True
     language: Annotated[str, Field(min_length=2, max_length=8)] | None = None
@@ -417,6 +434,7 @@ class ChannelCommon(Input):
     events: Annotated[list[EventId], Field(max_length=len(EVENTS))] | None = None
     telegram: TelegramIn | None = None
     webhook: WebhookIn | None = None
+    email: EmailIn | None = None
 
 
 class ChannelIn(ChannelCommon):
@@ -432,6 +450,7 @@ class ChannelPatch(Input):
     events: Annotated[list[EventId], Field(max_length=len(EVENTS))] | None = None
     telegram: TelegramIn | None = None
     webhook: WebhookIn | None = None
+    email: EmailIn | None = None
 
 
 class ChannelOut(BaseModel):
@@ -560,21 +579,55 @@ def _webhook(body: WebhookIn, stored: WebhookConfig | None) -> WebhookConfig:
     )
 
 
+def _email(body: EmailIn, stored: EmailConfig | None) -> EmailConfig:
+    port = body.port or channels.SMTP_PORTS[body.security]
+    password = body.password
+    if body.username is not None and password is None and stored and stored.password:
+        # The stored password only goes to the server and user it was entered for.
+        if (body.host.lower(), port, body.security, body.username) != (
+            stored.host.lower(),
+            stored.port,
+            stored.security,
+            stored.username,
+        ):
+            raise _moved()
+        password = stored.password
+    return channels.validate_email(
+        EmailConfig(
+            host=body.host,
+            port=port,
+            security=body.security,
+            username=body.username,
+            password=password,
+            sender=body.sender,
+            recipients=body.recipients,
+        )
+    )
+
+
 def _config(
     kind: ChannelKind,
     telegram: TelegramIn | None,
     webhook: WebhookIn | None,
+    email: EmailIn | None,
     stored: channels.Config | None,
 ) -> channels.Config | None:
     """New parameters from the request (None: unchanged)."""
+    given = {
+        ChannelKind.TELEGRAM: telegram is not None,
+        ChannelKind.WEBHOOK: webhook is not None,
+        ChannelKind.EMAIL: email is not None,
+    }
+    if any(present for other, present in given.items() if other != kind):
+        raise ChannelError("fields of another kind of channel", code="channel_invalid")
+    if kind == ChannelKind.EMAIL:
+        if email is None:
+            return None
+        return _email(email, stored if isinstance(stored, EmailConfig) else None)
     if kind == ChannelKind.TELEGRAM:
-        if webhook is not None:
-            raise ChannelError("webhook fields on a Telegram channel", code="channel_invalid")
         if telegram is None:
             return None
         return _telegram(telegram, stored if isinstance(stored, TelegramConfig) else None)
-    if telegram is not None:
-        raise ChannelError("Telegram fields on a webhook channel", code="channel_invalid")
     if webhook is None:
         return None
     return _webhook(webhook, stored if isinstance(stored, WebhookConfig) else None)
@@ -607,7 +660,7 @@ async def create_channel(
     body: ChannelIn, request: Request, admin: AdminUser, db: Db, keys: Keys
 ) -> ChannelOut:
     await _name_free(db, body.name)
-    cfg = _config(body.kind, body.telegram, body.webhook, None)
+    cfg = _config(body.kind, body.telegram, body.webhook, body.email, None)
     if cfg is None:
         raise ChannelError("the channel parameters are missing", code="secret_missing")
     language = body.language
@@ -644,12 +697,12 @@ async def update_channel(
     row = await _channel(db, channel_id)
     changed = body.model_fields_set
     kind = ChannelKind(row.kind)
-    if body.telegram is not None or body.webhook is not None:
+    if body.telegram or body.webhook or body.email:
         try:
             stored: channels.Config | None = channels.unseal(keys.db_secrets, row)
         except ChannelError:
             stored = None  # unreadable: every secret has to be entered again
-        cfg = _config(kind, body.telegram, body.webhook, stored)
+        cfg = _config(kind, body.telegram, body.webhook, body.email, stored)
         if cfg is not None:
             channels.seal(keys.db_secrets, row, cfg)
     if body.name is not None and body.name != row.name:

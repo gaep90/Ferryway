@@ -9,10 +9,11 @@ Last updated: 2026-12-28
   repository damaged on purpose; no volume left). End to end green (`FW_E2E_PART=restore-test`): starts by
   itself, stack untouched, damaged copy alerted and closed by the next test. Missing: PostgreSQL
   and the complete suites.
-- Block 2, second destination: designed (`docs/dev/phase3-second-destination-design.md`), waits for
-  one answer of the owner (choice per stack, or a fixed role of the destination).
-- Then: browse a copy, automatic agent updates, email, OIDC and API
-  tokens, optional telemetry.
+- Block 2, second destination: designed (`docs/dev/phase3-second-destination-design.md`), chosen
+  per stack (owner, 28 Dec). Being built.
+- Block 3, alerts by email (`docs/dev/phase3-email-design.md`): central, web and manual written,
+  proven with a local SMTP server (STARTTLS, TLS, clear). Not tried with a real mail provider.
+- Then: browse a copy, automatic agent updates, OIDC and API tokens, optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the

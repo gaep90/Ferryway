@@ -70,6 +70,7 @@
     "wrong_step"
   ],
   "api_errors_alerts": [
+    "address_invalid",
     "already_closed",
     "body_invalid",
     "channel_invalid",
@@ -77,6 +78,7 @@
     "decrypt_failed",
     "not_found",
     "not_lasting",
+    "password_in_clear",
     "placeholder_unknown",
     "secret_missing",
     "secrets_required"
@@ -371,6 +373,7 @@
     "repository_locked"
   ],
   "channel_kinds": [
+    "email",
     "telegram",
     "webhook"
   ],
@@ -407,6 +410,11 @@
     "http_{}",
     "other",
     "redirect",
+    "smtp_auth",
+    "smtp_no_tls",
+    "smtp_recipient",
+    "smtp_refused",
+    "smtp_sender",
     "telegram_refused",
     "timeout",
     "tls",

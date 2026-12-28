@@ -37,6 +37,7 @@ class AlertStatus(enum.StrEnum):
 class ChannelKind(enum.StrEnum):
     TELEGRAM = "telegram"
     WEBHOOK = "webhook"
+    EMAIL = "email"
 
 
 class DeliveryKind(enum.StrEnum):

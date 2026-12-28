@@ -680,6 +680,9 @@ def collect() -> dict[str, list[str]]:
     senders_codes = _returned(_functions(by_rel["notify/senders.py"], "error_code")[0], values)
     codes["ping_errors"] += _returned(by_rel["notify/ping.py"], values) + senders_codes
     codes["delivery_errors"] += _returned(by_rel["notify/senders.py"], values)
+    mail = by_rel["notify/mail.py"]
+    codes["delivery_errors"] += _returned(_functions(mail, "error_code")[0], values)
+    codes["delivery_errors"].append("smtp_no_tls")  # returned by ``_deliver``
     for fn in _functions(by_rel["api/schedules.py"], "_warnings"):
         codes["schedule_warnings"] += _appended(fn, values)
 
