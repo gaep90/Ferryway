@@ -11,6 +11,8 @@ All notable changes are listed here. Versions follow major.minor.patch.
 - **Second destination:** chosen stack by stack. Ferryway copies every backup there once the stack is
   running again, with the same retention rules. If the main destination is lost, the second one
   becomes the main one, for one stack or for all of them.
+- **Open a copy:** walk through its folders and download a file, or a folder as a zip, without a
+  restore. Administrators only, with a step-up code; works with the node off.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

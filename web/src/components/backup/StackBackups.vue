@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Archive, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
+import { Archive, FolderOpen, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backupApi } from "@/api/endpoints";
 import type { BackupCopy, BackupDowntime, BackupEstimate, StackDetail } from "@/api/types";
+import CopyBrowser from "@/components/backup/CopyBrowser.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
@@ -50,6 +51,9 @@ watch(
     void refresh();
   },
 );
+
+// The copy whose content is open below the table (administrators).
+const browsing = ref<BackupCopy | null>(null);
 
 const starting = ref(false);
 const started = ref<{ id: string; queued: boolean } | null>(null);
@@ -204,7 +208,18 @@ function outcomeLabel(state: string): string {
                   {{ t("backup.copies.metaPending") }}
                 </UiBadge>
               </td>
-              <td v-if="admin" class="px-4 py-2.5 text-right whitespace-nowrap">
+              <td v-if="admin" class="space-x-4 px-4 py-2.5 text-right whitespace-nowrap">
+                <button
+                  v-if="!c.definition_only && c.status !== 'missing'"
+                  type="button"
+                  class="inline-flex items-center gap-1 text-primary hover:underline"
+                  :aria-label="t('browse.actionLabel', { date: formatDateTime(c.snapshot_time ?? c.created_at, locale) })"
+                  :data-testid="`copy-browse-${c.id}`"
+                  @click="browsing = c"
+                >
+                  <FolderOpen class="size-4" aria-hidden="true" />
+                  {{ t("browse.action") }}
+                </button>
                 <RouterLink
                   :to="{ name: 'restore-wizard', params: { id: stack.id }, query: { copy: c.id } }"
                   class="inline-flex items-center gap-1 text-primary hover:underline"
@@ -220,6 +235,8 @@ function outcomeLabel(state: string): string {
         </table>
       </div>
     </section>
+
+    <CopyBrowser v-if="browsing" :key="browsing.id" :copy="browsing" @close="browsing = null" />
 
     <section aria-labelledby="downtime-title" class="space-y-2">
       <h3 id="downtime-title" class="flex items-center gap-2 text-lg font-semibold">

@@ -101,6 +101,17 @@
     "stack_missing",
     "unavailable"
   ],
+  "api_errors_browse": [
+    "browse_expired",
+    "downloads_busy",
+    "not_downloadable",
+    "not_found",
+    "nothing_to_browse",
+    "repository_busy",
+    "source_disabled",
+    "source_unreachable",
+    "unavailable"
+  ],
   "api_errors_destinations": [
     "backup_in_progress",
     "copy_in_use",

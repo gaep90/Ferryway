@@ -22,6 +22,7 @@ const SAME_IN_ITALIAN: Record<string, string> = {
   "app.name": NAME,
   "activity.system": NAME,
   "portainer.title": NAME,
+  "browse.volume": TERM,
   "stack.definition.sources.portainer": NAME,
   "restore.wizard.portainer": NAME,
   "portainer.environments.types.3": NAME,

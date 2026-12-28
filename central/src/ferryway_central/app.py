@@ -48,6 +48,7 @@ from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
 from ferryway_central.auth.csrf import CsrfHeaderMiddleware
 from ferryway_central.backup.service import BackupService
+from ferryway_central.browse.service import CopyBrowser
 from ferryway_central.channel.monitor import Monitor
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
@@ -263,6 +264,7 @@ def create_app(
         await restore_tests.recover()
         second_copies = runtime.second_copies = SecondCopyService(runtime)
         await second_copies.recover()
+        runtime.copy_browser = CopyBrowser(runtime)
         recovered = await ops.recover()
         if recovered:
             log.warning(

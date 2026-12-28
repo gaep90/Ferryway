@@ -7,6 +7,7 @@ from ferryway_central.api import (
     audit,
     auth,
     backups,
+    browse,
     destinations,
     maintenance,
     migrations,
@@ -48,4 +49,5 @@ router.include_router(restores_api.router)
 router.include_router(migrations.router)
 router.include_router(restore_tests.router)
 router.include_router(seconds.router)
+router.include_router(browse.router)
 router.include_router(overview.router)

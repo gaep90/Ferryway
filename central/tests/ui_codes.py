@@ -291,6 +291,8 @@ API_AREAS = {
     "restores/": "restores",
     "api/restore_tests.py": "restore_tests",
     "restoretest/": "restore_tests",
+    "api/browse.py": "browse",
+    "browse/": "browse",
     "api/seconds.py": "second_destination",
     "seconds/": "second_destination",
     "api/migrations.py": "migration",

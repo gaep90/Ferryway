@@ -434,6 +434,8 @@ def test_scanner_finds_every_form_and_never_prints_a_value() -> None:
 # GET routes the setup flow has no ids for (nothing of that kind exists yet).
 SETUP_UNREACHED = {
     "/api/v1/alerts/{alert_id}",
+    "/api/v1/copies/{copy_id}/download",
+    "/api/v1/copies/{copy_id}/files",
     "/api/v1/destinations/{destination_id}",
     "/api/v1/migrations/{migration_id}",
     "/api/v1/operations/{operation_id}",

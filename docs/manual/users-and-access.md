@@ -64,11 +64,11 @@ Actions that ask for a code:
   node; change the node settings (API only);
 - Portainer: add, change or delete an instance;
 - destinations: add, change, disable or enable, delete; move a stack and its copies to another
-  destination;
+  destination; make a second destination the main one;
 - definitions: **Show in clear**, **Download**;
 - restore: start an **In place** or **Full stack on another node** restore, **Start the stack
   as it is**, close a restore's node operation as failed;
-- copies: delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
+- copies: open a copy to browse it, delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
 - recovery: confirm that the old central is off, after a rebuild from the catalog copy.
 
 Editing a notification channel does not ask for a code (see [Alerts](alerts.md#secrets-of-a-channel)).
@@ -78,7 +78,7 @@ Editing a notification channel does not ask for a code (see [Alerts](alerts.md#s
 Actions that delete or overwrite something also ask you to type the name of what they act on:
 revoke or delete a node; remove a missing stack from the list; delete a destination, a Portainer
 instance, a notification channel or a round; move a stack and its copies to another
-destination; start an **In place** or **Full stack on another node** restore; **Start the stack
+destination; make a second destination the main one; start an **In place** or **Full stack on another node** restore; **Start the stack
 as it is**; forget what a restore left on the original node; close an operation as failed;
 delete a copy or an unknown copy; save retention rules that remove copies the current rules keep;
 prune a repository to verify.
