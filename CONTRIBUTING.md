@@ -40,3 +40,29 @@ described in your own words.
   `@fontsource-variable/space-grotesk` packages (`web/src/fonts.css`, latin and latin-ext only):
   Inter for text, Space Grotesk for headings. Both are under the SIL Open Font License 1.1;
   the licence texts are in `branding/licenses/`.
+
+## Repository layout
+
+| Path | Content |
+| --- | --- |
+| `central/` | Python application (FastAPI): API, scheduler, catalog, migrations, tests |
+| `agent/` | Go agent |
+| `web/` | Vue 3 web interface and its message catalogs |
+| `proto/` | Agent channel schema, shared by the Go and Python code |
+| `deploy/` | Dockerfiles and the Compose file of the central |
+| `tools/recover/` | Offline recovery tool |
+| `docs/` | Installation guide, user manual, architecture |
+| `spikes/` | Checks of the external tools Ferryway relies on |
+
+## Python test suites
+
+The Python suites (`./dev py-test`, on PostgreSQL `./dev py-test-pg`, with real restic
+`./dev py-test-restic`, and their variants) run in parallel worker processes (pytest-xdist).
+Each worker has its own temporary directories, SQLite files, PostgreSQL databases (one
+throwaway server, a database per test) and local ports.
+
+| Variable | Effect |
+| --- | --- |
+| `FW_TEST_WORKERS` | Number of worker processes; default two thirds of the CPUs, at least 1 and at most 4. `FW_TEST_WORKERS=1` runs the tests in one process, as needed for `-s` or `--pdb`. |
+| `FW_TEST_GC_PROBE` | A file path under the repository (for example `.cache/gc.log`): every full garbage collection longer than 1 s is logged there with its test, the heap size and the worker; every 100 tests of a worker a heap line is added. Off by default. |
+| `FW_TEST_PREFIX`, `FW_TEST_NAME_PREFIX` | Prefix of the throwaway containers and networks of `py-test-pg-prefixed` and the restic commands, for jobs sharing one Docker Engine. |
