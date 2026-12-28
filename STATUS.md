@@ -2,6 +2,12 @@
 
 Last updated: 2026-12-28
 
+## Phase 3 (from 28 Dec), local branch `p3-integration`, not pushed
+- Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
+- Block 1, automatic restore test: designed (`docs/dev/phase3-restore-test-design.md`), agent next.
+- Then: secondary destinations, browse a copy, automatic agent updates, email, OIDC and API
+  tokens, optional telemetry.
+
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
   first real instance. `main` with 0.1.0 is merged here first; every suite and the whole
