@@ -16,6 +16,9 @@ Last updated: 2026-12-28
   without a new enrolment, a 0.1.0 copy restored in place and into new volumes, the stack moved to
   the other node with the same data. SQLite and amd64 only: the upgrade was not tried on PostgreSQL
   nor on arm64.
+- **0.2.0 is out (28 Dec):** CI green on df88bc1, tag `v0.2.0`, images for amd64 and arm64. The
+  published images were pulled and started from scratch on amd64 (central healthy, setup page
+  answers, agent reports 0.2.0). Next: the owner's first instance.
 
 ## Where phase 2 stands (23 Dec)
 Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
