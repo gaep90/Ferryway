@@ -23,8 +23,9 @@ from one node to another while it keeps running (migration) comes in a later ver
 - **Definitions.** Ferryway saves what is needed to recreate each stack: the Compose files and
   `.env`, the Portainer stack, or the container description read from Docker. Definitions are
   stored encrypted and never appear in logs or notifications.
-- **Backups.** A backup stops the stack, copies its data with restic, starts it again in every
-  case and checks that it is healthy. Backup rounds run a list of stacks at a set time, one stack
+- **Backups in two passes.** The first copy runs while the stack is on. Then the stack stops,
+  restic copies only what changed, and the stack starts again in every case and is checked for
+  health. A per-stack option reads everything again while the stack is stopped. Backup rounds run a list of stacks at a set time, one stack
   at a time per node, and can call a heartbeat address for an external monitor.
 - **Retention and integrity.** Old copies are removed by rules you set per stack (by default 7
   daily, 4 weekly and 6 monthly), and a weekly maintenance window frees space and checks the
@@ -75,7 +76,7 @@ There are no published images yet: you build them from this repository. You need
 machine with Docker Engine 28 or later, the Compose plugin and bash.
 
 ```sh
-git clone <this repository> ferryway && cd ferryway
+git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
 ./dev images                                     # builds ferryway-central:dev and ferryway-agent:dev
 docker compose -f deploy/central/compose.yaml up -d
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
