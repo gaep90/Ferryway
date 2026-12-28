@@ -464,6 +464,15 @@ Failures in the first runs:
 - Owner questions collected locally, work continues with the stated defaults.
 - 11 Dec: stages 5, 6, 10 (agent) and 11 integrated on `main`; stage 7 waits on its track.
 
+## The repository is public (28 Dec)
+- Public since 28 Dec; private vulnerability reporting on, social preview uploaded. The whole
+  history was searched for private names, addresses and common key formats: only fake test keys.
+- `ci` was red on `main` from 23 Dec. Two causes, both in the tests: the fake agent still listed as
+  running a stack it had stopped, so the central stopped it again; the agent's journal waited for a
+  busy disk inside the 2 s a backup test gives (`./dev go-test` now has `/tmp` in memory).
+- Suites on the fix: Python 1399, with restic 1434, web 334, Go all passed. PostgreSQL and the
+  end-to-end tests not run again: no product code changed.
+
 ## Next steps
 1. First instance on a real host, with images built locally: the host is the owner's choice.
 2. `destination_almost_full` and `agent_outdated` alerts: defined in `alerts.py`, no caller
