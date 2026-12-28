@@ -7,6 +7,7 @@ Docker and bash are needed on the host.
 ```sh
 ./dev e2e      # API test: tests/e2e/run.py api (about 45 minutes: stages 3-4, backup, rounds, restore, migration, recovery)
 ./dev e2e-ui   # browser test: web/e2e/ui.spec.ts through tests/e2e/run.py ui (about 5 minutes)
+./dev e2e-upgrade  # an installation of the published 0.1.0 (FW_FROM) becomes this build
 FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only

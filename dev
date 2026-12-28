@@ -353,7 +353,7 @@ e2e_run() { # e2e_run <mode: api | ui> <runner base image>
     --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMG" - < tests/e2e/Dockerfile >/dev/null
   docker run --rm --name "$p-runner" -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
     -e HOME=/tmp -e FW_PROJECT="$p" -e FW_RUNNER="$p-runner" -e FW_E2E_PART -e FW_PORTAINER_VERSION \
-    -e FW_RECOVER_BIN \
+    -e FW_RECOVER_BIN -e FW_FROM_CENTRAL -e FW_FROM_AGENT \
     -e FERRYWAY_CENTRAL_IMAGE="$p-central" -e FW_AGENT_IMAGE="$p-agent" -v "$sock:$sock" \
     -v "$ROOT:$ROOT" -w "$ROOT/tests/e2e" "$p-runner" python3 run.py "$1"
 }
@@ -362,6 +362,14 @@ cmd_e2e() {
   go_ "cd tools/recover && go build -trimpath -o /src/.cache/e2e-bin/ferryway-recover ./cmd/ferryway-recover"
   export FW_RECOVER_BIN="$ROOT/.cache/e2e-bin/ferryway-recover"
   e2e_run api "$PY_IMG"
+}
+# Upgrade of an installation of a published version to this build (tests/e2e/upgrade.py).
+# FW_FROM=<version> picks the old one.
+cmd_e2e_upgrade() {
+  local from=${FW_FROM:-0.1.0}
+  export FW_FROM_CENTRAL="ghcr.io/gaep90/ferryway-central:$from" FW_FROM_AGENT="ghcr.io/gaep90/ferryway-agent:$from"
+  docker pull -q "$FW_FROM_CENTRAL" >/dev/null && docker pull -q "$FW_FROM_AGENT" >/dev/null
+  e2e_run upgrade "$PY_IMG"
 }
 cmd_e2e_ui() {
   local pinned

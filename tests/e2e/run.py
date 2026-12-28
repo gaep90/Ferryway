@@ -42,6 +42,7 @@ from typing import Any
 
 import backup
 import stage4
+import upgrade
 from fwe2e import (
     ADMIN_USER,
     AGENT_HOST,
@@ -264,6 +265,16 @@ def test_api(stack: Stack) -> None:
     log(f"backup checks took {time.monotonic() - t0:.0f}s")
 
 
+def test_upgrade(stack: Stack, new: tuple[str, str]) -> None:
+    api = Api(APP_URL)
+    password = new_password()
+    secrets = [password]
+    totp, _fingerprint, master_key = complete_setup(api, stack.setup_code(), password, secrets)
+    login(api, password, totp)
+    ctx = backup.Ctx(stack, api, totp, master_key, lambda: login(api, password, totp), secrets)
+    upgrade.test_upgrade(ctx, *new)
+
+
 def test_stage3(
     stack: Stack, api: Api, totp: Totp, ca_fingerprint: str, secrets: list[str]
 ) -> dict[str, Any]:
@@ -443,12 +454,15 @@ def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else "api"
     stack = Stack(project=env("FW_PROJECT"), runner=os.environ.get("FW_RUNNER"))
     ok = False
+    new = upgrade.old_version() if mode == "upgrade" else ("", "")
     try:
         stack.up()
         if mode == "api":
             test_api(stack)
         elif mode == "ui":
             test_ui(stack)
+        elif mode == "upgrade":
+            test_upgrade(stack, new)
         else:
             raise SystemExit(f"unknown mode {mode}")
         ok = True
