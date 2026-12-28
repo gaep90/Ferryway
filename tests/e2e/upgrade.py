@@ -49,16 +49,16 @@ KEY = f"compose:{BAPP}"
 def recorded(ctx: Ctx) -> dict[str, Any]:
     """What the central knows and an upgrade must keep."""
     sid = ctx.stacks[KEY]
-    settings = ctx.api.call("GET", f"/stacks/{sid}/backup-settings")
+    stack = ctx.api.call("GET", f"/stacks/{sid}")
     return {
         "nodes": sorted((n["id"], n["name"], n["status"]) for n in ctx.api.call("GET", "/nodes")),
-        "stack": ctx.api.call("GET", f"/stacks/{sid}")["name"],
+        "stack": stack["name"],
         "destinations": sorted((d["id"], d["name"]) for d in ctx.api.call("GET", "/destinations")),
         "copies": sorted(
             (c["id"], c["operation_id"], c["status"])
             for c in ctx.api.call("GET", f"/stacks/{sid}/copies")
         ),
-        "limits": (settings["max_downtime_minutes"], settings["health_timeout_minutes"]),
+        "limits": (stack["max_downtime_minutes"], stack["health_timeout_minutes"]),
         "repository": repository_of(ctx, KEY),
     }
 
