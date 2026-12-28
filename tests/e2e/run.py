@@ -66,6 +66,7 @@ BACKUP_PARTS = (
     "backup",
     "rounds",
     "restore",
+    "restore-test",
     "migration",
     "routes",
     "portainer-backup",

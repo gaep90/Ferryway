@@ -12,6 +12,7 @@ FW_E2E_PART=stage4 ./dev e2e   # development only: skips the stage 3 checks
 FW_E2E_PART=backup ./dev e2e   # development only: setup, then backup, rounds and restore
 FW_E2E_PART=rounds ./dev e2e   # development only: setup, P4 (manual), then the rounds only
 FW_E2E_PART=restore ./dev e2e  # development only: setup, then the restore only
+FW_E2E_PART=restore-test ./dev e2e # development only: setup, then the automatic restore test (restoretest.py)
 FW_E2E_PART=migration ./dev e2e # development only: setup, then the migration only
 FW_E2E_PART=routes ./dev e2e   # development only: of the migration, only the routes (routes.py)
 FW_E2E_PART=portainer-backup ./dev e2e # development only: setup, then the backup of Portainer's configuration (portainer_backup.py)
