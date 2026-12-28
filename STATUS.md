@@ -5,7 +5,17 @@ Last updated: 2026-12-28
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
   first real instance. `main` with 0.1.0 is merged here first; every suite and the whole
-  end-to-end run again on the result before the merge (results below when done).
+  end-to-end run again on the result before the merge.
+- **Results on 4c69df0, all green:** lint; agent (Go); web 548; central on SQLite with real restic
+  1849 passed, 9 skipped; on PostgreSQL 1809 passed, 49 skipped; data path with the real programs 4;
+  agent against real Docker (`go-it`, `go-it-restore`, `go-it-migration`, `go-it-migration-cross`,
+  `go-integration-backup`); whole end-to-end in one run, Portainer 2.45 (79 min); migration part on
+  Portainer 2.39 (37 min); browser.
+- **Upgrade from the published 0.1.0, green** (`./dev e2e-upgrade`, new): recorded data kept and the
+  database copied, 0.1.0 agents still back up and are refused as migration nodes, agents replaced
+  without a new enrolment, a 0.1.0 copy restored in place and into new volumes, the stack moved to
+  the other node with the same data. SQLite and amd64 only: the upgrade was not tried on PostgreSQL
+  nor on arm64.
 
 ## Where phase 2 stands (23 Dec)
 Work goes on in short tasks, at most two at a time, each closed with a commit and an update here.
