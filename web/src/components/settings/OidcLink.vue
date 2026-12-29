@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Link2 } from "@lucide/vue";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
 import { oidcApi } from "@/api/endpoints";
@@ -17,6 +17,8 @@ const route = useRoute();
 
 const provider = ref<string | null>(null);
 const asking = ref(false);
+/** Without a password the link is the only way in, and stays. */
+const only = computed(() => auth.user?.has_password === false);
 const message = ref(route.query.linked ? t("settings.external.linkedNow") : "");
 
 onMounted(async () => {
@@ -57,11 +59,11 @@ function done() {
         {{ t("settings.external.title", { name: provider }) }}
       </h2>
       <p class="mt-1 text-sm text-muted-foreground">
-        {{ t(auth.user?.oidc_linked ? "settings.external.linked" : "settings.external.intro", { name: provider }) }}
+        {{ t(only ? "settings.external.only" : auth.user?.oidc_linked ? "settings.external.linked" : "settings.external.intro", { name: provider }) }}
       </p>
     </div>
     <UiAlert v-if="message" variant="success">{{ message }}</UiAlert>
-    <UiButton variant="secondary" data-testid="oidc-link-action" @click="asking = true">{{
+    <UiButton v-if="!only" variant="secondary" data-testid="oidc-link-action" @click="asking = true">{{
       t(auth.user?.oidc_linked ? "settings.external.unlink" : "settings.external.link")
     }}</UiButton>
     <StepUpDialog

@@ -29,6 +29,7 @@ def upgrade() -> None:
         sa.Column("client_secret", sa.LargeBinary(), nullable=False),
         sa.Column("ca_pem", sa.Text(), nullable=True),
         sa.Column("enabled", sa.Boolean(), nullable=False),
+        sa.Column("create_users", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_oidc_providers")),
     )
 

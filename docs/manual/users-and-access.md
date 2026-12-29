@@ -41,13 +41,23 @@ instead of the Ferryway password. Ferryway's two-factor code is still asked.
 2. An administrator enters issuer, client ID and client secret there. The issuer must use `https`; for a
    certificate of a private authority, paste that authority. Ferryway saves only if the service
    answers.
-3. Each user signs in with the password once, then chooses **Settings → Sign-in with …** and
-   **Link account**.
+3. New users sign in with the service's button. The first time, Ferryway creates their user and has
+   them set up two-factor sign-in.
+4. Users who already have a Ferryway password sign in with it once, then choose **Settings → Sign-in
+   with …** and **Link account**.
 
-- Only users that exist in Ferryway can sign in. The service creates no users and changes no roles.
-- The password keeps working, also when the service is down.
-- An administrator can unlink a user's account on the Users page. To keep someone out, disable the
-  user in Ferryway: removing them from the service does not close their Ferryway password.
+- **Anyone the service lets into this client gets in.** Restrict the client there to the people you
+  want, above all with a public service, or switch off **Create new users at their first sign-in**:
+  then only linked users get in.
+- New users are observers. An administrator changes the role on the Users page; the service never does.
+- The username comes from the service (`preferred_username`, else the email address, else the name).
+  If Ferryway already has a user with that name, the sign-in is refused: nobody gets an existing user
+  by taking its name.
+- Users created this way have no password, and get in only while the service works. Keep at least one
+  administrator with a password. The password of the other users keeps working.
+- To keep someone out, disable the user in Ferryway. Removing them from the service closes neither
+  their Ferryway password nor a session that is already open.
+- An administrator can unlink the account of a user who has a password.
 
 ## Two-factor sign-in and recovery codes
 

@@ -246,6 +246,7 @@ def test_reset_2fa(env: tuple[TestClient, Admin], c: Clock) -> None:
         "disabled",
         "mfa_enrolled",
         "oidc_linked",
+        "has_password",
         "created_at",
     }
 

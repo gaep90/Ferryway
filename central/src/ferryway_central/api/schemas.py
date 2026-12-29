@@ -63,10 +63,19 @@ class UserOut(BaseModel):
     mfa_enrolled: bool
     oidc_linked: bool = False
     """An external account of the current provider is linked."""
+    has_password: bool = True
+    """False: created by an OIDC sign-in, which is their only way in."""
     created_at: datetime
 
     @classmethod
-    def of(cls, user: User, *, mfa_enrolled: bool, oidc_linked: bool = False) -> "UserOut":
+    def of(
+        cls,
+        user: User,
+        *,
+        mfa_enrolled: bool,
+        oidc_linked: bool = False,
+        has_password: bool = True,
+    ) -> "UserOut":
         return cls(
             id=user.id,
             username=user.username,
@@ -75,6 +84,7 @@ class UserOut(BaseModel):
             disabled=user.disabled,
             mfa_enrolled=mfa_enrolled,
             oidc_linked=oidc_linked,
+            has_password=has_password,
             created_at=user.created_at,
         )
 
@@ -85,8 +95,20 @@ class MeOut(UserOut):
     overview: OverviewPrefs
 
     @classmethod
-    def of(cls, user: User, *, mfa_enrolled: bool, oidc_linked: bool = False) -> "MeOut":
-        shown = UserOut.of(user, mfa_enrolled=mfa_enrolled, oidc_linked=oidc_linked)
+    def of(
+        cls,
+        user: User,
+        *,
+        mfa_enrolled: bool,
+        oidc_linked: bool = False,
+        has_password: bool = True,
+    ) -> "MeOut":
+        shown = UserOut.of(
+            user,
+            mfa_enrolled=mfa_enrolled,
+            oidc_linked=oidc_linked,
+            has_password=has_password,
+        )
         return cls(**shown.model_dump(), overview=OverviewPrefs.stored(user.overview_prefs))
 
 

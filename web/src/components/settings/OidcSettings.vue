@@ -20,7 +20,7 @@ const saved = ref(false);
 const error = ref("");
 const message = ref("");
 const asking = ref(false);
-const form = reactive({ name: "", issuer: "", client_id: "", client_secret: "", ca_pem: "", enabled: true });
+const form = reactive({ name: "", issuer: "", client_id: "", client_secret: "", ca_pem: "", enabled: true, create_users: true });
 const missing = reactive({ name: "", issuer: "", client_id: "", client_secret: "" });
 const returnAddress = `${window.location.origin}/login/oidc`;
 
@@ -89,6 +89,20 @@ async function save(code: string) {
           data-testid="oidc-enabled"
           @change="form.enabled = $event"
         />
+      </div>
+      <div class="space-y-1 text-sm">
+        <div class="flex items-center gap-3 font-medium">
+          <span>{{ t("settings.oidc.createUsers") }}</span>
+          <UiSwitch
+            :checked="form.create_users"
+            :label="t('settings.oidc.createUsers')"
+            :on-text="t('settings.oidc.on')"
+            :off-text="t('settings.oidc.off')"
+            data-testid="oidc-create-users"
+            @change="form.create_users = $event"
+          />
+        </div>
+        <p class="text-muted-foreground">{{ t("settings.oidc.createUsersHint") }}</p>
       </div>
       <UiInput v-model="form.name" :label="t('settings.oidc.name')" :hint="t('settings.oidc.nameHint')" :error="missing.name" maxlength="64" data-testid="oidc-name" />
       <UiInput v-model="form.issuer" type="url" :label="t('settings.oidc.issuer')" :hint="t('settings.oidc.issuerHint')" :error="missing.issuer" spellcheck="false" data-testid="oidc-issuer" />

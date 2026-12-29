@@ -137,6 +137,7 @@ function onPasswordChanged() {
     </section>
 
     <section
+      v-if="auth.user?.has_password !== false"
       class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="pw-title"
     >

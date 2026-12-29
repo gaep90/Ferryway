@@ -77,6 +77,7 @@ class Provider:
         self.codes: dict[str, dict[str, Any]] = {}
         self.claims: dict[str, Any] = {}
         self.document: dict[str, Any] = {}
+        self.userinfo: dict[str, Any] = {}
         self.now = lambda: dt.datetime.now(dt.UTC)
         outer = self
 
@@ -93,6 +94,9 @@ class Provider:
             def do_GET(self) -> None:
                 if self.path == "/app/.well-known/openid-configuration":
                     self.answer(200, outer.discovery())
+                elif self.path == "/userinfo":
+                    ok = self.headers.get("Authorization") == "Bearer test-only-access"
+                    self.answer(200 if ok else 401, outer.userinfo if ok else {})
                 else:
                     self.answer(404, {})
 
@@ -123,7 +127,7 @@ class Provider:
         """The user signs in there; returns what comes back in the address."""
         assert url.startswith(f"{self.base}/authorize?tenant=example&")
         asked = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
-        assert asked["response_type"] == "code" and asked["scope"] == "openid"
+        assert asked["response_type"] == "code" and asked["scope"] == "openid profile email"
         assert asked["client_id"] == CLIENT_ID and asked["code_challenge_method"] == "S256"
         assert asked["redirect_uri"] == f"{BASE_URL}/login/oidc"
         code = f"code-{len(self.codes)}"
@@ -159,7 +163,7 @@ class Provider:
         encoded = [
             base64.urlsafe_b64encode(json.dumps(p).encode()).rstrip(b"=").decode() for p in parts
         ]
-        return 200, {"access_token": "unused", "id_token": ".".join([*encoded, "c2ln"])}
+        return 200, {"access_token": "test-only-access", "id_token": ".".join([*encoded, "c2ln"])}
 
 
 @pytest.fixture
@@ -225,13 +229,13 @@ def test_linked_user_signs_in_with_the_code_of_ferryway(
     client, admin = env
     assert browser.get("/api/v1/auth/methods").json() == {"oidc": None}
     assert browser.post("/api/v1/auth/oidc/start").json()["code"] == "oidc_off"
-    saved = save(client, c, admin, idp)
+    saved = save(client, c, admin, idp, create_users=False)
     assert saved.status_code == 200, saved.text
     assert CLIENT_SECRET not in saved.text + client.get(SETTINGS).text
     assert browser.get(SETTINGS).status_code == 401
     assert browser.get("/api/v1/auth/methods").json() == {"oidc": "Example ID"}
 
-    # Nobody is linked yet: refused, and no user appears.
+    # Nobody is linked yet and new users are off: refused, and no user appears.
     back = idp.approve(depart(browser), "subject-1")
     answer = browser.post("/api/v1/auth/oidc/callback", json=back)
     assert (answer.status_code, answer.json()["code"]) == (401, "oidc_not_linked")
@@ -377,3 +381,102 @@ def test_settings_are_checked_with_the_provider(
     typed = save(client, c, admin, idp, issuer=idp.issuer.rstrip("/"))
     assert typed.json()["issuer"] == idp.issuer
     assert save(client, c, admin, idp, client_secret=None, name="Other").status_code == 200
+
+
+def come_back(browser: TestClient, idp: Provider, subject: str) -> Any:
+    back = idp.approve(depart(browser), subject)
+    return browser.post("/api/v1/auth/oidc/callback", json=back)
+
+
+def names(client: TestClient) -> dict[str, dict[str, Any]]:
+    return {u["username"]: u for u in client.get("/api/v1/users").json()}
+
+
+def test_a_new_account_becomes_an_observer(
+    env: tuple[TestClient, Admin], browser: TestClient, c: Clock, idp: Provider
+) -> None:
+    client, admin = env
+    assert save(client, c, admin, idp).json()["create_users"] is True
+    idp.claims = {"preferred_username": "user-example"}
+    answer = come_back(browser, idp, "subject-2")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["purpose"] == "enrol"
+    user = names(client)["user-example"]
+    assert (user["role"], user["oidc_linked"], user["has_password"]) == ("observer", True, False)
+    assert names(client)[ADMIN_NAME]["has_password"] is True
+
+    secret = parse_qs(urlsplit(answer.json()["otpauth"]).query)["secret"][0]
+    done = browser.post(
+        "/api/v1/auth/mfa",
+        json={"challenge_id": answer.json()["challenge_id"], "code": c.code(secret)},
+    )
+    assert done.status_code == 200, done.text
+    assert browser.get("/api/v1/auth/me").json()["username"] == "user-example"
+    assert browser.get(SETTINGS).status_code == 403
+
+    # Without a password the link is the only way in: nobody can remove it.
+    for caller, url, key in (
+        (browser, "/api/v1/auth/me/oidc", secret),
+        (client, f"/api/v1/users/{user['id']}/oidc", admin.secret),
+    ):
+        gone = caller.delete(url, headers=step_up(c, key))
+        assert (gone.status_code, gone.json()["code"]) == (409, "oidc_only_sign_in")
+
+    # The same account is the same user, also under another name; a disabled one stays out.
+    idp.claims = {"preferred_username": "renamed-example"}
+    with other_client(client) as other:
+        other.headers.update({**CSRF, "Origin": BASE_URL})
+        assert come_back(other, idp, "subject-2").json()["purpose"] == "login"
+        assert "renamed-example" not in names(client)
+        off = client.patch(
+            f"/api/v1/users/{user['id']}", json={"disabled": True}, headers=step_up(c, admin.secret)
+        )
+        assert off.status_code == 200, off.text
+        assert come_back(other, idp, "subject-2").json()["code"] == "login_failed"
+    assert len(names(client)) == 2
+
+
+def test_a_taken_name_is_never_linked(
+    env: tuple[TestClient, Admin], browser: TestClient, c: Clock, idp: Provider
+) -> None:
+    client, admin = env
+    save(client, c, admin, idp)
+    idp.claims = {"preferred_username": ADMIN_NAME.upper()}
+    answer = come_back(browser, idp, "subject-2")
+    assert (answer.status_code, answer.json()["code"]) == (409, "oidc_username_taken")
+    assert client.get("/api/v1/auth/me").json()["oidc_linked"] is False
+    assert len(names(client)) == 1
+
+
+@pytest.mark.parametrize(
+    ("claims", "userinfo", "username"),
+    [
+        ({"email": "user@example.test"}, {}, "user@example.test"),
+        ({"name": "Zoë Example"}, {}, "Zoe-Example"),
+        ({"preferred_username": "_"}, {}, None),
+        ({}, {"sub": "subject-2", "preferred_username": "from-userinfo"}, "from-userinfo"),
+        ({}, {"sub": "another", "preferred_username": "from-userinfo"}, None),
+        ({}, {}, None),
+    ],
+    ids=["email", "name", "nothing left", "userinfo", "userinfo of another", "none"],
+)
+def test_where_the_name_of_a_new_user_comes_from(
+    env: tuple[TestClient, Admin],
+    browser: TestClient,
+    c: Clock,
+    idp: Provider,
+    claims: dict[str, Any],
+    userinfo: dict[str, Any],
+    username: str | None,
+) -> None:
+    client, admin = env
+    idp.document = {"userinfo_endpoint": f"{idp.base}/userinfo"}
+    save(client, c, admin, idp)
+    idp.claims, idp.userinfo = claims, userinfo
+    answer = come_back(browser, idp, "subject-2")
+    if username is None:
+        assert (answer.status_code, answer.json()["code"]) == (422, "oidc_no_username")
+        assert len(names(client)) == 1
+    else:
+        assert answer.status_code == 200, answer.text
+        assert username in names(client)

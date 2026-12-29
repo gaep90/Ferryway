@@ -300,6 +300,8 @@ class OidcProvider(Entity):
     client_secret: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted
     ca_pem: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    create_users: Mapped[bool] = mapped_column(Boolean, default=True)
+    """The first sign-in of an unknown external account creates its user."""
 
 
 class ApiToken(Entity):
