@@ -3,7 +3,7 @@
 // alerts.catalogReasons as reasons.catalog, alerts.checkReasons as reasons.check,
 // alerts.restoreReasons as reasons.restore, alerts.migrationReasons as reasons.migration,
 // alerts.portainerBackupReasons as reasons.portainer, alerts.restoreTestReasons as
-// reasons.restore_test, reasons.second_copy) to one JSON file, read by the central to
+// reasons.restore_test, reasons.second_copy, reasons.agent_update) to one JSON file, read by the central to
 // write channel messages in each channel's language. Usage: node scripts/export-alert-catalog.mjs <output.json>
 // (./dev alerts-catalog). Node strips the TypeScript types of the catalog files.
 import { readdirSync, writeFileSync } from "node:fs";
@@ -19,7 +19,7 @@ if (!out) {
 }
 
 export function alertCatalog(catalog) {
-  const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons, restoreTestReasons, secondCopyReasons } = catalog.alerts;
+  const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons, restoreTestReasons, secondCopyReasons, agentUpdateReasons } = catalog.alerts;
   return {
     events,
     severities,
@@ -33,6 +33,7 @@ export function alertCatalog(catalog) {
       portainer: portainerBackupReasons,
       restore_test: restoreTestReasons,
       second_copy: secondCopyReasons,
+      agent_update: agentUpdateReasons,
     },
   };
 }

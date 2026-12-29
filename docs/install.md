@@ -386,7 +386,8 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `agent_image` | `ferryway-agent:dev`; in a published central, the agent of its version | Image name put in the install command, for example `registry.example.test/ferryway-agent:dev` |
+| `agent_image` | `ferryway-agent:dev`; in a published central, the agent of its version | Image name put in the install command and used by the agent updates, for example `registry.example.test/ferryway-agent:dev` |
+| `agent_auto_update` | `true` | Agents older than the central update by themselves |
 | `cert_lifetime_seconds` | 90 days | Lifetime of node certificates issued from now on; at most 90 days |
 
 ## Upgrades
@@ -404,8 +405,9 @@ From 0.1.0 to 0.2.0, and for the versions after them:
    this phase connects. The Nodes page marks an agent **Agent to update** only when it speaks
    an older protocol version than the central. An agent from an older build that speaks the
    same protocol is not marked, but it may not know newer operations: those fail with a
-   message that the agent is too old (Activity or Restore page). Update every agent together
-   with the central. There is no automatic agent update yet. To update an agent by hand:
+   message that the agent is too old (Activity or Restore page). Agents later than 0.2.0 update by
+   themselves after the central (see [Agent updates](manual/nodes.md#agent-updates)). Agents up to
+   0.2.0 are updated by hand once more, and so is an agent that cannot update itself:
    1. Copy the new image to the node and wait until no backup or restore runs on it (Activity
       page).
    2. Remove only the container, keeping its state volume: `docker rm -f ferryway-agent`.

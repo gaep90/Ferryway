@@ -13,6 +13,9 @@ All notable changes are listed here. Versions follow major.minor.patch.
   becomes the main one, for one stack or for all of them.
 - **Open a copy:** walk through its folders and download a file, or a folder as a zip, without a
   restore. Administrators only, with a step-up code; works with the node off.
+- **Agents update by themselves** after the central, one node at a time, with or without Portainer.
+  If the new agent does not connect, the old one comes back. Agents up to 0.2.0 need one last update
+  by hand.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

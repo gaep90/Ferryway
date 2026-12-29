@@ -291,6 +291,7 @@ API_AREAS = {
     "restores/": "restores",
     "api/restore_tests.py": "restore_tests",
     "restoretest/": "restore_tests",
+    "agentupdate/": "agent_update",
     "api/browse.py": "browse",
     "browse/": "browse",
     "api/seconds.py": "second_destination",
@@ -547,6 +548,7 @@ def _go_appended_warnings(folder: Path) -> list[str]:
 
 
 def collect() -> dict[str, list[str]]:
+    from ferryway_central.agentupdate import service as agent_update
     from ferryway_central.backup import model as backup_model
     from ferryway_central.db import (
         models,
@@ -667,6 +669,14 @@ def collect() -> dict[str, list[str]]:
     # Restore test (phase 3): its reasons, why nothing can be tested, its outcomes.
     codes["restore_test_reasons"] += restore_test.REASONS
     codes["second_copy_reasons"] += second_copies.REASONS
+    # Agent updates (phase 3).
+    codes["agent_update_reasons"] += agent_update.REASONS
+    codes["agent_update_states"] += [
+        agent_update.BY_HAND,
+        agent_update.WAITING,
+        agent_update.UPDATING,
+        agent_update.FAILED,
+    ]
     codes["restore_test_blocked"] += [
         restore_test.NO_STACK,
         restore_test.NO_COPY,

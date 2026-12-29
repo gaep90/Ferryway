@@ -146,6 +146,8 @@ async def restore_apply(body: ApplyIn, request: Request, runtime: RuntimeDep, db
                 log.warning("%d restores of the catalog were open: closed, nothing sent", closed)
         if runtime.restore_tests is not None:
             await runtime.restore_tests.recover()
+        if runtime.agent_updates is not None:
+            await runtime.agent_updates.recover()
         if runtime.second_copies is not None:
             await runtime.second_copies.recover()
         if runtime.maintenance is not None:

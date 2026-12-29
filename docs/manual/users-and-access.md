@@ -61,7 +61,7 @@ Actions that ask for a code:
 - users: create a user, change a role, disable or enable a user, reset a user's two-factor
   sign-in; change your own password;
 - nodes: create a command to add a node, install an agent through Portainer, revoke or delete a
-  node; change the node settings (API only);
+  node; change the node settings (automatic agent updates; the rest API only);
 - Portainer: add, change or delete an instance;
 - destinations: add, change, disable or enable, delete; move a stack and its copies to another
   destination; make a second destination the main one;

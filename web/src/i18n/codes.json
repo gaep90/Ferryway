@@ -1,4 +1,35 @@
 {
+  "agent_update_reasons": [
+    "automatic_off",
+    "by_hand",
+    "came_back",
+    "cancelled",
+    "central_restarted",
+    "docker",
+    "expired",
+    "image",
+    "interrupted",
+    "node_busy",
+    "node_not_connected",
+    "node_revoked",
+    "not_begun",
+    "not_connected",
+    "not_started",
+    "other_repository",
+    "outcome_lost",
+    "own_container",
+    "same_image",
+    "stack_held",
+    "state",
+    "timed_out",
+    "wrong_version"
+  ],
+  "agent_update_states": [
+    "by_hand",
+    "failed",
+    "updating",
+    "waiting"
+  ],
   "alert_check_reasons": [
     "check_aborted",
     "check_errors",
@@ -69,6 +100,12 @@
     "username_invalid",
     "username_taken",
     "wrong_step"
+  ],
+  "api_errors_agent_update": [
+    "agent_outdated",
+    "agent_up_to_date",
+    "node_not_connected",
+    "update_open"
   ],
   "api_errors_alerts": [
     "address_invalid",
@@ -605,6 +642,7 @@
     "waiting"
   ],
   "operation_types": [
+    "agent.update",
     "backup",
     "check",
     "copy.second",

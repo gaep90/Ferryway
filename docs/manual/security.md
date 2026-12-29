@@ -109,4 +109,4 @@ defence must live on the destination itself, out of the central's reach:
 - Keep the clocks of the central and of the nodes synchronised.
 - Prefer encrypted transports for destinations: FTPS rather than plain FTP, `https://` rather
   than `http://` for S3.
-- Update the central first, then the agents.
+- Update the central first; the agents follow by themselves.

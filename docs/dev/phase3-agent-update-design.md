@@ -2,7 +2,7 @@
 
 Phase 3. Today an agent is updated by hand: remove its container, run the command again. Here the
 node replaces its own agent when the central asks, and goes back to the old one when the new one
-does not connect. Status: design, waiting for the owner's answer on the open point.
+does not connect. Status: agent, central, web and manual written.
 
 ## Points
 
@@ -27,13 +27,17 @@ does not connect. Status: design, waiting for the owner's answer on the open poi
 8. **State.** A new agent must be able to leave its state readable by the previous version: a change of
    the state's format needs a version of its own that reads both.
 9. **Agents up to 0.2.0** do not know the operation: they are updated by hand once more.
-10. **When.** One node at a time; the first failure stops the others and raises an alert.
+10. **When.** One node at a time. A new agent that does not work stops the others; a problem of one
+    node only (own registry, `--rm`) does not; a passing one (node busy) is tried again after 15
+    minutes. Alert `agent_outdated` when someone has to act.
+11. **No table.** The state of a node is read from its last `agent.update` for this version and image.
+    The version the agent connects with decides, not the result alone.
 
-## Open point (owner)
+## Decision (owner, 29 Dec)
 
-The specification proposes that the central updates the agents through Portainer and that the command
-is run again on the other nodes; the plan of phase 3 says "automatic". Proposed instead: the same
-way on every node, as above, started by the central by itself after its own update.
+Agents update by themselves on every node, with or without Portainer, right after the central. The
+same way everywhere, as above. This replaces the proposal of the specification (Portainer nodes by
+the central, the others by running the command again).
 
 ## Tests
 

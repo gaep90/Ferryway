@@ -18,6 +18,7 @@ import { failureKey } from "@/lib/migrations";
 import { nodeWarnings } from "@/lib/nodes";
 import { catalogCopyErrorKey, installationErrorKey } from "@/lib/recovery";
 import { portainerErrorKey, refusalKey } from "@/lib/restores";
+import { agentUpdateErrorKey } from "@/lib/nodes";
 import { restoreTestErrorKey } from "@/lib/restoreTests";
 import { browseErrorKey } from "@/lib/browseCopy";
 import { secondErrorKey } from "@/lib/secondDestination";
@@ -119,6 +120,10 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   second_copy_reasons: (c) => operationReasonKey("copy.second", c, has),
   restore_test_reasons: (c) => operationReasonKey("restore.test", c, has),
   restore_test_blocked: prefix("restoreTest.blocked"),
+  // NodesView, AgentUpdateSettings; the alert, OperationView.
+  api_errors_agent_update: apiError(agentUpdateErrorKey),
+  agent_update_reasons: (c) => operationReasonKey("agent.update", c, has),
+  agent_update_states: prefix("nodes.update"),
   restore_test_outcomes: prefix("restoreTest.outcomes"),
   api_errors_recovery: apiError(installationErrorKey),
   backup_warnings: (c) => {

@@ -137,4 +137,5 @@ the defence must live on the destination itself, out of the central's reach:
   for people who only need to watch.
 - Keep the clocks of the central and of the nodes synchronised: certificates and TOTP codes
   depend on them.
-- Update the central first, then the agents.
+- Update the central first; agents later than 0.2.0 follow by themselves. The central can only
+  choose the tag or digest of an agent's image: the agent refuses another registry or name.

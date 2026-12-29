@@ -2,6 +2,7 @@ package restore
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -37,6 +38,22 @@ type Extension struct {
 	// Acknowledged removes from the journaled result what only the central needed: the entry
 	// stays for days after the central has it. nil: nothing to remove.
 	Acknowledged func(res *agentv1.OperationResult)
+}
+
+// ErrLeftOpen is returned by Extension.Run when the operation outlives this agent process
+// (agent.update: the container that sends the result is another one). Nothing is journaled
+// or sent; the agent that starts next ends the operation with Extension.Interrupted.
+var ErrLeftOpen = errors.New("the next agent ends this operation")
+
+// RestartReleases reports whether a stack is held stopped that an agent restart would start
+// again (an in-place hold; a relocate hold stays).
+func (e *Executor) RestartReleases() bool {
+	for _, en := range e.holdEntries() {
+		if h := holdOf(en); h != nil && h.State != holdReleased && h.Purpose != purposeRelocate {
+			return true
+		}
+	}
+	return false
 }
 
 // Register adds an operation type run by an extension. Call it before the channel opens.

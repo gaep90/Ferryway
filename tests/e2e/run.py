@@ -40,6 +40,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import agentupdate
 import backup
 import stage4
 import upgrade
@@ -267,14 +268,13 @@ def test_api(stack: Stack) -> None:
     log(f"backup checks took {time.monotonic() - t0:.0f}s")
 
 
-def test_upgrade(stack: Stack, new: tuple[str, str]) -> None:
+def start(stack: Stack) -> backup.Ctx:
     api = Api(APP_URL)
     password = new_password()
     secrets = [password]
     totp, _fingerprint, master_key = complete_setup(api, stack.setup_code(), password, secrets)
     login(api, password, totp)
-    ctx = backup.Ctx(stack, api, totp, master_key, lambda: login(api, password, totp), secrets)
-    upgrade.test_upgrade(ctx, *new)
+    return backup.Ctx(stack, api, totp, master_key, lambda: login(api, password, totp), secrets)
 
 
 def test_stage3(
@@ -464,7 +464,9 @@ def main() -> int:
         elif mode == "ui":
             test_ui(stack)
         elif mode == "upgrade":
-            test_upgrade(stack, new)
+            upgrade.test_upgrade(start(stack), *new)
+        elif mode == "agent-update":
+            agentupdate.test_agent_update(start(stack), env("FW_AGENT_IMAGE"))
         else:
             raise SystemExit(f"unknown mode {mode}")
         ok = True

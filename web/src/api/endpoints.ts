@@ -29,6 +29,7 @@ import type {
   NodeDetail,
   NodeEnrollment,
   NodeInfo,
+  NodeSettings,
   OperationInfo,
   OverviewPrefs,
   PortainerBackups,
@@ -143,6 +144,10 @@ export const nodesApi = {
   },
   /** One node with its unattached volumes and networks and its inventory warnings. */
   get: (id: string) => request<NodeDetail>("GET", `/nodes/${encodeURIComponent(id)}`),
+  updateAgent: (id: string) => request<{ operation_id: string }>("POST", `/nodes/${encodeURIComponent(id)}/update-agent`),
+  settings: () => request<NodeSettings>("GET", "/settings/nodes"),
+  saveSettings: (body: Partial<NodeSettings>, totp: string) =>
+    request<NodeSettings>("PATCH", "/settings/nodes", { body, totp }),
   /** One-time registration command (admin, step-up). The answer holds a secret token: callers
    * keep it in component state only and drop it when the dialog closes. */
   enroll: (name: string, totp: string) =>

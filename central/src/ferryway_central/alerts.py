@@ -767,12 +767,13 @@ async def round_summary(
 # --- agents and migrations -------------------------------------------------------------------
 
 
-async def agent_outdated(db: AsyncSession, node: Node, version: str) -> Alert:
+async def agent_outdated(db: AsyncSession, node: Node, version: str, reason: str | None) -> Alert:
+    """The agent needs someone (phase 3): ``reason`` is why it did not update by itself."""
     return await raise_alert(
         db,
         EventId.AGENT_OUTDATED,
         node_key(node.id),
-        {"node": node.name, "version": version},
+        {"node": node.name, "version": version, "reason": reason},
         node_id=node.id,
     )
 

@@ -269,6 +269,10 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 	start := e.now()
 	r := &run{id: id, send: send, e: e, opType: op.GetType()}
 	res, err := spec.run(ctx, e, r, op)
+	if errors.Is(err, ErrLeftOpen) {
+		e.log().Info("operation left to the next agent", "operation_id", id, "type", op.GetType())
+		return
+	}
 	out := e.finish(ctx, op.GetType(), id, res, err)
 	e.log().Info("operation finished", "operation_id", id, "type", op.GetType(), "outcome", out.GetOutcome().String(),
 		"detail", out.GetDetail(), "duration_ms", e.now().Sub(start).Milliseconds())

@@ -135,6 +135,22 @@ export interface AuditPage {
 
 export type NodeStatus = "active" | "revoked";
 
+export interface AgentUpdate {
+  state: "waiting" | "updating" | "failed" | "by_hand";
+  /** Why the last update failed (a code). */
+  reason: string | null;
+  /** When it is tried again by itself. */
+  retry_at: string | null;
+  /** The version it goes to. */
+  version: string;
+}
+
+export interface NodeSettings {
+  cert_lifetime_seconds: number;
+  agent_image: string;
+  agent_auto_update: boolean;
+}
+
 export interface NodeInfo {
   id: string;
   name: string;
@@ -159,6 +175,8 @@ export interface NodeInfo {
   docker_outdated?: boolean;
   /** protocol_version is older than the central's current version (computed by the central). */
   agent_outdated?: boolean;
+  /** Set while the agent is older than the central (phase 3). */
+  agent_update?: AgentUpdate | null;
   created_at: string;
   // Stage 4 (docs/dev/stage4-design.md, "Data model" and "Web UI", node page).
   portainer_instance_id?: string | null;

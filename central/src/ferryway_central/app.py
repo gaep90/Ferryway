@@ -44,6 +44,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from ferryway_central import __version__, agent_endpoint, loops, settings_store
 from ferryway_central.agent_api import create_agent_app
+from ferryway_central.agentupdate.service import AgentUpdateService
 from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
 from ferryway_central.auth.csrf import CsrfHeaderMiddleware
@@ -262,6 +263,8 @@ def create_app(
             log.exception("the migrations of the restored catalog could not be closed")
         restore_tests = runtime.restore_tests = RestoreTestService(runtime)  # phase 3
         await restore_tests.recover()
+        agent_updates = runtime.agent_updates = AgentUpdateService(runtime)
+        await agent_updates.recover()
         second_copies = runtime.second_copies = SecondCopyService(runtime)
         await second_copies.recover()
         runtime.copy_browser = CopyBrowser(runtime)
@@ -310,6 +313,7 @@ def create_app(
             asyncio.create_task(restores.run()),
             asyncio.create_task(migrations.run()),
             asyncio.create_task(restore_tests.run()),
+            asyncio.create_task(agent_updates.run()),
             asyncio.create_task(second_copies.run()),
             asyncio.create_task(portainer_backups.run()),
         ]
@@ -336,6 +340,7 @@ def create_app(
             await restores.close()
             await migrations.close()
             await restore_tests.close()
+            await agent_updates.close()
             await second_copies.close()
             await portainer_backups.close()
             await portainer.close()

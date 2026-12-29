@@ -224,7 +224,7 @@ func (e *Executor) recoverJournal() {
 			setTypedFailure(res, en.Kind, agentv1.RestoreFailure_RESTORE_FAILURE_CANCELLED)
 		}
 		e.log().Warn("the agent restarted during a restore operation", "operation_id", en.OperationID, "type", en.Kind)
-		if e.Logs != nil {
+		if e.Logs != nil && res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED {
 			e.Logs.Open(en.OperationID)
 			e.Logs.Add(en.OperationID, agentv1.LogLevel_LOG_LEVEL_WARN, interruptedDetail)
 		}

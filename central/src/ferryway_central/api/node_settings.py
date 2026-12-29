@@ -1,6 +1,6 @@
-"""Node settings (``/api/v1/settings/nodes``): lifetime of node certificates and the agent
-image used in enrolment commands. Every role reads; changes need the admin role and a step-up
-code."""
+"""Node settings (``/api/v1/settings/nodes``): lifetime of node certificates, the agent
+image used in enrolment commands and updates, automatic agent updates. Every role reads;
+changes need the admin role and a step-up code."""
 
 from typing import Annotated
 
@@ -37,11 +37,14 @@ class NodeSettings(BaseModel):
     cert_lifetime_seconds: int
     """Lifetime of node certificates issued from now on; agents renew at two thirds."""
     agent_image: str
+    agent_auto_update: bool
+    """Agents older than the central update by themselves, one node at a time."""
 
 
 class NodeSettingsPatch(Input):
     cert_lifetime_seconds: Lifetime | None = None
     agent_image: Image | None = None
+    agent_auto_update: bool | None = None
 
 
 async def _current(db: Db) -> NodeSettings:
@@ -50,6 +53,7 @@ async def _current(db: Db) -> NodeSettings:
             db, settings_store.NODE_CERT_LIFETIME_SECONDS
         ),
         agent_image=await settings_store.get(db, settings_store.AGENT_IMAGE),
+        agent_auto_update=await settings_store.get(db, settings_store.AGENT_AUTO_UPDATE),
     )
 
 
@@ -71,6 +75,8 @@ async def update_node_settings(
         )
     if body.agent_image is not None:
         await settings_store.set_value(db, settings_store.AGENT_IMAGE, body.agent_image)
+    if body.agent_auto_update is not None:
+        await settings_store.set_value(db, settings_store.AGENT_AUTO_UPDATE, body.agent_auto_update)
     await step_up.spend(db)
     await audit.record(
         db,

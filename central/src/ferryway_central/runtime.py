@@ -39,6 +39,7 @@ from ferryway_central.security.keys import KeySet
 from ferryway_central.setup.code import SetupCodeGate
 
 if TYPE_CHECKING:
+    from ferryway_central.agentupdate.service import AgentUpdateService
     from ferryway_central.backup.service import BackupService
     from ferryway_central.browse.service import CopyBrowser
     from ferryway_central.destinations.supervisor import RcloneSupervisor
@@ -139,6 +140,7 @@ class Runtime:
     restores: "RestoreService | None" = field(default=None, repr=False)
     """Restores (stage 10); set by the application lifespan."""
     restore_tests: "RestoreTestService | None" = field(default=None, repr=False)
+    agent_updates: "AgentUpdateService | None" = field(default=None, repr=False)
     second_copies: "SecondCopyService | None" = field(default=None, repr=False)
     copy_browser: "CopyBrowser | None" = field(default=None, repr=False)
     """Automatic restore tests (phase 3); set by the application lifespan."""

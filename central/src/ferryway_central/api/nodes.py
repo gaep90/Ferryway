@@ -44,6 +44,7 @@ from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.runtime import Runtime
 from ferryway_central.security import pki
 from ferryway_central.security.keys import KeySet
+from ferryway_central.stacks.errors import StackError
 
 router = APIRouter(prefix="/nodes", tags=["nodes"], dependencies=[Depends(require_ready)])
 
@@ -64,6 +65,16 @@ class CertificateOut(BaseModel):
     status: str
 
 
+class AgentUpdateOut(BaseModel):
+    state: str
+    """``waiting``, ``updating``, ``failed`` or ``by_hand``."""
+    reason: str | None
+    retry_at: datetime | None
+    """When a failed update is tried again by itself."""
+    version: str
+    """The central's version, the one the agent goes to."""
+
+
 class NodeOut(BaseModel):
     id: UUID
     name: str
@@ -77,6 +88,8 @@ class NodeOut(BaseModel):
     protocol_version: int | None
     agent_outdated: bool
     """The agent speaks an older protocol version than the central's current one."""
+    agent_update: AgentUpdateOut | None = None
+    """Set while the agent is older than the central."""
     docker_version: str | None
     docker_api_version: str | None
     docker_engine_id: str | None
@@ -177,7 +190,25 @@ async def _inventory_times(db: Db, node_ids: list[UUID]) -> dict[UUID, datetime]
 async def _out(db: Db, node: Node, runtime: Runtime) -> NodeOut:
     certs = await management.active_certificates(db, [node.id])
     times = await _inventory_times(db, [node.id])
-    return NodeOut.of(node, certs.get(node.id), runtime, times.get(node.id))
+    out = NodeOut.of(node, certs.get(node.id), runtime, times.get(node.id))
+    return (await _with_updates(db, runtime, [node], [out]))[0]
+
+
+async def _with_updates(
+    db: Db, runtime: Runtime, nodes: list[Node], outs: list[NodeOut]
+) -> list[NodeOut]:
+    service = runtime.agent_updates
+    states = await service.states(db, nodes) if service is not None else {}
+    for out in outs:
+        found = states.get(out.id)
+        if service is not None and found is not None:
+            out.agent_update = AgentUpdateOut(
+                state=found.state,
+                reason=found.reason,
+                retry_at=found.retry_at,
+                version=service.version,
+            )
+    return outs
 
 
 async def _refused(
@@ -210,7 +241,8 @@ async def list_nodes(_user: CurrentUser, db: Db, runtime: RuntimeDep) -> list[No
     nodes = await management.live_nodes(db)
     certs = await management.active_certificates(db, [n.id for n in nodes])
     times = await _inventory_times(db, [n.id for n in nodes])
-    return [NodeOut.of(n, certs.get(n.id), runtime, times.get(n.id)) for n in nodes]
+    outs = [NodeOut.of(n, certs.get(n.id), runtime, times.get(n.id)) for n in nodes]
+    return await _with_updates(db, runtime, nodes, outs)
 
 
 class EnrollmentIn(Input):
@@ -315,6 +347,40 @@ class ConfirmIn(Input):
 class RevokedOut(NodeOut):
     removal_command: str
     """Run on the node to remove the agent container and its state (it keeps retrying)."""
+
+
+class AgentUpdateStarted(BaseModel):
+    operation_id: UUID
+
+
+@router.post(
+    "/{node_id}/update-agent",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_admin)],
+)
+async def update_agent(
+    node_id: UUID, request: Request, admin: AdminUser, db: Db, runtime: RuntimeDep
+) -> AgentUpdateStarted:
+    """Update the agent now, also after a failure. No code: the image is the one of the node
+    settings, which need it."""
+    node = await management.get_live(db, node_id)
+    service = runtime.agent_updates
+    if service is None:
+        raise StackError("operations are not available", code="unavailable", status=503)
+    op = await service.request(db, node, admin.id)
+    op_id = op.id
+    await audit.record(
+        db,
+        action="node.update_agent",
+        actor=admin.id,
+        actor_name=admin.username,
+        target=node.name,
+        ip=client_ip(request),
+        detail={"version": service.version},
+    )
+    await db.commit()
+    service.kick_child(op_id)
+    return AgentUpdateStarted(operation_id=op_id)
 
 
 @router.post("/{node_id}/revoke", dependencies=ADMIN_STEP_UP)

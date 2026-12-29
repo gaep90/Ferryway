@@ -81,6 +81,9 @@ NODE_CERT_LIFETIME_SECONDS = SettingDef[int](
 """Lifetime of the node client certificates issued from now on (enrolment and renewal).
 Agents renew at two thirds of it. At most 90 days; short values are for tests only."""
 
+AGENT_AUTO_UPDATE = SettingDef[bool]("nodes.agent_auto_update", bool, True)
+"""Agents older than the central update by themselves (owner decision of 29 Dec)."""
+
 AGENT_IMAGE = SettingDef[str](
     "nodes.agent_image",
     Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")],

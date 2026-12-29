@@ -349,6 +349,32 @@
         "interrupted": "The central restarted during the copy. It starts again by itself.",
         "repository_busy": "The repository on the second destination was in use. The copy starts again by itself.",
         "internal_error": "Ferryway hit an internal error. See the service log."
+      },
+      "agent_update": {
+        "by_hand": "This agent cannot update itself yet. Update it by hand once: the manual says how.",
+        "automatic_off": "Automatic updates are switched off. Start it from the Nodes page.",
+        "not_started": "The new agent did not start: the previous one is back. See the Docker log on the node.",
+        "not_connected": "The new agent did not connect within 3 minutes: the previous one is back.",
+        "came_back": "The new agent had connected, then the previous one was back. Try again from the Nodes page.",
+        "wrong_version": "The image in the settings holds another version. Correct the image name.",
+        "same_image": "The image in the settings is the one already in use. Correct the image name.",
+        "other_repository": "The agent comes from another registry or image name. Update it by hand.",
+        "own_container": "Ferryway cannot create the agent container again with the same options. Update it by hand.",
+        "image": "The node cannot download the image of the new agent. Check the network and the registry.",
+        "docker": "Docker on the node returned an error. The previous agent is still in use.",
+        "state": "The agent cannot write to its volume. Check the free space on the node.",
+        "stack_held": "Another operation was keeping a stack stopped.",
+        "interrupted": "The agent restarted before it was replaced. The previous one is still in use.",
+        "cancelled": "Update cancelled.",
+        "timed_out": "The update did not finish in time.",
+        "node_busy": "The node was busy with another operation.",
+        "node_not_connected": "The node was not connected.",
+        "node_revoked": "The node was revoked.",
+        "central_restarted": "The central was restored before the update.",
+        "expired": "The node received the request too late.",
+        "outcome_lost": "The outcome of the update is unknown: the node did not answer any more.",
+        "agent_outdated": "This agent cannot update itself yet. Update it by hand once.",
+        "not_begun": "The update did not begin. See the operation's log."
       }
     }
   },
@@ -702,6 +728,32 @@
         "interrupted": "La centrale si è riavviata durante la copia. Riparte da sola.",
         "repository_busy": "Il repository sulla seconda destinazione era in uso. La copia riparte da sola.",
         "internal_error": "Errore interno di Ferryway. Guarda il log del servizio."
+      },
+      "agent_update": {
+        "by_hand": "Questo agente non sa ancora aggiornarsi da solo. Aggiornalo a mano una volta: il manuale dice come.",
+        "automatic_off": "L'aggiornamento automatico è disattivato. Avvialo dalla pagina Nodi.",
+        "not_started": "Il nuovo agente non è partito: è tornato quello di prima. Guarda il log di Docker sul nodo.",
+        "not_connected": "Il nuovo agente non si è collegato entro 3 minuti: è tornato quello di prima.",
+        "came_back": "Il nuovo agente si era collegato, ma poi è tornato quello di prima. Riprova dalla pagina Nodi.",
+        "wrong_version": "L'immagine indicata nelle impostazioni contiene un'altra versione. Correggi il nome dell'immagine.",
+        "same_image": "L'immagine indicata nelle impostazioni è quella già in uso. Correggi il nome dell'immagine.",
+        "other_repository": "L'agente viene da un altro registro o ha un altro nome di immagine. Aggiornalo a mano.",
+        "own_container": "Ferryway non può ricreare il container dell'agente con le stesse opzioni. Aggiornalo a mano.",
+        "image": "Il nodo non riesce a scaricare l'immagine del nuovo agente. Controlla la rete e il registro.",
+        "docker": "Docker sul nodo ha dato un errore. L'agente di prima è ancora in uso.",
+        "state": "L'agente non riesce a scrivere nel suo volume. Controlla lo spazio libero sul nodo.",
+        "stack_held": "Uno stack era tenuto fermo da un'altra operazione.",
+        "interrupted": "L'agente si è riavviato prima della sostituzione. È rimasto quello di prima.",
+        "cancelled": "Aggiornamento annullato.",
+        "timed_out": "L'aggiornamento non è finito in tempo.",
+        "node_busy": "Il nodo era occupato con un'altra operazione.",
+        "node_not_connected": "Il nodo non era collegato.",
+        "node_revoked": "Il nodo è stato revocato.",
+        "central_restarted": "La centrale è stata ripristinata prima dell'aggiornamento.",
+        "expired": "Il nodo ha ricevuto la richiesta troppo tardi.",
+        "outcome_lost": "Non si sa com'è finito l'aggiornamento: il nodo non ha più risposto.",
+        "agent_outdated": "Questo agente non sa ancora aggiornarsi da solo. Aggiornalo a mano una volta.",
+        "not_begun": "L'aggiornamento non è cominciato. Guarda il log dell'operazione."
       }
     }
   }

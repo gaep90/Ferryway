@@ -41,6 +41,7 @@ import (
 	"ferryway/agent/internal/migration"
 	"ferryway/agent/internal/ops"
 	"ferryway/agent/internal/restore"
+	"ferryway/agent/internal/selfupdate"
 	"ferryway/agent/internal/state"
 	"ferryway/agent/internal/svc"
 	"ferryway/agent/internal/tlsclient"
@@ -68,7 +69,23 @@ func main() {
 		// restic's --stdin-from-command inside the image export's service container.
 		os.Exit(migration.RelayMain(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == selfupdate.HelperCommand {
+		// Inside the service container that replaces the agent (internal/selfupdate).
+		os.Exit(updateHelper())
+	}
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+func updateHelper() int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	dc, err := dockerx.NewClient()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "ferryway-agent:", err)
+		return 1
+	}
+	defer dc.Close()
+	return selfupdate.HelperMain(ctx, dc, os.Getenv(config.EnvStateDir))
 }
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -185,6 +202,12 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	// so an interrupted one gets its typed result).
 	(&migration.Ops{R: restorer, API: dc, Scanner: scanner, Log: log.With("component", "migration"),
 		NodeID: executor.NodeID}).Register()
+	// Phase 3: the agent replaces itself. Before the journal's recovery, which asks it how an
+	// update that was running ended.
+	updater := &selfupdate.Service{API: dc, Scanner: scanner, Dir: store.Dir(), Log: log.With("component", "update"),
+		AnyHold: restorer.RestartReleases}
+	updater.Register(restorer)
+	updater.Recover(ctx)
 	// Before the channel opens: leftover service containers, interrupted operations, and
 	// the stack holds (an in-place hold is released at once: guaranteed restart).
 	if _, err := restorer.RecoverAll(ctx); err != nil {
@@ -210,6 +233,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 		Log:        log.With("component", "channel"),
 		Ops:        dispatcher,
 		Long:       executor,
+		Welcomed:   updater.Welcomed,
 	})
 	// On SIGTERM the running restore is cancelled first (its service container stopped
 	// and removed) while the channel stays open, so its result can still be sent; the

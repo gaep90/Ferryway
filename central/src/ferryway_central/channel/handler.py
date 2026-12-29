@@ -299,6 +299,8 @@ class ChannelSession:
             log_acks.update(await self.runtime.migrations.log_acks(conn.node_id))
         if self.runtime.restore_tests is not None:
             log_acks.update(await self.runtime.restore_tests.log_acks(conn.node_id))
+        if self.runtime.agent_updates is not None:
+            log_acks.update(await self.runtime.agent_updates.log_acks(conn.node_id))
         await conn.send(
             pb.Frame(
                 welcome=pb.Welcome(
@@ -443,6 +445,8 @@ class ChannelSession:
                     await self.runtime.migrations.on_progress(conn, frame.progress)
                 if self.runtime.restore_tests is not None:
                     await self.runtime.restore_tests.on_progress(conn, frame.progress)
+                if self.runtime.agent_updates is not None:
+                    await self.runtime.agent_updates.on_progress(conn, frame.progress)
             elif body == "log_lines":
                 await backups.on_logs(conn, frame.log_lines)
                 if restores is not None:
@@ -451,6 +455,8 @@ class ChannelSession:
                     await self.runtime.migrations.on_logs(conn, frame.log_lines)
                 if self.runtime.restore_tests is not None:
                     await self.runtime.restore_tests.on_logs(conn, frame.log_lines)
+                if self.runtime.agent_updates is not None:
+                    await self.runtime.agent_updates.on_logs(conn, frame.log_lines)
             else:
                 await backups.on_step(conn, frame.backup_step_event)
         elif body in (
@@ -493,6 +499,7 @@ class ChannelSession:
             ("restores", runtime.restores),
             ("migrations", runtime.migrations),
             ("restore tests", runtime.restore_tests),
+            ("agent updates", runtime.agent_updates),
         ):
             if service is None:
                 continue
@@ -602,6 +609,8 @@ class ChannelSession:
             self.runtime.migrations.spawn(self.runtime.migrations.on_disconnect(conn.node_id))
         if self.runtime.restore_tests is not None:
             self.runtime.restore_tests.spawn(self.runtime.restore_tests.on_disconnect(conn.node_id))
+        if self.runtime.agent_updates is not None:
+            self.runtime.agent_updates.spawn(self.runtime.agent_updates.on_disconnect(conn.node_id))
         task = asyncio.ensure_future(self._mark_disconnected(conn))
         self.hub.track(task)
         await asyncio.shield(task)

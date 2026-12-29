@@ -54,7 +54,7 @@ after a recovery", until an administrator confirms that the old central is off (
 [Catalog copy and recovery](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended)).
 
 The event list of a channel also shows events that this version does not raise yet (destination
-almost full, agent needs an update, and events of features of later versions). You can select
+almost full, and events of features of later versions). You can select
 them now; they start to arrive when a later version raises them.
 
 ## Channels

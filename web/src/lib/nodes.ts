@@ -1,4 +1,6 @@
 // Display rules for nodes (docs/dev/stage3-design.md, "Channel" and "Web UI").
+import { ApiError } from "@/api/client";
+import { errorKey } from "@/lib/errors";
 import type { NodeInfo } from "@/api/types";
 
 /** Highest protocol version the central speaks (central `SUPPORTED_PROTOCOL_VERSIONS`).
@@ -24,6 +26,12 @@ export function nodeState(node: NodeInfo): NodeState {
   // `reachable` already includes the 90 s heartbeat rule; the browser clock is not used for it.
   const reachable = typeof node.reachable === "boolean" ? node.reachable : node.connected === true;
   return reachable ? "connected" : "unreachable";
+}
+
+/** An administrator can start the update from here (phase 3). */
+export function canUpdateAgent(node: NodeInfo): boolean {
+  const state = node.agent_update?.state;
+  return nodeState(node) === "connected" && (state === "waiting" || state === "failed");
 }
 
 export function isOutdated(node: NodeInfo): boolean {
@@ -103,4 +111,12 @@ export function nodeWarnings(items: readonly string[]): NodeWarning[] {
     out.push({ code, detail, known });
   }
   return out;
+}
+
+const UPDATE_ERRORS = ["agent_up_to_date", "update_open"];
+
+/** Message key for an error of the agent update route. */
+export function agentUpdateErrorKey(err: unknown): string {
+  if (err instanceof ApiError && err.code && UPDATE_ERRORS.includes(err.code)) return `nodes.update.errors.${err.code}`;
+  return errorKey(err, "nodeOperation");
 }

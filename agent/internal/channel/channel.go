@@ -116,6 +116,9 @@ type Options struct {
 	// Long is the journal of the long operations; nil sends an empty Resync.
 	Long LongOperations
 
+	// Welcomed is called, on its own goroutine, each time the central accepts the agent.
+	Welcomed func()
+
 	HeartbeatInterval  time.Duration // 30 s
 	WelcomeTimeout     time.Duration // 15 s (the central waits 10 s for Hello)
 	RenewalRetry       time.Duration // 1 h
@@ -501,6 +504,9 @@ func (s *session) run(ctx context.Context) (res result) {
 					if ol, ok := o.Ops.(opsLong); ok {
 						ol.Connected(s.send, b.Welcome.GetLogAcks())
 						defer ol.Disconnected()
+					}
+					if o.Welcomed != nil {
+						go o.Welcomed()
 					}
 					t := time.NewTicker(o.HeartbeatInterval)
 					defer t.Stop()

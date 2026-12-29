@@ -19,8 +19,12 @@ Last updated: 2026-12-28
   browser nor with a remote destination.
 - Block 3, alerts by email (`docs/dev/phase3-email-design.md`): central, web and manual written,
   proven with a local SMTP server (STARTTLS, TLS, clear). Not tried with a real mail provider.
-- Block 5, automatic agent updates: designed (`docs/dev/phase3-agent-update-design.md`), one point
-  waits for the owner. No code yet.
+- Block 5, automatic agent updates (`docs/dev/phase3-agent-update-design.md`), on every node, with or
+  without Portainer, right after the central (owner, 29 Dec): agent, central, web and manual
+  written. Replacement cut at every step against a real Docker Engine 28 (`FW_IT_PACKAGES=selfupdate
+  ./dev go-it`, four rounds). End to end green (`./dev e2e-agent-update`): a bad image brings the
+  old agent back, a good one updates two nodes one after the other. Not tried: a download from a
+  real registry, an agent installed through Portainer, arm64. Missing: the complete suites.
 - Then: OIDC and API tokens, optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)

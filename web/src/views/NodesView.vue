@@ -22,6 +22,8 @@ import { useLocale } from "@/i18n";
 import { errorKey, type ErrorContext } from "@/lib/errors";
 import { formatDateTime, formatDuration, formatRelative } from "@/lib/format";
 import {
+  agentUpdateErrorKey,
+  canUpdateAgent,
   clockSkew,
   dockerDown,
   dockerOutdated,
@@ -100,6 +102,25 @@ function askStepUp(opts: {
 async function onStepUpDone() {
   stepUp.after();
   await refresh();
+}
+
+// Update an agent now (phase 3); by itself it happens after an update of the central.
+const updating = ref("");
+const updateError = ref("");
+
+async function updateAgent(node: NodeInfo) {
+  success.value = "";
+  updateError.value = "";
+  updating.value = node.id;
+  try {
+    await nodesApi.updateAgent(node.id);
+    success.value = t("nodes.update.started", { node: node.name });
+  } catch (err) {
+    updateError.value = t(agentUpdateErrorKey(err));
+  } finally {
+    updating.value = "";
+    await refresh();
+  }
 }
 
 // Add a node
@@ -360,6 +381,7 @@ function onTyped(typedName: string) {
     <UiAlert v-if="refreshFailed" variant="warning" data-testid="nodes-stale">
       {{ t("nodes.stale", { time: formatDateTime(lastUpdated ? new Date(lastUpdated).toISOString() : null, locale) }) }}
     </UiAlert>
+    <UiAlert v-if="updateError" variant="error" data-testid="agent-update-error">{{ updateError }}</UiAlert>
     <UiAlert v-if="outdatedCount > 0" variant="info" data-testid="nodes-outdated">
       {{ t("nodes.outdatedSummary", { n: outdatedCount }) }}
     </UiAlert>
@@ -430,7 +452,21 @@ function onTyped(typedName: string) {
               <p v-if="typeof n.protocol_version === 'number'" class="text-xs text-muted-foreground">
                 {{ t("nodes.protocol", { n: n.protocol_version }) }}
               </p>
-              <UiBadge v-if="isOutdated(n)" tone="info" :icon="CircleArrowUp" data-testid="outdated">
+              <div v-if="n.agent_update" class="max-w-64 space-y-1" :data-testid="`agent-update-${n.name}`">
+                <UiBadge
+                  :tone="n.agent_update.state === 'failed' || n.agent_update.state === 'by_hand' ? 'warning' : 'info'"
+                  :icon="CircleArrowUp"
+                >
+                  {{ t(`nodes.update.${n.agent_update.state}`, { version: n.agent_update.version }) }}
+                </UiBadge>
+                <p v-if="n.agent_update.state === 'by_hand' || n.agent_update.reason" class="text-xs text-muted-foreground">
+                  {{ t(`alerts.agentUpdateReasons.${n.agent_update.reason ?? "by_hand"}`) }}
+                  <template v-if="n.agent_update.retry_at">
+                    {{ t("nodes.update.retry", { time: formatRelative(n.agent_update.retry_at, now, locale) }) }}
+                  </template>
+                </p>
+              </div>
+              <UiBadge v-else-if="isOutdated(n)" tone="info" :icon="CircleArrowUp" data-testid="outdated">
                 {{ t("nodes.outdated") }}
               </UiBadge>
             </td>
@@ -464,6 +500,17 @@ function onTyped(typedName: string) {
             </td>
             <td v-if="auth.isAdmin" class="px-4 py-3">
               <div class="flex flex-wrap justify-end gap-1.5">
+                <UiButton
+                  v-if="canUpdateAgent(n)"
+                  variant="secondary"
+                  size="sm"
+                  :loading="updating === n.id"
+                  :data-testid="`update-agent-${n.name}`"
+                  @click="updateAgent(n)"
+                >
+                  <CircleArrowUp class="size-4" aria-hidden="true" />
+                  {{ t("nodes.update.now") }}
+                </UiButton>
                 <UiButton
                   v-if="n.status !== 'revoked'"
                   variant="secondary"

@@ -350,6 +350,7 @@ REASON_GROUPS = {
     EventId.STACK_NOT_RESTARTED: "restore",
     EventId.RESTORE_TEST_FAILED: "restore_test",
     EventId.SECOND_COPY_FAILED: "second_copy",
+    EventId.AGENT_OUTDATED: "agent_update",
 }
 """Events whose ``reason`` parameter (a fixed code) is explained in the message, and the
 catalog group of the explanations."""
