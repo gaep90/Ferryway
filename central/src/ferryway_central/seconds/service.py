@@ -95,8 +95,22 @@ async def missing_copies(
     db: AsyncSession, source_id: UUID, target_id: UUID | None
 ) -> list[BackupCopy]:
     """Copies of the main repository the second one never had, newest first. One that retention
-    removed there is not copied again; one lost there (``missing``) is."""
+    removed there is not copied again; one lost there (``missing``) is, and so is one removed
+    before the destination was chosen (its old copies deleted, then chosen again)."""
     there = aliased(BackupCopy)
+    has = there.status != CopyStatus.MISSING.value
+    chosen_at = target_id and await db.scalar(
+        select(StackSecondDestination.created_at)
+        .join(
+            Repository,
+            (Repository.stack_id == StackSecondDestination.stack_id)
+            & (Repository.destination_id == StackSecondDestination.destination_id),
+        )
+        .where(Repository.id == target_id)
+    )
+    if chosen_at is not None:
+        removed_at = func.coalesce(there.forget_requested_at, there.forgotten_at, chosen_at)
+        has &= (there.status != CopyStatus.FORGOTTEN.value) | (removed_at >= chosen_at)
     query = select(BackupCopy).where(
         BackupCopy.repository_id == source_id,
         BackupCopy.status == CopyStatus.OK.value,
@@ -110,7 +124,7 @@ async def missing_copies(
             .where(
                 there.repository_id == target_id,
                 there.origin_copy_id == BackupCopy.id,
-                there.status != CopyStatus.MISSING.value,
+                has,
             )
             .exists()
         )
@@ -144,6 +158,7 @@ class SecondCopyService:
         self._job: asyncio.Task[None] | None = None
         self._op_id: UUID | None = None
         self._cancelled: set[UUID] = set()
+        self._ending: UUID | None = None
 
     @property
     def access(self) -> mr.ResticAccess:
@@ -185,6 +200,10 @@ class SecondCopyService:
 
     async def cancel(self, op_id: UUID) -> bool:
         if self._op_id != op_id or self._job is None or self._job.done():
+            return False
+        if op_id in self._cancelled:
+            return True
+        if op_id == self._ending:  # cut there, the operation and its lock would stay
             return False
         self._cancelled.add(op_id)
         self._job.cancel()
@@ -354,6 +373,7 @@ class SecondCopyService:
         except Exception:
             log.exception("second copy %s failed", op_id)
             reason = "internal_error"
+        self._ending = op_id
         await self._end(op_id, stack_id, reason)
 
     @staticmethod
@@ -455,12 +475,14 @@ class SecondCopyService:
                 origin = await db.get(BackupCopy, copy_id)
                 if origin is None:
                     continue
-                # A row of the same snapshot that was lost there and is back.
+                # A row of the same snapshot that was lost or removed there and is back.
                 await db.execute(
                     delete(BackupCopy).where(
                         BackupCopy.repository_id == target,
                         BackupCopy.origin_copy_id == copy_id,
-                        BackupCopy.status == CopyStatus.MISSING.value,
+                        BackupCopy.status.in_(
+                            (CopyStatus.MISSING.value, CopyStatus.FORGOTTEN.value)
+                        ),
                     )
                 )
                 db.add(second_row(origin, target, mapping[data], mapping[meta] if meta else None))

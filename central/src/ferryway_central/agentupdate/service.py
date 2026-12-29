@@ -129,6 +129,8 @@ class AgentUpdateService(ChildLifecycle):
         self._tasks: set[asyncio.Task[Any]] = set()
         self._last_purge: datetime | None = None
         self._closing = False
+        self.starting = asyncio.Lock()
+        """Held from "is one open?" to the commit of the new one: one update at a time."""
 
     @property
     def version(self) -> str:
@@ -267,7 +269,7 @@ class AgentUpdateService(ChildLifecycle):
 
     async def request(self, db: AsyncSession, node: Node, user_id: UUID) -> Operation:
         """An administrator's "update now", also after a failure. The caller records the audit
-        entry, commits and calls :meth:`kick_child`."""
+        entry, commits and calls :meth:`kick_child`; it holds ``starting`` until the commit."""
         state = (await self.states(db, [node])).get(node.id)
         if state is None:
             raise StackError("the agent is up to date", code="agent_up_to_date")
@@ -351,7 +353,7 @@ class AgentUpdateService(ChildLifecycle):
                 return
         if await self.runtime.rounds_gate.busy():  # a round never waits for an update
             return
-        async with self.runtime.session_factory() as db:
+        async with self.starting, self.runtime.session_factory() as db:
             node = await self._next(db, now)
             if node is None:
                 return

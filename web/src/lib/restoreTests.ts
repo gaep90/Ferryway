@@ -60,6 +60,7 @@ const ERRORS: readonly string[] = [
   "no_testable_copy",
   "node_not_connected",
   "agent_outdated",
+  "destination_change_running",
   "test_open",
   "node_unknown",
   "unavailable",

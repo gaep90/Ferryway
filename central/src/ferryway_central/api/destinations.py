@@ -1203,6 +1203,9 @@ async def set_stack_destination(
             )
             detail |= {"copies": "kept", "kept": kept, "operation": str(op.id)}
         link.destination_id = dest.id
+        target_repo = await moves.repository_of(db, stack_id, dest.id)
+        if target_repo is not None:  # it may have been the second destination before
+            await moves.swap_origins(db, target_repo.id)
     await _audit(db, request, admin, "stack.destination", target, detail)
     await db.commit()
     return await _stack_destination_out(db, stack_id)

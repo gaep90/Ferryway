@@ -2,6 +2,7 @@
 stops the others, alerts, the version that connects decides. Fake agents over the channel;
 every value is invented."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -242,3 +243,17 @@ def test_switched_off_and_rights(env: Env) -> None:  # noqa: F811
             r = browser.post(f"/api/v1/nodes/{node.node_id}/update-agent")
             assert r.status_code == 403
         assert not ops(env)
+
+
+def test_two_starts_at_once_give_one_update(env: Env) -> None:  # noqa: F811
+    a = add_node(env.client, env.agent, env.c, env.admin, "node-a")
+    b = add_node(env.client, env.agent, env.c, env.admin, "node-b")
+    service = runtime_of(env.client).agent_updates
+    assert service is not None
+
+    async def together() -> None:
+        await asyncio.gather(*(service._start_automatic(env.c.now) for _ in range(6)))
+
+    with agent(env, a), agent(env, b):
+        call(env.client, together)
+        assert len(ops(env)) == 1

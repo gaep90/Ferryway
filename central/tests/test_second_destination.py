@@ -24,13 +24,17 @@ from ferryway_central.db.models_operations import (
 )
 from ferryway_central.db.models_seconds import StackSecondDestination
 from ferryway_central.destinations.locks import LOCKS
+from ferryway_central.maintenance import forget as forgets
 from ferryway_central.maintenance import restic as mr
+from ferryway_central.moves.service import DestinationChangeService
 from ferryway_central.seconds.service import SecondCopyService, missing_copies, retry_after
 from tests.maintenance_fixtures import Rounds
 from tests.test_destination_change import (
     Setup,
     backup,
+    copies_of,
     make_setup,
+    moved,
     needs_restic,
     op_of,
     steps_of,
@@ -269,3 +273,86 @@ async def test_no_copy_to_a_disabled_destination(
         dest.enabled = False
         await db.commit()
     assert await sweep(svc) is None
+
+
+async def unlink(s: Setup) -> None:
+    async with s.sessions() as db:
+        await db.delete(await db.get(StackSecondDestination, s.stack_id))
+        await db.commit()
+
+
+async def test_an_emptied_destination_chosen_again_is_filled_again(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    s, svc = await with_second(session_factory, tmp_path)
+    assert await sweep(svc) is not None
+    target = await s.target()
+    assert target is not None
+    await unlink(s)
+    async with s.access.repository(target.id) as cmd:  # "delete the old copies"
+        result = await forgets.forget_repository(
+            s.runtime,  # type: ignore[arg-type]
+            target.id,
+            cmd,
+            now=utcnow(),
+            everything=True,
+        )
+    assert result.outcome == "done" and s.access.snapshots(target.id) == []
+    async with session_factory() as db:
+        db.add(StackSecondDestination(stack_id=s.stack_id, destination_id=s.new_dest))
+        await db.commit()
+        assert len(await missing_copies(db, s.source, target.id)) == 2
+    op_id = await sweep(svc)
+    assert op_id is not None and (await op_of(s, op_id)).status == "succeeded"
+    live = [r for r in await rows_there(s) if r.status == "ok"]
+    assert {r.origin_copy_id for r in live} == set(s.copies)
+    assert len(s.access.snapshots(target.id)) == 4
+    assert await sweep(svc) is None
+
+
+async def test_the_main_destination_moves_to_a_former_second_one(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    s, svc = await with_second(session_factory, tmp_path)
+    assert await sweep(svc) is not None
+    async with session_factory() as db:  # retention left this one only there
+        gone = await db.get(BackupCopy, s.copies[0])
+        assert gone is not None
+        gone.status = "forgotten"
+        await db.commit()
+    (alone,) = [r.id for r in await rows_there(s) if r.origin_copy_id == s.copies[0]]
+    await unlink(s)
+    op = await moved(s, DestinationChangeService(s.runtime))  # type: ignore[arg-type]
+    assert op.status == "succeeded", (op.failure_reason, op.result)
+    target = await s.target()
+    assert target is not None
+    live = {c.id: c for c in await copies_of(s) if c.status == "ok"}
+    assert set(live) == {alone, s.copies[1]}
+    assert all(c.repository_id == target.id and c.origin_copy_id is None for c in live.values())
+    there = {snap["id"] for snap in s.access.snapshots(target.id)}
+    assert there == {i for c in live.values() for i in (c.data_snapshot_id, c.meta_snapshot_id)}
+
+
+async def test_a_cancel_that_comes_at_the_end_changes_nothing(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s, svc = await with_second(session_factory, tmp_path)
+    ending, go = asyncio.Event(), asyncio.Event()
+    real = svc._close
+
+    async def slow(*args: Any) -> None:
+        ending.set()
+        await go.wait()
+        await real(*args)
+
+    monkeypatch.setattr(svc, "_close", slow)
+    op_id = await svc.sweep()
+    assert op_id is not None
+    await asyncio.wait_for(ending.wait(), 60)
+    assert not await svc.cancel(op_id)
+    go.set()
+    await svc.wait()
+    assert (await op_of(s, op_id)).status == "succeeded"
+    assert await lock_rows(s) == 0

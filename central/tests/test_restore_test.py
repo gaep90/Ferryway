@@ -441,3 +441,55 @@ def test_an_observer_reads_only(env: Env) -> None:  # noqa: F811
         body = {"enabled": False, "interval_days": 30}
         assert browser.put("/api/v1/settings/restore-test", json=body).status_code == 403
         assert browser.post(f"/api/v1/stacks/{env.stack_id()}/restore-test").status_code == 403
+
+
+def _change(env: Env, status: str) -> None:  # noqa: F811
+    async def put() -> None:
+        async with runtime_of(env.client).session_factory() as db:
+            op = await db.scalar(select(Operation).where(Operation.type == "destination.change"))
+            if op is None:
+                op = Operation(
+                    type="destination.change",
+                    stack_id=UUID(env.stack_id()),
+                    requested_by="test",
+                    deadline_at=env.c.now + timedelta(days=1),
+                )
+                db.add(op)
+            op.status = status
+            await db.commit()
+
+    call(env.client, put)
+
+
+def test_no_test_while_the_copies_move_to_another_destination(env: Env) -> None:  # noqa: F811
+    with ready(env) as (agent, _node):
+        add_copy(env.client)
+        _change(env, "running")
+        r = start(env)
+        assert (r.status_code, r.json()["code"]) == (409, "destination_change_running")
+        assert env.client.get("/api/v1/settings/restore-test").json()["blocked"] == (
+            "destination_change_running"
+        )
+        _change(env, "succeeded")
+        assert start(env).status_code == 202
+        assert finish(env, agent).outcome == "passed"
+
+
+def test_a_copy_moved_before_its_test_ran_is_no_failure(env: Env) -> None:  # noqa: F811
+    async def move() -> None:
+        async with runtime_of(env.client).session_factory() as db:
+            for copy in await db.scalars(select(BackupCopy)):
+                copy.data_snapshot_id = "9" * 64
+            await db.commit()
+
+    with ready(env) as (agent, _node):
+        add_copy(env.client)
+        agent.answers["restore.test"] = lambda op: pb.OperationResult(
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            restore_test=pb.RestoreTestResult(failure=pb.RESTORE_FAILURE_RESTIC),
+        )
+        assert start(env).status_code == 202
+        call(env.client, move)
+        test = finish(env, agent)
+        assert (test.outcome, test.reason) == ("not_run", "copy_gone")
+        assert not open_alerts(env)
