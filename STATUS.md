@@ -44,7 +44,11 @@ Last updated: 2026-12-29
   The affected tests are green on SQLite and PostgreSQL with real restic; web 583; agent (Go).
   On the result: central on PostgreSQL with restic 1948 passed, 12 skipped; agent update green.
   The whole end-to-end run stopped at RT2: the test damaged the largest pack of the repository,
-  which the tested copy need not use; it now damages one the copy uses. Whole run: repeating.
+  which the tested copy need not use; it now damages one the copy uses. The next
+  run passed everything up to the recovery, which started before the nodes were back from the
+  central's restart: the test now waits for them. That run also logged "database is locked" while
+  two other suites ran on the same machine; the run before, without them, did not. Final runs, one
+  at a time, with the OIDC change merged: in progress.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)

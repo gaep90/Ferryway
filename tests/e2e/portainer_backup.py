@@ -28,7 +28,16 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from backup import BACKUP_DIR, ROOT, STEP_UP, Ctx, enrol, in_backup_folder, start_central
+from backup import (
+    BACKUP_DIR,
+    ROOT,
+    STEP_UP,
+    Ctx,
+    enrol,
+    in_backup_folder,
+    start_central,
+    wait_nodes_connected,
+)
 from fwe2e import BUSYBOX_IMAGE, E2EError, Engine, ensure_images, env, log, sh, wait_for
 from fwportainer import ADMIN, Portainer
 from recovery import password_from_tool, plain_restic
@@ -286,6 +295,7 @@ def check_failure(lab: Lab) -> None:
 def check_offline(lab: Lab, run_id: str, archive: bytes, password: str) -> None:
     """PC4."""
     ctx = lab.ctx
+    up = {n["id"] for n in ctx.api.call("GET", "/nodes") if n["connected"]}
     ctx.stack.compose("stop", "app", "caddy")
     try:
         repo = password_from_tool(ctx, "repo-password", "--repository", lab.instance)
@@ -301,6 +311,8 @@ def check_offline(lab: Lab, run_id: str, archive: bytes, password: str) -> None:
         assert out == archive, "restic gives another file"
     finally:
         start_central(ctx)
+    # The recovery comes next and backs up at once: a node still away would queue that backup.
+    wait_nodes_connected(ctx, [n for n in ctx.nodes.values() if n.id in up])
     log("PC4: central stopped; ferryway-recover and plain restic give the same file and password")
 
 
