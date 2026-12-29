@@ -2,6 +2,7 @@
 destination configured, and the recovery hold (owner decision of 11 Dec)."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +13,8 @@ from ferryway_central import clock, settings_store
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry
 from ferryway_central.db.models_alerts import Alert
-from ferryway_central.recovery import hold
+from ferryway_central.recovery import compare, hold
+from ferryway_central.recovery.locations import DestinationAccess
 from tests.helpers import (
     CSRF,
     Clock,
@@ -25,6 +27,7 @@ from tests.helpers import (
     session_of,
     step_up,
 )
+from tests.recovery_fixtures import keyset, local_access
 
 OBSERVER = "observer-example"
 OBSERVER_PASSWORD = "test-only-observer-pw1"  # noqa: S105 - fake test value
@@ -90,6 +93,26 @@ def test_admin_endpoints_need_an_admin(
             requests = db(select(AuditEntry).where(AuditEntry.action == "catalog.copy_request"))
         assert {e.detail["path"] for e in denied if e.detail} == {u for _m, u in ROUTES}
         assert len(requests) == 2  # only the admin's
+
+
+async def test_the_comparison_leaves_the_database_free_while_it_reads_the_destinations(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """restic can take minutes there: heartbeats, alerts and checks write meanwhile."""
+    free: list[bool] = []
+
+    async def probe(access: DestinationAccess, *_: Any, **__: Any) -> compare.DestinationProbe:
+        free.append(not session.in_transaction())
+        return compare.DestinationProbe(None, access.describe(), checked=True)
+
+    monkeypatch.setattr(compare, "probe_destination", probe)
+    access = local_access(Path("/srv/example"))
+    async with session_factory() as session:
+        await settings_store.get(session, compare.REPORT)  # as the callers do
+        report = await compare.run_comparison(session, keyset(), [access])
+        await session.commit()
+        assert await settings_store.get(session, compare.REPORT) == report
+    assert free == [True]
 
 
 def _hold(client: TestClient) -> None:

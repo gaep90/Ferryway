@@ -298,8 +298,11 @@ async def run_comparison(
     catalog_created_at: str | None = None,
 ) -> dict[str, Any]:
     """Probe ``accesses``, compare with the expected repositories, store and return the
-    report. The caller commits."""
+    report. The transaction open in ``session`` is committed before the destinations are read:
+    restic can take minutes there, and on SQLite an open transaction keeps every other writer
+    out (heartbeats, alerts, checks). The report is written in a new one: the caller commits."""
     expected = await expected_repositories(session)
+    await session.commit()
     probes = [await probe_destination(a, keys, binary=binary) for a in accesses]
     report = build_report(
         expected,
