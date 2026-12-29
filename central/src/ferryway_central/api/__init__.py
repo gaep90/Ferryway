@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from ferryway_central.api import alerts as alerts_api
 from ferryway_central.api import (
+    api_tokens,
     audit,
     auth,
     backups,
@@ -31,6 +32,7 @@ router = APIRouter(prefix="/api/v1")
 router.include_router(setup.router)
 router.include_router(auth.router)
 router.include_router(users.router)
+router.include_router(api_tokens.router)
 router.include_router(audit.router)
 router.include_router(nodes.router)
 router.include_router(node_settings.router)

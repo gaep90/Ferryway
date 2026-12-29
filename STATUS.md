@@ -1,6 +1,6 @@
 # Ferryway – status
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 ## Phase 3 (from 28 Dec), local branch `p3-integration`, not pushed
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
@@ -25,7 +25,9 @@ Last updated: 2026-12-28
   ./dev go-it`, four rounds). End to end green (`./dev e2e-agent-update`): a bad image brings the
   old agent back, a good one updates two nodes one after the other. Not tried: a download from a
   real registry, an agent installed through Portainer, arm64. Missing: the complete suites.
-- Then: OIDC and API tokens, optional telemetry.
+- Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens written (central, web, manual),
+  tests green on SQLite; OIDC in progress, its choices are proposals.
+- Then: optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the

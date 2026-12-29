@@ -6,6 +6,7 @@ import { authApi } from "@/api/endpoints";
 import MaintenanceSettings from "@/components/maintenance/MaintenanceSettings.vue";
 import CatalogCopySettings from "@/components/settings/CatalogCopySettings.vue";
 import PortainerSettings from "@/components/settings/PortainerSettings.vue";
+import ApiTokenSettings from "@/components/settings/ApiTokenSettings.vue";
 import AgentUpdateSettings from "@/components/settings/AgentUpdateSettings.vue";
 import RestoreTestSettings from "@/components/settings/RestoreTestSettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
@@ -177,6 +178,8 @@ function onPasswordChanged() {
     <RestoreTestSettings :admin="auth.isAdmin" />
 
     <AgentUpdateSettings :admin="auth.isAdmin" />
+
+    <ApiTokenSettings v-if="auth.isAdmin" />
 
     <StepUpDialog
       v-model:open="stepUpOpen"

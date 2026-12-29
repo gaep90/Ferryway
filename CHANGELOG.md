@@ -16,6 +16,7 @@ All notable changes are listed here. Versions follow major.minor.patch.
 - **Agents update by themselves** after the central, one node at a time, with or without Portainer.
   If the new agent does not connect, the old one comes back. Agents up to 0.2.0 need one last update
   by hand.
+- **API tokens:** read-only tokens for scripts and monitoring tools, with an expiry.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

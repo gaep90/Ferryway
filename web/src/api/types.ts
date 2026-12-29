@@ -794,3 +794,14 @@ export interface CatalogCopyResult {
   error: string | null;
   code: string | null;
 }
+
+/** A read-only API token (phase 3); the token itself is only in the answer of the creation. */
+export interface ApiToken {
+  id: string;
+  name: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  state: "active" | "expired" | "revoked" | "user_disabled";
+}

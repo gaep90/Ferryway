@@ -289,6 +289,20 @@ class UserSession(Entity):
         return min(self.last_used_at + self.IDLE_TIMEOUT, self.created_at + self.ABSOLUTE_TIMEOUT)
 
 
+class ApiToken(Entity):
+    """Read-only token for scripts. Only the SHA-256 (hex) of the token is stored."""
+
+    __tablename__ = "api_tokens"
+
+    user_id: Mapped[UUID] = _user_fk()
+    """Who created it: the token stops when this user is disabled."""
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
+
+
 # --- settings, audit, CA, lease --------------------------------------------------------
 
 

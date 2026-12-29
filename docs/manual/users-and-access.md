@@ -69,9 +69,24 @@ Actions that ask for a code:
 - restore: start an **In place** or **Full stack on another node** restore, **Start the stack
   as it is**, close a restore's node operation as failed;
 - copies: open a copy to browse it, delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
+- API tokens: create, revoke;
 - recovery: confirm that the old central is off, after a rebuild from the catalog copy.
 
 Editing a notification channel does not ask for a code (see [Alerts](alerts.md#secrets-of-a-channel)).
+
+## API tokens
+
+For scripts and monitoring tools: **Settings → API tokens**, administrators only, with a
+confirmation code. The token is shown once; send it in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer $FERRYWAY_TOKEN" https://ferryway.example.test/api/v1/nodes
+```
+
+- A token only reads, and only what an observer sees.
+- It expires after 30, 90 or 365 days, or never. It also stops when you revoke it or when the
+  administrator who created it is disabled.
+- Keep it out of scripts and of the shell history: anyone who has it can read your installation.
 
 ## Typed names
 

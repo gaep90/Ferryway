@@ -1,5 +1,6 @@
 import { request, send } from "./client";
 import type {
+  ApiToken,
   ActivityDetail,
   ActivityFilters,
   ActivityLogPage,
@@ -94,6 +95,14 @@ export const authApi = {
   changePassword: (current: string, next: string, totp: string) =>
     request<unknown>("POST", "/auth/me/password", { body: { current, new: next }, totp }),
   logout: () => request<unknown>("POST", "/auth/logout", { allowUnauthorized: true }),
+};
+
+export const apiTokensApi = {
+  list: () => request<ApiToken[]>("GET", "/api-tokens"),
+  create: (token: { name: string; expires_in_days: number | null }, totp: string) =>
+    request<ApiToken & { token: string }>("POST", "/api-tokens", { body: token, totp }),
+  revoke: (id: string, totp: string) =>
+    request<ApiToken>("POST", `/api-tokens/${encodeURIComponent(id)}/revoke`, { totp }),
 };
 
 export const usersApi = {
