@@ -17,6 +17,8 @@ All notable changes are listed here. Versions follow major.minor.patch.
   If the new agent does not connect, the old one comes back. Agents up to 0.2.0 need one last update
   by hand.
 - **API tokens:** read-only tokens for scripts and monitoring tools, with an expiry.
+- **OIDC sign-in:** an account of a service such as Authentik or Keycloak instead of the password, for
+  users who linked it. The two-factor code stays.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

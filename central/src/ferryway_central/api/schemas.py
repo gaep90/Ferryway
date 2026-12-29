@@ -61,10 +61,12 @@ class UserOut(BaseModel):
     language: Language
     disabled: bool
     mfa_enrolled: bool
+    oidc_linked: bool = False
+    """An external account of the current provider is linked."""
     created_at: datetime
 
     @classmethod
-    def of(cls, user: User, *, mfa_enrolled: bool) -> "UserOut":
+    def of(cls, user: User, *, mfa_enrolled: bool, oidc_linked: bool = False) -> "UserOut":
         return cls(
             id=user.id,
             username=user.username,
@@ -72,6 +74,7 @@ class UserOut(BaseModel):
             language=Language(user.language),
             disabled=user.disabled,
             mfa_enrolled=mfa_enrolled,
+            oidc_linked=oidc_linked,
             created_at=user.created_at,
         )
 
@@ -82,8 +85,8 @@ class MeOut(UserOut):
     overview: OverviewPrefs
 
     @classmethod
-    def of(cls, user: User, *, mfa_enrolled: bool) -> "MeOut":
-        shown = UserOut.of(user, mfa_enrolled=mfa_enrolled)
+    def of(cls, user: User, *, mfa_enrolled: bool, oidc_linked: bool = False) -> "MeOut":
+        shown = UserOut.of(user, mfa_enrolled=mfa_enrolled, oidc_linked=oidc_linked)
         return cls(**shown.model_dump(), overview=OverviewPrefs.stored(user.overview_prefs))
 
 

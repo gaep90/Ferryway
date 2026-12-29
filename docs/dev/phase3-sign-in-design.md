@@ -1,6 +1,6 @@
 # API tokens and OIDC sign-in (phase 3)
 
-Status: API tokens written (central, web, manual); OIDC in progress. Everything here is a proposal, open to the owner's
+Status: both written (central, web, manual); OIDC proven with Dex (`./dev py-test-oidc`). Everything here is a proposal, open to the owner's
 review, except what the specification already fixes (tokens start read-only; identity is kept apart
 from credentials).
 

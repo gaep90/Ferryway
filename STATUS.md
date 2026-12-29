@@ -25,8 +25,10 @@ Last updated: 2026-12-29
   ./dev go-it`, four rounds). End to end green (`./dev e2e-agent-update`): a bad image brings the
   old agent back, a good one updates two nodes one after the other. Not tried: a download from a
   real registry, an agent installed through Portainer, arm64. Missing: the complete suites.
-- Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens written (central, web, manual),
-  tests green on SQLite; OIDC in progress, its choices are proposals.
+- Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens and OIDC sign-in written (central,
+  web, manual). OIDC proven with a real Dex (`./dev py-test-oidc`). The choices of the design are
+  proposals; only existing users can sign in (asked to the owner on 29 Dec). Not tried: Authentik,
+  Keycloak, a real browser. Missing: the complete suites.
 - Then: optional telemetry.
 
 ## Phase 2 goes to main (28 Dec)

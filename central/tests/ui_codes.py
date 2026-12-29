@@ -260,6 +260,7 @@ def _section_constants(rel: str, tree: ast.Module, marker: str) -> list[str]:
 API_AREAS = {
     "api/auth.py": "access",
     "api/users.py": "access",
+    "api/oidc.py": "access",
     "api/setup.py": "access",
     "api/deps.py": "access",
     "auth/": "access",

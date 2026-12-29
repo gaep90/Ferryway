@@ -235,7 +235,7 @@ class RecoveryCode(Entity):
 
 
 class ExternalIdentity(Entity):
-    """Reserved for OIDC; empty in stage 2."""
+    """External account of a user (OIDC, phase 3). ``provider``: SHA-256 (hex) of the issuer."""
 
     __tablename__ = "external_identities"
     __table_args__ = (UniqueConstraint("provider", "subject"),)
@@ -287,6 +287,19 @@ class UserSession(Entity):
     def expires_at(self) -> datetime:
         """Moment the session stops being valid (ignoring revocation)."""
         return min(self.last_used_at + self.IDLE_TIMEOUT, self.created_at + self.ABSOLUTE_TIMEOUT)
+
+
+class OidcProvider(Entity):
+    """The provider of the OIDC sign-in; at most one row."""
+
+    __tablename__ = "oidc_providers"
+
+    name: Mapped[str] = mapped_column(String(64))
+    issuer: Mapped[str] = mapped_column(String(512))
+    client_id: Mapped[str] = mapped_column(String(255))
+    client_secret: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted
+    ca_pem: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 class ApiToken(Entity):

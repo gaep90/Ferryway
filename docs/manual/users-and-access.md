@@ -1,6 +1,6 @@
 # Users and access
 
-Local accounts, two roles, mandatory two-factor sign-in, confirmation codes for sensitive
+Local accounts, optional OIDC sign-in, two roles, mandatory two-factor sign-in, confirmation codes for sensitive
 actions, typed names for destructive ones, and an audit log of everything.
 
 ## Roles
@@ -29,6 +29,25 @@ that one can reset the other's two-factor sign-in.
   Pages that refresh themselves do not keep a session alive. **Sign out** ends it at once.
 
 Signing in needs HTTPS: see the [installation guide](../install.md#reverse-proxy-for-the-web-interface).
+
+## Sign-in with OIDC
+
+Users can sign in with their account of an OpenID Connect service, such as Authentik or Keycloak,
+instead of the Ferryway password. Ferryway's two-factor code is still asked.
+
+1. In the service, create a confidential client with the authorization code flow. Register the
+   return address shown in **Settings → OIDC sign-in**: the address of your Ferryway followed by
+   `/login/oidc`.
+2. An administrator enters issuer, client ID and client secret there. The issuer must use `https`; for a
+   certificate of a private authority, paste that authority. Ferryway saves only if the service
+   answers.
+3. Each user signs in with the password once, then chooses **Settings → Sign-in with …** and
+   **Link account**.
+
+- Only users that exist in Ferryway can sign in. The service creates no users and changes no roles.
+- The password keeps working, also when the service is down.
+- An administrator can unlink a user's account on the Users page. To keep someone out, disable the
+  user in Ferryway: removing them from the service does not close their Ferryway password.
 
 ## Two-factor sign-in and recovery codes
 
@@ -59,7 +78,8 @@ in. This limits what a stolen session can do.
 Actions that ask for a code:
 
 - users: create a user, change a role, disable or enable a user, reset a user's two-factor
-  sign-in; change your own password;
+  sign-in; change your own password; link or unlink an external account; the OIDC sign-in
+  settings;
 - nodes: create a command to add a node, install an agent through Portainer, revoke or delete a
   node; change the node settings (automatic agent updates; the rest API only);
 - Portainer: add, change or delete an instance;

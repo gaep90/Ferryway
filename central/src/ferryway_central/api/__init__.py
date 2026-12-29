@@ -14,6 +14,7 @@ from ferryway_central.api import (
     migrations,
     node_settings,
     nodes,
+    oidc,
     operations,
     overview,
     portainer,
@@ -31,6 +32,7 @@ from ferryway_central.api import restores as restores_api
 router = APIRouter(prefix="/api/v1")
 router.include_router(setup.router)
 router.include_router(auth.router)
+router.include_router(oidc.router)
 router.include_router(users.router)
 router.include_router(api_tokens.router)
 router.include_router(audit.router)

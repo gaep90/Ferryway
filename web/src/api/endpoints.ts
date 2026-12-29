@@ -1,6 +1,8 @@
 import { request, send } from "./client";
 import type {
   ApiToken,
+  OidcReturn,
+  OidcSettings,
   ActivityDetail,
   ActivityFilters,
   ActivityLogPage,
@@ -95,6 +97,22 @@ export const authApi = {
   changePassword: (current: string, next: string, totp: string) =>
     request<unknown>("POST", "/auth/me/password", { body: { current, new: next }, totp }),
   logout: () => request<unknown>("POST", "/auth/logout", { allowUnauthorized: true }),
+};
+
+export const oidcApi = {
+  /** Name of the provider for the sign-in page; null when it is off. */
+  provider: async () =>
+    (await request<{ oidc: string | null }>("GET", "/auth/methods", { allowUnauthorized: true })).oidc,
+  start: async () => (await request<{ url: string }>("POST", "/auth/oidc/start", { allowUnauthorized: true })).url,
+  comeBack: (code: string, state: string) =>
+    request<OidcReturn>("POST", "/auth/oidc/callback", { body: { code, state }, allowUnauthorized: true }),
+  link: async (totp: string) => (await request<{ url: string }>("POST", "/auth/me/oidc", { totp })).url,
+  unlink: (totp: string) => request<unknown>("DELETE", "/auth/me/oidc", { totp }),
+  unlinkUser: (id: string, totp: string) =>
+    request<unknown>("DELETE", `/users/${encodeURIComponent(id)}/oidc`, { totp }),
+  settings: () => request<OidcSettings | null>("GET", "/settings/oidc"),
+  save: (settings: OidcSettings & { client_secret: string | null }, totp: string) =>
+    request<OidcSettings>("PUT", "/settings/oidc", { body: settings, totp }),
 };
 
 export const apiTokensApi = {

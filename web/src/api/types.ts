@@ -17,6 +17,8 @@ export interface User {
   created_at: string;
   /** True once the user confirmed TOTP. */
   mfa_enrolled: boolean;
+  /** Linked to an account of the OIDC provider (phase 3). */
+  oidc_linked?: boolean;
 }
 
 /** The signed-in user. */
@@ -804,4 +806,20 @@ export interface ApiToken {
   expires_at: string | null;
   last_used_at: string | null;
   state: "active" | "expired" | "revoked" | "user_disabled";
+}
+
+/** Settings of the OIDC sign-in (phase 3); the client secret never comes back. */
+export interface OidcSettings {
+  name: string;
+  issuer: string;
+  client_id: string;
+  ca_pem: string | null;
+  enabled: boolean;
+}
+
+/** What the central answers when the browser comes back from the provider. */
+export interface OidcReturn {
+  purpose: "login" | "enrol" | "linked";
+  challenge_id: string | null;
+  otpauth: string | null;
 }
