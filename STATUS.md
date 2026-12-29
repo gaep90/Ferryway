@@ -29,7 +29,9 @@ Last updated: 2026-12-29
   web, manual). OIDC proven with a real Dex (`./dev py-test-oidc`). The choices of the design are
   proposals; only existing users can sign in (asked to the owner on 29 Dec). Not tried: Authentik,
   Keycloak, a real browser. Missing: the complete suites.
-- Then: optional telemetry.
+- Block 7, optional telemetry (`docs/dev/phase3-telemetry-design.md`): written, off by default. It has no
+  receiver yet (`FERRYWAY_TELEMETRY_URL` empty), so it cannot be switched on: the owner decides.
+- Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the

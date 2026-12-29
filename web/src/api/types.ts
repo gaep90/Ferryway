@@ -823,3 +823,11 @@ export interface OidcReturn {
   challenge_id: string | null;
   otpauth: string | null;
 }
+
+/** Optional telemetry (phase 3): `message` is exactly what is sent. */
+export interface TelemetryState {
+  enabled: boolean;
+  receiver: string | null;
+  message: Record<string, unknown>;
+  last_sent_at: string | null;
+}

@@ -109,4 +109,6 @@ defence must live on the destination itself, out of the central's reach:
 - Keep the clocks of the central and of the nodes synchronised.
 - Prefer encrypted transports for destinations: FTPS rather than plain FTP, `https://` rather
   than `http://` for S3.
+- Telemetry is off until an administrator switches it on in **Settings → Telemetry**, which shows the
+  exact message: version, number of nodes and stacks, kinds of destination, a random identifier.
 - Update the central first; the agents follow by themselves.

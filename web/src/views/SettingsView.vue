@@ -11,6 +11,7 @@ import AgentUpdateSettings from "@/components/settings/AgentUpdateSettings.vue";
 import OidcLink from "@/components/settings/OidcLink.vue";
 import OidcSettings from "@/components/settings/OidcSettings.vue";
 import RestoreTestSettings from "@/components/settings/RestoreTestSettings.vue";
+import TelemetrySettings from "@/components/settings/TelemetrySettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -186,6 +187,8 @@ function onPasswordChanged() {
     <ApiTokenSettings v-if="auth.isAdmin" />
 
     <OidcSettings v-if="auth.isAdmin" />
+
+    <TelemetrySettings v-if="auth.isAdmin" />
 
     <StepUpDialog
       v-model:open="stepUpOpen"

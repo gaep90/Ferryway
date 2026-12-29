@@ -138,6 +138,7 @@ service. Everything else is set in the web interface and stored in the database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FERRYWAY_TRUSTED_PROXIES` | `127.0.0.1,::1` (`compose.yaml` sets the example `192.0.2.5`) | **Set this.** Comma-separated addresses or CIDR networks of your reverse proxy, or `*`. `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from these peers; the client address in the audit log and in the per-client sign-in limits comes from there. |
+| `FERRYWAY_TELEMETRY_URL` | empty | Receiver of the optional telemetry, `https` only. Empty: telemetry cannot be switched on. Even with an address it stays off until an administrator switches it on in Settings. |
 | `FERRYWAY_DATA_DIR` | `/data` | Data directory (the `data` volume). |
 | `FERRYWAY_DATABASE_URL` | SQLite file `ferryway.sqlite` in the data directory | Database URL. `sqlite://`, `postgres://` and `postgresql://` URLs are accepted. It may contain a password: keep it out of shared files. |
 | `FERRYWAY_MASTER_KEY_FILE` | `master.key` in the data directory | Path of the master key file. The central refuses to start if the file is readable by group or others. |

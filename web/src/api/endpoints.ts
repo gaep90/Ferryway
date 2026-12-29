@@ -3,6 +3,7 @@ import type {
   ApiToken,
   OidcReturn,
   OidcSettings,
+  TelemetryState,
   ActivityDetail,
   ActivityFilters,
   ActivityLogPage,
@@ -97,6 +98,12 @@ export const authApi = {
   changePassword: (current: string, next: string, totp: string) =>
     request<unknown>("POST", "/auth/me/password", { body: { current, new: next }, totp }),
   logout: () => request<unknown>("POST", "/auth/logout", { allowUnauthorized: true }),
+};
+
+export const telemetryApi = {
+  read: () => request<TelemetryState>("GET", "/settings/telemetry"),
+  save: (enabled: boolean, totp: string) =>
+    request<TelemetryState>("PUT", "/settings/telemetry", { body: { enabled }, totp }),
 };
 
 export const oidcApi = {

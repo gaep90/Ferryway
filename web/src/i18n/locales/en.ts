@@ -1215,6 +1215,21 @@ const en = {
     },
   },
   settings: {
+    telemetry: {
+      title: "Telemetry",
+      intro: "Off until you switch it on. Once a week it sends the Ferryway project only the message below: never names, addresses, definitions or contents.",
+      absent: "This version has no address to send to: telemetry cannot be switched on.",
+      enabled: "Send telemetry",
+      on: "On",
+      off: "Off",
+      preview: "The whole message",
+      identifier: "The installation field gets a random number when you switch it on; it is deleted when you switch it off.",
+      receiver: "Receiver: {url}. As with any connection, it sees the IP address the message comes from.",
+      last: "Last sent: {time}.",
+      summaryOn: "Switch telemetry on: Ferryway will send the message shown, once a week.",
+      summaryOff: "Switch telemetry off: Ferryway will send nothing more.",
+      saved: "Settings saved.",
+    },
     external: {
       title: "Sign-in with {name}",
       intro: "Link your {name} account to use it instead of the password. The two-factor code stays.",

@@ -19,6 +19,7 @@ All notable changes are listed here. Versions follow major.minor.patch.
 - **API tokens:** read-only tokens for scripts and monitoring tools, with an expiry.
 - **OIDC sign-in:** an account of a service such as Authentik or Keycloak instead of the password, for
   users who linked it. The two-factor code stays.
+- **Optional telemetry,** off by default, with the exact message shown before you switch it on.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 
 ## 0.2.0

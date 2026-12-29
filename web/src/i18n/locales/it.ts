@@ -1214,6 +1214,21 @@ const it: MessageSchema = {
     },
   },
   settings: {
+    telemetry: {
+      title: "Telemetria",
+      intro: "Spenta finché non la attivi. Una volta a settimana invia al progetto Ferryway solo il messaggio qui sotto: mai nomi, indirizzi, definizioni o contenuti.",
+      absent: "Questa versione non ha un indirizzo a cui inviare: la telemetria non si può attivare.",
+      enabled: "Invia la telemetria",
+      on: "Attiva",
+      off: "Spenta",
+      preview: "Il messaggio, per intero",
+      identifier: "Il campo installation riceve un numero casuale quando la attivi; si cancella quando la spegni.",
+      receiver: "Destinatario: {url}. Come in ogni collegamento, vede l'indirizzo IP da cui parte.",
+      last: "Ultimo invio: {time}.",
+      summaryOn: "Attivare la telemetria: Ferryway invierà il messaggio mostrato, una volta a settimana.",
+      summaryOff: "Spegnere la telemetria: Ferryway non invierà più nulla.",
+      saved: "Impostazioni salvate.",
+    },
     external: {
       title: "Accesso con {name}",
       intro: "Collega il tuo account di {name} per usarlo al posto della password. Il codice a due fattori resta.",

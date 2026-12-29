@@ -24,6 +24,7 @@ from ferryway_central.api import (
     seconds,
     setup,
     stacks,
+    telemetry,
     users,
 )
 from ferryway_central.api import recovery as recovery_api
@@ -34,6 +35,7 @@ router.include_router(setup.router)
 router.include_router(auth.router)
 router.include_router(oidc.router)
 router.include_router(users.router)
+router.include_router(telemetry.router)
 router.include_router(api_tokens.router)
 router.include_router(audit.router)
 router.include_router(nodes.router)

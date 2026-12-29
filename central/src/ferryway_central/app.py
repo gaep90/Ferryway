@@ -84,6 +84,7 @@ from ferryway_central.schedule.service import ScheduleService
 from ferryway_central.seconds.service import SecondCopyService
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
+from ferryway_central.telemetry.service import TelemetryService
 from ferryway_central.web.headers import SecurityHeadersMiddleware
 from ferryway_central.web.proxy import UntrustedForwardedForWarning
 
@@ -263,6 +264,7 @@ def create_app(
             log.exception("the migrations of the restored catalog could not be closed")
         restore_tests = runtime.restore_tests = RestoreTestService(runtime)  # phase 3
         await restore_tests.recover()
+        telemetry = TelemetryService(runtime)
         agent_updates = runtime.agent_updates = AgentUpdateService(runtime)
         await agent_updates.recover()
         second_copies = runtime.second_copies = SecondCopyService(runtime)
@@ -298,6 +300,7 @@ def create_app(
         agent_app.state.runtime = runtime
         monitor_task = asyncio.create_task(monitor.run())
         notifier_task = asyncio.create_task(notifier.run())
+        telemetry_task = asyncio.create_task(telemetry.run())
         tasks = [
             asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
             asyncio.create_task(purge_loop(runtime.session_factory)),
@@ -314,6 +317,7 @@ def create_app(
             asyncio.create_task(migrations.run()),
             asyncio.create_task(restore_tests.run()),
             asyncio.create_task(agent_updates.run()),
+            telemetry_task,
             asyncio.create_task(second_copies.run()),
             asyncio.create_task(portainer_backups.run()),
         ]
@@ -331,6 +335,7 @@ def create_app(
             # close: the whole shutdown stays within the container's stop grace period.
             monitor.stop.set()
             notifier.stop.set()
+            telemetry.stop.set()
             # First: the tick in progress ends before the services it calls stop.
             await schedules.close()
             schedule_hooks.remove(forget_after_round)
@@ -353,6 +358,7 @@ def create_app(
                 maintenance.close(),
                 loops.stop_task(monitor.stop, monitor_task),
                 loops.stop_task(notifier.stop, notifier_task),
+                loops.stop_task(telemetry.stop, telemetry_task),
             )
             for task in tasks:
                 task.cancel()
