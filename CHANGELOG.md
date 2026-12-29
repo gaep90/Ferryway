@@ -23,6 +23,9 @@ All notable changes are listed here. Versions follow major.minor.patch.
 - **Optional telemetry,** off by default, with the exact message shown before you switch it on.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
 - **Fixed, on PostgreSQL:** a migration started at the moment its check expired could end up cancelled.
+- **Fixed, on SQLite:** the database stayed locked while the central compared its catalog with the
+  destinations, or asked Portainer before a full restore. If that took more than 5 seconds, node
+  checks and alerts could fail in the meantime.
 
 ## 0.2.0
 

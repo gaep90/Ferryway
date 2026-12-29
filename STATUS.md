@@ -47,9 +47,17 @@ Last updated: 2026-12-29
   The whole end-to-end run stopped at RT2: the test damaged the largest pack of the repository,
   which the tested copy need not use; it now damages one the copy uses. The next
   run passed everything up to the recovery, which started before the nodes were back from the
-  central's restart: the test now waits for them. That run also logged "database is locked" while
-  two other suites ran on the same machine; the run before, without them, did not. Final runs, one
-  at a time, with the OIDC change merged: in progress.
+  central's restart: the test now waits for them.
+- **Final runs, one at a time, with the OIDC change merged (29 Dec):** all green: end-to-end,
+  browser, web, central with restic on SQLite (1958 passed, 10 skipped). The end-to-end run still
+  logged "database is locked", so the load of other suites was not the cause there. A long write
+  transaction now says whose it was. Two defects, both also in 0.2.0, each fixed from a failing
+  test: the comparison of the catalog with the destinations, and the checks before a full restore
+  through Portainer, held the write transaction while restic or Portainer answered. The central's
+  suite, run with a probe for slow work inside a transaction, showed no other one in the code the
+  tests cover. An earlier run had blamed the scheduled rounds, under the load of other suites: not
+  seen again, not explained.
+- Complete runs on the corrected code (central on PostgreSQL, then end-to-end): in progress.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
