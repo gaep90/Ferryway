@@ -42,7 +42,9 @@ Last updated: 2026-12-29
   agents that cannot migrate). Corrected; the recovery part and the upgrade from 0.2.0 are green.
 - **Review (29 Dec):** seven defects, none of security, each reproduced by a failing test and fixed.
   The affected tests are green on SQLite and PostgreSQL with real restic; web 583; agent (Go).
-  Running on the result: central on PostgreSQL, agent update, the whole end-to-end run.
+  On the result: central on PostgreSQL with restic 1948 passed, 12 skipped; agent update green.
+  The whole end-to-end run stopped at RT2: the test damaged the largest pack of the repository,
+  which the tested copy need not use; it now damages one the copy uses. Whole run: repeating.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)

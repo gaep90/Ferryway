@@ -15,11 +15,13 @@ from typing import Any
 
 from backup import (
     BAPP,
+    RESTIC,
     Ctx,
     Node,
     back_up,
     in_backup_folder,
     repository_of,
+    restic,
     started_at,
     wait_final,
 )
@@ -56,6 +58,28 @@ def _alert_open(ctx: Ctx) -> bool:
 
 def _volumes(c: Node) -> set[str]:
     return set(c.engine.docker("volume", "ls", "-q").stdout.split())
+
+
+def _pack_of(ctx: Ctx, key: str, copy_id: str) -> str:
+    """The largest pack that holds file contents of this copy. The largest one of the whole
+    repository may belong to older or interrupted copies only: damaging it harms nothing here."""
+    copies = ctx.api.call("GET", f"/stacks/{ctx.stacks[key]}/copies")
+    snapshot = next(c["data_snapshot_id"] for c in copies if c["id"] == copy_id)
+    repo = repository_of(ctx, key)
+    data = f"/b/{REPO_ROOT}/repos/{repo}/data"
+    listed = in_backup_folder(ctx, f"find {data} -type f -exec stat -c '%s %n' {{}} + | sort -rn")
+    packs = [line.split()[1] for line in listed.splitlines()]
+    names = " ".join(p.rsplit("/", 1)[1] for p in packs)
+    used = restic(
+        ctx,
+        repo,
+        f"for p in {names}; do if {RESTIC} find -s {snapshot} --pack $p 2>/dev/null "
+        "| grep -q 'in file'; then echo $p; break; fi; done",
+    ).strip()
+    assert used, f"no pack of {snapshot} among {len(packs)}"
+    place = next(i for i, p in enumerate(packs) if p.endswith(f"/{used}"))
+    log(f"RT2: the copy's largest pack is number {place + 1} of {len(packs)} by size")
+    return packs[place]
 
 
 def test_restore_test(ctx: Ctx, c: Node) -> None:
@@ -96,14 +120,11 @@ def test_restore_test(ctx: Ctx, c: Node) -> None:
     assert started_at(c.engine, key) == before, "the test touched the stack"
     log(f"RT1: {test['files']} files of {BAPP} restored and compared, no volume left")
 
-    data = f"/b/{REPO_ROOT}/repos/{repository_of(ctx, key)}/data"
-    pack = in_backup_folder(
-        ctx, f"find {data} -type f -exec stat -c '%s %n' {{}} + | sort -n | tail -n 1"
-    ).split()[1]
+    pack = _pack_of(ctx, key, test["copy_id"])
     in_backup_folder(
         ctx,
         f"cp -p {pack} {SAVED} && chmod u+w {pack} && "
-        f"dd if=/dev/zero of={pack} bs=1 seek=2000 count=64 conv=notrunc",
+        f"dd if=/dev/zero of={pack} bs=$(stat -c %s {pack}) count=1 conv=notrunc",
         write=True,
     )
     try:
