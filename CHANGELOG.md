@@ -21,6 +21,7 @@ All notable changes are listed here. Versions follow major.minor.patch.
   users who linked it. The two-factor code stays.
 - **Optional telemetry,** off by default, with the exact message shown before you switch it on.
 - **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
+- **Fixed, on PostgreSQL:** a migration started at the moment its check expired could end up cancelled.
 
 ## 0.2.0
 

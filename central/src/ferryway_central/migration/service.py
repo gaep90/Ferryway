@@ -170,6 +170,7 @@ class MigrationService(ChildLifecycle):
         self._locks: dict[UUID, asyncio.Lock] = {}
         self._closing = False
         self._sweeping: asyncio.Future[None] | None = None
+        self._sweep_lock = asyncio.Lock()
         self._after_final: set[UUID] = set()
         self._repo_ids: dict[UUID, UUID | None] = {}
         self._last_purge: datetime | None = None
@@ -5002,7 +5003,10 @@ class MigrationService(ChildLifecycle):
             )
 
     async def sweep(self, now: datetime | None = None) -> None:
-        now = now or utcnow()
+        async with self._sweep_lock:  # one at a time: each reminder is sent once
+            await self._sweep(now or utcnow())
+
+    async def _sweep(self, now: datetime) -> None:
         if self._last_purge is None or now - self._last_purge >= bm.PURGE_EVERY:
             self._last_purge = now
             await self.purge(now)
@@ -5025,9 +5029,12 @@ class MigrationService(ChildLifecycle):
                     )
                 )
             )
+            # Rows another transaction is changing are left to the next sweep: overwriting them
+            # would cancel a migration that is being started.
             expired = list(
                 await db.scalars(
-                    select(StackMigration).where(
+                    select(StackMigration)
+                    .where(
                         or_(
                             (StackMigration.state == S.READY.value)
                             & (StackMigration.expires_at <= now),
@@ -5037,6 +5044,7 @@ class MigrationService(ChildLifecycle):
                             & (StackMigration.updated_at <= now - m.IDLE_EXPIRE),
                         )
                     )
+                    .with_for_update(skip_locked=True)
                 )
             )
             for mig in expired:
@@ -5049,10 +5057,12 @@ class MigrationService(ChildLifecycle):
                 await self._audit(db, "migration.expired", mig)
             waiting = list(
                 await db.scalars(
-                    select(StackMigration).where(
+                    select(StackMigration)
+                    .where(
                         StackMigration.state == S.PENDING_CONFIRMATION.value,
                         StackMigration.switched_at <= now - m.REMINDER_AFTER,
                     )
+                    .with_for_update(skip_locked=True)
                 )
             )
             reminders = []

@@ -31,6 +31,12 @@ Last updated: 2026-12-29
   Keycloak, a real browser. Missing: the complete suites.
 - Block 7, optional telemetry (`docs/dev/phase3-telemetry-design.md`): written, off by default. It has no
   receiver yet (`FERRYWAY_TELEMETRY_URL` empty), so it cannot be switched on: the owner decides.
+- **Complete suites, on ecaf236:** green: web 583, agent (Go), central on SQLite with real restic 1936,
+  OIDC with Dex, data path. Central on PostgreSQL 1933 with one failure, a real defect also in
+  0.2.0: the migration sweep did not lock the rows it changes (two reminders; a migration being
+  started could be cancelled by the expiry). Fixed starting from two failing tests; the migration
+  flow tests pass again on both databases. The whole PostgreSQL suite was not run again.
+  Running: the tests with real Docker and the whole end-to-end run.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
