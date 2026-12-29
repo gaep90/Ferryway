@@ -7,7 +7,7 @@ from fastapi import HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.config import Settings
-from ferryway_central.db.engine import read_session
+from ferryway_central.db.engine import name_transactions, read_session
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -26,6 +26,8 @@ async def get_db(request: Request) -> AsyncIterator[AsyncSession]:
     (:func:`ferryway_central.db.engine.read_session`): a GET that has something to record opens
     a session of its own for it (:func:`write_session`)."""
     factory = get_runtime(request).session_factory
+    route = getattr(request.scope.get("route"), "path", "a request")
+    name_transactions(f"{request.method} {route}")
     async with read_session(factory) if request.method in READ_METHODS else factory() as session:
         yield session
 

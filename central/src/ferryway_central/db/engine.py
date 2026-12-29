@@ -44,12 +44,17 @@ would let the next transaction in while the lock is still taken, back to SQLite'
 release is therefore part of the dialect's ``do_commit`` and ``do_rollback``. The read-only
 deferred ``BEGIN`` does not queue.
 
+A write transaction open for longer than :data:`LONG_TRANSACTION_S` leaves a line in the log when
+it ends: whose it was (:func:`name_transactions`) and how its time divides between statements,
+the commit (an fsync, so the disk) and the rest (the caller's own work, or a busy event loop).
+
 Statement parameters are never put into exception messages (``hide_parameters``): they can be
 password hashes, encrypted secrets or token hashes, and errors end up in logs.
 """
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import sqlite3
 import threading
@@ -73,6 +78,7 @@ from sqlalchemy.util import await_only
 log = logging.getLogger(__name__)
 
 SQLITE_BUSY_TIMEOUT_MS = 5000
+LONG_TRANSACTION_S = 2.0
 SQLITE_READ_ONLY = "ferryway_sqlite_read_only"
 """Execution option: begin the transaction with a deferred ``BEGIN`` (reads only)."""
 
@@ -142,6 +148,38 @@ def _sqlite_connect(*args: Any, **kwargs: Any) -> Awaitable[aiosqlite.Connection
 
 _GATE_HELD = "ferryway_write_gate"
 """Key in a pooled connection's ``info``: the gate lock it holds, with that lock's loop."""
+_GATE_USE = "ferryway_write_gate_use"
+"""Key in a pooled connection's ``info``: the :class:`_Use` of the transaction it runs."""
+
+
+class _Use:
+    """Whose write transaction holds the gate, since when, and where its time goes."""
+
+    def __init__(self, who: str) -> None:
+        self.who = who
+        self.since = time.monotonic()
+        self.statements = 0.0
+        self.ending = 0.0
+        self.statement_since: float | None = None
+
+    def statement_done(self) -> None:
+        if self.statement_since is not None:
+            self.statements += time.monotonic() - self.statement_since
+            self.statement_since = None
+
+    def report(self) -> None:
+        self.statement_done()  # one that failed
+        total = time.monotonic() - self.since
+        if total >= LONG_TRANSACTION_S:
+            log.warning(
+                "a write transaction of %s stayed open for %.1f s: statements %.1f s, "
+                "commit %.1f s, the rest %.1f s",
+                self.who,
+                total,
+                self.statements,
+                self.ending,
+                max(0.0, total - self.statements - self.ending),
+            )
 
 
 class _WriteGate:
@@ -153,7 +191,7 @@ class _WriteGate:
             weakref.WeakKeyDictionary()
         )
         self._guard = threading.Lock()
-        self._holder: tuple[str, float] | None = None
+        self._holder: _Use | None = None
 
     def lock(self, loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
         with self._guard:
@@ -175,19 +213,18 @@ class _WriteGate:
             # As SQLite itself would answer after its busy timeout. That answer does not tell
             # who kept the database: a line in the log does.
             if self._holder is not None:
-                who, since = self._holder
                 log.warning(
                     "a write transaction waited %.1f s and gave up: the current one, of %s, "
                     "has been open for %.1f s",
                     timeout,
-                    who,
-                    time.monotonic() - since,
+                    self._holder.who,
+                    time.monotonic() - self._holder.since,
                 )
             raise exc.OperationalError(
                 "BEGIN IMMEDIATE", None, sqlite3.OperationalError("database is locked")
             ) from None
-        self._holder = (_task_name(), time.monotonic())
         info = conn.info
+        self._holder = info[_GATE_USE] = _Use(_task_name())
         info[_GATE_HELD] = (loop, lock)
         try:
             conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -196,15 +233,32 @@ class _WriteGate:
             raise
 
 
-def _task_name() -> str:
-    """The function the current task runs: a name in the code, no data."""
+_named: "contextvars.ContextVar[tuple[weakref.ref[asyncio.Task[Any]], str] | None]" = (
+    contextvars.ContextVar("ferryway_transaction_name", default=None)
+)
+
+
+def name_transactions(name: str) -> None:
+    """Name the write transactions of the current task in the log: a name in the code (a route's
+    template), never data. Tasks it starts keep their own names."""
     task = asyncio.current_task()
+    if task is not None:
+        _named.set((weakref.ref(task), name))
+
+
+def _task_name() -> str:
+    """The name given to the current task, else the function it runs: no data in either."""
+    task = asyncio.current_task()
+    named = _named.get()
+    if named is not None and task is not None and named[0]() is task:
+        return named[1]
     coro = task.get_coro() if task is not None else None
     return getattr(coro, "__qualname__", None) or "an unnamed task"
 
 
 def _release(info: dict[Any, Any]) -> None:
     """Release the gate held by the connection whose ``info`` this is, if any."""
+    use = info.pop(_GATE_USE, None)
     held = info.pop(_GATE_HELD, None)
     if held is None:
         return
@@ -217,6 +271,8 @@ def _release(info: dict[Any, Any]) -> None:
         lock.release()
     elif not loop.is_closed():  # a connection finalised outside its loop (garbage collected)
         loop.call_soon_threadsafe(lock.release)
+    if use is not None:
+        use.report()
 
 
 def _then_release(end: Callable[[Any], None]) -> Callable[[Any], None]:
@@ -224,12 +280,16 @@ def _then_release(end: Callable[[Any], None]) -> Callable[[Any], None]:
     the module doc)."""
 
     def run(dbapi_connection: Any) -> None:
+        start = time.monotonic()
         try:
             end(dbapi_connection)
         finally:
             # The dialect's own look at a new connection comes without ``info``: no gate there.
             with contextlib.suppress(NotImplementedError):
-                _release(dbapi_connection.info)
+                info = dbapi_connection.info
+                if (use := info.get(_GATE_USE)) is not None:
+                    use.ending = time.monotonic() - start
+                _release(info)
 
     return run
 
@@ -242,6 +302,16 @@ def _release_on_invalidate(
     _dbapi_connection: Any, record: ConnectionPoolEntry, _error: BaseException | None
 ) -> None:
     _release(record.info)
+
+
+def _statement_starts(conn: Connection, *_: Any) -> None:
+    if (use := conn.info.get(_GATE_USE)) is not None:
+        use.statement_since = time.monotonic()
+
+
+def _statement_ends(conn: Connection, *_: Any) -> None:
+    if (use := conn.info.get(_GATE_USE)) is not None:
+        use.statement_done()
 
 
 def _refuse_writes(
@@ -267,6 +337,8 @@ def create_engine(url: str, **kwargs: Any) -> AsyncEngine:
         event.listen(engine.sync_engine, "connect", _sqlite_on_connect)
         gate = _WriteGate()
         event.listen(engine.sync_engine, "begin", gate.begin)
+        event.listen(engine.sync_engine, "before_cursor_execute", _statement_starts)
+        event.listen(engine.sync_engine, "after_cursor_execute", _statement_ends)
         dialect: Any = engine.sync_engine.dialect  # this engine's own instance
         dialect.do_commit = _then_release(dialect.do_commit)
         dialect.do_rollback = _then_release(dialect.do_rollback)
