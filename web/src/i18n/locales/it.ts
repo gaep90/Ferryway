@@ -3460,6 +3460,7 @@ const it: MessageSchema = {
       no_testable_copy: "Questo stack non ha ancora una copia che si possa provare.",
       node_not_connected: "Il nodo del test non è collegato.",
       agent_outdated: "L'agente del nodo è troppo vecchio per il test di ripristino. Aggiornalo.",
+      destination_change_running: "Le copie di questo stack si stanno spostando su un'altra destinazione. Riprova quando ha finito.",
       test_open: "È già in corso un test di ripristino di questo stack.",
       node_unknown: "Questo nodo non può eseguire il test. Scegline un altro.",
       unavailable: "Il server si sta avviando. Riprova tra poco.",
@@ -3486,6 +3487,7 @@ const it: MessageSchema = {
     blocked: {
       no_stack: "Non c'è ancora uno stack da provare.",
       no_testable_copy: "Nessuno stack ha una copia che si possa provare.",
+      destination_change_running: "Ora non si può provare niente: delle copie si stanno spostando su un'altra destinazione.",
       node_not_connected: "Ora non si può provare niente: il nodo del test non è collegato.",
       agent_outdated: "Ora non si può provare niente: l'agente del nodo è troppo vecchio. Aggiornalo.",
     },

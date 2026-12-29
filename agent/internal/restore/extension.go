@@ -33,6 +33,9 @@ type Extension struct {
 	Finish func(res *agentv1.OperationResult, err error)
 	// Interrupted gives the result of an operation the agent did not finish (restart).
 	Interrupted func(res *agentv1.OperationResult)
+	// Revise corrects, at the agent's start, a stored result the central does not have yet; true
+	// when it changed it. nil: a stored result is final.
+	Revise func(res *agentv1.OperationResult) bool
 	// Secrets lists the values withheld from every log line of the operation.
 	Secrets func(op *agentv1.Operation) []string
 	// Acknowledged removes from the journaled result what only the central needed: the entry

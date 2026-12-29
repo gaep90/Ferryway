@@ -261,3 +261,18 @@ def test_a_running_copy_blocks_the_changes_and_can_be_cancelled(env: Env) -> Non
     assert env.client.get(t.url).json()["operation_id"] == str(op.id)
     assert env.client.get(f"/api/v1/operations/{op.id}").json()["can_cancel"] is True
     assert env.call(_get, env.runtime, StackSecondDestination, t.stack) is not None
+
+
+def test_a_former_second_destination_becomes_the_main_one_keeping_the_copies(env: Env) -> None:
+    t = Two(env)
+    t.choose()
+    there = t.copied()
+    assert env.client.delete(t.url).status_code == 200
+    body = {"destination_id": t.other["id"], "keep_copies": True}
+    r = env.client.put(f"/api/v1/stacks/{t.stack}/destination", json=body)
+    assert r.status_code == 200, r.text
+    # The copies of the main destination are never the copy of another one.
+    assert t.row(there).origin_copy_id is None and t.row(t.copy).origin_copy_id == there
+    third = create_destination(env, local_form(env.work / "nas3", name="nas-3"))
+    r = env.client.put(t.url, json={"destination_id": third["id"]})
+    assert r.status_code == 200 and r.json()["missing"] == 1, r.text

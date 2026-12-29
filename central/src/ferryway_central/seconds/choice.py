@@ -3,7 +3,7 @@ caller's transaction; the caller commits."""
 
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central.db.models import Operation, OperationStatus, Stack
@@ -162,37 +162,10 @@ async def promote(db: AsyncSession, stack_id: UUID, requested_by: str) -> Operat
         copies=kept,
         requested_by=requested_by,
     )
-    await _swap_origins(db, target.id)
+    await moves.swap_origins(db, target.id)
     main.destination_id = link.destination_id
     await db.delete(link)
     return op
-
-
-async def _swap_origins(db: AsyncSession, repository_id: UUID) -> None:
-    """The copies of the new main repository become the originals, and their counterparts
-    elsewhere the copies of them: a backup stays one line, and the old main destination can be
-    chosen as the second one later without copying everything again."""
-    rows = list(
-        await db.execute(
-            select(BackupCopy.id, BackupCopy.origin_copy_id).where(
-                BackupCopy.repository_id == repository_id, BackupCopy.origin_copy_id.is_not(None)
-            )
-        )
-    )
-    for new_id, old_id in rows:
-        await db.execute(
-            update(BackupCopy)
-            .where(
-                (BackupCopy.id == old_id) | (BackupCopy.origin_copy_id == old_id),
-                BackupCopy.id != new_id,
-            )
-            .values(origin_copy_id=new_id)
-        )
-    await db.execute(
-        update(BackupCopy)
-        .where(BackupCopy.repository_id == repository_id)
-        .values(origin_copy_id=None)
-    )
 
 
 async def same_backup(db: AsyncSession, copy: BackupCopy) -> list[BackupCopy]:

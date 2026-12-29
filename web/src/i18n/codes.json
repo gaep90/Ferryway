@@ -339,6 +339,7 @@
   ],
   "api_errors_restore_tests": [
     "agent_outdated",
+    "destination_change_running",
     "no_testable_copy",
     "node_not_connected",
     "node_unknown",

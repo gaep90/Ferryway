@@ -49,6 +49,7 @@ func (s *Service) Register(e *restore.Executor) {
 		Run:         s.run,
 		Finish:      finish,
 		Interrupted: s.interrupted,
+		Revise:      s.revise,
 	})
 }
 
@@ -204,12 +205,31 @@ func failureOf(r *record) agentv1.AgentUpdateFailure {
 
 // interrupted ends the operation in the agent that is left: the new one, or the old one again.
 func (s *Service) interrupted(res *agentv1.OperationResult) {
+	r, own := s.left()
+	outcome(r, own, res)
+}
+
+// revise: the new agent stored its success at its start, but did not connect and the old one
+// is back.
+func (s *Service) revise(res *agentv1.OperationResult) bool {
+	r, own := s.left()
+	return revise(r, own, res)
+}
+
+// left returns the last update's record (nil: none or not readable) and this container's id.
+func (s *Service) left() (*record, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	r, err := loadRecord(s.Dir)
-	own := s.own(ctx)
+	if err != nil {
+		r = nil
+	}
+	return r, s.own(ctx)
+}
+
+func outcome(r *record, own string, res *agentv1.OperationResult) {
 	f, image := agentv1.AgentUpdateFailure_AGENT_UPDATE_FAILURE_INTERRUPTED, ""
-	if err == nil && r != nil && r.OperationID == res.GetOperationId() {
+	if r != nil && r.OperationID == res.GetOperationId() {
 		if r.NewID != "" && own == r.NewID {
 			f, image = agentv1.AgentUpdateFailure_AGENT_UPDATE_FAILURE_NONE, r.ImageID
 			res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED
@@ -222,6 +242,16 @@ func (s *Service) interrupted(res *agentv1.OperationResult) {
 	if f != agentv1.AgentUpdateFailure_AGENT_UPDATE_FAILURE_NONE {
 		res.Detail = code(f)
 	}
+}
+
+func revise(r *record, own string, res *agentv1.OperationResult) bool {
+	if res.GetOutcome() != agentv1.OperationOutcome_OPERATION_OUTCOME_SUCCEEDED || r == nil ||
+		r.OperationID != res.GetOperationId() || own == "" || own != r.OldID {
+		return false
+	}
+	res.Outcome = agentv1.OperationOutcome_OPERATION_OUTCOME_FAILED
+	outcome(r, own, res)
+	return true
 }
 
 func (s *Service) own(ctx context.Context) string {

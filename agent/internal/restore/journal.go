@@ -202,6 +202,11 @@ func (e *Executor) recoverJournal() {
 		e.log().Error("journal entry unreadable; kept for inspection", "file", b)
 	}
 	for _, en := range entries {
+		if x, ok := e.extension(en.Kind); ok && x.Revise != nil && en.Result != nil && !en.Reported {
+			if res, err := en.LoadResult(); err == nil && res != nil && x.Revise(res) {
+				e.journalFinish(en.Kind, res)
+			}
+		}
 		if en.IsBackup() || en.Result != nil || len(en.Hold) > 0 {
 			continue
 		}

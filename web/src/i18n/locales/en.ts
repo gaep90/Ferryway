@@ -3461,6 +3461,7 @@ const en = {
       no_testable_copy: "This stack has no copy that can be tested yet.",
       node_not_connected: "The node of the test is not connected.",
       agent_outdated: "The node's agent is too old for the restore test. Update it.",
+      destination_change_running: "The copies of this stack are being moved to another destination. Try again when it has finished.",
       test_open: "A restore test of this stack is already running.",
       node_unknown: "This node cannot run the test. Choose another one.",
       unavailable: "The server is starting. Try again shortly.",
@@ -3487,6 +3488,7 @@ const en = {
     blocked: {
       no_stack: "There is no stack to test yet.",
       no_testable_copy: "No stack has a copy that can be tested.",
+      destination_change_running: "Nothing can be tested now: copies are being moved to another destination.",
       node_not_connected: "Nothing can be tested now: the node of the test is not connected.",
       agent_outdated: "Nothing can be tested now: the node's agent is too old. Update it.",
     },

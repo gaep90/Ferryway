@@ -48,6 +48,7 @@ from ferryway_central.db.models_operations import (
 from ferryway_central.db.models_restoretest import RestoreTest, RestoreTestOutcome
 from ferryway_central.destinations.grants import USABLE
 from ferryway_central.maintenance import settings as ms
+from ferryway_central.moves import service as moves
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restores.children import FINAL, ChildLifecycle
 from ferryway_central.restores.model import TYPE_TEST
@@ -76,6 +77,7 @@ NO_COPY = "no_testable_copy"
 NODE_AWAY = "node_not_connected"
 OUTDATED = "agent_outdated"
 NO_STACK = "no_stack"
+MOVING = "destination_change_running"
 DIFFERENT = "different"
 """Failure: what was restored is not what the copy's manifest lists."""
 FAILURES = frozenset(
@@ -257,6 +259,8 @@ class RestoreTestService(ChildLifecycle):
         repo = await db.get(Repository, copy.repository_id) if copy else None
         if copy is None or repo is None or not items or repo.status not in USABLE:
             return NO_COPY
+        if await moves.open_change(db, stack.id) is not None:
+            return MOVING  # the snapshot the test would read may be gone when it runs
         node_id = await settings_store.get(db, ts.NODE_ID) or stack.node_id
         node = await db.get(Node, node_id)
         if (
@@ -297,7 +301,7 @@ class RestoreTestService(ChildLifecycle):
             if isinstance(found, Candidate):
                 return found
             reasons.add(found)
-        for reason in (OUTDATED, NODE_AWAY, NO_COPY):  # the one to act on first
+        for reason in (OUTDATED, NODE_AWAY, MOVING, NO_COPY):  # the one to act on first
             if reason in reasons:
                 return reason
         return NO_STACK
@@ -415,6 +419,7 @@ class RestoreTestService(ChildLifecycle):
                     NO_COPY: "this stack has no copy that can be tested",
                     NODE_AWAY: "the node of the test is not connected",
                     OUTDATED: "the agent of the node is too old for the restore test",
+                    MOVING: "a destination change of this stack is in progress",
                 }[found],
                 code=found,
             )
@@ -443,10 +448,16 @@ class RestoreTestService(ChildLifecycle):
             return RestoreTestOutcome.NOT_RUN, _one_of(NOT_RUN, op.failure_reason, "not_started")
         if str(result.get("detail") or "").startswith("interrupted"):
             return RestoreTestOutcome.NOT_RUN, AGENT_RESTARTED
+        copy = await db.get(BackupCopy, test.copy_id) if test.copy_id else None
         if op.status != OperationStatus.SUCCEEDED.value:
+            asked = op.params or {}
+            if copy is not None and (str(copy.repository_id), copy.data_snapshot_id) != (
+                asked.get("repository_id"),
+                asked.get("snapshot_id"),
+            ):  # moved to another destination before the test read it
+                return RestoreTestOutcome.NOT_RUN, COPY_GONE
             return RestoreTestOutcome.FAILED, _one_of(FAILURES, op.failure_reason, "failed")
         restored = [i for i in result.get("items") or [] if isinstance(i, dict)]
-        copy = await db.get(BackupCopy, test.copy_id) if test.copy_id else None
         if copy is None:  # kept while the test is open: only a removed stack or destination
             return RestoreTestOutcome.NOT_RUN, COPY_GONE
         test.files = sum(int(i.get("regular_files") or 0) for i in restored)

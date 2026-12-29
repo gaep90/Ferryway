@@ -367,18 +367,19 @@ async def update_agent(
     service = runtime.agent_updates
     if service is None:
         raise StackError("operations are not available", code="unavailable", status=503)
-    op = await service.request(db, node, admin.id)
-    op_id = op.id
-    await audit.record(
-        db,
-        action="node.update_agent",
-        actor=admin.id,
-        actor_name=admin.username,
-        target=node.name,
-        ip=client_ip(request),
-        detail={"version": service.version},
-    )
-    await db.commit()
+    async with service.starting:
+        op = await service.request(db, node, admin.id)
+        op_id = op.id
+        await audit.record(
+            db,
+            action="node.update_agent",
+            actor=admin.id,
+            actor_name=admin.username,
+            target=node.name,
+            ip=client_ip(request),
+            detail={"version": service.version},
+        )
+        await db.commit()
     service.kick_child(op_id)
     return AgentUpdateStarted(operation_id=op_id)
 

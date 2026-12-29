@@ -296,6 +296,16 @@ async def migration_context(db: AsyncSession, stack_id: UUID) -> MigrationContex
         if text:
             with contextlib.suppress(ValueError):
                 regular.add(UUID(str(text)))
+    if regular:
+        # The same copy on the stack's other destination has a row of its own; a promotion
+        # swaps which of the two is the original.
+        pair = select(BackupCopy.id, BackupCopy.origin_copy_id).where(
+            BackupCopy.stack_id == stack_id,
+            BackupCopy.origin_copy_id.is_not(None),
+            BackupCopy.id.in_(regular) | BackupCopy.origin_copy_id.in_(regular),
+        )
+        for copy_id, origin_id in (await db.execute(pair)).all():
+            regular.update(x for x in (copy_id, origin_id) if x is not None)
     refs = frozenset(
         await db.scalars(
             select(Component.key).where(
