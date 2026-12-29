@@ -99,3 +99,14 @@ def test_link_and_sign_in_with_dex(
                 json={"challenge_id": answer.json()["challenge_id"], "code": c.code(admin.secret)},
             )
             assert done.json()["user"]["oidc_linked"] is True, done.text
+
+        # No longer linked, the same account is a new user, with the name Dex gives.
+        gone = client.delete("/api/v1/auth/me/oidc", headers=step_up(c, admin.secret))
+        assert gone.status_code == 204, gone.text
+        with other_client(client) as browser:
+            browser.headers.update({**CSRF, "Origin": BASE_URL})
+            answer = browser.post(callback, json=leave(browser, "/api/v1/auth/oidc/start"))
+            assert answer.json()["purpose"] == "enrol", answer.text
+        created = [u for u in client.get("/api/v1/users").json() if u["username"] != ADMIN_NAME]
+        assert [(u["role"], u["has_password"]) for u in created] == [("observer", False)]
+        assert created[0]["username"] in ("user-example", "user@example.test"), created

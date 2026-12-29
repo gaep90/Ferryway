@@ -259,7 +259,7 @@ function unlink(u: User) {
                   <RotateCcw class="size-4" aria-hidden="true" />
                   {{ t("users.actions.reset") }}
                 </UiButton>
-                <UiButton v-if="u.oidc_linked" variant="secondary" size="sm" :data-testid="`unlink-${u.username}`" @click="unlink(u)">
+                <UiButton v-if="u.oidc_linked && u.has_password !== false" variant="secondary" size="sm" :data-testid="`unlink-${u.username}`" @click="unlink(u)">
                   <Unlink class="size-4" aria-hidden="true" />
                   {{ t("users.actions.unlink") }}
                 </UiButton>

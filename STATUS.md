@@ -27,7 +27,8 @@ Last updated: 2026-12-29
   real registry, an agent installed through Portainer, arm64. Missing: the complete suites.
 - Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens and OIDC sign-in written (central,
   web, manual). OIDC proven with a real Dex (`./dev py-test-oidc`). The choices of the design are
-  proposals; only existing users can sign in (asked to the owner on 29 Dec). Not tried: Authentik,
+  proposals. New users sign in too (owner, 29 Dec): created at the first sign-in, as observers and
+  without a password; a taken name is refused, never linked. Not tried: Authentik,
   Keycloak, a real browser. Missing: the complete suites.
 - Block 7, optional telemetry (`docs/dev/phase3-telemetry-design.md`): written, off by default. It has no
   receiver yet (`FERRYWAY_TELEMETRY_URL` empty), so it cannot be switched on: the owner decides.

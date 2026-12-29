@@ -40,6 +40,7 @@ async def _me(db: AsyncSession, user: User) -> MeOut:
         user,
         mfa_enrolled=await mfa.is_enrolled(db, user.id),
         oidc_linked=user.id in await oidc.linked_users(db),
+        has_password=await flow.password_hash(db, user.id) is not None,
     )
 
 

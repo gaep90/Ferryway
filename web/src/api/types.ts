@@ -19,6 +19,8 @@ export interface User {
   mfa_enrolled: boolean;
   /** Linked to an account of the OIDC provider (phase 3). */
   oidc_linked?: boolean;
+  /** False: created by an OIDC sign-in, the only way in for this user. */
+  has_password?: boolean;
 }
 
 /** The signed-in user. */
@@ -815,6 +817,8 @@ export interface OidcSettings {
   client_id: string;
   ca_pem: string | null;
   enabled: boolean;
+  /** The first sign-in of an unknown account creates its user, an observer. */
+  create_users: boolean;
 }
 
 /** What the central answers when the browser comes back from the provider. */

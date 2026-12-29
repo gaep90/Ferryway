@@ -10,8 +10,10 @@ an answer of the provider, a code or a token.
 import base64
 import hashlib
 import json
+import re
 import secrets
 import ssl
+import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -109,6 +111,30 @@ class Endpoints:
     authorization: str
     token: str
     basic_auth: bool
+    userinfo: str | None
+
+
+@dataclass(frozen=True, repr=False)
+class Identity:
+    """Who signed in at the provider."""
+
+    subject: str
+    claims: dict[str, Any]
+    access_token: str | None
+
+
+def username_from(claims: dict[str, Any]) -> str | None:
+    """The username of a new user, with only the characters Ferryway allows. A label, never a
+    proof of who they are (OpenID Connect Core 1.0, 5.7)."""
+    for claim in ("preferred_username", "email", "name"):
+        value = claims.get(claim)
+        if not isinstance(value, str):
+            continue
+        plain = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
+        found = re.sub(r"[^A-Za-z0-9._@-]+", "-", plain).lstrip("._@-")[:64].rstrip("-")
+        if found:
+            return found
+    return None
 
 
 class Client:
@@ -138,10 +164,12 @@ class Client:
     async def __aexit__(self, *_exc: object) -> None:
         await self._http.aclose()
 
-    async def _json(self, method: str, url: str, **kwargs: Any) -> tuple[int, dict[str, Any]]:
+    async def _json(
+        self, method: str, url: str, *, headers: dict[str, str] | None = None, **kwargs: Any
+    ) -> tuple[int, dict[str, Any]]:
         try:
             async with self._http.stream(
-                method, url, headers={"Accept": "application/json"}, **kwargs
+                method, url, headers={"Accept": "application/json", **(headers or {})}, **kwargs
             ) as answer:
                 body = b""
                 async for chunk in answer.aiter_bytes():
@@ -179,9 +207,27 @@ class Client:
             token=check_https(found.get("token_endpoint")),
             # Absent means client_secret_basic (Discovery 1.0, 3).
             basic_auth=not isinstance(methods, list) or "client_secret_basic" in methods,
+            userinfo=check_https(found["userinfo_endpoint"])
+            if found.get("userinfo_endpoint")
+            else None,
         )
 
-    async def subject(
+    async def username(self, endpoints: Endpoints, identity: Identity) -> str:
+        """Name for a new user: from the ID token, else from UserInfo, whose ``sub`` must be the
+        same (OpenID Connect Core 1.0, 5.3.2 and 5.4)."""
+        name = username_from(identity.claims)
+        if name is None and endpoints.userinfo and identity.access_token:
+            bearer = {"Authorization": f"Bearer {identity.access_token}"}
+            status, found = await self._json("GET", endpoints.userinfo, headers=bearer)
+            if status == 200 and found.get("sub") == identity.subject:
+                name = username_from(found)
+        if name is None:
+            raise OidcError(
+                "the provider gave no name for the new user", code="oidc_no_username", status=422
+            )
+        return name
+
+    async def identify(
         self,
         endpoints: Endpoints,
         attempt: Attempt,
@@ -190,8 +236,8 @@ class Client:
         client_secret: str,
         code: str,
         now: datetime,
-    ) -> str:
-        """Exchange ``code`` and return the checked ``sub`` of the ID token."""
+    ) -> Identity:
+        """Exchange ``code`` and check the ID token."""
         form = {
             "grant_type": "authorization_code",
             "code": code,
@@ -208,13 +254,11 @@ class Client:
             raise OidcError("the provider refused the sign-in", code="oidc_refused", status=401)
         if status != 200:
             raise _bad_answer()
-        return check_claims(
-            _claims(found.get("id_token")),
-            issuer=endpoints.issuer,
-            client_id=client_id,
-            nonce=attempt.nonce,
-            now=now,
+        claims, access = _claims(found.get("id_token")), found.get("access_token")
+        subject = check_claims(
+            claims, issuer=endpoints.issuer, client_id=client_id, nonce=attempt.nonce, now=now
         )
+        return Identity(subject, claims, access if isinstance(access, str) else None)
 
 
 def _claims(token: object) -> dict[str, Any]:
@@ -279,7 +323,7 @@ def begin(
     query = urlencode(
         {
             "response_type": "code",
-            "scope": "openid",
+            "scope": "openid profile email",
             "client_id": client_id,
             "redirect_uri": attempt.redirect_uri,
             "state": attempt.state,

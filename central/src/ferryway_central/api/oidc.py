@@ -11,9 +11,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ferryway_central import audit, clock
+from ferryway_central import audit, clock, settings_store
 from ferryway_central.api.schemas import Input
-from ferryway_central.auth import flow, oidc
+from ferryway_central.auth import accounts, flow, oidc
 from ferryway_central.auth.deps import (
     AdminUser,
     CurrentContext,
@@ -26,7 +26,14 @@ from ferryway_central.auth.deps import (
     require_step_up,
 )
 from ferryway_central.config import Settings
-from ferryway_central.db.models import ExternalIdentity, OidcProvider, Outcome, User
+from ferryway_central.db.models import (
+    ExternalIdentity,
+    Language,
+    OidcProvider,
+    Outcome,
+    Role,
+    User,
+)
 from ferryway_central.deps import get_keys, get_runtime, get_settings
 from ferryway_central.runtime import Runtime
 from ferryway_central.security import crypto
@@ -195,7 +202,7 @@ async def callback(
                 raise oidc.OidcError(
                     "the provider changed meanwhile; start again", code="oidc_expired", status=410
                 )
-            subject = await client.subject(
+            identity = await client.identify(
                 endpoints,
                 attempt,
                 client_id=row.client_id,
@@ -203,6 +210,11 @@ async def callback(
                 code=body.code,
                 now=now,
             )
+            user = await _linked_to(db, endpoints.issuer, identity.subject)
+            await db.commit()
+            name = None
+            if user is None and attempt.purpose == "login" and row.create_users:
+                name = await client.username(endpoints, identity)
     except oidc.OidcError as err:
         if err.code == "oidc_refused":
             runtime.login_limiter.add(ip)
@@ -213,13 +225,10 @@ async def callback(
     )
     key = oidc.provider_key(endpoints.issuer)
     if attempt.purpose == "link":
-        await _link(db, request, attempt, key, subject)
+        await _link(db, request, attempt, key, identity.subject)
         return CallbackOut(purpose="linked")
-    user = await db.scalar(
-        select(User)
-        .join(ExternalIdentity, ExternalIdentity.user_id == User.id)
-        .where(ExternalIdentity.provider == key, ExternalIdentity.subject == subject)
-    )
+    if name is not None:
+        user = await _create(db, request, name, key, identity.subject)
     if user is None:
         runtime.login_limiter.add(ip)
         await _refused(db, request, action, "oidc_not_linked")
@@ -236,6 +245,47 @@ async def callback(
     return CallbackOut(
         purpose=started.purpose.value, challenge_id=started.challenge_id, otpauth=started.otpauth
     )
+
+
+async def _linked_to(db: AsyncSession, issuer: str, subject: str) -> User | None:
+    found: User | None = await db.scalar(
+        select(User)
+        .join(ExternalIdentity, ExternalIdentity.user_id == User.id)
+        .where(
+            ExternalIdentity.provider == oidc.provider_key(issuer),
+            ExternalIdentity.subject == subject,
+        )
+    )
+    return found
+
+
+async def _create(
+    db: AsyncSession, request: Request, username: str, key: str, subject: str
+) -> User:
+    """The user of an external account seen for the first time: an observer without a password.
+    A taken name is refused, never linked: the provider's users may be able to choose theirs."""
+    language = Language(await settings_store.get(db, settings_store.LANGUAGE))
+    try:
+        user = await accounts.add_user(db, username=username, role=Role.OBSERVER, language=language)
+        db.add(ExternalIdentity(user_id=user.id, provider=key, subject=subject))
+        await db.flush()
+    except (accounts.AccountError, IntegrityError):
+        # Also two first sign-ins of the same account at once: the second starts again.
+        await db.rollback()
+        await _refused(db, request, "user.create", "oidc_username_taken")
+        raise oidc.OidcError(
+            "a user with this name already exists", code="oidc_username_taken", status=409
+        ) from None
+    await audit.record(
+        db,
+        action="user.create",
+        actor=audit.SYSTEM,
+        target=f"user:{user.id}",
+        ip=client_ip(request),
+        detail={"username": user.username, "role": user.role, "method": "oidc"},
+    )
+    await db.commit()
+    return user
 
 
 async def _link(
@@ -272,6 +322,12 @@ async def _link(
 
 
 async def _unlink(db: AsyncSession, request: Request, actor: User, target: UUID) -> None:
+    if await flow.password_hash(db, target) is None:
+        raise oidc.OidcError(
+            "this user has no password: the external account is their only sign-in",
+            code="oidc_only_sign_in",
+            status=409,
+        )
     await db.execute(delete(ExternalIdentity).where(ExternalIdentity.user_id == target))
     await audit.record(
         db,
@@ -318,6 +374,7 @@ class ProviderOut(BaseModel):
     client_id: str
     ca_pem: str | None
     enabled: bool
+    create_users: bool
 
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
@@ -331,6 +388,8 @@ class ProviderIn(Input):
     """null keeps the saved one, unless the issuer changes."""
     ca_pem: Annotated[str, Field(max_length=65536)] | None = None
     enabled: bool = True
+    create_users: bool = True
+    """The first sign-in of an unknown external account creates its user, an observer."""
 
 
 def _shown(row: OidcProvider) -> ProviderOut:
@@ -340,6 +399,7 @@ def _shown(row: OidcProvider) -> ProviderOut:
         client_id=row.client_id,
         ca_pem=row.ca_pem,
         enabled=row.enabled,
+        create_users=row.create_users,
     )
 
 
@@ -374,6 +434,7 @@ async def save_provider(
         row = OidcProvider(name=body.name, issuer=issuer, client_id=body.client_id)
     row.name, row.issuer, row.client_id = body.name, issuer, body.client_id
     row.ca_pem, row.enabled = ca_pem, body.enabled
+    row.create_users = body.create_users
     if body.client_secret is not None:
         crypto.seal(keys.db_secrets, row, "client_secret", body.client_secret.encode("utf-8"))
     db.add(row)
@@ -384,7 +445,11 @@ async def save_provider(
         actor=admin.id,
         actor_name=admin.username,
         ip=client_ip(request),
-        detail={"issuer": row.issuer, "enabled": row.enabled},
+        detail={
+            "issuer": row.issuer,
+            "enabled": row.enabled,
+            "create_users": row.create_users,
+        },
     )
     await db.commit()
     return _shown(row)

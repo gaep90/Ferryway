@@ -97,8 +97,18 @@ describe("settings", () => {
     wrapper.unmount();
   });
 
+  it("offers no unlinking to a user without a password", async () => {
+    mockApi({ "GET /auth/methods": { body: { oidc: "Example ID" } } } as Table);
+    const { wrapper } = await mountApp(OidcLink, { path: "/settings" });
+    useAuthStore().setUser({ ...ADMIN, oidc_linked: true, has_password: false });
+    await flushPromises();
+    expect(wrapper.get(id("oidc-link")).text()).toContain("no password");
+    expect(wrapper.find(id("oidc-link-action")).exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("saves the provider and never shows its secret", async () => {
-    const shown = { name: "Example ID", issuer: "https://id.example.test/", client_id: "ferryway", ca_pem: null, enabled: true };
+    const shown = { name: "Example ID", issuer: "https://id.example.test/", client_id: "ferryway", ca_pem: null, enabled: true, create_users: false };
     const api = mockApi({ "GET /settings/oidc": { body: null }, "PUT /settings/oidc": { body: shown } } as Table);
     const { wrapper } = await mountApp(OidcSettings);
     await flushPromises();
@@ -108,6 +118,7 @@ describe("settings", () => {
     await wrapper.get(id("oidc-issuer")).setValue("https://id.example.test/");
     await wrapper.get(id("oidc-client-id")).setValue("ferryway");
     await wrapper.get(id("oidc-client-secret")).setValue("test-only-secret");
+    await wrapper.get(id("oidc-create-users")).trigger("click");
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     await confirm();

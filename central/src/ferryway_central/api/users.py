@@ -37,7 +37,12 @@ async def _enrolled_ids(db: Db) -> set[UUID]:
 
 async def _out(db: Db, user: User) -> UserOut:
     linked = user.id in await oidc.linked_users(db)
-    return UserOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id), oidc_linked=linked)
+    return UserOut.of(
+        user,
+        mfa_enrolled=await mfa.is_enrolled(db, user.id),
+        oidc_linked=linked,
+        has_password=user.id in await accounts.with_password(db),
+    )
 
 
 async def _refused(
@@ -69,7 +74,16 @@ async def _refused(
 async def list_users(_user: CurrentUser, db: Db) -> list[UserOut]:
     enrolled, linked = await _enrolled_ids(db), await oidc.linked_users(db)
     users = await db.scalars(select(User).order_by(User.username_key))
-    return [UserOut.of(u, mfa_enrolled=u.id in enrolled, oidc_linked=u.id in linked) for u in users]
+    passwords = await accounts.with_password(db)
+    return [
+        UserOut.of(
+            u,
+            mfa_enrolled=u.id in enrolled,
+            oidc_linked=u.id in linked,
+            has_password=u.id in passwords,
+        )
+        for u in users
+    ]
 
 
 class UserIn(Input):
