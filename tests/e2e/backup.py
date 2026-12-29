@@ -1004,7 +1004,7 @@ def test_backup(
         if runs("restore-test"):
             # Phase 3; before mode 3 moves the stack away.
             restoretest.test_restore_test(ctx, c)
-        if runs("second-destination"):
+        if runs("second-destination", "recovery"):
             seconddest.test_second_destination(ctx, c)
         if runs("restore"):
             # Mode 3 moves the Compose stack off node C.

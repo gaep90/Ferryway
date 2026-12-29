@@ -36,7 +36,13 @@ Last updated: 2026-12-29
   0.2.0: the migration sweep did not lock the rows it changes (two reminders; a migration being
   started could be cancelled by the expiry). Fixed starting from two failing tests; the migration
   flow tests pass again on both databases. The whole PostgreSQL suite was not run again.
-  Running: the tests with real Docker and the whole end-to-end run.
+- **Real Docker, on 7e2e2c9:** green: the five agent suites, the interface in a browser, the upgrade
+  from 0.1.0. The whole end-to-end run stopped at the recovery and the upgrade from 0.2.0 at the
+  migration check: both tests expected what was true before phase 3 (one repository per stack,
+  agents that cannot migrate). Corrected; the recovery part and the upgrade from 0.2.0 are green.
+- **Review (29 Dec):** seven defects, none of security, each reproduced by a failing test and fixed.
+  The affected tests are green on SQLite and PostgreSQL with real restic; web 583; agent (Go).
+  Running on the result: central on PostgreSQL, agent update, the whole end-to-end run.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
