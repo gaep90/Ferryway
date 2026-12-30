@@ -280,7 +280,7 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
         titles = [r.json()["title"] for r in rx.requests]
         # Which stacks succeeded, failed and were skipped (specification, "riepilogo").
         assert (
-            "Round nightly-example finished in 60 s. Succeeded (3): app-example (42 s / 7 s). "
+            "Schedule nightly-example finished in 60 s. Succeeded (3): app-example (42 s / 7 s). "
             "Failed (1): db-example (30 s / 30 s), old-example (5 s / 0 s). "
             "Skipped (0): web-example (0 s / 0 s). Each stack: duration / downtime."
         ) in titles

@@ -22,6 +22,12 @@
 	auto_https off
 	servers {
 		protocols h1 h2
+		# With client certificates Caddy requires the TLS server name to match the Host header, so
+		# that a client cannot pass the checks of one site and reach another. There is one site
+		# here, with one policy, and clients name no server when they connect to an IP address
+		# (RFC 6066, section 3): the check would only refuse every node that uses one, with 421.
+		# https://caddyserver.com/docs/caddyfile/options#strict-sni-host
+		strict_sni_host insecure_off
 	}
 }
 

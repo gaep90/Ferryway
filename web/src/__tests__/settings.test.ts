@@ -1,15 +1,16 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/auth";
-import SettingsView from "@/views/SettingsView.vue";
+import PreferencesView from "@/views/PreferencesView.vue";
+import SecurityView from "@/views/SecurityView.vue";
 import { ADMIN, mockApi, mountApp } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("settings page", () => {
+describe("the pages of the signed-in user", () => {
   it("saves the language on the account and switches the interface", async () => {
     const api = mockApi({ "PATCH /auth/me": { body: { ...ADMIN, language: "it" } } });
-    const { wrapper: w } = await mountApp(SettingsView, { path: "/settings" });
+    const { wrapper: w } = await mountApp(PreferencesView, { path: "/account" });
     useAuthStore().setUser(ADMIN);
     await w.get('input[value="it"]').setValue(true);
     await w.get('[data-testid="language-save"]').element.closest("form")!.dispatchEvent(new Event("submit"));
@@ -30,7 +31,7 @@ describe("settings page", () => {
         body: { detail: "the current password is wrong", code: "current_password_wrong" },
       },
     });
-    const { wrapper: w } = await mountApp(SettingsView, { path: "/settings" });
+    const { wrapper: w } = await mountApp(SecurityView, { path: "/account/security" });
     useAuthStore().setUser(ADMIN);
     await flushPromises();
     const inputs = w.findAll('input[type="password"]');

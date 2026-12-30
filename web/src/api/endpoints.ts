@@ -69,7 +69,9 @@ export const setupApi = {
     request<SetupAdminResponse>("POST", "/setup/admin", { ...setupOpts(code), body: { username, password } }),
   confirmTotp: (code: string, totp: string) =>
     request<RecoveryCodesResponse>("POST", "/setup/admin/totp", { ...setupOpts(code), body: { code: totp } }),
-  createMasterKey: (code: string) => request<MasterKeyResponse>("POST", "/setup/master-key", setupOpts(code)),
+  /** `replace`: a new key in place of the one that waits for its check. */
+  createMasterKey: (code: string, replace = false) =>
+    request<MasterKeyResponse>("POST", "/setup/master-key", { ...setupOpts(code), body: { replace } }),
   confirmMasterKey: (code: string, groups: Record<string, string>) =>
     request<unknown>("POST", "/setup/master-key/confirm", { ...setupOpts(code), body: { groups } }),
   saveGlobals: (code: string, globals: SetupGlobals) =>

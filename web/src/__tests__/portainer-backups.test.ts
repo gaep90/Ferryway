@@ -13,7 +13,7 @@ import { KNOWN_TYPES, operationReasonKey, typeKey } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
 import { backupFailure, backupFileName, PORTAINER_BACKUP_FAILURES } from "@/lib/portainerBackups";
 import { useAuthStore } from "@/stores/auth";
-import SettingsView from "@/views/SettingsView.vue";
+import PortainerView from "@/views/PortainerView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER, type Reply, STEP_UP_REFUSED } from "./helpers";
 import { INSTANCE } from "./stack-fixtures";
 
@@ -82,7 +82,7 @@ async function show(
     "GET /portainer-backups/removed": { body: [] },
     ...opts.api,
   });
-  const ctx = await mountApp(SettingsView, { path: "/settings", locale: opts.locale ?? "en" });
+  const ctx = await mountApp(PortainerView, { path: "/portainer", locale: opts.locale ?? "en" });
   useAuthStore().setUser(opts.user ?? ADMIN);
   await flushPromises();
   return { w: ctx.wrapper, router: ctx.router, api };
@@ -191,7 +191,7 @@ describe("back up now", () => {
 });
 
 describe("settings", () => {
-  it("checks the values, then saves everything with one code", async () => {
+  it("checks the values, then saves everything without a code", async () => {
     const { w, api } = await show({ api: { [`PUT ${BASE}/backup-settings`]: [STEP_UP_REFUSED, { body: STATE.settings }] } });
     await click(w, "backup-settings");
     expect((get(w, "backup-time").element as HTMLInputElement).value).toBe("15:30");
@@ -211,19 +211,19 @@ describe("settings", () => {
     await get(w, "backup-day-4").trigger("change");
     await get(w, "backup-day-1").trigger("change");
     await submit(w, "backup-submit");
-    await code(w, "111111");
+    expect(has(w, "totp-input")).toBe(false);
     expect(has(w, "backup-saved")).toBe(false);
-    await code(w, "222222");
+    await submit(w, "stepup-submit"); // refused once, tried again
     const calls = api.find("PUT", `${BASE}/backup-settings`);
-    expect(calls.map((c) => c.headers["x-ferryway-totp"])).toEqual(["111111", "222222"]);
+    expect(calls.map((c) => c.headers["x-ferryway-totp"])).toEqual([undefined, undefined]);
     expect(calls[1]!.body).toEqual({ enabled: false, at: "13:05", weekdays: [1, 4], keep: { keep_last: 0, daily: 3, weekly: 4, monthly: 6, yearly: 0 } });
     expect(has(w, "backup-saved")).toBe(true);
     expect(has(w, "backup-form")).toBe(false);
     w.unmount();
   });
 
-  it("gives back what was typed when the code is not entered, and starts afresh after a cancel", async () => {
-    const { w, api } = await show();
+  it("gives back what was typed when the save fails, and starts afresh after a cancel", async () => {
+    const { w, api } = await show({ api: { [`PUT ${BASE}/backup-settings`]: { status: 422, body: { detail: [] } } } });
     await click(w, "backup-settings");
     await get(w, "backup-time").setValue("18:45");
     await submit(w, "backup-submit");
@@ -235,7 +235,7 @@ describe("settings", () => {
     await get(w, "backup-form").findAll("button").find((b) => b.text() === "Cancel")!.trigger("click");
     await click(w, "backup-settings");
     expect((get(w, "backup-time").element as HTMLInputElement).value).toBe("15:30");
-    expect(api.find("PUT", `${BASE}/backup-settings`)).toEqual([]);
+    expect(api.find("PUT", `${BASE}/backup-settings`)).toHaveLength(1);
     w.unmount();
   });
 
@@ -243,7 +243,6 @@ describe("settings", () => {
     const { w } = await show({ api: { [`PUT ${BASE}/backup-settings`]: { status: 422, body: { detail: [] } } } });
     await click(w, "backup-settings");
     await submit(w, "backup-submit");
-    await code(w, "111111");
     expect(w.text()).toContain((messages.en as unknown as { errors: { invalidInput: string } }).errors.invalidInput);
     w.unmount();
   });

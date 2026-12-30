@@ -260,12 +260,15 @@ class EnrollmentOut(BaseModel):
     agent_url: str
 
 
-@router.post("/enrollment", status_code=status.HTTP_201_CREATED, dependencies=ADMIN_STEP_UP)
+@router.post(
+    "/enrollment",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
+)
 async def create_enrollment(
     body: EnrollmentIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
 ) -> EnrollmentOut:
@@ -286,7 +289,6 @@ async def create_enrollment(
     except NodeError as err:
         await _refused(db, request, admin, "node.enrollment_create", None, err, name=body.name)
         raise
-    await step_up.spend(db)
     await audit.record(
         db,
         action="node.enrollment_create",
@@ -570,13 +572,14 @@ class PortainerEnrollmentOut(BaseModel):
 
 
 @router.post(
-    "/enrollment/portainer", status_code=status.HTTP_201_CREATED, dependencies=ADMIN_STEP_UP
+    "/enrollment/portainer",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
 )
 async def enroll_through_portainer(
     body: PortainerEnrollmentIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -637,7 +640,6 @@ async def enroll_through_portainer(
         raise
     new.row.portainer_instance_id = body.instance_id
     new.row.portainer_endpoint_id = body.endpoint_id
-    await step_up.spend(db)
     await audit.record(
         db,
         action=action,

@@ -139,7 +139,7 @@ describe("destinations page", () => {
     w.unmount();
   });
 
-  it("adds an SFTP destination: test, confirm the host key, step-up, and forgets the password", async () => {
+  it("adds an SFTP destination: test, confirm the host key, save without a code, and forgets the password", async () => {
     const created = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d3", name: "sftp-example", kind: "sftp" as const };
     const api = mockApi({
       "GET /destinations": [{ body: [] }, { body: [created] }],
@@ -179,15 +179,13 @@ describe("destinations page", () => {
     expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
     await w.get('[data-testid="dest-trust-key"]').setValue(true);
     await submit(w, "dest-submit");
-    // Step-up: refused once, then accepted.
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
-    expect(w.text()).toContain("The code was not accepted.");
-    await w.get('[data-testid="totp-input"]').setValue("654321");
+    // Saved at once; the first request is refused, then tried again.
+    expect(w.find('[data-testid="totp-input"]').exists()).toBe(false);
+    expect(w.get('[data-testid="stepup-submit"]').text()).toBe("Try again");
     await submit(w, "stepup-submit");
     const saves = api.find("POST", "/destinations");
     expect(saves).toHaveLength(2);
-    expect(saves[1]!.headers["x-ferryway-totp"]).toBe("654321");
+    expect(saves[1]!.headers["x-ferryway-totp"]).toBeUndefined();
     expect(saves[1]!.body).toEqual({
       name: "sftp-example",
       kind: "sftp",
@@ -663,7 +661,7 @@ describe("stack destination change with copies", () => {
   });
 });
 
-describe("destination form after the code dialog", () => {
+describe("destination form after a save", () => {
   const SFTP: Destination = {
     ...NAS,
     name: "sftp-example",
@@ -682,8 +680,6 @@ describe("destination form after the code dialog", () => {
     await w.get(`[data-testid="destination-edit-${NAS.name}"]`).trigger("click");
     await w.get('[data-testid="dest-name"]').setValue("other-example");
     await submit(w, "dest-submit");
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
     expect((w.get('[data-testid="dest-name"]').element as HTMLInputElement).value).toBe("other-example");
     expect(w.find('[data-testid="dest-form-error"]').exists()).toBe(true);
     w.unmount();
@@ -710,8 +706,6 @@ describe("destination form after the code dialog", () => {
     expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
     await w.get('[data-testid="dest-trust-key"]').setValue(true);
     await submit(w, "dest-submit");
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
     expect(api.find("PATCH", `/destinations/${SFTP.id}`)[0]!.body).toMatchObject({
       params: { host_keys: HOST_KEY },
       secrets: { password: PASSWORD },

@@ -20,8 +20,12 @@ const props = withDefaults(
     confirmLabel?: string;
     danger?: boolean;
     errorContext?: ErrorContext;
+    /** "code": asks a fresh code (deletions, secrets, access, migrations). "confirm": asks only to
+     * confirm. "run": nothing to ask, the request starts at once; the dialog shows its progress
+     * and, if it fails, why (owner decision of 30 Dec: no code to add or change settings). */
+    mode?: "code" | "confirm" | "run";
   }>(),
-  { confirmLabel: "", danger: false, errorContext: "generic" },
+  { confirmLabel: "", danger: false, errorContext: "generic", mode: "code" },
 );
 const emit = defineEmits<{ done: [] }>();
 const { t } = useI18n();
@@ -37,11 +41,12 @@ watch(open, (isOpen) => {
   codeError.value = "";
   actionError.value = "";
   if (!isOpen) busy.value = false;
+  else if (props.mode === "run") void submit();
 });
 
 async function submit() {
   actionError.value = "";
-  if (!isTotp(code.value)) {
+  if (props.mode === "code" && !isTotp(code.value)) {
     codeError.value = t("errors.codeFormat");
     return;
   }
@@ -53,7 +58,7 @@ async function submit() {
     emit("done");
   } catch (err) {
     code.value = "";
-    if (err instanceof StepUpError) codeError.value = t(errorKey(err));
+    if (err instanceof StepUpError && props.mode === "code") codeError.value = t(errorKey(err));
     else if (err instanceof ApiError && err.status === 401) open.value = false;
     else actionError.value = t(errorKey(err, props.errorContext));
   } finally {
@@ -63,20 +68,20 @@ async function submit() {
 </script>
 
 <template>
-  <UiDialog v-model:open="open" :title="t('stepUp.title')" :description="t('stepUp.intro')">
+  <UiDialog v-model:open="open" :title="mode === 'code' ? t('stepUp.title') : confirmLabel || t('stepUp.submit')" :description="mode === 'code' ? t('stepUp.intro') : ''">
     <form class="space-y-4" novalidate @submit.prevent="submit">
       <div
         class="flex items-start gap-2 rounded-lg border border-border bg-muted p-3 text-sm"
       >
         <ShieldCheck class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-        <span data-testid="stepup-summary">{{ summary }}</span>
+        <span class="whitespace-pre-line" data-testid="stepup-summary">{{ summary }}</span>
       </div>
       <UiAlert v-if="actionError" variant="error">{{ actionError }}</UiAlert>
-      <CodeField v-model="code" :label="t('stepUp.codeLabel')" :error="codeError" />
+      <CodeField v-if="mode === 'code'" v-model="code" :label="t('stepUp.codeLabel')" :error="codeError" />
       <div class="flex flex-wrap justify-end gap-2">
         <UiButton variant="secondary" @click="open = false">{{ t("common.cancel") }}</UiButton>
         <UiButton type="submit" :variant="danger ? 'danger' : 'primary'" :loading="busy" data-testid="stepup-submit">
-          {{ confirmLabel || t("stepUp.submit") }}
+          {{ mode === "run" && actionError ? t("common.retry") : confirmLabel || t("stepUp.submit") }}
         </UiButton>
       </div>
     </form>

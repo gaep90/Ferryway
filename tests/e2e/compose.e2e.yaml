@@ -12,19 +12,10 @@ services:
       internal:
         aliases: [central.example.test]
     # The folder of the "local" destination of the backup test (tests/e2e/backup.py), as the
-    # compose file's comment asks: bound in at the path entered for the destination.
+    # compose file's comment asks: bound in at the path entered for the destination. The image
+    # holds this folder with the app's owner, so the new volume can be written at once.
     volumes:
-      - backup:/srv/fw-e2e-backup
-    depends_on:
-      backup-owner:
-        condition: service_completed_successfully
-  # A new named volume belongs to root; the app runs as 10001 on a read-only file system.
-  backup-owner:
-    image: busybox:1.37.0
-    command: ["chown", "10001:10001", "/srv/fw-e2e-backup"]
-    volumes:
-      - backup:/srv/fw-e2e-backup
-    network_mode: none
+      - backup:/srv/ferryway-backup
   caddy:
     ports: !reset []
     networks:

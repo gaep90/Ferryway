@@ -78,6 +78,9 @@ class StatusOut(BaseModel):
     mode: Literal["setup", "ready"]
     step: wizard.Step | None
     confirm_groups: list[int] | None = None
+    agent_host: str | None = None
+    agent_port: int | None = None
+    """Proposed values of step ``globals``, from the environment."""
 
 
 @router.get("/status")
@@ -86,7 +89,13 @@ async def get_status(runtime: RuntimeDep, db: Db) -> StatusOut:
         return StatusOut(mode="ready", step=None)
     step = await wizard.status_step(db, runtime.settings)
     groups = await wizard.confirm_groups(db) if step is wizard.Step.MASTER_KEY_CONFIRM else None
-    return StatusOut(mode="setup", step=step, confirm_groups=groups)
+    return StatusOut(
+        mode="setup",
+        step=step,
+        confirm_groups=groups,
+        agent_host=runtime.settings.agent_host or None,
+        agent_port=runtime.settings.agent_port,
+    )
 
 
 class AdminIn(Input):
@@ -144,13 +153,21 @@ class MasterKeyOut(BaseModel):
     confirm_groups: list[int]
 
 
+class MasterKeyIn(Input):
+    replace: bool = False
+    """A new key in place of the one that waits for its check."""
+
+
 @router.post("/master-key", dependencies=[SetupCode])
-async def generate_master_key(request: Request, runtime: RuntimeDep, db: Db) -> MasterKeyOut:
+async def generate_master_key(
+    request: Request, runtime: RuntimeDep, db: Db, body: MasterKeyIn | None = None
+) -> MasterKeyOut:
+    replace = body is not None and body.replace
     created = await _audited(
         db,
         request,
         "setup.master_key",
-        lambda: wizard.generate_master_key(db, runtime, ip=client_ip(request)),
+        lambda: wizard.generate_master_key(db, runtime, ip=client_ip(request), replace=replace),
     )
     return MasterKeyOut(master_key=created.text, confirm_groups=created.confirm_groups)
 

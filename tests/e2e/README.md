@@ -84,8 +84,9 @@ mode 2 and P13 with and without Portainer) in about 15 minutes; `./dev e2e-ui` h
     engine (power loss) and starts it again, and a `containerd.pid` left in `/run` could name a
     live process and stop the engine from starting (observed with Engine 28.0.4).
 11. The local destination of the backup test is the named volume `<project>_backup`, bound in
-    the app at `/srv/fw-e2e-backup` (`compose.e2e.yaml`; a one-shot `backup-owner` container
-    gives it to uid 10001 first, since the app runs as that user on a read-only file system).
+    the app at `/srv/ferryway-backup` (`compose.e2e.yaml`). The image holds that folder with the
+    app's owner, so the volume can be written; the upgrade test starts from images without it and
+    adds a one-shot `backup-owner` container (`compose.e2e-old.yaml`).
 12. The rounds test runs a small HTTP listener in the runner (port 8099 on its address in the
     test network) as the rounds' heartbeat addresses; the app reaches it there.
 13. The restore test starts a third node engine (`bnode3`, node-example-e) as the arrival node

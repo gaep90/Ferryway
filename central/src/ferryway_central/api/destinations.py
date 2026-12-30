@@ -418,12 +418,16 @@ async def test_form(body: FormIn, db: Db, runtime: RuntimeDep) -> TestOut:
     return _test_out(await probe.probe(_tools(runtime), s))
 
 
-@router.post("/destinations", status_code=201, dependencies=ADMIN_STEP_UP, response_model=None)
+@router.post(
+    "/destinations",
+    status_code=201,
+    dependencies=[Depends(require_admin)],
+    response_model=None,
+)
 async def create_destination(
     body: DestinationIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -458,7 +462,6 @@ async def create_destination(
         await _refused(db, request, admin, "destination.create", None, err.code)
         raise
     db.add(row)
-    await step_up.spend(db)
     await _audit(
         db,
         request,
@@ -474,13 +477,16 @@ async def create_destination(
     return await _out(db, keys, runtime, row, admin)
 
 
-@router.patch("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP, response_model=None)
+@router.patch(
+    "/destinations/{destination_id}",
+    dependencies=[Depends(require_admin)],
+    response_model=None,
+)
 async def update_destination(
     destination_id: UUID,
     body: DestinationPatch,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -576,7 +582,6 @@ async def update_destination(
         row.last_error = None
     if result is not None:
         _record_test(row, result)
-    await step_up.spend(db)
     changed = sorted(f for f in given if f != "secrets")
     if body.secrets:
         changed.append("credentials")

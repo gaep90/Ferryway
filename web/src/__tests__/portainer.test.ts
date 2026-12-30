@@ -1,7 +1,7 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/auth";
-import SettingsView from "@/views/SettingsView.vue";
+import PortainerView from "@/views/PortainerView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER, STEP_UP_REFUSED } from "./helpers";
 import { ENVIRONMENTS, INSTANCE } from "./stack-fixtures";
 
@@ -19,7 +19,7 @@ const CERT = {
 const IPATH = `/portainer-instances/${INSTANCE.id}`;
 
 async function mountAs(user: typeof ADMIN | typeof OBSERVER, locale: "en" | "it" = "en") {
-  const ctx = await mountApp(SettingsView, { path: "/settings", locale });
+  const ctx = await mountApp(PortainerView, { path: "/portainer", locale });
   useAuthStore().setUser(user);
   await flushPromises();
   return ctx;
@@ -50,7 +50,7 @@ describe("settings: Portainer instances", () => {
     w.unmount();
   });
 
-  it("adds an instance with a trusted certificate after step-up, and forgets the key", async () => {
+  it("adds an instance with a trusted certificate, without a code, and forgets the key", async () => {
     const created = { ...INSTANCE, id: "0190a0b2-0000-7000-8000-0000000000e2", name: "portainer-new" };
     const api = mockApi({
       "GET /portainer-instances": [{ body: [] }, { body: [created] }],
@@ -83,14 +83,13 @@ describe("settings: Portainer instances", () => {
     await submitForm(w, "portainer-submit");
 
     expect(w.get('[data-testid="stepup-summary"]').text()).toContain("portainer-new");
-    // A refused code keeps the form for another try.
-    await confirmStepUp(w, "111111");
-    expect(w.text()).toContain("The code was not accepted");
-    await confirmStepUp(w, "222222");
+    // A refused request can be tried again.
+    expect(w.find('[data-testid="totp-input"]').exists()).toBe(false);
+    await submitForm(w, "stepup-submit");
 
     const posts = api.find("POST", "/portainer-instances");
     expect(posts).toHaveLength(2);
-    expect(posts[1]!.headers["x-ferryway-totp"]).toBe("222222");
+    expect(posts[1]!.headers["x-ferryway-totp"]).toBeUndefined();
     expect(posts[1]!.body).toEqual({
       name: "portainer-new",
       url: "https://portainer.example.test:9443",
@@ -120,7 +119,6 @@ describe("settings: Portainer instances", () => {
     await w.get('[data-testid="portainer-url"]').setValue("https://portainer.example.test");
     await w.get('[data-testid="portainer-key"]').setValue(KEY);
     await submitForm(w, "portainer-submit");
-    await confirmStepUp(w, "123456");
     expect(w.text()).toContain("Portainer did not answer");
     w.findAll("button").find((b) => b.text() === "Cancel")!.trigger("click");
     await flushPromises();
@@ -141,7 +139,6 @@ describe("settings: Portainer instances", () => {
     expect(w.text()).toContain("This address uses plain HTTP");
     await w.get('[data-testid="portainer-allow-http"]').setValue(true);
     await submitForm(w, "portainer-submit");
-    await confirmStepUp(w, "123456");
     expect(api.find("POST", "/portainer-instances")[0]!.body).toMatchObject({ url: "http://192.0.2.10:9000", allow_http: true });
     w.unmount();
   });
@@ -157,7 +154,6 @@ describe("settings: Portainer instances", () => {
     expect((w.get('[data-testid="keep-pinned"]').element as HTMLInputElement).checked).toBe(true);
     await w.get('[data-testid="portainer-name"]').setValue("portainer-main");
     await submitForm(w, "portainer-submit");
-    await confirmStepUp(w, "123456");
     const body = api.find("PATCH", IPATH)[0]!.body as Record<string, unknown>;
     expect(body).toEqual({ name: "portainer-main", url: INSTANCE.url, allow_http: false });
     expect(w.get('[data-testid="portainer-success"]').text()).toBe("portainer-main aggiornata.");

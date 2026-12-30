@@ -66,6 +66,7 @@ const SAME_IN_ITALIAN: Record<string, string> = {
   "maintenance.repositories.columns.repository": TERM,
   "maintenance.unknown.columns.repository": TERM,
   "activity.types.backup": TERM,
+  "nav.portainer": TERM,
   "backup.settings.title": TERM,
   "activity.log.title": TERM,
   "maintenance.activity.types.prune": `${TERM} (restic's command, as in the other Italian texts: "il prune")`,

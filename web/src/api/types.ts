@@ -60,6 +60,9 @@ export interface SetupStatus {
   step?: SetupStepName | string | number | null;
   /** Group numbers (1-based) to retype; set only at step master_key_confirm. */
   confirm_groups?: number[] | null;
+  /** Proposed address and port for the agents. */
+  agent_host?: string | null;
+  agent_port?: number | null;
 }
 
 export interface SetupAdminResponse {

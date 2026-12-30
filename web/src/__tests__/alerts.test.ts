@@ -247,7 +247,7 @@ describe("AlertsView", () => {
     expect(api.find("POST", `/alerts/${OPEN.id}/close`)).toHaveLength(1);
     await openTab(wrapper, "closed");
     expect(wrapper.get('[data-testid="alert-title"]').text()).toBe(
-      "Round nightly-example finished in 95 s. Succeeded (1): app-example (60 s / 12 s). Failed (1): db-example (20 s / 20 s). Skipped (1): web-example (0 s / 0 s). Each stack: duration / downtime.",
+      "Schedule nightly-example finished in 95 s. Succeeded (1): app-example (60 s / 12 s). Failed (1): db-example (20 s / 20 s). Skipped (1): web-example (0 s / 0 s). Each stack: duration / downtime.",
     );
     expect(wrapper.find('[data-testid="close-alert"]').exists()).toBe(false);
   });

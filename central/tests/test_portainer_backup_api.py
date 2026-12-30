@@ -165,9 +165,7 @@ def test_settings(env: Env) -> None:
     )
     assert len(env.rows(select(PortainerBackupSettings))) == 1  # made with the instance
     url = f"{env.base}/backup-settings"
-    r = env.client.put(url, json=SETTINGS)
-    assert r.status_code == 403 and r.headers.get("X-Ferryway-Step-Up") == "required"
-    r = env.client.put(url, json=SETTINGS, headers=env.up())
+    r = env.client.put(url, json=SETTINGS)  # no code needed
     assert r.status_code == 200 and r.json() == {**SETTINGS, "weekdays": [0, 2, 6]}
     assert env.backups()["settings"] == r.json()
     for wrong in (

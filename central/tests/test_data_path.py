@@ -190,13 +190,13 @@ def _node_files(node: EnrolledNode, directory: Path) -> Path:
 
 
 @contextlib.contextmanager
-def caddy_route(env: Env) -> Iterator[Route]:
+def caddy_route(env: Env, host: str = "localhost") -> Iterator[Route]:
     """Agent port app on a real port, and Caddy with the deploy Caddyfile in front of it."""
     runtime = env.runtime
 
     async def use_local_host() -> None:
         async with runtime.session_factory() as db:
-            await settings_store.set_value(db, settings_store.AGENT_HOST, "localhost")
+            await settings_store.set_value(db, settings_store.AGENT_HOST, host)
             await db.commit()
         await agent_endpoint.refresh(runtime)
 
@@ -285,16 +285,41 @@ def restic(
     )
 
 
-def raw(route: Route, node_pem: Path | None, method: str, path: str, body: bytes = b"") -> int:
+def raw(
+    route: Route,
+    node_pem: Path | None,
+    method: str,
+    path: str,
+    body: bytes = b"",
+    host: str = "localhost",
+) -> int:
     ctx = ssl.create_default_context(cafile=str(route.ca))
     if node_pem is not None:
         ctx.load_cert_chain(str(node_pem))
-    conn = http.client.HTTPSConnection("localhost", route.port, context=ctx, timeout=30)
+    conn = http.client.HTTPSConnection(host, route.port, context=ctx, timeout=30)
     try:
         conn.request(method, path, body=body or None)
         return conn.getresponse().status
     finally:
         conn.close()
+
+
+def test_nodes_may_reach_the_agent_port_by_ip_address(env: Env) -> None:
+    """The setup wizard takes an IP address as the "address for agents". TLS clients name no
+    server for an IP address, and Caddy answers 421 to that on a port with client certificates
+    unless told otherwise: no agent could enrol."""
+    node = add_node(env.client, env.agent, env.c, env.admin, "node-a")
+    pem = _node_files(node, env.work / "node")
+    ip = "127.0.0.1"
+    repo = f"/repo/{UUID(int=1)}/{UUID(int=2)}/config"
+    body = json.dumps({"token": "x" * 43, "csr_pem": "none"}).encode()
+    with caddy_route(env, ip) as route:
+        assert raw(route, None, "POST", "/agent/v1/enroll", body, host=ip) == 401
+        # The client certificate still decides, as with a name.
+        assert raw(route, None, "GET", "/agent/v1/channel", host=ip) == 403
+        assert raw(route, None, "GET", repo, host=ip) == 403
+        assert raw(route, pem, "GET", "/other", host=ip) == 404
+        assert raw(route, pem, "GET", repo, host=ip) == 403  # known node, no operation
 
 
 def test_route_p8_p9_p3_through_caddy(env: Env) -> None:

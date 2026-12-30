@@ -1,5 +1,6 @@
 """Setup wizard API: code, step order, master key shown once, restart resumes."""
 
+import contextlib
 import logging
 import stat
 from pathlib import Path
@@ -62,9 +63,11 @@ def test_setup_code_logged_once_at_warning(
 
 def test_happy_path(settings: Settings, caplog: pytest.LogCaptureFixture, c: Clock) -> None:
     with running(settings, caplog) as (client, code):
-        assert status(client) == {"mode": "setup", "step": "admin", "confirm_groups": None}
+        st = status(client)
+        assert (st["mode"], st["step"], st["confirm_groups"]) == ("setup", "admin", None)
         admin = complete_setup(client, code, c)
-        assert status(client) == {"mode": "ready", "step": None, "confirm_groups": None}
+        # The proposed address belongs to the wizard: nothing of it once setup is finished.
+        assert set(status(client).values()) == {"ready", None}
         assert len(admin.recovery_codes) == 10
         # Every setup call now refuses, the setup code included.
         r = client.post("/api/v1/setup/finish", headers=sc(code))
@@ -219,7 +222,13 @@ def test_master_key_shown_once(
         shown_again = key in again.text
         assert not shown_again
         st = status(client)
-        assert st == {"mode": "setup", "step": "master_key_confirm", "confirm_groups": groups}
+        assert st == {
+            "mode": "setup",
+            "step": "master_key_confirm",
+            "confirm_groups": groups,
+            "agent_host": None,
+            "agent_port": 8443,
+        }
         parts = key.split("-")
         wrong = {str(i): "ZZZZ" if parts[i - 1] != "ZZZZ" else "YYYY" for i in groups}
         r = client.post(
@@ -237,6 +246,57 @@ def test_master_key_shown_once(
         assert status(client)["step"] == "globals"
 
 
+def test_master_key_regenerated_before_the_check(
+    settings: Settings, caplog: pytest.LogCaptureFixture, c: Clock
+) -> None:
+    url = "/api/v1/setup/master-key"
+    with running(settings, caplog) as (client, code):
+        wizard_admin(client, code, c)
+        # Nothing to replace yet.
+        r = client.post(url, json={"replace": True}, headers=sc(code))
+        assert r.status_code == 409 and r.json()["code"] == "wrong_step"
+        old = client.post(url, headers=sc(code)).json()
+        r = client.post(url, json={"replace": True}, headers=sc(code))
+        assert r.status_code == 200
+        new = r.json()
+        changed = new["master_key"] != old["master_key"]
+        assert changed
+        assert [p.name for p in settings.key_file.parent.glob("master.key*")] == ["master.key"]
+        parts = old["master_key"].split("-")
+        body = {"groups": {str(i): parts[i - 1] for i in new["confirm_groups"]}}
+        assert client.post(f"{url}/confirm", json=body, headers=sc(code)).status_code == 422
+        confirm_key(client, code, new["master_key"], new["confirm_groups"])
+        # Past the check the key is final.
+        r = client.post(url, json={"replace": True}, headers=sc(code))
+        assert r.status_code == 409 and r.json()["code"] == "wrong_step"
+    with running(settings, caplog) as (client, code):
+        assert status(client)["step"] == "globals"
+
+
+def test_master_key_replacement_not_saved_keeps_the_old_key(
+    settings: Settings,
+    caplog: pytest.LogCaptureFixture,
+    c: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "/api/v1/setup/master-key"
+    with running(settings, caplog) as (client, code):
+        wizard_admin(client, code, c)
+        old = client.post(url, headers=sc(code)).json()
+        before = settings.key_file.read_bytes()
+
+        def refuse(*_args: object) -> None:
+            raise OSError("no space left")
+
+        with monkeypatch.context() as m:
+            m.setattr(keys, "write_master_key_file", refuse)
+            with contextlib.suppress(OSError):
+                client.post(url, json={"replace": True}, headers=sc(code))
+        kept = settings.key_file.read_bytes() == before
+        assert kept
+        confirm_key(client, code, old["master_key"], old["confirm_groups"])
+
+
 def test_master_key_file_already_present(
     settings: Settings, caplog: pytest.LogCaptureFixture, c: Clock
 ) -> None:
@@ -246,6 +306,15 @@ def test_master_key_file_already_present(
         r = client.post("/api/v1/setup/master-key", headers=sc(code))
         assert r.status_code == 409
         assert "never shown again" in r.json()["detail"]
+
+
+def test_agent_address_proposed_from_the_environment(
+    settings: Settings, caplog: pytest.LogCaptureFixture
+) -> None:
+    given = settings.model_copy(update={"agent_host": "agents.example.test", "agent_port": 443})
+    with running(given, caplog) as (client, _code):
+        st = status(client)
+        assert (st["agent_host"], st["agent_port"]) == ("agents.example.test", 443)
 
 
 def test_globals_validation(settings: Settings, caplog: pytest.LogCaptureFixture, c: Clock) -> None:

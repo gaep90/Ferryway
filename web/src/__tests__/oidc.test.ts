@@ -86,7 +86,7 @@ describe("settings", () => {
       "GET /auth/methods": { body: { oidc: "Example ID" } },
       "POST /auth/me/oidc": { body: { url: URL_OUT } },
     } as Table);
-    const { wrapper } = await mountApp(OidcLink, { path: "/settings" });
+    const { wrapper } = await mountApp(OidcLink, { path: "/account/security" });
     useAuthStore().setUser(ADMIN);
     await flushPromises();
     await wrapper.get(id("oidc-link-action")).trigger("click");
@@ -99,7 +99,7 @@ describe("settings", () => {
 
   it("offers no unlinking to a user without a password", async () => {
     mockApi({ "GET /auth/methods": { body: { oidc: "Example ID" } } } as Table);
-    const { wrapper } = await mountApp(OidcLink, { path: "/settings" });
+    const { wrapper } = await mountApp(OidcLink, { path: "/account/security" });
     useAuthStore().setUser({ ...ADMIN, oidc_linked: true, has_password: false });
     await flushPromises();
     expect(wrapper.get(id("oidc-link")).text()).toContain("no password");

@@ -13,11 +13,9 @@ from ferryway_central.auth.deps import (
     AdminUser,
     CurrentUser,
     Db,
-    StepUpCode,
     client_ip,
     require_admin,
     require_ready,
-    require_step_up,
 )
 
 router = APIRouter(
@@ -62,9 +60,9 @@ async def get_node_settings(_user: CurrentUser, db: Db) -> NodeSettings:
     return await _current(db)
 
 
-@router.patch("", dependencies=[Depends(require_admin), Depends(require_step_up)])
+@router.patch("", dependencies=[Depends(require_admin)])
 async def update_node_settings(
-    body: NodeSettingsPatch, request: Request, admin: AdminUser, step_up: StepUpCode, db: Db
+    body: NodeSettingsPatch, request: Request, admin: AdminUser, db: Db
 ) -> NodeSettings:
     changes = body.model_dump(exclude_none=True)
     if not changes:
@@ -77,7 +75,6 @@ async def update_node_settings(
         await settings_store.set_value(db, settings_store.AGENT_IMAGE, body.agent_image)
     if body.agent_auto_update is not None:
         await settings_store.set_value(db, settings_store.AGENT_AUTO_UPDATE, body.agent_auto_update)
-    await step_up.spend(db)
     await audit.record(
         db,
         action="settings.nodes",

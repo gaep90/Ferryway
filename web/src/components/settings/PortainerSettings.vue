@@ -540,6 +540,7 @@ function onDeleteTyped(typed: string) {
 
     <StepUpDialog
       v-model:open="stepUp.open"
+      :mode="stepUp.danger ? 'code' : 'run'"
       :summary="stepUp.summary"
       :action="stepUp.action"
       :confirm-label="stepUp.confirmLabel"

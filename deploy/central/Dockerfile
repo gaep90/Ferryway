@@ -43,7 +43,8 @@ RUN test -f /usr/share/zoneinfo/Europe/Rome \
       --shell /usr/sbin/nologin ferryway \
  && install -d -o 10001 -g 10001 -m 0700 /data \
  && install -d -o 10001 -g 10001 -m 0755 /run/ferryway/rclone \
- && install -d -o 10001 -g 10001 -m 0700 /cache/restic
+ && install -d -o 10001 -g 10001 -m 0700 /cache/restic \
+ && install -d -o 10001 -g 10001 -m 0700 /srv/ferryway-backup
 # restic and rclone (versions fixed for phase 1, owner decision of 10 Dec), copied from their
 # official images at the paths used by the stage 5 checks. rclone serves each destination
 # (append-only) and is spawned by restic for the central's own maintenance.
@@ -83,6 +84,7 @@ USER 10001:10001
 # /run/ferryway/rclone: unix sockets of the rclone processes, shared with the internal proxy.
 # /cache/restic: restic's cache for maintenance. Both are volumes in compose.yaml; the
 # directories exist here so that a new named volume starts with the right owner.
+# /srv/ferryway-backup: the same for a volume used as a local destination (docs/install.md).
 VOLUME /data
 # Only the web interface: 8081 (agent endpoints) must never be published (it is meant for the
 # internal proxy alone, see compose.yaml), so it is not declared here and "docker run -P"

@@ -185,12 +185,11 @@ async def _name_free(db: Db, name: str, own: UUID | None) -> None:
         raise PortainerError("another instance has this name", code="name_taken", status=409)
 
 
-@router.post("", status_code=201, dependencies=ADMIN_STEP_UP)
+@router.post("", status_code=201, dependencies=[Depends(require_admin)])
 async def create_instance(
     body: InstanceIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     sync: Sync,
@@ -227,7 +226,6 @@ async def create_instance(
         raise
     await db.flush()
     await backup.ensure_settings(db, row.id)
-    await step_up.spend(db)
     await audit.record(
         db,
         action="portainer.create",
@@ -242,13 +240,12 @@ async def create_instance(
     return InstanceOut.of(row)
 
 
-@router.patch("/{instance_id}", dependencies=ADMIN_STEP_UP)
+@router.patch("/{instance_id}", dependencies=[Depends(require_admin)])
 async def update_instance(
     instance_id: UUID,
     body: InstancePatch,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     sync: Sync,
@@ -302,7 +299,6 @@ async def update_instance(
     row.last_error = None
     if body.api_key is not None:
         crypto.seal(keys.db_secrets, row, "api_key", settings.api_key.encode("utf-8"))
-    await step_up.spend(db)
     await audit.record(
         db,
         action="portainer.update",

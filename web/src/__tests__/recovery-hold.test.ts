@@ -34,7 +34,7 @@ describe("recovery hold notice", () => {
     });
     const { wrapper: w } = await mountShell(ADMIN);
     const notice = w.get('[data-testid="recovery-hold"]');
-    expect(notice.text()).toContain("Rounds and clean-up suspended after a recovery");
+    expect(notice.text()).toContain("Schedules and clean-up suspended after a recovery");
     expect(notice.text()).toContain("Restores remain possible");
     expect(api.find("GET", "/recovery/hold")).toHaveLength(1);
 
@@ -69,7 +69,7 @@ describe("recovery hold notice", () => {
     document.body.replaceChildren();
     mockApi({ "GET /alerts/summary": { body: { unread: 0, open: 0 } }, "GET /recovery/hold": { body: HELD } });
     const { wrapper: it } = await mountShell(ADMIN, "it");
-    expect(it.get('[data-testid="recovery-hold"]').text()).toContain("Giri e pulizia sospesi dopo un recupero");
+    expect(it.get('[data-testid="recovery-hold"]').text()).toContain("Pianificazioni e pulizia sospese dopo un recupero");
     expect(it.get('[data-testid="recovery-hold-confirm"]').text()).toBe("Il vecchio centrale è spento");
   });
 });

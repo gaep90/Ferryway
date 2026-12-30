@@ -7,12 +7,34 @@ import UiButton from "./ui/UiButton.vue";
 const props = withDefaults(defineProps<{ text: string; label?: string }>(), { label: "" });
 const { t } = useI18n();
 const state = ref<"idle" | "copied" | "failed">("idle");
+const root = ref<HTMLElement | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
+
+/** Over plain HTTP the page has no clipboard API: the older command copies what is selected in a
+ * field. The field is put beside the button, so it can take the focus inside a dialog too. */
+function copySelected(): boolean {
+  const before = document.activeElement;
+  const field = document.createElement("textarea");
+  field.value = props.text;
+  field.readOnly = true;
+  field.setAttribute("aria-hidden", "true");
+  field.className = "fixed top-0 left-0 size-px opacity-0";
+  (root.value ?? document.body).appendChild(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    return document.execCommand("copy");
+  } finally {
+    field.value = "";
+    field.remove();
+    if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+  }
+}
 
 async function copy() {
   try {
-    if (!navigator.clipboard) throw new Error("clipboard unavailable");
-    await navigator.clipboard.writeText(props.text);
+    if (navigator.clipboard) await navigator.clipboard.writeText(props.text);
+    else if (!copySelected()) throw new Error("copy refused");
     state.value = "copied";
   } catch {
     state.value = "failed";
@@ -23,7 +45,7 @@ async function copy() {
 </script>
 
 <template>
-  <div class="inline-flex flex-col items-start gap-1">
+  <div ref="root" class="inline-flex flex-col items-start gap-1">
     <UiButton variant="secondary" size="sm" @click="copy">
       <Check v-if="state === 'copied'" class="size-4" aria-hidden="true" />
       <Copy v-else class="size-4" aria-hidden="true" />

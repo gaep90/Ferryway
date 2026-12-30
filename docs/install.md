@@ -93,7 +93,7 @@ the repository for the Compose file. Choose the version, with no `latest`, so th
 always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.1
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```
@@ -142,6 +142,7 @@ service. Everything else is set in the web interface and stored in the database.
 | `FERRYWAY_DATA_DIR` | `/data` | Data directory (the `data` volume). |
 | `FERRYWAY_DATABASE_URL` | SQLite file `ferryway.sqlite` in the data directory | Database URL. `sqlite://`, `postgres://` and `postgresql://` URLs are accepted. It may contain a password: keep it out of shared files. |
 | `FERRYWAY_MASTER_KEY_FILE` | `master.key` in the data directory | Path of the master key file. The central refuses to start if the file is readable by group or others. |
+| `FERRYWAY_AGENT_HOST`, `FERRYWAY_AGENT_PORT` | empty, `8443` | Address and port the setup wizard proposes for the agents. Without a host it proposes the address open in the browser. |
 | `FERRYWAY_WEB_DIR` | set by the image | Built web interface served by the central. Leave the image's value. |
 | `FERRYWAY_COOKIE_SECURE` | `true` | Marks the session cookie `Secure`. Leave it on; `false` is only for tests without HTTPS. |
 
@@ -195,7 +196,9 @@ The examples below shorten this to `docker compose ...`.
 A destination of type **Local folder or NFS** is a path inside the `app` container. Bind the
 folder in, as in the example above, before you add the destination. For an NFS share, mount it
 on the host first and bind the mount point. The app runs as user and group `10001`, so that user
-must be able to write the folder. SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the
+must be able to write the folder: `chown 10001:10001 /srv/ferryway-backup` on the host. A named
+volume mounted at `/srv/ferryway-backup` needs no `chown` (from 0.3.1): Docker gives a new volume the owner
+that folder has in the image. SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the
 central connects to them itself.
 
 ## Reverse proxy for the web interface
@@ -266,8 +269,9 @@ continues from the same step once the setup code is entered again.
 The master key is 256 random bits, shown as 13 groups of 4 letters and digits. Every secret
 Ferryway stores and every backup is protected with keys derived from it.
 
-- **It is shown once.** Copy it into a password manager or write it on paper kept somewhere safe,
-  outside Ferryway and away from the central machine.
+- **It is shown once.** Copy it into a password manager, download it as a text file or write it on paper
+  kept somewhere safe, outside Ferryway and away from the central machine. The file holds the key in
+  clear: do not leave it among your downloads.
 - The wizard then asks you to type back two of its groups from your saved copy.
 - Without the master key and without the central, nobody can read the backups, including you.
   With the master key and access to one destination, everything can be rebuilt: see
@@ -343,16 +347,17 @@ If something goes wrong:
 On hosts managed by Portainer, the central can create the agent container through the Portainer
 API instead of showing a command.
 
-1. Register the Portainer instance in **Settings → Portainer → Add instance**: a name, the
+1. Register the Portainer instance on the **Portainer** page, **Add instance**: a name, the
    address with `https://` and port (for example `https://portainer.example.test:9443`) and the
    API key of a Portainer administrator (in Portainer: My account, Access tokens). Choose how
    Ferryway checks Portainer's certificate: a public authority, your own authority, or **Trust
-   the certificate Portainer presents** after comparing its fingerprint. Saving asks for a fresh
-   code. The key is stored encrypted and never shown again.
-2. Open **Nodes → Add node**, choose **Through Portainer**, the instance and an environment.
+   the certificate Portainer presents** after comparing its fingerprint. The key is stored
+   encrypted and never shown again.
+2. Open **Nodes → Add node**: **Through Portainer** is already selected. Choose the instance and
+   an environment; its name is proposed as the name of the node.
    Only Docker environments (API or socket, or Portainer Agent) that are up and not already a
    node are listed; Edge and Kubernetes environments are not supported.
-3. Click **Install agent** and confirm with a fresh code. Portainer pulls the agent image on that
+3. Click **Install agent**, read what will be created on the host and confirm. Portainer pulls the agent image on that
    environment and starts the container with the same settings as the command above, so the
    image must be in a registry that environment can reach.
 
@@ -395,7 +400,7 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 From one version to the next, 0.1.0 included:
 
-1. **Back up first.** Make sure the last catalog copy is recent (**Settings → Catalog copy →
+1. **Back up first.** Make sure the last catalog copy is recent (**Data protection → Catalog copy →
    Copy now**). With PostgreSQL, take a dump of the database.
 2. **Update the central first.** Check out the new version of the repository, change the version
    in `FERRYWAY_CENTRAL_IMAGE` (or run `./dev images` if you build them), then

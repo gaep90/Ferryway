@@ -150,12 +150,12 @@ def test_enrollment_response_and_command(
     assert r.status_code == 422 and r.json()["code"] == "name_invalid"
 
 
-def test_enrollment_needs_admin_and_step_up(
+def test_enrollment_needs_admin_but_no_code(
     env: tuple[TestClient, TestClient, Admin], c: Clock
 ) -> None:
     client, _agent, admin = env
     r = client.post("/api/v1/nodes/enrollment", json={"name": "node-example"})
-    assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
+    assert r.status_code == 201, r.text
     r = client.post(
         "/api/v1/users",
         json={"username": OBSERVER, "password": OBSERVER_PASSWORD, "role": "observer"},

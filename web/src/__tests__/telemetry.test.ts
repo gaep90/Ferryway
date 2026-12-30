@@ -17,20 +17,20 @@ afterEach(() => {
 });
 
 async function open(state: object) {
-  const api = mockApi({ "GET /settings/telemetry": { body: state } } as Parameters<typeof mockApi>[0]);
+  const api = mockApi({ "GET /settings/telemetry": { body: state }, "PUT /settings/telemetry": { body: { ...state, enabled: true } } } as Parameters<typeof mockApi>[0]);
   const { wrapper } = await mountApp(TelemetrySettings);
   await flushPromises();
   return { api, wrapper };
 }
 
 describe("telemetry settings", () => {
-  it("is off, shows the whole message and asks for a code before switching on", async () => {
+  it("is off, shows the whole message and is switched on without a code", async () => {
     const { api, wrapper } = await open(STATE);
     expect(JSON.parse(wrapper.get(id("telemetry-message")).text())).toEqual(STATE.message);
     await wrapper.get(id("telemetry-enabled")).trigger("click");
     await flushPromises();
-    expect(document.querySelector(id("totp-input"))).not.toBeNull();
-    expect(api.calls.every((c) => c.method === "GET")).toBe(true);
+    expect(document.querySelector(id("totp-input"))).toBeNull();
+    expect(api.calls.filter((c) => c.method === "PUT").map((c) => c.body)).toEqual([{ enabled: true }]);
     wrapper.unmount();
   });
 

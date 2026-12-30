@@ -216,7 +216,11 @@ async def apply_result(
         flags["warnings"].extend(w for w in extra if w not in flags["warnings"])
     if drift not in {d.value for d in DefinitionDrift}:
         drift = DefinitionDrift.UNKNOWN.value
-    if single or not read_files:
+    if snap.portainer_stack_id is not None:
+        # Matched after this read was sent: Portainer keeps the files, so what the agent looked
+        # for on the node says nothing about them.
+        compose = None
+    if single or not read_files or snap.portainer_stack_id is not None:
         drift = DefinitionDrift.NOT_APPLICABLE.value
 
     portainer: dict[str, Any] | None = None
@@ -258,7 +262,7 @@ async def apply_result(
     else:
         source = DefinitionSource.DOCKER.value
     new_bundle = bundles.make(compose, portainer, docker)
-    return await store.save_definition(
+    status = await store.save_definition(
         runtime,
         op_id=op_id,
         node_id=node_id,
@@ -270,6 +274,20 @@ async def apply_result(
         compose_version=clean_text(result.compose_version, 64),
         signature=snap.op_params.get("signature"),
     )
+    await _read_again_if_matched_meanwhile(runtime, snap)
+    return status
+
+
+async def _read_again_if_matched_meanwhile(runtime: Runtime, snap: _Snapshot) -> None:
+    """The matching asks for a new read when it changes, but gets the one that was open: the
+    stack would keep a definition from the wrong source until its containers change."""
+    if runtime.portainer is None:
+        return
+    async with read_session(runtime.session_factory) as db:
+        stack = await db.get(Stack, snap.stack_id)
+        now = stack.portainer_stack_id if stack is not None else snap.portainer_stack_id
+    if now != snap.portainer_stack_id:
+        runtime.portainer.reread_soon([snap.stack_id])
 
 
 def _failure_detail(outcome: int, detail: str) -> str:

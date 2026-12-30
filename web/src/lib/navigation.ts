@@ -1,15 +1,17 @@
 import {
   Activity,
   ArrowRightLeft,
+  Anchor,
   Bell,
   CalendarClock,
   HardDrive,
+  Radio,
   RotateCcw,
   Layers,
   LayoutDashboard,
   ScrollText,
   Server,
-  Settings,
+  ShieldCheck,
   Users,
 } from "@lucide/vue";
 import type { Component } from "vue";
@@ -49,6 +51,7 @@ export const NAV: readonly NavGroup[] = [
     label: "nav.groups.infrastructure",
     items: [
       { name: "nodes", label: "nav.nodes", icon: Server, prefix: true },
+      { name: "portainer", label: "nav.portainer", icon: Anchor, prefix: true },
       { name: "destinations", label: "nav.destinations", icon: HardDrive, prefix: true },
     ],
   },
@@ -57,8 +60,9 @@ export const NAV: readonly NavGroup[] = [
     items: [
       { name: "alerts", label: "nav.alerts", icon: Bell, prefix: true },
       { name: "users", label: "nav.users", icon: Users, prefix: true },
+      { name: "protection", label: "nav.protection", icon: ShieldCheck, prefix: true },
       { name: "audit", label: "nav.audit", icon: ScrollText, prefix: true },
-      { name: "settings", label: "nav.settings", icon: Settings, prefix: true },
+      { name: "telemetry", label: "nav.telemetry", icon: Radio, prefix: true },
     ],
   },
 ];

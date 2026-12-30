@@ -412,5 +412,5 @@ watch(stepUpOpen, (isOpen) => {
     </form>
   </UiDialog>
 
-  <StepUpDialog v-model:open="stepUpOpen" :summary="summary" :action="save" :confirm-label="t('destinations.form.save')" />
+  <StepUpDialog v-model:open="stepUpOpen" mode="run" :summary="summary" :action="save" :confirm-label="t('destinations.form.save')" />
 </template>

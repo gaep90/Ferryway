@@ -78,7 +78,7 @@ from stage4 import check_no_leak, install_compose, run_inventory
 
 STEP_UP = "X-Ferryway-Totp"
 RESTIC_IMAGE = "restic/restic:0.20.0"  # same pin as ./dev (py-test-data, go-integration-backup)
-BACKUP_DIR = "/srv/fw-e2e-backup"  # folder of the local destination inside the app container
+BACKUP_DIR = "/srv/ferryway-backup"  # folder of the local destination inside the app container
 ROOT = "ferryway"  # destination root folder
 BAPP = "fw-e2e-bapp"
 BAPP_DIR = "/srv/fw-e2e/bapp"

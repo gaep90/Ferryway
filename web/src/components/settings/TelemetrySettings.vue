@@ -86,6 +86,7 @@ async function save(code: string) {
     </template>
     <StepUpDialog
       v-model:open="asking"
+      mode="run"
       :summary="t(wanted ? 'settings.telemetry.summaryOn' : 'settings.telemetry.summaryOff')"
       :action="save"
       :confirm-label="t('common.save')"

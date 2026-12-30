@@ -2,6 +2,15 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## 0.3.1
+
+- **Fixed:** with an IP address as the "address for agents" no agent could enrol; it worked only with a
+  host name. The correction is in `deploy/central/Caddyfile`: update that file too, then recreate the
+  `caddy` container.
+- A named volume mounted at `/srv/ferryway-backup` works as a local destination without a `chown`.
+- **Download the master key** as a text file, in the setup wizard.
+- **Fixed:** the copy buttons did not work when the interface was opened over plain HTTP.
+
 ## 0.3.0
 
 - **Automatic restore test:** once a month Ferryway restores the latest copy of the stack tested

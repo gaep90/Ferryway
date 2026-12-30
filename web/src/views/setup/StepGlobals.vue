@@ -12,7 +12,7 @@ import { isAgentHost } from "@/lib/policy";
 import { browserZone, timeZones } from "@/lib/schedules";
 import { useSetupError } from "./useSetupError";
 
-const props = defineProps<{ setupCode: string }>();
+const props = defineProps<{ setupCode: string; agentHost: string | null; agentPort: number | null }>();
 const emit = defineEmits<{ next: []; codeRejected: [] }>();
 const { t } = useI18n();
 const { locale } = useLocale();
@@ -22,9 +22,15 @@ const { error, handle } = useSetupError(() => emit("codeRejected"));
 const zones = [...new Set(["UTC", ...timeZones()])].map((z) => ({ value: z, label: z }));
 const localZone = browserZone() ?? "UTC";
 
+/** The address in the browser reaches this central; a loopback one means nothing to other nodes. */
+function browserHost(): string {
+  const host = window.location.hostname.replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "::1" || host.startsWith("127.") ? "" : host;
+}
+
 const form = reactive({
-  host: "",
-  port: "",
+  host: props.agentHost ?? browserHost(),
+  port: String(props.agentPort ?? 8443),
   timezone: zones.some((z) => z.value === localZone) ? localZone : "UTC",
   language: locale.value as string,
 });

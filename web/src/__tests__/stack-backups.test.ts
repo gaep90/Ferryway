@@ -226,7 +226,7 @@ describe("stack page: backups", () => {
     });
     const { wrapper: w } = await openBackups(OBSERVER);
     const section = w.get('[data-testid="stack-schedules"]');
-    expect(section.text()).toContain("Rounds");
+    expect(section.text()).toContain("Schedules");
     expect(section.text()).toContain("nightly-example");
     expect(section.text()).toContain("position 2");
     w.unmount();

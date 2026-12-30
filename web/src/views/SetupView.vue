@@ -215,7 +215,12 @@ function stepState(s: WizardStep): "done" | "current" | "upcoming" {
           @next="go('globals')"
           @code-rejected="onCodeRejected"
         />
-        <StepGlobals v-else-if="step === 'globals'" :setup-code="setupCode" @next="go('finish')" @code-rejected="onCodeRejected" />
+        <StepGlobals
+          v-else-if="step === 'globals'"
+          :setup-code="setupCode"
+          :agent-host="setup.status?.agent_host ?? null"
+          :agent-port="setup.status?.agent_port ?? null"
+          @next="go('finish')" @code-rejected="onCodeRejected" />
         <StepFinish
           v-else
           :setup-code="setupCode"

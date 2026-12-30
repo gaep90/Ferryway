@@ -129,9 +129,11 @@ nor in `docker logs`, nor in `docker diff` (see
 Vue 3, served by the central, using the same public API as scripts, in English and Italian.
 Built: setup wizard (new installation or restore of an existing one), sign-in with TOTP,
 Overview, Nodes, Stacks and stack pages (components, include/exclude choices, definitions,
-copies, rounds, retention, restores), Rounds, Activity, Restore wizard and progress, Migration
-wizard and progress, Destinations,
-Alerts and channels, Users, Audit log, Settings (Portainer included).
+copies, schedules, retention, restores), Schedules, Activity, Restore wizard and progress,
+Migration wizard and progress, Portainer, Destinations, Alerts and channels, Users and access
+(single sign-on and API tokens included), Data protection (catalog copy, maintenance, restore
+tests), Audit log, Telemetry. Preferences and Security of the signed-in user are in the menu of
+their name.
 
 ## The three flows
 

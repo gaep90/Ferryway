@@ -82,8 +82,9 @@ def test_sends_only_when_on_and_only_what_is_shown(env: tuple[TestClient, Admin]
     assert not sweep() and not sweep(timedelta(days=400))
     assert outside.got == []
 
-    assert client.put(URL, json={"enabled": True}, headers=CSRF).status_code == 403  # no code
-    shown = switch(client, c, admin, True)
+    r = client.put(URL, json={"enabled": True}, headers=CSRF)  # no code needed
+    assert r.status_code == 200, r.text
+    shown = r.json()
     assert set(shown["message"]) == {
         "format",
         "installation",

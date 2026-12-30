@@ -4,6 +4,8 @@ import { onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { oidcApi, usersApi } from "@/api/endpoints";
 import type { Language, Role, User } from "@/api/types";
+import ApiTokenSettings from "@/components/settings/ApiTokenSettings.vue";
+import OidcSettings from "@/components/settings/OidcSettings.vue";
 import RoleBadge from "@/components/RoleBadge.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
@@ -190,7 +192,7 @@ function unlink(u: User) {
   <section class="space-y-5">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold">{{ t("users.title") }}</h1>
+        <h1 class="text-2xl font-semibold">{{ t("nav.users") }}</h1>
         <p class="mt-1 text-sm text-muted-foreground">
           {{ auth.isAdmin ? t("users.intro") : t("users.readOnly") }}
         </p>
@@ -331,5 +333,10 @@ function unlink(u: User) {
       :error-context="stepUp.context"
       @done="onStepUpDone"
     />
+
+    <template v-if="auth.isAdmin">
+      <OidcSettings class="max-w-3xl" />
+      <ApiTokenSettings class="max-w-3xl" />
+    </template>
   </section>
 </template>

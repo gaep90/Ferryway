@@ -72,13 +72,12 @@ describe("agent update settings", () => {
     return { api, wrapper };
   }
 
-  it("is switched off with a code", async () => {
+  it("is switched off at once", async () => {
     const { api, wrapper } = await settings(true);
     await wrapper.get(id("agent-update-enabled")).trigger("click");
     await flushPromises();
-    expect(api.calls.some((c) => c.method === "PATCH")).toBe(false); // not before the code
-    const input = document.querySelector<HTMLInputElement>(id("totp-input"));
-    expect(input).not.toBeNull();
+    expect(document.querySelector(id("totp-input"))).toBeNull();
+    expect(api.calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([{ agent_auto_update: false }]);
     wrapper.unmount();
   });
 

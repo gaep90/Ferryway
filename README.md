@@ -133,7 +133,7 @@ Compose plugin. Images are published for amd64 and arm64:
 
 ```sh
 git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.1
 docker compose -f deploy/central/compose.yaml up -d --no-build
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 ```

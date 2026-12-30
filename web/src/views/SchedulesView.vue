@@ -17,7 +17,7 @@ import { type PollRun, usePolling } from "@/lib/polling";
 import { browserZone, daysText, formatInZone, runLook, SCHEDULES_POLL_MS, scheduleErrorKey } from "@/lib/schedules";
 import { useAuthStore } from "@/stores/auth";
 
-/** The Rounds page (specification, "Giri"): list, editor, "run now", settings. */
+/** The Rounds page (specification, "Pianificazioni"): list, editor, "run now", settings. */
 const { t } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();

@@ -96,6 +96,12 @@ async function tick(ms: number) {
   await flushPromises();
 }
 
+/** The dialog that asks to confirm without a code. */
+async function confirmPlain(w: VueWrapper) {
+  expect(w.text()).not.toContain("6-digit code");
+  await submitForm(w, "stepup-submit");
+}
+
 describe("nodes page", () => {
   it("shows state as text and icon, versions, outdated agents, clock skew and last contact, in Italian", async () => {
     mockApi({ "GET /nodes": { body: [CONNECTED, LOST, REVOKED] } });
@@ -175,7 +181,7 @@ describe("nodes page", () => {
     w.unmount();
   });
 
-  it("adds a node: step-up, command with copy button and countdown, then the agent connects", async () => {
+  it("adds a node without a code: command with copy button and countdown, then the agent connects", async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     const api = mockApi({
@@ -189,18 +195,16 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     const portainer = w.get('[data-testid="method-portainer"]');
     expect(portainer.get("input").attributes("disabled")).toBeDefined();
-    expect(portainer.text()).toContain("Register a Portainer instance in Settings first");
+    expect(portainer.text()).toContain("Connect a Portainer instance first");
 
     await submitForm(w, "node-add-submit");
     expect(w.text()).toContain("This field is required.");
     await w.get('[data-testid="node-name"]').setValue("  node-example ");
     await submitForm(w, "node-add-submit");
-    expect(w.get('[data-testid="stepup-summary"]').text()).toContain("node-example");
-    await confirmStepUp(w, "123456");
 
     const post = api.find("POST", "/nodes/enrollment")[0]!;
     expect(post.body).toEqual({ name: "node-example" });
-    expect(post.headers["x-ferryway-totp"]).toBe("123456");
+    expect(post.headers["x-ferryway-totp"]).toBeUndefined();
 
     expect(w.get('[data-testid="command-text"]').text()).toBe(ENROLLMENT.command);
     expect(w.get('[data-testid="enrol-countdown"]').text()).toContain("15:00");
@@ -266,9 +270,9 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     await flushPromises();
     const portainer = w.get('[data-testid="method-portainer"] input');
+    // Portainer is the first choice when an instance is registered.
     expect(portainer.attributes("disabled")).toBeUndefined();
-    await portainer.setValue(true);
-    await flushPromises();
+    expect((portainer.element as HTMLInputElement).checked).toBe(true);
 
     // Only "agent-free": "local" is already a node, "agent-down" is down, "edge-site" and "kube"
     // are not supported, "clone" shares its engine ID.
@@ -276,15 +280,17 @@ describe("nodes page", () => {
     expect(options).toEqual(["agent-free"]);
     expect(w.text()).toContain("Compaiono solo gli ambienti Docker attivi");
 
+    expect((w.get('[data-testid="node-name"]').element as HTMLInputElement).value).toBe("agent-free");
     await w.get('[data-testid="node-name"]').setValue("node-portainer");
     await submitForm(w, "node-add-submit");
-    expect(w.get('[data-testid="stepup-summary"]').text()).toBe(
-      "Installare tramite Portainer l'agente del nodo node-portainer nell'ambiente agent-free di portainer-example.",
-    );
-    await confirmStepUp(w, "123456");
+    const summary = w.get('[data-testid="stepup-summary"]').text();
+    for (const part of ["nell'ambiente agent-free di portainer-example", "node-portainer", "ferryway-agent-state", "socket di Docker"])
+      expect(summary).toContain(part);
+    expect(api.find("POST", "/nodes/enrollment/portainer")).toHaveLength(0);
+    await confirmPlain(w);
     const post = api.find("POST", "/nodes/enrollment/portainer")[0]!;
     expect(post.body).toEqual({ name: "node-portainer", instance_id: INSTANCE.id, endpoint_id: 2 });
-    expect(post.headers["x-ferryway-totp"]).toBe("123456");
+    expect(post.headers["x-ferryway-totp"]).toBeUndefined();
     expect(api.find("POST", "/nodes/enrollment")).toHaveLength(0);
 
     const panel = w.get('[data-testid="portainer-install-panel"]');
@@ -311,7 +317,7 @@ describe("nodes page", () => {
     await flushPromises();
     await w.get('[data-testid="node-name"]').setValue("node-portainer");
     await submitForm(w, "node-add-submit");
-    await confirmStepUp(w, "123456");
+    await confirmPlain(w);
     expect(w.find('[data-testid="install-slow"]').exists()).toBe(false);
     await tick(2 * 60_000);
     expect(w.get('[data-testid="install-slow"]').text()).toContain("open the container ferryway-agent");
@@ -332,7 +338,7 @@ describe("nodes page", () => {
     await flushPromises();
     await w.get('[data-testid="node-name"]').setValue("node-portainer");
     await submitForm(w, "node-add-submit");
-    await confirmStepUp(w, "123456");
+    await confirmPlain(w);
     expect(w.text()).toContain("A container named ferryway-agent already exists in this environment");
     w.unmount();
   });
@@ -409,7 +415,6 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     await w.get('[data-testid="node-name"]').setValue("node-example");
     await submitForm(w, "node-add-submit");
-    await confirmStepUp(w, "123456");
     await tick(15 * 60_000);
     expect(w.find('[data-testid="enrol-expired"]').exists()).toBe(true);
     expect(w.find('[data-testid="command-text"]').exists()).toBe(false);
@@ -447,7 +452,6 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     await w.get('[data-testid="node-name"]').setValue("node-example");
     await submitForm(w, "node-add-submit");
-    await confirmStepUp(w, "123456");
     expect(w.text()).toContain("Finish the setup of Ferryway");
     expect(w.text()).not.toContain("already exists");
     w.unmount();
@@ -462,7 +466,6 @@ describe("nodes page", () => {
     await w.get('[data-testid="node-add"]').trigger("click");
     await w.get('[data-testid="node-name"]').setValue("node-example");
     await submitForm(w, "node-add-submit");
-    await confirmStepUp(w, "123456");
     expect(w.text()).toContain("A node with this name already exists");
     w.unmount();
   });

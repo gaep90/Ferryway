@@ -215,7 +215,7 @@ describe("stack page: definition state and roles", () => {
     const drift = w.get('[data-testid="drift-explanation"]');
     expect(drift.get('[data-testid="drift"]').text()).toBe("Definizione spostata");
     expect(drift.get('[data-testid="drift-todo"]').text()).toContain("dalla nuova cartella");
-    expect(drift.get('[data-flag="portainer_hint"]').text()).toContain("Registra l'istanza di Portainer");
+    expect(drift.get('[data-flag="portainer_hint"]').text()).toContain("Registra l'istanza nella pagina Portainer");
     w.unmount();
   });
 

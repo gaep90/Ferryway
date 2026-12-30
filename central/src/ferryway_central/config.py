@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     """Comma-separated addresses or networks (CIDR) of reverse proxies whose
     ``X-Forwarded-For`` / ``X-Forwarded-Proto`` headers are believed. Client addresses (audit
     log, per-address limits) come from there; set it to the proxy's address or network."""
+    agent_host: str = ""
+    agent_port: int = 8443
+    """Address and published port nodes use to reach this central: what the setup wizard proposes
+    (an empty host: the address in the browser). The saved settings count afterwards."""
     telemetry_url: str = ""
     """Receiver of the optional telemetry (``https``); empty: it cannot be switched on."""
     web_dir: Path | None = None

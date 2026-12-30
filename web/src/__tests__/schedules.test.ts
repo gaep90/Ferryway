@@ -115,7 +115,7 @@ describe("rounds list", () => {
 
     await w.get(`[data-testid="schedule-run-${SID}"]`).trigger("click");
     await flushPromises();
-    expect(w.text()).toContain("The 2 stacks of this round are backed up now.");
+    expect(w.text()).toContain("The 2 stacks of this schedule are backed up now.");
     await w.get('[data-testid="schedule-run-confirm"]').trigger("click");
     await flushPromises();
     expect(mock.find("POST", `/schedules/${SID}/run`)).toHaveLength(1);
@@ -242,7 +242,7 @@ describe("round editor", () => {
     await w.get('input[data-testid="editor-name"], [data-testid="editor-name"] input').setValue("other-name");
     await w.get('[data-testid="schedule-editor"]').trigger("submit");
     await flushPromises();
-    expect(w.get('[data-testid="editor-error"]').text()).toBe("Another round has this name.");
+    expect(w.get('[data-testid="editor-error"]').text()).toBe("Another schedule has this name.");
     expect(mock.find("PATCH", `/schedules/${SID}`)[0]!.body).toEqual({ name: "other-name" });
 
     await w.get('[data-testid="editor-ping-success-remove"]').trigger("click");
@@ -284,7 +284,7 @@ describe("round page and runs", () => {
     useAuthStore().setUser(OBSERVER);
     await flushPromises();
     expect(w.get('[data-testid="detail-warnings"]').text()).toContain(
-      "app-example is also in round other-example, which runs at the same time",
+      "app-example is also in schedule other-example, which runs at the same time",
     );
     expect(w.get('[data-testid="run-skipped-text"]').text()).toMatch(
       /The central was off at 2:30\s?AM; this run was not started and will not be recovered\./,

@@ -61,7 +61,7 @@ export function eventState(outcome: string): Exclude<CellState, "none"> {
   return "failed";
 }
 
-/** One cell per day; the worst outcome of the day decides its state. */
+/** One cell per day; the last outcome of the day decides its state: a copy made after a failure counts. */
 export function dayCells(stack: Pick<StackRow, "history">, days: string[]): DayCell[] {
   const byDay = new Map<string, StackEvent[]>();
   for (const event of stack.history) {
@@ -69,9 +69,9 @@ export function dayCells(stack: Pick<StackRow, "history">, days: string[]): DayC
     byDay.set(key, [...(byDay.get(key) ?? []), event]);
   }
   return days.map((day) => {
-    const events = byDay.get(day) ?? [];
+    const events = [...(byDay.get(day) ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const states = events.map((e) => eventState(e.outcome));
-    const state = states.includes("failed") ? "failed" : states.includes("skipped") ? "skipped" : states.length ? "ok" : "none";
+    const state = states.at(-1) ?? "none";
     return { day, state, copies: states.filter((s) => s === "ok").length, events };
   });
 }
