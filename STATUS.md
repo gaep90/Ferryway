@@ -7,13 +7,13 @@ Last updated: 2026-12-29
 - Block 1, automatic restore test (`docs/dev/phase3-restore-test-design.md`): agent, central, web and
   manual written. Agent proven with real Docker and restic (good copy, single-file bind, no space,
   repository damaged on purpose; no volume left). End to end green (`FW_E2E_PART=restore-test`): starts by
-  itself, stack untouched, damaged copy alerted and closed by the next test. Missing: PostgreSQL
-  and the complete suites.
+  itself, stack untouched, damaged copy alerted and closed by the next test. Its tests pass
+  on PostgreSQL too.
 - Block 2, second destination (`docs/dev/phase3-second-destination-design.md`), chosen per stack
   (owner, 28 Dec): central, web and manual written. Copy, cut and restart proven with the real
   restic on SQLite. End to end green (`FW_E2E_PART=second-destination`): copies arrive by
   themselves on an SFTP server, the main destination is disabled and replaced, its copy passes a
-  restore test, then the way back. Its tests pass on PostgreSQL too. Missing: the complete suites.
+  restore test, then the way back. Its tests pass on PostgreSQL too.
 - Block 4, open a copy and download from it (`docs/dev/phase3-browse-copy-design.md`): central, web
   and manual written, proven with the real restic on SQLite and PostgreSQL. Not tried in a real
   browser nor with a remote destination.
@@ -24,12 +24,12 @@ Last updated: 2026-12-29
   written. Replacement cut at every step against a real Docker Engine 28 (`FW_IT_PACKAGES=selfupdate
   ./dev go-it`, four rounds). End to end green (`./dev e2e-agent-update`): a bad image brings the
   old agent back, a good one updates two nodes one after the other. Not tried: a download from a
-  real registry, an agent installed through Portainer, arm64. Missing: the complete suites.
+  real registry, an agent installed through Portainer, arm64.
 - Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens and OIDC sign-in written (central,
   web, manual). OIDC proven with a real Dex (`./dev py-test-oidc`). The choices of the design are
   proposals. New users sign in too (owner, 29 Dec): created at the first sign-in, as observers and
   without a password; a taken name is refused, never linked. Not tried: Authentik,
-  Keycloak, a real browser. Missing: the complete suites.
+  Keycloak, a real browser.
 - Block 7, optional telemetry (`docs/dev/phase3-telemetry-design.md`): written, off by default. It has no
   receiver yet (`FERRYWAY_TELEMETRY_URL` empty), so it cannot be switched on: the owner decides.
 - **Complete suites, on ecaf236:** green: web 583, agent (Go), central on SQLite with real restic 1936,
@@ -57,9 +57,10 @@ Last updated: 2026-12-29
   suite, run with a probe for slow work inside a transaction, showed no other one in the code the
   tests cover. An earlier run had blamed the scheduled rounds, under the load of other suites: not
   seen again, not explained.
-- On the corrected code: central on PostgreSQL with restic 1960 passed, 12 skipped. The end-to-end
-  run was cut off by a restart of the machine; started again: in progress.
-- Then: the complete suites, one review, the owner's go for the release.
+- On the corrected code: central on PostgreSQL with restic 1960 passed, 12 skipped. End-to-end
+  passed (30 Dec), no "database is locked"; one migration transaction stayed open for 3.1 s, under
+  the 5 s limit, cause not found. Upgrade from 0.2.0 and agent update passed on the same code.
+- Next: the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
