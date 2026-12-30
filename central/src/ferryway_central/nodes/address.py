@@ -8,13 +8,14 @@ The agent keeps the address it was enrolled with, and refuses repositories elsew
 import asyncio
 import socket
 import ssl
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import settings_store
-from ferryway_central.db.models import Node
+from ferryway_central.db.models import EnrollmentToken, Node
 from ferryway_central.nodes.commands import agent_url
 from ferryway_central.security import pki
 
@@ -43,8 +44,21 @@ async def repository_url(
     return f"{base}/repo/{destination_id}/{repository_id}/"
 
 
-async def remote_nodes(db: AsyncSession) -> int:
-    return int(
+async def remote_nodes(db: AsyncSession, now: datetime) -> int:
+    """Nodes that use the public address, and the commands given out that hold it."""
+    waiting = int(
+        await db.scalar(
+            select(func.count())
+            .select_from(EnrollmentToken)
+            .where(
+                EnrollmentToken.remote.is_(True),
+                EnrollmentToken.used_at.is_(None),
+                EnrollmentToken.expires_at > now,
+            )
+        )
+        or 0
+    )
+    return waiting + int(
         await db.scalar(
             select(func.count())
             .select_from(Node)

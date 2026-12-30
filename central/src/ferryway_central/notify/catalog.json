@@ -107,14 +107,14 @@
         "resolved": "User {user} signed in successfully"
       },
       "stack_scheduled": {
-        "name": "New stack added to a schedule",
-        "title": "Stack {stack} is new on node {node}: added to schedule {schedule}",
-        "resolved": "Stack {stack} is new on node {node}: added to schedule {schedule}"
+        "name": "Stack added to a schedule",
+        "title": "Stack {stack} found on node {node}: added to schedule {schedule}",
+        "resolved": "Stack {stack} found on node {node}: added to schedule {schedule}"
       },
       "stack_needs_choice": {
-        "name": "New stack to confirm",
-        "title": "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose",
-        "resolved": "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose"
+        "name": "Stack to confirm",
+        "title": "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose",
+        "resolved": "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose"
       },
       "agent_outdated": {
         "name": "Agent needs an update",
@@ -389,6 +389,7 @@
       },
       "stack_choice": {
         "portainer": "This is Portainer: it does not answer while it is copied.",
+        "second_destination": "Its second copies are on the destination of this schedule: choose another destination for one of the two.",
         "proxy": "It answers on ports 80 or 443: sites that pass through it do not answer while it is copied."
       }
     }
@@ -501,14 +502,14 @@
         "resolved": "L'utente {user} ha eseguito l'accesso correttamente"
       },
       "stack_scheduled": {
-        "name": "Stack nuovo aggiunto a una pianificazione",
-        "title": "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}",
-        "resolved": "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}"
+        "name": "Stack aggiunto a una pianificazione",
+        "title": "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}",
+        "resolved": "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}"
       },
       "stack_needs_choice": {
-        "name": "Stack nuovo da confermare",
-        "title": "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli",
-        "resolved": "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli"
+        "name": "Stack da confermare",
+        "title": "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli",
+        "resolved": "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli"
       },
       "agent_outdated": {
         "name": "Agente da aggiornare",
@@ -783,6 +784,7 @@
       },
       "stack_choice": {
         "portainer": "È Portainer: mentre si copia, Portainer non risponde.",
+        "second_destination": "La sua seconda copia sta nella destinazione di questa pianificazione: cambia una delle due.",
         "proxy": "Risponde sulle porte 80 o 443: mentre si copia, i siti che passano da lì non rispondono."
       }
     }

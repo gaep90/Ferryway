@@ -55,6 +55,9 @@ def test_each_node_gets_its_address(
     r = client.post("/api/v1/nodes/enrollment", json={"name": "far-example", "remote": True})
     assert r.status_code == 201, r.text
     assert r.json()["agent_url"] == "https://agents.example.test:443"
+    # The command given out holds this address: it stays until the command expires.
+    r2 = client.put(URL, json={"host": "other.example.test"})
+    assert (r2.status_code, r2.json()["code"]) == (409, "public_address_in_use")
     assert enroll(agent, r.json()["token"], new_csr()[1]).status_code == 200
     near = create_enrollment(client, c, admin, "near-example")
     assert near["agent_url"] == "https://central.example.test:8443"

@@ -47,7 +47,7 @@ from ferryway_central.db.models_restore import StackKeyClaim, remnant_runs
 from ferryway_central.inventory import system_paths
 from ferryway_central.inventory.assembly import Assembled
 from ferryway_central.nodes import commands
-from ferryway_central.schedule.members import add_new_stacks
+from ferryway_central.schedule.members import join as join_schedules
 from ferryway_central.stacks import database
 
 log = logging.getLogger(__name__)
@@ -356,7 +356,7 @@ async def apply(
     seen: set[UUID] = set()
     seen_claims: set[str] = set()
     reads: list[ReadRequest] = []
-    added: list[Stack] = []
+    present: list[Stack] = []
     skipped: list[str] = []
     projects: set[str] = set()
     for item in inv.stacks:
@@ -424,8 +424,8 @@ async def apply(
             by_key[key] = stack
             components[stack.id] = []
             is_new = True
-            added.append(stack)
         seen.add(stack.id)
+        present.append(stack)
         stack.name = item["name"][:255]
         stack.status = StackStatus.PRESENT.value
         stack.last_seen_at = now
@@ -500,7 +500,7 @@ async def apply(
         "unattached": _unattached(inv, projects),
     }
     await db.flush()
-    await add_new_stacks(db, node_id, added, now)
+    await join_schedules(db, node_id, present, now)
     if row is None:
         row = NodeInventory(node_id=node_id, created_at=now)
         db.add(row)

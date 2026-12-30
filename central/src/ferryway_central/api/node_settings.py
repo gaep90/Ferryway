@@ -16,7 +16,9 @@ from ferryway_central.auth.deps import (
     client_ip,
     require_admin,
     require_ready,
+    require_step_up,
 )
+from ferryway_central.clock import utcnow
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.nodes import address
 from ferryway_central.nodes.errors import NodeError
@@ -77,11 +79,19 @@ async def get_node_settings(_user: CurrentUser, db: Db) -> NodeSettings:
 
 @router.patch("", dependencies=[Depends(require_admin)])
 async def update_node_settings(
-    body: NodeSettingsPatch, request: Request, admin: AdminUser, db: Db
+    body: NodeSettingsPatch, request: Request, admin: AdminUser, db: Db, keys: Keys
 ) -> NodeSettings:
+    """No code for the settings, except another agent image: every node installs it by itself
+    and gives it the Docker socket."""
     changes = body.model_dump(exclude_none=True)
     if not changes:
         return await _current(db)
+    actor, actor_name = admin.id, admin.username
+    if body.agent_image is not None:
+        now = await settings_store.get(db, settings_store.AGENT_IMAGE)
+        if body.agent_image != now:
+            step_up = await require_step_up(request, db, admin, keys)
+            await step_up.spend(db)
     if body.cert_lifetime_seconds is not None:
         await settings_store.set_value(
             db, settings_store.NODE_CERT_LIFETIME_SECONDS, body.cert_lifetime_seconds
@@ -93,8 +103,8 @@ async def update_node_settings(
     await audit.record(
         db,
         action="settings.nodes",
-        actor=admin.id,
-        actor_name=admin.username,
+        actor=actor,
+        actor_name=actor_name,
         ip=client_ip(request),
         detail=changes,
     )
@@ -132,7 +142,7 @@ async def set_public_address(
         raise NodeError("finish the setup first", status=409, code="not_configured")
     before = await address.of_agents(db, remote=True)
     if before != (host, body.port):
-        if before is not None and await address.remote_nodes(db):
+        if before is not None and await address.remote_nodes(db, utcnow()):
             raise NodeError(
                 "nodes already use the public address", status=409, code="public_address_in_use"
             )

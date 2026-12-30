@@ -46,6 +46,7 @@ export const SECOND_ERRORS: readonly string[] = [
   "destination_disabled",
   "no_main_destination",
   "same_destination",
+  "scheduled_destination",
   "destination_change_running",
   "second_copy_running",
   "no_second",

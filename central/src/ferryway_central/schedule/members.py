@@ -1,8 +1,9 @@
 """Which stacks a schedule backs up when it covers a whole node.
 
 The stacks are ordinary ``schedule_items``: everything that reads a schedule stays the same. What
-a node schedule adds is that a stack the inventory finds for the first time joins it by itself
-(:func:`add_new_stacks`), with a notice. Two kinds of stack are never added without a yes, because
+a node schedule adds is that a stack found on the node, which it neither holds nor leaves out,
+joins it by itself (:func:`join`), with a notice: a new one, one that is back, one that a
+migration or a restore brought there. Two kinds of stack are never added without a yes, because
 stopping them cuts something else off while the copy is made: Portainer, and a reverse proxy
 (:func:`critical`). Ferryway's own containers are not in the inventory at all.
 """
@@ -12,7 +13,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import alerts
@@ -23,13 +24,16 @@ from ferryway_central.db.models_schedules import (
     ScheduleItem,
     ScheduleScope,
 )
+from ferryway_central.db.models_seconds import StackSecondDestination
 
 PORTAINER = "portainer"
 PROXY = "proxy"
 CHOSEN = "chosen"
 """Exclusion reason: the administrator left the stack out."""
 CONFIRM = "confirm"
-"""Exclusion reason: a critical stack found later, waiting for a yes."""
+"""Exclusion reason: a stack found later that waits for a yes: a critical one, or one that keeps
+its second copies on the schedule's destination."""
+SECOND = "second_destination"
 
 WEB_PORTS = {80, 443}
 _PROXY_IMAGES = {
@@ -95,16 +99,32 @@ async def scheduled_destinations(db: AsyncSession, stack_id: UUID) -> set[UUID]:
     return {d for d in found if d is not None}
 
 
-async def add_new_stacks(
-    db: AsyncSession, node_id: UUID, stacks: list[Stack], now: datetime
-) -> None:
-    """``stacks`` were just found on the node: they join the schedules that cover it. The caller
-    commits."""
+async def second_there(
+    db: AsyncSession, stack_ids: Iterable[UUID], destination_id: UUID | None
+) -> set[UUID]:
+    """The stacks whose second destination is ``destination_id``: a schedule that sends there
+    would leave them with one copy instead of two."""
+    if destination_id is None:
+        return set()
+    return set(
+        await db.scalars(
+            select(StackSecondDestination.stack_id).where(
+                StackSecondDestination.stack_id.in_(list(stack_ids)),
+                StackSecondDestination.destination_id == destination_id,
+            )
+        )
+    )
+
+
+async def join(db: AsyncSession, node_id: UUID, stacks: list[Stack], now: datetime) -> None:
+    """``stacks`` are running on the node: those its schedules do not know yet join them. One
+    that came from another node leaves the schedule of that node, or it would be backed up
+    twice; it stays there when nothing takes it here. The caller commits."""
     if not stacks:
         return
     schedules = list(
-        await db.scalars(
-            select(Schedule)
+        await db.execute(
+            select(Schedule, ScheduleScope.destination_id)
             .join(ScheduleScope, ScheduleScope.schedule_id == Schedule.id)
             .where(ScheduleScope.node_id == node_id, Schedule.deleted_at.is_(None))
             .order_by(Schedule.created_at, Schedule.id)
@@ -112,23 +132,50 @@ async def add_new_stacks(
     )
     if not schedules:
         return
+    ids = [s.id for s in stacks]
+    known: set[tuple[UUID, UUID]] = set()
+    for table in (ScheduleItem, ScheduleExclusion):
+        for schedule_id, stack_id in await db.execute(
+            select(table.schedule_id, table.stack_id).where(
+                table.schedule_id.in_([s.id for s, _ in schedules]), table.stack_id.in_(ids)
+            )
+        ):
+            known.add((schedule_id, stack_id))
+    if len(known) == len(schedules) * len(stacks):
+        return
     node = await db.get(Node, node_id)
     assert node is not None
-    flagged = await critical_stacks(db, [s.id for s in stacks])
-    for schedule in schedules:
+    flagged = await critical_stacks(db, ids)
+    joined: set[UUID] = set()
+    for schedule, destination_id in schedules:
+        arrived = [s for s in stacks if (schedule.id, s.id) not in known]
+        if not arrived:
+            continue
+        second = await second_there(db, [s.id for s in arrived], destination_id)
         position = await db.scalar(
             select(func.max(ScheduleItem.position)).where(ScheduleItem.schedule_id == schedule.id)
         )
         position = -1 if position is None else position
-        for stack in stacks:
-            if stack.id in flagged:
+        for stack in arrived:
+            why = SECOND if stack.id in second else flagged.get(stack.id)
+            if why is not None:
                 db.add(
                     ScheduleExclusion(schedule_id=schedule.id, stack_id=stack.id, reason=CONFIRM)
                 )
-                await alerts.stack_needs_choice(db, stack, node, schedule.name, flagged[stack.id])
+                await alerts.stack_needs_choice(db, stack, node, schedule.name, why)
                 continue
             position += 1
             db.add(ScheduleItem(schedule_id=schedule.id, stack_id=stack.id, position=position))
+            joined.add(stack.id)
             await alerts.stack_scheduled(db, stack, node, schedule.name)
         schedule.updated_at = now
+    if joined:
+        elsewhere = select(ScheduleScope.schedule_id).where(
+            ScheduleScope.node_id.is_not(None), ScheduleScope.node_id != node_id
+        )
+        await db.execute(
+            delete(ScheduleItem)
+            .where(ScheduleItem.stack_id.in_(joined), ScheduleItem.schedule_id.in_(elsewhere))
+            .execution_options(synchronize_session=False)
+        )
     await db.flush()

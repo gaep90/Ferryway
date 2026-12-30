@@ -1060,3 +1060,18 @@ def test_cert_lifetime_capped_at_90_days(
             headers=step_up(c, admin.secret),
         )
         assert r.status_code == status, r.text
+
+
+def test_another_agent_image_needs_a_code(
+    env: tuple[TestClient, TestClient, Admin], c: Clock
+) -> None:
+    """Every node installs that image and gives it its Docker socket."""
+    client, _agent, admin = env
+    url, image = "/api/v1/settings/nodes", "registry.example.test/other/agent:9"
+    r = client.patch(url, json={"agent_image": image})
+    assert (r.status_code, r.json()["code"]) == (403, "step_up_required")
+    assert client.get(url).json()["agent_image"] != image
+    r = client.patch(url, json={"agent_image": image}, headers=step_up(c, admin.secret))
+    assert r.status_code == 200 and r.json()["agent_image"] == image
+    assert client.patch(url, json={"agent_image": image}).status_code == 200  # nothing changes
+    assert client.patch(url, json={"agent_auto_update": False}).status_code == 200

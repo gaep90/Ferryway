@@ -200,6 +200,15 @@ class _Members:
     destination_id: UUID | None
 
 
+async def _not_second(db: AsyncSession, stacks: list[UUID], destination_id: UUID | None) -> None:
+    if await members.second_there(db, stacks, destination_id):
+        raise ScheduleError(
+            "some of these stacks keep their second copies on this destination",
+            status=422,
+            code="is_second_destination",
+        )
+
+
 async def _members(db: AsyncSession, body: "Scope", own: UUID | None) -> _Members:
     """What a request asks a schedule to cover, checked."""
     listed = await _stacks(db, body.stack_ids)
@@ -212,6 +221,7 @@ async def _members(db: AsyncSession, body: "Scope", own: UUID | None) -> _Member
                 "the destination is disabled", status=422, code="destination_disabled"
             )
     if body.node_id is None:
+        await _not_second(db, listed, body.destination_id)
         return _Members(listed, [], None, body.destination_id)
     node = await db.get(Node, body.node_id)
     if node is None or node.deleted_at is not None:
@@ -239,6 +249,7 @@ async def _members(db: AsyncSession, body: "Scope", own: UUID | None) -> _Member
         if own
         else set()
     )
+    await _not_second(db, wanted, body.destination_id)
     flagged = await members.critical_stacks(db, wanted)
     if set(flagged) - set(body.confirmed_stack_ids) - already:
         raise ScheduleError(

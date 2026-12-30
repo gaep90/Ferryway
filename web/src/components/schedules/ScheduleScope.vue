@@ -19,11 +19,12 @@ const { t } = useI18n();
 const pick = ref("");
 const byId = computed(() => new Map(props.candidates.map((c) => [c.stack_id, c])));
 const itemsById = computed(() => new Map((props.schedule?.items ?? []).map((i) => [i.stack_id, i])));
+const leftOutById = computed(() => new Map((props.schedule?.excluded ?? []).map((e) => [e.stack_id, e.stack_name])));
 const nodes = computed(() => [...new Map(props.candidates.map((c) => [c.node_id, c.node_name])).entries()]);
 const usable = computed(() => props.destinations.filter((d) => d.enabled || d.id === scope.value.destinationId));
 
 function stackName(id: string): string {
-  return byId.value.get(id)?.stack_name ?? itemsById.value.get(id)?.stack_name ?? id;
+  return byId.value.get(id)?.stack_name ?? itemsById.value.get(id)?.stack_name ?? leftOutById.value.get(id) ?? id;
 }
 function nodeName(id: string): string {
   return byId.value.get(id)?.node_name ?? itemsById.value.get(id)?.node_name ?? "";

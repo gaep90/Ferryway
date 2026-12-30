@@ -397,6 +397,7 @@
     "invalid_ping_url",
     "invalid_time",
     "invalid_weekdays",
+    "is_second_destination",
     "name_mismatch",
     "name_taken",
     "not_found",
@@ -420,6 +421,7 @@
     "not_found",
     "restore_in_progress",
     "same_destination",
+    "scheduled_destination",
     "second_copy_running",
     "second_empty"
   ],
@@ -524,6 +526,7 @@
   "destination_kinds": [
     "ftp",
     "local",
+    "nfs",
     "s3",
     "sftp",
     "smb"

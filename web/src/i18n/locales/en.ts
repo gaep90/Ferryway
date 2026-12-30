@@ -2287,14 +2287,14 @@ const en = {
         resolved: "User {user} signed in successfully",
       },
       stack_scheduled: {
-        name: "New stack added to a schedule",
-        title: "Stack {stack} is new on node {node}: added to schedule {schedule}",
-        resolved: "Stack {stack} is new on node {node}: added to schedule {schedule}",
+        name: "Stack added to a schedule",
+        title: "Stack {stack} found on node {node}: added to schedule {schedule}",
+        resolved: "Stack {stack} found on node {node}: added to schedule {schedule}",
       },
       stack_needs_choice: {
-        name: "New stack to confirm",
-        title: "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose",
-        resolved: "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose",
+        name: "Stack to confirm",
+        title: "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose",
+        resolved: "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose",
       },
       agent_outdated: {
         name: "Agent needs an update",
@@ -2393,6 +2393,7 @@ const en = {
     },
     stackChoiceReasons: {
       portainer: "This is Portainer: it does not answer while it is copied.",
+      second_destination: "Its second copies are on the destination of this schedule: choose another destination for one of the two.",
       proxy: "It answers on ports 80 or 443: sites that pass through it do not answer while it is copied.",
     },
     agentUpdateReasons: {
@@ -2873,6 +2874,7 @@ const en = {
       unknown_destination: "The chosen destination no longer exists.",
       unknown_node: "The chosen node no longer exists.",
       confirm_stacks: "A reverse proxy or Portainer needs a yes: tick it or leave it out.",
+      is_second_destination: "Some of these stacks keep their second copies on this destination: choose another one.",
       empty_schedule: "Add at least one stack, or disable the schedule.",
       schedule_deleted: "This schedule was deleted.",
       run_in_progress: "A run of this schedule is already in progress.",
@@ -3538,6 +3540,7 @@ const en = {
     errors: {
       destination_disabled: "This destination is disabled. Enable it first.",
       no_main_destination: "Choose the stack's main destination first.",
+      scheduled_destination: "A schedule already sends the backups of this stack there. Choose another one.",
       same_destination: "This is already the stack's main destination. Choose another one.",
       destination_change_running: "The stack's copies are moving to another destination. Try again when the move has finished.",
       second_copy_running: "Copies are being written to the second destination. Wait for the end, or cancel that operation.",

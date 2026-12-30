@@ -158,6 +158,8 @@ another. On the stack page, tab **Settings**, section **Second destination**: ch
 
 - The central copies each backup there after the stack is running again, so the stop does not get
   longer. No new copy starts while a scheduled run is in progress, and one stack is copied at a time.
+- When a schedule sends the backups of the stack to a destination of its own, those are copied to the
+  second one too. The two cannot be the same.
 - The copies the stack already has go there too, newest first. Copies made for a migration do not.
 - The stack's retention rules apply there on their own, and a pin holds in both places. A copy that
   retention removed there is not written again.

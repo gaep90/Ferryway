@@ -54,6 +54,7 @@ export const SCHEDULE_ERRORS = [
   "unknown_destination",
   "unknown_node",
   "confirm_stacks",
+  "is_second_destination",
   "schedule_deleted",
   "run_in_progress",
   "recovery_hold",

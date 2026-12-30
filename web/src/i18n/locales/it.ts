@@ -2286,14 +2286,14 @@ const it: MessageSchema = {
         resolved: "L'utente {user} ha eseguito l'accesso correttamente",
       },
       stack_scheduled: {
-        name: "Stack nuovo aggiunto a una pianificazione",
-        title: "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}",
-        resolved: "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}",
+        name: "Stack aggiunto a una pianificazione",
+        title: "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}",
+        resolved: "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}",
       },
       stack_needs_choice: {
-        name: "Stack nuovo da confermare",
-        title: "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli",
-        resolved: "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli",
+        name: "Stack da confermare",
+        title: "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli",
+        resolved: "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli",
       },
       agent_outdated: {
         name: "Agente da aggiornare",
@@ -2392,6 +2392,7 @@ const it: MessageSchema = {
     },
     stackChoiceReasons: {
       portainer: "È Portainer: mentre si copia, Portainer non risponde.",
+      second_destination: "La sua seconda copia sta nella destinazione di questa pianificazione: cambia una delle due.",
       proxy: "Risponde sulle porte 80 o 443: mentre si copia, i siti che passano da lì non rispondono.",
     },
     agentUpdateReasons: {
@@ -2872,6 +2873,7 @@ const it: MessageSchema = {
       unknown_destination: "La destinazione scelta non c'è più.",
       unknown_node: "Il nodo scelto non c'è più.",
       confirm_stacks: "Un proxy o Portainer va confermato: spuntalo oppure lascialo fuori.",
+      is_second_destination: "Alcuni di questi stack tengono qui la seconda copia: scegli un'altra destinazione.",
       empty_schedule: "Aggiungi almeno uno stack, oppure disattiva la pianificazione.",
       schedule_deleted: "Questa pianificazione è stata eliminata.",
       run_in_progress: "È già in corso un'esecuzione di questa pianificazione.",
@@ -3537,6 +3539,7 @@ const it: MessageSchema = {
     errors: {
       destination_disabled: "Questa destinazione è disattivata. Prima attivala.",
       no_main_destination: "Prima scegli la destinazione principale dello stack.",
+      scheduled_destination: "Una pianificazione manda già qui i backup di questo stack. Scegline un'altra.",
       same_destination: "È già la destinazione principale dello stack. Scegline un'altra.",
       destination_change_running: "Le copie dello stack si stanno spostando su un'altra destinazione. Riprova quando lo spostamento è finito.",
       second_copy_running: "Copia in corso sulla seconda destinazione. Aspetta la fine, oppure annulla quell'operazione.",

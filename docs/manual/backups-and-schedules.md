@@ -142,7 +142,9 @@ A **schedule** backs up a whole node, or a list of stacks, at a set time; each t
 | **Heartbeat** | Optional addresses called at the end of the run (see below) |
 | **Enabled** | A disabled schedule does not run at its time; it can still be run by hand |
 
-With **The whole node**, stacks you add to the node later join by themselves, and a notice says so.
+With **The whole node**, stacks found on the node later join by themselves, and a notice says so: new
+ones, those that were removed and are back, and those a migration or a restore brings there. One that
+comes from a node with a schedule of its own leaves that schedule.
 Untick the ones to leave out. Ferryway's own containers are never included. Two kinds of stack are
 included only if you tick them, because others depend on them while they are stopped: Portainer, and
 a stack that answers on ports 80 or 443 (a reverse proxy). One that appears later is not backed up
