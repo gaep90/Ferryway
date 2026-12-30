@@ -203,7 +203,7 @@ describe("nodes page", () => {
     await submitForm(w, "node-add-submit");
 
     const post = api.find("POST", "/nodes/enrollment")[0]!;
-    expect(post.body).toEqual({ name: "node-example" });
+    expect(post.body).toEqual({ name: "node-example", remote: false });
     expect(post.headers["x-ferryway-totp"]).toBeUndefined();
 
     expect(w.get('[data-testid="command-text"]').text()).toBe(ENROLLMENT.command);
@@ -289,7 +289,7 @@ describe("nodes page", () => {
     expect(api.find("POST", "/nodes/enrollment/portainer")).toHaveLength(0);
     await confirmPlain(w);
     const post = api.find("POST", "/nodes/enrollment/portainer")[0]!;
-    expect(post.body).toEqual({ name: "node-portainer", instance_id: INSTANCE.id, endpoint_id: 2 });
+    expect(post.body).toEqual({ name: "node-portainer", instance_id: INSTANCE.id, endpoint_id: 2, remote: false });
     expect(post.headers["x-ferryway-totp"]).toBeUndefined();
     expect(api.find("POST", "/nodes/enrollment")).toHaveLength(0);
 
@@ -300,6 +300,70 @@ describe("nodes page", () => {
     await tick(5000);
     expect(w.find('[data-testid="install-connected"]').exists()).toBe(true);
     expect(w.text()).toContain("node-portainer è collegato");
+    expect(w.text()).toContain("Per toglierlo: revoca il nodo");
+    w.unmount();
+  });
+
+  it("asks the public address for a node outside the network and checks who answers before going on", async () => {
+    const address = "/settings/nodes/public-address";
+    const api = mockApi({
+      "GET /nodes": { body: [] },
+      "GET /settings/nodes": { body: { public_host: null, public_port: 443 } },
+      [`PUT ${address}`]: [
+        { body: { host: "agents.example.test", port: 443, check: "other_certificate" } },
+        { body: { host: "agents.example.test", port: 443, check: "ok" } },
+      ],
+      "POST /nodes/enrollment": { body: ENROLLMENT },
+    });
+    const { wrapper: w } = await mountAs(ADMIN, "it");
+    await w.get('[data-testid="node-add"]').trigger("click");
+    await flushPromises();
+    await w.get('[data-testid="node-name"]').setValue("far-example");
+    await w.get('[data-testid="reach-far"]').trigger("change");
+    await flushPromises();
+    expect(w.get('[data-testid="node-add-submit"]').attributes("disabled")).toBeDefined();
+    await w.get('[data-testid="reach-host"]').setValue("agents.example.test");
+    await w.get('[data-testid="reach-save"]').trigger("click");
+    await flushPromises();
+    expect(api.find("PUT", address)[0]!.body).toEqual({ host: "agents.example.test", port: 443 });
+    expect(w.get('[data-testid="reach-check"]').text()).toContain("Risponde un altro servizio");
+    await w.get('[data-testid="reach-again"]').trigger("click");
+    await flushPromises();
+    expect(w.get('[data-testid="reach-check"]').text()).toContain("il collegamento funziona");
+    await submitForm(w, "node-add-submit");
+    expect(api.find("POST", "/nodes/enrollment")[0]!.body).toEqual({ name: "far-example", remote: true });
+    w.unmount();
+  });
+
+  it("sets and removes the upload limit of a node", async () => {
+    const url = `/nodes/${CONNECTED.id}/upload-limit`;
+    const api = mockApi({
+      "GET /nodes": { body: [{ ...CONNECTED, remote: true }] },
+      [`GET /nodes/${CONNECTED.id}`]: {
+        body: {
+          ...CONNECTED,
+          upload_limit_mbit: 20,
+          unattached_volumes: [],
+          unattached_networks: [],
+          excluded_ferryway_containers: 0,
+          inventory_warnings: [],
+        },
+      },
+      [`PUT ${url}`]: { body: CONNECTED },
+    });
+    const { wrapper: w } = await mountAs(ADMIN, "it");
+    expect(w.get('[data-testid="node-remote"]').text()).toBe("Fuori dalla rete");
+    const details = w.get('[data-testid="node-details"]');
+    (details.element as HTMLDetailsElement).open = true;
+    await details.trigger("toggle");
+    await flushPromises();
+    const field = w.get('[data-testid="upload-limit"]');
+    expect((field.element as HTMLInputElement).value).toBe("20");
+    await field.setValue("10");
+    await submitForm(w, "upload-limit-save");
+    await field.setValue("");
+    await submitForm(w, "upload-limit-save");
+    expect(api.find("PUT", url).map((c) => c.body)).toEqual([{ megabits: 10 }, { megabits: null }]);
     w.unmount();
   });
 

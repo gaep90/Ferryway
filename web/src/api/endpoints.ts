@@ -41,6 +41,7 @@ import type {
   PortainerRemovedBackups,
   PortainerCertificate,
   PortainerEnrollment,
+  PublicAddressCheck,
   PortainerEnvironment,
   PortainerInstance,
   PortainerInstanceInput,
@@ -186,8 +187,13 @@ export const nodesApi = {
     request<NodeSettings>("PATCH", "/settings/nodes", { body, totp }),
   /** One-time registration command (admin, step-up). The answer holds a secret token: callers
    * keep it in component state only and drop it when the dialog closes. */
-  enroll: (name: string, totp: string) =>
-    request<NodeEnrollment>("POST", "/nodes/enrollment", { body: { name }, totp }),
+  enroll: (name: string, remote: boolean, totp: string) =>
+    request<NodeEnrollment>("POST", "/nodes/enrollment", { body: { name, remote }, totp }),
+  /** Saves the address of the nodes outside the network and tells who answers there. */
+  publicAddress: (host: string, port: number) =>
+    request<{ host: string; port: number; check: PublicAddressCheck }>("PUT", "/settings/nodes/public-address", { body: { host, port } }),
+  uploadLimit: (id: string, megabits: number | null) =>
+    request<NodeInfo>("PUT", `/nodes/${encodeURIComponent(id)}/upload-limit`, { body: { megabits } }),
   /** `name` is the node name typed by the user as confirmation. */
   /** Returns the command that removes the agent from the node, when the central sends one. */
   revoke: async (id: string, name: string, totp: string): Promise<string | null> => {
@@ -214,7 +220,7 @@ export const nodesApi = {
   },
   /** Installs the agent through Portainer (admin, step-up). The enrolment token stays on the
    * central: the answer holds no secret. */
-  enrollPortainer: (body: { name: string; instance_id: string; endpoint_id: number }, totp: string) =>
+  enrollPortainer: (body: { name: string; instance_id: string; endpoint_id: number; remote: boolean }, totp: string) =>
     request<PortainerEnrollment>("POST", "/nodes/enrollment/portainer", { body, totp }),
   /** Asks the agent for a fresh inventory (admin). */
   requestInventory: (id: string) =>

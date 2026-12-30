@@ -8,6 +8,7 @@ import BrandIllustration from "@/components/BrandIllustration.vue";
 import CommandBlock from "@/components/CommandBlock.vue";
 import EnrollmentPanel from "@/components/nodes/EnrollmentPanel.vue";
 import NodeInventoryDetails from "@/components/nodes/NodeInventoryDetails.vue";
+import NodeReach from "@/components/nodes/NodeReach.vue";
 import NodeStatusBadge from "@/components/nodes/NodeStatusBadge.vue";
 import PortainerInstallPanel from "@/components/nodes/PortainerInstallPanel.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
@@ -131,6 +132,10 @@ const addOpen = ref(false);
 const draftName = ref("");
 const draftError = ref("");
 
+/** Outside the central's network; `reachReady` once the address it needs is there. */
+const remote = ref(false);
+const reachReady = ref(true);
+
 /** The name follows the chosen environment until the user writes one. */
 const nameTyped = ref(false);
 
@@ -138,6 +143,7 @@ function openAdd(name = "") {
   draftName.value = name;
   nameTyped.value = name !== "";
   draftError.value = "";
+  remote.value = false;
   method.value = "portainer";
   envError.value = "";
   addOpen.value = true;
@@ -238,7 +244,7 @@ function requestPortainerInstall(name: string, instance: PortainerInstance, envi
     mode: "confirm",
     context: "portainerInstall",
     action: async (code) => {
-      await nodesApi.enrollPortainer({ name, instance_id: instance.id, endpoint_id: environment.id }, code);
+      await nodesApi.enrollPortainer({ name, instance_id: instance.id, endpoint_id: environment.id, remote: remote.value }, code);
       knownIds.value = new Set(nodes.value.map((n) => n.id));
       install.value = { name, instance: instance.name, environment: environment.name };
     },
@@ -272,7 +278,7 @@ function requestEnrollment(name: string) {
     mode: "run",
     context: "createNode",
     action: async (code) => {
-      const answer = await nodesApi.enroll(name, code);
+      const answer = await nodesApi.enroll(name, remote.value, code);
       // The token itself is not kept: the command already carries it.
       const rest = {
         expires_at: answer.expires_at,
@@ -451,7 +457,8 @@ function onTyped(typedName: string) {
             <th scope="row" class="px-4 py-3 font-medium">
               {{ n.name }}
               <span v-if="n.architecture" class="block text-xs font-normal text-muted-foreground">{{ n.architecture }}</span>
-              <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" />
+              <span v-if="n.remote" class="block text-xs font-normal text-muted-foreground" data-testid="node-remote">{{ t("nodes.reach.far") }}</span>
+              <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" :admin="auth.isAdmin" />
             </th>
             <td class="space-y-1.5 px-4 py-3">
               <NodeStatusBadge :state="nodeState(n)" />
@@ -636,9 +643,10 @@ function onTyped(typedName: string) {
           :maxlength="NODE_NAME_MAX"
           data-testid="node-name"
         />
+        <NodeReach v-if="addOpen" v-model="remote" v-model:ready="reachReady" />
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="addOpen = false">{{ t("common.cancel") }}</UiButton>
-          <UiButton type="submit" data-testid="node-add-submit">{{ t(method === "portainer" ? "common.continue" : "nodes.add.create") }}</UiButton>
+          <UiButton type="submit" :disabled="!reachReady" data-testid="node-add-submit">{{ t(method === "portainer" ? "common.continue" : "nodes.add.create") }}</UiButton>
         </div>
       </form>
     </UiDialog>

@@ -156,7 +156,13 @@ export interface NodeSettings {
   cert_lifetime_seconds: number;
   agent_image: string;
   agent_auto_update: boolean;
+  /** The address of the nodes outside the network; null while there is none. */
+  public_host?: string | null;
+  public_port?: number;
 }
+
+/** Who answers at the public address, seen from the central. */
+export type PublicAddressCheck = "ok" | "name_not_found" | "unreachable" | "other_certificate";
 
 export interface NodeInfo {
   id: string;
@@ -192,6 +198,10 @@ export interface NodeInfo {
   inventory_received_at?: string | null;
   /** No inventory yet, or the last one is older than 30 minutes (computed by the central). */
   inventory_stale?: boolean;
+  /** It uses the public address. */
+  remote?: boolean;
+  /** Megabits per second its backups may send; null: no limit. */
+  upload_limit_mbit?: number | null;
 }
 
 /** GET /nodes/{id}: the node with what its last inventory found outside the stacks. */

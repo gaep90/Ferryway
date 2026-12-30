@@ -85,6 +85,8 @@ const CODE_KEYS: Record<string, string> = {
   // Nodes (stage 3): codes of NodeError in central/src/ferryway_central/nodes and api/nodes.py
   // (not_found is shared, above).
   name_taken: "errors.nodeNameTaken",
+  public_address_missing: "errors.publicAddressMissing",
+  public_address_in_use: "errors.publicAddressInUse",
   not_configured: "errors.nodeSetupMissing",
   already_revoked: "errors.nodeAlreadyRevoked",
   name_invalid: "errors.nodeNameFormat",

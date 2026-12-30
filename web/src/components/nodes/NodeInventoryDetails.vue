@@ -9,8 +9,10 @@ import type { NodeDetail } from "@/api/types";
 import { errorKey } from "@/lib/errors";
 import { nodeWarnings } from "@/lib/nodes";
 import UiAlert from "../ui/UiAlert.vue";
+import UiButton from "../ui/UiButton.vue";
+import UiInput from "../ui/UiInput.vue";
 
-const props = defineProps<{ nodeId: string }>();
+const props = defineProps<{ nodeId: string; admin?: boolean }>();
 const { t } = useI18n();
 
 const detail = ref<NodeDetail | null>(null);
@@ -22,10 +24,28 @@ async function load() {
   error.value = "";
   try {
     detail.value = await nodesApi.get(props.nodeId);
+    limit.value = detail.value.upload_limit_mbit ? String(detail.value.upload_limit_mbit) : "";
   } catch (err) {
     error.value = t(errorKey(err));
   } finally {
     loading.value = false;
+  }
+}
+
+const limit = ref("");
+const saving = ref(false);
+const limitSaved = ref(false);
+async function saveLimit() {
+  saving.value = true;
+  limitSaved.value = false;
+  error.value = "";
+  try {
+    await nodesApi.uploadLimit(props.nodeId, limit.value === "" ? null : Number(limit.value));
+    limitSaved.value = true;
+  } catch (err) {
+    error.value = t(errorKey(err));
+  } finally {
+    saving.value = false;
   }
 }
 
@@ -43,6 +63,13 @@ function onToggle(event: Event) {
       <p v-if="loading && !detail" class="text-muted-foreground">{{ t("nodes.details.loading") }}</p>
       <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
       <template v-if="detail">
+        <form v-if="admin" class="space-y-2" novalidate @submit.prevent="saveLimit">
+          <UiInput v-model="limit" type="number" min="1" :label="t('nodes.uploadLimit.label')" :hint="t('nodes.uploadLimit.hint')" data-testid="upload-limit" />
+          <div class="flex items-center gap-2">
+            <UiButton type="submit" size="sm" variant="secondary" :loading="saving" data-testid="upload-limit-save">{{ t("common.save") }}</UiButton>
+            <span v-if="limitSaved" role="status">{{ t("nodes.uploadLimit.saved") }}</span>
+          </div>
+        </form>
         <p data-testid="node-excluded">
           {{ t("nodes.details.excluded", { n: detail.excluded_ferryway_containers }) }}
         </p>

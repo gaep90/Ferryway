@@ -278,6 +278,8 @@
     "not_found",
     "not_portainer",
     "not_revoked",
+    "public_address_in_use",
+    "public_address_missing",
     "unavailable"
   ],
   "api_errors_old_copies": [
