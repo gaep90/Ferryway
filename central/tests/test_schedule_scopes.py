@@ -209,9 +209,7 @@ async def test_a_known_stack_joins_when_it_comes_back_or_arrives(session: AsyncS
     async def seen(node: Node, *stacks: pb.InvStack) -> None:
         nonlocal count
         count += 1
-        inv = Assembler().add(
-            node.id, fx.inventory(list(stacks), inventory_id=f"inv-{count}"), NOW
-        )
+        inv = Assembler().add(node.id, fx.inventory(list(stacks), inventory_id=f"inv-{count}"), NOW)
         assert inv is not None
         await apply.apply(session, inv, NOW)
         await session.commit()

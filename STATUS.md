@@ -17,7 +17,13 @@ to be decided). No push, tag or release without the owner's go.
   NAS, Kerberos, 4.1/4.2, arm64, a full disk.
 - **Portainer Edge Agent**: the Docker proxy, stacks and Edge Stacks tried on real Portainer 2.39.9
   and 2.45.5 with a throwaway script; Ferryway's own code only against the simulated Portainer.
-- Still to do: the complete suites once, one review.
+- **Review** (30 Dec, the only one): six findings. Corrected, each from a failing test: a stack that
+  comes back or arrives on a node joins its schedule; second copies also follow the destination of a
+  schedule; another agent image needs a two-factor code; the public address stays while an install
+  command holds it; names of stacks left out. Left as it is: saving a schedule with a waiting stack
+  unticked counts as leaving it out.
+- Browser test green (`./dev e2e-ui`).
+- Still to do: the complete suites once.
 
 ## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
