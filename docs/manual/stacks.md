@@ -6,7 +6,7 @@ Ferryway protects two kinds of units, and treats them the same way:
   `docker compose` on the node or as a Portainer stack.
 - **Standalone containers**: containers started with `docker run` (or from Portainer's container
   pages) that belong to no Compose project. Each one is a unit of its own, shown as
-  **Container**, with its own destination, rounds, retention and history.
+  **Container**, with its own destination, schedules, retention and history.
 
 In this manual "stack" means either kind.
 
@@ -73,7 +73,7 @@ tab.
 ## Stacks with nothing to copy
 
 A stack that has no volume and no bind folder, or whose volumes and folders are all excluded,
-is still part of its rounds: each backup of it is a copy that holds only its definition, marked
+is still part of its schedules: each backup of it is a copy that holds only its definition, marked
 **Definition only**. Such a backup does not stop the stack.
 
 - A definition-only copy can only recreate the stack on another node (**Full stack on another
@@ -148,7 +148,7 @@ The stack page explains each note; the most common are:
 - **Backup**: the **Downtime limit** (minutes the stack may stay stopped during a backup, 1 to
   1440, default 30), the **Health wait** (minutes to wait for the containers to become healthy
   after the restart, 1 to 60, default 5) and the safety option **Read everything again while
-  stopped** (off by default). See [Backups and rounds](backups-and-rounds.md).
+  stopped** (off by default). See [Backups and schedules](backups-and-schedules.md).
 - **Destination**: see [Destinations](destinations.md#choose-the-destination-of-a-stack). After a
   destination change that kept the copies, the section lists the copies left on each old
   destination; an administrator can delete them there with **Delete these copies** (see

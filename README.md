@@ -98,7 +98,7 @@ at once. Nodes can be in Portainer or not. [How it works](docs/manual/migration.
 
 The copy you restore is always taken with the stack stopped, databases included. How long the stop
 lasts depends on how much changed. Some cases, such as the first copy on a destination, read
-everything again while stopped: [when and why](docs/manual/backups-and-rounds.md#what-is-read-again-while-the-stack-is-stopped).
+everything again while stopped: [when and why](docs/manual/backups-and-schedules.md#what-is-read-again-while-the-stack-is-stopped).
 
 ## How it fits together
 
@@ -141,7 +141,7 @@ docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 1. Put your HTTPS reverse proxy in front of port 8080 and set `FERRYWAY_TRUSTED_PROXIES`.
 2. Open the web interface and follow the wizard with the setup code. **Save the master key.**
 3. Add a destination, then your nodes: one command to paste, or through Portainer.
-4. Choose a destination for each stack and create a backup round.
+4. Choose a destination for each stack and create a backup schedule.
 
 The [installation guide](docs/install.md) explains every step, and how to build the images
 yourself.
@@ -149,7 +149,7 @@ yourself.
 ## Documentation
 
 - **[Installation guide](docs/install.md):** requirements, ports, first sign-in, nodes, upgrades.
-- **[User manual](docs/manual/README.md):** destinations, stacks, rounds, retention, restore,
+- **[User manual](docs/manual/README.md):** destinations, stacks, schedules, retention, restore,
   alerts, users.
 - **[Offline recovery tool](tools/recover/README.md):** open the backups without a central.
 - **[Changelog](CHANGELOG.md)** and **[security policy](SECURITY.md)**.

@@ -1,4 +1,4 @@
-# Backups and rounds
+# Backups and schedules
 
 ## What a backup does
 
@@ -60,10 +60,15 @@ while it runs.
 Each stack has a **Downtime limit** (default 30 minutes, stack page, tab **Settings**). It runs
 from the first stop until the copy ends; the first pass, with the stack running, does not count (it
 has its own limit of 24 hours). When it is reached, the copy is stopped, the stack is started again
-and no copy is kept. Before the first copy, which reads everything again after the stop, the
-**Backups** tab shows how much data the limit covers at the speed measured on that node, with a link
-to **Raise the limit**. Ferryway never assumes a speed: until a first pass has run on the node, the
-tab says it is not measured yet.
+and no copy is kept.
+
+When everything has to be read again after the stop, the node measures first, with the stack
+running: how much data there is, and how fast it reads it from its disk. If the stop would last
+longer than the limit, **the stack is not stopped** and there is no copy: the **Backups** tab of the
+stack asks for your confirmation, with the time to expect. Confirming raises the limit of that stack
+only and starts the backup again. A backup of a schedule does the same, and its alert says that your
+confirmation is needed. Sending is not part of the measure: the data leaves the node in the first
+pass, before the stop.
 
 ### If the stack does not come back
 
@@ -75,22 +80,23 @@ If the stack is not healthy after the restart, the copy is still valid, and the 
 A copy is **Complete** when every file was read. When some files could not be read (for example
 because of their permissions), the copy is **Incomplete**: it is kept, the files are
 listed on the operation's page (up to 100), and the alert **Incomplete copy** opens. An incomplete
-copy counts as a failure for its round: see [Run results](#run-results).
+copy counts as a failure for its run: see [Run results](#run-results).
 
 ## Back up by hand
 
 On the stack page, tab **Backups**, **Back up now** (administrators). If the node is busy with
 another long operation or is not connected, the backup waits in the queue and starts when the
-node is free. Follow it on the **Activity** page. On a central rebuilt from its catalog copy,
+node is free. The tab follows it until it ends. A stack without a destination asks for one first; the
+only one there is comes already chosen, and a new one can be added from there. On a central rebuilt from its catalog copy,
 backups by hand are refused until an administrator confirms that the old central is off (see
 [After a recovery of the central](#after-a-recovery-of-the-central)).
 
 The **Backups** tab also lists:
 
 - **Copies**: date, kind (**Scheduled**, **Manual**, **Before a restore**), size, data added to
-  the destination, downtime and state. Each copy has a **Restore** link (administrators).
+  the destination, downtime and state, grouped by destination when there is more than one. Each copy has a **Restore** link (administrators).
 - **Downtime history**: how long the stack stayed stopped at each backup.
-- **Rounds**: the rounds the stack belongs to, with its position and the next run.
+- **Schedules**: the schedules the stack belongs to, with its position and the next run.
 - **Restores**: the restore in progress, the last restores and **Restore this stack**.
 
 ## One operation per node
@@ -101,7 +107,7 @@ wait on the central. Different nodes work in parallel.
 ## The Activity page
 
 **Activity** lists the operations running, waiting and finished on every node, with filters for
-state and type. States: **Waiting**, **Sent**, **Running**, **Succeeded**, **Failed**,
+state and type. **Show** picks the backups of schedules or those started by hand. States: **Waiting**, **Sent**, **Running**, **Succeeded**, **Failed**,
 **Cancelled**, **Skipped**, **Outcome unknown**.
 
 An operation's page shows its steps, progress (what has been read from the volumes, not what has
@@ -119,50 +125,62 @@ real downtime, unreadable files) and, for a failure, **What happened** with what
 
 Operations are kept for 180 days.
 
-## Backup rounds
+## Backup schedules
 
-A **round** backs up a list of stacks at a set time. Open **Rounds → New round**:
+A **schedule** backs up a whole node, or a list of stacks, at a set time; each time it does is a
+**run**. Open **Schedules → New schedule**:
 
 | Field | Meaning |
 | --- | --- |
 | **Name** | 1 to 100 characters, unique |
-| **Time** | `HH:MM`, 24-hour, in the round's time zone |
+| **Time** | `HH:MM`, 24-hour, in the schedule's time zone |
 | **Days** | Every day, Monday to Friday, or any set of days |
-| **Time zone** | By default the installation time zone. Each round keeps the zone it was saved with |
+| **Time zone** | By default the installation time zone. Each schedule keeps the zone it was saved with |
+| **What to back up** | **The whole node** or **Only some stacks** (see below) |
+| **Where the copies go** | **Use the destination of each stack**, or **Use this one for all**: only for this schedule, the destination chosen on the page of a stack does not change. A whole node always names one |
 | **Stacks, in order** | Up to 500 stacks. Stacks of the same node are backed up in this order, one at a time |
-| **Heartbeat** | Optional addresses called at the end of the round (see below) |
-| **Enabled** | A disabled round does not run at its time; it can still be run by hand |
+| **Heartbeat** | Optional addresses called at the end of the run (see below) |
+| **Enabled** | A disabled schedule does not run at its time; it can still be run by hand |
+
+With **The whole node**, stacks you add to the node later join by themselves, and a notice says so.
+Untick the ones to leave out. Ferryway's own containers are never included. Two kinds of stack are
+included only if you tick them, because others depend on them while they are stopped: Portainer, and
+a stack that answers on ports 80 or 443 (a reverse proxy). One that appears later is not backed up
+until you choose; an alert asks for it.
+
+A copy made on the destination of a schedule is a copy like the others: it can be restored, and it
+follows the retention rules of its stack.
 
 The editor shows the **Next runs**, including how daylight saving changes are handled: when the
-time does not exist on a day (clocks go forward), the editor says when the round runs instead;
-when it occurs twice (clocks go back), the round runs once, at the first.
+time does not exist on a day (clocks go forward), the editor says when the schedule runs instead;
+when it occurs twice (clocks go back), the schedule runs once, at the first.
 
 Before saving, the editor warns about what would go wrong at the next run: a stack also in
-another round at the same time, a stack without a destination, a node not connected now, a stack
+another schedule at the same time, a stack without a destination, a node not connected now, a stack
 missing from its node, more nodes than can work at once.
 
-### How a round runs
+### How a schedule runs
 
 - Stacks of the same node go one after the other, in the order of the list. Different nodes work
-  in parallel, at most two at a time (**Nodes working at the same time in a round**: 1 or 2,
+  in parallel, at most two at a time (**Nodes working at the same time in a run**: 1 or 2,
   default 2).
-- A backup of the round that cannot start because its node is busy is skipped after the
+- A backup of a run that cannot start because its node is busy is skipped after the
   **Longest wait for a busy node** (default 60 minutes), so a stack is never stopped hours after
-  the round time.
+  the set time.
 - A stack is skipped (with the reason shown) when it is missing from its node, its node is
   unreachable or revoked, a restore of it is in progress, its previous backup is still queued or
   running, or the outcome of its previous backup is unknown.
-- **If the central is off at the round time, the round is skipped**: it is not started late when
-  the central comes back. The run is recorded **Skipped** with the reason, the alert **Round
+- **If the central is off at the set time, the run is skipped**: it is not started late when
+  the central comes back. The run is recorded **Skipped** with the reason, the alert **Run
   skipped** opens and the failure heartbeat address is called. A run is also skipped, and not
   started late, when the central was not working at that time (host suspended or overloaded).
-- After the round, the central removes the copies that the stacks' retention rules no longer keep
+- After the run, the central removes the copies that the stacks' retention rules no longer keep
   (see [Retention](retention-and-checks.md)) and then writes the catalog copy.
-- At the end, an **End of round summary** notice lists the stacks that succeeded, failed and were
+- At the end, an **End of run summary** notice lists the stacks that succeeded, failed and were
   skipped, with duration and downtime for each.
 
-Both round settings are on the **Rounds** page, card **Round settings** (administrators):
-**Nodes working at the same time in a round** (1 or 2, default 2) and **Longest wait for a busy
+Both schedule settings are on the **Schedules** page, card **Schedule settings** (administrators):
+**Nodes working at the same time in a run** (1 or 2, default 2) and **Longest wait for a busy
 node** (5 to 720 minutes, default 60).
 
 ### Run results
@@ -175,34 +193,34 @@ node** (5 to 720 minutes, default 60).
 | **Cancelled** | An administrator cancelled the run |
 | **Skipped** | The run was not started (central off, central not working, suspended after a recovery of the central, or an internal error) |
 
-A stack whose copy is incomplete does not count as succeeded: a round with an incomplete copy is
+A stack whose copy is incomplete does not count as succeeded: a run with an incomplete copy is
 never **Succeeded** and does not call the success heartbeat address.
 
-The round page shows the next runs and the **Run history**. Each run's page shows the nodes and
+The schedule page shows the next runs and the **Run history**. Each run's page shows the nodes and
 the stacks with their state, reason, duration and downtime. A stack whose copy is incomplete, or
 whose backup recorded no copy, shows **Failed** with that reason. Each stack that did not
 succeed (failed, skipped, cancelled or with an unknown outcome) has a **Back up now** button
 (administrators).
 
-- **Run now** starts the round at once.
+- **Run now** starts the schedule at once.
 - **Cancel run**: stacks not started yet are cancelled. Backups already sent to a node go on; each
   can be cancelled on the Activity page.
-- **Delete** (typed round name): the round no longer runs. Its history stays. A run in progress
+- **Delete** (typed schedule name): the schedule no longer runs. Its history stays. A run in progress
   goes on only with the backups already sent.
 
 ### Heartbeat addresses
 
-At the end of a round Ferryway can call an address of an external monitor, for example a push
+At the end of a run Ferryway can call an address of an external monitor, for example a push
 monitor of Uptime Kuma (`https://monitor.example.test/api/push/<token>`):
 
 - **Address when every stack succeeded with a complete copy**: called only when every stack
-  of the round succeeded with a complete copy. If the call does not arrive in time, the monitor
+  of the schedule succeeded with a complete copy. If the call does not arrive in time, the monitor
   raises its own alarm, which also covers a central that is down.
 - **Address when a stack did not succeed** (optional): called when the run ends **Partly
   failed** or **Failed**, and for a **Skipped** run (for example because the central was off;
   when several runs were missed, once).
 
-No address is called for a run an administrator cancelled, for a round deleted meanwhile, or
+No address is called for a run an administrator cancelled, for a schedule deleted meanwhile, or
 while the central is suspended after a recovery (see
 [After a recovery of the central](#after-a-recovery-of-the-central)).
 
@@ -219,11 +237,11 @@ The central's own health can also be watched from outside: see
 
 ## After a recovery of the central
 
-A central rebuilt from its catalog copy keeps rounds, backups (also by hand), the removal of old
+A central rebuilt from its catalog copy keeps schedules, backups (also by hand), the removal of old
 copies, integrity checks, moves of copies, the metadata retry, the scan for unknown snapshots
 and the catalog copies suspended until an administrator confirms that the old central is off,
 so that two centrals never work on the same repositories. While suspended, each run that
 comes due is recorded **Skipped** with that reason, it is not started later, and no heartbeat
 address is called. Backups queued in the catalog end **Skipped**; restores and moves open in the
 catalog end **Failed** with no further step. Restores you start remain possible. See
-[After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended).
+[After the rebuild](recovery.md#after-the-rebuild-backups-schedules-and-cleanup-stay-suspended).

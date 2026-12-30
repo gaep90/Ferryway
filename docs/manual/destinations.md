@@ -37,8 +37,7 @@ trust.
    - **Free space**, when the destination reports it.
    - **Existing Ferryway data**: a warning if the folder already holds Ferryway data (another
      installation, or a central being rebuilt). Make sure this is what you want.
-3. Click **Save** and confirm with a fresh code from your authenticator app. Saving is possible
-   only after a passing test.
+3. Click **Save**. Saving is possible only after a passing test.
 
 Credentials are stored encrypted and never shown again. When you edit a destination, leave a
 secret field empty to keep the stored value. If you change the server or its encryption, you must
@@ -69,8 +68,7 @@ before the stack is stopped when the destination has less than 1 GiB free.
 
 Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test again),
 **Repositories**, **Delete**, and **Remove from catalog**, only while the destination is disabled.
-Changing, disabling, deleting and removing from the catalog ask for a fresh code;
-deleting and removing from the catalog also ask you to type the destination name.
+Deleting and removing from the catalog ask for a fresh code and for the destination name, typed.
 
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
 held copies that were moved away or removed: its empty repositories are removed from Ferryway
@@ -143,7 +141,7 @@ another. On the stack page, tab **Settings**, section **Second destination**: ch
 **Add**. No stack has one until you choose it.
 
 - The central copies each backup there after the stack is running again, so the stop does not get
-  longer. No new copy starts while a round is running, and one stack is copied at a time.
+  longer. No new copy starts while a scheduled run is in progress, and one stack is copied at a time.
 - The copies the stack already has go there too, newest first. Copies made for a migration do not.
 - The stack's retention rules apply there on their own, and a pin holds in both places. A copy that
   retention removed there is not written again.
@@ -190,7 +188,7 @@ the old one (neither option is chosen beforehand):
   **Delete these copies** button (see below).
 
 While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is
-refused while a backup round runs, while a backup of the stack is still queued for its current
+refused while a scheduled run is in progress, while a backup of the stack is still queued for its current
 destination, while a restore uses one of the copies, while another operation holds one of the
 two repositories, and while the central waits for the confirmation after a recovery (see
 [Catalog copy and recovery](recovery.md)). Only the copies on the stack's current destination move; copies kept earlier on

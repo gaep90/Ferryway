@@ -32,7 +32,7 @@ If a download fails, the browser says so: do not use a part of a file.
 | --- | --- | --- |
 | **In place** | The stack is stopped, its volumes and folders are overwritten with the copy, and it is started again. A safety copy of the current data is made first | The stack's node connected |
 | **Into new volumes** | The data goes into new volumes on a node you choose. The stack is not touched; you mount the new volumes where you need them | A connected node |
-| **Full stack on another node** | The stack is recreated on another node with its data. It stays the same stack: it keeps its repository, copies, rounds and history | Another connected node |
+| **Full stack on another node** | The stack is recreated on another node with its data. It stays the same stack: it keeps its repository, copies, schedules and history | Another connected node |
 
 ## The wizard
 
@@ -66,7 +66,7 @@ The wizard has five steps: **Copy**, **Mode**, **Target**, **Checks**, **Confirm
    **In place** and **Full stack on another node** ask you to type the stack name and a fresh
    code from your authenticator app. **Into new volumes** asks for neither.
 
-While a restore of a stack is open, backup rounds skip that stack (reason: a restore was in
+While a restore of a stack is open, backup schedules skip that stack (reason: a restore was in
 progress), and a waiting backup of it is skipped too.
 
 ### Host folders with device or setuid files
@@ -135,7 +135,7 @@ reach the files. Ferryway never deletes them: remove them by hand when you are d
 3. **Data**: the copy is written there.
 4. **Recreate**: the stack is recreated and Ferryway waits until it is healthy.
 5. **Move to the new node**: the stack now belongs to the new node, with the same repository,
-   copies, rounds and history. Its next backup runs there, into the same repository.
+   copies, schedules and history. Its next backup runs there, into the same repository.
 
 If the recreated stack does not come up healthy, it is stopped and the original stack is started
 again (**Rollback**). If the stop on the new node cannot be confirmed, the rollback does not

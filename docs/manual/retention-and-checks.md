@@ -39,9 +39,9 @@ Stack page, tab **Retention** (administrators change, everyone sees):
   them;
 - **Save rules**. If the new rules remove copies that the current rules keep, you must type the
   stack name to confirm: a removed copy cannot be brought back.
-- **Apply now** runs the cleanup of this stack at once instead of after its next round.
+- **Apply now** runs the cleanup of this stack at once instead of after its next run.
 
-The installation default is changed in **Settings → Maintenance → Default retention**. Before
+The installation default is changed in **Data protection → Maintenance → Default retention**. Before
 saving, Ferryway lists the stacks that use the default and how many copies each would lose.
 
 ### Copies and why they are kept
@@ -68,7 +68,7 @@ newest successful copy is definition-only (see
 
 The removal (restic `forget`, by copy id) runs:
 
-- after each round, for the stacks the round copied;
+- after each run, for the stacks the run copied;
 - in the weekly maintenance window, for every stack;
 - at once with **Apply now**.
 
@@ -84,13 +84,13 @@ Once a week the central runs a maintenance pass over every repository:
    eighth of its data each week, so all the data is read again every 8 weeks. The catalog
    repositories are checked too.
 
-The default window is **Sunday at 05:00** in the installation time zone. Change it in **Settings
-→ Maintenance → Maintenance window**. The window waits for the rounds in progress to finish, and
+The default window is **Sunday at 05:00** in the installation time zone. Change it in **Data protection
+→ Maintenance → Maintenance window**. The window waits for the runs in progress to finish, and
 never runs maintenance on a repository while a backup or a restore uses it. **Run maintenance
 now** starts a pass at once. **Maintenance passes** lists the passes with their trigger, state
 and counts (done, deferred, skipped, failed).
 
-The summary line of **Settings → Maintenance** counts repositories to verify, repositories not
+The summary line of **Data protection → Maintenance** counts repositories to verify, repositories not
 checked for 14 days, failed prunes and unknown copies.
 
 ## The maintenance panel on the Destinations page
@@ -104,7 +104,7 @@ read), last prune, last cleanup and unknown copies. Actions (administrators):
 
 Each starts as soon as the repository is free. On a central rebuilt from its catalog copy, all
 of them are refused until an administrator confirms that the old central is off (see
-[After the rebuild](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended)).
+[After the rebuild](recovery.md#after-the-rebuild-backups-schedules-and-cleanup-stay-suspended)).
 
 ### A repository "to verify"
 
@@ -129,11 +129,11 @@ file again, compares files, sizes, folders and links with the list saved with th
 removes the volumes. The stack is not stopped or touched. The test covers the data: it does not
 start the application.
 
-**Settings → Restore test** (administrators change it):
+**Data protection → Restore test** (administrators change it):
 
 - **Automatic test**: on or off;
 - **Every how many days**: 30, from 7 to 365. The test starts within 24 hours after the
-  maintenance window opens, when no round and no maintenance is running;
+  maintenance window opens, when no scheduled run and no maintenance is running;
 - **Where to run the test**: on the stack's node, or always on one node you choose. That node only
   needs an agent; it does not have to run any stack.
 

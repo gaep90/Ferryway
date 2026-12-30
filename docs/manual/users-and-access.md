@@ -7,8 +7,8 @@ actions, typed names for destructive ones, and an audit log of everything.
 
 | Role | Can do |
 | --- | --- |
-| **Administrator** | Everything, including users, nodes, destinations, rounds, restores and the audit log |
-| **Observer** | Sees status, nodes, stacks, copies, rounds, activity, restores and alerts. Cannot change anything or start operations. Never sees stack definitions and has no access to the audit log or to the notification channels |
+| **Administrator** | Everything, including users, nodes, destinations, schedules, restores and the audit log |
+| **Observer** | Sees status, nodes, stacks, copies, schedules, activity, restores and alerts. Cannot change anything or start operations. Never sees stack definitions and has no access to the audit log or to the notification channels |
 
 Use the observer role for people who only need to watch. Keep at least two administrators, so
 that one can reset the other's two-factor sign-in.
@@ -36,14 +36,14 @@ Users can sign in with their account of an OpenID Connect service, such as Authe
 instead of the Ferryway password. Ferryway's two-factor code is still asked.
 
 1. In the service, create a confidential client with the authorization code flow. Register the
-   return address shown in **Settings → OIDC sign-in**: the address of your Ferryway followed by
+   return address shown in **Users and access → OIDC sign-in**: the address of your Ferryway followed by
    `/login/oidc`.
 2. An administrator enters issuer, client ID and client secret there. The issuer must use `https`; for a
    certificate of a private authority, paste that authority. Ferryway saves only if the service
    answers.
 3. New users sign in with the service's button. The first time, Ferryway creates their user and has
    them set up two-factor sign-in.
-4. Users who already have a Ferryway password sign in with it once, then choose **Settings → Sign-in
+4. Users who already have a Ferryway password sign in with it once, then choose **Security → Sign-in
    with …** and **Link account**.
 
 - **Anyone the service lets into this client gets in.** Restrict the client there to the people you
@@ -77,8 +77,9 @@ somewhere safe, away from the device with your authenticator.
 
 ## Confirmation codes (step-up)
 
-Sensitive actions ask for a fresh code from your authenticator app, even though you are signed
-in. This limits what a stolen session can do.
+Actions that delete something, show what is secret or give access ask for a fresh code from your
+authenticator app, even though you are signed in. This limits what a stolen session can do. Adding
+and changing nodes, Portainer instances, destinations and settings asks for none.
 
 - A code is accepted once: if you have just used it, wait for the next one.
 - Wrong codes count towards the 5-attempt lockout.
@@ -90,10 +91,9 @@ Actions that ask for a code:
 - users: create a user, change a role, disable or enable a user, reset a user's two-factor
   sign-in; change your own password; link or unlink an external account; the OIDC sign-in
   settings;
-- nodes: create a command to add a node, install an agent through Portainer, revoke or delete a
-  node; change the node settings (automatic agent updates; the rest API only);
-- Portainer: add, change or delete an instance;
-- destinations: add, change, disable or enable, delete; move a stack and its copies to another
+- nodes: revoke or delete a node;
+- Portainer: delete an instance; download a copy of its configuration or see its password;
+- destinations: delete, remove from the catalog; move a stack and its copies to another
   destination; make a second destination the main one;
 - definitions: **Show in clear**, **Download**;
 - restore: start an **In place** or **Full stack on another node** restore, **Start the stack
@@ -106,7 +106,7 @@ Editing a notification channel does not ask for a code (see [Alerts](alerts.md#s
 
 ## API tokens
 
-For scripts and monitoring tools: **Settings → API tokens**, administrators only, with a
+For scripts and monitoring tools: **Users and access → API tokens**, administrators only, with a
 confirmation code. The token is shown once; send it in the `Authorization` header:
 
 ```bash
@@ -122,7 +122,7 @@ curl -H "Authorization: Bearer $FERRYWAY_TOKEN" https://ferryway.example.test/ap
 
 Actions that delete or overwrite something also ask you to type the name of what they act on:
 revoke or delete a node; remove a missing stack from the list; delete a destination, a Portainer
-instance, a notification channel or a round; move a stack and its copies to another
+instance, a notification channel or a schedule; move a stack and its copies to another
 destination; make a second destination the main one; start an **In place** or **Full stack on another node** restore; **Start the stack
 as it is**; forget what a restore left on the original node; close an operation as failed;
 delete a copy or an unknown copy; save retention rules that remove copies the current rules keep;
@@ -130,7 +130,7 @@ prune a repository to verify.
 
 ## Managing users (administrators)
 
-On **Users**, every change asks for a fresh code.
+On **Users and access**, every change asks for a fresh code.
 
 - **New user**: username, temporary password (at least 12 characters), role and language. Send
   the password through a private channel. The user sets up two-factor sign-in at first sign-in.
@@ -139,23 +139,22 @@ On **Users**, every change asks for a fresh code.
 - **Reset two-factor**: removes the user's authenticator and recovery codes and ends their
   sessions; they set up two-factor sign-in again at the next sign-in.
 - At least one enabled administrator must remain: the last one cannot be demoted or disabled.
-- Your own account cannot be changed on this page; use **Settings**.
+- Your own account cannot be changed on this page; use **Security**.
 
 The column **Two-factor** shows **Active** or **At first sign-in**.
 
 ## Your settings
 
-**Settings** holds your own preferences, and the installation settings administrators manage:
+Your name, at the top right, opens **Preferences** and **Security**:
 
 - **Language**: stored with your account, on every device.
 - **Theme**: same as system, light or dark; stored in this browser only.
 - **Password**: needs your current password and a fresh code. Changing it signs out your other
   sessions. Passwords have 12 to 1024 characters; a sentence of several words is easy to
   remember and hard to guess.
-- **Portainer**: the registered Portainer instances ([installation guide](../install.md#add-a-node-through-portainer)).
-- **Catalog copy** (administrators): see [Catalog copy and recovery](recovery.md).
-- **Maintenance**: the maintenance window, the default retention and the maintenance passes
-  (see [Retention and integrity checks](retention-and-checks.md)).
+
+The settings of the installation have pages of their own: **Portainer** under Infrastructure; **Users
+and access** and **Data protection** (catalog copy, maintenance, restore test) under System.
 
 ## Audit log
 

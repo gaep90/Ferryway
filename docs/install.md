@@ -257,7 +257,7 @@ continues from the same step once the setup code is entered again.
    - **Address for agents**: host name or IP address the nodes connect to, without `https://`,
      port or path (for example `central.example.test` or `192.0.2.10`).
    - **Agent port**: the host port that publishes Caddy's 8443 (default 8443).
-   - **Time zone**: the installation time zone, used by default for backup rounds and for the
+   - **Time zone**: the installation time zone, used by default for backup schedules and for the
      maintenance window.
    - **Default language**: English or Italian, for new users and notifications.
 
@@ -301,8 +301,8 @@ Before you start, make sure the agent image is on the node (see
 1. Open **Nodes → Add node**.
 2. Enter a **node name** (1 to 64 characters: letters, digits, `.`, `_`, `-`; for example
    `node-example`). It must be unique.
-3. Choose **Command to paste on the node** and click **Create command**. Confirm with a fresh
-   code from your authenticator app.
+3. Choose **Command to paste on the node** and click **Create command**. For a node outside the
+   network, see [Nodes outside the network](#nodes-outside-the-network).
 4. Ferryway shows a `docker run` command, valid for **15 minutes** and for **one node only**.
    Open a shell on the Docker host as a user allowed to run Docker, paste it and run it. It has
    this shape (placeholders in angle brackets):
@@ -350,7 +350,8 @@ On hosts managed by Portainer, the central can create the agent container throug
 API instead of showing a command.
 
 1. Register the Portainer instance on the **Portainer** page, **Add instance**: a name, the
-   address with `https://` and port (for example `https://portainer.example.test:9443`) and the
+   address and its port if it has one (for example `portainer.example.test:9443`; HTTPS is tried
+   first, and plain HTTP only after you accept it) and the
    API key of a Portainer administrator (in Portainer: My account, Access tokens). Choose how
    Ferryway checks Portainer's certificate: a public authority, your own authority, or **Trust
    the certificate Portainer presents** after comparing its fingerprint. The key is stored
@@ -361,10 +362,28 @@ API instead of showing a command.
    node are listed; Edge and Kubernetes environments are not supported.
 3. Click **Install agent**, read what will be created on the host and confirm. Portainer pulls the agent image on that
    environment and starts the container with the same settings as the command above, so the
-   image must be in a registry that environment can reach.
+   image must be in a registry that environment can reach. When the agent has connected, the window
+   says so, and how to remove it.
 
 Supported Portainer versions: 2.39 and 2.45. Portainer is optional: Ferryway uses it to read and
 recreate stack definitions and to install agents. Backup data never goes through Portainer.
+
+## Nodes outside the network
+
+A node in another place calls the central from the internet. Give it a public name and choose
+**Outside the network** when you add it (see [Nodes](manual/nodes.md#nodes-outside-the-network)).
+The name must lead to the agent port (8443), in one of two ways:
+
+- **A port of its own**: forward a port of the router to the agent port, and enter that port in
+  Ferryway.
+- **Port 443, shared with the sites of an nginx**: nginx reads the name each connection asks for,
+  without opening it, and passes the agents' one on untouched. The configuration, with what to
+  change in the sites and how to go back, is in
+  [`deploy/nginx/agents-443.conf`](../deploy/nginx/agents-443.conf).
+
+An ordinary `proxy_pass` site in nginx, or a service that shows a certificate of its own in front of
+the name, does not work: agents prove who they are with a certificate, which has to reach the central.
+Only the agent port needs to be reachable from outside, never the web interface.
 
 ## Remove a node
 
@@ -388,9 +407,9 @@ Removing a node removes nothing else from the host: stacks, volumes and backups 
 
 ## Node settings (API only)
 
-Two settings have no page yet. Administrators read them with `GET /api/v1/settings/nodes` and
+Two of these settings have no page: `agent_image` and `cert_lifetime_seconds`. Administrators read them with `GET /api/v1/settings/nodes` and
 change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
-`X-Requested-With: ferryway` and a fresh authenticator code in the header `X-Ferryway-Totp`:
+`X-Requested-With: ferryway`:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -443,7 +462,7 @@ From one version to the next, 0.1.0 included:
 ## Backing up the central
 
 The central protects itself with an encrypted copy of its catalog on every enabled destination,
-written after every backup round and a few minutes after each configuration change. With that
+written after every scheduled run and a few minutes after each configuration change. With that
 copy and the master key, **Restore an existing installation** in the setup wizard rebuilds a
 lost central. See [Catalog copy and recovery](manual/recovery.md).
 

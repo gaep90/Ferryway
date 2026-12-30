@@ -425,6 +425,8 @@ cmd_e2e_agent_update() {
   export FW_VERSION=9.1.0
   e2e_run agent-update "$PY_IMG"
 }
+# Nodes outside the network, behind nginx on 443 (tests/e2e/remote.py).
+cmd_e2e_remote() { e2e_run remote "$PY_IMG"; }
 cmd_e2e_ui() {
   local pinned
   pinned=$(grep -o '"@playwright/test": "[^"]*"' web/package.json | cut -d'"' -f4)

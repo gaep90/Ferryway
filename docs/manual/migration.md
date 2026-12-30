@@ -64,7 +64,7 @@ work goes on in Ferryway.
    are checked, the stack is created on the new node (by Portainer or by the agent) and its
    health is checked. The stack is down from the stop until it is healthy on the new node. If a
    device answers on one of the fixed addresses, the switch is undone. Then the stack belongs to
-   the new node in Ferryway: rounds, copies and history follow it, in the same repository. The
+   the new node in Ferryway: schedules, copies and history follow it, in the same repository. The
    page shows the downtime and a reminder for your reverse proxy with the old and new addresses.
 5. **Confirmation**: the old stack stays stopped and intact on the old node until you confirm.
    **Confirm and clean up {old node}** (typed name and code) removes the old Portainer stack,
