@@ -358,8 +358,10 @@ API instead of showing a command.
    encrypted and never shown again.
 2. Open **Nodes → Add node**: **Through Portainer** is already selected. Choose the instance and
    an environment; its name is proposed as the name of the node.
-   Only Docker environments (API or socket, or Portainer Agent) that are up and not already a
-   node are listed; Edge and Kubernetes environments are not supported.
+   Only Docker environments (API or socket, Portainer Agent, or Edge Agent) that are up and not
+   already a node are listed. With an Edge Agent, **Outside the network** is proposed: that machine
+   must reach the [public address for agents](#nodes-outside-the-network). Kubernetes and Edge
+   Agents in asynchronous mode are not supported.
 3. Click **Install agent**, read what will be created on the host and confirm. Portainer pulls the agent image on that
    environment and starts the container with the same settings as the command above, so the
    image must be in a registry that environment can reach. When the agent has connected, the window

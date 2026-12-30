@@ -6,8 +6,15 @@ and 2.45.5:
 - ``GET /api/status`` -> ``Version``; ``GET /api/endpoints`` (K9): only ``Id``, ``Name``,
   ``Type``, ``URL``, ``Status`` and ``Agent.Version`` are read; the items also carry
   ``EdgeKey`` and ``AzureCredentials``, so responses are never logged. ``Type`` 1 (Docker API
-  or socket) and 2 (Portainer Agent on Docker) are supported; 3-7 are listed as not supported
-  and never called. ``Status`` 1 is up, 2 down.
+  or socket), 2 (Portainer Agent on Docker) and 4 (Edge Agent on Docker) are supported; the
+  others are listed as not supported and never called. ``Status`` 1 is up, 2 down.
+- Edge Agent (30 Dec, CE 2.39.9 and 2.45.5): ``Status`` stays 1 with the agent stopped, only
+  ``Heartbeat`` tells. The Docker proxy works as for the other types; Portainer opens the tunnel
+  at the agent's next check-in and answers 500 after 10 s without one. In asynchronous mode
+  (``Edge.AsyncMode``) there is no tunnel, so it is not supported.
+- Edge Stacks are not in ``/api/stacks``: ``GET /api/edge_stacks/{id}`` and ``.../file``. The
+  project is ``edge_<name>`` and its ``working_dir`` ``/tmp/edge_stacks/<id>`` is a folder inside
+  the Edge Agent's container, so the node has no file to read.
 - ``GET /api/endpoints/{id}/docker/info`` -> ``ID``, the engine ID (stage 0 C5; K9: through the
   Portainer Agent too).
 - ``GET /api/stacks?filters={"EndpointID":<id>}`` and ``GET /api/stacks/{id}`` (K3), ``GET
@@ -52,7 +59,11 @@ PULL_TIMEOUT = 600.0
 """Reading the image pull progress can take minutes on a slow registry."""
 MAX_BODY = 8 * 1024 * 1024
 BACKUP_CHUNK = 1024 * 1024
-SUPPORTED_TYPES = (1, 2)
+TYPE_EDGE = 4
+SUPPORTED_TYPES = (1, 2, TYPE_EDGE)
+EDGE_TIMEOUT = 20.0
+EDGE_WAIT = 60
+"""Seconds at most for the tunnel of an Edge Agent that checks in seldom."""
 TYPE_NAMES = {
     1: "docker",
     2: "agent",
@@ -63,6 +74,7 @@ TYPE_NAMES = {
     7: "edge_kubernetes",
 }
 STATUS_UP = 1
+STATUS_DOWN = 2
 STACK_TYPE_COMPOSE = 2
 SUPPORTED_VERSIONS = ("2.39.", "2.45.")
 """Versions checked in stage 4; others work with a warning."""
@@ -298,10 +310,12 @@ class Environment:
     status: int
     url: str
     agent_version: str
+    edge_async: bool = False
+    checkin_seconds: int = 0
 
     @property
     def supported(self) -> bool:
-        return self.type in SUPPORTED_TYPES
+        return self.type in SUPPORTED_TYPES and not self.edge_async
 
 
 @dataclass(frozen=True)
@@ -384,13 +398,19 @@ def parse_environment(raw: Any) -> Environment | None:
     if not isinstance(raw, dict) or not _int(raw.get("Id")):
         return None
     agent = raw.get("Agent")
+    edge = raw.get("Edge")
+    status = _int(raw.get("Status"))
+    if _int(raw.get("Type")) == TYPE_EDGE:
+        status = STATUS_UP if raw.get("Heartbeat") is True else STATUS_DOWN
     return Environment(
         id=_int(raw.get("Id")),
         name=_str(raw.get("Name"))[:255],
         type=_int(raw.get("Type")),
-        status=_int(raw.get("Status")),
+        status=status,
         url=strip_userinfo(_str(raw.get("URL")))[0][:512],
         agent_version=_str(agent.get("Version"))[:64] if isinstance(agent, dict) else "",
+        edge_async=isinstance(edge, dict) and edge.get("AsyncMode") is True,
+        checkin_seconds=_int(raw.get("EdgeCheckinInterval")),
     )
 
 
@@ -553,17 +573,22 @@ class PortainerClient:
         params: dict[str, Any] | None = None,
         body: Any = None,
         ok: tuple[int, ...] = (200,),
+        timeout: float = TIMEOUT,
     ) -> httpx.Response:
         for _ in range(READ_REPEATS if method == "GET" and self._backups is not None else 0):
             assert self._backups is not None
             mark = self._backups.mark()
             try:
-                return await self._request_once(method, path, params=params, body=body, ok=ok)
+                return await self._request_once(
+                    method, path, params=params, body=body, ok=ok, timeout=timeout
+                )
             except PortainerError as err:
                 closed = err.code == "key_refused" or err.code.startswith("http_5")
                 if not closed or not await self._backups.met(mark):
                     raise
-        return await self._request_once(method, path, params=params, body=body, ok=ok)
+        return await self._request_once(
+            method, path, params=params, body=body, ok=ok, timeout=timeout
+        )
 
     async def _request_once(
         self,
@@ -573,6 +598,7 @@ class PortainerClient:
         params: dict[str, Any] | None,
         body: Any,
         ok: tuple[int, ...],
+        timeout: float,
     ) -> httpx.Response:
         try:
             response = await self._http.request(
@@ -581,6 +607,7 @@ class PortainerClient:
                 params=params,
                 content=json.dumps(body).encode() if body is not None else None,
                 headers={"Content-Type": "application/json"} if body is not None else None,
+                timeout=timeout,
             )
         except httpx.HTTPError as err:
             raise self._transport_error(err) from None
@@ -590,8 +617,10 @@ class PortainerClient:
             raise PortainerError("Portainer's answer is too large", code="too_large")
         return response
 
-    async def _json(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        response = await self._request("GET", path, params=params)
+    async def _json(
+        self, path: str, params: dict[str, Any] | None = None, timeout: float = TIMEOUT
+    ) -> Any:
+        response = await self._request("GET", path, params=params, timeout=timeout)
         try:
             return response.json()
         except ValueError:
@@ -607,8 +636,22 @@ class PortainerClient:
             raise PortainerError("unexpected environments answer", code="bad_answer")
         return [env for env in map(parse_environment, data) if env is not None]
 
-    async def engine_id(self, endpoint_id: int) -> str:
-        data = await self._json(f"/api/endpoints/{int(endpoint_id)}/docker/info")
+    async def engine_of(self, env: Environment) -> str:
+        """The engine ID of an environment; for an Edge Agent, once its tunnel is open."""
+        if env.type != TYPE_EDGE:
+            return await self.engine_id(env.id)
+        loop = asyncio.get_running_loop()
+        end = loop.time() + min(env.checkin_seconds, EDGE_WAIT)
+        while True:
+            try:
+                return await self.engine_id(env.id, timeout=EDGE_TIMEOUT)
+            except PortainerError as err:
+                if not err.code.startswith("http_5") or loop.time() >= end:
+                    raise
+            await asyncio.sleep(1)
+
+    async def engine_id(self, endpoint_id: int, timeout: float = TIMEOUT) -> str:
+        data = await self._json(f"/api/endpoints/{int(endpoint_id)}/docker/info", timeout=timeout)
         return _str(data.get("ID"))[:128] if isinstance(data, dict) else ""
 
     async def stacks(self, endpoint_id: int) -> list[PortainerStack]:
@@ -713,8 +756,19 @@ class PortainerClient:
             return "unclear"
         return "refused" if 400 <= response.status_code < 500 else "failed"
 
+    async def edge_stack_file(self, stack_id: int, project: str) -> str:
+        """The Compose file of the Edge Stack that runs as ``project`` (``edge_<name>``)."""
+        data = await self._json(f"/api/edge_stacks/{int(stack_id)}")
+        name = _str(data.get("Name")) if isinstance(data, dict) else ""
+        if f"edge_{name}".lower() != project.lower():
+            raise PortainerError("Edge Stack not found", code="not_found", status=404)
+        return await self._file(f"/api/edge_stacks/{int(stack_id)}/file")
+
     async def stack_file(self, stack_id: int) -> str:
-        data = await self._json(f"/api/stacks/{int(stack_id)}/file")
+        return await self._file(f"/api/stacks/{int(stack_id)}/file")
+
+    async def _file(self, path: str) -> str:
+        data = await self._json(path)
         if not isinstance(data, dict) or not isinstance(data.get("StackFileContent"), str):
             raise PortainerError("unexpected stack file answer", code="bad_answer")
         content: str = data["StackFileContent"]

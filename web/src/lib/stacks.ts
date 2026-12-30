@@ -203,8 +203,10 @@ export function diffLineKind(line: string): "add" | "del" | "hunk" | "meta" | "c
 
 // Portainer (docs/dev/stage4-design.md, "Portainer").
 
-/** Portainer environment types Ferryway uses: 1 Docker API or socket, 2 Portainer Agent on Docker. */
-export const SUPPORTED_ENVIRONMENT_TYPES: readonly number[] = [1, 2];
+/** Portainer environment types Ferryway uses: 1 Docker API or socket, 2 Portainer Agent on Docker,
+ * 4 Edge Agent on Docker. */
+export const EDGE_ENVIRONMENT = 4;
+export const SUPPORTED_ENVIRONMENT_TYPES: readonly number[] = [1, 2, EDGE_ENVIRONMENT];
 
 export function environmentSupported(env: PortainerEnvironment): boolean {
   if (typeof env.supported === "boolean") return env.supported;

@@ -646,13 +646,13 @@ async def enroll_through_portainer(
                 raise PortainerError("environment not found", code="not_found", status=404)
             if not env.supported:
                 raise PortainerError(
-                    "only Docker environments (socket, API or Portainer Agent) are supported",
+                    "only Docker environments (socket, API, Portainer Agent or Edge Agent) work",
                     code="environment_unsupported",
                     status=422,
                 )
             if env.status != STATUS_UP:
                 raise PortainerError("the environment is down", code="environment_down", status=409)
-            engine = await client.engine_id(env.id)
+            engine = await client.engine_of(env)
         if engine:
             taken = await db.scalar(
                 select(Node.id).where(

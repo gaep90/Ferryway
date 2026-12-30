@@ -196,7 +196,7 @@ sequenceDiagram
   participant UI as Web UI / API
   participant C as Central
   participant A as Agent on node-example
-  Admin->>UI: Add node (with 2FA code)
+  Admin->>UI: Add node
   UI->>C: create enrolment token
   C-->>UI: one-time token (valid 15 min, only its hash stored),<br/>CA fingerprint, docker run command
   Admin->>A: run the command on the node

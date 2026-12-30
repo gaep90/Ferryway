@@ -37,7 +37,7 @@ import {
   sameNodeName,
 } from "@/lib/nodes";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { installableEnvironment } from "@/lib/stacks";
+import { EDGE_ENVIRONMENT, installableEnvironment } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
@@ -190,6 +190,12 @@ async function loadEnvironments(id: string) {
     if (instanceId.value === id) environmentsLoading.value = false;
   }
 }
+
+// An Edge Agent is there because Portainer cannot reach that machine: it is most likely outside.
+watch(endpointId, (id) => {
+  const env = environments.value.find((e) => String(e.id) === id);
+  if (env) remote.value = env.type === EDGE_ENVIRONMENT;
+});
 
 watch([instanceId, method], ([id, how]) => {
   if (how === "portainer") void loadEnvironments(id);

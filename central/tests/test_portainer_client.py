@@ -35,6 +35,7 @@ from tests.fake_portainer import (
     EDGE_KEY_PLANTED,
     GIT_2_39,
     FakePortainer,
+    endpoint,
     stack_record,
 )
 from tests.secrets_fixtures import GIT_SECRET, PORTAINER_KEY
@@ -55,12 +56,34 @@ async def test_environments_read_only_known_fields(version: str) -> None:
     assert [(e.id, e.type, e.supported) for e in envs] == [
         (1, 1, True),
         (2, 2, True),
-        (3, 4, False),
+        (3, 4, True),
         (4, 7, False),
     ]
+    assert envs[2].status == 2, "an Edge Agent without heartbeat is down"
     assert envs[1].agent_version == version
     text = repr(envs)
     assert EDGE_KEY_PLANTED not in text and AZURE_PLANTED not in text
+
+
+async def test_edge_agent_waits_for_its_tunnel_and_async_mode_is_refused() -> None:
+    fake = FakePortainer.with_node()
+    fake.endpoints = [endpoint(3, "edge", 4), endpoint(5, "edge-async", 4)]
+    fake.endpoints[1]["Edge"] = {"AsyncMode": True}
+    fake.engine_ids = {}
+    async with client(fake) as c:
+        edge, asynchronous = await c.environments()
+        assert edge.supported and edge.status == 1 and not asynchronous.supported
+
+        async def tunnel() -> None:
+            await asyncio.sleep(0.2)
+            fake.engine_ids = {3: "EDGE:ENGINE"}
+
+        opening = asyncio.create_task(tunnel())
+        assert await c.engine_of(edge) == "EDGE:ENGINE"
+        await opening
+        fake.engine_ids = {}
+        with pytest.raises(PortainerError):
+            await c.engine_of(edge)
 
 
 async def test_wrong_key_and_unreachable() -> None:

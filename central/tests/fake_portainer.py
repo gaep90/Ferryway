@@ -62,7 +62,10 @@ def endpoint(
         "Id": eid,
         "Name": name,
         "Type": etype,
-        "Status": status,
+        # Portainer keeps 1 for an Edge Agent that is gone: only the heartbeat tells.
+        "Status": 1 if etype == 4 else status,
+        "Heartbeat": etype == 4 and status == 1,
+        "EdgeCheckinInterval": 1 if etype == 4 else 5,
         "URL": "tcp://node.example.test:9001" if etype == 2 else "unix:///var/run/docker.sock",
     }
     if version.startswith("2.39"):
@@ -179,6 +182,8 @@ class FakePortainer:
     engine_ids: dict[int, str] = field(default_factory=dict)
     stacks: list[dict[str, Any]] = field(default_factory=list)
     files: dict[int, str] = field(default_factory=dict)
+    edge_stacks: dict[int, tuple[str, str]] = field(default_factory=dict)
+    """Edge Stacks: name and Compose file by ID."""
     key: str = PORTAINER_KEY
     down: bool = False
     start_status: int = 204
@@ -236,6 +241,13 @@ class FakePortainer:
             return httpx.Response(
                 200, json=[s for s in self.stacks if eid is None or s["EndpointId"] == eid]
             )
+        if parts[:2] == ["api", "edge_stacks"] and len(parts) >= 3:
+            edge = self.edge_stacks.get(int(parts[2]))
+            if edge is None:
+                return httpx.Response(404, json={"message": "not found"})
+            if parts[3:] == ["file"]:
+                return httpx.Response(200, json={"StackFileContent": edge[1]})
+            return httpx.Response(200, json={"Id": int(parts[2]), "Name": edge[0]})
         if parts[:2] == ["api", "stacks"] and len(parts) == 3:
             for s in self.stacks:
                 if s["Id"] == int(parts[2]):

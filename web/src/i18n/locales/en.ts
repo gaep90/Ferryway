@@ -211,7 +211,7 @@ const en = {
     portainerNameTaken: "A Portainer instance with this name already exists. Choose another name.",
     portainerNameMismatch: "The typed name does not match the instance name. Type it exactly as shown, then try again.",
     environmentLinked: "The Docker engine of this environment is already a node in Ferryway. Choose another environment.",
-    environmentUnsupported: "Ferryway cannot use this type of environment. Only Docker environments (API, socket or Portainer Agent) are supported.",
+    environmentUnsupported: "Ferryway cannot use this type of environment. Only Docker environments are supported: API, socket, Portainer Agent, or Edge Agent (not in asynchronous mode).",
     agentContainerExists: "A container named ferryway-agent already exists in this environment. Remove it in Portainer, then try again.",
     agentImagePull: "Portainer could not download the agent image on this environment. Check that the node can reach the image registry, then try again.",
     portainerInstallConflict: "The agent could not be installed: the node name is taken, the environment is already a node, or an agent container already exists there. Check the list of nodes and the environment in Portainer, then try again.",

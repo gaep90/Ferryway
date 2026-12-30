@@ -2,7 +2,7 @@
 saved), and the reads other modules need (environments, stack part of a definition).
 
 Environment matching: for every instance, ``GET /api/endpoints``, then for each supported
-environment (``Type`` 1 or 2) ``GET /api/endpoints/{id}/docker/info`` -> ``ID``, compared with
+environment (``Type`` 1, 2 or 4) ``GET /api/endpoints/{id}/docker/info`` -> ``ID``, compared with
 the engine ID each node reported in Hello. An engine ID present on two nodes or in two
 environments (cloned hosts, two environments on one agent, a socket and an agent environment on
 one engine; K9) gives no match and ``duplicate_engine_id`` on the nodes. Environments whose
@@ -233,11 +233,17 @@ class PortainerSync:
                 engine: str | None = None
                 if env.supported and env.status == STATUS_UP:
                     try:
-                        engine = await client.engine_id(env.id) or None
+                        engine = await client.engine_of(env) or None
                     except PortainerError as err:
                         log.info("environment %d of %s skipped: %s", env.id, access.name, err.code)
                 views.append(EnvironmentView(env, engine))
         return views
+
+    async def edge_stack_file(self, instance_id: UUID, edge_stack_id: int, project: str) -> str:
+        """The Compose file of an Edge Stack, which only Portainer has."""
+        access = await self.access(instance_id)
+        async with self.client(access) as client:
+            return await client.edge_stack_file(edge_stack_id, project)
 
     async def stack_part(self, instance_id: UUID, portainer_stack_id: int) -> dict[str, Any]:
         """The Portainer part of a definition bundle (see :mod:`ferryway_central.definitions.

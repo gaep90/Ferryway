@@ -274,10 +274,19 @@ describe("nodes page", () => {
     expect(portainer.attributes("disabled")).toBeUndefined();
     expect((portainer.element as HTMLInputElement).checked).toBe(true);
 
-    // Only "agent-free": "local" is already a node, "agent-down" is down, "edge-site" and "kube"
-    // are not supported, "clone" shares its engine ID.
+    // "local" is already a node, "agent-down" is down, "kube" is not supported, "clone" shares
+    // its engine ID.
     const options = w.findAll('[data-testid="portainer-environment"] option').map((o) => o.text());
-    expect(options).toEqual(["agent-free"]);
+    expect(options).toEqual(["agent-free", "edge-site"]);
+    // An Edge Agent proposes "outside the network"; the others the same network.
+    const far = () => (w.get('[data-testid="reach-far"]').element as HTMLInputElement).checked;
+    expect(far()).toBe(false);
+    await w.get('[data-testid="portainer-environment"]').setValue("4");
+    await flushPromises();
+    expect(far()).toBe(true);
+    await w.get('[data-testid="portainer-environment"]').setValue("2");
+    await flushPromises();
+    expect(far()).toBe(false);
     expect(w.text()).toContain("Compaiono solo gli ambienti Docker attivi");
 
     expect((w.get('[data-testid="node-name"]').element as HTMLInputElement).value).toBe("agent-free");

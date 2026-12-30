@@ -2,8 +2,8 @@
 
 :func:`install` is called by the application at startup:
 
-- the stage 5 kinds reached through rclone (``nfs``, ``smb``, ``sftp``, ``ftp``, ``s3``) are registered
-  as recovery destination kinds; ``local`` keeps the recovery's own kind (the same folder:
+- the stage 5 kinds reached through rclone (``nfs``, ``smb``, ``sftp``, ``ftp``, ``s3``) are
+  registered as recovery destination kinds; ``local`` keeps the recovery's own kind (same folder:
   ``<path>/<root>``). restic reaches ``rclone:DEST:<root>/<folder>`` and starts ``rclone serve
   restic --stdio`` itself (full access, as for the central's maintenance), the destination
   settings in the child environment only;

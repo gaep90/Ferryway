@@ -495,7 +495,8 @@ def secret_values(s: Settings, env: Mapping[str, str] | None = None) -> list[str
 def summary(s: Settings) -> dict[str, Any]:
     """Safe description for the audit log (no secrets, no PEM)."""
     out: dict[str, Any] = {"kind": s.kind, "root": s.root}
-    for key in ("host", "port", "user", "share", "export", "path", "bucket", "endpoint", "provider", "tls"):
+    plain = ("host", "port", "user", "share", "export", "path", "bucket", "endpoint", "provider")
+    for key in (*plain, "tls"):
         if key in s.params and s.params[key] is not None:
             out[key] = s.params[key]
     return out

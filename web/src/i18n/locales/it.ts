@@ -210,7 +210,7 @@ const it: MessageSchema = {
     portainerNameTaken: "Esiste già un'istanza di Portainer con questo nome. Scegli un altro nome.",
     portainerNameMismatch: "Il nome scritto non corrisponde a quello dell'istanza. Scrivilo esattamente come è mostrato, poi riprova.",
     environmentLinked: "Il motore Docker di questo ambiente è già un nodo di Ferryway. Scegli un altro ambiente.",
-    environmentUnsupported: "Ferryway non può usare questo tipo di ambiente. Sono supportati solo gli ambienti Docker (API, socket o Portainer Agent).",
+    environmentUnsupported: "Ferryway non può usare questo tipo di ambiente. Sono supportati solo gli ambienti Docker: API, socket, Portainer Agent o Edge Agent (non in modalità asincrona).",
     agentContainerExists: "In questo ambiente esiste già un container chiamato ferryway-agent. Rimuovilo in Portainer, poi riprova.",
     agentImagePull: "Portainer non è riuscito a scaricare l'immagine dell'agente in questo ambiente. Controlla che il nodo raggiunga il registro delle immagini, poi riprova.",
     portainerInstallConflict: "Non è stato possibile installare l'agente: il nome del nodo è già usato, l'ambiente è già un nodo oppure lì esiste già un container dell'agente. Controlla l'elenco dei nodi e l'ambiente in Portainer, poi riprova.",

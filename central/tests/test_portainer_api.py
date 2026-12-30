@@ -20,7 +20,7 @@ from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
 from tests.agents import agent_client, enroll, new_csr, send, wait_until
-from tests.fake_portainer import FakePortainer, stack_record
+from tests.fake_portainer import FakePortainer, endpoint, stack_record
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -178,7 +178,7 @@ def test_environments_and_engine_id_matching(
         }
         assert envs[2]["engine_id"] == fx.ENGINE_ID and envs[2]["node_name"] == "node-example"
         assert envs[2]["match"] == "matched"
-        assert envs[3]["supported"] is False and envs[3]["engine_id"] is None
+        assert envs[3]["supported"] is True and envs[3]["engine_id"] is None  # an Edge Agent, down
         assert envs[4]["supported"] is False and envs[4]["type_name"] == "edge_kubernetes"
         assert ("GET", "/api/endpoints/4/docker/info") not in fake.requests
         # A second environment on the same engine (K9): no link, duplicate flag.
@@ -495,6 +495,43 @@ def test_registering_the_instance_later_rereads_the_definition(
         wait_until(from_portainer)
         stack = client.get(f"/api/v1/stacks/{stack['id']}").json()
         assert stack["kind"] == "portainer" and "portainer_hint" not in stack["definition_flags"]
+
+
+def test_definition_of_an_edge_stack_comes_from_portainer(
+    env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer
+) -> None:
+    """Its files are in the Edge Agent's container: the node has none to read."""
+    client, agent, admin = env
+    fake.endpoints[1] = endpoint(2, "node-env", 4)
+    fake.edge_stacks = {5: ("Example", sx.COMPOSE)}
+    add_instance(client, c, admin)
+    folder = "/tmp/edge_stacks/5"  # noqa: S108
+    with connected_node(client, agent, c, admin) as (_node, ws):
+        sync(client)
+        inv = fx.default_inventory()
+        inv.stacks[0].key = "compose:edge_example"
+        inv.stacks[0].name = "edge_example"
+        for cont in inv.stacks[0].containers:
+            cont.compose.project = "edge_example"
+            cont.compose.working_dir = folder
+        send(ws, pb.Frame(inventory=inv))
+        missing = compose_result(files=False, missing=True, drift=pb.DEFINITION_DRIFT_MOVED)
+        missing.definition.stack_key = "compose:edge_example"
+        missing.definition.working_dir = folder
+        del missing.definition.config_files[:], missing.definition.missing_files[:]
+        missing.definition.config_files.append(f"{folder}/docker-compose.yml")
+        missing.definition.missing_files.append(f"{folder}/docker-compose.yml")
+        answer_reads(
+            ws, {"compose:edge_example": missing, "container:tool-example": container_result()}
+        )
+        wait_until(
+            lambda: all(s["definition_read_at"] for s in client.get("/api/v1/stacks").json())
+        )
+        stack = {s["key"]: s for s in client.get("/api/v1/stacks").json()}["compose:edge_example"]
+        assert stack["definition_source"] == "portainer"
+        assert stack["definition_drift"] == "not_applicable"
+        assert stack["portainer_stack_id"] is None  # not one of Portainer's own stacks
+    assert ("GET", "/api/edge_stacks/5/file") in fake.requests
 
 
 def _portainer_inventory() -> pb.Inventory:

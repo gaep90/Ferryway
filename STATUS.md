@@ -1,6 +1,23 @@
 # Ferryway – status
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
+
+## Corrections from the first instance (30 Dec, branch `fix-031`, local, not published)
+The owner's first instance runs 0.3.0 with real stacks. 26 corrections were collected and developed
+together on the owner's go; the list is in the changelog under 0.3.1 (the version number is still
+to be decided). No push, tag or release without the owner's go.
+- Written: central, agent, web, manual, database revision 0022.
+- **Nodes outside the network**, green with real Docker (`./dev e2e-remote`): a site and Ferryway on
+  one port 443 behind nginx, the site still sees its visitors; the line cut during a copy (the stack
+  is running, the backup ends by itself); a backup within the upload limit.
+- **NFS**, green against a real Linux server, versions 3 and 4 (`./dev nfs-test`): exports open, for
+  privileged ports, squashed, owned by another user, read-only, denied; then a repository written,
+  pruned, checked in full and restored. Found on the way: a server with little memory closes the
+  connection on requests over 64 KiB with version 4; Ferryway now sends 32 KiB. Not tried: a real
+  NAS, Kerberos, 4.1/4.2, arm64, a full disk.
+- **Portainer Edge Agent**: the Docker proxy, stacks and Edge Stacks tried on real Portainer 2.39.9
+  and 2.45.5 with a throwaway script; Ferryway's own code only against the simulated Portainer.
+- Still to do: the complete suites once, one review.
 
 ## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
