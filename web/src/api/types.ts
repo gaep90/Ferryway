@@ -692,14 +692,9 @@ export interface BackupDowntime {
 }
 
 export interface BackupEstimate {
-  first_copy: boolean;
-  included_bytes: number | null;
-  /** Measured on the node with the stacks running; null while nothing was measured. */
-  throughput_bytes_per_s: number | null;
   limit_s: number;
-  covered_bytes: number | null;
-  estimate_s: number | null;
-  over_limit: boolean | null;
+  /** The latest backup did not stop the stack: it would have stayed stopped past the limit. */
+  question: { operation_id: string; expected_s: number; expected_bytes: number | null; suggested_minutes: number | null } | null;
 }
 
 export interface BackupSettings {

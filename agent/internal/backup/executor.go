@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"slices"
 	"strings"
@@ -156,6 +157,9 @@ type run struct {
 	plan     *Plan
 	entry    *Entry
 	warnings []string
+	measured *Measure      // weight and read speed of the data, once asked for
+	expected time.Duration // time stopped, when over the limit; weight is what must be read
+	weight   uint64
 
 	ctx   context.Context // ends on cancel, downtime limit, unreachable repository, shutdown
 	abort context.CancelCauseFunc
@@ -558,6 +562,9 @@ func (e *Executor) finishEarly(r *run, f agentv1.BackupFailure, detail string, j
 	}
 	br := &agentv1.BackupResult{Failure: f, ResticExitCode: -1, Steps: stepsProto(r.entry), Warnings: r.warnings,
 		StaleLockPossible: r.probeKilled}
+	if f == agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_EXPECTED {
+		br.ExpectedDowntimeS, br.ExpectedBytes = uint32(min(r.expected.Seconds(), math.MaxUint32)), r.weight
+	}
 	hotOf(r.entry, br)
 	e.finish(r, outcome, detail, br, journaled)
 }
@@ -598,8 +605,17 @@ func (e *Executor) execute(r *run) {
 		e.finishEarly(r, f, detail, true)
 		return
 	}
-	e.step(r, StepPrepare, StepDone, "")
 	r.entry.FullCheck = fullCheckOf(r.p)
+	if d := e.tooLong(r, nil); d > 0 && cause(r) == nil {
+		e.finishEarly(r, agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_EXPECTED, expectedDetail(d), true)
+		return
+	}
+	if c := cause(r); c != nil {
+		f, detail := abortFailure(c)
+		e.finishEarly(r, f, detail, true)
+		return
+	}
+	e.step(r, StepPrepare, StepDone, "")
 
 	// First pass, stack running; it may last hours, so the stack is read again after it.
 	if r.settings.HotLimit > 0 {
@@ -607,6 +623,11 @@ func (e *Executor) execute(r *run) {
 		if f == 0 {
 			if f, detail = e.refreshPlan(r); f == agentv1.BackupFailure_BACKUP_FAILURE_NONE {
 				f = 0
+			}
+		}
+		if f == 0 {
+			if d := e.tooLong(r, r.entry.Hot.Summary); d > 0 {
+				f, detail = agentv1.BackupFailure_BACKUP_FAILURE_DOWNTIME_EXPECTED, expectedDetail(d)
 			}
 		}
 		if c := cause(r); c != nil {
@@ -822,6 +843,15 @@ func (e *Executor) serviceTarget(ctx context.Context) (image string, networks []
 
 // startService records the container name in the journal, then creates it (B5 write order).
 func (e *Executor) startService(r *run, suffix string, args []string, mounts []Mount) (Service, error) {
+	stdin, err := e.helperInput(r.p.GetRepositoryPassword())
+	if err != nil {
+		return nil, errors.New("node certificate not readable")
+	}
+	cmd := append(slices.Clone(e.Service.HelperCmd), e.Service.ResticPath, "--repo", ResticRepository(r.p.GetRepositoryUrl()))
+	return e.runContainer(r, suffix, append(cmd, args...), stdin, mounts)
+}
+
+func (e *Executor) runContainer(r *run, suffix string, cmd []string, stdin []byte, mounts []Mount) (Service, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), e.Timing.ScanTimeout)
 	defer cancel()
 	if r.image == "" {
@@ -832,17 +862,11 @@ func (e *Executor) startService(r *run, suffix string, args []string, mounts []M
 		r.image, r.networks = image, networks
 	}
 	image, networks := r.image, r.networks
-	stdin, err := e.helperInput(r.p.GetRepositoryPassword())
-	if err != nil {
-		return nil, errors.New("node certificate not readable")
-	}
 	name := e.Service.NamePrefix + r.id + suffix
 	r.entry.ServiceContainer = name
 	if e.save(r) != nil {
 		return nil, errJournal
 	}
-	cmd := append(slices.Clone(e.Service.HelperCmd), e.Service.ResticPath, "--repo", ResticRepository(r.p.GetRepositoryUrl()))
-	cmd = append(cmd, args...)
 	spec := ServiceSpec{Name: name, OperationID: r.id, Image: image, Cmd: cmd, Networks: networks, Stdin: stdin,
 		Mounts: append(slices.Clone(mounts), e.Service.ExtraMounts...)}
 	return e.Engine.RunService(ctx, spec)

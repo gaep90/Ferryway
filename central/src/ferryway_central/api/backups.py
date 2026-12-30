@@ -5,13 +5,14 @@ Every role reads copies, history and the estimate; starting a backup and changin
 settings need the admin role. Actions are audited with ids only.
 """
 
+import math
 from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from ferryway_central import audit
 from ferryway_central.api.operations import Backups, RuntimeDep
@@ -21,7 +22,7 @@ from ferryway_central.backup import model as m
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation, Stack
 from ferryway_central.db.models_destinations import Destination, Repository
-from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
+from ferryway_central.db.models_operations import BackupCopy, CopyStatus
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.stacks.errors import StackError
 
@@ -253,61 +254,59 @@ async def downtime_history(
     return out
 
 
+class DowntimeQuestion(BaseModel):
+    operation_id: UUID
+    expected_s: int
+    expected_bytes: int | None
+    suggested_minutes: int | None
+    """The limit that lets it through, with a margin; null past the longest limit."""
+
+
 class EstimateOut(BaseModel):
-    first_copy: bool
-    included_bytes: int | None
-    """Size of the included volumes and binds; null while the node cannot measure it."""
-    throughput_bytes_per_s: float | None
-    """Measured on the node while the stacks were running (first pass of its latest backups);
-    null while nothing was measured: no speed is ever assumed."""
     limit_s: int
-    covered_bytes: int | None
-    """What the downtime limit covers at that throughput."""
-    estimate_s: float | None
-    over_limit: bool | None
+    question: DowntimeQuestion | None
+    """The latest backup did not stop the stack: the node measured its disk and the weight of
+    the data, and it would have stayed stopped longer than the limit."""
+
+
+MAX_DOWNTIME_MINUTES = 1440
+DOWNTIME_MARGIN = 1.25
 
 
 @router.get("/stacks/{stack_id}/estimate")
-async def first_copy_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> EstimateOut:
-    """At the first copy every file is read again after the stop (nothing is trusted yet), so
-    the page shows what the downtime limit covers at the speed measured on the node. The sizes
-    of volumes and binds need a size read on the node that the agent does not offer yet:
-    ``included_bytes`` is null. Admin only (it goes with "back up now")."""
+async def downtime_estimate(stack_id: UUID, _admin: AdminUser, db: Db) -> EstimateOut:
+    """Whether the stack waits for a yes to a downtime longer than its limit (owner decision of
+    30 Dec): nothing is said otherwise. Admin only (it goes with "back up now")."""
     stack = await _stack(db, stack_id)
-    count = int(
-        await db.scalar(
-            select(func.count())
-            .select_from(BackupCopy)
-            .where(BackupCopy.stack_id == stack_id, BackupCopy.status.in_(LIVE_COPY_STATES))
-        )
-        or 0
-    )
-    results = await db.scalars(
-        select(Operation.result)
+    limit_s = stack.max_downtime_minutes * 60
+    last = await db.scalar(
+        select(Operation)
         .where(
-            Operation.node_id == stack.node_id,
+            Operation.stack_id == stack_id,
             Operation.type == m.TYPE_BACKUP,
             Operation.status.in_(m.FINAL),
-            Operation.sent_at.is_not(None),
         )
-        .order_by(Operation.created_at.desc())
-        .limit(m.SPEED_SAMPLES)
+        .order_by(Operation.id.desc())
+        .limit(1)
     )
-    throughput = m.measured_speed(results)
-    limit_s = stack.max_downtime_minutes * 60
-    return EstimateOut(
-        first_copy=count == 0,
-        included_bytes=None,
-        throughput_bytes_per_s=throughput,
-        limit_s=limit_s,
-        covered_bytes=int(throughput * limit_s) if throughput is not None else None,
-        estimate_s=None,
-        over_limit=None,
-    )
+    question = None
+    result = (last.result or {}) if last is not None else {}
+    expected = result.get("expected_downtime_s")
+    asked = last is not None and last.failure_reason == "downtime_expected"
+    if last is not None and asked and expected and expected > limit_s:
+        minutes = math.ceil(expected * DOWNTIME_MARGIN / 300) * 5
+        fits = expected <= MAX_DOWNTIME_MINUTES * 60
+        question = DowntimeQuestion(
+            operation_id=last.id,
+            expected_s=expected,
+            expected_bytes=result.get("expected_bytes"),
+            suggested_minutes=min(minutes, MAX_DOWNTIME_MINUTES) if fits else None,
+        )
+    return EstimateOut(limit_s=limit_s, question=question)
 
 
 class BackupSettingsIn(Input):
-    max_downtime_minutes: Annotated[int, Field(ge=1, le=1440)]
+    max_downtime_minutes: Annotated[int, Field(ge=1, le=MAX_DOWNTIME_MINUTES)]
     health_timeout_minutes: Annotated[int, Field(ge=1, le=60)]
     full_check: bool | None = None
     """Read every file again while the stack is stopped; left as it is when not sent."""

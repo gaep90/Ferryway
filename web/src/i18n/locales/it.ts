@@ -1830,6 +1830,7 @@ const it: MessageSchema = {
       stop: "Non è stato possibile fermare un container. Lo stack è stato riavviato.",
       copy: "La copia è fallita. Lo stack è stato riavviato.",
       repository_unreachable: "La destinazione ha smesso di rispondere durante la copia. Lo stack è stato riavviato.",
+      downtime_expected: "Lo stack resterebbe fermo più del suo limite, quindi non è stato fermato e non c'è una copia nuova. Conferma il fermo nella pagina dello stack, sezione Backup.",
       downtime_limit: "La copia ha raggiunto il limite di fermo ed è stata interrotta. Lo stack è stato riavviato. Alza il limite di questo stack se la copia richiede più tempo.",
       restart_unhealthy: "Dopo il riavvio lo stack non è tornato in salute. La copia è valida; controlla subito lo stack.",
       interrupted: "L'agente o il nodo si è riavviato durante l'operazione. Se lo stack era fermo, è stato riavviato.",
@@ -1950,11 +1951,10 @@ const it: MessageSchema = {
       queued: "Il nodo è occupato con un'altra operazione o non è collegato: questo backup è in coda e parte quando il nodo è libero.",
     },
     estimate: {
-      firstTitle: "Prima copia: dopo l'arresto si rileggono tutti i file",
-      firstText: "I dati vengono inviati prima, a stack acceso. Poi lo stack si ferma e tutti i file vengono riletti; nelle copie successive si rileggono solo quelli toccati.",
-      covers: "Alla velocità misurata su questo nodo ({speed} al secondo), il limite di fermo di {limit} basta per circa {bytes}. Se i dati sono di più, la copia si ferma al limite e lo stack riparte senza copia.",
-      notMeasured: "La velocità di questo nodo non è ancora misurata: la misura la prima copia, a stack acceso.",
-      raise: "Alza il limite",
+      title: "Serve la tua conferma: fermo più lungo del limite",
+      text: "Per una copia sicura bisogna rileggere {bytes} a stack fermo: su questo nodo servono circa {time}, oltre il limite di {limit}. Lo stack non è stato fermato.",
+      confirm: "Va bene, fermalo fino a {time} e fai il backup",
+      tooLong: "Supera anche il limite più alto, 24 ore. Escludi una parte dei dati dalla copia.",
     },
     copies: {
       alsoOn: "anche su {names}",

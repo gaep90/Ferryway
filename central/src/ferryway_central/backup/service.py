@@ -901,6 +901,8 @@ class BackupService:
                 "parent_snapshot_id": parent or "",
                 "downtime_limit_s": max(60, stack.max_downtime_minutes * 60),
                 "full_check": stack.full_check,
+                # The copies a restore or a migration asks for never wait for an answer.
+                "check_downtime": op.copy_kind in (CopyKind.MANUAL.value, CopyKind.SCHEDULED.value),
                 "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
                 "definition_version_id": str(version.id),
                 "definition_version": version.version,
@@ -1034,6 +1036,7 @@ class BackupService:
                 downtime_limit_s=int(plan["downtime_limit_s"]),
                 hot_limit_s=int(m.HOT_LIMIT.total_seconds()),
                 full_check=bool(plan["full_check"]),
+                check_downtime=bool(plan["check_downtime"]),
                 health_timeout_s=int(plan["health_timeout_s"]),
             ),
         )

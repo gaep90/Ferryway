@@ -600,6 +600,7 @@ const (
 	BackupFailure_BACKUP_FAILURE_SERVICE_CONTAINER      BackupFailure = 16 // the service container could not be created or run
 	BackupFailure_BACKUP_FAILURE_PREFLIGHT_FAILED       BackupFailure = 17 // other probe failure before the stop
 	BackupFailure_BACKUP_FAILURE_HOT_PASS               BackupFailure = 18 // the first pass failed; nothing was stopped
+	BackupFailure_BACKUP_FAILURE_DOWNTIME_EXPECTED      BackupFailure = 19 // it would pass the downtime limit; nothing was stopped
 )
 
 // Enum value maps for BackupFailure.
@@ -624,6 +625,7 @@ var (
 		16: "BACKUP_FAILURE_SERVICE_CONTAINER",
 		17: "BACKUP_FAILURE_PREFLIGHT_FAILED",
 		18: "BACKUP_FAILURE_HOT_PASS",
+		19: "BACKUP_FAILURE_DOWNTIME_EXPECTED",
 	}
 	BackupFailure_value = map[string]int32{
 		"BACKUP_FAILURE_UNSPECIFIED":            0,
@@ -645,6 +647,7 @@ var (
 		"BACKUP_FAILURE_SERVICE_CONTAINER":      16,
 		"BACKUP_FAILURE_PREFLIGHT_FAILED":       17,
 		"BACKUP_FAILURE_HOT_PASS":               18,
+		"BACKUP_FAILURE_DOWNTIME_EXPECTED":      19,
 	}
 )
 
@@ -5779,7 +5782,11 @@ type BackupParams struct {
 	HotLimitS uint32 `protobuf:"varint,12,opt,name=hot_limit_s,json=hotLimitS,proto3" json:"hot_limit_s,omitempty"`
 	// Read every file again while the stack is stopped, not only the ones touched since the
 	// parent snapshot.
-	FullCheck     bool `protobuf:"varint,13,opt,name=full_check,json=fullCheck,proto3" json:"full_check,omitempty"`
+	FullCheck bool `protobuf:"varint,13,opt,name=full_check,json=fullCheck,proto3" json:"full_check,omitempty"`
+	// When every file must be read again after the stop, weigh the data and time a read first:
+	// a stack that would stay stopped longer than downtime_limit_s is not stopped
+	// (DOWNTIME_EXPECTED).
+	CheckDowntime bool `protobuf:"varint,14,opt,name=check_downtime,json=checkDowntime,proto3" json:"check_downtime,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5905,6 +5912,13 @@ func (x *BackupParams) GetFullCheck() bool {
 	return false
 }
 
+func (x *BackupParams) GetCheckDowntime() bool {
+	if x != nil {
+		return x.CheckDowntime
+	}
+	return false
+}
+
 type BackupResult struct {
 	state             protoimpl.MessageState  `protogen:"open.v1"`
 	SnapshotId        string                  `protobuf:"bytes,1,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"` // "" when no snapshot was written
@@ -5930,8 +5944,11 @@ type BackupResult struct {
 	// Why every file was read again while the stack was stopped: "" (only the touched ones),
 	// "first_copy", "option", "hidden_change" or "check_failed".
 	FullCheckReason string `protobuf:"bytes,19,opt,name=full_check_reason,json=fullCheckReason,proto3" json:"full_check_reason,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// DOWNTIME_EXPECTED only: how long the stack would stay stopped, and the bytes to read.
+	ExpectedDowntimeS uint32 `protobuf:"varint,20,opt,name=expected_downtime_s,json=expectedDowntimeS,proto3" json:"expected_downtime_s,omitempty"`
+	ExpectedBytes     uint64 `protobuf:"varint,21,opt,name=expected_bytes,json=expectedBytes,proto3" json:"expected_bytes,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *BackupResult) Reset() {
@@ -6095,6 +6112,20 @@ func (x *BackupResult) GetFullCheckReason() string {
 		return x.FullCheckReason
 	}
 	return ""
+}
+
+func (x *BackupResult) GetExpectedDowntimeS() uint32 {
+	if x != nil {
+		return x.ExpectedDowntimeS
+	}
+	return 0
+}
+
+func (x *BackupResult) GetExpectedBytes() uint64 {
+	if x != nil {
+		return x.ExpectedBytes
+	}
+	return 0
 }
 
 type BackupResticSummary struct {
@@ -11466,7 +11497,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"label_hash\x18\x02 \x01(\tR\tlabelHash\x12!\n" +
 	"\fcurrent_hash\x18\x03 \x01(\tR\vcurrentHash\x128\n" +
 	"\x18deployed_compose_version\x18\x04 \x01(\tR\x16deployedComposeVersion\x12!\n" +
-	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\xf4\x03\n" +
+	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\x9b\x04\n" +
 	"\fBackupParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
 	"\bstack_id\x18\x02 \x01(\tR\astackId\x12\x18\n" +
@@ -11484,7 +11515,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1erepository_unreachable_grace_s\x18\v \x01(\rR\x1brepositoryUnreachableGraceS\x12\x1e\n" +
 	"\vhot_limit_s\x18\f \x01(\rR\thotLimitS\x12\x1d\n" +
 	"\n" +
-	"full_check\x18\r \x01(\bR\tfullCheck\"\xf7\x06\n" +
+	"full_check\x18\r \x01(\bR\tfullCheck\x12%\n" +
+	"\x0echeck_downtime\x18\x0e \x01(\bR\rcheckDowntime\"\xce\a\n" +
 	"\fBackupResult\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12:\n" +
@@ -11512,7 +11544,9 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x0fhot_snapshot_id\x18\x11 \x01(\tR\rhotSnapshotId\x12G\n" +
 	"\vhot_summary\x18\x12 \x01(\v2&.ferryway.agent.v1.BackupResticSummaryR\n" +
 	"hotSummary\x12*\n" +
-	"\x11full_check_reason\x18\x13 \x01(\tR\x0ffullCheckReason\"\xa1\x03\n" +
+	"\x11full_check_reason\x18\x13 \x01(\tR\x0ffullCheckReason\x12.\n" +
+	"\x13expected_downtime_s\x18\x14 \x01(\rR\x11expectedDowntimeS\x12%\n" +
+	"\x0eexpected_bytes\x18\x15 \x01(\x04R\rexpectedBytes\"\xa1\x03\n" +
 	"\x13BackupResticSummary\x12\x1b\n" +
 	"\tfiles_new\x18\x01 \x01(\x04R\bfilesNew\x12#\n" +
 	"\rfiles_changed\x18\x02 \x01(\x04R\ffilesChanged\x12)\n" +
@@ -12055,7 +12089,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x16DEFINITION_DRIFT_NEWER\x10\x02\x12\x1a\n" +
 	"\x16DEFINITION_DRIFT_MOVED\x10\x03\x12\x1c\n" +
 	"\x18DEFINITION_DRIFT_UNKNOWN\x10\x04\x12#\n" +
-	"\x1fDEFINITION_DRIFT_NOT_APPLICABLE\x10\x05*\x98\x05\n" +
+	"\x1fDEFINITION_DRIFT_NOT_APPLICABLE\x10\x05*\xbe\x05\n" +
 	"\rBackupFailure\x12\x1e\n" +
 	"\x1aBACKUP_FAILURE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13BACKUP_FAILURE_NONE\x10\x01\x12)\n" +
@@ -12076,7 +12110,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\x1aBACKUP_FAILURE_INTERRUPTED\x10\x0f\x12$\n" +
 	" BACKUP_FAILURE_SERVICE_CONTAINER\x10\x10\x12#\n" +
 	"\x1fBACKUP_FAILURE_PREFLIGHT_FAILED\x10\x11\x12\x1b\n" +
-	"\x17BACKUP_FAILURE_HOT_PASS\x10\x12*\xc0\b\n" +
+	"\x17BACKUP_FAILURE_HOT_PASS\x10\x12\x12$\n" +
+	" BACKUP_FAILURE_DOWNTIME_EXPECTED\x10\x13*\xc0\b\n" +
 	"\x0eRestoreFailure\x12\x1f\n" +
 	"\x1bRESTORE_FAILURE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14RESTORE_FAILURE_NONE\x10\x01\x12\x1a\n" +

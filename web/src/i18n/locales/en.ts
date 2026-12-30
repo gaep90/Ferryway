@@ -1831,6 +1831,7 @@ const en = {
       stop: "A container could not be stopped. The stack was started again.",
       copy: "The copy failed. The stack was started again.",
       repository_unreachable: "The destination stopped answering during the copy. The stack was started again.",
+      downtime_expected: "The stack would stay stopped longer than its limit, so it was not stopped and there is no new copy. Confirm the stop on the page of the stack, under Backups.",
       downtime_limit: "The copy reached the downtime limit and was stopped. The stack was started again. Raise the limit for this stack if the copy needs more time.",
       restart_unhealthy: "The stack did not become healthy after the restart. The copy is valid; check the stack now.",
       interrupted: "The agent or the node restarted during the operation. A stopped stack was started again.",
@@ -1951,11 +1952,10 @@ const en = {
       queued: "The node is busy with another operation or is not connected: this backup is queued and starts when the node is free.",
     },
     estimate: {
-      firstTitle: "First copy: every file is read again after the stop",
-      firstText: "The data is sent first, while the stack runs. Then the stack stops and every file is read again; later copies read again only the files that were touched.",
-      covers: "At the speed measured on this node ({speed} per second), the downtime limit of {limit} is enough for about {bytes}. With more data, the copy stops at the limit and the stack starts again without a copy.",
-      notMeasured: "The speed of this node is not measured yet: the first copy measures it while the stack runs.",
-      raise: "Raise the limit",
+      title: "Your confirmation is needed: a stop longer than the limit",
+      text: "A safe copy must read {bytes} again while the stack is stopped: on this node it takes about {time}, longer than the limit of {limit}. The stack was not stopped.",
+      confirm: "All right, stop it for up to {time} and back up",
+      tooLong: "It passes even the longest limit, 24 hours. Leave part of the data out of the copy.",
     },
     copies: {
       alsoOn: "also on {names}",

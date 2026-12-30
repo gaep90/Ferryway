@@ -21,7 +21,7 @@ import { type PollRun, usePolling } from "@/lib/polling";
 
 /** Backups tab of a stack: "back up now" with the first-copy warning, copies, downtime history. */
 const props = defineProps<{ stack: StackDetail; admin: boolean }>();
-const emit = defineEmits<{ raiseLimit: [] }>();
+const emit = defineEmits<{ updated: [] }>();
 const { t } = useI18n();
 const { locale } = useLocale();
 
@@ -115,17 +115,28 @@ async function onDestinationSaved() {
   chosen.value = destinations.value.find((d) => !before.has(d.id))?.id ?? chosen.value;
 }
 
-const showFirstCopy = computed(() => !!estimate.value?.first_copy);
-const coverText = computed(() => {
-  const e = estimate.value;
-  if (!e) return "";
-  if (e.throughput_bytes_per_s === null || e.covered_bytes === null) return t("backup.estimate.notMeasured");
-  return t("backup.estimate.covers", {
-    speed: formatBytes(e.throughput_bytes_per_s, locale.value),
-    limit: shortDuration(e.limit_s),
-    bytes: formatBytes(e.covered_bytes, locale.value),
-  });
-});
+const question = computed(() => estimate.value?.question ?? null);
+/** The yes to a longer stop: this stack's limit goes up, then the backup starts again. */
+async function confirmDowntime() {
+  const minutes = question.value?.suggested_minutes;
+  if (!minutes) return;
+  starting.value = true;
+  startError.value = "";
+  try {
+    await backupApi.saveSettings(props.stack.id, {
+      max_downtime_minutes: minutes,
+      health_timeout_minutes: props.stack.health_timeout_minutes ?? 5,
+      full_check: props.stack.full_check ?? false,
+    });
+    estimate.value = null;
+    emit("updated");
+    following.value = (await backupApi.start(props.stack.id)).operation_id;
+  } catch (err) {
+    startError.value = t(backupErrorKey(err));
+  } finally {
+    starting.value = false;
+  }
+}
 
 const KINDS = ["scheduled", "manual", "pre_restore", "migration", "image"];
 /** The copies of each destination, in the order of their newest one. */
@@ -166,12 +177,20 @@ function outcomeLabel(state: string): string {
         </h3>
         <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("backup.now.intro") }}</p>
       </div>
-      <UiAlert v-if="showFirstCopy" variant="warning" :title="t('backup.estimate.firstTitle')" data-testid="backup-first-copy">
-        <p>{{ t("backup.estimate.firstText") }}</p>
-        <p class="mt-1">{{ coverText }}</p>
-        <UiButton class="mt-3" variant="secondary" size="sm" data-testid="backup-raise-limit" @click="emit('raiseLimit')">
-          {{ t("backup.estimate.raise") }}
+      <UiAlert v-if="question" variant="warning" :title="t('backup.estimate.title')" data-testid="backup-downtime-question">
+        <p>
+          {{
+            t("backup.estimate.text", {
+              bytes: question.expected_bytes === null ? "–" : formatBytes(question.expected_bytes, locale),
+              time: shortDuration(question.expected_s),
+              limit: shortDuration(estimate!.limit_s),
+            })
+          }}
+        </p>
+        <UiButton v-if="question.suggested_minutes" class="mt-3" size="sm" :loading="starting" data-testid="backup-confirm-downtime" @click="confirmDowntime">
+          {{ t("backup.estimate.confirm", { time: shortDuration(question.suggested_minutes * 60) }) }}
         </UiButton>
+        <p v-else class="mt-1">{{ t("backup.estimate.tooLong") }}</p>
       </UiAlert>
       <div v-if="choosing" class="max-w-xl space-y-3 rounded-lg border border-border p-4" data-testid="backup-choose-destination">
         <p class="text-sm">{{ destinations.length ? t("backup.now.chooseText") : t("backup.now.noDestination") }}</p>

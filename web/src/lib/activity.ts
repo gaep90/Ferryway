@@ -150,6 +150,7 @@ export const KNOWN_REASONS = [
   "copy",
   "repository_unreachable",
   "downtime_limit",
+  "downtime_expected",
   "restart_unhealthy",
   "interrupted",
   "service_container",

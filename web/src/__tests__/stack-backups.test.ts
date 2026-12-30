@@ -13,15 +13,7 @@ const OP = "0190a0b2-0000-7000-8000-0000000000e1";
 
 const STACK: StackDetail = { ...COMPOSE_DETAIL, max_downtime_minutes: 30, health_timeout_minutes: 5 };
 
-const FIRST: BackupEstimate = {
-  first_copy: true,
-  included_bytes: null,
-  throughput_bytes_per_s: null,
-  limit_s: 1800,
-  covered_bytes: null,
-  estimate_s: null,
-  over_limit: null,
-};
+const QUIET: BackupEstimate = { limit_s: 1800, question: null };
 
 const COPY: BackupCopy = {
   id: "0190a0b2-0000-7000-8000-0000000000f1",
@@ -64,7 +56,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function api(extra: Record<string, unknown> = {}, estimate: BackupEstimate = FIRST) {
+function api(extra: Record<string, unknown> = {}, estimate: BackupEstimate = QUIET) {
   return mockApi({
     [`GET ${BASE}`]: { body: STACK },
     [`GET ${BASE}/copies`]: { body: [] },
@@ -88,13 +80,11 @@ async function openBackups(user: typeof ADMIN | typeof OBSERVER, locale: "en" | 
 }
 
 describe("stack page: backups", () => {
-  it("warns before the first copy with what the downtime limit covers, then starts a backup", async () => {
+  it("starts a first backup without a warning: nothing measured, nothing said", async () => {
     const mock = api({ [`POST ${BASE}/backup`]: { status: 202, body: { operation_id: OP, queued: false } } });
     const { wrapper: w, router } = await openBackups(ADMIN);
 
-    const warning = w.get('[data-testid="backup-first-copy"]');
-    expect(warning.text()).toContain("every file is read again after the stop");
-    expect(warning.text()).toContain("The data is sent first, while the stack runs.");
+    expect(w.find('[data-testid="backup-downtime-question"]').exists()).toBe(false);
     expect(w.find('[data-testid="copies-empty"]').exists()).toBe(true);
 
     await w.get('[data-testid="backup-now"]').trigger("click");
@@ -193,17 +183,23 @@ describe("stack page: backups", () => {
     w.unmount();
   });
 
-  it("shows the measured speed of the node, never an assumed one", async () => {
-    api();
-    let { wrapper: w } = await openBackups(ADMIN);
-    expect(w.get('[data-testid="backup-first-copy"]').text()).toContain("not measured yet");
-    expect(w.get('[data-testid="backup-first-copy"]').text()).not.toContain("per second");
-    w.unmount();
-    api({}, { ...FIRST, throughput_bytes_per_s: 200_000_000, covered_bytes: 360_000_000_000 });
-    ({ wrapper: w } = await openBackups(ADMIN));
-    expect(w.get('[data-testid="backup-first-copy"]').text()).toContain("200 MB per second");
-    expect(w.get('[data-testid="backup-first-copy"]').text()).toContain("360 GB");
-    expect(w.get('[data-testid="backup-first-copy"]').text()).toContain("30 min 00 s");
+  it("asks before a stop longer than the limit, then raises it for this stack and starts", async () => {
+    const mock = api(
+      {
+        [`PUT ${BASE}/backup-settings`]: { body: { max_downtime_minutes: 60, health_timeout_minutes: 5, full_check: false } },
+        [`POST ${BASE}/backup`]: { status: 202, body: { operation_id: OP, queued: false } },
+      },
+      { limit_s: 1800, question: { operation_id: OP, expected_s: 2820, expected_bytes: 282_000_000_000, suggested_minutes: 60 } },
+    );
+    const { wrapper: w } = await openBackups(ADMIN);
+    const box = w.get('[data-testid="backup-downtime-question"]');
+    expect(box.text()).toContain("282 GB");
+    expect(box.text()).toContain("47 min 00 s");
+    expect(box.text()).toContain("The stack was not stopped.");
+    await w.get('[data-testid="backup-confirm-downtime"]').trigger("click");
+    await flushPromises();
+    expect(mock.find("PUT", `${BASE}/backup-settings`)[0]!.body).toMatchObject({ max_downtime_minutes: 60, health_timeout_minutes: 5 });
+    expect(mock.find("POST", `${BASE}/backup`)).toHaveLength(1);
     w.unmount();
   });
 
@@ -235,7 +231,7 @@ describe("stack page: backups", () => {
           ],
         },
       },
-      { ...FIRST, first_copy: false },
+      QUIET,
     );
     const { wrapper: w } = await openBackups(OBSERVER);
     expect(w.find('[data-testid="backup-now"]').exists()).toBe(false);
@@ -251,30 +247,6 @@ describe("stack page: backups", () => {
     const history = w.get('[data-testid="downtime-table"]');
     expect(history.text()).toContain("30 min 15 s");
     expect(history.get('[data-testid="downtime-limit-reached"]').text()).toBe("Limit reached");
-    w.unmount();
-  });
-
-  it("raises the downtime limit from the warning (settings tab)", async () => {
-    const mock = api({
-      [`PUT ${BASE}/backup-settings`]: { body: { max_downtime_minutes: 90, health_timeout_minutes: 5, full_check: true } },
-    });
-    const { wrapper: w } = await openBackups(ADMIN);
-    await w.get('[data-testid="backup-raise-limit"]').trigger("click");
-    await flushPromises();
-    expect(w.get('[data-testid="tab-settings"]').attributes("aria-selected")).toBe("true");
-    await w.get('[data-testid="backup-downtime"]').setValue("abc");
-    w.get('[data-testid="backup-settings-save"]').element.closest("form")!.dispatchEvent(new Event("submit"));
-    await flushPromises();
-    expect(w.get('[data-testid="backup-settings-message"]').text()).toContain("Enter whole minutes");
-    expect(mock.find("PUT", `${BASE}/backup-settings`)).toHaveLength(0);
-
-    await w.get('[data-testid="backup-downtime"]').setValue("90");
-    expect(w.get('[data-testid="backup-full-check"]').attributes("aria-checked")).toBe("false");
-    await w.get('[data-testid="backup-full-check"]').trigger("click");
-    w.get('[data-testid="backup-settings-save"]').element.closest("form")!.dispatchEvent(new Event("submit"));
-    await flushPromises();
-    expect(mock.find("PUT", `${BASE}/backup-settings`)[0]!.body).toEqual({ max_downtime_minutes: 90, health_timeout_minutes: 5, full_check: true });
-    expect(w.get('[data-testid="backup-settings-message"]').text()).toBe("Backup settings saved.");
     w.unmount();
   });
 
@@ -316,7 +288,7 @@ describe("stack page: backups", () => {
 
 describe("stack page: restore from a copy (stage 10)", () => {
   it("opens the restore wizard on the chosen copy", async () => {
-    api({ [`GET ${BASE}/copies`]: { body: [COPY] } }, { ...FIRST, first_copy: false });
+    api({ [`GET ${BASE}/copies`]: { body: [COPY] } }, QUIET);
     const { wrapper: w } = await openBackups(ADMIN);
     const link = w.get(`[data-testid="copy-restore-${COPY.id}"]`);
     expect(link.attributes("href")).toBe(`/stacks/${ID}/restore?copy=${COPY.id}`);

@@ -611,6 +611,7 @@
     "destination_changed",
     "destination_full",
     "destination_unreachable",
+    "downtime_expected",
     "downtime_limit",
     "expired",
     "hot_pass",
