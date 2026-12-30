@@ -25,6 +25,7 @@ from ferryway_central.db.models import AuditEntry, Operation
 from ferryway_central.db.models_destinations import Destination, Repository, RepositoryStatus
 from ferryway_central.db.models_operations import BackupCopy, ResourceLock
 from ferryway_central.db.models_restore import Restore
+from ferryway_central.db.models_schedules import Schedule, ScheduleItem, ScheduleScope
 from tests.agents import add_node
 from tests.destinations_fixtures import (
     Env,
@@ -116,7 +117,13 @@ def test_keep_leaves_the_copies_where_they_are(env: Env) -> None:
     out = r.json()
     assert out["destination_name"] == "nas-2" and out["copies"] == 0
     assert out["kept_elsewhere"] == [
-        {"destination_id": old["id"], "destination_name": "nas-example", "copies": 1, "missing": 0}
+        {
+            "destination_id": old["id"],
+            "destination_name": "nas-example",
+            "copies": 1,
+            "missing": 0,
+            "scheduled": False,
+        }
     ]
     # The copy keeps its repository, is still listed with its destination and restorable.
     copies = env.client.get(f"/api/v1/stacks/{stack_id}/copies").json()
@@ -390,6 +397,32 @@ async def _set_copy(runtime: Any, copy_id: UUID, values: dict[str, Any]) -> None
         await db.commit()
 
 
+async def _schedule_to(runtime: Any, stack_id: UUID, destination_id: UUID) -> UUID:
+    async with runtime.session_factory() as db:
+        row = Schedule(
+            name="s",
+            name_key="s",
+            at_time="02:30",
+            weekdays=[0],
+            time_zone="UTC",
+            created_by="t",
+            active_since=utcnow(),
+        )
+        db.add(row)
+        await db.flush()
+        db.add(ScheduleItem(schedule_id=row.id, stack_id=stack_id, position=0))
+        db.add(ScheduleScope(schedule_id=row.id, destination_id=destination_id))
+        await db.commit()
+        return row.id
+
+
+async def _unschedule(runtime: Any, schedule_id: UUID) -> None:
+    async with runtime.session_factory() as db:
+        scope = await db.get(ScheduleScope, schedule_id)
+        await db.delete(scope)
+        await db.commit()
+
+
 def test_old_copies_delete_refusals(env: Env) -> None:
     old = create_destination(env, local_form(env.work / "nas"))
     new = create_destination(env, local_form(env.work / "nas2", name="nas-2"))
@@ -418,6 +451,13 @@ def test_old_copies_delete_refusals(env: Env) -> None:
     assert r.status_code == 422 and r.json()["code"] == "name_mismatch"
     r = ask({**body, "destination_id": new["id"]})
     assert r.status_code == 409 and r.json()["code"] == "current_destination"
+    # A schedule still sends copies there: in use, not left behind.
+    schedule_id = env.call(_schedule_to, env.runtime, UUID(str(stack_id)), UUID(old["id"]))
+    kept = env.client.get(f"/api/v1/stacks/{stack_id}/destination").json()["kept_elsewhere"]
+    assert kept[0]["scheduled"] is True
+    r = ask(body)
+    assert r.status_code == 409 and r.json()["code"] == "scheduled_destination"
+    env.call(_unschedule, env.runtime, schedule_id)
     # A pinned copy is unpinned first; one whose metadata is being written waits.
     env.call(_set_copy, env.runtime, copy_id, {"pinned": True})
     r = ask(body)

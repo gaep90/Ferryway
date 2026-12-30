@@ -209,13 +209,23 @@ describe("stack page: definition state and roles", () => {
   });
 
   it("tells how to fix a moved definition, in Italian", async () => {
+    const stack: StackDetail = { ...COMPOSE_DETAIL, definition_drift: "moved", definition_flags: {} };
+    detailApi(stack);
+    const { wrapper: w } = await mountAs(ADMIN, stack, "it");
+    const drift = w.get('[data-testid="drift-explanation"]');
+    expect(drift.get('[data-testid="drift"]').text()).toBe("File Compose non trovato sul nodo");
+    expect(drift.get('[data-testid="drift-todo"]').text()).toContain("dalla nuova cartella");
+    w.unmount();
+  });
+
+  it("waits for Portainer instead of an error when Portainer keeps the files", async () => {
     const stack: StackDetail = { ...COMPOSE_DETAIL, definition_drift: "moved", definition_flags: { portainer_hint: true } };
     detailApi(stack);
     const { wrapper: w } = await mountAs(ADMIN, stack, "it");
     const drift = w.get('[data-testid="drift-explanation"]');
-    expect(drift.get('[data-testid="drift"]').text()).toBe("Definizione spostata");
-    expect(drift.get('[data-testid="drift-todo"]').text()).toContain("dalla nuova cartella");
-    expect(drift.get('[data-flag="portainer_hint"]').text()).toContain("Registra l'istanza nella pagina Portainer");
+    expect(drift.get('[data-testid="drift"]').text()).toBe("In attesa di Portainer");
+    expect(drift.get('[data-testid="drift-todo"]').text()).toContain("pagina Portainer");
+    expect(drift.find('[data-flag="portainer_hint"]').exists()).toBe(false); // said once
     w.unmount();
   });
 

@@ -308,7 +308,7 @@ describe("OverviewView", () => {
     const text = wrapper.text();
     expect(text).toContain("Da sistemare");
     expect(text).toContain("node-other non risponde");
-    expect(text).toContain("Non pianificato");
+    expect(text).toContain("Non pianificata");
     expect(wrapper.get(id(`overview-space-${DEST_A}`)).text()).toBe("5 GB usati, 15 GB liberi");
     wrapper.unmount();
   });
@@ -382,6 +382,20 @@ describe("OverviewSettingsView", () => {
     expect(wrapper.text()).toContain("The change was not saved");
     expect(auth.overview.view).toBe("table");
     expect((wrapper.get(id("overview-view-table")).element as HTMLInputElement).checked).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe("a new installation", () => {
+  it("invites to schedule the backups and opens the editor", async () => {
+    mockApi({ "GET /overview": { body: { ...FINE, stacks: [row({ scheduled: false, next_run_at: null, last_complete_copy_at: null })] } } });
+    const { wrapper, router } = await mountApp(OverviewView, { path: "/" });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    expect(wrapper.find(id("overview-lead")).exists()).toBe(false); // the invitation says it
+    await wrapper.get(id("overview-schedule")).trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/schedules?new=1");
     wrapper.unmount();
   });
 });

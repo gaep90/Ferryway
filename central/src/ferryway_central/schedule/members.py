@@ -80,6 +80,21 @@ async def critical_stacks(db: AsyncSession, stack_ids: Iterable[UUID]) -> dict[U
     return {s: why for s, cs in containers.items() if (why := critical(cs)) is not None}
 
 
+async def scheduled_destinations(db: AsyncSession, stack_id: UUID) -> set[UUID]:
+    """The destinations a schedule holding the stack sends its copies to."""
+    found = await db.scalars(
+        select(ScheduleScope.destination_id)
+        .join(Schedule, Schedule.id == ScheduleScope.schedule_id)
+        .join(ScheduleItem, ScheduleItem.schedule_id == Schedule.id)
+        .where(
+            ScheduleItem.stack_id == stack_id,
+            Schedule.deleted_at.is_(None),
+            ScheduleScope.destination_id.is_not(None),
+        )
+    )
+    return {d for d in found if d is not None}
+
+
 async def add_new_stacks(
     db: AsyncSession, node_id: UUID, stacks: list[Stack], now: datetime
 ) -> None:

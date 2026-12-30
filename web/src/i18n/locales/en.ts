@@ -386,6 +386,12 @@ const en = {
       unscheduled: "No stack has an enabled schedule",
       empty: "No stacks yet",
     },
+    invite: {
+      title: "Schedule the backups",
+      text: "Ferryway proposes the whole node: choose when it starts and where the copies go. Stacks you add later join by themselves.",
+      observer: "An administrator has not scheduled the backups yet.",
+      button: "Schedule the backups",
+    },
     lead: {
       missing: "Without a recent copy: {names}.",
       missingMore: "Without a recent copy: {names} and {n} more.",
@@ -783,8 +789,8 @@ const en = {
     statusPresent: "Present only",
     statusMissing: "Missing only",
     stale: "The list could not be refreshed and may be out of date (last update {time}). Ferryway keeps trying.",
-    refreshInventory: "Read inventory now",
-    inventoryRequested: "Inventory requested from {node}. The list updates when the agent answers.",
+    refreshInventory: "Read stacks and definitions again",
+    inventoryRequested: "A new reading was asked of {node}. The list updates when the agent answers.",
     nodeEmpty: "No stacks or containers on this node.",
     unknownNode: "Unknown node",
     columns: {
@@ -811,7 +817,8 @@ const en = {
     drift: {
       none: "Up to date",
       newer: "Files newer than containers",
-      moved: "Definition moved",
+      moved: "Compose file not found on the node",
+      portainer: "Waiting for Portainer",
       unknown: "Not compared",
       not_applicable: "Read from {source}",
       pending: "Not read yet",
@@ -948,8 +955,12 @@ const en = {
         text: "The Compose files or .env on the node differ from what the containers run: someone changed them without applying the change.",
         todo: "Apply the change with docker compose up -d in the project folder, or undo it. Until then Ferryway saves the files and uses the configuration read from Docker to recreate the stack.",
       },
+      portainer: {
+        text: "This is a Portainer stack: Portainer keeps its files, not the node. Ferryway reads them by itself as soon as it knows which Portainer manages it.",
+        todo: "Add that Portainer on the Portainer page, or match its environment to this node. Until then Ferryway uses the configuration read from Docker.",
+      },
       moved: {
-        text: "A Compose file is no longer at the path the containers were started from.",
+        text: "The Compose file is not in the folder of the node the containers were started from.",
         todo: "If the project was moved, start it again from the new folder with docker compose up -d --force-recreate, so every container records the new path (a plain up -d recreates only some of them). Until then Ferryway uses the configuration read from Docker.",
       },
       unknown: {
@@ -1526,6 +1537,7 @@ const en = {
       createRepository: "Create the repository now",
       created: "The repository is ready.",
       kept: "Copies kept on {name}: {n}. They stay listed and can be restored from there.",
+      scheduled: "Copies on {name}: {n}. A schedule writes them.",
       keptMissing: "Missing copies on {name}: {n}.",
     },
     oldCopies: {
@@ -1538,6 +1550,7 @@ const en = {
       started: "The copies are being deleted.",
       errors: {
         secondDestination: "This is the stack's second destination. Remove it in the section below first.",
+        scheduledDestination: "A schedule sends the copies of this stack here. Change the destination of the schedule first.",
         currentDestination: "This is the stack's current destination: its copies there follow the retention policy.",
         noOldCopies: "The stack has no copies left on this destination.",
         copyPinned: "Some copies on this destination are pinned. Unpin them first in the copies list.",
@@ -1616,7 +1629,7 @@ const en = {
   // Stage 6: the Activity page (long operations) and backups.
   activity: {
     title: "Activity",
-    intro: "Operations running, waiting and finished on every node. The list refreshes by itself.",
+    intro: "Operations running, waiting and finished on every node. The list refreshes by itself. Backups started by hand are followed on the stack's page; choose them in “Show” to see them here.",
     system: "Ferryway",
     stale: "The list could not be refreshed. It shows the last data received.",
     empty: "No operation matches the filters.",
@@ -1626,6 +1639,10 @@ const en = {
       type: "Type",
       any: "Any",
       reset: "Clear filters",
+      origin: "Show",
+      originScheduled: "Scheduled and other operations",
+      originManual: "Manual backups only",
+      originAll: "All",
       node: "Node: {name}",
       stack: "Stack: {name}",
     },

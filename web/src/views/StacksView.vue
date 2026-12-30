@@ -115,6 +115,10 @@ async function requestInventory(group: Group) {
   notice.value = null;
   try {
     await nodesApi.requestInventory(group.nodeId);
+    // Then the definition of each of its stacks; the central queues them and joins one already asked.
+    for (const s of stacks.value.filter((x) => x.node_id === group.nodeId && x.status === "present")) {
+      await stacksApi.readDefinition(s.id);
+    }
     notice.value = { ok: true, text: t("stacks.inventoryRequested", { node: group.name }) };
   } catch (err) {
     notice.value = { ok: false, text: t(errorKey(err, "nodeOperation")) };

@@ -291,6 +291,7 @@
     "no_old_copies",
     "not_found",
     "repository_busy",
+    "scheduled_destination",
     "second_destination"
   ],
   "api_errors_portainer": [

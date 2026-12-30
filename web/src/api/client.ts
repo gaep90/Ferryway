@@ -37,7 +37,7 @@ export class StepUpError extends ApiError {
   }
 }
 
-type Query = Record<string, string | number | null | undefined>;
+type Query = Record<string, string | number | null | undefined | boolean>;
 
 export interface RequestOptions {
   body?: unknown;

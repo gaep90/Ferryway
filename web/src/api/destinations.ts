@@ -93,6 +93,8 @@ export interface KeptElsewhere {
   copies: number;
   /** Copies the repository there no longer lists. */
   missing?: number;
+  /** A schedule of the stack still sends copies there. */
+  scheduled?: boolean;
 }
 
 export interface StackDestination {

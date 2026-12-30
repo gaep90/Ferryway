@@ -28,9 +28,11 @@ export function stackKind(stack: Pick<StackSummary, "kind" | "portainer_stack_id
 }
 
 /** Definition state shown in the list: `pending` until a first read has happened. */
-export type DriftState = DefinitionDrift | "pending";
+/** `portainer`: its files are kept by a Portainer that Ferryway has not matched yet. */
+export type DriftState = DefinitionDrift | "pending" | "portainer";
 
-export function driftState(stack: Pick<StackSummary, "definition_drift">): DriftState {
+export function driftState(stack: Pick<StackSummary, "definition_drift" | "definition_flags">): DriftState {
+  if (stack.definition_drift === "moved" && stack.definition_flags?.portainer_hint) return "portainer";
   return stack.definition_drift ?? "pending";
 }
 
@@ -43,6 +45,7 @@ export const DRIFT_TONE: Record<DriftState, "success" | "warning" | "danger" | "
   moved: "danger",
   unknown: "warning",
   pending: "neutral",
+  portainer: "neutral",
 };
 
 export interface StackWarning {

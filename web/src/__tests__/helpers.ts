@@ -1,3 +1,4 @@
+import { useAuthStore } from "@/stores/auth";
 import { flushPromises, mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { vi } from "vitest";
@@ -65,9 +66,10 @@ export const InlineTeleport = defineComponent({
   },
 });
 
-export async function mountApp(component: Component, opts: { locale?: Locale; path?: string; props?: Record<string, unknown> } = {}) {
+export async function mountApp(component: Component, opts: { locale?: Locale; path?: string; props?: Record<string, unknown>; user?: Parameters<ReturnType<typeof useAuthStore>["setUser"]>[0] } = {}) {
   const pinia = createPinia();
   setActivePinia(pinia);
+  if (opts.user) useAuthStore().setUser(opts.user);
   const router = createRouter({ history: createMemoryHistory(), routes });
   await router.push(opts.path ?? "/");
   await router.isReady();

@@ -84,7 +84,7 @@ const pad = computed(() => (props.prefs.density === "compact" ? "py-1.5" : "py-3
               <span v-if="s.without_recent_copy && s.last_complete_copy_at" class="sr-only">, {{ t("overview.stacks.notRecent") }}</span>
             </span>
             <StackDays v-else-if="c === 'days'" :stack="s" :now="now" />
-            <span v-else-if="c === 'next'" :class="s.scheduled ? 'text-muted-foreground' : 'font-medium text-warning'">
+            <span v-else-if="c === 'next'" class="text-muted-foreground">
               {{ s.next_run_at ? formatDayTime(s.next_run_at, now, locale) : s.scheduled ? t("overview.stacks.nextUnknown") : t("overview.stacks.noRound") }}
             </span>
             <span v-else>{{ s.last_copy_bytes === null ? t("overview.stacks.sizeUnknown") : formatBytes(s.last_copy_bytes, locale) }}</span>

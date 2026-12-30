@@ -66,6 +66,7 @@ from ferryway_central.moves import service as moves
 from ferryway_central.notify import service as notify
 from ferryway_central.restores.model import TYPE_RESTORE
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import members
 from ferryway_central.seconds import choice as seconds
 from ferryway_central.security.keys import KeySet
 
@@ -1088,6 +1089,7 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
         )
         into[repo_dest] = into.get(repo_dest, 0) + int(n)
     elsewhere = []
+    scheduled = await members.scheduled_destinations(db, stack_id)
     for other_id in sorted(set(counts) | set(missing) | set(pending), key=str):
         if dest is not None and other_id == dest.id:
             continue
@@ -1102,6 +1104,8 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
                 # still there: listed with the others, so that the deletion can be asked again.
                 "copies": counts.get(other_id, 0) + pending.get(other_id, 0),
                 "missing": missing.get(other_id, 0),
+                # A schedule still writes there: in use, not left behind.
+                "scheduled": other_id in scheduled,
             }
         )
     change = await moves.open_change(db, stack_id)

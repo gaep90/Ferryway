@@ -385,6 +385,12 @@ const it: MessageSchema = {
       unscheduled: "Nessuno stack ha una pianificazione attiva",
       empty: "Ancora nessuno stack",
     },
+    invite: {
+      title: "Pianifica i backup",
+      text: "Ferryway propone tutto il nodo: scegli quando partire e dove mettere le copie. Gli stack che aggiungi dopo entrano da soli.",
+      observer: "Un amministratore deve ancora pianificare i backup.",
+      button: "Pianifica i backup",
+    },
     lead: {
       missing: "Senza copia recente: {names}.",
       missingMore: "Senza copia recente: {names} e altri {n}.",
@@ -456,8 +462,8 @@ const it: MessageSchema = {
     round: {
       title: "Ultima esecuzione",
       none: "Nessuna pianificazione è ancora partita.",
-      endedAt: "Terminato: {at}",
-      plannedAt: "Previsto: {at}, non eseguito",
+      endedAt: "Terminata: {at}",
+      plannedAt: "Prevista: {at}, non eseguita",
       deleted: "Pianificazione eliminata",
       counts: "Riusciti: {succeeded} · Falliti: {failed} · Saltati: {skipped}",
       open: "Apri questa esecuzione",
@@ -498,7 +504,7 @@ const it: MessageSchema = {
       lastCopy: "Ultima copia completa: {at}",
       noCopy: "Ancora nessuna copia",
       notRecent: "non è recente",
-      noRound: "Non pianificato",
+      noRound: "Non pianificata",
       nextUnknown: "Non calcolata",
       noCheck: "Nessun controllo",
       sizeUnknown: "Sconosciuta",
@@ -782,8 +788,8 @@ const it: MessageSchema = {
     statusPresent: "Solo presenti",
     statusMissing: "Solo scomparsi",
     stale: "Non è stato possibile aggiornare l'elenco, che potrebbe non essere attuale (ultimo aggiornamento {time}). Ferryway continua a riprovare.",
-    refreshInventory: "Leggi l'inventario adesso",
-    inventoryRequested: "Inventario chiesto a {node}. L'elenco si aggiorna quando l'agente risponde.",
+    refreshInventory: "Rileggi stack e definizioni",
+    inventoryRequested: "Rilettura chiesta a {node}. L'elenco si aggiorna quando l'agente risponde.",
     nodeEmpty: "Nessuno stack né container su questo nodo.",
     unknownNode: "Nodo sconosciuto",
     columns: {
@@ -810,7 +816,8 @@ const it: MessageSchema = {
     drift: {
       none: "Aggiornata",
       newer: "File più nuovi dei container",
-      moved: "Definizione spostata",
+      moved: "File Compose non trovato sul nodo",
+      portainer: "In attesa di Portainer",
       unknown: "Non confrontata",
       not_applicable: "Letta da {source}",
       pending: "Non ancora letta",
@@ -947,8 +954,12 @@ const it: MessageSchema = {
         text: "I file Compose o il .env sul nodo sono diversi da quello che eseguono i container: qualcuno li ha modificati senza applicare la modifica.",
         todo: "Applica la modifica con docker compose up -d nella cartella del progetto, oppure annullala. Fino ad allora Ferryway salva i file e usa la configurazione letta da Docker per ricreare lo stack.",
       },
+      portainer: {
+        text: "È uno stack di Portainer: i suoi file li conserva Portainer, non il nodo. Ferryway li legge da solo appena sa quale Portainer lo gestisce.",
+        todo: "Aggiungi quel Portainer nella pagina Portainer, oppure abbina il suo ambiente a questo nodo. Fino ad allora Ferryway usa la configurazione letta da Docker.",
+      },
       moved: {
-        text: "Un file Compose non è più nel percorso da cui sono stati avviati i container.",
+        text: "Il file Compose non è nella cartella del nodo da cui sono stati avviati i container.",
         todo: "Se il progetto è stato spostato, avvialo di nuovo dalla nuova cartella con docker compose up -d --force-recreate, così ogni container registra il nuovo percorso (un semplice up -d ne ricrea solo alcuni). Fino ad allora Ferryway usa la configurazione letta da Docker.",
       },
       unknown: {
@@ -1525,6 +1536,7 @@ const it: MessageSchema = {
       createRepository: "Crea adesso il repository",
       created: "Il repository è pronto.",
       kept: "Copie tenute su {name}: {n}. Restano nell'elenco e si possono ripristinare da lì.",
+      scheduled: "Copie su {name}: {n}. Le scrive una pianificazione.",
       keptMissing: "Copie mancanti su {name}: {n}.",
     },
     oldCopies: {
@@ -1537,6 +1549,7 @@ const it: MessageSchema = {
       started: "Le copie sono in cancellazione.",
       errors: {
         secondDestination: "È la seconda destinazione dello stack. Prima rimuovila nella sezione qui sotto.",
+        scheduledDestination: "Una pianificazione manda qui le copie di questo stack. Prima cambia la destinazione della pianificazione.",
         currentDestination: "Questa è la destinazione attuale dello stack: le sue copie lì seguono la regola di conservazione.",
         noOldCopies: "Lo stack non ha più copie su questa destinazione.",
         copyPinned: "Alcune copie su questa destinazione sono bloccate. Prima sbloccale nell'elenco delle copie.",
@@ -1615,7 +1628,7 @@ const it: MessageSchema = {
   // Fase 6: la pagina Attività (operazioni lunghe) e i backup.
   activity: {
     title: "Attività",
-    intro: "Operazioni in corso, in attesa e concluse su tutti i nodi. L'elenco si aggiorna da solo.",
+    intro: "Operazioni in corso, in attesa e concluse su tutti i nodi. L'elenco si aggiorna da solo. I backup avviati a mano si seguono nella pagina dello stack; qui si vedono scegliendoli in «Mostra».",
     system: "Ferryway",
     stale: "Non è stato possibile aggiornare l'elenco. Mostra gli ultimi dati ricevuti.",
     empty: "Nessuna operazione corrisponde ai filtri.",
@@ -1625,6 +1638,10 @@ const it: MessageSchema = {
       type: "Tipo",
       any: "Qualsiasi",
       reset: "Togli i filtri",
+      origin: "Mostra",
+      originScheduled: "Pianificati e altre operazioni",
+      originManual: "Solo backup manuali",
+      originAll: "Tutte",
       node: "Nodo: {name}",
       stack: "Stack: {name}",
     },

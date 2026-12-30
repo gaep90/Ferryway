@@ -564,6 +564,8 @@ export interface ActivityFilters {
   type?: string;
   stack_id?: string;
   node_id?: string;
+  /** Backups of one stack started by hand: only those, or everything else. */
+  manual?: boolean;
 }
 
 export type ActivityStepState = "pending" | "running" | "done" | "failed" | "skipped";

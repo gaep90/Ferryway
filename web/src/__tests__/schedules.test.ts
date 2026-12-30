@@ -261,6 +261,20 @@ describe("round editor", () => {
     });
   });
 
+  it("opens by itself when the overview's invitation leads here, once", async () => {
+    mockApi({
+      "GET /schedules": { body: [] },
+      "GET /schedules/settings": { body: SETTINGS },
+      "GET /schedules/candidates": { body: CANDIDATES },
+      "GET /destinations": { body: DESTINATIONS },
+      "GET /schedules/preview": { body: [] },
+    });
+    const pinia = await mountApp(SchedulesView, { path: "/schedules?new=1", user: ADMIN });
+    await flushPromises();
+    expect((pinia.wrapper.get('[data-testid="scope-node"]').element as HTMLInputElement).checked).toBe(true);
+    expect(pinia.router.currentRoute.value.fullPath).toBe("/schedules");
+  });
+
   it("edits a round: a stored ping URL is kept unless removed or replaced; errors show their text", async () => {
     const mock = mockApi({
       [`GET /schedules/${SID}`]: { body: DETAIL },

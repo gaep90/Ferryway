@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { CalendarClock, Play, Plus } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { type ScheduleDetail, type ScheduleSettings, type ScheduleSummary, schedulesApi } from "@/api/schedules";
 import EmptyState from "@/components/EmptyState.vue";
 import ScheduleEditor from "@/components/schedules/ScheduleEditor.vue";
@@ -21,6 +21,7 @@ import { useAuthStore } from "@/stores/auth";
 const { t } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
 const admin = computed(() => auth.isAdmin);
 
@@ -69,6 +70,12 @@ async function setEnabled(r: ScheduleSummary, value: boolean) {
 }
 
 const editorOpen = ref(false);
+onMounted(() => {
+  // The Overview's invitation opens the editor straight away, once.
+  if (!admin.value || route.query.new !== "1") return;
+  editorOpen.value = true;
+  void router.replace({ query: {} });
+});
 function created(s: ScheduleDetail) {
   void router.push({ name: "schedule", params: { id: s.id } });
 }

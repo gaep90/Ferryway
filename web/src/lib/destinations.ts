@@ -247,6 +247,7 @@ const CODES: Record<string, string> = {
 const OLD_COPIES_CODES: Record<string, string> = {
   second_destination: "destinations.oldCopies.errors.secondDestination",
   current_destination: "destinations.oldCopies.errors.currentDestination",
+  scheduled_destination: "destinations.oldCopies.errors.scheduledDestination",
   no_old_copies: "destinations.oldCopies.errors.noOldCopies",
   copy_pinned: "destinations.oldCopies.errors.copyPinned",
   copy_in_use: "destinations.oldCopies.errors.copyInUse",

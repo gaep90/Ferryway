@@ -348,6 +348,11 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         params = {"state": "succeeded", "type": "backup"}
         listed = client.get("/api/v1/operations", params=params).json()
         assert [i["id"] for i in listed["items"]] == [op2_id, op_id]
+        # Started by hand on the stack's page: left out, or asked for alone.
+        by_hand = client.get("/api/v1/operations", params={**params, "manual": True}).json()
+        assert [i["id"] for i in by_hand["items"]] == [op2_id, op_id]
+        others = client.get("/api/v1/operations", params={"manual": False}).json()["items"]
+        assert not {op_id, op2_id} & {i["id"] for i in others}
 
     audit = {e.action for e in env.rows(select(AuditEntry))}
     assert {"backup.request", "backup.finish"} <= audit
