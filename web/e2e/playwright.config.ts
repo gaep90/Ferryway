@@ -14,6 +14,7 @@ export default defineConfig({
   timeout: 10 * 60_000,
   expect: { timeout: 15_000 },
   use: {
+    actionTimeout: 30_000, // else a missing control uses up the whole test
     baseURL: process.env.FW_BASE_URL ?? "http://central.example.test:8080",
     locale: "en-GB",
     timezoneId: "UTC",

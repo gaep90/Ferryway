@@ -409,9 +409,10 @@ Removing a node removes nothing else from the host: stacks, volumes and backups 
 
 ## Node settings (API only)
 
-Two of these settings have no page: `agent_image` and `cert_lifetime_seconds`. Administrators read them with `GET /api/v1/settings/nodes` and
-change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
-`X-Requested-With: ferryway`:
+Two of these settings have no page: `agent_image` and `cert_lifetime_seconds`. Administrators read
+them with `GET /api/v1/settings/nodes` and change them with `PATCH /api/v1/settings/nodes`, signed
+in, with the header `X-Requested-With: ferryway`. Another `agent_image` also needs a current
+authenticator code in the header `X-Ferryway-Totp`: every node installs that image.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

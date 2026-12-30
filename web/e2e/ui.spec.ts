@@ -432,6 +432,13 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     // A new schedule starts from the whole node: this one takes one stack.
     await expect(editor.getByTestId("scope-node")).toBeChecked();
     await editor.getByTestId("scope-some").check();
+    // The list keeps the node's stacks: take them all out, then add the one.
+    const listed = editor.locator('[data-testid^="editor-item-"]');
+    await expect(listed).not.toHaveCount(0);
+    for (let left = await listed.count(); left > 0; left--) {
+      await listed.first().getByRole("button", { name: /^Remove/ }).click();
+      await expect(listed).toHaveCount(left - 1);
+    }
     await editor.getByTestId("editor-pick").selectOption({ label: APP });
     await editor.getByTestId("editor-add").click();
     await expect(editor.getByTestId("editor-item-0")).toContainText(APP);
