@@ -57,7 +57,8 @@ Last updated: 2026-12-29
   suite, run with a probe for slow work inside a transaction, showed no other one in the code the
   tests cover. An earlier run had blamed the scheduled rounds, under the load of other suites: not
   seen again, not explained.
-- Complete runs on the corrected code (central on PostgreSQL, then end-to-end): in progress.
+- On the corrected code: central on PostgreSQL with restic 1960 passed, 12 skipped. The end-to-end
+  run was cut off by a restart of the machine; started again: in progress.
 - Then: the complete suites, one review, the owner's go for the release.
 
 ## Phase 2 goes to main (28 Dec)
