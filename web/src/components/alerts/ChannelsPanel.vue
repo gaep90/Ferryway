@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Globe, MessageCircle, Pencil, Plus, Send, Trash2, Webhook } from "@lucide/vue";
+import { Globe, Mail, MessageCircle, Pencil, Plus, Send, Trash2, Webhook } from "@lucide/vue";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { type AlertChannel, type AlertEventId, type AlertSettings, alertsApi, channelsApi } from "@/api/alerts";
@@ -148,7 +148,7 @@ async function saveSettings() {
   }
 }
 
-const kindIcon = { telegram: MessageCircle, webhook: Webhook };
+const kindIcon = { telegram: MessageCircle, webhook: Webhook, email: Mail };
 const when = (iso: string | null) => formatDateTime(iso, locale.value);
 const sorted = computed(() => [...channels.value].sort((a, b) => a.name.localeCompare(b.name)));
 </script>
@@ -191,6 +191,7 @@ const sorted = computed(() => [...channels.value].sort((a, b) => a.name.localeCo
                 {{ t("alerts.channels.minSeverityShort", { severity: t(`alerts.severities.${ch.min_severity}`) }) }}
               </p>
               <p v-if="ch.kind === 'telegram'" class="font-mono text-xs text-muted-foreground">{{ ch.summary.chat_id }}</p>
+              <p v-else-if="ch.kind === 'email'" class="text-xs break-words text-muted-foreground">{{ ch.summary.recipients?.join(", ") }}</p>
               <p v-else class="font-mono text-xs text-muted-foreground">{{ ch.summary.method }} {{ ch.summary.url_hint }}</p>
               <p v-if="ch.last_sent_at" class="text-xs text-muted-foreground">
                 {{ t("alerts.channels.lastSent", { time: when(ch.last_sent_at) }) }}

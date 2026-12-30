@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Archive, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
+import { Archive, FolderOpen, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { backupApi } from "@/api/endpoints";
 import type { BackupCopy, BackupDowntime, BackupEstimate, StackDetail } from "@/api/types";
+import CopyBrowser from "@/components/backup/CopyBrowser.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
@@ -51,6 +52,9 @@ watch(
   },
 );
 
+// The copy whose content is open below the table (administrators).
+const browsing = ref<BackupCopy | null>(null);
+
 const starting = ref(false);
 const started = ref<{ id: string; queued: boolean } | null>(null);
 const startError = ref("");
@@ -83,7 +87,7 @@ const coverText = computed(() => {
 
 const KINDS = ["scheduled", "manual", "pre_restore", "migration", "image"];
 /** The destination column appears once the copies sit on more than one destination. */
-const manyPlaces = computed(() => new Set((copies.value ?? []).map((c) => c.destination_id ?? "")).size > 1);
+const manyPlaces = computed(() => new Set((copies.value ?? []).flatMap((c) => [c.destination_id ?? "", ...(c.other_places ?? []).map((p) => p.destination_id ?? "")])).size > 1);
 
 function kindLabel(kind: string): string {
   return KINDS.includes(kind) ? t(`backup.copies.kinds.${kind}`) : kind;
@@ -183,7 +187,12 @@ function outcomeLabel(state: string): string {
                 <span v-else>{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
               </td>
               <td class="px-4 py-2.5">{{ kindLabel(c.kind) }}</td>
-              <td v-if="manyPlaces" class="px-4 py-2.5 break-all" data-testid="copy-destination">{{ c.destination_name ?? "–" }}</td>
+              <td v-if="manyPlaces" class="px-4 py-2.5 break-all" data-testid="copy-destination">
+                {{ c.destination_name ?? "–" }}
+                <span v-if="c.other_places?.length" class="block text-xs text-muted-foreground" data-testid="copy-also-on">{{
+                  t("backup.copies.alsoOn", { names: c.other_places.map((p) => p.destination_name ?? "–").join(", ") })
+                }}</span>
+              </td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.size_bytes, locale) || "–" }}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ formatBytes(c.data_added_bytes, locale) || "–" }}</td>
               <td class="px-4 py-2.5 whitespace-nowrap">{{ downtimeText(c.downtime_ms) }}</td>
@@ -199,7 +208,18 @@ function outcomeLabel(state: string): string {
                   {{ t("backup.copies.metaPending") }}
                 </UiBadge>
               </td>
-              <td v-if="admin" class="px-4 py-2.5 text-right whitespace-nowrap">
+              <td v-if="admin" class="space-x-4 px-4 py-2.5 text-right whitespace-nowrap">
+                <button
+                  v-if="!c.definition_only && c.status !== 'missing'"
+                  type="button"
+                  class="inline-flex items-center gap-1 text-primary hover:underline"
+                  :aria-label="t('browse.actionLabel', { date: formatDateTime(c.snapshot_time ?? c.created_at, locale) })"
+                  :data-testid="`copy-browse-${c.id}`"
+                  @click="browsing = c"
+                >
+                  <FolderOpen class="size-4" aria-hidden="true" />
+                  {{ t("browse.action") }}
+                </button>
                 <RouterLink
                   :to="{ name: 'restore-wizard', params: { id: stack.id }, query: { copy: c.id } }"
                   class="inline-flex items-center gap-1 text-primary hover:underline"
@@ -215,6 +235,8 @@ function outcomeLabel(state: string): string {
         </table>
       </div>
     </section>
+
+    <CopyBrowser v-if="browsing" :key="browsing.id" :copy="browsing" @close="browsing = null" />
 
     <section aria-labelledby="downtime-title" class="space-y-2">
       <h3 id="downtime-title" class="flex items-center gap-2 text-lg font-semibold">

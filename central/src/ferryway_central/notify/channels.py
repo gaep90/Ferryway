@@ -5,8 +5,8 @@ The whole parameter set of a channel is one JSON document sealed into
 ``alert_channels.config`` (AES-GCM, db-secrets key, associated data
 ``alert_channels:config:<id>``). Shown back (``summary``): the Telegram chat id and API server,
 the webhook method, ``scheme://host[:port]`` of the URL, header names, body format and template,
-and whether a token or signing secret is set. Never: the bot token, the URL path and query,
-header values, the signing secret.
+and whether a token or signing secret is set; of an email channel everything but the password.
+Never: the bot token, the URL path and query, header values, the signing secret, the password.
 """
 
 import json
@@ -59,6 +59,13 @@ _RESERVED_HEADERS = frozenset(
 _HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$")
 _PLACEHOLDER = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 _TOKEN = re.compile(r"^[0-9]{1,20}:[A-Za-z0-9_-]{10,200}$")
+_ADDRESS = re.compile(
+    r"^(?=.{3,254}$)[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]{1,64}"
+    r"@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*$"
+)
+_MAIL_HOST = re.compile(r"^[A-Za-z0-9.:_-]{1,253}$")
+MAX_RECIPIENTS = 20
+SMTP_PORTS = {"starttls": 587, "tls": 465, "none": 25}
 _CHAT = re.compile(r"^(-?[0-9]{1,20}|@[A-Za-z0-9_]{4,64})$")
 
 
@@ -95,7 +102,17 @@ class WebhookConfig(_Strict):
     hmac_secret: str | None = None
 
 
-Config = TelegramConfig | WebhookConfig
+class EmailConfig(_Strict):
+    host: str
+    port: int
+    security: Literal["starttls", "tls", "none"] = "starttls"
+    username: str | None = None
+    password: str | None = None
+    sender: str
+    recipients: list[str]
+
+
+Config = TelegramConfig | WebhookConfig | EmailConfig
 
 
 def check_url(url: str, *, query: bool = True) -> str:
@@ -214,10 +231,35 @@ def validate_webhook(cfg: WebhookConfig) -> WebhookConfig:
     return cfg
 
 
+def validate_email(cfg: EmailConfig) -> EmailConfig:
+    if not _MAIL_HOST.match(cfg.host) or not 1 <= cfg.port <= 65535:
+        raise ChannelError("the mail server is not valid", code="channel_invalid")
+    if not 1 <= len(cfg.recipients) <= MAX_RECIPIENTS:
+        raise ChannelError("1 to 20 recipients are needed", code="channel_invalid")
+    if any(not _ADDRESS.match(a) for a in (cfg.sender, *cfg.recipients)):
+        raise ChannelError("an email address is not valid", code="address_invalid")
+    if len({a.lower() for a in cfg.recipients}) != len(cfg.recipients):
+        raise ChannelError("a recipient appears twice", code="channel_invalid")
+    if cfg.username is None:
+        cfg.password = None
+        return cfg
+    if cfg.security == "none":
+        raise ChannelError("a password needs an encrypted connection", code="password_in_clear")
+    if not cfg.password:
+        raise ChannelError("the password is missing", code="secret_missing")
+    # smtplib signs in with ASCII only.
+    if any(not (v.isascii() and v.isprintable()) for v in (cfg.username, cfg.password)):
+        raise ChannelError("the user name or password is not valid", code="channel_invalid")
+    return cfg
+
+
 def validate(kind: ChannelKind, cfg: Config) -> Config:
     if kind == ChannelKind.TELEGRAM:
         assert isinstance(cfg, TelegramConfig)
         return validate_telegram(cfg)
+    if kind == ChannelKind.EMAIL:
+        assert isinstance(cfg, EmailConfig)
+        return validate_email(cfg)
     assert isinstance(cfg, WebhookConfig)
     return validate_webhook(cfg)
 
@@ -225,6 +267,16 @@ def validate(kind: ChannelKind, cfg: Config) -> Config:
 def summary(cfg: Config) -> dict[str, Any]:
     if isinstance(cfg, TelegramConfig):
         return {"chat_id": cfg.chat_id, "api_url": cfg.api_url, "token_set": True}
+    if isinstance(cfg, EmailConfig):
+        return {
+            "host": cfg.host,
+            "port": cfg.port,
+            "security": cfg.security,
+            "username": cfg.username,
+            "password_set": cfg.password is not None,
+            "sender": cfg.sender,
+            "recipients": cfg.recipients,
+        }
     return {
         "url_hint": url_hint(cfg.url),
         "method": cfg.method,
@@ -245,9 +297,12 @@ def unseal(key: bytes, row: AlertChannel) -> Config:
     """The stored parameters; raises :class:`ChannelError` (``decrypt_failed``)."""
     try:
         raw = crypto.unseal(key, row, "config")
-        model: type[Config] = (
-            TelegramConfig if row.kind == ChannelKind.TELEGRAM.value else WebhookConfig
-        )
+        models: dict[str, type[Config]] = {
+            ChannelKind.TELEGRAM.value: TelegramConfig,
+            ChannelKind.WEBHOOK.value: WebhookConfig,
+            ChannelKind.EMAIL.value: EmailConfig,
+        }
+        model = models[row.kind]
         return model.model_validate_json(raw)
     except (crypto.DecryptionError, ValidationError):
         raise ChannelError(

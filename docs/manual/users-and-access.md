@@ -1,6 +1,6 @@
 # Users and access
 
-Local accounts, two roles, mandatory two-factor sign-in, confirmation codes for sensitive
+Local accounts, optional OIDC sign-in, two roles, mandatory two-factor sign-in, confirmation codes for sensitive
 actions, typed names for destructive ones, and an audit log of everything.
 
 ## Roles
@@ -29,6 +29,35 @@ that one can reset the other's two-factor sign-in.
   Pages that refresh themselves do not keep a session alive. **Sign out** ends it at once.
 
 Signing in needs HTTPS: see the [installation guide](../install.md#reverse-proxy-for-the-web-interface).
+
+## Sign-in with OIDC
+
+Users can sign in with their account of an OpenID Connect service, such as Authentik or Keycloak,
+instead of the Ferryway password. Ferryway's two-factor code is still asked.
+
+1. In the service, create a confidential client with the authorization code flow. Register the
+   return address shown in **Settings → OIDC sign-in**: the address of your Ferryway followed by
+   `/login/oidc`.
+2. An administrator enters issuer, client ID and client secret there. The issuer must use `https`; for a
+   certificate of a private authority, paste that authority. Ferryway saves only if the service
+   answers.
+3. New users sign in with the service's button. The first time, Ferryway creates their user and has
+   them set up two-factor sign-in.
+4. Users who already have a Ferryway password sign in with it once, then choose **Settings → Sign-in
+   with …** and **Link account**.
+
+- **Anyone the service lets into this client gets in.** Restrict the client there to the people you
+  want, above all with a public service, or switch off **Create new users at their first sign-in**:
+  then only linked users get in.
+- New users are observers. An administrator changes the role on the Users page; the service never does.
+- The username comes from the service (`preferred_username`, else the email address, else the name).
+  If Ferryway already has a user with that name, the sign-in is refused: nobody gets an existing user
+  by taking its name.
+- Users created this way have no password, and get in only while the service works. Keep at least one
+  administrator with a password. The password of the other users keeps working.
+- To keep someone out, disable the user in Ferryway. Removing them from the service closes neither
+  their Ferryway password nor a session that is already open.
+- An administrator can unlink the account of a user who has a password.
 
 ## Two-factor sign-in and recovery codes
 
@@ -59,26 +88,42 @@ in. This limits what a stolen session can do.
 Actions that ask for a code:
 
 - users: create a user, change a role, disable or enable a user, reset a user's two-factor
-  sign-in; change your own password;
+  sign-in; change your own password; link or unlink an external account; the OIDC sign-in
+  settings;
 - nodes: create a command to add a node, install an agent through Portainer, revoke or delete a
-  node; change the node settings (API only);
+  node; change the node settings (automatic agent updates; the rest API only);
 - Portainer: add, change or delete an instance;
 - destinations: add, change, disable or enable, delete; move a stack and its copies to another
-  destination;
+  destination; make a second destination the main one;
 - definitions: **Show in clear**, **Download**;
 - restore: start an **In place** or **Full stack on another node** restore, **Start the stack
   as it is**, close a restore's node operation as failed;
-- copies: delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
+- copies: open a copy to browse it, delete a copy, delete an unknown copy; close an operation whose outcome is unknown;
+- API tokens: create, revoke;
 - recovery: confirm that the old central is off, after a rebuild from the catalog copy.
 
 Editing a notification channel does not ask for a code (see [Alerts](alerts.md#secrets-of-a-channel)).
+
+## API tokens
+
+For scripts and monitoring tools: **Settings → API tokens**, administrators only, with a
+confirmation code. The token is shown once; send it in the `Authorization` header:
+
+```bash
+curl -H "Authorization: Bearer $FERRYWAY_TOKEN" https://ferryway.example.test/api/v1/nodes
+```
+
+- A token only reads, and only what an observer sees.
+- It expires after 30, 90 or 365 days, or never. It also stops when you revoke it or when the
+  administrator who created it is disabled.
+- Keep it out of scripts and of the shell history: anyone who has it can read your installation.
 
 ## Typed names
 
 Actions that delete or overwrite something also ask you to type the name of what they act on:
 revoke or delete a node; remove a missing stack from the list; delete a destination, a Portainer
 instance, a notification channel or a round; move a stack and its copies to another
-destination; start an **In place** or **Full stack on another node** restore; **Start the stack
+destination; make a second destination the main one; start an **In place** or **Full stack on another node** restore; **Start the stack
 as it is**; forget what a restore left on the original node; close an operation as failed;
 delete a copy or an unknown copy; save retention rules that remove copies the current rules keep;
 prune a repository to verify.

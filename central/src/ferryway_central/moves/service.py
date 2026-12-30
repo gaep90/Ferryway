@@ -78,6 +78,7 @@ from ferryway_central.db.models_operations import (
     StepState,
 )
 from ferryway_central.db.models_restore import Restore, RestoreState
+from ferryway_central.db.models_restoretest import RestoreTest
 from ferryway_central.destinations import grants, repositories
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.destinations.locks import LOCKS
@@ -203,6 +204,33 @@ async def is_switched(db: AsyncSession, operation_id: UUID) -> bool:
         )
     )
     return state == StepState.DONE.value
+
+
+async def swap_origins(db: AsyncSession, repository_id: UUID) -> None:
+    """The copies of the new main repository become the originals, and their counterparts
+    elsewhere the copies of them: a backup stays one line, and the old main destination can be
+    chosen as the second one later without copying everything again."""
+    rows = list(
+        await db.execute(
+            select(BackupCopy.id, BackupCopy.origin_copy_id).where(
+                BackupCopy.repository_id == repository_id, BackupCopy.origin_copy_id.is_not(None)
+            )
+        )
+    )
+    for new_id, old_id in rows:
+        await db.execute(
+            update(BackupCopy)
+            .where(
+                (BackupCopy.id == old_id) | (BackupCopy.origin_copy_id == old_id),
+                BackupCopy.id != new_id,
+            )
+            .values(origin_copy_id=new_id)
+        )
+    await db.execute(
+        update(BackupCopy)
+        .where(BackupCopy.repository_id == repository_id)
+        .values(origin_copy_id=None)
+    )
 
 
 async def record_keep(
@@ -915,7 +943,7 @@ class DestinationChangeService:
             return "cancelled"
         await self._step(op_id, "prepare", StepState.RUNNING)
         try:
-            problem = await self._prepare_target(op_id, source, target)
+            problem = await self.prepare_target(op_id, source, target)
         except mr.AccessError as err:
             problem = await self._unusable(op_id, err, source=source)
         if problem is not None:
@@ -1045,7 +1073,7 @@ class DestinationChangeService:
         )
         return side_reason(side, None)
 
-    async def _prepare_target(self, op_id: UUID, source: UUID, target: UUID) -> str | None:
+    async def prepare_target(self, op_id: UUID, source: UUID, target: UUID) -> str | None:
         """Open the new repository; initialise it with the old one's chunker parameters when
         it never was (deduplication between copied and new data, restic docs "Copying
         snapshots between repositories")."""
@@ -1155,6 +1183,8 @@ class DestinationChangeService:
                 )
                 return await self._fail_step(op_id, "switch", "link_changed")
             new_ids = set(mapping.values())
+            planned = {c["id"]: c for c in plan}
+            twins: dict[UUID, BackupCopy] = {}
             # Rows of our own on the new repository that name these snapshots: leftovers of an
             # earlier move away from it that were not forgotten yet (restic copy then found
             # the snapshot there and skipped it). The moved copy owns the snapshot now.
@@ -1165,6 +1195,10 @@ class DestinationChangeService:
                     | (BackupCopy.meta_snapshot_id.in_(new_ids)),
                 )
             ):
+                if row.origin_copy_id is not None and str(row.origin_copy_id) in planned:
+                    # The same copy, made there while it was the stack's second destination.
+                    twins[row.origin_copy_id] = row
+                    continue
                 if row.status not in LEFTOVER_STATES:
                     await db.rollback()
                     await self._log(
@@ -1183,7 +1217,6 @@ class DestinationChangeService:
                 )
                 await db.delete(unknown)
             await db.flush()
-            planned = {c["id"]: c for c in plan}
             copies = list(
                 await db.scalars(
                     select(BackupCopy)
@@ -1203,6 +1236,17 @@ class DestinationChangeService:
                 ):
                     skipped += 1
                     continue
+                twin = twins.get(copy.id)
+                if twin is not None:  # one snapshot, one row: the moved copy takes its place
+                    if twin.pinned and not copy.pinned:
+                        copy.pinned, copy.pinned_at = True, twin.pinned_at
+                        copy.pinned_by, copy.pin_note = twin.pinned_by, twin.pin_note
+                    for model in (Restore, RestoreTest):
+                        await db.execute(
+                            update(model).where(model.copy_id == twin.id).values(copy_id=copy.id)
+                        )
+                    await db.delete(twin)
+                    await db.flush()
                 old_data, old_meta = copy.data_snapshot_id, copy.meta_snapshot_id
                 copy.repository_id = target
                 copy.data_snapshot_id = mapping[old_data]
@@ -1242,6 +1286,7 @@ class DestinationChangeService:
                 )
             await db.flush()
             db.add_all(leftovers)
+            await swap_origins(db, target)
             # Restore plans not started yet follow their copy.
             for r in await db.scalars(
                 select(Restore).where(

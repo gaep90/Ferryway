@@ -1,4 +1,35 @@
 {
+  "agent_update_reasons": [
+    "automatic_off",
+    "by_hand",
+    "came_back",
+    "cancelled",
+    "central_restarted",
+    "docker",
+    "expired",
+    "image",
+    "interrupted",
+    "node_busy",
+    "node_not_connected",
+    "node_revoked",
+    "not_begun",
+    "not_connected",
+    "not_started",
+    "other_repository",
+    "outcome_lost",
+    "own_container",
+    "same_image",
+    "stack_held",
+    "state",
+    "timed_out",
+    "wrong_version"
+  ],
+  "agent_update_states": [
+    "by_hand",
+    "failed",
+    "updating",
+    "waiting"
+  ],
   "alert_check_reasons": [
     "check_aborted",
     "check_errors",
@@ -26,6 +57,7 @@
     "restore_test_failed",
     "round_skipped",
     "round_summary",
+    "second_copy_failed",
     "stack_not_restarted",
     "stack_running_on_left_node",
     "stack_running_on_two_nodes",
@@ -56,6 +88,21 @@
     "master_key_exists",
     "master_key_missing",
     "not_found",
+    "oidc_bad_answer",
+    "oidc_ca_invalid",
+    "oidc_expired",
+    "oidc_issuer_invalid",
+    "oidc_issuer_mismatch",
+    "oidc_no_username",
+    "oidc_not_linked",
+    "oidc_off",
+    "oidc_only_sign_in",
+    "oidc_origin",
+    "oidc_refused",
+    "oidc_secret_required",
+    "oidc_taken",
+    "oidc_unreachable",
+    "oidc_username_taken",
     "password_policy",
     "port_invalid",
     "setup_code_rate_limited",
@@ -69,7 +116,14 @@
     "username_taken",
     "wrong_step"
   ],
+  "api_errors_agent_update": [
+    "agent_outdated",
+    "agent_up_to_date",
+    "node_not_connected",
+    "update_open"
+  ],
   "api_errors_alerts": [
+    "address_invalid",
     "already_closed",
     "body_invalid",
     "channel_invalid",
@@ -77,6 +131,7 @@
     "decrypt_failed",
     "not_found",
     "not_lasting",
+    "password_in_clear",
     "placeholder_unknown",
     "secret_missing",
     "secrets_required"
@@ -98,6 +153,17 @@
     "stack_missing",
     "unavailable"
   ],
+  "api_errors_browse": [
+    "browse_expired",
+    "downloads_busy",
+    "not_downloadable",
+    "not_found",
+    "nothing_to_browse",
+    "repository_busy",
+    "source_disabled",
+    "source_unreachable",
+    "unavailable"
+  ],
   "api_errors_destinations": [
     "backup_in_progress",
     "copy_in_use",
@@ -113,6 +179,7 @@
     "host_key_required",
     "invalid_settings",
     "invalid_snapshot",
+    "is_second_destination",
     "migration_open",
     "name_mismatch",
     "name_taken",
@@ -220,7 +287,8 @@
     "destination_failing",
     "no_old_copies",
     "not_found",
-    "repository_busy"
+    "repository_busy",
+    "second_destination"
   ],
   "api_errors_portainer": [
     "agent_container_exists",
@@ -272,6 +340,16 @@
     "setup_completed",
     "snapshot_gone"
   ],
+  "api_errors_restore_tests": [
+    "agent_outdated",
+    "destination_change_running",
+    "no_testable_copy",
+    "node_not_connected",
+    "node_unknown",
+    "not_found",
+    "test_open",
+    "unavailable"
+  ],
   "api_errors_restores": [
     "arrival_running",
     "arrival_unreachable",
@@ -321,6 +399,19 @@
     "unknown_stack",
     "unknown_time_zone"
   ],
+  "api_errors_second_destination": [
+    "destination_change_running",
+    "destination_disabled",
+    "migration_open",
+    "name_mismatch",
+    "no_main_destination",
+    "no_second",
+    "not_found",
+    "restore_in_progress",
+    "same_destination",
+    "second_copy_running",
+    "second_empty"
+  ],
   "api_errors_stacks": [
     "component_locked",
     "component_not_choosable",
@@ -362,6 +453,7 @@
     "repository_locked"
   ],
   "channel_kinds": [
+    "email",
     "telegram",
     "webhook"
   ],
@@ -398,6 +490,11 @@
     "http_{}",
     "other",
     "redirect",
+    "smtp_auth",
+    "smtp_no_tls",
+    "smtp_recipient",
+    "smtp_refused",
+    "smtp_sender",
     "telegram_refused",
     "timeout",
     "tls",
@@ -561,8 +658,10 @@
     "waiting"
   ],
   "operation_types": [
+    "agent.update",
     "backup",
     "check",
+    "copy.second",
     "definition.read",
     "destination.change",
     "forget",
@@ -587,6 +686,7 @@
     "restore.network.create",
     "restore.stack.check",
     "restore.stack.recreate",
+    "restore.test",
     "restore.volume.create",
     "stack.remove",
     "stack.start",
@@ -727,6 +827,7 @@
     "image_unavailable",
     "in_use",
     "network_missing",
+    "no_space",
     "not_healthy",
     "own_container",
     "repository",
@@ -762,6 +863,7 @@
     "image_unavailable",
     "in_use",
     "network_missing",
+    "no_space",
     "not_healthy",
     "own_container",
     "repository",
@@ -824,6 +926,43 @@
     "switch",
     "volumes"
   ],
+  "restore_test_blocked": [
+    "agent_outdated",
+    "no_stack",
+    "no_testable_copy",
+    "node_not_connected"
+  ],
+  "restore_test_outcomes": [
+    "cancelled",
+    "failed",
+    "not_run",
+    "open",
+    "passed"
+  ],
+  "restore_test_reasons": [
+    "agent_outdated",
+    "agent_restarted",
+    "central_restarted",
+    "copy_gone",
+    "different",
+    "docker",
+    "failed",
+    "helper",
+    "no_space",
+    "node_busy",
+    "node_not_connected",
+    "node_revoked",
+    "not_started",
+    "outcome_lost",
+    "own_container",
+    "repository",
+    "repository_busy",
+    "restic",
+    "source_missing",
+    "state",
+    "timed_out",
+    "unsupported_path"
+  ],
   "retention_rules": [
     "daily",
     "in_use",
@@ -881,6 +1020,26 @@
     "same_time_overlap",
     "stack_missing"
   ],
+  "second_copy_reasons": [
+    "copy_failed",
+    "copy_timeout",
+    "destination_disabled",
+    "destination_unavailable",
+    "internal_error",
+    "interrupted",
+    "mapping_incomplete",
+    "repository_busy",
+    "source_missing",
+    "source_password_mismatch",
+    "source_snapshot_missing",
+    "source_unreachable",
+    "target_init_failed",
+    "target_mismatch",
+    "target_missing",
+    "target_password_mismatch",
+    "target_unreachable",
+    "verify_failed"
+  ],
   "setup_steps": [
     "admin",
     "admin_totp",
@@ -929,7 +1088,9 @@
   ],
   "step_messages": [
     "central_checks",
+    "copies_copied",
     "copies_kept",
+    "copies_to_copy",
     "copies_to_move",
     "node_busy",
     "snapshots_copied",

@@ -434,13 +434,17 @@ async def portainer_check_passed(db: AsyncSession, instance_id: UUID, destinatio
 
 
 async def restore_test_failed(
-    db: AsyncSession, stack: Stack, operation_id: UUID | None = None
+    db: AsyncSession,
+    stack: Stack,
+    operation_id: UUID | None = None,
+    *,
+    reason: str | None = None,
 ) -> Alert:
     return await raise_alert(
         db,
         EventId.RESTORE_TEST_FAILED,
         stack_key(stack.id),
-        {"stack": stack.name, "operation_id": _id(operation_id)},
+        {"stack": stack.name, "reason": reason, "operation_id": _id(operation_id)},
         node_id=stack.node_id,
         stack_id=stack.id,
         operation_id=operation_id,
@@ -449,6 +453,24 @@ async def restore_test_failed(
 
 async def restore_test_passed(db: AsyncSession, stack_id: UUID) -> bool:
     return await close_alert(db, EventId.RESTORE_TEST_FAILED, stack_key(stack_id))
+
+
+async def second_copy_failed(
+    db: AsyncSession, stack: Stack, destination_name: str, reason: str | None
+) -> Alert:
+    """A copy has been missing on the stack's second destination for a day (phase 3)."""
+    return await raise_alert(
+        db,
+        EventId.SECOND_COPY_FAILED,
+        stack_key(stack.id),
+        {"stack": stack.name, "destination": destination_name, "reason": reason},
+        node_id=stack.node_id,
+        stack_id=stack.id,
+    )
+
+
+async def second_copy_done(db: AsyncSession, stack_id: UUID) -> bool:
+    return await close_alert(db, EventId.SECOND_COPY_FAILED, stack_key(stack_id))
 
 
 async def unknown_copy(
@@ -745,12 +767,13 @@ async def round_summary(
 # --- agents and migrations -------------------------------------------------------------------
 
 
-async def agent_outdated(db: AsyncSession, node: Node, version: str) -> Alert:
+async def agent_outdated(db: AsyncSession, node: Node, version: str, reason: str | None) -> Alert:
+    """The agent needs someone (phase 3): ``reason`` is why it did not update by itself."""
     return await raise_alert(
         db,
         EventId.AGENT_OUTDATED,
         node_key(node.id),
-        {"node": node.name, "version": version},
+        {"node": node.name, "version": version, "reason": reason},
         node_id=node.id,
     )
 

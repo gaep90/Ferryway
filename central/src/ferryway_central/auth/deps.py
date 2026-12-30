@@ -6,6 +6,8 @@
   the web interface, such as the nodes page polling): they need a valid session but do not
   count as activity, so an open page alone never keeps a session alive (specification,
   "Sicurezza": a session ends after 30 minutes of inactivity).
+- An API token (``Authorization: Bearer``) passes :func:`current_user` only, for reads, as an
+  observer; routes on :func:`current_context` (account, sign-out) refuse it.
 - :func:`require_admin`: 403 for observers (audited as ``auth.forbidden``, outcome denied).
 - :func:`require_step_up`: a fresh TOTP code in ``X-Ferryway-Totp`` (replay protected; wrong
   codes count towards the lockout). Without it, or with a refused code: 403 with header
@@ -25,9 +27,9 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, clock
-from ferryway_central.auth import lockout, mfa, sessions
+from ferryway_central.auth import api_tokens, lockout, mfa, sessions
 from ferryway_central.db.models import Outcome, Role, TotpCredential, User, UserSession
-from ferryway_central.deps import get_db, get_keys, get_runtime, write_session
+from ferryway_central.deps import READ_METHODS, get_db, get_keys, get_runtime, write_session
 from ferryway_central.runtime import Runtime
 from ferryway_central.security.keys import KeySet
 
@@ -75,8 +77,30 @@ async def current_context(
     return AuthContext(user, session)
 
 
-async def current_user(ctx: Annotated[AuthContext, Depends(current_context)]) -> User:
-    return ctx.user
+async def current_user(
+    request: Request, db: Db, _ready: Annotated[None, Depends(require_ready)]
+) -> User:
+    """The user of the session, or, with an ``Authorization: Bearer`` header, the creator of the
+    API token seen as an observer (read-only requests, never the cookie as a fallback)."""
+    token = api_tokens.bearer(request.headers.get("Authorization"))
+    if token is None:
+        return (await current_context(request, db, None)).user
+    now = clock.utcnow()
+    found = await api_tokens.find(db, token, now=now)
+    if found is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "API token not valid")
+    row, user = found
+    if request.method not in READ_METHODS:
+        await _deny(db, request, user, "auth.forbidden", "api_token")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "an API token can only read")
+    await db.commit()  # no transaction stays open for the route
+    if api_tokens.touch_due(row, now=now):
+        async with write_session(request, db) as write:
+            await api_tokens.touch(write, row.id, now=now)
+            await write.commit()
+    db.expunge(user)  # the role below is for this request only
+    user.role = Role.OBSERVER.value
+    return user
 
 
 async def _deny(db: AsyncSession, request: Request, user: User, action: str, reason: str) -> None:

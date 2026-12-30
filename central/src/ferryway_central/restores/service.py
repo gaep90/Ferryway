@@ -13,8 +13,9 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import func, select, update
@@ -159,6 +160,19 @@ def _network_differs(have: dict[str, Any], want: dict[str, Any]) -> bool:
     return bool(parent) and parent != str(have.get("parent") or "")
 
 
+@dataclass(frozen=True)
+class _PortainerNames:
+    """Portainer's answer about the stack name of a plan, for the checks numbered ``gen``."""
+
+    gen: int | None
+    answer: Literal["not_expressible", "unreachable", "here", "elsewhere", "free"]
+    name: str = ""
+
+
+def _asks_portainer(r: Restore) -> bool:
+    return r.mode == RestoreMode.FULL_STACK.value and r.recreate_route == "portainer"
+
+
 class RestoreService(ChildLifecycle):
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
@@ -283,14 +297,7 @@ class RestoreService(ChildLifecycle):
         return node_id is not None and self.runtime.channels.get(node_id) is not None
 
     async def _repository_url(self, db: AsyncSession, repo: Repository) -> str:
-        host = await settings_store.get(db, settings_store.AGENT_HOST)
-        port = await settings_store.get(db, settings_store.AGENT_PORT)
-        authority = host or "localhost"
-        if ":" in authority and not authority.startswith("["):
-            authority = f"[{authority}]"
-        if port and port != 443:
-            authority = f"{authority}:{port}"
-        return f"rest:https://{authority}/repo/{repo.destination_id}/{repo.id}/"
+        return await settings_store.repository_url(db, repo.destination_id, repo.id)
 
     @staticmethod
     def _check_index(r: Restore) -> dict[str, dict[str, Any]]:
@@ -676,13 +683,19 @@ class RestoreService(ChildLifecycle):
     async def evaluate(self, restore_id: UUID) -> None:
         """Turn inventories, catalog and check results into the preflight list (levels red,
         yellow, green; message keys and safe parameters only)."""
+        while not await self._evaluate(restore_id, await self._ask_portainer(restore_id)):
+            pass  # the checks started again while Portainer answered: ask for the new plan
+
+    async def _evaluate(self, restore_id: UUID, names: "_PortainerNames | None") -> bool:
+        """One evaluation with Portainer's answer ``names``; False when that answer is not for
+        the checks as they are now."""
         now = utcnow()
         async with self.runtime.session_factory() as db:
             r = await db.get(Restore, restore_id, with_for_update=True)
             if r is None or r.state != RestoreState.CHECKING.value:
-                return
+                return True
             if not (r.preflight or {}).get("started"):
-                return
+                return True
             children = (r.preflight or {}).get("children", {})
             results: dict[str, Operation] = {}
             for check_id, op_text in children.items():
@@ -690,9 +703,13 @@ class RestoreService(ChildLifecycle):
                 if op is None:
                     continue
                 if op.status not in FINAL:
-                    return  # still running: evaluated after its result
+                    return True  # still running: evaluated after its result
                 results[check_id] = op
-            checks = await self._checks(db, r, results)
+            if _asks_portainer(r) and (
+                names is None or names.gen != (r.preflight or {}).get("gen")
+            ):
+                return False
+            checks = await self._checks(db, r, results, names)
             r.preflight = {
                 "checks": checks,
                 "children": children,
@@ -702,9 +719,14 @@ class RestoreService(ChildLifecycle):
             r.preflight_at = now
             r.state = RestoreState.READY.value
             await db.commit()
+        return True
 
     async def _checks(
-        self, db: AsyncSession, r: Restore, results: dict[str, Operation]
+        self,
+        db: AsyncSession,
+        r: Restore,
+        results: dict[str, Operation],
+        names: "_PortainerNames | None",
     ) -> list[dict[str, Any]]:
         checks: list[dict[str, Any]] = []
 
@@ -822,7 +844,7 @@ class RestoreService(ChildLifecycle):
             else:
                 add("new_names", "green", "restore.checks.names_free")
         if mode == RestoreMode.FULL_STACK.value:
-            await self._check_full(db, r, stack, target, origin, desc, inv, results, add)
+            await self._check_full(db, r, stack, target, origin, desc, inv, results, names, add)
         # targets: restore.data.check
         op = results.get("targets")
         if op is not None:
@@ -890,6 +912,7 @@ class RestoreService(ChildLifecycle):
         desc: dict[str, Any],
         inv: dict[str, Any],
         results: dict[str, Operation],
+        portainer: "_PortainerNames | None",
         add: Callable[..., None],
     ) -> None:
         reachable = (
@@ -967,8 +990,9 @@ class RestoreService(ChildLifecycle):
                 add("images", "green", "restore.checks.images_ok", count=len(images))
         # recreate
         op = results.get("recreate")
-        if r.recreate_route == "portainer":
-            await self._portainer_preflight(db, r, stack, add)
+        if _asks_portainer(r):
+            assert portainer is not None  # asked before this transaction (_evaluate)
+            self._portainer_preflight(portainer, add)
         elif op is not None:
             res = op.result or {}
             code = failure_code(res) if op.status != OperationStatus.SUCCEEDED.value else "none"
@@ -2549,43 +2573,60 @@ class RestoreService(ChildLifecycle):
             return None
         return access_of(inst, keys.db_secrets), int(node.portainer_endpoint_id), body
 
-    async def _portainer_preflight(
-        self, db: AsyncSession, r: Restore, stack: Stack | None, add: Callable[..., None]
-    ) -> None:
+    async def _ask_portainer(self, restore_id: UUID) -> "_PortainerNames | None":
+        """The stacks of the arrival node's Portainer with the name of this plan, None when the
+        checks do not need them. No transaction is open while Portainer is called: it may take
+        its whole time limit, and on SQLite every other writer would wait for it."""
+        from ferryway_central.portainer.client import PortainerError
+
+        async with read_session(self.runtime.session_factory) as db:
+            r = await db.get(Restore, restore_id)
+            if r is None or r.state != RestoreState.CHECKING.value or not _asks_portainer(r):
+                return None
+            preflight = r.preflight or {}
+            if not preflight.get("started"):
+                return None
+            for op_text in preflight.get("children", {}).values():
+                op = await db.get(Operation, UUID(op_text))
+                if op is not None and op.status not in FINAL:
+                    return None  # evaluated after its result
+            gen = preflight.get("gen")
+            found = await self._portainer_access(db, r)
+        if found is None:
+            return _PortainerNames(gen, "not_expressible")
+        access, endpoint, body = found
+        assert body is not None and self.runtime.portainer is not None
+        name = str(body["name"])
+        del body, found
+        try:
+            async with self.runtime.portainer.client(access) as client:
+                here = any(s.name == name for s in await client.stacks(endpoint))
+                elsewhere = any(
+                    s.name == name and s.endpoint_id != endpoint for s in await client.stacks_all()
+                )
+        except PortainerError:
+            return _PortainerNames(gen, "unreachable")
+        return _PortainerNames(gen, "here" if here else "elsewhere" if elsewhere else "free", name)
+
+    @staticmethod
+    def _portainer_preflight(names: "_PortainerNames", add: Callable[..., None]) -> None:
         """Section "Portainer route": a stack name taken on the arrival environment is red;
         taken on another environment of the instance, yellow (Portainer may refuse it: the
         agent route is then used); an instance that does not answer, yellow (the creation
         waits)."""
-        from ferryway_central.portainer.client import PortainerError
-
-        found = await self._portainer_access(db, r)
-        if found is None:
+        if names.answer == "not_expressible":
             add(
                 "recreate",
                 "yellow",
                 "restore.checks.route_fallback",
                 reason="portainer_not_expressible",
             )
-            return
-        access, endpoint, body = found
-        assert body is not None and self.runtime.portainer is not None
-        name = body["name"]
-        del body
-        try:
-            async with self.runtime.portainer.client(access) as client:
-                here = [s for s in await client.stacks(endpoint) if s.name == name]
-                elsewhere = [
-                    s
-                    for s in await client.stacks_all()
-                    if s.name == name and s.endpoint_id != endpoint
-                ]
-        except PortainerError:
+        elif names.answer == "unreachable":
             add("recreate", "yellow", "restore.checks.portainer_unreachable")
-            return
-        if here:
-            add("recreate", "red", "restore.checks.portainer_name_taken", name=name)
-        elif elsewhere:
-            add("recreate", "yellow", "restore.checks.portainer_name_elsewhere", name=name)
+        elif names.answer == "here":
+            add("recreate", "red", "restore.checks.portainer_name_taken", name=names.name)
+        elif names.answer == "elsewhere":
+            add("recreate", "yellow", "restore.checks.portainer_name_elsewhere", name=names.name)
         else:
             add("recreate", "green", "restore.checks.route_portainer")
 

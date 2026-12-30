@@ -206,8 +206,11 @@ def check_p16(
     names = {str(r["id"]): r["name"] for r in table(catalog, "stacks")}
     assert names.get(stack_id) == BAPP, "the catalog's stacks table does not name the stack"
     repos = [r for r in table(catalog, "repositories") if str(r["stack_id"]) == stack_id]
-    assert len(repos) == 1, repos
-    repo_id = str(repos[0]["id"])
+    # The stack has two destinations (``seconddest``), each with a repository of its own.
+    by_destination = {str(r["destination_id"]): str(r["id"]) for r in repos}
+    assert len(repos) == 2, repos
+    assert set(by_destination) == {ctx.destination, ctx.sftp_destination}, repos
+    repo_id = by_destination[ctx.destination]
     assert repo_id == ctx.repos[f"compose:{BAPP}"], "the catalog names another repository"
     chosen = chosen_copy(catalog, repo_id)
     snap = str(chosen["data_snapshot_id"])

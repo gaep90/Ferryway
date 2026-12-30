@@ -1,5 +1,9 @@
 import { request, send } from "./client";
 import type {
+  ApiToken,
+  OidcReturn,
+  OidcSettings,
+  TelemetryState,
   ActivityDetail,
   ActivityFilters,
   ActivityLogPage,
@@ -29,6 +33,7 @@ import type {
   NodeDetail,
   NodeEnrollment,
   NodeInfo,
+  NodeSettings,
   OperationInfo,
   OverviewPrefs,
   PortainerBackups,
@@ -95,6 +100,36 @@ export const authApi = {
   logout: () => request<unknown>("POST", "/auth/logout", { allowUnauthorized: true }),
 };
 
+export const telemetryApi = {
+  read: () => request<TelemetryState>("GET", "/settings/telemetry"),
+  save: (enabled: boolean, totp: string) =>
+    request<TelemetryState>("PUT", "/settings/telemetry", { body: { enabled }, totp }),
+};
+
+export const oidcApi = {
+  /** Name of the provider for the sign-in page; null when it is off. */
+  provider: async () =>
+    (await request<{ oidc: string | null }>("GET", "/auth/methods", { allowUnauthorized: true })).oidc,
+  start: async () => (await request<{ url: string }>("POST", "/auth/oidc/start", { allowUnauthorized: true })).url,
+  comeBack: (code: string, state: string) =>
+    request<OidcReturn>("POST", "/auth/oidc/callback", { body: { code, state }, allowUnauthorized: true }),
+  link: async (totp: string) => (await request<{ url: string }>("POST", "/auth/me/oidc", { totp })).url,
+  unlink: (totp: string) => request<unknown>("DELETE", "/auth/me/oidc", { totp }),
+  unlinkUser: (id: string, totp: string) =>
+    request<unknown>("DELETE", `/users/${encodeURIComponent(id)}/oidc`, { totp }),
+  settings: () => request<OidcSettings | null>("GET", "/settings/oidc"),
+  save: (settings: OidcSettings & { client_secret: string | null }, totp: string) =>
+    request<OidcSettings>("PUT", "/settings/oidc", { body: settings, totp }),
+};
+
+export const apiTokensApi = {
+  list: () => request<ApiToken[]>("GET", "/api-tokens"),
+  create: (token: { name: string; expires_in_days: number | null }, totp: string) =>
+    request<ApiToken & { token: string }>("POST", "/api-tokens", { body: token, totp }),
+  revoke: (id: string, totp: string) =>
+    request<ApiToken>("POST", `/api-tokens/${encodeURIComponent(id)}/revoke`, { totp }),
+};
+
 export const usersApi = {
   list: async () => {
     const data = await request<User[] | { items: User[] }>("GET", "/users");
@@ -143,6 +178,10 @@ export const nodesApi = {
   },
   /** One node with its unattached volumes and networks and its inventory warnings. */
   get: (id: string) => request<NodeDetail>("GET", `/nodes/${encodeURIComponent(id)}`),
+  updateAgent: (id: string) => request<{ operation_id: string }>("POST", `/nodes/${encodeURIComponent(id)}/update-agent`),
+  settings: () => request<NodeSettings>("GET", "/settings/nodes"),
+  saveSettings: (body: Partial<NodeSettings>, totp: string) =>
+    request<NodeSettings>("PATCH", "/settings/nodes", { body, totp }),
   /** One-time registration command (admin, step-up). The answer holds a secret token: callers
    * keep it in component state only and drop it when the dialog closes. */
   enroll: (name: string, totp: string) =>

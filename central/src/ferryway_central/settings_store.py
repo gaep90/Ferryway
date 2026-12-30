@@ -8,6 +8,7 @@ as JSON. A missing row means the default. Never store secrets here (values are n
 import os
 from dataclasses import dataclass
 from typing import Annotated, Any
+from uuid import UUID
 
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import delete
@@ -80,6 +81,9 @@ NODE_CERT_LIFETIME_SECONDS = SettingDef[int](
 """Lifetime of the node client certificates issued from now on (enrolment and renewal).
 Agents renew at two thirds of it. At most 90 days; short values are for tests only."""
 
+AGENT_AUTO_UPDATE = SettingDef[bool]("nodes.agent_auto_update", bool, True)
+"""Agents older than the central update by themselves (owner decision of 29 Dec)."""
+
 AGENT_IMAGE = SettingDef[str](
     "nodes.agent_image",
     Annotated[str, Field(min_length=1, max_length=255, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/:@-]*$")],
@@ -122,3 +126,15 @@ async def set_value[T](session: AsyncSession, definition: SettingDef[T], value: 
 async def reset(session: AsyncSession, definition: SettingDef[Any]) -> None:
     """Remove the stored value so the default applies again."""
     await session.execute(delete(Setting).where(Setting.key == definition.key))
+
+
+async def repository_url(session: AsyncSession, destination_id: UUID, repository_id: UUID) -> str:
+    """The restic address of a repository, as a node reaches it."""
+    host = await get(session, AGENT_HOST)
+    port = await get(session, AGENT_PORT)
+    authority = host or "localhost"
+    if ":" in authority and not authority.startswith("["):
+        authority = f"[{authority}]"
+    if port and port != 443:
+        authority = f"{authority}:{port}"
+    return f"rest:https://{authority}/repo/{destination_id}/{repository_id}/"

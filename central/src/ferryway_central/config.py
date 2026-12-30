@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     """Comma-separated addresses or networks (CIDR) of reverse proxies whose
     ``X-Forwarded-For`` / ``X-Forwarded-Proto`` headers are believed. Client addresses (audit
     log, per-address limits) come from there; set it to the proxy's address or network."""
+    telemetry_url: str = ""
+    """Receiver of the optional telemetry (``https``); empty: it cannot be switched on."""
     web_dir: Path | None = None
     """Built web interface (``web/dist``) served by the central; None serves no pages."""
     rclone_program: Path = Path("/usr/local/bin/rclone")

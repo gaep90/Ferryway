@@ -260,6 +260,7 @@ def _section_constants(rel: str, tree: ast.Module, marker: str) -> list[str]:
 API_AREAS = {
     "api/auth.py": "access",
     "api/users.py": "access",
+    "api/oidc.py": "access",
     "api/setup.py": "access",
     "api/deps.py": "access",
     "auth/": "access",
@@ -289,6 +290,13 @@ API_AREAS = {
     "maintenance/": "maintenance",
     "api/restores.py": "restores",
     "restores/": "restores",
+    "api/restore_tests.py": "restore_tests",
+    "restoretest/": "restore_tests",
+    "agentupdate/": "agent_update",
+    "api/browse.py": "browse",
+    "browse/": "browse",
+    "api/seconds.py": "second_destination",
+    "seconds/": "second_destination",
     "api/migrations.py": "migration",
     "migration/": "migration",
 }
@@ -302,6 +310,7 @@ PASSED_ON: dict[tuple[str, str], str] = {
     ),
     ("auth/flow.py", "_refuse"): "the fifth argument of its calls",
     ("migration/service.py", "_check_gate"): "what migration/checks.py verdict returns",
+    ("restoretest/service.py", "request"): "what _candidate returns",
     ("recovery/restore.py", "_error_from"): "the constructions of LocationError and CatalogError",
 }
 
@@ -314,6 +323,7 @@ def _passed_codes(by_rel: dict[str, ast.Module], values: "_Values") -> dict[str,
         ("maintenance", "maintenance/plan.py", "protected_reason"),
         ("old_copies", "maintenance/service.py", "old_copies_destination_problem"),
         ("migration", "migration/checks.py", "verdict"),
+        ("restore_tests", "restoretest/service.py", "_candidate"),
     ):
         for fn in _functions(by_rel[rel], name):
             found[area] += _returned(fn, values)
@@ -539,6 +549,7 @@ def _go_appended_warnings(folder: Path) -> list[str]:
 
 
 def collect() -> dict[str, list[str]]:
+    from ferryway_central.agentupdate import service as agent_update
     from ferryway_central.backup import model as backup_model
     from ferryway_central.db import (
         models,
@@ -547,6 +558,7 @@ def collect() -> dict[str, list[str]]:
         models_maintenance,
         models_operations,
         models_restore,
+        models_restoretest,
         models_schedules,
     )
     from ferryway_central.destinations import backup_storage
@@ -557,7 +569,9 @@ def collect() -> dict[str, list[str]]:
     from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
     from ferryway_central.restores import children as restore_children
     from ferryway_central.restores import model as restore_model
+    from ferryway_central.restoretest import service as restore_test
     from ferryway_central.retention import policy as retention
+    from ferryway_central.seconds import service as second_copies
     from ferryway_central.setup import wizard
 
     modules = list(_sources())
@@ -575,6 +589,7 @@ def collect() -> dict[str, list[str]]:
     codes["step_names"] += [
         *backup_model.STEPS,
         *(name for name, _ in moves.STEPS),
+        *(name for name, _ in second_copies.STEPS),
         *(name for name, _ in maintenance.CHILD_STEPS),
     ]
     codes["step_states"] += [s.value for s in models_operations.StepState]
@@ -652,6 +667,24 @@ def collect() -> dict[str, list[str]]:
         for fn in _functions(by_rel[rel], "_child_problem"):
             codes["child_problems"] += _first_returned(fn, values)
     codes["child_problems"] += [restore_model.OUTCOME_LOST]
+    # Restore test (phase 3): its reasons, why nothing can be tested, its outcomes.
+    codes["restore_test_reasons"] += restore_test.REASONS
+    codes["second_copy_reasons"] += second_copies.REASONS
+    # Agent updates (phase 3).
+    codes["agent_update_reasons"] += agent_update.REASONS
+    codes["agent_update_states"] += [
+        agent_update.BY_HAND,
+        agent_update.WAITING,
+        agent_update.UPDATING,
+        agent_update.FAILED,
+    ]
+    codes["restore_test_blocked"] += [
+        restore_test.NO_STACK,
+        restore_test.NO_COPY,
+        restore_test.NODE_AWAY,
+        restore_test.OUTDATED,
+    ]
+    codes["restore_test_outcomes"] += [o.value for o in models_restoretest.RestoreTestOutcome]
 
     # Rounds (stage 8).
     codes["schedule_reasons"] += _section_constants(
@@ -665,6 +698,9 @@ def collect() -> dict[str, list[str]]:
     senders_codes = _returned(_functions(by_rel["notify/senders.py"], "error_code")[0], values)
     codes["ping_errors"] += _returned(by_rel["notify/ping.py"], values) + senders_codes
     codes["delivery_errors"] += _returned(by_rel["notify/senders.py"], values)
+    mail = by_rel["notify/mail.py"]
+    codes["delivery_errors"] += _returned(_functions(mail, "error_code")[0], values)
+    codes["delivery_errors"].append("smtp_no_tls")  # returned by ``_deliver``
     for fn in _functions(by_rel["api/schedules.py"], "_warnings"):
         codes["schedule_warnings"] += _appended(fn, values)
 

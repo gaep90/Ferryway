@@ -44,10 +44,12 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from ferryway_central import __version__, agent_endpoint, loops, settings_store
 from ferryway_central.agent_api import create_agent_app
+from ferryway_central.agentupdate.service import AgentUpdateService
 from ferryway_central.api import errors
 from ferryway_central.api import router as api_router
 from ferryway_central.auth.csrf import CsrfHeaderMiddleware
 from ferryway_central.backup.service import BackupService
+from ferryway_central.browse.service import CopyBrowser
 from ferryway_central.channel.monitor import Monitor
 from ferryway_central.config import Settings
 from ferryway_central.db.engine import create_engine, create_session_factory, is_sqlite
@@ -74,12 +76,15 @@ from ferryway_central.portainer.sync import PortainerSync
 from ferryway_central.recovery import hold as recovery_hold
 from ferryway_central.recovery.copier import CatalogCopier
 from ferryway_central.restores.service import OpenRestoreCopies, RestoreService
+from ferryway_central.restoretest.service import OpenTestCopies, RestoreTestService
 from ferryway_central.runtime import Runtime
 from ferryway_central.schedule import hooks as schedule_hooks
 from ferryway_central.schedule.finish import FinishedRun
 from ferryway_central.schedule.service import ScheduleService
+from ferryway_central.seconds.service import SecondCopyService
 from ferryway_central.security.keys import KeySet, load_keys
 from ferryway_central.setup.code import SetupCodeGate
+from ferryway_central.telemetry.service import TelemetryService
 from ferryway_central.web.headers import SecurityHeadersMiddleware
 from ferryway_central.web.proxy import UntrustedForwardedForWarning
 
@@ -227,7 +232,7 @@ def create_app(
         # Stage 10 restores raise their alerts through stage 7, and stage 9 keeps the copies
         # that started restores use.
         runtime.restore_alerts = AlertRestoreHooks(runtime.session_factory)
-        runtime.copies_in_use = OpenMigrationCopies(OpenRestoreCopies())
+        runtime.copies_in_use = OpenTestCopies(OpenMigrationCopies(OpenRestoreCopies()))
         runtime.migration_alerts = AlertMigrationHooks(runtime.session_factory)
         # Stage 11: catalog copies and the recovery use the stage 5 destinations.
         recovery_link.install(settings)
@@ -257,6 +262,14 @@ def create_app(
             await migrations.close_inherited()
         except Exception:
             log.exception("the migrations of the restored catalog could not be closed")
+        restore_tests = runtime.restore_tests = RestoreTestService(runtime)  # phase 3
+        await restore_tests.recover()
+        telemetry = TelemetryService(runtime)
+        agent_updates = runtime.agent_updates = AgentUpdateService(runtime)
+        await agent_updates.recover()
+        second_copies = runtime.second_copies = SecondCopyService(runtime)
+        await second_copies.recover()
+        runtime.copy_browser = CopyBrowser(runtime)
         recovered = await ops.recover()
         if recovered:
             log.warning(
@@ -287,6 +300,7 @@ def create_app(
         agent_app.state.runtime = runtime
         monitor_task = asyncio.create_task(monitor.run())
         notifier_task = asyncio.create_task(notifier.run())
+        telemetry_task = asyncio.create_task(telemetry.run())
         tasks = [
             asyncio.create_task(runtime.lease.keep_alive(on_lease_lost)),
             asyncio.create_task(purge_loop(runtime.session_factory)),
@@ -301,6 +315,10 @@ def create_app(
             asyncio.create_task(schedules.run()),
             asyncio.create_task(restores.run()),
             asyncio.create_task(migrations.run()),
+            asyncio.create_task(restore_tests.run()),
+            asyncio.create_task(agent_updates.run()),
+            telemetry_task,
+            asyncio.create_task(second_copies.run()),
             asyncio.create_task(portainer_backups.run()),
         ]
         await maintenance.start()
@@ -317,6 +335,7 @@ def create_app(
             # close: the whole shutdown stays within the container's stop grace period.
             monitor.stop.set()
             notifier.stop.set()
+            telemetry.stop.set()
             # First: the tick in progress ends before the services it calls stop.
             await schedules.close()
             schedule_hooks.remove(forget_after_round)
@@ -325,6 +344,9 @@ def create_app(
             await backups.close()
             await restores.close()
             await migrations.close()
+            await restore_tests.close()
+            await agent_updates.close()
+            await second_copies.close()
             await portainer_backups.close()
             await portainer.close()
             await rclone_sup.close()
@@ -336,6 +358,7 @@ def create_app(
                 maintenance.close(),
                 loops.stop_task(monitor.stop, monitor_task),
                 loops.stop_task(notifier.stop, notifier_task),
+                loops.stop_task(telemetry.stop, telemetry_task),
             )
             for task in tasks:
                 task.cancel()

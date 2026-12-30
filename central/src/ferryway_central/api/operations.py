@@ -37,7 +37,9 @@ from ferryway_central.db.models import Node, Operation, OperationStatus, Stack, 
 from ferryway_central.db.models_operations import BackupCopy, OperationLog, OperationStep
 from ferryway_central.deps import get_runtime
 from ferryway_central.moves import service as moves
+from ferryway_central.restores.model import TYPE_TEST
 from ferryway_central.runtime import Runtime
+from ferryway_central.seconds.service import TYPE_SECOND
 from ferryway_central.stacks.errors import StackError
 
 router = APIRouter(tags=["operations"], dependencies=[Depends(require_ready)])
@@ -271,6 +273,8 @@ async def get_operation(
             and op.cancel_requested_at is None
             and not await moves.is_switched(db, op.id)
         )
+    if op.type == TYPE_SECOND:
+        can_cancel = op.status in moves.OPEN
     progress = runtime.backups.progress.get(op.id) if runtime.backups is not None else None
     base = _out(
         op, stack.name if stack else None, node.name if node else None, names.get(op.requested_by)
@@ -370,9 +374,10 @@ async def cancel_operation(
     runtime: RuntimeDep,
 ) -> CancelOut:
     op = await _operation(db, operation_id)
-    if op.type not in (m.TYPE_BACKUP, moves.TYPE_CHANGE):
+    if op.type not in (m.TYPE_BACKUP, moves.TYPE_CHANGE, TYPE_TEST, TYPE_SECOND):
         raise StackError(
-            "only backups and destination changes can be cancelled", code="not_cancellable"
+            "only backups, destination changes, restore tests and second copies can be cancelled",
+            code="not_cancellable",
         )
     actor, name = admin.id, admin.username
     await db.commit()
@@ -381,6 +386,19 @@ async def cancel_operation(
         if changes is None:
             raise StackError("operations are not available", code="unavailable", status=503)
         status = await changes.cancel(operation_id)
+    elif op.type == TYPE_SECOND:
+        if runtime.second_copies is None:
+            raise StackError("operations are not available", code="unavailable", status=503)
+        if await runtime.second_copies.cancel(operation_id):
+            await runtime.second_copies.wait()
+        status = (await _operation(db, operation_id)).status
+        await db.commit()
+    elif op.type == TYPE_TEST:
+        if runtime.restore_tests is None:
+            raise StackError("operations are not available", code="unavailable", status=503)
+        await runtime.restore_tests.cancel_child(operation_id)
+        status = (await _operation(db, operation_id)).status
+        await db.commit()
     else:
         status = await service.cancel(operation_id)
     op = await _operation(db, operation_id)

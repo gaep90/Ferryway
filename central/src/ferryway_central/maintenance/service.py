@@ -91,7 +91,7 @@ TYPE_FORGET = "forget"
 TYPE_PRUNE = "prune"
 TYPE_CHECK = "check"
 CENTRAL_TYPES = (TYPE_MAINTENANCE, TYPE_FORGET, TYPE_PRUNE, TYPE_CHECK)
-PURGED_TYPES = (*CENTRAL_TYPES, TYPE_CHANGE)
+PURGED_TYPES = (*CENTRAL_TYPES, TYPE_CHANGE, "copy.second")
 """Central operations the hourly purge removes 180 days after they ended: the maintenance
 ones and the destination changes (owner decision of 11 Dec), which no other purge covers."""
 CHILD_STEPS = ((TYPE_FORGET, 1), (TYPE_PRUNE, 2), (TYPE_CHECK, 3))

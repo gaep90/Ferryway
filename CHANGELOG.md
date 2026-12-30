@@ -2,6 +2,31 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## 0.3.0
+
+- **Automatic restore test:** once a month Ferryway restores the latest copy of the stack tested
+  longest ago into temporary volumes, checks it against the list saved with the copy and removes
+  it. The stack is not stopped. Runs on the stack's node or on a test node; "Test now" on every
+  stack; a critical alert when a copy does not come back.
+- **Second destination:** chosen stack by stack. Ferryway copies every backup there once the stack is
+  running again, with the same retention rules. If the main destination is lost, the second one
+  becomes the main one, for one stack or for all of them.
+- **Open a copy:** walk through its folders and download a file, or a folder as a zip, without a
+  restore. Administrators only, with a step-up code; works with the node off.
+- **Agents update by themselves** after the central, one node at a time, with or without Portainer.
+  If the new agent does not connect, the old one comes back. Agents up to 0.2.0 need one last update
+  by hand.
+- **API tokens:** read-only tokens for scripts and monitoring tools, with an expiry.
+- **OIDC sign-in:** an account of a service such as Authentik or Keycloak instead of the password.
+  New users get in as observers at their first sign-in (can be switched off); existing ones link their
+  account. The two-factor code stays.
+- **Optional telemetry,** off by default, with the exact message shown before you switch it on.
+- **Alerts by email:** a new kind of channel, with STARTTLS or TLS and up to 20 recipients.
+- **Fixed, on PostgreSQL:** a migration started at the moment its check expired could end up cancelled.
+- **Fixed, on SQLite:** the database stayed locked while the central compared its catalog with the
+  destinations, or asked Portainer before a full restore. If that took more than 5 seconds, node
+  checks and alerts could fail in the meantime.
+
 ## 0.2.0
 
 - **Migration:** move a whole stack, with its data, to another node. Checks on both nodes, a first

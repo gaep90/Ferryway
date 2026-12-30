@@ -17,7 +17,9 @@ from ferryway_central.backup.service import BackupService
 from ferryway_central.db.models import AuditEntry, Operation
 from ferryway_central.db.models_destinations import Destination, Repository, StackDestination
 from ferryway_central.db.models_maintenance import UnknownSnapshot
+from ferryway_central.db.models_migration import StackMigration
 from ferryway_central.db.models_operations import BackupCopy, OperationLog
+from ferryway_central.db.models_seconds import StackSecondDestination
 from ferryway_central.maintenance import forget, plan
 from ferryway_central.maintenance import settings as ms
 from ferryway_central.retention import CopyKind, CopyRecord, RetentionPolicy, plan_retention
@@ -509,6 +511,73 @@ async def test_old_destination_copies_stay_once_it_is_current_again(world: World
     rows = await copies(world)
     assert [rows[i].status for i in ids] == ["ok", "ok"]
     assert len(access(world).state(world.repository_id)["snapshots"]) == 4
+
+
+async def test_old_copies_stay_once_it_is_the_second_destination(world: World) -> None:
+    """Chosen as the second destination after the request: nothing is marked or forgotten."""
+    ids = await daily_copies(world, 2)
+    await _link(world, here=False)
+    async with world.sessions() as db:
+        db.add(StackSecondDestination(stack_id=world.stack_id, destination_id=world.destination_id))
+        await db.commit()
+    result = await run_forget(world, T0 + timedelta(days=3), everything=True)
+    assert (result.outcome, result.reason) == ("refused", "current_destination")
+    rows = await copies(world)
+    assert [rows[i].status for i in ids] == ["ok", "ok"]
+
+
+@pytest.mark.parametrize("which", ["final", "return"])
+@pytest.mark.parametrize("promoted", [False, True])
+async def test_a_migrations_copy_is_kept_on_both_destinations(
+    world: World, which: str, promoted: bool
+) -> None:
+    """The final copy of a confirmed migration, and the one made before the way back, follow
+    the normal rules in either repository of the stack, also after a promotion."""
+    ids = await daily_copies(world, 3)
+    here, there = ids[2], uuid4()
+    async with world.sessions() as db:
+        other = Destination(name="local-2", kind="local", params={"path": "/srv/second"})
+        db.add(other)
+        await db.flush()
+        repo = Repository(stack_id=world.stack_id, destination_id=other.id, status="ready")
+        repo.path = f"repos/{repo.id}"
+        db.add(repo)
+        await db.flush()
+        mig = StackMigration(
+            state="closed" if which == "final" else "returned",
+            stack_id=world.stack_id,
+            origin_node_id=world.node_id,
+            target_node_id=world.node_id,
+            created_by="test",
+            confirmed_at=T0 if which == "final" else None,
+        )
+        if which == "final":
+            mig.final_copy_id = there
+        else:
+            mig.result = {"return_copy_id": str(there)}
+        db.add(mig)
+        await db.flush()
+        row = await db.get(BackupCopy, here)
+        assert row is not None
+        row.kind, row.migration_id = "migration", mig.id
+        row.origin_copy_id = None if promoted else there
+        db.add(
+            BackupCopy(
+                id=there,
+                stack_id=world.stack_id,
+                repository_id=repo.id,
+                kind="migration",
+                migration_id=mig.id,
+                origin_copy_id=here if promoted else None,
+                data_snapshot_id="e" * 64,
+                snapshot_time=row.snapshot_time,
+                status="ok",
+            )
+        )
+        await db.commit()
+    result = await run_forget(world, T0 + timedelta(days=4))
+    assert result.outcome == "done", result
+    assert (await copies(world))[here].status == "ok"
 
 
 async def test_old_destination_deletion_stopped_halfway_is_finished_by_a_new_run(

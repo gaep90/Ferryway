@@ -282,3 +282,34 @@ async def test_a_refused_transaction_says_who_kept_the_database(
         await engine.dispose()
     [line] = [r.getMessage() for r in caplog.records if "write transaction" in r.getMessage()]
     assert "slow_writer" in line
+
+
+async def test_a_long_transaction_says_where_its_time_went(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(db_engine, "LONG_TRANSACTION_S", 0.2)
+    engine = db_engine.create_engine(f"sqlite+aiosqlite:///{tmp_path / 'ferryway.db'}")
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT 1"))
+        assert "stayed open" not in caplog.text
+
+        db_engine.name_transactions("POST /api/things/{thing_id}")
+        async with engine.begin() as conn:
+            await conn.execute(text("SELECT 'a-value-of-the-user'"))
+            await asyncio.sleep(0.3)
+    finally:
+        await engine.dispose()
+    (line,) = [r.getMessage() for r in caplog.records if "stayed open" in r.getMessage()]
+    assert "POST /api/things/{thing_id}" in line
+    assert "statements 0.0 s, commit 0.0 s, the rest 0.3 s" in line
+    assert "a-value-of-the-user" not in line
+
+
+async def test_a_name_stays_with_its_own_task(tmp_path: Path) -> None:
+    async def background() -> str:
+        return db_engine._task_name()
+
+    db_engine.name_transactions("POST /api/things")
+    assert db_engine._task_name() == "POST /api/things"
+    assert "background" in await asyncio.create_task(background())

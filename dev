@@ -15,7 +15,7 @@ PROTOC_GEN_GO_VERSION=v1.36.12
 DOCKER_CLI_IMG=docker:29.10.0-cli
 # Minimum supported Engine (stage 4 design, K8): the Go integration tests run against it.
 DIND_IMG=docker:28.0.4-dind
-IT_PACKAGES="definition svc"
+IT_PACKAGES="${FW_IT_PACKAGES:-definition svc selfupdate}"
 # Same version as @playwright/test in web/package.json.
 PLAYWRIGHT_IMG=mcr.microsoft.com/playwright:v1.65.2-noble
 
@@ -70,6 +70,48 @@ cmd_py_test_pg() {
   done
   PY_ARGS=(--network "$net" -e "FERRYWAY_TEST_DATABASE_URL=postgresql+psycopg://ferryway:$pw@pg:5432/ferryway")
   cmd_py_test "$@"
+}
+# OIDC sign-in with a real provider: Dex, on a private network and with a certificate of its own
+# (container and network fw-oidc-*, removed afterwards).
+DEX_IMG=dexidp/dex:v2.43.1
+cmd_py_test_oidc() {
+  local id dir i
+  id="fw-oidc-$$-$RANDOM"; dir=".cache/$id"
+  mkdir -p "$dir"
+  # shellcheck disable=SC2064
+  trap "docker rm -f $id >/dev/null 2>&1 || true; docker network rm $id >/dev/null 2>&1 || true; rm -f '$dir'/cert.pem '$dir'/key.pem '$dir'/config.yaml; rmdir '$dir' 2>/dev/null || true" EXIT
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 \
+    -subj /CN=dex.example.test -addext "subjectAltName=DNS:dex.example.test" \
+    -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
+  chmod 644 "$dir/key.pem"
+  # The password is "password": the bcrypt hash of Dex's own example configuration.
+  cat > "$dir/config.yaml" <<'YAML'
+issuer: https://dex.example.test:5556/dex
+storage: {type: memory}
+web: {https: "0.0.0.0:5556", tlsCert: /etc/fw/cert.pem, tlsKey: /etc/fw/key.pem}
+oauth2: {skipApprovalScreen: true}
+enablePasswordDB: true
+staticClients:
+  - id: ferryway-example
+    name: Ferryway
+    secret: test-only-dex-secret
+    redirectURIs: ["https://testserver/login/oidc"]
+staticPasswords:
+  - email: user@example.test
+    username: user-example
+    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+YAML
+  docker network create "$id" >/dev/null
+  docker run -d --name "$id" --network "$id" --network-alias dex.example.test \
+    -v "$ROOT/$dir:/etc/fw:ro" "$DEX_IMG" dex serve /etc/fw/config.yaml >/dev/null
+  for i in $(seq 1 30); do
+    docker logs "$id" 2>&1 | grep -q "listening on" && break
+    [ "$i" = 30 ] && { echo "Dex did not start" >&2; docker logs "$id" >&2; return 1; }
+    sleep 1
+  done
+  PY_ARGS=(--network "$id" -e FERRYWAY_TEST_DEX_ISSUER=https://dex.example.test:5556/dex -e "FERRYWAY_TEST_DEX_CA=/src/$dir/cert.pem")
+  cmd_py_test tests/test_oidc_dex.py "$@"
 }
 # py-test-pg with the names of the throwaway objects chosen by the caller: FW_TEST_PREFIX
 # (default fw-test) names the network and the PostgreSQL container <prefix>-<pid>-<n>[-pg],
@@ -135,7 +177,7 @@ cmd_go_it() {
     docker exec "$p-engine" docker run --rm --name fw-it-runner \
       -v /var/run/docker.sock:/var/run/docker.sock -v /fw-it/bin:/fw-it/bin:ro -v /fw-it/work:/fw-it/work \
       --tmpfs /tmp -e FW_IT_WORK=/fw-it/work -e FW_IT_IMAGE="$p-agent" \
-      --entrypoint "/fw-it/bin/$pkg.test" "$p-agent" -test.v -test.count=1
+      --entrypoint "/fw-it/bin/$pkg.test" "$p-agent" -test.v -test.count="${FW_IT_COUNT:-1}" -test.run "${FW_IT_RUN:-.}"
   done
 }
 cmd_go_build() { go_ "cd agent && go build -trimpath -o bin/ferryway-agent ./cmd/ferryway-agent"; }
@@ -337,7 +379,7 @@ e2e_cleanup() { # e2e_cleanup <project>
     down -v --remove-orphans -t 5 >/dev/null 2>&1 || true
   docker volume ls -q --filter "label=fw-e2e=$p" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
   docker volume ls -q --filter "name=^$p-" | xargs -r docker volume rm -f >/dev/null 2>&1 || true
-  docker rmi "$p-runner" "$p-central" "$p-agent" >/dev/null 2>&1 || true
+  docker rmi "$p-runner" "$p-central" "$p-agent" "$p-agent:9.0.0" "$p-agent:9.1.0" "$p-agent:broken" >/dev/null 2>&1 || true
 }
 e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   local p sock
@@ -349,6 +391,13 @@ e2e_run() { # e2e_run <mode: api | ui> <runner base image>
   # shellcheck disable=SC2064
   trap "e2e_cleanup $p" EXIT
   cmd_images "$p-central" "$p-agent"
+  if [ "$1" = agent-update ]; then
+    docker tag "$p-agent" "$p-agent:9.1.0"
+    docker build -q -f deploy/agent/Dockerfile --build-arg VERSION=9.0.0 -t "$p-agent:9.0.0" . >/dev/null
+    # Starts, ends at once and starts again, like an agent that cannot work.
+    printf 'FROM %s\nENTRYPOINT ["/usr/local/bin/docker-compose", "version"]\n' "$p-agent" |
+      docker build -q -t "$p-agent:broken" - >/dev/null
+  fi
   docker build -q -t "$p-runner" --build-arg BASE_IMAGE="$2" \
     --build-arg DOCKER_CLI_IMAGE="$DOCKER_CLI_IMG" - < tests/e2e/Dockerfile >/dev/null
   docker run --rm --name "$p-runner" -u "$(id -u):$(id -g)" --group-add "$(stat -c %g $sock)" \
@@ -370,6 +419,11 @@ cmd_e2e_upgrade() {
   export FW_FROM_CENTRAL="ghcr.io/gaep90/ferryway-central:$from" FW_FROM_AGENT="ghcr.io/gaep90/ferryway-agent:$from"
   docker pull -q "$FW_FROM_CENTRAL" >/dev/null && docker pull -q "$FW_FROM_AGENT" >/dev/null
   e2e_run upgrade "$PY_IMG"
+}
+# Automatic agent updates (tests/e2e/agentupdate.py): a central 9.1.0 with agents 9.0.0.
+cmd_e2e_agent_update() {
+  export FW_VERSION=9.1.0
+  e2e_run agent-update "$PY_IMG"
 }
 cmd_e2e_ui() {
   local pinned

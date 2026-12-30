@@ -430,7 +430,7 @@ Checks in this order (the first that fails decides):
 | Node revoked | `skipped` `node_revoked` (and the rest of the lane) | `backup_failed` |
 | Node unreachable | `skipped` `node_unreachable` (and the rest of the lane) | `stacks_skipped_node_unreachable` |
 | A restore of this stack is open (stage 10 parent not final) | `skipped` `restore_in_progress` | `backup_failed` |
-| Another long operation open on this stack (migration, restore test: later phases) | `skipped` `stack_busy` | `backup_failed` |
+| Another long operation open on this stack (migration: later phase; a restore test is waited for, not skipped) | `skipped` `stack_busy` | `backup_failed` |
 | `BackupService.request` refuses `backup_already_queued` (previous round or a manual backup still queued or running) | `skipped` `stack_busy` | `backup_failed` |
 | `request` refuses `outcome_unknown` | `skipped` `outcome_unknown` | `backup_failed` |
 | `request` refuses `restore_in_progress` (stage 10: a restore started between the check and the request) | `skipped` `restore_in_progress` | `backup_failed` |

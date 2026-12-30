@@ -41,6 +41,8 @@ declare module "vue-router" {
 export const routes: RouteRecordRaw[] = [
   { path: "/setup", name: "setup", component: SetupView, meta: { public: true, bare: true } },
   { path: "/login", name: "login", component: LoginView, meta: { public: true, bare: true } },
+  // Where the OIDC provider sends the browser back, to sign in or to link an account.
+  { path: "/login/oidc", name: "login-oidc", component: LoginView, meta: { public: true, bare: true } },
   { path: "/", name: "overview", component: OverviewView },
   { path: "/nodes", name: "nodes", component: NodesView },
   { path: "/stacks", name: "stacks", component: StacksView },

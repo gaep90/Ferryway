@@ -78,6 +78,9 @@ const REASON_GROUPS: Record<string, string> = {
   catalog_copy_failed: "alerts.catalogReasons",
   integrity_check_failed: "alerts.checkReasons",
   portainer_backup_failed: "alerts.portainerBackupReasons",
+  restore_test_failed: "alerts.restoreTestReasons",
+  second_copy_failed: "alerts.secondCopyReasons",
+  agent_outdated: "alerts.agentUpdateReasons",
   // A restore, unless the alert's variant says otherwise (below).
   stack_not_restarted: "alerts.restoreReasons",
 };
@@ -113,7 +116,7 @@ export function deliveryErrorKey(code: string | null): { key: string; status?: s
   if (!code) return { key: "alerts.errors.other" };
   const http = /^http_(\d{3})$/.exec(code);
   if (http) return { key: "alerts.errors.http", status: http[1] };
-  const known = ["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed"];
+  const known = ["timeout", "unreachable", "tls", "redirect", "telegram_refused", "decrypt_failed", "smtp_auth", "smtp_no_tls", "smtp_sender", "smtp_recipient", "smtp_refused"];
   return { key: known.includes(code) ? `alerts.errors.${code}` : "alerts.errors.other" };
 }
 
@@ -125,6 +128,8 @@ export function apiErrorKey(code: string | null): string | null {
     "placeholder_unknown",
     "body_invalid",
     "secret_missing",
+    "address_invalid",
+    "password_in_clear",
     "secrets_required",
     "not_lasting",
     "already_closed",

@@ -701,6 +701,62 @@ def test_leak_reminder_and_recovery_hold(env: Env, caplog: pytest.LogCaptureFixt
         assert r.status_code == 409 and r.json()["code"] == "recovery_hold", r.text
 
 
+def test_overlapping_sweeps_send_one_reminder(env: Env) -> None:
+    import asyncio
+    from datetime import timedelta
+
+    from ferryway_central.clock import utcnow
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = switched(env, n)
+        runtime = runtime_of(env.client)
+        assert runtime.migrations is not None
+        migrations = runtime.migrations
+
+        async def overlap() -> None:
+            async with runtime.session_factory() as db:
+                row = await db.get(StackMigration, UUID(mid))
+                assert row is not None
+                row.switched_at = utcnow() - timedelta(days=8)
+                await db.commit()
+            await asyncio.gather(*(migrations.sweep() for _ in range(6)))
+
+        call(env.client, overlap)
+        assert env.alerts.events.count(("waiting", "")) == 1
+
+
+def test_expiry_leaves_a_migration_that_is_being_started(env: Env) -> None:
+    """The sweep must not overwrite a state another transaction is changing."""
+    import asyncio
+    from datetime import timedelta
+
+    with ExitStack() as stack:
+        n = Nodes(env, stack)
+        mid = plan(env, n)
+        runtime = runtime_of(env.client)
+        assert runtime.migrations is not None
+        migrations = runtime.migrations
+
+        async def start_while_expiring() -> str:
+            async with runtime.session_factory() as db:
+                row = await db.get(StackMigration, UUID(mid), with_for_update=True)
+                assert row is not None and row.expires_at is not None
+                late = row.expires_at + timedelta(seconds=1)
+                row.state = "precopying"
+                await db.flush()
+                sweep = asyncio.ensure_future(migrations.sweep(late))
+                await asyncio.sleep(1)
+                await db.commit()
+            await sweep
+            async with runtime.session_factory() as db:
+                row = await db.get(StackMigration, UUID(mid))
+                assert row is not None
+                return row.state
+
+        assert call(env.client, start_while_expiring) == "precopying"
+
+
 def test_rollback_blocked_then_start_on_the_old_node(env: Env) -> None:
     def stop_fails(op: pb.Operation) -> pb.OperationResult:
         return pb.OperationResult(

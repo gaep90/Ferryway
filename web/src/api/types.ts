@@ -17,6 +17,10 @@ export interface User {
   created_at: string;
   /** True once the user confirmed TOTP. */
   mfa_enrolled: boolean;
+  /** Linked to an account of the OIDC provider (phase 3). */
+  oidc_linked?: boolean;
+  /** False: created by an OIDC sign-in, the only way in for this user. */
+  has_password?: boolean;
 }
 
 /** The signed-in user. */
@@ -135,6 +139,22 @@ export interface AuditPage {
 
 export type NodeStatus = "active" | "revoked";
 
+export interface AgentUpdate {
+  state: "waiting" | "updating" | "failed" | "by_hand";
+  /** Why the last update failed (a code). */
+  reason: string | null;
+  /** When it is tried again by itself. */
+  retry_at: string | null;
+  /** The version it goes to. */
+  version: string;
+}
+
+export interface NodeSettings {
+  cert_lifetime_seconds: number;
+  agent_image: string;
+  agent_auto_update: boolean;
+}
+
 export interface NodeInfo {
   id: string;
   name: string;
@@ -159,6 +179,8 @@ export interface NodeInfo {
   docker_outdated?: boolean;
   /** protocol_version is older than the central's current version (computed by the central). */
   agent_outdated?: boolean;
+  /** Set while the agent is older than the central (phase 3). */
+  agent_update?: AgentUpdate | null;
   created_at: string;
   // Stage 4 (docs/dev/stage4-design.md, "Data model" and "Web UI", node page).
   portainer_instance_id?: string | null;
@@ -651,6 +673,8 @@ export interface BackupCopy {
    * copies on several destinations. */
   destination_id?: string | null;
   destination_name?: string | null;
+  /** The same backup on the stack's second destination (phase 3). */
+  other_places?: { copy_id: string; destination_id: string | null; destination_name: string | null; status: string }[];
 }
 
 export interface BackupDowntime {
@@ -773,4 +797,41 @@ export interface CatalogCopyResult {
   snapshot_id: string | null;
   error: string | null;
   code: string | null;
+}
+
+/** A read-only API token (phase 3); the token itself is only in the answer of the creation. */
+export interface ApiToken {
+  id: string;
+  name: string;
+  created_by: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  state: "active" | "expired" | "revoked" | "user_disabled";
+}
+
+/** Settings of the OIDC sign-in (phase 3); the client secret never comes back. */
+export interface OidcSettings {
+  name: string;
+  issuer: string;
+  client_id: string;
+  ca_pem: string | null;
+  enabled: boolean;
+  /** The first sign-in of an unknown account creates its user, an observer. */
+  create_users: boolean;
+}
+
+/** What the central answers when the browser comes back from the provider. */
+export interface OidcReturn {
+  purpose: "login" | "enrol" | "linked";
+  challenge_id: string | null;
+  otpauth: string | null;
+}
+
+/** Optional telemetry (phase 3): `message` is exactly what is sent. */
+export interface TelemetryState {
+  enabled: boolean;
+  receiver: string | null;
+  message: Record<string, unknown>;
+  last_sent_at: string | null;
 }

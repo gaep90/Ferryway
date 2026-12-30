@@ -75,6 +75,9 @@ func validateData(op *agentv1.Operation) error {
 			if slices.Contains(volumes, it.GetTarget()) {
 				return invalid("volume given twice")
 			}
+			if strings.HasPrefix(it.GetTarget(), testVolumePrefix) {
+				return invalid("reserved volume name")
+			}
 			volumes = append(volumes, it.GetTarget())
 		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND_TO_VOLUME:
 			// Mode 2: a bind folder of the copy into a new volume (never its host path).
@@ -84,6 +87,9 @@ func validateData(op *agentv1.Operation) error {
 			}
 			if slices.Contains(volumes, it.GetTarget()) {
 				return invalid("volume given twice")
+			}
+			if strings.HasPrefix(it.GetTarget(), testVolumePrefix) {
+				return invalid("reserved volume name")
 			}
 			volumes = append(volumes, it.GetTarget())
 		case agentv1.RestoreItemKind_RESTORE_ITEM_KIND_BIND:
@@ -610,6 +616,8 @@ func helperFailure(hr *HelperResult) error {
 		code = agentv1.RestoreFailure_RESTORE_FAILURE_COMPOSE
 	case HErrTooLarge:
 		code = agentv1.RestoreFailure_RESTORE_FAILURE_DEFINITION_INVALID
+	case HErrNoSpace:
+		code = agentv1.RestoreFailure_RESTORE_FAILURE_NO_SPACE
 	}
 	// The detail is "<failure code>: <helper code> <what>", the helper code only when it
 	// says more than the failure code.

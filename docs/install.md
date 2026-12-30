@@ -93,7 +93,7 @@ the repository for the Compose file. Choose the version, with no `latest`, so th
 always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.2.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.0
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```
@@ -138,6 +138,7 @@ service. Everything else is set in the web interface and stored in the database.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `FERRYWAY_TRUSTED_PROXIES` | `127.0.0.1,::1` (`compose.yaml` sets the example `192.0.2.5`) | **Set this.** Comma-separated addresses or CIDR networks of your reverse proxy, or `*`. `X-Forwarded-For` and `X-Forwarded-Proto` are believed only from these peers; the client address in the audit log and in the per-client sign-in limits comes from there. |
+| `FERRYWAY_TELEMETRY_URL` | empty | Receiver of the optional telemetry, `https` only. Empty: telemetry cannot be switched on. Even with an address it stays off until an administrator switches it on in Settings. |
 | `FERRYWAY_DATA_DIR` | `/data` | Data directory (the `data` volume). |
 | `FERRYWAY_DATABASE_URL` | SQLite file `ferryway.sqlite` in the data directory | Database URL. `sqlite://`, `postgres://` and `postgresql://` URLs are accepted. It may contain a password: keep it out of shared files. |
 | `FERRYWAY_MASTER_KEY_FILE` | `master.key` in the data directory | Path of the master key file. The central refuses to start if the file is readable by group or others. |
@@ -386,12 +387,13 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `agent_image` | `ferryway-agent:dev`; in a published central, the agent of its version | Image name put in the install command, for example `registry.example.test/ferryway-agent:dev` |
+| `agent_image` | `ferryway-agent:dev`; in a published central, the agent of its version | Image name put in the install command and used by the agent updates, for example `registry.example.test/ferryway-agent:dev` |
+| `agent_auto_update` | `true` | Agents older than the central update by themselves |
 | `cert_lifetime_seconds` | 90 days | Lifetime of node certificates issued from now on; at most 90 days |
 
 ## Upgrades
 
-From 0.1.0 to 0.2.0, and for the versions after them:
+From one version to the next, 0.1.0 included:
 
 1. **Back up first.** Make sure the last catalog copy is recent (**Settings → Catalog copy →
    Copy now**). With PostgreSQL, take a dump of the database.
@@ -404,8 +406,9 @@ From 0.1.0 to 0.2.0, and for the versions after them:
    this phase connects. The Nodes page marks an agent **Agent to update** only when it speaks
    an older protocol version than the central. An agent from an older build that speaks the
    same protocol is not marked, but it may not know newer operations: those fail with a
-   message that the agent is too old (Activity or Restore page). Update every agent together
-   with the central. There is no automatic agent update yet. To update an agent by hand:
+   message that the agent is too old (Activity or Restore page). Agents later than 0.2.0 update by
+   themselves after the central (see [Agent updates](manual/nodes.md#agent-updates)). Agents up to
+   0.2.0 are updated by hand once more, and so is an agent that cannot update itself:
    1. Copy the new image to the node and wait until no backup or restore runs on it (Activity
       page).
    2. Remove only the container, keeping its state volume: `docker rm -f ferryway-agent`.

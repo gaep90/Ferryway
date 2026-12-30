@@ -1,7 +1,8 @@
 # Destinations and repositories
 
 A **destination** is where backups are stored. You can register several; each stack uses exactly
-one, and its **repository** (an encrypted restic archive) lives there. Only the central reads
+as its main one, and its **repository** (an encrypted restic archive) lives there. A stack may also
+have a [second destination](#a-second-destination). Only the central reads
 and writes destinations, and only the central knows their credentials: nodes never see them.
 
 Everyone sees the **Destinations** page; only administrators add or change destinations.
@@ -133,6 +134,40 @@ same page, below the destinations: see
 On the stack page, tab **Settings**, section **Destination**: choose a destination and click
 **Save destination**. A stack without a destination cannot be backed up. The repository is
 created with the first backup, or at once with **Create the repository now**.
+
+## A second destination
+
+A second destination keeps another copy of every backup, for the day the first one is lost. It is
+chosen stack by stack: the same destination can be the main one for a stack and the second for
+another. On the stack page, tab **Settings**, section **Second destination**: choose it and click
+**Add**. No stack has one until you choose it.
+
+- The central copies each backup there after the stack is running again, so the stop does not get
+  longer. No new copy starts while a round is running, and one stack is copied at a time.
+- The copies the stack already has go there too, newest first. Copies made for a migration do not.
+- The stack's retention rules apply there on their own, and a pin holds in both places. A copy that
+  retention removed there is not written again.
+- The list of copies shows one line per backup, with the other destination below the first.
+- When a try fails, the section says why. Ferryway tries again after 15 minutes, then after an
+  hour, then every 6 hours. If a copy has been missing there for a day, the alert **Second copy
+  missing** opens; it closes when nothing is missing.
+- The second destination has a repository of its own, with its own password: the
+  [integrity checks](retention-and-checks.md) cover it like any other.
+
+**Remove** stops the copies. Those already there stay in the list and can be restored; you can
+delete them as described [below](#delete-the-copies-kept-on-an-old-destination).
+
+### When the main destination is lost
+
+- **One stack:** section **Second destination**, **Make it the main one**. Ferryway first lists the
+  copies that are only on the main destination, then asks for the stack name and a step-up code.
+- **Every stack on it:** on the **Destinations** page, the lost destination (failing or disabled)
+  has **Switch stacks to their second destination**. Type its name and give a step-up code. Stacks
+  without a second destination, or with no copy there yet, stay where they are and are named.
+
+Nothing is read from or deleted on the old destination, and the next backups go to the new one. The
+stack then has no second destination until you choose one. If the old destination comes back you
+can choose it as the second: only the copies it lacks are written.
 
 ## Change the destination of a stack that already has copies
 

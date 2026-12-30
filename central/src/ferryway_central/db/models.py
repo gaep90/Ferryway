@@ -235,7 +235,7 @@ class RecoveryCode(Entity):
 
 
 class ExternalIdentity(Entity):
-    """Reserved for OIDC; empty in stage 2."""
+    """External account of a user (OIDC, phase 3). ``provider``: SHA-256 (hex) of the issuer."""
 
     __tablename__ = "external_identities"
     __table_args__ = (UniqueConstraint("provider", "subject"),)
@@ -287,6 +287,35 @@ class UserSession(Entity):
     def expires_at(self) -> datetime:
         """Moment the session stops being valid (ignoring revocation)."""
         return min(self.last_used_at + self.IDLE_TIMEOUT, self.created_at + self.ABSOLUTE_TIMEOUT)
+
+
+class OidcProvider(Entity):
+    """The provider of the OIDC sign-in; at most one row."""
+
+    __tablename__ = "oidc_providers"
+
+    name: Mapped[str] = mapped_column(String(64))
+    issuer: Mapped[str] = mapped_column(String(512))
+    client_id: Mapped[str] = mapped_column(String(255))
+    client_secret: Mapped[bytes] = mapped_column(LargeBinary)  # encrypted
+    ca_pem: Mapped[str | None] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    create_users: Mapped[bool] = mapped_column(Boolean, default=True)
+    """The first sign-in of an unknown external account creates its user."""
+
+
+class ApiToken(Entity):
+    """Read-only token for scripts. Only the SHA-256 (hex) of the token is stored."""
+
+    __tablename__ = "api_tokens"
+
+    user_id: Mapped[UUID] = _user_fk()
+    """Who created it: the token stops when this user is disabled."""
+    name: Mapped[str] = mapped_column(String(64))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime | None]
+    last_used_at: Mapped[datetime | None]
+    revoked_at: Mapped[datetime | None]
 
 
 # --- settings, audit, CA, lease --------------------------------------------------------
@@ -670,4 +699,8 @@ class DefinitionVersion(Entity):
 
 # Stage 6 models live in their own modules; importing them here registers their tables on
 # ``Base.metadata`` for migrations and for every user of this module.
-from ferryway_central.db import models_operations  # noqa: E402, F401
+from ferryway_central.db import (  # noqa: E402
+    models_operations,  # noqa: F401
+    models_restoretest,  # noqa: F401
+    models_seconds,  # noqa: F401
+)

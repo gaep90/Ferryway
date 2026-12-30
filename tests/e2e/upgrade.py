@@ -123,16 +123,26 @@ def test_upgrade(ctx: Ctx, new_central: str, new_agent: str) -> None:
     assert image != old_image, image
     log(f"central upgraded, all recorded data there, database copy {saved}, agent image {image}")
 
-    # 2. The older agents: backups go on, a migration says why it cannot start.
+    # 2. The older agents: backups go on. Those of 0.1.0 cannot migrate, and the refusal says
+    # why; later ones can: their check is started and cancelled, the move comes after step 3.
     assert versions(ctx) == old
     good_copy(ctx)
-    try:
-        start_migration(ctx, d)
-    except ApiError as err:
-        assert "target_not_eligible" in str(err), err
+    if all(v.startswith("0.1.") for v in old.values()):
+        try:
+            start_migration(ctx, d)
+        except ApiError as err:
+            assert "target_not_eligible" in str(err), err
+        else:
+            raise AssertionError("a migration started towards an agent that cannot do it")
+        log("with older agents: a backup succeeds, a migration is refused")
     else:
-        raise AssertionError("a migration started towards an agent that cannot do it")
-    log("with older agents: a backup succeeds, a migration is refused")
+        # Cancelling runs the postponed retention, which keeps one copy a day: pin the old one.
+        ctx.api.call("POST", f"/copies/{old_copy['id']}/pin", {"note": "fw-e2e"})
+        early = start_migration(ctx, d)
+        migration.wait_state(ctx, early, ("ready",), 300, stop=("failed", "cancelled"))
+        ctx.api.call("POST", f"/migrations/{early}/cancel")
+        migration.wait_state(ctx, early, ("cancelled",), 60, stop=("failed",))
+        log("with older agents: a backup succeeds, a migration passes its check")
 
     # 3. The agents, keeping their state volume.
     for node in (c, d):

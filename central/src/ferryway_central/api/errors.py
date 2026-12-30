@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import StepUpRefusedError
 from ferryway_central.auth.flow import AuthError
+from ferryway_central.auth.oidc import OidcError
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.nodes.errors import NodeError
 from ferryway_central.notify.channels import ChannelError
@@ -51,6 +52,7 @@ DOMAIN_ERRORS: tuple[type[Exception], ...] = (
     DestinationError,
     HasherBusyError,
     NodeError,
+    OidcError,
     OperationRefusedError,
     PortainerError,
     SetupCodeError,

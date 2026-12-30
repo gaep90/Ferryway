@@ -45,6 +45,7 @@ from ferryway_central.db.models_destinations import (
 )
 from ferryway_central.db.models_maintenance import UnknownSnapshot
 from ferryway_central.db.models_operations import LIVE_COPY_STATES, BackupCopy, CopyStatus
+from ferryway_central.db.models_seconds import StackSecondDestination
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.maintenance import restic as mr
 from ferryway_central.maintenance import state as st
@@ -282,9 +283,13 @@ async def forget_repository(
         cleared_missing = 0
         if everything:
             # Checked under the lock: a change back to this destination since the request
-            # makes these the stack's current copies, never removed by this action.
-            link = await db.get(StackDestination, stack_id)
-            if link is not None and link.destination_id == ref.destination_id:
+            # makes these the stack's current copies, never removed by this action; so does
+            # choosing it as the second destination.
+            links = (
+                await db.get(StackDestination, stack_id),
+                await db.get(StackSecondDestination, stack_id),
+            )
+            if any(x is not None and x.destination_id == ref.destination_id for x in links):
                 stop = "current_destination"
             else:
                 for copy in sorted(live, key=lambda c: str(c.id)):

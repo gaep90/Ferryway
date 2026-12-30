@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { ArrowLeft, LogIn } from "@lucide/vue";
-import { computed, onBeforeUnmount, reactive, ref } from "vue";
+import { ArrowLeft, KeyRound, LogIn } from "@lucide/vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { ApiError } from "@/api/client";
-import { authApi } from "@/api/endpoints";
+import { authApi, oidcApi } from "@/api/endpoints";
 import type { LoginResponse, Me } from "@/api/types";
 import BareLayout from "@/components/BareLayout.vue";
 import BrandIllustration from "@/components/BrandIllustration.vue";
@@ -16,6 +16,7 @@ import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 import { errorKey } from "@/lib/errors";
 import { cleanCode, isRecoveryCode, isTotp } from "@/lib/otp";
+import { browser, rememberReturn, takeReturn } from "@/lib/oidc";
 import { safeRedirect } from "@/lib/redirect";
 import { useAuthStore } from "@/stores/auth";
 import { useSetupStore } from "@/stores/setup";
@@ -45,6 +46,59 @@ const notice = computed(() => {
   if (route.query.signedOut) return t("login.signedOut");
   return "";
 });
+
+// Sign-in with an external account: it replaces the password, the code stays.
+const provider = ref<string | null>(null);
+const leaving = ref(false);
+let returnTo: unknown = route.query.redirect;
+
+onMounted(async () => {
+  if (route.name === "login-oidc") await comeBack();
+  try {
+    provider.value = await oidcApi.provider();
+  } catch {
+    // The password form is enough; a central that does not answer is reported above.
+  }
+});
+
+async function leave() {
+  error.value = "";
+  leaving.value = true;
+  try {
+    const url = await oidcApi.start();
+    rememberReturn(route.query.redirect);
+    browser.go(url);
+  } catch (err) {
+    error.value = t(errorKey(err, "login"));
+    leaving.value = false;
+  }
+}
+
+async function comeBack() {
+  const { code: answer, state } = route.query;
+  returnTo = takeReturn();
+  // Spent codes do not stay in the address bar nor in the history.
+  await router.replace({ name: "login-oidc" });
+  if (typeof answer !== "string" || typeof state !== "string") {
+    error.value = t("errors.oidcRefused");
+    return;
+  }
+  busy.value = true;
+  try {
+    const back = await oidcApi.comeBack(answer, state);
+    if (back.purpose === "linked" || !back.challenge_id) {
+      await auth.fetchMe();
+      await router.replace({ name: "settings", query: { linked: "1" } });
+      return;
+    }
+    challenge.value = { challenge_id: back.challenge_id, purpose: back.purpose, otpauth: back.otpauth ?? undefined };
+    phase.value = back.purpose === "enrol" ? "enrol" : "code";
+  } catch (err) {
+    error.value = t(errorKey(err, "login"));
+  } finally {
+    busy.value = false;
+  }
+}
 
 onBeforeUnmount(() => {
   form.password = "";
@@ -114,7 +168,7 @@ async function complete(user: Me) {
   recoveryCodes.value = [];
   pendingUser.value = null;
   auth.setUser(user);
-  await router.replace(safeRedirect(route.query.redirect));
+  await router.replace(safeRedirect(returnTo));
 }
 
 function toggleRecovery() {
@@ -158,6 +212,17 @@ function toggleRecovery() {
             data-testid="login-password"
           />
           <UiButton type="submit" class="w-full" :loading="busy" data-testid="login-submit">{{ t("common.continue") }}</UiButton>
+          <UiButton
+            v-if="provider"
+            variant="secondary"
+            class="w-full"
+            :loading="leaving"
+            data-testid="login-oidc"
+            @click="leave"
+          >
+            <KeyRound class="size-4" aria-hidden="true" />
+            {{ t("login.oidc", { name: provider }) }}
+          </UiButton>
         </form>
 
         <template v-else-if="phase === 'code' || phase === 'enrol'">

@@ -18,6 +18,10 @@ import { failureKey } from "@/lib/migrations";
 import { nodeWarnings } from "@/lib/nodes";
 import { catalogCopyErrorKey, installationErrorKey } from "@/lib/recovery";
 import { portainerErrorKey, refusalKey } from "@/lib/restores";
+import { agentUpdateErrorKey } from "@/lib/nodes";
+import { restoreTestErrorKey } from "@/lib/restoreTests";
+import { browseErrorKey } from "@/lib/browseCopy";
+import { secondErrorKey } from "@/lib/secondDestination";
 import { pingErrorKey, reasonText, scheduleErrorKey } from "@/lib/schedules";
 import { resumePoint } from "@/lib/setupSteps";
 import { isKnownWarning } from "@/lib/stacks";
@@ -109,6 +113,18 @@ const LOOKUP: Record<string, (code: string) => string | null> = {
   api_errors_maintenance: apiError(maintenanceErrorKey),
   api_errors_restores: inContext("restore"),
   api_errors_migration: inContext("migration"),
+  // StackRestoreTests, RestoreTestSettings; the alert, OperationView.
+  api_errors_restore_tests: apiError(restoreTestErrorKey),
+  api_errors_browse: apiError(browseErrorKey),
+  api_errors_second_destination: apiError(secondErrorKey),
+  second_copy_reasons: (c) => operationReasonKey("copy.second", c, has),
+  restore_test_reasons: (c) => operationReasonKey("restore.test", c, has),
+  restore_test_blocked: prefix("restoreTest.blocked"),
+  // NodesView, AgentUpdateSettings; the alert, OperationView.
+  api_errors_agent_update: apiError(agentUpdateErrorKey),
+  agent_update_reasons: (c) => operationReasonKey("agent.update", c, has),
+  agent_update_states: prefix("nodes.update"),
+  restore_test_outcomes: prefix("restoreTest.outcomes"),
   api_errors_recovery: apiError(installationErrorKey),
   backup_warnings: (c) => {
     const { key } = backupWarning(c);

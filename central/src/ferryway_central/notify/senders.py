@@ -1,4 +1,5 @@
-"""Sending one message to a Telegram or webhook channel (``httpx2``).
+"""Sending one message to a channel: Telegram and webhook here (``httpx2``), email in
+:mod:`ferryway_central.notify.mail`.
 
 - Telegram (Bot API, core.telegram.org/bots/api): ``POST <api>/bot<token>/sendMessage`` with JSON
   ``chat_id`` and ``text`` (1-4096 characters), no ``parse_mode`` (plain text: names need no
@@ -34,11 +35,13 @@ from typing import Any
 import httpx2 as httpx
 
 from ferryway_central.clock import utcnow
+from ferryway_central.notify import mail
 from ferryway_central.notify.channels import (
     CONTENT_TYPES,
     SIGNATURE_HEADER,
     TIMESTAMP_HEADER,
     Config,
+    EmailConfig,
     TelegramConfig,
     WebhookConfig,
     render_body,
@@ -121,6 +124,8 @@ class Sender:
     transport: httpx.AsyncBaseTransport | None = None
     timeout: float = TIMEOUT
     deadline: float = DEADLINE
+    smtp_context: ssl.SSLContext | None = None
+    """Replaces the system's certificate authorities for email (tests)."""
 
     def _client(self) -> httpx.AsyncClient:
         kwargs: dict[str, Any] = {}
@@ -135,6 +140,16 @@ class Sender:
         )
 
     async def send(self, cfg: Config, message: Message) -> Result:
+        if isinstance(cfg, EmailConfig):
+            error = await mail.send(
+                cfg,
+                message.text,
+                every_recipient=message.state == "test",
+                timeout=self.timeout,
+                deadline=self.deadline,
+                context=self.smtp_context,
+            )
+            return Result(error is None, error)
         with quiet():
             try:
                 async with asyncio.timeout(self.deadline), self._client() as client:

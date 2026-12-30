@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from ferryway_central import audit, clock, settings_store
 from ferryway_central.api.schemas import Input, Secret, Username, UserOut
-from ferryway_central.auth import accounts, mfa, sessions
+from ferryway_central.auth import accounts, mfa, oidc, sessions
 from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import (
     AdminUser,
@@ -36,7 +36,13 @@ async def _enrolled_ids(db: Db) -> set[UUID]:
 
 
 async def _out(db: Db, user: User) -> UserOut:
-    return UserOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
+    linked = user.id in await oidc.linked_users(db)
+    return UserOut.of(
+        user,
+        mfa_enrolled=await mfa.is_enrolled(db, user.id),
+        oidc_linked=linked,
+        has_password=user.id in await accounts.with_password(db),
+    )
 
 
 async def _refused(
@@ -66,9 +72,18 @@ async def _refused(
 
 @router.get("")
 async def list_users(_user: CurrentUser, db: Db) -> list[UserOut]:
-    enrolled = await _enrolled_ids(db)
+    enrolled, linked = await _enrolled_ids(db), await oidc.linked_users(db)
     users = await db.scalars(select(User).order_by(User.username_key))
-    return [UserOut.of(u, mfa_enrolled=u.id in enrolled) for u in users]
+    passwords = await accounts.with_password(db)
+    return [
+        UserOut.of(
+            u,
+            mfa_enrolled=u.id in enrolled,
+            oidc_linked=u.id in linked,
+            has_password=u.id in passwords,
+        )
+        for u in users
+    ]
 
 
 class UserIn(Input):
@@ -112,7 +127,7 @@ async def create_user(
         detail={"username": user.username, "role": user.role},
     )
     await db.commit()
-    return UserOut.of(user, mfa_enrolled=False)
+    return await _out(db, user)
 
 
 class UserPatch(Input):
@@ -182,4 +197,4 @@ async def reset_2fa(
         ip=client_ip(request),
     )
     await db.commit()
-    return UserOut.of(user, mfa_enrolled=False)
+    return await _out(db, user)

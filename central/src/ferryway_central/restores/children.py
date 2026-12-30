@@ -130,7 +130,12 @@ def failure_code(result: dict[str, Any] | None) -> str:
     if not result:
         return "unknown"
     raw = str(result.get("failure") or "")
-    for prefix in ("RESTORE_FAILURE_", "STACK_FAILURE_", "MIGRATION_FAILURE_"):
+    for prefix in (
+        "RESTORE_FAILURE_",
+        "STACK_FAILURE_",
+        "MIGRATION_FAILURE_",
+        "AGENT_UPDATE_FAILURE_",
+    ):
         raw = raw.removeprefix(prefix)
     return raw.lower() or "unspecified"
 
@@ -243,7 +248,7 @@ class ChildLifecycle:
         *,
         type_: str,
         node_id: UUID,
-        stack_id: UUID,
+        stack_id: UUID | None,
         restore_id: UUID | None,
         parent_id: UUID | None,
         requested_by: str,

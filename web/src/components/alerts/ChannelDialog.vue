@@ -10,6 +10,8 @@ import {
   type ChannelKind,
   channelsApi,
   DEFAULT_BODY_TEMPLATE,
+  MAIL_PORTS,
+  type MailSecurity,
   SEVERITIES,
   type Severity,
   WEBHOOK_PLACEHOLDERS,
@@ -58,6 +60,13 @@ const form = reactive({
   bodyTemplate: DEFAULT_BODY_TEMPLATE,
   hmacSecret: "",
   hmacRemove: false,
+  mailHost: "",
+  mailSecurity: "starttls" as MailSecurity,
+  mailPort: String(MAIL_PORTS.starttls),
+  mailUser: "",
+  mailPassword: "",
+  mailSender: "",
+  mailRecipients: "",
 });
 const error = ref("");
 const saving = ref(false);
@@ -84,6 +93,13 @@ function reset() {
     bodyTemplate: s.body_template ?? DEFAULT_BODY_TEMPLATE,
     hmacSecret: "",
     hmacRemove: false,
+    mailHost: s.host ?? "",
+    mailSecurity: s.security ?? "starttls",
+    mailPort: String(s.port ?? MAIL_PORTS.starttls),
+    mailUser: s.username ?? "",
+    mailPassword: "",
+    mailSender: s.sender ?? "",
+    mailRecipients: (s.recipients ?? []).join("\n"),
   });
   error.value = "";
 }
@@ -95,6 +111,7 @@ watch(open, (value) => {
     form.token = "";
     form.url = "";
     form.hmacSecret = "";
+    form.mailPassword = "";
     form.headers = form.headers.map((h) => ({ ...h, value: "" }));
   }
 });
@@ -102,7 +119,17 @@ watch(open, (value) => {
 const kindOptions = computed(() => [
   { value: "telegram", label: t("alerts.channels.kinds.telegram") },
   { value: "webhook", label: t("alerts.channels.kinds.webhook") },
+  { value: "email", label: t("alerts.channels.kinds.email") },
 ]);
+const securityOptions = computed(() =>
+  (["starttls", "tls", "none"] as const).map((s) => ({ value: s, label: t(`alerts.channels.form.mailSecurities.${s}`) })),
+);
+/** The usual port follows the security, unless another one was typed. */
+function pickSecurity(value: string) {
+  const next = value as MailSecurity;
+  if (form.mailPort === "" || form.mailPort === String(MAIL_PORTS[form.mailSecurity])) form.mailPort = String(MAIL_PORTS[next]);
+  form.mailSecurity = next;
+}
 const languageOptions = computed(() => SUPPORTED_LOCALES.map((l) => ({ value: l, label: languageName(l) })));
 const severityOptions = computed(() => SEVERITIES.map((s) => ({ value: s, label: t(`alerts.severities.${s}`) })));
 const methodOptions = ["POST", "PUT", "PATCH", "GET"].map((m) => ({ value: m, label: m }));
@@ -133,6 +160,17 @@ function payload(): ChannelInput {
       ...(form.token ? { token: form.token.trim() } : {}),
       // Always sent: an empty field means the public Bot API server (omitted would keep the stored one).
       api_url: form.apiUrl.trim() || null,
+    };
+  } else if (form.kind === "email") {
+    const login = form.mailSecurity !== "none" && form.mailUser.trim();
+    input.email = {
+      host: form.mailHost.trim(),
+      port: Number(form.mailPort) || MAIL_PORTS[form.mailSecurity],
+      security: form.mailSecurity,
+      username: login || null,
+      ...(login && form.mailPassword ? { password: form.mailPassword } : {}),
+      sender: form.mailSender.trim(),
+      recipients: form.mailRecipients.split(/[\s,;]+/).filter(Boolean),
     };
   } else {
     input.webhook = {
@@ -236,6 +274,52 @@ const title = computed(() =>
           autocomplete="off"
           mono
         />
+      </template>
+
+      <template v-else-if="form.kind === 'email'">
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UiInput v-model="form.mailHost" :label="t('alerts.channels.form.mailHost')" autocomplete="off" mono data-testid="mail-host" />
+          <UiSelect
+            :model-value="form.mailSecurity"
+            :label="t('alerts.channels.form.mailSecurity')"
+            :options="securityOptions"
+            data-testid="mail-security"
+            @update:model-value="pickSecurity"
+          />
+          <UiInput v-model="form.mailPort" :label="t('alerts.channels.form.mailPort')" inputmode="numeric" autocomplete="off" mono data-testid="mail-port" />
+          <UiInput v-model="form.mailSender" type="email" :label="t('alerts.channels.form.mailSender')" autocomplete="off" data-testid="mail-sender" />
+        </div>
+        <div v-if="form.mailSecurity !== 'none'" class="grid gap-4 sm:grid-cols-2">
+          <UiInput
+            v-model="form.mailUser"
+            :label="t('alerts.channels.form.mailUser')"
+            :hint="t('alerts.channels.form.mailUserHint')"
+            autocomplete="off"
+            data-testid="mail-user"
+          />
+          <UiInput
+            v-model="form.mailPassword"
+            type="password"
+            :label="t('alerts.channels.form.mailPassword')"
+            :hint="editing?.summary.password_set ? `${t('alerts.channels.form.secretSet')}. ${t('alerts.channels.form.keepSecret')}` : ''"
+            autocomplete="new-password"
+            data-testid="mail-password"
+          />
+        </div>
+        <p v-else class="text-sm text-muted-foreground">{{ t("alerts.channels.form.mailClear") }}</p>
+        <div class="space-y-1">
+          <label for="mail-recipients" class="block text-sm font-medium">{{ t("alerts.channels.form.mailRecipients") }}</label>
+          <textarea
+            id="mail-recipients"
+            v-model="form.mailRecipients"
+            rows="3"
+            spellcheck="false"
+            aria-describedby="mail-recipients-hint"
+            class="block w-full rounded-lg border border-input bg-card px-3 py-2 text-sm"
+            data-testid="mail-recipients"
+          />
+          <p id="mail-recipients-hint" class="text-xs text-muted-foreground">{{ t("alerts.channels.form.mailRecipientsHint") }}</p>
+        </div>
       </template>
 
       <template v-else>

@@ -55,6 +55,8 @@ const (
 	TypeStackCheck    = "restore.stack.check"
 	TypeStackStop     = "stack.stop"
 	TypeStackStart    = "stack.start"
+	// TypeTest is phase 3 (restoretest.go).
+	TypeTest = "restore.test"
 )
 
 // TypePrefix is the common prefix of the operation types of this package.
@@ -163,6 +165,7 @@ var specs = map[string]opSpec{
 	TypeStackCheck:    {validate: validateRecreate, timeout: recreateTimeout, run: runRecreate},
 	TypeStackStop:     {validate: validateStackStop, timeout: stackStopTimeout, run: runStackStop},
 	TypeStackStart:    {validate: validateStackStart, timeout: stackStartTimeout, run: runStackStart},
+	TypeTest:          {validate: validateTest, timeout: testTimeout, run: runTest},
 }
 
 func fixed(d time.Duration) func(*agentv1.Operation) time.Duration {
@@ -266,6 +269,10 @@ func (e *Executor) Handle(connCtx context.Context, op *agentv1.Operation, send S
 	start := e.now()
 	r := &run{id: id, send: send, e: e, opType: op.GetType()}
 	res, err := spec.run(ctx, e, r, op)
+	if errors.Is(err, ErrLeftOpen) {
+		e.log().Info("operation left to the next agent", "operation_id", id, "type", op.GetType())
+		return
+	}
 	out := e.finish(ctx, op.GetType(), id, res, err)
 	e.log().Info("operation finished", "operation_id", id, "type", op.GetType(), "outcome", out.GetOutcome().String(),
 		"detail", out.GetDetail(), "duration_ms", e.now().Sub(start).Milliseconds())
@@ -374,7 +381,8 @@ func (e *Executor) isStopping() bool {
 // Recover removes the restore service containers left by a previous run of the agent
 // (stopped or crashed during an operation): restic must never keep writing into a volume
 // the agent no longer follows. Only containers with the restore label: the backup's
-// service containers carry the same operation label and have their own sweep. Call it at
+// service containers carry the same operation label and have their own sweep. Then the
+// temporary volumes of an interrupted restore test (restoretest.go). Call it at
 // start, before the channel opens.
 func (e *Executor) Recover(ctx context.Context) (int, error) {
 	list, err := e.API.ContainerList(ctx, client.ContainerListOptions{All: true})
@@ -401,6 +409,8 @@ func (e *Executor) Recover(ctx context.Context) (int, error) {
 		e.log().Warn("leftover restore service container removed", "operation_id", l[LabelOperation])
 		n++
 	}
+	// After their containers: a volume in use cannot be removed.
+	e.sweepTestVolumes(ctx)
 	return n, failed
 }
 
@@ -585,6 +595,8 @@ func setFailure(res *agentv1.OperationResult, code agentv1.RestoreFailure) {
 		t.RestoreDataCheck.Failure = code
 	case *agentv1.OperationResult_RestoreStackCheck:
 		t.RestoreStackCheck.Failure = code
+	case *agentv1.OperationResult_RestoreTest:
+		t.RestoreTest.Failure = code
 	}
 }
 

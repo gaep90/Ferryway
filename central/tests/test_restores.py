@@ -3,6 +3,7 @@ and checks, the three modes, the safety copy, the rollback gates, the identity s
 the claims, step-up and typed name, grants, backups during a restore, central restart, and
 the leak rules. Every value is invented."""
 
+import asyncio
 import logging
 import threading
 from collections.abc import Iterator
@@ -1398,6 +1399,67 @@ def test_full_stack_through_portainer(
     ]
     for text in texts:
         assert sx.PORTAINER_ENV_SECRET not in text
+
+
+def test_the_checks_leave_the_database_free_while_portainer_answers(
+    portainer_env: tuple[Env, CreatingPortainer], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Portainer may take its whole time limit: every other write went on waiting for it."""
+    from ferryway_central.portainer.client import PortainerClient
+
+    env, _fake = portainer_env
+    na, nb = _portainer_nodes(env)
+    runtime = runtime_of(env.client)
+    free: list[bool] = []
+    stacks_all = PortainerClient.stacks_all
+
+    async def asked(self: PortainerClient) -> Any:
+        try:
+            async with asyncio.timeout(1), runtime.session_factory.begin() as db:
+                await db.execute(select(1))
+            free.append(True)
+        except TimeoutError:
+            free.append(False)
+        return await stacks_all(self)
+
+    with _session(env, na, "OTHER:ENGINE:ID") as wa, _session(env, nb, fx.ENGINE_ID) as wb:
+        setup_node(env, wa)
+        send(wb, pb.Frame(inventory=empty_inventory()))
+        _matched(env, nb)
+        copy_id = add_copy(env.client)
+        monkeypatch.setattr(PortainerClient, "stacks_all", asked)
+        rid = plan(
+            env,
+            [FakeAgent(wa), FakeAgent(wb, inventory=empty_inventory())],
+            stack_id=env.stack_id(),
+            copy_id=str(copy_id),
+            mode="full_stack",
+            target_node_id=nb.node_id,
+        )
+        assert levels(env.restore(rid))["recreate"] == "green"
+        assert free and all(free)
+
+        # The checks start again while Portainer answers: that answer is not used.
+        gens: list[int] = []
+
+        async def set_state(state: str, more: int) -> None:
+            async with runtime.session_factory.begin() as db:
+                row = await db.get(Restore, UUID(rid))
+                assert row is not None and row.preflight is not None
+                gens.append(int(row.preflight["gen"]) + more)
+                row.preflight = {**row.preflight, "gen": gens[-1], "started": True}
+                row.state = state
+
+        async def overtaken(self: PortainerClient) -> Any:
+            if len(gens) == 1:
+                await set_state("checking", 1)
+            return await stacks_all(self)
+
+        monkeypatch.setattr(PortainerClient, "stacks_all", overtaken)
+        call(env.client, lambda: set_state("checking", 0))
+        call(env.client, lambda: runtime.restores.evaluate(UUID(rid)))  # type: ignore[union-attr]
+        row = env.rows(select(Restore).where(Restore.id == UUID(rid)))[0]
+        assert row.state == "ready" and row.preflight["gen"] == gens[0] + 1
 
 
 def _portainer_restore(

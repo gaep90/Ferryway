@@ -1,6 +1,66 @@
 # Ferryway – status
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
+
+## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
+- Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
+- Block 1, automatic restore test (`docs/dev/phase3-restore-test-design.md`): agent, central, web and
+  manual written. Agent proven with real Docker and restic (good copy, single-file bind, no space,
+  repository damaged on purpose; no volume left). End to end green (`FW_E2E_PART=restore-test`): starts by
+  itself, stack untouched, damaged copy alerted and closed by the next test. Its tests pass
+  on PostgreSQL too.
+- Block 2, second destination (`docs/dev/phase3-second-destination-design.md`), chosen per stack
+  (owner, 28 Dec): central, web and manual written. Copy, cut and restart proven with the real
+  restic on SQLite. End to end green (`FW_E2E_PART=second-destination`): copies arrive by
+  themselves on an SFTP server, the main destination is disabled and replaced, its copy passes a
+  restore test, then the way back. Its tests pass on PostgreSQL too.
+- Block 4, open a copy and download from it (`docs/dev/phase3-browse-copy-design.md`): central, web
+  and manual written, proven with the real restic on SQLite and PostgreSQL. Not tried in a real
+  browser nor with a remote destination.
+- Block 3, alerts by email (`docs/dev/phase3-email-design.md`): central, web and manual written,
+  proven with a local SMTP server (STARTTLS, TLS, clear). Not tried with a real mail provider.
+- Block 5, automatic agent updates (`docs/dev/phase3-agent-update-design.md`), on every node, with or
+  without Portainer, right after the central (owner, 29 Dec): agent, central, web and manual
+  written. Replacement cut at every step against a real Docker Engine 28 (`FW_IT_PACKAGES=selfupdate
+  ./dev go-it`, four rounds). End to end green (`./dev e2e-agent-update`): a bad image brings the
+  old agent back, a good one updates two nodes one after the other. Not tried: a download from a
+  real registry, an agent installed through Portainer, arm64.
+- Block 6 (`docs/dev/phase3-sign-in-design.md`): read-only API tokens and OIDC sign-in written (central,
+  web, manual). OIDC proven with a real Dex (`./dev py-test-oidc`). The choices of the design are
+  proposals. New users sign in too (owner, 29 Dec): created at the first sign-in, as observers and
+  without a password; a taken name is refused, never linked. Not tried: Authentik,
+  Keycloak, a real browser.
+- Block 7, optional telemetry (`docs/dev/phase3-telemetry-design.md`): written, off by default. It has no
+  receiver yet (`FERRYWAY_TELEMETRY_URL` empty), so it cannot be switched on: the owner decides.
+- **Complete suites, on ecaf236:** green: web 583, agent (Go), central on SQLite with real restic 1936,
+  OIDC with Dex, data path. Central on PostgreSQL 1933 with one failure, a real defect also in
+  0.2.0: the migration sweep did not lock the rows it changes (two reminders; a migration being
+  started could be cancelled by the expiry). Fixed starting from two failing tests; the migration
+  flow tests pass again on both databases. The whole PostgreSQL suite was not run again.
+- **Real Docker, on 7e2e2c9:** green: the five agent suites, the interface in a browser, the upgrade
+  from 0.1.0. The whole end-to-end run stopped at the recovery and the upgrade from 0.2.0 at the
+  migration check: both tests expected what was true before phase 3 (one repository per stack,
+  agents that cannot migrate). Corrected; the recovery part and the upgrade from 0.2.0 are green.
+- **Review (29 Dec):** seven defects, none of security, each reproduced by a failing test and fixed.
+  The affected tests are green on SQLite and PostgreSQL with real restic; web 583; agent (Go).
+  On the result: central on PostgreSQL with restic 1948 passed, 12 skipped; agent update green.
+  The whole end-to-end run stopped at RT2: the test damaged the largest pack of the repository,
+  which the tested copy need not use; it now damages one the copy uses. The next
+  run passed everything up to the recovery, which started before the nodes were back from the
+  central's restart: the test now waits for them.
+- **Final runs, one at a time, with the OIDC change merged (29 Dec):** all green: end-to-end,
+  browser, web, central with restic on SQLite (1958 passed, 10 skipped). The end-to-end run still
+  logged "database is locked", so the load of other suites was not the cause there. A long write
+  transaction now says whose it was. Two defects, both also in 0.2.0, each fixed from a failing
+  test: the comparison of the catalog with the destinations, and the checks before a full restore
+  through Portainer, held the write transaction while restic or Portainer answered. The central's
+  suite, run with a probe for slow work inside a transaction, showed no other one in the code the
+  tests cover. An earlier run had blamed the scheduled rounds, under the load of other suites: not
+  seen again, not explained.
+- On the corrected code: central on PostgreSQL with restic 1960 passed, 12 skipped. End-to-end
+  passed (30 Dec), no "database is locked"; one migration transaction stayed open for 3.1 s, under
+  the 5 s limit, cause not found. Upgrade from 0.2.0 and agent update passed on the same code.
+- Owner's go of 30 Dec: phase 3 is merged into `main` and comes out as 0.3.0.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the

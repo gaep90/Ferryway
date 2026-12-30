@@ -43,6 +43,8 @@ type fakeEngine struct {
 	distErr  map[string]error
 	pulled   []string
 	removed  []string
+	volErr   map[string]error // VolumeRemove, by name prefix
+	volGone  []string         // volumes removed, in order
 	startErr map[string]error
 	stopErr  map[string]error // by container name
 	stopped  []string         // container names, in order
@@ -100,6 +102,19 @@ func (f *fakeEngine) VolumeCreate(_ context.Context, o client.VolumeCreateOption
 	f.AddVolume(dockerfake.Volume(o.Name, driver, o.DriverOpts, o.Labels))
 	r, err := f.VolumeInspect(context.Background(), o.Name, client.VolumeInspectOptions{})
 	return client.VolumeCreateResult{Volume: r.Volume}, err
+}
+
+func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ client.VolumeRemoveOptions) (client.VolumeRemoveResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for p, err := range f.volErr {
+		if strings.HasPrefix(name, p) {
+			return client.VolumeRemoveResult{}, err
+		}
+	}
+	f.volGone = append(f.volGone, name)
+	f.Remove(name)
+	return client.VolumeRemoveResult{}, nil
 }
 
 func (f *fakeEngine) NetworkCreate(_ context.Context, name string, o client.NetworkCreateOptions) (client.NetworkCreateResult, error) {
@@ -317,6 +332,8 @@ func defaultAnswer(s *svcSpec) (*HelperResult, error) {
 		return r, nil
 	case ActionComposeConfig:
 		return &HelperResult{Config: &ComposeModel{}}, nil
+	case ActionTest:
+		return &HelperResult{Counts: &TreeCounts{RegularFiles: 12, RegularFileBytes: 300014, Dirs: 2, Symlinks: 1}}, nil
 	case ActionRestore:
 		return &HelperResult{WasEmpty: true, Summary: &RestoreSummary{TotalFiles: 12, FilesRestored: 12, FilesDeleted: 3,
 			TotalBytes: 300014, BytesRestored: 300014}}, nil

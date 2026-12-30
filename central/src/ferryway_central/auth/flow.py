@@ -141,7 +141,33 @@ async def start_login(
         )
         if cred is not None and cred.hash == stored:
             cred.hash = new_hash
+    return await _second_step(db, key, user, now=now)
 
+
+async def start_external_login(
+    db: AsyncSession, key: bytes, user: User, *, ip: str | None
+) -> LoginStarted:
+    """Step 1 with an external account (OIDC) already checked and linked to ``user``: the same
+    refusals as after a correct password, then the second step."""
+    now = clock.utcnow()
+    state = await lockout.hold(db, user.id)
+    await db.refresh(user)
+    if user.disabled or lockout.is_locked(state, now=now):
+        await audit.record(
+            db,
+            action="auth.login",
+            outcome=Outcome.FAILURE,
+            actor=user.id,
+            actor_name=user.username,
+            ip=ip,
+            detail={"reason": "disabled" if user.disabled else "locked", "method": "oidc"},
+        )
+        await db.commit()
+        raise AuthError(LOGIN_FAILED, code="login_failed")
+    return await _second_step(db, key, user, now=now)
+
+
+async def _second_step(db: AsyncSession, key: bytes, user: User, *, now: datetime) -> LoginStarted:
     otpauth = None
     if await mfa.is_enrolled(db, user.id):
         purpose = MfaPurpose.LOGIN

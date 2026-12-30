@@ -412,7 +412,10 @@ def wait_copy_running(ctx: Ctx, op_id: str, timeout: float = 180, *, step: str =
 
 
 def repository_of(ctx: Ctx, key: str) -> str:
-    repos = ctx.api.call("GET", f"/repositories?stack_id={ctx.stacks[key]}")
+    """The stack's repository on its main destination (a second destination adds another)."""
+    main = ctx.api.call("GET", f"/stacks/{ctx.stacks[key]}/destination")["destination_id"]
+    found = ctx.api.call("GET", f"/repositories?stack_id={ctx.stacks[key]}")
+    repos = [r for r in found if r["destination_id"] == main]
     assert len(repos) == 1, repos
     ctx.repos[key] = str(repos[0]["id"])
     return ctx.repos[key]
@@ -535,12 +538,14 @@ def restic(ctx: Ctx, repo_id: str, script: str, sftp: bool = False) -> str:
     return result.stdout
 
 
-def in_backup_folder(ctx: Ctx, script: str) -> str:
-    """A shell script in a busybox container with the destination folder at /b (read-only)."""
+def in_backup_folder(ctx: Ctx, script: str, *, write: bool = False) -> str:
+    """A shell script in a busybox container with the destination folder at /b (read-only
+    unless ``write``)."""
+    mode = "rw" if write else "ro"
     return sh(
         "docker", "run", "--rm", "--name", f"{ctx.stack.project}-ls",
         "--label", f"fw-e2e={ctx.stack.project}", "--network", "none",
-        "-v", f"{ctx.stack.project}_backup:/b:ro", BUSYBOX_IMAGE, "sh", "-c", script,
+        "-v", f"{ctx.stack.project}_backup:/b:{mode}", BUSYBOX_IMAGE, "sh", "-c", script,
     ).stdout  # fmt: skip
 
 
@@ -938,18 +943,26 @@ def test_backup(
     extra: list[str],
 ) -> None:
     """Backup, rounds, restore, migration and recovery. ``FW_E2E_PART=rounds``, ``restore``,
-    ``migration``, ``routes``, ``portainer-backup`` or ``recovery`` (development only) runs the
-    setup and only that part; ``portainer`` runs the restore, after stage 4."""
+    ``restore-test``, ``second-destination``, ``migration``, ``routes``, ``portainer-backup``
+    or ``recovery`` (development only) runs the setup and only that part; ``portainer`` runs the
+    restore, after stage 4."""
     import migration  # here: migration, recovery, restore and rounds import this module
     import portainer_backup
     import recovery
     import restore
+    import restoretest
     import rounds
+    import seconddest
     import sweep
 
     part = os.environ.get("FW_E2E_PART", "")
     if part == "portainer":  # stage 4 ran first; of the backup test only the restore (P13)
         part = "restore"
+
+    def runs(*alone: str) -> bool:
+        """This piece runs in the whole test, or when its part was asked for."""
+        return part in ("", "backup", *alone)
+
     ensure_images(RESTIC_IMAGE, SFTP_IMAGE)
     ctx = Ctx(stack, api, totp, master_key, relogin, extra)
     ctx.hidden.append(DEFINITION_CANARY)
@@ -978,22 +991,28 @@ def test_backup(
         ):
             assert key in found, sorted(found)
             prepare_stack(ctx, key, found[key]["id"], dest)
-        if part not in ("restore", "recovery", "migration", "routes", "portainer-backup"):
+        restoretest.switch_off(ctx)
+        if runs("rounds"):
             check_p4(ctx, c)
             # Both nodes still connected: P3 below revokes node D.
             rounds.test_rounds(ctx, c, d)
-        if part not in ("rounds", "restore", "recovery", "migration", "routes", "portainer-backup"):
+        if runs():
             check_p8_p9_p3_p5(ctx, c, d)
             check_p6(ctx, c)
             check_p7(ctx, c)
             check_after_faults(ctx, c)
-        if part not in ("rounds", "recovery", "migration", "routes", "portainer-backup"):
+        if runs("restore-test"):
+            # Phase 3; before mode 3 moves the stack away.
+            restoretest.test_restore_test(ctx, c)
+        if runs("second-destination", "recovery"):
+            seconddest.test_second_destination(ctx, c)
+        if runs("restore"):
             # Mode 3 moves the Compose stack off node C.
             restore.test_restore(ctx, c, Path(work))
-        if part not in ("rounds", "restore", "recovery", "portainer-backup"):
+        if runs("migration", "routes"):
             # Phase 2, on two nodes of its own (F and G, one Portainer).
             migration.test_migration(ctx, Path(work))
-        if part not in ("rounds", "restore", "recovery", "migration", "routes"):
+        if runs("portainer-backup"):
             if part == "portainer-backup":
                 # Alone, no other part backs a stack up: the sweep needs its service containers.
                 key = f"container:{BSINGLE}"
@@ -1002,7 +1021,7 @@ def test_backup(
                 repository_of(ctx, key)
             # Phase 2, on a node of its own (P, with its Portainer).
             portainer_backup.test_portainer_backup(ctx, Path(work))
-        if part not in ("rounds", "restore", "migration", "routes", "portainer-backup"):
+        if runs("recovery"):
             # Last: the central's database is deleted and rebuilt from the catalog copy.
             recovery.test_recovery(ctx, full_run=not part)
         # S11: the collectors of the stage 12 design the parts above do not have, the crawl

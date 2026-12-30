@@ -9,6 +9,23 @@ node, and only administrators can restore. Observers can follow restores on the 
   with its mode, copy, target node and state.
 - The stack page, tab **Backups**: **Restore this stack**, or **Restore** next to a copy.
 
+## One file or folder from a copy
+
+For a single file no restore is needed. On the stack page, tab **Backups**, an administrator
+clicks **Open** next to a copy and gives a step-up code. The page then shows the volumes and bind
+folders of the copy; walk through the folders and **Download** a file, or a whole folder as a zip.
+
+- The central reads the copy from its destination: the node may be off, and the stack is not
+  touched. Nothing is written on the central's disk.
+- The copy stays open for 15 minutes after the last use, an hour at most.
+- Links and special files are listed but cannot be downloaded alone. A folder shows its first
+  5000 entries; the zip holds them all. The definition of the stack is not shown here.
+- While a copy is being read, the maintenance of its repository waits; while that runs, a copy
+  cannot be opened. Two downloads run at a time.
+- Every opened copy and every download is in the audit log, with the path.
+
+If a download fails, the browser says so: do not use a part of a file.
+
 ## The three modes
 
 | Mode | What happens | Needs |

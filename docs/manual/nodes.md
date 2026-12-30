@@ -23,7 +23,7 @@ actions.
 
 | Badge | Meaning and what to do |
 | --- | --- |
-| **Agent to update** | The agent speaks an older protocol version. It still works, but a later version of Ferryway may refuse it: update the agent (see [Upgrades](../install.md#upgrades)). A summary above the list counts these nodes |
+| **Agent to update** | The agent speaks an older protocol version. It still works, but a later version of Ferryway may refuse it: see [Agent updates](#agent-updates). A summary above the list counts these nodes |
 | **Docker not answering** | The agent is connected but cannot talk to the Docker daemon: check that Docker runs and that the agent can reach its socket |
 | **Docker too old** | Docker Engine older than 28: update Docker on the node |
 | **Clock out of sync** | The node's clock differs from the central's by more than 60 seconds. Certificates depend on time: synchronise the clock (NTP) |
@@ -34,6 +34,32 @@ actions.
 A node does not need Portainer. Backup, restore and [migration](migration.md) work on a plain Docker
 node too; there Ferryway's agent creates the stacks, and a Portainer stack that moves there is no
 longer managed by Portainer.
+
+## Agent updates
+
+After an update of the central, the agents of its nodes update by themselves, with or without
+Portainer: one node at a time, never during a round, a backup, a restore or the maintenance.
+
+1. The node downloads the new image (**Settings → Agent updates** shows its name). A published
+   central uses the agent of its own version, unless you chose another image.
+2. A small Ferryway container on the node stops the old agent and starts the new one with the same
+   options, volumes and networks. Your stacks are not touched.
+3. If the new agent does not connect to the central within three minutes, the old one comes back.
+
+| On the Nodes page | Meaning and what to do |
+| --- | --- |
+| **Will update by itself** | Its turn has not come yet. **Update agent** starts it now |
+| **Updating** | The node is reserved until the update ends |
+| **Update failed** | The reason is below. The agent that is left works. After a new agent that did not work, the automatic updates of the other nodes stop until one succeeds: solve it, then **Update agent** |
+| **Update by hand** | Agents up to 0.2.0 do not know updates: see [Upgrades](../install.md#upgrades) |
+
+The event **Agent needs an update** warns when someone has to act. **Settings → Agent updates**
+switches the automatic updates off, with a confirmation code.
+
+An agent is updated by hand when it runs with `--rm`, reaches Docker other than through
+`/var/run/docker.sock`, or comes from another registry or image name than the one in the settings.
+If you start the agent from your own Compose file, change the image there too: the next
+`docker compose up` would bring the old version back.
 
 ## Inventory details
 

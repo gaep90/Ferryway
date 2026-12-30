@@ -12,6 +12,10 @@ TYPE_STACK_RECREATE = "restore.stack.recreate"
 TYPE_STACK_CHECK = "restore.stack.check"
 TYPE_STACK_STOP = "stack.stop"
 TYPE_STACK_START = "stack.start"
+TYPE_TEST = "restore.test"
+"""Phase 3: owned by :class:`~ferryway_central.restoretest.service.RestoreTestService`."""
+TYPE_AGENT_UPDATE = "agent.update"
+"""Phase 3: owned by :class:`~ferryway_central.agentupdate.service.AgentUpdateService`."""
 
 CHILD_TYPES = frozenset(
     {
@@ -39,6 +43,8 @@ TIMEOUTS: dict[str, timedelta] = {
     TYPE_NETWORK_CREATE: timedelta(minutes=2),
     TYPE_DATA: timedelta(hours=24),
     TYPE_DATA_CHECK: timedelta(minutes=10),
+    TYPE_TEST: timedelta(hours=24),
+    TYPE_AGENT_UPDATE: timedelta(minutes=45),  # 30 for the download, then the replacement
     TYPE_IMAGES_CHECK: timedelta(minutes=30),
     TYPE_STACK_CHECK: timedelta(minutes=30),
     TYPE_STACK_RECREATE: timedelta(minutes=60),

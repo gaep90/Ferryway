@@ -65,6 +65,7 @@ from ferryway_central.moves import service as moves
 from ferryway_central.notify import service as notify
 from ferryway_central.restores.model import TYPE_RESTORE
 from ferryway_central.runtime import Runtime
+from ferryway_central.seconds import choice as seconds
 from ferryway_central.security.keys import KeySet
 
 router = APIRouter(tags=["destinations"], dependencies=[Depends(require_ready)])
@@ -684,7 +685,7 @@ async def _no_linked_stack(db: Db, row: Destination) -> None:
         .join(Stack, Stack.id == StackDestination.stack_id)
         .where(StackDestination.destination_id == row.id, Stack.deleted_at.is_(None))
     )
-    if stacks:
+    if stacks or await seconds.stacks_using(db, row.id):
         raise DestinationError(
             "stacks use this destination; choose another one for them first",
             code="destination_has_stacks",
@@ -1054,6 +1055,9 @@ class MoveOut(BaseModel):
     operation_id: UUID
 
 
+IS_SECOND = "this is the stack's second destination: make it the main one from there"
+
+
 async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
     link = await db.get(StackDestination, stack_id)
     dest = await db.get(Destination, link.destination_id) if link else None
@@ -1074,6 +1078,8 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
     for other_id in sorted(set(counts) | set(missing) | set(pending), key=str):
         if dest is not None and other_id == dest.id:
             continue
+        if await seconds.is_second(db, stack_id, other_id):
+            continue  # shown as the second destination, not as copies left behind
         other = await db.get(Destination, other_id)
         elsewhere.append(
             {
@@ -1123,6 +1129,8 @@ async def set_stack_destination(
             raise DestinationError("not a primary destination", code="role_not_supported")
         # Locked (PostgreSQL): a move's switch locks it too before it re-points the stack.
         link = await db.get(StackDestination, stack_id, with_for_update=True)
+        if await seconds.is_second(db, stack_id, dest.id):
+            raise DestinationError(IS_SECOND, code="is_second_destination")
         if link is not None and link.destination_id != dest.id:
             if await moves.open_change(db, stack_id) is not None:
                 raise DestinationError(
@@ -1195,6 +1203,9 @@ async def set_stack_destination(
             )
             detail |= {"copies": "kept", "kept": kept, "operation": str(op.id)}
         link.destination_id = dest.id
+        target_repo = await moves.repository_of(db, stack_id, dest.id)
+        if target_repo is not None:  # it may have been the second destination before
+            await moves.swap_origins(db, target_repo.id)
     await _audit(db, request, admin, "stack.destination", target, detail)
     await db.commit()
     return await _stack_destination_out(db, stack_id)
@@ -1226,6 +1237,8 @@ async def move_stack_destination(
             raise DestinationError(
                 "type the stack name exactly to confirm", code="name_mismatch", status=422
             )
+        if await seconds.is_second(db, stack_id, body.destination_id):
+            raise DestinationError(IS_SECOND, code="is_second_destination")
         await db.commit()
         op_id = await service.request_move(
             stack_id, body.destination_id, requested_by=str(actor), on_created=step_up.spend

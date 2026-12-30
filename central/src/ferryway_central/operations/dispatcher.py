@@ -351,8 +351,26 @@ class Dispatcher:
         migrations = self.runtime.migrations
         return op_id is not None and migrations is not None and await migrations.owns(op_id)
 
+    async def _test(self, op_id: UUID | None) -> bool:
+        """True when the frame is about a restore test (phase 3)."""
+        tests = self.runtime.restore_tests
+        return op_id is not None and tests is not None and await tests.owns(op_id)
+
+    async def _update(self, op_id: UUID | None) -> bool:
+        """True when the frame is about an agent update (phase 3)."""
+        updates = self.runtime.agent_updates
+        return op_id is not None and updates is not None and await updates.owns(op_id)
+
     async def on_accepted(self, conn: Connection, msg: pb.OperationAccepted) -> None:
         op_id = _uuid(msg.operation_id)
+        if self.runtime.restore_tests is not None and await self._test(op_id):
+            assert op_id is not None
+            await self.runtime.restore_tests.on_accepted(conn, op_id)
+            return
+        if self.runtime.agent_updates is not None and await self._update(op_id):
+            assert op_id is not None
+            await self.runtime.agent_updates.on_accepted(conn, op_id)
+            return
         if self.runtime.migrations is not None and await self._migration(op_id):
             assert op_id is not None
             await self.runtime.migrations.on_accepted(conn, op_id)
@@ -380,6 +398,12 @@ class Dispatcher:
             return
         if self.runtime.migrations is not None and await self._migration(op_id):
             await self.runtime.migrations.on_rejected(conn, msg)
+            return
+        if self.runtime.restore_tests is not None and await self._test(op_id):
+            await self.runtime.restore_tests.on_rejected(conn, msg)
+            return
+        if self.runtime.agent_updates is not None and await self._update(op_id):
+            await self.runtime.agent_updates.on_rejected(conn, msg)
             return
         reason = msg.reason
         if reason == pb.REJECT_REASON_BUSY:
@@ -470,6 +494,12 @@ class Dispatcher:
             return
         if self.runtime.migrations is not None and await self._migration(op_id):
             await self.runtime.migrations.on_result(conn, msg)
+            return
+        if self.runtime.restore_tests is not None and await self._test(op_id):
+            await self.runtime.restore_tests.on_result(conn, msg)
+            return
+        if self.runtime.agent_updates is not None and await self._update(op_id):
+            await self.runtime.agent_updates.on_result(conn, msg)
             return
         async with read_session(self.runtime.session_factory) as db:
             op = await db.get(Operation, op_id)

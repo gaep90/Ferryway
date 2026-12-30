@@ -2273,6 +2273,8 @@ class BackupService:
                 )
         added = 0
         for repository_id in sorted(repos):
+            if LOCKS.in_maintenance(repository_id):
+                continue  # the central writes there: its snapshots have no row yet
             try:
                 # Every snapshot, whatever its tags: a node may add snapshots with other
                 # tags, none, or fw-kind=meta (specification: an unknown copy raises an alert).

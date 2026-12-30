@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Ban, CircleCheck, Clock, KeyRound, RotateCcw, ShieldCheck, UserCheck, UserPlus, UserX } from "@lucide/vue";
+import { Ban, CircleCheck, Clock, KeyRound, RotateCcw, ShieldCheck, Unlink, UserCheck, UserPlus, UserX } from "@lucide/vue";
 import { onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { usersApi } from "@/api/endpoints";
+import { oidcApi, usersApi } from "@/api/endpoints";
 import type { Language, Role, User } from "@/api/types";
 import RoleBadge from "@/components/RoleBadge.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
@@ -171,6 +171,19 @@ function resetTotp(u: User) {
     },
   });
 }
+
+function unlink(u: User) {
+  const names = { user: u.username };
+  askStepUp({
+    summary: t("users.confirm.unlink", names),
+    confirmLabel: t("users.actions.unlink"),
+    danger: true,
+    success: t("users.done.unlinked", names),
+    action: async (code) => {
+      await oidcApi.unlinkUser(u.id, code);
+    },
+  });
+}
 </script>
 
 <template>
@@ -245,6 +258,10 @@ function resetTotp(u: User) {
                 <UiButton variant="secondary" size="sm" :data-testid="`reset-${u.username}`" @click="resetTotp(u)">
                   <RotateCcw class="size-4" aria-hidden="true" />
                   {{ t("users.actions.reset") }}
+                </UiButton>
+                <UiButton v-if="u.oidc_linked && u.has_password !== false" variant="secondary" size="sm" :data-testid="`unlink-${u.username}`" @click="unlink(u)">
+                  <Unlink class="size-4" aria-hidden="true" />
+                  {{ t("users.actions.unlink") }}
                 </UiButton>
               </div>
               <p v-else class="text-right text-xs text-muted-foreground">{{ t("users.selfHint") }}</p>

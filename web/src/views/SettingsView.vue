@@ -6,6 +6,12 @@ import { authApi } from "@/api/endpoints";
 import MaintenanceSettings from "@/components/maintenance/MaintenanceSettings.vue";
 import CatalogCopySettings from "@/components/settings/CatalogCopySettings.vue";
 import PortainerSettings from "@/components/settings/PortainerSettings.vue";
+import ApiTokenSettings from "@/components/settings/ApiTokenSettings.vue";
+import AgentUpdateSettings from "@/components/settings/AgentUpdateSettings.vue";
+import OidcLink from "@/components/settings/OidcLink.vue";
+import OidcSettings from "@/components/settings/OidcSettings.vue";
+import RestoreTestSettings from "@/components/settings/RestoreTestSettings.vue";
+import TelemetrySettings from "@/components/settings/TelemetrySettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
@@ -131,6 +137,7 @@ function onPasswordChanged() {
     </section>
 
     <section
+      v-if="auth.user?.has_password !== false"
       class="space-y-4 rounded-xl border border-border bg-card p-5"
       aria-labelledby="pw-title"
     >
@@ -166,11 +173,23 @@ function onPasswordChanged() {
       </form>
     </section>
 
+    <OidcLink />
+
     <PortainerSettings />
 
     <CatalogCopySettings v-if="auth.isAdmin" />
 
     <MaintenanceSettings :admin="auth.isAdmin" />
+
+    <RestoreTestSettings :admin="auth.isAdmin" />
+
+    <AgentUpdateSettings :admin="auth.isAdmin" />
+
+    <ApiTokenSettings v-if="auth.isAdmin" />
+
+    <OidcSettings v-if="auth.isAdmin" />
+
+    <TelemetrySettings v-if="auth.isAdmin" />
 
     <StepUpDialog
       v-model:open="stepUpOpen"

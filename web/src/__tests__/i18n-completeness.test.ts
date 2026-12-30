@@ -71,6 +71,7 @@ const NOT_KEYS = new Set<string>([
   "restore.images.check",
   "restore.stack.recreate",
   "restore.stack.check",
+  "restore.test",
   "stack.stop",
   "stack.start",
   // Phase 2 operation types (lib/migrations.ts, MIGRATION_PARENT_TYPES and MIGRATION_CHILD_TYPES).

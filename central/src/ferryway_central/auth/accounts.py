@@ -73,12 +73,27 @@ async def create_user(
         if password is None:
             raise ValueError("password or password_hash is required")
         check_password(password)
+        password_hash = await passwords.hash_async(password)
+    user = await add_user(db, username=username, role=role, language=language, disabled=disabled)
+    db.add(PasswordCredential(user_id=user.id, hash=password_hash, changed_at=clock.utcnow()))
+    await db.flush()
+    return user
+
+
+async def add_user(
+    db: AsyncSession,
+    *,
+    username: str,
+    role: Role,
+    language: Language = Language.EN,
+    disabled: bool = False,
+) -> User:
+    """A user without a password (flushed): the caller gives them a way to sign in. Same errors
+    as :func:`create_user`."""
+    check_username(username)
     taken = await db.scalar(select(User.id).where(User.username_key == User.key_for(username)))
     if taken is not None:
         raise AccountError(_TAKEN, status=409, code="username_taken")
-    if password_hash is None:
-        assert password is not None
-        password_hash = await passwords.hash_async(password)
     user = User(
         username=username,
         role=role.value,
@@ -92,9 +107,12 @@ async def create_user(
             await db.flush()
     except IntegrityError:
         raise AccountError(_TAKEN, status=409, code="username_taken") from None
-    db.add(PasswordCredential(user_id=user.id, hash=password_hash, changed_at=clock.utcnow()))
-    await db.flush()
     return user
+
+
+async def with_password(db: AsyncSession) -> set[UUID]:
+    """Users who can sign in with a password; the others only with their external account."""
+    return set(await db.scalars(select(PasswordCredential.user_id)))
 
 
 async def set_password_hash(db: AsyncSession, user_id: UUID, new_hash: str) -> None:

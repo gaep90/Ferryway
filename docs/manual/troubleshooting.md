@@ -102,7 +102,8 @@ The reason of a failed backup is on its operation page under **What happened**. 
 
 | Symptom | Likely cause and what to do |
 | --- | --- |
-| A message is **Not delivered** | The channel shows its last failure: timeout, unreachable, certificate not trusted, redirect, refused by Telegram, or an HTTP status |
+| A message is **Not delivered** | The channel shows its last failure: timeout, unreachable, certificate not trusted, redirect, refused by Telegram or by the mail server, or an HTTP status |
+| The mail server does not offer STARTTLS | Choose **TLS** with port 465, or the port your provider gives for STARTTLS (usually 587) |
 | Telegram refuses messages | Check the bot token and the chat ID |
 | Links missing in messages | Set **Web address of Ferryway** in the channels tab |
 

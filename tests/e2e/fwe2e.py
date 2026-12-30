@@ -445,11 +445,12 @@ class Stack:
     def report_central(self) -> None:
         """What the central logged about itself, also when every check passed: a transaction
         that gave up, a migration's checks started again, an error with its first own line."""
+        shown = sh("docker", "logs", "-t", self.container("app"), check=False)
         words = ("write transaction", "running them again", "trying again", " failed", "Error:")
         lines = [
             line[:300]
-            for line in self.logs(self.container("app")).splitlines()
-            if any(w in line for w in words) and not line.startswith(" ")
+            for line in (shown.stdout + shown.stderr).splitlines()
+            if any(w in line for w in words) and not line.partition(" ")[2].startswith(" ")
         ]
         log(f"the central's own log: {len(lines)} lines to look at")
         for line in lines[-40:]:

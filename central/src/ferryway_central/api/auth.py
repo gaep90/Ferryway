@@ -7,10 +7,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, model_validator
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit, clock
 from ferryway_central.api.schemas import Code, Input, MeOut, OverviewPrefs, Secret, Username
-from ferryway_central.auth import accounts, flow, lockout, mfa, sessions
+from ferryway_central.auth import accounts, flow, lockout, mfa, oidc, sessions
 from ferryway_central.auth.accounts import AccountError
 from ferryway_central.auth.deps import (
     CurrentContext,
@@ -32,6 +33,15 @@ router = APIRouter(prefix="/auth", tags=["auth"], dependencies=[Depends(require_
 
 Keys = Annotated[KeySet, Depends(get_keys)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+async def _me(db: AsyncSession, user: User) -> MeOut:
+    return MeOut.of(
+        user,
+        mfa_enrolled=await mfa.is_enrolled(db, user.id),
+        oidc_linked=user.id in await oidc.linked_users(db),
+        has_password=await flow.password_hash(db, user.id) is not None,
+    )
 
 
 class LoginIn(Input):
@@ -109,7 +119,7 @@ async def complete_mfa(
             user_agent=request.headers.get("user-agent"),
         )
     sessions.set_cookie(response, done.token, secure=settings.cookie_secure)
-    return MfaOut(user=MeOut.of(done.user, mfa_enrolled=True), recovery_codes=done.recovery_codes)
+    return MfaOut(user=await _me(db, done.user), recovery_codes=done.recovery_codes)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -130,7 +140,7 @@ async def logout(
 
 @router.get("/me")
 async def me(user: CurrentUser, db: Db) -> MeOut:
-    return MeOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
+    return await _me(db, user)
 
 
 class MeIn(Input):
@@ -163,7 +173,7 @@ async def update_me(body: MeIn, request: Request, user: CurrentUser, db: Db) -> 
             detail={"language": body.language.value},
         )
     await db.commit()
-    return MeOut.of(user, mfa_enrolled=await mfa.is_enrolled(db, user.id))
+    return await _me(db, user)
 
 
 class PasswordIn(Input):
