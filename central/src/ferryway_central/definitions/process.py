@@ -310,8 +310,9 @@ async def _edge_stack(
     except PortainerError as err:
         log.warning("Edge Stack of %s could not be read: %s", snap.stack_id, err)
         before = (snap.previous or {}).get("compose")
-        same = isinstance(before, dict) and before.get("working_dir") == compose["working_dir"]
-        return before if same and before.get("files") else None
+        if not isinstance(before, dict) or before.get("working_dir") != compose["working_dir"]:
+            return None
+        return before if before.get("files") else None
     content = text.encode("utf-8")
     if len(content) > MAX_FILE:
         return None
