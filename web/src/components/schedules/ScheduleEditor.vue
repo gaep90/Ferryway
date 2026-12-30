@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { ArrowDown, ArrowUp, Trash2 } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { stacksApi } from "@/api/endpoints";
-import { type PreviewRun, type ScheduleDetail, schedulesApi, type SchedulePatch } from "@/api/schedules";
-import type { StackSummary } from "@/api/types";
+import { type Destination, destinationsApi } from "@/api/destinations";
+import { type Candidate, type PreviewRun, type ScheduleDetail, schedulesApi, type SchedulePatch } from "@/api/schedules";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiDialog from "@/components/ui/UiDialog.vue";
 import UiInput from "@/components/ui/UiInput.vue";
 import { useLocale } from "@/i18n";
-import { ALL_DAYS, dayName, formatInZone, isTime, scheduleErrorKey, timeZones, WORK_DAYS } from "@/lib/schedules";
+import { ALL_DAYS, dayName, formatInZone, isTime, nodeScope, scheduleErrorKey, type Scope, scopeBody, scopeOf, timeZones, WORK_DAYS } from "@/lib/schedules";
+import ScheduleScope from "./ScheduleScope.vue";
 
 /** Create or edit a round: time, days, zone, stacks in order, write-only heartbeat addresses. */
 const open = defineModel<boolean>("open", { required: true });
@@ -27,9 +26,10 @@ const days = ref<number[]>([...ALL_DAYS]);
 const zone = ref("");
 const zoneFilter = ref("");
 const enabled = ref(true);
-const order = ref<string[]>([]);
-const pick = ref("");
-const stacks = ref<StackSummary[]>([]);
+const scope = ref<Scope>(scopeOf(null));
+const candidates = ref<Candidate[]>([]);
+const destinations = ref<Destination[]>([]);
+const ready = ref(false);
 const ping = ref<Record<"success" | "failure", { mode: PingMode; value: string }>>({
   success: { mode: "replace", value: "" },
   failure: { mode: "replace", value: "" },
@@ -46,8 +46,7 @@ function reset() {
   zone.value = s?.time_zone ?? props.installationZone;
   zoneFilter.value = "";
   enabled.value = s?.enabled ?? true;
-  order.value = s ? s.items.map((i) => i.stack_id) : [];
-  pick.value = "";
+  scope.value = scopeOf(s);
   ping.value = {
     success: { mode: s?.ping_success_set ? "keep" : "replace", value: "" },
     failure: { mode: s?.ping_failure_set ? "keep" : "replace", value: "" },
@@ -60,8 +59,11 @@ watch(
   async (now) => {
     if (!now) return;
     reset();
+    ready.value = false;
     try {
-      stacks.value = (await stacksApi.list()).filter((s) => s.status === "present" || order.value.includes(s.id));
+      [candidates.value, destinations.value] = await Promise.all([schedulesApi.candidates(), destinationsApi.list()]);
+      ready.value = true;
+      if (!props.schedule) proposeNode();
     } catch (err) {
       error.value = t(scheduleErrorKey(err));
     }
@@ -69,38 +71,12 @@ watch(
   { immediate: true },
 );
 
-const byId = computed(() => new Map(stacks.value.map((s) => [s.id, s])));
-const itemsById = computed(() => new Map((props.schedule?.items ?? []).map((i) => [i.stack_id, i])));
-function stackName(id: string): string {
-  return byId.value.get(id)?.name ?? itemsById.value.get(id)?.stack_name ?? id;
-}
-function nodeName(id: string): string {
-  return byId.value.get(id)?.node_name ?? itemsById.value.get(id)?.node_name ?? "";
-}
-
-/** Stacks not in the round yet, grouped by node for the picker. */
-const groups = computed(() => {
-  const out = new Map<string, StackSummary[]>();
-  for (const s of stacks.value) {
-    if (order.value.includes(s.id)) continue;
-    const node = s.node_name ?? s.node_id;
-    out.set(node, [...(out.get(node) ?? []), s]);
-  }
-  return [...out.entries()].sort(([a], [b]) => a.localeCompare(b));
-});
-
-function add() {
-  if (pick.value && !order.value.includes(pick.value)) order.value = [...order.value, pick.value];
-  pick.value = "";
-}
-function move(index: number, delta: number) {
-  const next = [...order.value];
-  const [item] = next.splice(index, 1);
-  next.splice(index + delta, 0, item!);
-  order.value = next;
-}
-function remove(index: number) {
-  order.value = order.value.filter((_, i) => i !== index);
+/** A new schedule starts from everything: the whole node, on the only destination. */
+function proposeNode() {
+  const first = candidates.value[0];
+  if (!first) return;
+  scope.value = nodeScope(first.node_id, candidates.value, destinations.value);
+  if (!name.value) name.value = first.node_name;
 }
 
 function toggleDay(day: number) {
@@ -185,7 +161,7 @@ async function save() {
         weekdays: days.value,
         time_zone: zone.value || null,
         enabled: enabled.value,
-        stack_ids: order.value,
+        ...scopeBody(scope.value),
         ping_success_url: pingValue("success") ?? null,
         ping_failure_url: pingValue("failure") ?? null,
       });
@@ -202,11 +178,11 @@ async function save() {
         if (kind === "success") patch.ping_success_url = value;
         else patch.ping_failure_url = value;
       }
-      const itemsChanged = order.value.join() !== s.items.map((i) => i.stack_id).join();
+      const itemsChanged = JSON.stringify(scopeBody(scope.value)) !== JSON.stringify(scopeBody(scopeOf(s)));
       // Disabling first lets an emptied round save; filling first lets an empty one be enabled.
-      if (itemsChanged && enabled.value) await schedulesApi.setItems(s.id, order.value);
+      if (itemsChanged && enabled.value) await schedulesApi.setItems(s.id, scopeBody(scope.value));
       result = Object.keys(patch).length ? await schedulesApi.update(s.id, patch) : await schedulesApi.get(s.id);
-      if (itemsChanged && !enabled.value) result = await schedulesApi.setItems(s.id, order.value);
+      if (itemsChanged && !enabled.value) result = await schedulesApi.setItems(s.id, scopeBody(scope.value));
     }
     emit("saved", result);
     open.value = false;
@@ -296,52 +272,7 @@ async function save() {
         </ul>
       </section>
 
-      <section class="space-y-2" aria-labelledby="editor-stacks-title">
-        <h3 id="editor-stacks-title" class="text-sm font-medium">{{ t("schedules.editor.stacks") }}</h3>
-        <p class="text-sm text-muted-foreground">{{ t("schedules.editor.stacksHint") }}</p>
-        <p v-if="!order.length" class="text-sm text-muted-foreground" data-testid="editor-no-stacks">
-          {{ t("schedules.editor.noStacks") }}
-        </p>
-        <ol v-else class="divide-y divide-border rounded-lg border border-border" data-testid="editor-order">
-          <li v-for="(id, index) in order" :key="id" class="flex items-center gap-2 px-3 py-1.5 text-sm" :data-testid="`editor-item-${index}`">
-            <span class="w-6 text-muted-foreground">{{ index + 1 }}.</span>
-            <span class="font-medium">{{ stackName(id) }}</span>
-            <span class="text-muted-foreground">{{ t("schedules.editor.node", { node: nodeName(id) }) }}</span>
-            <span class="ml-auto flex gap-1">
-              <UiButton size="sm" variant="ghost" :disabled="index === 0" :aria-label="t('schedules.editor.up', { name: stackName(id) })" @click="move(index, -1)">
-                <ArrowUp class="size-4" aria-hidden="true" />
-              </UiButton>
-              <UiButton
-                size="sm"
-                variant="ghost"
-                :disabled="index === order.length - 1"
-                :aria-label="t('schedules.editor.down', { name: stackName(id) })"
-                :data-testid="`editor-down-${index}`"
-                @click="move(index, 1)"
-              >
-                <ArrowDown class="size-4" aria-hidden="true" />
-              </UiButton>
-              <UiButton size="sm" variant="ghost" :aria-label="t('schedules.editor.remove', { name: stackName(id) })" @click="remove(index)">
-                <Trash2 class="size-4" aria-hidden="true" />
-              </UiButton>
-            </span>
-          </li>
-        </ol>
-        <div class="flex gap-2">
-          <select
-            v-model="pick"
-            :aria-label="t('schedules.editor.addStack')"
-            class="min-w-0 flex-1 rounded-lg border border-input bg-card px-3 py-2 text-sm"
-            data-testid="editor-pick"
-          >
-            <option value="">{{ t("schedules.editor.addStackPlaceholder") }}</option>
-            <optgroup v-for="[node, list] in groups" :key="node" :label="t('schedules.editor.node', { node })">
-              <option v-for="s in list" :key="s.id" :value="s.id">{{ s.name }}</option>
-            </optgroup>
-          </select>
-          <UiButton variant="secondary" :disabled="!pick" data-testid="editor-add" @click="add">{{ t("schedules.editor.addStack") }}</UiButton>
-        </div>
-      </section>
+      <ScheduleScope v-if="ready" v-model="scope" :schedule="schedule" :candidates="candidates" :destinations="destinations" />
 
       <section class="space-y-3" aria-labelledby="editor-ping-title">
         <h3 id="editor-ping-title" class="text-sm font-medium">{{ t("schedules.editor.pingTitle") }}</h3>

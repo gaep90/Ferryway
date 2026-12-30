@@ -1,6 +1,7 @@
 import type { Component } from "vue";
 import { ApiError } from "@/api/client";
-import type { RunStatus } from "@/api/schedules";
+import type { Destination } from "@/api/destinations";
+import type { Candidate, RunStatus, ScheduleDetail, ScopeInput } from "@/api/schedules";
 import { isKnownReason, stateLook, type Tone } from "@/lib/activity";
 import { errorKey } from "@/lib/errors";
 
@@ -48,6 +49,11 @@ export const SCHEDULE_ERRORS = [
   "duplicate_stack",
   "too_many_stacks",
   "empty_schedule",
+  "destination_required",
+  "destination_disabled",
+  "unknown_destination",
+  "unknown_node",
+  "confirm_stacks",
   "schedule_deleted",
   "run_in_progress",
   "recovery_hold",
@@ -149,4 +155,50 @@ export function runLook(status: RunStatus | string): { tone: Tone; icon: Compone
 /** Valid `HH:MM` (24 hours, ASCII digits), the central's rule. */
 export function isTime(value: string): boolean {
   return /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value);
+}
+
+/** What the editor holds about the stacks and the destination of a schedule. */
+export interface Scope {
+  whole: boolean;
+  nodeId: string;
+  /** Empty: the destination of each stack. */
+  destinationId: string;
+  order: string[];
+  /** Whole node: the stacks left out. */
+  excluded: string[];
+}
+
+export function scopeOf(s: ScheduleDetail | null): Scope {
+  return {
+    whole: Boolean(s?.node_id),
+    nodeId: s?.node_id ?? "",
+    destinationId: s?.destination_id ?? "",
+    order: s ? s.items.map((i) => i.stack_id) : [],
+    excluded: (s?.excluded ?? []).map((e) => e.stack_id),
+  };
+}
+
+/** Every stack of the node, on the only destination when there is one. Portainer and reverse
+ * proxies start out: ticking one is the yes the central asks for. */
+export function nodeScope(nodeId: string, candidates: Candidate[], destinations: Destination[], destinationId = ""): Scope {
+  const mine = candidates.filter((c) => c.node_id === nodeId);
+  const usable = destinations.filter((d) => d.enabled);
+  return {
+    whole: true,
+    nodeId,
+    destinationId: destinationId || (usable.length === 1 ? usable[0]!.id : ""),
+    order: mine.filter((c) => !c.critical).map((c) => c.stack_id),
+    excluded: mine.filter((c) => c.critical).map((c) => c.stack_id),
+  };
+}
+
+export function scopeBody(s: Scope): ScopeInput {
+  return {
+    stack_ids: s.order,
+    node_id: s.whole ? s.nodeId : null,
+    destination_id: s.destinationId || null,
+    excluded_stack_ids: s.whole ? s.excluded : [],
+    // The editor shows why a stack is critical next to its tick: a ticked one is a yes.
+    confirmed_stack_ids: s.whole ? s.order : [],
+  };
 }

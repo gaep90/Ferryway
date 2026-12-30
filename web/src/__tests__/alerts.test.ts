@@ -108,6 +108,8 @@ const WEBHOOK: AlertChannel = {
 
 const EVENTS = [
   { id: "node_unreachable", severity: "high", kind: "lasting" },
+  { id: "stack_needs_choice", severity: "medium", kind: "one_shot" },
+  { id: "stack_scheduled", severity: "info", kind: "one_shot" },
   { id: "round_summary", severity: "info", kind: "one_shot" },
 ];
 
@@ -153,7 +155,7 @@ describe("alert catalog for the central", () => {
     const exported = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
     const expected = Object.fromEntries(
       SUPPORTED_LOCALES.map((l) => {
-        const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons, restoreTestReasons, secondCopyReasons, agentUpdateReasons } = messages[l]!.alerts;
+        const { events, severities, message, catalogReasons, checkReasons, restoreReasons, migrationReasons, portainerBackupReasons, restoreTestReasons, secondCopyReasons, agentUpdateReasons, stackChoiceReasons } = messages[l]!.alerts;
         return [
           l,
           {
@@ -168,7 +170,7 @@ describe("alert catalog for the central", () => {
               migration: migrationReasons,
               portainer: portainerBackupReasons,
               restore_test: restoreTestReasons,
-              second_copy: secondCopyReasons, agent_update: agentUpdateReasons,
+              second_copy: secondCopyReasons, agent_update: agentUpdateReasons, stack_choice: stackChoiceReasons,
             },
           },
         ];
@@ -394,7 +396,9 @@ describe("channels", () => {
     await wrapper.get('[data-testid="events-pick"]').setValue(true);
     // Picking starts from every event; the user unticks the ones not wanted.
     expect((wrapper.get('[data-testid="event-node_unreachable"]').element as HTMLInputElement).checked).toBe(true);
-    await wrapper.get('[data-testid="event-round_summary"]').setValue(false);
+    for (const e of ["round_summary", "stack_needs_choice", "stack_scheduled"]) {
+      await wrapper.get(`[data-testid="event-${e}"]`).setValue(false);
+    }
     wrapper.get('[data-testid="channel-form"]').element.dispatchEvent(new Event("submit"));
     await flushPromises();
     const [call] = api.find("POST", "/alerts/channels");

@@ -58,9 +58,11 @@
     "round_skipped",
     "round_summary",
     "second_copy_failed",
+    "stack_needs_choice",
     "stack_not_restarted",
     "stack_running_on_left_node",
     "stack_running_on_two_nodes",
+    "stack_scheduled",
     "stack_skipped_node_unreachable",
     "unknown_copy"
   ],
@@ -171,6 +173,7 @@
     "destination_disabled",
     "destination_has_copies",
     "destination_has_repositories",
+    "destination_has_schedules",
     "destination_has_stacks",
     "destination_in_use",
     "destination_not_disabled",
@@ -381,6 +384,9 @@
     "unconfirmed"
   ],
   "api_errors_schedules": [
+    "confirm_stacks",
+    "destination_disabled",
+    "destination_required",
     "duplicate_stack",
     "empty_schedule",
     "finished",
@@ -396,6 +402,8 @@
     "schedule_deleted",
     "too_many_stacks",
     "unavailable",
+    "unknown_destination",
+    "unknown_node",
     "unknown_stack",
     "unknown_time_zone"
   ],

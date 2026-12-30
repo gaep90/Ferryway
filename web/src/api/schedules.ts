@@ -32,6 +32,12 @@ export interface ScheduleSummary {
   weekdays: number[];
   time_zone: string;
   item_count: number;
+  /** Set when the schedule covers a whole node. */
+  node_id?: string | null;
+  node_name?: string | null;
+  /** Set when every copy goes to one destination instead of the one of each stack. */
+  destination_id?: string | null;
+  destination_name?: string | null;
   next_run_at: string | null;
   next_run_local: string | null;
   last_run: LastRun | null;
@@ -74,23 +80,43 @@ export interface ScheduleWarning {
 
 export interface ScheduleDetail extends ScheduleSummary {
   items: ScheduleItem[];
+  excluded?: { stack_id: string; stack_name: string; reason: "chosen" | "confirm" }[];
   next_runs: PreviewRun[];
   warnings: ScheduleWarning[];
 }
 
-export interface ScheduleInput {
+/** A stack a schedule can hold. */
+export interface Candidate {
+  stack_id: string;
+  stack_name: string;
+  node_id: string;
+  node_name: string;
+  destination_id: string | null;
+  destination_name: string | null;
+  /** Stopping it cuts other things off. */
+  critical: "portainer" | "proxy" | null;
+}
+
+export interface ScopeInput {
+  stack_ids: string[];
+  node_id: string | null;
+  destination_id: string | null;
+  excluded_stack_ids: string[];
+  confirmed_stack_ids: string[];
+}
+
+export interface ScheduleInput extends ScopeInput {
   name: string;
   time: string;
   weekdays: number[];
   time_zone?: string | null;
   enabled: boolean;
-  stack_ids: string[];
   ping_success_url?: string | null;
   ping_failure_url?: string | null;
 }
 
 /** Omitted keeps a value; for the ping URLs `null` removes the stored one. */
-export type SchedulePatch = Partial<Omit<ScheduleInput, "stack_ids">>;
+export type SchedulePatch = Partial<Omit<ScheduleInput, keyof ScopeInput>>;
 
 export interface ScheduleRun {
   id: string;
@@ -181,8 +207,8 @@ export const schedulesApi = {
   get: (id: string, opts: Bg = {}) => request<ScheduleDetail>("GET", `/schedules/${enc(id)}`, { background: opts.background }),
   create: (body: ScheduleInput) => request<ScheduleDetail>("POST", "/schedules", { body }),
   update: (id: string, body: SchedulePatch) => request<ScheduleDetail>("PATCH", `/schedules/${enc(id)}`, { body }),
-  setItems: (id: string, stackIds: string[]) =>
-    request<ScheduleDetail>("PUT", `/schedules/${enc(id)}/items`, { body: { stack_ids: stackIds } }),
+  setItems: (id: string, body: ScopeInput) => request<ScheduleDetail>("PUT", `/schedules/${enc(id)}/items`, { body }),
+  candidates: () => request<Candidate[]>("GET", "/schedules/candidates"),
   remove: (id: string, name: string) => request<{ id: string; name: string }>("DELETE", `/schedules/${enc(id)}`, { body: { name } }),
   /** Next runs for the editor. Repeated `weekdays` parameters, as FastAPI reads a list. */
   preview: (time: string, weekdays: number[], timeZone: string | null) => {

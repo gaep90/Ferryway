@@ -145,7 +145,9 @@ async function runNow() {
               <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-primary hover:underline">
                 {{ r.name }}
               </RouterLink>
-              <span class="block text-xs text-muted-foreground">{{ t("schedules.stacksCount", { n: r.item_count }) }}</span>
+              <span class="block text-xs text-muted-foreground">{{
+                r.node_name ? t("schedules.scope.wholeNode", { node: r.node_name }) : t("schedules.stacksCount", { n: r.item_count })
+              }}</span>
             </td>
             <td class="px-4 py-2.5" data-testid="schedule-when">{{ whenText(r) }}</td>
             <td class="px-4 py-2.5" data-testid="schedule-next">

@@ -106,6 +106,16 @@
         "title": "Repeated failed sign-ins: user {user} is locked for a few minutes",
         "resolved": "User {user} signed in successfully"
       },
+      "stack_scheduled": {
+        "name": "New stack added to a schedule",
+        "title": "Stack {stack} is new on node {node}: added to schedule {schedule}",
+        "resolved": "Stack {stack} is new on node {node}: added to schedule {schedule}"
+      },
+      "stack_needs_choice": {
+        "name": "New stack to confirm",
+        "title": "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose",
+        "resolved": "Stack {stack} is new on node {node} and stays out of schedule {schedule} until you choose"
+      },
       "agent_outdated": {
         "name": "Agent needs an update",
         "title": "The agent on node {node} needs an update (version {version})",
@@ -375,6 +385,10 @@
         "outcome_lost": "The outcome of the update is unknown: the node did not answer any more.",
         "agent_outdated": "This agent cannot update itself yet. Update it by hand once.",
         "not_begun": "The update did not begin. See the operation's log."
+      },
+      "stack_choice": {
+        "portainer": "This is Portainer: it does not answer while it is copied.",
+        "proxy": "It answers on ports 80 or 443: sites that pass through it do not answer while it is copied."
       }
     }
   },
@@ -484,6 +498,16 @@
         "name": "Accessi falliti ripetuti",
         "title": "Accessi falliti ripetuti: l'utente {user} è bloccato per qualche minuto",
         "resolved": "L'utente {user} ha eseguito l'accesso correttamente"
+      },
+      "stack_scheduled": {
+        "name": "Stack nuovo aggiunto a una pianificazione",
+        "title": "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}",
+        "resolved": "Lo stack {stack} è nuovo sul nodo {node}: aggiunto alla pianificazione {schedule}"
+      },
+      "stack_needs_choice": {
+        "name": "Stack nuovo da confermare",
+        "title": "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli",
+        "resolved": "Lo stack {stack} è nuovo sul nodo {node} e resta fuori dalla pianificazione {schedule} finché non scegli"
       },
       "agent_outdated": {
         "name": "Agente da aggiornare",
@@ -754,6 +778,10 @@
         "outcome_lost": "Non si sa com'è finito l'aggiornamento: il nodo non ha più risposto.",
         "agent_outdated": "Questo agente non sa ancora aggiornarsi da solo. Aggiornalo a mano una volta.",
         "not_begun": "L'aggiornamento non è cominciato. Guarda il log dell'operazione."
+      },
+      "stack_choice": {
+        "portainer": "È Portainer: mentre si copia, Portainer non risponde.",
+        "proxy": "Risponde sulle porte 80 o 443: mentre si copia, i siti che passano da lì non rispondono."
       }
     }
   }

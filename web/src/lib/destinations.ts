@@ -211,6 +211,7 @@ const CODES: Record<string, string> = {
   destination_in_use: "destinations.errors.inUse",
   destination_has_repositories: "destinations.errors.hasRepositories",
   destination_has_stacks: "destinations.errors.hasStacks",
+  destination_has_schedules: "destinations.errors.hasSchedules",
   name_mismatch: "destinations.errors.nameMismatch",
   stack_has_no_destination: "destinations.errors.stackHasNoDestination",
   repository_busy: "destinations.errors.repositoryBusy",
