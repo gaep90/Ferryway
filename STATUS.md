@@ -61,6 +61,9 @@ Last updated: 2026-12-29
   passed (30 Dec), no "database is locked"; one migration transaction stayed open for 3.1 s, under
   the 5 s limit, cause not found. Upgrade from 0.2.0 and agent update passed on the same code.
 - Owner's go of 30 Dec: phase 3 is merged into `main` and comes out as 0.3.0.
+- **0.3.0 is out (30 Dec):** CI green on 2acda05, tag `v0.3.0`, images for amd64 and arm64. The
+  published images were pulled and started from scratch on amd64 (central healthy, setup code
+  given, agent reports 0.3.0); arm64 only built. Next: the owner's first instance.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
