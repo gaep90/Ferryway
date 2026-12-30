@@ -22,6 +22,7 @@ from ferryway_central.db.models_schedules import (
     ScheduleItem,
     ScheduleRun,
     ScheduleRunItem,
+    ScheduleScope,
 )
 from ferryway_central.schedule import model as sm
 from ferryway_central.schedule import service as schedule_service
@@ -898,6 +899,27 @@ async def test_stack_deleted_disables_an_empty_round(env: Env) -> None:
         assert [(i.stack_id, i.position) for i in items] == [(two, 0)]
         entry = await db.scalar(select(AuditEntry).where(AuditEntry.action == "schedule.update"))
         assert entry is not None and entry.detail["change"] == "auto_disabled_empty"
+
+
+async def test_a_whole_node_left_empty_goes_on(env: Env) -> None:
+    """Stacks that come later join by themselves: the schedule stays on, and its run ends."""
+    a = await env.node("node-a")
+    one = await env.stack(a, "a1")
+    rid = await env.round([one])
+    async with env.sessions() as db:
+        db.add(ScheduleScope(schedule_id=rid, node_id=a))
+        await db.commit()
+        await schedule_service.stack_deleted(db, one, env.now)
+        await db.commit()
+        schedule = await db.get(Schedule, rid)
+        assert schedule is not None and schedule.enabled and schedule.next_run_at is not None
+        env.now = schedule.next_run_at
+    for _ in range(3):
+        await env.tick()
+    async with env.sessions() as db:
+        (run,) = await db.scalars(select(ScheduleRun).where(ScheduleRun.schedule_id == rid))
+        assert run.trigger_kind == "scheduled" and run.finished_at is not None
+        assert run.status == "failed"  # nothing was copied: no success heartbeat
 
 
 async def test_purge_after_180_days(env: Env) -> None:

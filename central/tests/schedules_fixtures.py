@@ -132,6 +132,7 @@ class FakeBackups:
         schedule_id: UUID | None = None,
         retry_of: UUID | None = None,
         queue_deadline: timedelta | None = None,
+        destination_id: UUID | None = None,
     ) -> tuple[UUID, bool]:
         code = self.refuse.get(stack_id)
         if code is not None:
