@@ -1,13 +1,15 @@
 """Schedules of a whole node and with a destination of their own: ``schedule_scopes`` and
 ``schedule_exclusions``. Definitions read through Portainer stop saying "moved": the compose
 file was looked for on the node, where Portainer does not keep it. Nodes outside the network:
-the address they use and what they may send.
+the address they use and what they may send. Destinations of kind ``nfs`` (the CHECK is edited in
+place on SQLite, as in revision 0018).
 
 Revision ID: 0022
 Revises: 0021
 Create Date: 2026-12-30
 """
 
+import re
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -19,7 +21,45 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 
+OLD_KINDS = "kind IN ('local', 'smb', 'sftp', 'ftp', 's3')"
+NEW_KINDS = "kind IN ('local', 'nfs', 'smb', 'sftp', 'ftp', 's3')"
+
+
+def _sqlite_edit_table(table: str, pattern: str, replacement: str) -> None:
+    """Replace ``pattern`` (a regular expression that must match exactly once) in the stored
+    ``CREATE TABLE`` text of ``table`` (SQLite's documented procedure, see the module doc)."""
+    conn = op.get_bind()
+    sql = conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)
+    ).scalar_one()
+    new_sql, count = re.subn(pattern, replacement, sql)
+    if count != 1:
+        raise RuntimeError(f"unexpected schema of table {table}: cannot edit it in place")
+    version = conn.exec_driver_sql("PRAGMA schema_version").scalar_one()
+    conn.exec_driver_sql("PRAGMA writable_schema = ON")
+    try:
+        conn.exec_driver_sql(
+            "UPDATE sqlite_schema SET sql = ? WHERE type = 'table' AND name = ?",
+            (new_sql, table),
+        )
+        conn.exec_driver_sql(f"PRAGMA schema_version = {int(version) + 1}")
+    finally:
+        conn.exec_driver_sql("PRAGMA writable_schema = OFF")
+    check = conn.exec_driver_sql("PRAGMA integrity_check").scalar_one()
+    if check != "ok":
+        raise RuntimeError(f"integrity check failed after editing table {table}")
+
+
+def _replace_kinds(old: str, new: str) -> None:
+    if op.get_bind().dialect.name == "sqlite":
+        _sqlite_edit_table("destinations", re.escape(f"CHECK ({old})"), f"CHECK ({new})")
+    else:
+        op.drop_constraint(op.f("ck_destinations_kind"), "destinations", type_="check")
+        op.create_check_constraint(op.f("ck_destinations_kind"), "destinations", new)
+
+
 def upgrade() -> None:
+    _replace_kinds(OLD_KINDS, NEW_KINDS)
     op.add_column("nodes", sa.Column("remote", sa.Boolean(), nullable=True))
     op.add_column("nodes", sa.Column("upload_limit_mbit", sa.Integer(), nullable=True))
     op.add_column("enrollment_tokens", sa.Column("remote", sa.Boolean(), nullable=True))
@@ -85,6 +125,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Refused while an NFS destination exists: its repositories cannot be left without one.
+    if op.get_bind().scalar(sa.text("SELECT COUNT(*) FROM destinations WHERE kind = 'nfs'")):
+        raise RuntimeError("delete the NFS destinations first")
+    _replace_kinds(NEW_KINDS, OLD_KINDS)
     op.drop_table("schedule_exclusions")
     op.drop_table("schedule_scopes")
     op.drop_column("enrollment_tokens", "remote")

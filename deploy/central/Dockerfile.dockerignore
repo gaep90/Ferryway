@@ -11,6 +11,7 @@
 !central/uv.lock
 !central/src
 !tools/notices/web-licences.mjs
+!tools/nfs
 !deploy/licenses
 !LICENSE
 !THIRD-PARTY-NOTICES.md

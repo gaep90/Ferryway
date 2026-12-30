@@ -70,9 +70,9 @@ of the old one: if both run, both work on the same repositories.
    reachable at the **same address and agent port** the agents used before: the same DNS name
    (point the name at the new machine) or the same IP address. The address and the port come
    back with the catalog, and changing them is not supported in this version.
-2. Make the destination available to the new central as a folder. This version's form opens only
-   a folder mounted in the central's container: for a local or NFS destination, bind it in as in
-   the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
+2. Make the destination available to the new central. An NFS share needs nothing: the form asks
+   for its server and shared folder. For a local destination, bind the folder into the central's
+   container as in the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
    with a tool of your choice and bind the mount point in the same way.
 3. Open the web interface. Enter the setup code printed in the central's log, then choose
    **Restore an existing installation** instead of continuing.

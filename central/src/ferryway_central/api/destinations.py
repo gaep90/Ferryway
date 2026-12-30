@@ -202,7 +202,7 @@ async def _out(
 
 
 class FormIn(Input):
-    kind: Literal["local", "smb", "sftp", "ftp", "s3"]
+    kind: Literal["local", "nfs", "smb", "sftp", "ftp", "s3"]
     root: Root = kinds.DEFAULT_ROOT
     params: dict[str, Any]
     secrets: dict[str, Any] = Field(default_factory=dict)
@@ -346,10 +346,12 @@ def _check_reserved(runtime: Runtime, s: kinds.Settings) -> None:
         )
 
 
-LOCATION_PARAMS = ("path", "share", "bucket")
+LOCATION_PARAMS = ("path", "export", "share", "bucket")
 """Parameters that are part of every repository's path: frozen, like the root folder, while
 repositories exist."""
-CONNECTION_PARAMS = ("host", "port", "user", "domain", "endpoint", "region", "provider")
+CONNECTION_PARAMS = (
+    "host", "port", "user", "domain", "endpoint", "region", "provider", "uid", "gid",
+)  # fmt: skip
 """Parameters that may point at another server or login folder: while repositories exist, a
 change is saved only when a repository still opens there with its stored id."""
 SECRET_BOUND_PARAMS = ("host", "port", "endpoint", "tls", "host_keys", "ca_pem")

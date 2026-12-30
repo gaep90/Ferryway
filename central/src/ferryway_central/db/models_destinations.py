@@ -30,10 +30,10 @@ from ferryway_central.db.models import Base, Entity, _in
 
 
 class DestinationKind(enum.StrEnum):
-    """``local`` is a path inside the central container (an NFS share mounted on the host and
-    bound in is a ``local`` destination too)."""
+    """``local`` is a path inside the central container."""
 
     LOCAL = "local"
+    NFS = "nfs"
     SMB = "smb"
     SFTP = "sftp"
     FTP = "ftp"

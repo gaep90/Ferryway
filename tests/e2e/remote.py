@@ -152,9 +152,16 @@ def test_remote(ctx: Ctx) -> None:
         wait_for("the node connected again", lambda: node()["connected"], 120)
         wait_for("the stack running", lambda: running(c), 60)
 
+        c.docker(
+            "exec", f"{BAPP}-db-1", "sh", "-c",
+            f"head -c {DATA_MIB}m /dev/urandom > /var/lib/db/more.bin",
+        )  # fmt: skip
         t0 = time.monotonic()
         op = wait_final(ctx, back_up(ctx, KEY), 600)
-        assert op["state"] in ("success", "warning"), json.dumps(op)[:2000]
+        assert op["state"] == "succeeded", json.dumps(op)[:2000]
+        hot = next(step["duration_s"] for step in op["steps"] if step["name"] == "hot")
+        least = DATA_MIB * 1024 * 1024 * 8 / (LIMIT_MBIT * 1_000_000)
+        assert hot > least * 0.8, f"{DATA_MIB} MiB sent in {hot:.0f}s: over the limit"
         log(f"RM2: backed up through 443 in {time.monotonic() - t0:.0f}s, {op['state']}")
         assert running(c)
 

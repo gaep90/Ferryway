@@ -11,7 +11,8 @@ Everyone sees the **Destinations** page; only administrators add or change desti
 
 | Kind | What you enter | Notes |
 | --- | --- | --- |
-| **Local folder or NFS** | Path in the central container | The folder must be bound into the `app` container first ([installation guide](../install.md#local-folders-and-nfs-shares-as-destinations)). For NFS, mount the share on the host and bind the mount point |
+| **Local folder** | Path in the central container | The folder must be bound into the `app` container first ([installation guide](../install.md#local-folders-as-destinations)) |
+| **NFS share** | Server, shared folder as the server names it (`/volume1/backup`); optional user and group ID | Nothing to mount, see [below](#nfs-shares) |
 | **SMB share** | Server, port (default 445), user, optional domain, share, password | |
 | **SFTP** | Server, port (default 22), user, password or private key (PEM or OpenSSH format, without passphrase) | The server's host key must be confirmed (see below) |
 | **FTP / FTPS** | Server, port (default 21, or 990 for implicit FTPS), user, password, encryption | **FTPS, explicit** is the default and the recommended choice. Optional: your own certificate authority, "TLS 1.2 only" |
@@ -24,6 +25,21 @@ Plain transports are possible but marked: **Plain FTP, no encryption** and an S3
 `http://` send the password or keys and the backup data in clear over the network. The data is
 still encrypted by restic, but the credentials are not. Use them only on a network you fully
 trust.
+
+## NFS shares
+
+The central speaks NFS by itself (version 3, or 4 when the server offers only that): the share is
+not mounted on the host, and the container needs no extra privilege. On the NAS:
+
+- allow **read and write** to the IP address of the host the central runs on;
+- the files are written as user and group `10001`. Either map all users to one that can write
+  (on Synology, *Squash: Map all users to admin*), or make `10001` the owner of the folder, or
+  enter the owner's user and group ID in the form;
+- if the connection is still refused, allow connections from non-privileged ports (`insecure` in
+  a Linux `/etc/exports`).
+
+NFS has no password and no encryption: the server trusts the IP address. The backups themselves
+are encrypted by restic. Kerberos is not supported.
 
 ## Add a destination
 

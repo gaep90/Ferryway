@@ -477,6 +477,28 @@ cmd_py_test_data() {
   cmd_py_test tests/test_data_path.py "$@"
 }
 
+# NFS destinations against a real server (tests/nfs): builds the central image and a small emulated
+# machine with Debian's kernel server. Everything is named fw-nfs-<id> and removed at the end.
+cmd_nfs_test() {
+  local id i
+  id="fw-nfs-$$-$RANDOM"
+  # shellcheck disable=SC2064
+  trap "docker rm -f $id-server >/dev/null 2>&1 || true; docker network rm $id >/dev/null 2>&1 || true; docker rmi -f $id-server $id-central >/dev/null 2>&1 || true" EXIT
+  docker build -q -f deploy/central/Dockerfile -t "$id-central" . >/dev/null
+  docker build -q -t "$id-server" tests/nfs >/dev/null
+  docker network create "$id" >/dev/null
+  docker run -d --name "$id-server" --network "$id" --network-alias nas.example.test "$id-server" >/dev/null
+  for i in $(seq 1 120); do
+    docker logs "$id-server" 2>&1 | grep -q NFS-READY && break
+    [ "$i" = 120 ] && { echo "the NFS server did not start" >&2; docker logs "$id-server" 2>&1 | tail -20 >&2; return 1; }
+    sleep 1
+  done
+  sleep 11 # the grace period of NFS 4
+  docker run --rm --network "$id" --read-only --tmpfs /tmp:size=500m --cap-drop ALL \
+    --security-opt no-new-privileges:true -v "$ROOT/tests/nfs/check.py:/check.py:ro" \
+    "$id-central" python /check.py nas.example.test "$@"
+}
+
 # Backup integration test (agent/internal/backup/integration_test.go): real Docker, restic 0.20.0
 # and an append-only "rclone serve restic" repository; no image is built. Every Docker object is
 # named fw-bit-* and removed at the end, also on failure.
@@ -616,7 +638,7 @@ cmd_ui_codes() { py "uv sync --frozen --extra dev -q && uv run --frozen python -
 # licence texts of deploy/licenses/. Committed; central/tests/test_third_party_notices.py (and
 # ./dev notices-check) fails when it is stale.
 cmd_notices() {
-  for m in $GO_MODULES; do go_ "cd $m && go mod download"; done
+  for m in $GO_MODULES tools/nfs; do go_ "cd $m && go mod download"; done
   py "uv sync --frozen --extra dev -q && uv run --frozen python ../tools/notices/notices.py --go-modcache /src/.cache/go-mod"
 }
 # The Go modules inside the pinned restic, rclone and Compose programs, both architectures, with

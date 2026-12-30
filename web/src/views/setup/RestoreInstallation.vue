@@ -19,10 +19,14 @@ const { t, locale } = useI18n();
 // The master key stays in this component only and is wiped when it is left or the restore ends.
 const masterKey = ref("");
 const showKey = ref(false);
-const FORM_KINDS = ["local"];
+const FORM_KINDS = ["local", "nfs"];
 const kinds = ref<string[]>(["local"]);
 const kind = ref("local");
 const path = ref("");
+const host = ref("");
+const hostError = ref("");
+const uid = ref("");
+const gid = ref("");
 const root = ref("ferryway");
 const busy = ref(false);
 const error = ref("");
@@ -32,14 +36,13 @@ const found = ref<RestoreCatalogInfo | null>(null);
 const report = ref<RecoveryReport | null>(null);
 
 const kindOptions = computed(() =>
-  kinds.value.map((k) => ({ value: k, label: k === "local" ? t("recovery.kindLocal") : k })),
+  kinds.value.map((k) => ({ value: k, label: k === "local" ? t("recovery.kindLocal") : t(`destinations.kinds.${k}`) })),
 );
 
 onMounted(async () => {
   try {
     const answer = await recoveryApi.kinds();
-    // Only the kinds this form has fields for (a folder path): the stage 5 kinds reached
-    // through rclone (SMB, SFTP, FTP, S3) need their own fields here first.
+    // Only the kinds this form has fields for: SMB, SFTP, FTP and S3 need their own fields here first.
     const usable = answer.kinds.filter((k) => FORM_KINDS.includes(k));
     if (usable.length) kinds.value = usable;
   } catch {
@@ -51,7 +54,11 @@ onBeforeUnmount(() => {
 });
 
 function destination(): RestoreDestination {
-  return { kind: kind.value, params: { path: path.value.trim() }, root: root.value.trim() || "ferryway" };
+  const folder = path.value.trim();
+  const params: Record<string, string | number> = kind.value === "nfs" ? { host: host.value.trim(), export: folder } : { path: folder };
+  if (kind.value === "nfs" && /^\d+$/.test(uid.value.trim())) params.uid = Number(uid.value);
+  if (kind.value === "nfs" && /^\d+$/.test(gid.value.trim())) params.gid = Number(gid.value);
+  return { kind: kind.value, params, root: root.value.trim() || "ferryway" };
 }
 
 function fail(err: unknown) {
@@ -66,7 +73,8 @@ function fail(err: unknown) {
 function check(): boolean {
   keyError.value = masterKey.value.replace(/[\s-]/g, "").length === 52 ? "" : t("recovery.keyLength");
   pathError.value = path.value.trim().startsWith("/") ? "" : t("recovery.pathAbsolute");
-  return !keyError.value && !pathError.value;
+  hostError.value = kind.value === "nfs" && !host.value.trim() ? t("destinations.errors.required") : "";
+  return !keyError.value && !pathError.value && !hostError.value;
 }
 
 async function inspect() {
@@ -168,16 +176,24 @@ function differenceText(kindName: string): string {
         </button>
       </div>
       <UiSelect v-model="kind" :label="t('recovery.kind')" :options="kindOptions" data-testid="restore-kind" />
+      <UiInput v-if="kind === 'nfs'" v-model="host" :label="t('destinations.form.host')" :error="hostError" spellcheck="false" data-testid="restore-host" />
       <UiInput
         v-model="path"
-        :label="t('recovery.path')"
-        :hint="t('recovery.pathHint')"
+        :label="kind === 'nfs' ? t('destinations.form.export') : t('recovery.path')"
+        :hint="kind === 'nfs' ? t('destinations.form.exportHint') : t('recovery.pathHint')"
         :error="pathError"
         autocomplete="off"
         spellcheck="false"
-        placeholder="/mnt/backup"
+        :placeholder="kind === 'nfs' ? '/volume1/backup' : '/mnt/backup'"
         data-testid="restore-path"
       />
+      <details v-if="kind === 'nfs'" class="text-sm">
+        <summary class="cursor-pointer font-medium">{{ t("destinations.form.nfsAdvanced") }}</summary>
+        <div class="mt-2 grid gap-3 sm:grid-cols-2">
+          <UiInput v-model="uid" :label="t('destinations.form.uid')" inputmode="numeric" />
+          <UiInput v-model="gid" :label="t('destinations.form.gid')" inputmode="numeric" />
+        </div>
+      </details>
       <UiInput v-model="root" :label="t('recovery.root')" :hint="t('recovery.rootHint')" autocomplete="off" spellcheck="false" data-testid="restore-root" />
       <UiAlert v-if="error" variant="error" data-testid="restore-error">{{ error }}</UiAlert>
       <div class="flex flex-wrap gap-2">

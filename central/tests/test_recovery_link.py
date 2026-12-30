@@ -57,7 +57,7 @@ def smb_form() -> dict[str, Any]:
 
 
 def test_kinds_and_catalog_targets(env: Env) -> None:
-    assert set(locations.kinds()) >= {"local", "smb", "sftp", "ftp", "s3"}
+    assert set(locations.kinds()) >= {"local", "nfs", "smb", "sftp", "ftp", "s3"}
     local = create_destination(env, local_form(env.work / "nas"))
     smb = create_destination(env, smb_form())
 

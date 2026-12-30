@@ -178,8 +178,8 @@ services:
     environment:
       FERRYWAY_TRUSTED_PROXIES: 192.0.2.5
     volumes:
-      # A local destination: a folder (or an NFS share mounted on this host), bound in at the
-      # same path. The path inside the container is the one you enter on the Destinations page.
+      # A local destination: a folder of this host, bound in at the same path.
+      # The path inside the container is the one you enter on the Destinations page.
       - /srv/ferryway-backup:/srv/ferryway-backup
 ```
 
@@ -191,7 +191,7 @@ docker compose -f deploy/central/compose.yaml -f /srv/ferryway/compose.site.yaml
 
 The examples below shorten this to `docker compose ...`.
 
-### Local folders and NFS shares as destinations
+### Local folders as destinations
 
 A destination of type **Local folder** is a path inside the `app` container. The provided compose
 file mounts the volume `backup` at `/srv/ferryway-backup`, the path the web interface proposes. To
@@ -200,7 +200,7 @@ destination: a path without a volume or a folder behind it is refused, because t
 away with the container. The app runs as user and group `10001`, so that user
 must be able to write the folder: `chown 10001:10001 /srv/ferryway-backup` on the host. A named
 volume mounted at `/srv/ferryway-backup` needs no `chown` (from 0.3.1): Docker gives a new volume the owner
-that folder has in the image. SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the
+that folder has in the image. NFS, SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the
 central connects to them itself.
 
 ## Reverse proxy for the web interface

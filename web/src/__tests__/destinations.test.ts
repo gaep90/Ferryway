@@ -202,6 +202,24 @@ describe("destinations page", () => {
     w.unmount();
   });
 
+  it("adds an NFS share with the server and the shared folder only, and helps when it is refused", async () => {
+    const failed = { ok: false, tested_at: "2026-12-30T10:00:00Z", steps: [{ name: "connect", ok: false, message: "nfs mount: permission denied", duration_ms: 20 }], space: null, host_key: null, host_key_fingerprint: null };
+    const api = mockApi({ "GET /destinations": { body: [] }, "POST /destinations/test": { body: failed } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("nfs");
+    expect(w.find('[data-testid="dest-password"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-name"]').setValue("nas-example");
+    await w.get('[data-testid="dest-host"]').setValue("192.0.2.30");
+    await w.get('[data-testid="dest-export"]').setValue("/volume1/backup");
+    expect(w.find('[data-testid="dest-nfs-help"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/destinations/test")[0]!.body).toMatchObject({ kind: "nfs", params: { host: "192.0.2.30", export: "/volume1/backup" } });
+    expect(w.get('[data-testid="dest-nfs-help"]').text()).toContain("map all users");
+    w.unmount();
+  });
+
   it("starts FTP on explicit FTPS and warns about plain FTP", async () => {
     mockApi({ "GET /destinations": { body: [] } });
     const { wrapper: w } = await mountAs(ADMIN);
@@ -738,6 +756,13 @@ describe("destination helpers", () => {
     });
     expect(missingFields(f)).toEqual(["secretAccessKey"]);
     expect(missingFields(f, { secret_access_key: true })).toEqual([]);
+  });
+
+  it("sends the user of an NFS share only when it was given", () => {
+    const f = { ...emptyForm("nfs"), host: "192.0.2.30", exportPath: "/volume1/backup" };
+    expect(formBody(f).params).toEqual({ host: "192.0.2.30", export: "/volume1/backup" });
+    expect(formBody({ ...f, uid: "0", gid: "100" }).params).toMatchObject({ uid: 0, gid: 100 });
+    expect(missingFields(emptyForm("nfs"))).toEqual(["host", "exportPath"]);
   });
 
   it("formats sizes and flags an almost full destination", () => {

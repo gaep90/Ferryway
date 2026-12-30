@@ -4,7 +4,7 @@ import { ApiError } from "@/api/client";
 import type { Destination, DestinationForm, DestinationKind, FtpTls } from "@/api/destinations";
 import { type ErrorContext, errorKey } from "@/lib/errors";
 
-export const KINDS: DestinationKind[] = ["local", "smb", "sftp", "ftp", "s3"];
+export const KINDS: DestinationKind[] = ["local", "nfs", "smb", "sftp", "ftp", "s3"];
 export const S3_PROVIDERS = [
   "Other",
   "Minio",
@@ -27,6 +27,10 @@ export interface FormState {
   root: string;
   path: string;
   host: string;
+  /** NFS: the shared folder as the server names it, and the user the server sees. */
+  exportPath: string;
+  uid: string;
+  gid: string;
   port: string;
   user: string;
   domain: string;
@@ -56,6 +60,9 @@ export function emptyForm(kind: DestinationKind = "local"): FormState {
     // The folder ready in the image, on a volume of its own in the provided compose file.
     path: "/srv/ferryway-backup",
     host: "",
+    exportPath: "",
+    uid: "",
+    gid: "",
     port: "",
     user: "",
     domain: "",
@@ -89,6 +96,9 @@ export function formOf(d: Destination): FormState {
     root: d.root,
     path: str(p.path),
     host: str(p.host),
+    exportPath: str(p.export),
+    uid: str(p.uid),
+    gid: str(p.gid),
     port: str(p.port),
     user: str(p.user),
     domain: str(p.domain),
@@ -123,6 +133,10 @@ export function missingFields(f: FormState, stored: Record<string, boolean> = {}
     if (!String(f[key]).trim()) need.push(key);
   };
   if (f.kind === "local") req("path");
+  if (f.kind === "nfs") {
+    req("host");
+    req("exportPath");
+  }
   if (f.kind === "smb" || f.kind === "sftp" || f.kind === "ftp") {
     req("host");
     req("user");
@@ -151,6 +165,11 @@ export function formBody(f: FormState): DestinationForm {
   switch (f.kind) {
     case "local":
       params.path = f.path.trim();
+      break;
+    case "nfs":
+      Object.assign(params, { host: f.host.trim(), export: f.exportPath.trim() });
+      if (port(f.uid) !== undefined) params.uid = port(f.uid);
+      if (port(f.gid) !== undefined) params.gid = port(f.gid);
       break;
     case "smb":
       Object.assign(params, { host: f.host.trim(), user: f.user.trim(), share: f.share.trim() });
