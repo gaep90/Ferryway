@@ -40,8 +40,10 @@ from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.portainer import backup, instances
 from ferryway_central.portainer.client import (
     TYPE_NAMES,
+    CertificateInfo,
     PortainerError,
     certificate_info,
+    find_address,
     presented_certificate,
     version_supported,
 )
@@ -404,19 +406,41 @@ class CertificateOut(BaseModel):
     not_after: datetime
     pem: str
 
+    @classmethod
+    def of(cls, info: CertificateInfo) -> "CertificateOut":
+        return cls(
+            sha256=info.sha256,
+            subject=info.subject,
+            san=info.san,
+            not_after=info.not_after,
+            pem=info.pem,
+        )
+
 
 @router.post("/certificate", dependencies=[Depends(require_admin)])
 async def fetch_certificate(body: CertificateIn) -> CertificateOut:
     """The certificate the address presents (TLS handshake only: no request, no key, nothing
     stored). The administrator compares the fingerprint and sends the PEM back to trust it."""
-    info = await presented_certificate(body.url)
-    return CertificateOut(
-        sha256=info.sha256,
-        subject=info.subject,
-        san=info.san,
-        not_after=info.not_after,
-        pem=info.pem,
-    )
+    return CertificateOut.of(await presented_certificate(body.url))
+
+
+class AddressIn(Input):
+    address: Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class AddressOut(BaseModel):
+    url: str
+    certificate: CertificateOut | None
+    """Set when no public authority vouches for it: the administrator compares and trusts it."""
+
+
+@router.post("/address", dependencies=[Depends(require_admin)])
+async def complete_address(body: AddressIn) -> AddressOut:
+    """The full address for one typed without ``https://``: HTTPS is tried first, then HTTP.
+    No key is sent and nothing is stored."""
+    found = await find_address(body.address)
+    cert = found.certificate
+    return AddressOut(url=found.url, certificate=CertificateOut.of(cert) if cert else None)
 
 
 class EnvironmentOut(BaseModel):

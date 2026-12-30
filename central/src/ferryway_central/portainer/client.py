@@ -237,6 +237,56 @@ async def presented_certificate(url: str, timeout: float = TIMEOUT) -> Certifica
     return certificate_info(ssl.DER_cert_to_PEM_cert(der))
 
 
+@dataclass(frozen=True)
+class FoundAddress:
+    url: str
+    """With ``https://``, or ``http://`` when only that answered."""
+    certificate: CertificateInfo | None
+    """The certificate of an ``https://`` address that no public authority vouches for."""
+
+
+async def find_address(address: str, timeout: float = 5.0) -> FoundAddress:
+    """The full address of a Portainer given as ``host`` or ``host:port``: ``https://`` first,
+    then ``http://``. No key is sent: only a TLS handshake, then one request without
+    credentials."""
+    address = address.strip()
+    if "://" in address:
+        raise UrlError("the address already says how to connect")
+    secure = check_url(f"https://{address}", allow_http=False)
+    try:
+        certificate = await presented_certificate(secure, timeout)
+    except PortainerError as err:
+        if err.code != "unreachable":
+            raise
+    else:
+        trusted = await _publicly_trusted(secure, timeout)
+        return FoundAddress(secure, None if trusted else certificate)
+    plain = check_url(f"http://{address}", allow_http=True)
+    try:
+        async with httpx.AsyncClient(timeout=timeout, trust_env=False) as http:
+            await http.get(f"{plain}/api/status")
+    except httpx.HTTPError:
+        raise PortainerError(
+            "the address answers neither over HTTPS nor over HTTP", code="unreachable"
+        ) from None
+    return FoundAddress(plain, None)
+
+
+async def _publicly_trusted(url: str, timeout: float) -> bool:
+    parts = urlsplit(url)
+    try:
+        async with asyncio.timeout(timeout):
+            _reader, writer = await asyncio.open_connection(
+                parts.hostname, parts.port or 443, ssl=ssl.create_default_context()
+            )
+    except (OSError, TimeoutError, ssl.SSLError):
+        return False
+    writer.close()
+    with contextlib.suppress(OSError, ssl.SSLError):
+        await writer.wait_closed()
+    return True
+
+
 # --- parsed records ------------------------------------------------------------------------
 
 

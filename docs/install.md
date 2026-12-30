@@ -193,9 +193,11 @@ The examples below shorten this to `docker compose ...`.
 
 ### Local folders and NFS shares as destinations
 
-A destination of type **Local folder or NFS** is a path inside the `app` container. Bind the
-folder in, as in the example above, before you add the destination. For an NFS share, mount it
-on the host first and bind the mount point. The app runs as user and group `10001`, so that user
+A destination of type **Local folder** is a path inside the `app` container. The provided compose
+file mounts the volume `backup` at `/srv/ferryway-backup`, the path the web interface proposes. To
+use a folder of the host instead, bind it in, as in the example above, before you add the
+destination: a path without a volume or a folder behind it is refused, because the copies would go
+away with the container. The app runs as user and group `10001`, so that user
 must be able to write the folder: `chown 10001:10001 /srv/ferryway-backup` on the host. A named
 volume mounted at `/srv/ferryway-backup` needs no `chown` (from 0.3.1): Docker gives a new volume the owner
 that folder has in the image. SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the

@@ -143,6 +143,50 @@ describe("settings: Portainer instances", () => {
     w.unmount();
   });
 
+  it("completes an address typed without https:// and shows a certificate nobody vouches for", async () => {
+    const api = mockApi({
+      "GET /portainer-instances": { body: [] },
+      "POST /portainer-instances/address": { body: { url: "https://192.0.2.10:9443", certificate: CERT } },
+      "POST /portainer-instances": { status: 201, body: INSTANCE },
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="portainer-add"]').trigger("click");
+    await w.get('[data-testid="portainer-name"]').setValue("portainer-lab");
+    await w.get('[data-testid="portainer-url"]').setValue("192.0.2.10:9443");
+    await w.get('[data-testid="portainer-key"]').setValue(KEY);
+    await submitForm(w, "portainer-submit");
+    expect(api.find("POST", "/portainer-instances/address")[0]!.body).toEqual({ address: "192.0.2.10:9443" }); // never the key
+    expect(api.find("POST", "/portainer-instances")).toHaveLength(0);
+    expect((w.get('[data-testid="portainer-url"]').element as HTMLInputElement).value).toBe("https://192.0.2.10:9443");
+    expect(w.get('[data-testid="cert-fingerprint"]').text()).toBe(CERT.sha256);
+    await w.get('[data-testid="cert-trust"]').setValue(true);
+    await submitForm(w, "portainer-submit");
+    expect(api.find("POST", "/portainer-instances")[0]!.body).toMatchObject({ url: "https://192.0.2.10:9443", pinned_cert_pem: CERT.pem });
+    w.unmount();
+  });
+
+  it("asks before using HTTP when only HTTP answers, and says when nothing does", async () => {
+    const api = mockApi({
+      "GET /portainer-instances": { body: [] },
+      "POST /portainer-instances/address": [
+        { status: 502, body: { detail: "no", code: "unreachable" } },
+        { body: { url: "http://192.0.2.10:9000", certificate: null } },
+      ],
+    });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="portainer-add"]').trigger("click");
+    await w.get('[data-testid="portainer-name"]').setValue("portainer-lab");
+    await w.get('[data-testid="portainer-url"]').setValue("192.0.2.10:9000");
+    await w.get('[data-testid="portainer-key"]').setValue(KEY);
+    await submitForm(w, "portainer-submit");
+    expect(w.text()).toContain("Nothing answers at 192.0.2.10:9000");
+    await submitForm(w, "portainer-submit");
+    expect(w.find('[data-testid="portainer-allow-http"]').exists()).toBe(true);
+    expect(w.text()).toContain("This address uses plain HTTP");
+    expect(api.find("POST", "/portainer-instances")).toHaveLength(0);
+    w.unmount();
+  });
+
   it("edits an instance without resending the key or the trusted certificate", async () => {
     const api = mockApi({
       "GET /portainer-instances": { body: [INSTANCE] },

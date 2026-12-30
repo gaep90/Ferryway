@@ -53,7 +53,8 @@ export function emptyForm(kind: DestinationKind = "local"): FormState {
     name: "",
     kind,
     root: "ferryway",
-    path: "",
+    // The folder ready in the image, on a volume of its own in the provided compose file.
+    path: "/srv/ferryway-backup",
     host: "",
     port: "",
     user: "",

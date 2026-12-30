@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Anchor, Cable, ChevronDown, ChevronRight, KeyRound, Pencil, Plus, ShieldCheck, Trash2, TriangleAlert } from "@lucide/vue";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { ApiError } from "@/api/client";
 import { portainerApi } from "@/api/endpoints";
 import { schedulesApi } from "@/api/schedules";
 import type { PortainerCertificate, PortainerInstance, PortainerInstanceInput } from "@/api/types";
@@ -15,7 +16,7 @@ import UiInput from "@/components/ui/UiInput.vue";
 import { useLocale } from "@/i18n";
 import { type ErrorContext, errorKey } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
-import { looksLikePem, portainerVersionSupported, type TlsMode, urlIsHttp, validPortainerUrl } from "@/lib/stacks";
+import { looksLikePem, portainerVersionSupported, type TlsMode, urlIsHttp, urlWithoutScheme, validPortainerUrl } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 import PortainerBackups from "./PortainerBackups.vue";
 import PortainerEnvironments from "./PortainerEnvironments.vue";
@@ -108,6 +109,8 @@ const form = reactive({
 });
 const cert = ref<PortainerCertificate | null>(null);
 const certBusy = ref(false);
+/** Looking for how the address answers. */
+const finding = ref(false);
 const certError = ref("");
 const errs = reactive({ name: "", url: "", apiKey: "", tls: "", caPem: "" });
 /** True while the form is hidden for the step-up dialog: its data is kept until saved. */
@@ -152,10 +155,37 @@ watch(
 
 const isHttp = computed(() => urlIsHttp(form.url));
 
+/** Completes an address typed without https://; false when nothing answers there. */
+async function completeAddress(): Promise<boolean> {
+  if (!urlWithoutScheme(form.url)) return true;
+  const typed = form.url.trim();
+  finding.value = true;
+  try {
+    const found = await portainerApi.address(typed);
+    if (form.url.trim() !== typed) return false; // changed meanwhile
+    form.url = found.url;
+    await nextTick(); // the watcher above drops the certificate of the address before
+    if (found.certificate && form.tls === "system") form.tls = "pinned";
+    if (found.certificate && form.tls === "pinned") {
+      cert.value = found.certificate;
+      form.keepPinned = false;
+    }
+    return true;
+  } catch (err) {
+    errs.url = "";
+    await nextTick(); // the same text twice in a row is shown again
+    errs.url = err instanceof ApiError && err.code === "unreachable" ? t("portainer.form.nothingAnswers", { address: typed }) : t(errorKey(err, "portainer"));
+    return false;
+  } finally {
+    finding.value = false;
+  }
+}
+
 async function fetchCertificate() {
   certError.value = "";
   cert.value = null;
   form.trust = false;
+  if (!(await completeAddress()) || cert.value) return;
   if (!validPortainerUrl(form.url) || isHttp.value) {
     errs.url = t("errors.portainerUrl");
     return;
@@ -233,7 +263,8 @@ const stepUp = reactive({
   after: (): void => {},
 });
 
-function submitForm() {
+async function submitForm() {
+  if (finding.value || !(await completeAddress())) return;
   const body = buildBody();
   if (!body) return;
   const instance = editing.value;
@@ -422,7 +453,7 @@ function onDeleteTyped(typed: string) {
           :label="t('portainer.form.url')"
           :hint="t('portainer.form.urlHint')"
           :error="errs.url"
-          type="url"
+          inputmode="url"
           autocomplete="off"
           spellcheck="false"
           data-testid="portainer-url"
@@ -522,7 +553,7 @@ function onDeleteTyped(typed: string) {
 
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="formOpen = false">{{ t("common.cancel") }}</UiButton>
-          <UiButton type="submit" data-testid="portainer-submit">{{ t("common.continue") }}</UiButton>
+          <UiButton type="submit" :loading="finding" data-testid="portainer-submit">{{ t("common.continue") }}</UiButton>
         </div>
       </form>
     </UiDialog>

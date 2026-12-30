@@ -230,6 +230,11 @@ export function urlIsHttp(url: string): boolean {
   return /^http:\/\//i.test(url.trim());
 }
 
+/** True when the address says neither https:// nor http://. */
+export function urlWithoutScheme(url: string): boolean {
+  return url.trim() !== "" && !url.includes("://");
+}
+
 /** An http(s) address with a host; the central checks the exact rule. */
 export function validPortainerUrl(url: string): boolean {
   try {

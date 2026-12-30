@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ferryway_central.destinations import authz, kinds, obscure, rclone
+from ferryway_central.destinations import authz, kinds, obscure, probe, rclone
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.restic import ResticProcess
 from tests import fake_tools
@@ -390,3 +390,18 @@ def test_a_cancelled_restic_command_reaps_its_child(tmp_path: Path) -> None:
 
     asyncio.run(go())
     gc.collect()
+
+
+def test_a_folder_without_a_volume_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copies in the container's own filesystem would go away with the next update."""
+    marker = tmp_path / "dockerenv"
+    marker.touch()
+    folder = tmp_path / "srv" / "backup"
+    mounts: set[str] = {"/"}
+    monkeypatch.setattr(probe.os.path, "ismount", lambda p: str(p) in mounts)
+    assert probe.inside_container(folder, marker)
+    assert not probe.inside_container(folder, tmp_path / "no-container")
+    mounts.add(str(tmp_path / "srv"))
+    assert not probe.inside_container(folder, marker)

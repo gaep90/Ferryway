@@ -25,6 +25,7 @@ from ferryway_central.portainer.client import (
     PortainerClient,
     PortainerError,
     check_url,
+    find_address,
     presented_certificate,
     split_image,
     strip_userinfo,
@@ -404,6 +405,46 @@ async def test_presented_certificate(tls: tuple[str, str, TlsServer, Path]) -> N
     assert "localhost" in info.san and "0.0.0.0" in info.san  # noqa: S104
     assert len(info.sha256) == 64
     assert seen.requests == []
+
+
+async def test_find_address_tries_https_first(tls: tuple[str, str, TlsServer, Path]) -> None:
+    pem, _other, seen, _ = tls
+    found = await find_address(f"127.0.0.1:{seen.port}")
+    assert found.url == f"https://127.0.0.1:{seen.port}"
+    # A certificate no public authority signed is shown for the administrator to compare.
+    assert found.certificate is not None and found.certificate.pem.strip() == pem.strip()
+    assert seen.requests == []
+
+
+async def test_find_address_falls_back_to_http_and_sends_no_key() -> None:
+    got: list[bytes] = []
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        data = await reader.read(4096)
+        got.append(data)
+        if data.startswith(b"GET "):
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        found = await find_address(f" 127.0.0.1:{port}/ ")
+    assert (found.url, found.certificate) == (f"http://127.0.0.1:{port}", None)
+    assert b"api-key" not in b"".join(got).lower()
+
+    # Nothing listens there any more.
+    with pytest.raises(PortainerError) as err:
+        await find_address(f"127.0.0.1:{port}")
+    assert err.value.code == "unreachable"
+
+
+@pytest.mark.parametrize("address", ["", "user:pw@portainer.example.test", "ftp://x.example.test"])
+async def test_find_address_refuses_what_is_no_address(address: str) -> None:
+    with pytest.raises(PortainerError) as err:
+        await find_address(address)
+    assert err.value.code == "url_invalid"
 
 
 # --- configuration backup ------------------------------------------------------------------------

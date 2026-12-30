@@ -226,8 +226,23 @@ async def free_space(tools: rclone.Tools, r: rclone.Remote) -> tuple[Space | Non
     return None, message
 
 
+INSIDE_CONTAINER = "inside the container"
+
+
+def inside_container(path: Path, marker: Path = Path("/.dockerenv")) -> bool:
+    """Whether ``path`` lies in the container's own filesystem, which goes away with the
+    container (every update makes a new one): no volume or folder is mounted at or above it."""
+    if not marker.exists():
+        return False
+    resolved = path.resolve()
+    return not any(os.path.ismount(p) for p in (resolved, *resolved.parents) if p != p.parent)
+
+
 async def probe(tools: rclone.Tools, s: kinds.Settings) -> ProbeResult:
     out = ProbeResult()
+    if s.kind == DestinationKind.LOCAL and inside_container(Path(str(s.params["path"]))):
+        out.steps.append(Step("connect", False, 0, INSIDE_CONTAINER))
+        return out
     if s.kind == DestinationKind.SFTP and not s.params.get("host_keys"):
         t = _Timer()
         key, message = await pin_host_key(tools, s)

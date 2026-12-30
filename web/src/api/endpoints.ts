@@ -285,6 +285,9 @@ export const portainerApi = {
   remove: (id: string, name: string, totp: string) =>
     request<unknown>("DELETE", instancePath(id), { body: { name }, totp }),
   test: (id: string) => request<PortainerTestResult>("POST", `${instancePath(id)}/test`),
+  /** The full address for one typed without https://: HTTPS first, then HTTP; no key is sent. */
+  address: (address: string) =>
+    request<{ url: string; certificate: PortainerCertificate | null }>("POST", "/portainer-instances/address", { body: { address } }),
   /** The certificate a Portainer address presents; nothing is stored and no key is sent. */
   certificate: (url: string) => request<PortainerCertificate>("POST", "/portainer-instances/certificate", { body: { url } }),
   environments: async (id: string) =>
