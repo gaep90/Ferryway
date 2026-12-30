@@ -1,6 +1,7 @@
 """Schedules of a whole node and with a destination of their own: ``schedule_scopes`` and
 ``schedule_exclusions``. Definitions read through Portainer stop saying "moved": the compose
-file was looked for on the node, where Portainer does not keep it.
+file was looked for on the node, where Portainer does not keep it. Nodes outside the network:
+the address they use and what they may send.
 
 Revision ID: 0022
 Revises: 0021
@@ -19,6 +20,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    op.add_column("nodes", sa.Column("remote", sa.Boolean(), nullable=True))
+    op.add_column("nodes", sa.Column("upload_limit_mbit", sa.Integer(), nullable=True))
+    op.add_column("enrollment_tokens", sa.Column("remote", sa.Boolean(), nullable=True))
     op.create_table(
         "schedule_scopes",
         sa.Column("schedule_id", sa.Uuid(), nullable=False),
@@ -83,3 +87,6 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("schedule_exclusions")
     op.drop_table("schedule_scopes")
+    op.drop_column("enrollment_tokens", "remote")
+    op.drop_column("nodes", "upload_limit_mbit")
+    op.drop_column("nodes", "remote")

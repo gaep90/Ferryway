@@ -530,6 +530,8 @@ message BackupParams {
   // a stack that would stay stopped longer than downtime_limit_s is not stopped
   // (DOWNTIME_EXPECTED).
   bool check_downtime = 14;
+  // The most the copy sends, in KiB per second ("restic --limit-upload"). 0 = no limit.
+  uint32 limit_upload_kib = 15;
 }
 
 message BackupResult {

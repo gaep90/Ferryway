@@ -5787,8 +5787,10 @@ type BackupParams struct {
 	// a stack that would stay stopped longer than downtime_limit_s is not stopped
 	// (DOWNTIME_EXPECTED).
 	CheckDowntime bool `protobuf:"varint,14,opt,name=check_downtime,json=checkDowntime,proto3" json:"check_downtime,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The most the copy sends, in KiB per second ("restic --limit-upload"). 0 = no limit.
+	LimitUploadKib uint32 `protobuf:"varint,15,opt,name=limit_upload_kib,json=limitUploadKib,proto3" json:"limit_upload_kib,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *BackupParams) Reset() {
@@ -5917,6 +5919,13 @@ func (x *BackupParams) GetCheckDowntime() bool {
 		return x.CheckDowntime
 	}
 	return false
+}
+
+func (x *BackupParams) GetLimitUploadKib() uint32 {
+	if x != nil {
+		return x.LimitUploadKib
+	}
+	return 0
 }
 
 type BackupResult struct {
@@ -11497,7 +11506,7 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"label_hash\x18\x02 \x01(\tR\tlabelHash\x12!\n" +
 	"\fcurrent_hash\x18\x03 \x01(\tR\vcurrentHash\x128\n" +
 	"\x18deployed_compose_version\x18\x04 \x01(\tR\x16deployedComposeVersion\x12!\n" +
-	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\x9b\x04\n" +
+	"\fnot_deployed\x18\x05 \x01(\bR\vnotDeployed\"\xc5\x04\n" +
 	"\fBackupParams\x12\x1b\n" +
 	"\tstack_key\x18\x01 \x01(\tR\bstackKey\x12\x19\n" +
 	"\bstack_id\x18\x02 \x01(\tR\astackId\x12\x18\n" +
@@ -11516,7 +11525,8 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\vhot_limit_s\x18\f \x01(\rR\thotLimitS\x12\x1d\n" +
 	"\n" +
 	"full_check\x18\r \x01(\bR\tfullCheck\x12%\n" +
-	"\x0echeck_downtime\x18\x0e \x01(\bR\rcheckDowntime\"\xce\a\n" +
+	"\x0echeck_downtime\x18\x0e \x01(\bR\rcheckDowntime\x12(\n" +
+	"\x10limit_upload_kib\x18\x0f \x01(\rR\x0elimitUploadKib\"\xce\a\n" +
 	"\fBackupResult\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12:\n" +

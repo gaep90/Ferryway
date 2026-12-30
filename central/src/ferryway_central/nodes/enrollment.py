@@ -89,7 +89,7 @@ class NewToken:
 
 
 async def create_token(
-    db: AsyncSession, *, name: str, created_by: UUID | None, now: datetime
+    db: AsyncSession, *, name: str, created_by: UUID | None, now: datetime, remote: bool = False
 ) -> NewToken:
     """New enrolment token for a node called ``name`` (flushes; the caller commits). A node
     with that name refuses it; an earlier unused token for the name stops working (the
@@ -104,6 +104,7 @@ async def create_token(
         token_hash=hash_token(token),
         created_by=created_by,
         expires_at=now + EnrollmentToken.TTL,
+        remote=remote or None,
     )
     db.add(row)
     await db.flush()
@@ -207,6 +208,7 @@ async def enroll(
         docker_engine_id=info.docker_engine_id or None,
         architecture=info.architecture or None,
         connected=False,
+        remote=row.remote,
         created_at=now,
     )
     # Installed through Portainer or not, the node is linked to an environment only by the

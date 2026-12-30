@@ -61,6 +61,7 @@ from ferryway_central.db.models_restore import (
     StackNodeHistory,
 )
 from ferryway_central.definitions import bundle as bundles
+from ferryway_central.nodes import address
 from ferryway_central.portainer import updates
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
@@ -295,9 +296,6 @@ class RestoreService(ChildLifecycle):
 
     def _connected(self, node_id: UUID | None) -> bool:
         return node_id is not None and self.runtime.channels.get(node_id) is not None
-
-    async def _repository_url(self, db: AsyncSession, repo: Repository) -> str:
-        return await settings_store.repository_url(db, repo.destination_id, repo.id)
 
     @staticmethod
     def _check_index(r: Restore) -> dict[str, dict[str, Any]]:
@@ -2967,7 +2965,11 @@ class RestoreService(ChildLifecycle):
             assert repo is not None
             return pb.RestoreRepository(url=url, password=keys.repository_password(repo.id))
 
-        url = await self._repository_url(db, repo) if repo is not None else ""
+        url = ""
+        if repo is not None:
+            url = "rest:" + await address.repository_url(
+                db, op.node_id, repo.destination_id, repo.id
+            )
         kinds = {
             "volume": pb.RESTORE_ITEM_KIND_VOLUME,
             "bind": pb.RESTORE_ITEM_KIND_BIND,

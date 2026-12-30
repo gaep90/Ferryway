@@ -1195,7 +1195,7 @@ class ServiceHash(_message.Message):
     def __init__(self, service: _Optional[str] = ..., label_hash: _Optional[str] = ..., current_hash: _Optional[str] = ..., deployed_compose_version: _Optional[str] = ..., not_deployed: _Optional[bool] = ...) -> None: ...
 
 class BackupParams(_message.Message):
-    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "containers", "repository_url", "repository_password", "parent_snapshot_id", "downtime_limit_s", "health_timeout_s", "repository_unreachable_grace_s", "hot_limit_s", "full_check", "check_downtime")
+    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "containers", "repository_url", "repository_password", "parent_snapshot_id", "downtime_limit_s", "health_timeout_s", "repository_unreachable_grace_s", "hot_limit_s", "full_check", "check_downtime", "limit_upload_kib")
     STACK_KEY_FIELD_NUMBER: _ClassVar[int]
     STACK_ID_FIELD_NUMBER: _ClassVar[int]
     VOLUMES_FIELD_NUMBER: _ClassVar[int]
@@ -1210,6 +1210,7 @@ class BackupParams(_message.Message):
     HOT_LIMIT_S_FIELD_NUMBER: _ClassVar[int]
     FULL_CHECK_FIELD_NUMBER: _ClassVar[int]
     CHECK_DOWNTIME_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_UPLOAD_KIB_FIELD_NUMBER: _ClassVar[int]
     stack_key: str
     stack_id: str
     volumes: _containers.RepeatedScalarFieldContainer[str]
@@ -1224,7 +1225,8 @@ class BackupParams(_message.Message):
     hot_limit_s: int
     full_check: bool
     check_downtime: bool
-    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., containers: _Optional[_Iterable[str]] = ..., repository_url: _Optional[str] = ..., repository_password: _Optional[str] = ..., parent_snapshot_id: _Optional[str] = ..., downtime_limit_s: _Optional[int] = ..., health_timeout_s: _Optional[int] = ..., repository_unreachable_grace_s: _Optional[int] = ..., hot_limit_s: _Optional[int] = ..., full_check: _Optional[bool] = ..., check_downtime: _Optional[bool] = ...) -> None: ...
+    limit_upload_kib: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., containers: _Optional[_Iterable[str]] = ..., repository_url: _Optional[str] = ..., repository_password: _Optional[str] = ..., parent_snapshot_id: _Optional[str] = ..., downtime_limit_s: _Optional[int] = ..., health_timeout_s: _Optional[int] = ..., repository_unreachable_grace_s: _Optional[int] = ..., hot_limit_s: _Optional[int] = ..., full_check: _Optional[bool] = ..., check_downtime: _Optional[bool] = ..., limit_upload_kib: _Optional[int] = ...) -> None: ...
 
 class BackupResult(_message.Message):
     __slots__ = ("snapshot_id", "failure", "stack_touched", "stopped_at_unix_ms", "started_at_unix_ms", "healthy_at_unix_ms", "summary", "unreadable", "unreadable_count", "restic_exit_code", "stale_lock_possible", "containers", "complete", "downtime_ms", "steps", "warnings", "hot_snapshot_id", "hot_summary", "full_check_reason", "expected_downtime_s", "expected_bytes")

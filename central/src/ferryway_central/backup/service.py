@@ -85,6 +85,7 @@ from ferryway_central.inventory import system_paths
 from ferryway_central.maintenance import unknown as unknown_snapshots
 from ferryway_central.migration import copies as migration_copies
 from ferryway_central.migration.model import TYPE_COPY, TYPE_IMAGE_EXPORT
+from ferryway_central.nodes import address
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restic import ResticError
@@ -1020,6 +1021,9 @@ class BackupService:
         if refused is not None:
             await self._fail_unsent(op_id, refused.code, str(refused))
             return
+        async with read_session(self.runtime.session_factory) as db:
+            url = await address.repository_url(db, node_id, repo.destination_id, repo.id)
+            upload = await address.upload_limit_kib(db, node_id)
         frame = pb.Operation(
             operation_id=str(op_id),
             type=m.TYPE_BACKUP,
@@ -1030,7 +1034,8 @@ class BackupService:
                 volumes=plan["volumes"],
                 binds=plan["binds"],
                 containers=plan["containers"],
-                repository_url=await self._repository_url(repo),
+                repository_url=url,
+                limit_upload_kib=upload,
                 repository_password=keys.repository_password(repo.id),
                 parent_snapshot_id=plan["parent_snapshot_id"],
                 downtime_limit_s=int(plan["downtime_limit_s"]),
@@ -1147,21 +1152,6 @@ class BackupService:
             definition_only=True,
             sent_at=started,
         )
-
-    async def _repository_url(self, repo: RepositoryRef) -> str:
-        """``https://<agent endpoint>/repo/<destination>/<repository>/``: the same host and
-        port as the agent's central address (stage 6 central contract)."""
-        from ferryway_central import settings_store
-
-        async with self.runtime.session_factory() as db:
-            host = await settings_store.get(db, settings_store.AGENT_HOST)
-            port = await settings_store.get(db, settings_store.AGENT_PORT)
-        authority = host or "localhost"
-        if ":" in authority and not authority.startswith("["):
-            authority = f"[{authority}]"
-        if port and port != 443:
-            authority = f"{authority}:{port}"
-        return f"https://{authority}/repo/{repo.destination_id}/{repo.id}/"
 
     # --- frames from the agent --------------------------------------------------------------
 

@@ -106,12 +106,12 @@ def _hosts_of(cert: x509.Certificate) -> set[str]:
     return names | {str(ip) for ip in san.get_values_for_type(x509.IPAddress)}
 
 
-def _expected_hosts(host: str) -> set[str]:
-    return {str(name.value).lower() for name in [pki.host_name(host)]}
+def _expected_hosts(hosts: list[str]) -> set[str]:
+    return {str(pki.host_name(host).value).lower() for host in hosts}
 
 
 def refresh_reason(
-    directory: Path, ca: pki.CaMaterial | None, host: str, now: datetime
+    directory: Path, ca: pki.CaMaterial | None, hosts: list[str], now: datetime
 ) -> str | None:
     """Why the files must be (re)written, or None when they are fine."""
     try:
@@ -134,20 +134,21 @@ def refresh_reason(
         serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
     ):
         return "key"
-    if _hosts_of(server) != _expected_hosts(host):
+    if _hosts_of(server) != _expected_hosts(hosts):
         return "host"
     if server.not_valid_after_utc - now < RENEW_BEFORE:
         return "expiry"
     return None
 
 
-async def _load(runtime: Runtime) -> tuple[pki.CaMaterial | None, str]:
+async def _load(runtime: Runtime) -> tuple[pki.CaMaterial | None, list[str]]:
     async with runtime.session_factory() as db:
         host = await settings_store.get(db, settings_store.AGENT_HOST)
+        public = await settings_store.get(db, settings_store.AGENT_PUBLIC_HOST)
         ca = None
         if runtime.keys is not None:
             ca = await pki.load_ca(db, runtime.keys.db_secrets)
-    return ca, host or BOOTSTRAP_HOST
+    return ca, list(dict.fromkeys([host or BOOTSTRAP_HOST, *([public] if public else [])]))
 
 
 async def refresh(runtime: Runtime, now: datetime | None = None) -> bool:
@@ -158,8 +159,8 @@ async def refresh(runtime: Runtime, now: datetime | None = None) -> bool:
     need no change (:func:`maintain` calls again after :data:`RELOAD_RETRY_EVERY`)."""
     now = now or utcnow()
     directory = runtime.settings.agent_endpoint_dir
-    ca, host = await _load(runtime)
-    reason = refresh_reason(directory, ca, host, now)
+    ca, hosts = await _load(runtime)
+    reason = refresh_reason(directory, ca, hosts, now)
     if reason is None:
         if runtime.proxy_reload_pending:
             log.info("retrying the proxy reload")
@@ -167,17 +168,17 @@ async def refresh(runtime: Runtime, now: datetime | None = None) -> bool:
         return False
     if ca is None:
         issuer = pki.create_ca(now)
-        host = BOOTSTRAP_HOST
+        hosts = [BOOTSTRAP_HOST]
     else:
         issuer = ca
-    issued = pki.issue_server_cert(issuer, [host], now=now)
+    issued = pki.issue_server_cert(issuer, hosts, now=now)
     assert issued.key_pem is not None
     await asyncio.to_thread(
         write_files, directory, issued.cert_pem + issuer.cert_pem, issued.key_pem, issuer.cert_pem
     )
     log.info(
         "agent port certificate written for %s, valid until %s (%s)%s",
-        host,
+        ", ".join(hosts),
         issued.not_after.date().isoformat(),
         reason,
         "" if ca is not None else "; temporary until the setup wizard is completed",

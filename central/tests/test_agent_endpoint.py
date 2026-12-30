@@ -155,20 +155,20 @@ def test_refresh_reason(tmp_path: Path) -> None:
     ca = pki.create_ca()
     now = ca.cert.not_valid_before_utc + timedelta(minutes=10)
     d = tmp_path / "endpoint"
-    assert agent_endpoint.refresh_reason(d, ca, "central.example.test", now) == "missing"
+    assert agent_endpoint.refresh_reason(d, ca, ["central.example.test"], now) == "missing"
     issued = pki.issue_server_cert(ca, ["central.example.test"], now=now)
     assert issued.key_pem is not None
     agent_endpoint.write_files(d, issued.cert_pem + ca.cert_pem, issued.key_pem, ca.cert_pem)
-    assert agent_endpoint.refresh_reason(d, ca, "central.example.test", now) is None
-    assert agent_endpoint.refresh_reason(d, ca, "Central.Example.Test", now) is None
-    assert agent_endpoint.refresh_reason(d, ca, "other.example.test", now) == "host"
-    assert agent_endpoint.refresh_reason(d, pki.create_ca(), "central.example.test", now) == "ca"
+    assert agent_endpoint.refresh_reason(d, ca, ["central.example.test"], now) is None
+    assert agent_endpoint.refresh_reason(d, ca, ["Central.Example.Test"], now) is None
+    assert agent_endpoint.refresh_reason(d, ca, ["other.example.test"], now) == "host"
+    assert agent_endpoint.refresh_reason(d, pki.create_ca(), ["central.example.test"], now) == "ca"
     later = now + timedelta(days=61)
-    assert agent_endpoint.refresh_reason(d, ca, "central.example.test", later) == "expiry"
+    assert agent_endpoint.refresh_reason(d, ca, ["central.example.test"], later) == "expiry"
     other = pki.issue_server_cert(ca, ["central.example.test"], now=now)
     assert other.key_pem is not None
     (d / "server.key").write_bytes(other.key_pem)
-    assert agent_endpoint.refresh_reason(d, ca, "central.example.test", now) == "key"
+    assert agent_endpoint.refresh_reason(d, ca, ["central.example.test"], now) == "key"
 
 
 async def test_reload_without_proxy(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

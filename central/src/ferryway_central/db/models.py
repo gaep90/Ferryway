@@ -407,6 +407,10 @@ class Node(Entity):
     architecture: Mapped[str | None] = mapped_column(String(16))
     last_seen_at: Mapped[datetime | None]
     connected: Mapped[bool] = mapped_column(Boolean, default=False)
+    remote: Mapped[bool | None] = mapped_column(Boolean)
+    """Enrolled with the public address (:mod:`ferryway_central.nodes.address`)."""
+    upload_limit_mbit: Mapped[int | None] = mapped_column(Integer)
+    """The most its backups send, in megabits per second; None: no limit."""
     clock_skew_ms: Mapped[int | None] = mapped_column(BigInteger)
     docker_reachable: Mapped[bool | None] = mapped_column(Boolean)
     docker_error: Mapped[str | None] = mapped_column(String(512))
@@ -469,6 +473,7 @@ class EnrollmentToken(Entity):
     # Set when the agent is installed through Portainer (stage 4); no foreign key (see Node).
     portainer_instance_id: Mapped[UUID | None]
     portainer_endpoint_id: Mapped[int | None] = mapped_column(Integer)
+    remote: Mapped[bool | None] = mapped_column(Boolean)
 
 
 # --- stage 4: Portainer, operations, inventory, stacks, definitions ------------------------
