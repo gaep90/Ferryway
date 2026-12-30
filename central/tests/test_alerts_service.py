@@ -126,13 +126,15 @@ def test_events_table() -> None:
     assert counts == {
         Severity.CRITICAL: 4,
         Severity.HIGH: 13,
-        Severity.MEDIUM: 5,
+        Severity.MEDIUM: 6,
         Severity.LOW: 2,
-        Severity.INFO: 1,
+        Severity.INFO: 2,
     }
     assert [e.id for e in EVENTS.values() if e.kind == Kind.ONE_SHOT] == [
         EventId.STACK_RUNNING_ON_LEFT_NODE,
         EventId.MIGRATION_ROLLED_BACK,
+        EventId.STACK_NEEDS_CHOICE,
+        EventId.STACK_SCHEDULED,
         EventId.ROUND_SUMMARY,
     ]
     assert EVENTS[EventId.NODE_UNREACHABLE].severity == Severity.HIGH
