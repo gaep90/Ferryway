@@ -56,6 +56,7 @@ from ferryway_central.db.models_operations import (
     ResourceLock,
 )
 from ferryway_central.db.models_restore import Restore
+from ferryway_central.db.models_schedules import ScheduleScope
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.destinations import grants, kinds, probe, rclone, repositories, store
 from ferryway_central.destinations.errors import DestinationError
@@ -690,6 +691,13 @@ async def _no_linked_stack(db: Db, row: Destination) -> None:
         .join(Stack, Stack.id == StackDestination.stack_id)
         .where(StackDestination.destination_id == row.id, Stack.deleted_at.is_(None))
     )
+    if await db.scalar(
+        select(ScheduleScope.schedule_id).where(ScheduleScope.destination_id == row.id).limit(1)
+    ):
+        raise DestinationError(
+            "a schedule writes to this destination; choose another one for it first",
+            code="destination_has_schedules",
+        )
     if stacks or await seconds.stacks_using(db, row.id):
         raise DestinationError(
             "stacks use this destination; choose another one for them first",

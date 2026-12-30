@@ -126,18 +126,38 @@ def _config(out: bytes) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-async def stack_destination(runtime: Runtime, stack_id: UUID) -> tuple[Stack, Destination]:
+async def adopt_destination(runtime: Runtime, stack_id: UUID, destination_id: UUID) -> None:
+    """A stack without a destination of its own takes the one its first schedule writes to:
+    restores, checks and backups by hand then know where its copies are."""
+    async with runtime.session_factory() as db:
+        if await db.get(StackDestination, stack_id) is None:
+            db.add(StackDestination(stack_id=stack_id, destination_id=destination_id))
+            try:
+                await db.commit()
+            except IntegrityError:  # chosen (or the destination removed) at the same moment
+                await db.rollback()
+
+
+async def stack_destination(
+    runtime: Runtime, stack_id: UUID, destination_id: UUID | None = None
+) -> tuple[Stack, Destination]:
+    """The stack and its destination, or ``destination_id`` when a schedule names one."""
     async with runtime.session_factory() as db:
         stack = await db.get(Stack, stack_id)
         if stack is None or stack.deleted_at is not None:
             raise DestinationError("stack not found", code="not_found", status=404)
-        link = await db.get(StackDestination, stack_id)
-        if link is None:
+        if destination_id is None:
+            link = await db.get(StackDestination, stack_id)
+            if link is None:
+                raise DestinationError(
+                    "choose a destination for this stack first", code="stack_has_no_destination"
+                )
+            destination_id = link.destination_id
+        destination = await db.get(Destination, destination_id)
+        if destination is None:
             raise DestinationError(
-                "choose a destination for this stack first", code="stack_has_no_destination"
+                "the destination was removed meanwhile", code=DESTINATION_REMOVED
             )
-        destination = await db.get(Destination, link.destination_id)
-        assert destination is not None
         if not destination.enabled:
             raise DestinationError(
                 "the stack's destination is disabled", code="destination_disabled"
@@ -190,7 +210,9 @@ class Ensured:
     message: str | None
 
 
-async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
+async def ensure_repository(
+    runtime: Runtime, stack_id: UUID, destination_id: UUID | None = None
+) -> Ensured:
     """Open the stack's repository on its destination, creating it only when this row was
     never initialised (idempotent; run by the central, never by a node).
 
@@ -204,7 +226,7 @@ async def ensure_repository(runtime: Runtime, stack_id: UUID) -> Ensured:
     - ``check_failed`` ("to verify") is kept when the repository opens, also after an ensure
       that failed in between (it is read from the stored check result): only a passing check
       (:func:`record_check`) clears it. The open error goes under ``ensure`` next to it."""
-    _stack, destination = await stack_destination(runtime, stack_id)
+    _stack, destination = await stack_destination(runtime, stack_id, destination_id)
     row = await repository_row(runtime, stack_id, destination.id)
     initialised = row.restic_id is not None
     created = False

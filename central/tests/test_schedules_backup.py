@@ -5,11 +5,19 @@ copy kind, the result closes the run as succeeded, the success ping goes out onc
 run item carries the downtime of the copy."""
 
 from typing import Any
+from uuid import UUID
 
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.schedule.alerting import PingOutcome
 from tests.agents import EnrolledNode, send, wait_until
-from tests.stage6 import agent_session, backup_result, expect_body, runtime_of, serve_until_backup
+from tests.stage6 import (
+    DEST_ID,
+    agent_session,
+    backup_result,
+    expect_body,
+    runtime_of,
+    serve_until_backup,
+)
 from tests.test_backup import Env, accept, c, env, node, setup_node
 
 __all__ = ["c", "env", "node"]  # pytest fixtures used here
@@ -137,3 +145,29 @@ def test_round_with_nothing_to_copy_succeeds_through_stage_6(env: Env, node: Enr
     assert pinger.calls == [(SUCCESS, True)]
     (copy,) = env.rows(select(BackupCopy))
     assert copy.definition_only is True and str(copy.operation_id) == oid
+
+
+def test_the_schedule_sends_the_copy_to_its_destination(env: Env, node: EnrolledNode) -> None:
+    with agent_session(env.agent, node) as (ws, _welcome):
+        setup_node(env, ws)
+        stack_id = env.stacks["compose:example"]["id"]
+        # The stage 6 stand-in creates its destination with the first repository.
+        assert env.client.portal is not None
+        env.client.portal.call(env.storage.repository_for, UUID(stack_id))
+        body = {
+            "name": "nightly-example",
+            "time": "02:30",
+            "weekdays": [0],
+            "stack_ids": [stack_id],
+            "destination_id": str(DEST_ID),
+        }
+        r = env.client.post("/api/v1/schedules", json=body)
+        assert r.status_code == 201, r.text
+        r = env.client.post(f"/api/v1/schedules/{r.json()['id']}/run")
+        assert r.status_code == 202, r.text
+        op = serve_until_backup(ws, timeout=15.0)
+        accept(ws, op)
+        send(ws, pb.Frame(operation_result=backup_result(op.operation_id)))
+        expect_body(ws, "backup_result_ack")
+        env.wait_state(op.operation_id, "succeeded")
+    assert env.storage.asked[-1] == DEST_ID

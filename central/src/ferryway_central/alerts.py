@@ -764,6 +764,32 @@ async def round_summary(
     )
 
 
+async def stack_scheduled(db: AsyncSession, stack: Stack, node: Node, schedule: str) -> Alert:
+    """A new stack joined the schedule of its node by itself."""
+    return await raise_alert(
+        db,
+        EventId.STACK_SCHEDULED,
+        f"stack:{stack.id}",
+        {"stack": stack.name, "node": node.name, "schedule": schedule},
+        node_id=node.id,
+        stack_id=stack.id,
+    )
+
+
+async def stack_needs_choice(
+    db: AsyncSession, stack: Stack, node: Node, schedule: str, reason: str
+) -> Alert:
+    """A new stack was left out of the schedule of its node: stopping it cuts others off."""
+    return await raise_alert(
+        db,
+        EventId.STACK_NEEDS_CHOICE,
+        f"stack:{stack.id}",
+        {"stack": stack.name, "node": node.name, "schedule": schedule, "reason": reason},
+        node_id=node.id,
+        stack_id=stack.id,
+    )
+
+
 # --- agents and migrations -------------------------------------------------------------------
 
 

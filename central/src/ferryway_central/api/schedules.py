@@ -6,6 +6,7 @@ they never appear in an audit entry, a log line or an error. Times are UTC; ``*_
 are ISO 8601 with the offset of the round's zone.
 """
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -13,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,18 +23,21 @@ from ferryway_central.api.schemas import Input
 from ferryway_central.auth.deps import AdminUser, CurrentUser, Db, client_ip, require_ready
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Node, Stack, StackStatus, User
-from ferryway_central.db.models_destinations import StackDestination
+from ferryway_central.db.models_destinations import Destination, DestinationRole, StackDestination
 from ferryway_central.db.models_schedules import (
     RunStatus,
     Schedule,
+    ScheduleExclusion,
     ScheduleItem,
     ScheduleRun,
     ScheduleRunItem,
     ScheduleRunLane,
+    ScheduleScope,
 )
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.notify.ping import PingUrlError
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import members
 from ferryway_central.schedule import model as sm
 from ferryway_central.schedule.service import ScheduleError, ScheduleService, next_run, times_of
 from ferryway_central.schedule.times import ScheduleTimes, next_run_after
@@ -188,6 +192,76 @@ async def _replace_items(db: AsyncSession, schedule: Schedule, stack_ids: list[U
             item.position = position
 
 
+@dataclass
+class _Members:
+    stack_ids: list[UUID]
+    excluded: list[UUID]
+    node_id: UUID | None
+    destination_id: UUID | None
+
+
+async def _members(db: AsyncSession, body: "Scope", own: UUID | None) -> _Members:
+    """What a request asks a schedule to cover, checked."""
+    listed = await _stacks(db, body.stack_ids)
+    if body.destination_id is not None:
+        dest = await db.get(Destination, body.destination_id)
+        if dest is None or dest.role != DestinationRole.PRIMARY.value:
+            raise ScheduleError("unknown destination", status=422, code="unknown_destination")
+        if not dest.enabled:
+            raise ScheduleError(
+                "the destination is disabled", status=422, code="destination_disabled"
+            )
+    if body.node_id is None:
+        return _Members(listed, [], None, body.destination_id)
+    node = await db.get(Node, body.node_id)
+    if node is None or node.deleted_at is not None:
+        raise ScheduleError("unknown node", status=422, code="unknown_node")
+    if body.destination_id is None:
+        # Stacks that do not exist yet will join: they have no destination of their own.
+        raise ScheduleError(
+            "a schedule of a whole node needs a destination",
+            status=422,
+            code="destination_required",
+        )
+    excluded = await _stacks(db, body.excluded_stack_ids)
+    present = await db.scalars(
+        select(Stack.id)
+        .where(
+            Stack.node_id == node.id,
+            Stack.deleted_at.is_(None),
+            Stack.status == StackStatus.PRESENT.value,
+        )
+        .order_by(func.lower(Stack.name), Stack.id)
+    )
+    wanted = [s for s in dict.fromkeys([*listed, *present]) if s not in excluded]
+    already = (
+        set(await db.scalars(select(ScheduleItem.stack_id).where(ScheduleItem.schedule_id == own)))
+        if own
+        else set()
+    )
+    flagged = await members.critical_stacks(db, wanted)
+    if set(flagged) - set(body.confirmed_stack_ids) - already:
+        raise ScheduleError(
+            "stopping a reverse proxy or Portainer cuts other things off: confirm these stacks "
+            "or leave them out",
+            status=422,
+            code="confirm_stacks",
+        )
+    return _Members(wanted, excluded, node.id, body.destination_id)
+
+
+async def _write_members(db: AsyncSession, schedule: Schedule, found: _Members) -> None:
+    await _replace_items(db, schedule, found.stack_ids)
+    scope = await db.get(ScheduleScope, schedule.id)
+    if scope is None:
+        scope = ScheduleScope(schedule_id=schedule.id)
+        db.add(scope)
+    scope.node_id, scope.destination_id = found.node_id, found.destination_id
+    await db.execute(delete(ScheduleExclusion).where(ScheduleExclusion.schedule_id == schedule.id))
+    for stack_id in found.excluded:
+        db.add(ScheduleExclusion(schedule_id=schedule.id, stack_id=stack_id, reason=members.CHOSEN))
+
+
 async def _audit(
     db: AsyncSession,
     request: Request,
@@ -235,6 +309,12 @@ class ScheduleOut(BaseModel):
     weekdays: list[int]
     time_zone: str
     item_count: int
+    node_id: UUID | None
+    node_name: str | None
+    """Set when the schedule covers a whole node."""
+    destination_id: UUID | None
+    destination_name: str | None
+    """Set when every copy goes to one destination instead of each stack's own."""
     next_run_at: datetime | None
     next_run_local: str | None
     last_run: LastRunOut | None
@@ -258,6 +338,10 @@ async def _out(db: AsyncSession, schedule: Schedule, now: datetime) -> ScheduleO
         .order_by(ScheduleRun.planned_at.desc(), ScheduleRun.created_at.desc())
         .limit(1)
     )
+    scope = await db.get(ScheduleScope, schedule.id)
+    node = await db.get(Node, scope.node_id) if scope and scope.node_id else None
+    dest_id = scope.destination_id if scope else None
+    dest = await db.get(Destination, dest_id) if dest_id else None
     upcoming = next_run(schedule, now)
     return ScheduleOut(
         id=schedule.id,
@@ -267,6 +351,10 @@ async def _out(db: AsyncSession, schedule: Schedule, now: datetime) -> ScheduleO
         weekdays=list(schedule.weekdays),
         time_zone=schedule.time_zone,
         item_count=int(count or 0),
+        node_id=node.id if node else None,
+        node_name=node.name if node else None,
+        destination_id=dest.id if dest else None,
+        destination_name=dest.name if dest else None,
         next_run_at=upcoming,
         next_run_local=_local(upcoming, schedule.time_zone),
         last_run=(
@@ -338,8 +426,16 @@ class WarningOut(BaseModel):
     cap: int | None = None
 
 
+class ExcludedOut(BaseModel):
+    stack_id: UUID
+    stack_name: str
+    reason: str
+    """``chosen`` by an administrator, or ``confirm``: found later and waiting for a yes."""
+
+
 class ScheduleDetailOut(ScheduleOut):
     items: list[ItemOut]
+    excluded: list[ExcludedOut]
     next_runs: list[PreviewRun]
     warnings: list[WarningOut]
 
@@ -388,9 +484,14 @@ async def _warnings(
                         other_schedule_name=other.name,
                     )
                 )
-    with_destination = set(
-        await db.scalars(
-            select(StackDestination.stack_id).where(StackDestination.stack_id.in_(stack_ids))
+    scope = await db.get(ScheduleScope, schedule.id)
+    with_destination = (
+        set(stack_ids)
+        if scope is not None and scope.destination_id is not None
+        else set(
+            await db.scalars(
+                select(StackDestination.stack_id).where(StackDestination.stack_id.in_(stack_ids))
+            )
         )
     )
     nodes: dict[UUID, Node] = {}
@@ -431,6 +532,15 @@ async def _detail(db: AsyncSession, runtime: Runtime, schedule: Schedule) -> Sch
             )
             for i, s, n in rows
         ],
+        excluded=[
+            ExcludedOut(stack_id=stack.id, stack_name=stack.name, reason=reason)
+            for stack, reason in await db.execute(
+                select(Stack, ScheduleExclusion.reason)
+                .join(ScheduleExclusion, ScheduleExclusion.stack_id == Stack.id)
+                .where(ScheduleExclusion.schedule_id == schedule.id, Stack.deleted_at.is_(None))
+                .order_by(func.lower(Stack.name), Stack.id)
+            )
+        ],
         next_runs=upcoming,
         warnings=await _warnings(db, runtime, schedule, rows, now),
     )
@@ -442,13 +552,25 @@ PingUrl = Annotated[str, Field(max_length=4096)]
 StackIds = Annotated[list[UUID], Field(max_length=10_000)]
 
 
-class ScheduleIn(Input):
+class Scope(Input):
+    """The stacks of a schedule, in order. With ``node_id``, every stack of that node except the
+    excluded ones, the ones found later included."""
+
+    stack_ids: StackIds = Field(default_factory=list)
+    node_id: UUID | None = None
+    destination_id: UUID | None = None
+    """One destination for every copy; None: the destination of each stack."""
+    excluded_stack_ids: StackIds = Field(default_factory=list)
+    confirmed_stack_ids: StackIds = Field(default_factory=list)
+    """Reverse proxies and Portainer that may be stopped (``critical`` in the candidates)."""
+
+
+class ScheduleIn(Scope):
     name: Annotated[str, Field(max_length=200)]
     time: Annotated[str, Field(max_length=16)]
     weekdays: Annotated[list[Any], Field(max_length=32)]
     time_zone: Annotated[str | None, Field(max_length=128)] = None
     enabled: bool = True
-    stack_ids: StackIds = Field(default_factory=list)
     ping_success_url: PingUrl | None = None
     ping_failure_url: PingUrl | None = None
 
@@ -464,8 +586,19 @@ class SchedulePatch(Input):
     """Omitted keeps the stored URL, ``null`` removes it, a value replaces it."""
 
 
-class ItemsIn(Input):
+class ItemsIn(Scope):
     stack_ids: StackIds
+
+
+class CandidateOut(BaseModel):
+    stack_id: UUID
+    stack_name: str
+    node_id: UUID
+    node_name: str
+    destination_id: UUID | None
+    destination_name: str | None
+    critical: str | None
+    """``portainer`` or ``proxy``: stopping it cuts other things off."""
 
 
 class DeleteIn(Input):
@@ -515,6 +648,38 @@ async def _settings(db: AsyncSession) -> SettingsOut:
     )
 
 
+@router.get("/schedules/candidates")
+async def schedule_candidates(_admin: AdminUser, db: Db) -> list[CandidateOut]:
+    """Every stack a schedule can hold, with what the editor must say about it."""
+    rows = list(
+        await db.execute(
+            select(Stack, Node, Destination)
+            .join(Node, Node.id == Stack.node_id)
+            .outerjoin(StackDestination, StackDestination.stack_id == Stack.id)
+            .outerjoin(Destination, Destination.id == StackDestination.destination_id)
+            .where(
+                Stack.deleted_at.is_(None),
+                Stack.status == StackStatus.PRESENT.value,
+                Node.deleted_at.is_(None),
+            )
+            .order_by(func.lower(Node.name), func.lower(Stack.name), Stack.id)
+        )
+    )
+    flagged = await members.critical_stacks(db, [s.id for s, _, _ in rows])
+    return [
+        CandidateOut(
+            stack_id=s.id,
+            stack_name=s.name,
+            node_id=n.id,
+            node_name=n.name,
+            destination_id=d.id if d else None,
+            destination_name=d.name if d else None,
+            critical=flagged.get(s.id),
+        )
+        for s, n, d in rows
+    ]
+
+
 @router.get("/schedules/settings")
 async def get_settings(_user: CurrentUser, db: Db) -> SettingsOut:
     return await _settings(db)
@@ -550,8 +715,8 @@ async def create_schedule(
     days = _weekdays(body.weekdays)
     zone = await _zone(db, body.time_zone)
     urls = {c: _ping(getattr(body, c)) for c in PING_COLUMNS if getattr(body, c) is not None}
-    stack_ids = await _stacks(db, body.stack_ids)
-    if body.enabled and not stack_ids:
+    found = await _members(db, body, None)
+    if body.enabled and not found.stack_ids:
         raise ScheduleError("add at least one stack", status=422, code="empty_schedule")
     await _name_free(db, name)
     now = utcnow()
@@ -571,7 +736,7 @@ async def create_schedule(
     schedule.next_run_at = next_run(schedule, now)
     db.add(schedule)
     await _write_named(db, name, None, flush=True)
-    await _replace_items(db, schedule, stack_ids)
+    await _write_members(db, schedule, found)
     await _audit(
         db,
         request,
@@ -579,7 +744,7 @@ async def create_schedule(
         "schedule.create",
         f"schedule:{schedule.id}",
         name=name,
-        stacks=len(stack_ids),
+        stacks=len(found.stack_ids),
         enabled=body.enabled,
     )
     await db.commit()
@@ -668,10 +833,10 @@ async def replace_items(
     runtime: RuntimeDep,
 ) -> ScheduleDetailOut:
     schedule = await _schedule(db, schedule_id)
-    stack_ids = await _stacks(db, body.stack_ids)
-    if schedule.enabled and not stack_ids:
+    found = await _members(db, body, schedule.id)
+    if schedule.enabled and not found.stack_ids:
         raise ScheduleError("add at least one stack", status=422, code="empty_schedule")
-    await _replace_items(db, schedule, stack_ids)
+    await _write_members(db, schedule, found)
     schedule.updated_at = utcnow()
     await _audit(
         db,
@@ -679,7 +844,7 @@ async def replace_items(
         admin,
         "schedule.items_update",
         f"schedule:{schedule.id}",
-        stacks=len(stack_ids),
+        stacks=len(found.stack_ids),
     )
     await db.commit()
     return await _detail(db, runtime, schedule)
@@ -709,6 +874,8 @@ async def delete_schedule(
     for column in PING_COLUMNS:
         setattr(schedule, column, None)
         setattr(schedule, column.replace("_url", "_hint"), None)
+    # Its node and destination no longer depend on it.
+    await db.execute(delete(ScheduleScope).where(ScheduleScope.schedule_id == schedule.id))
     await _audit(
         db, request, admin, "schedule.delete", f"schedule:{schedule.id}", name=schedule.name
     )

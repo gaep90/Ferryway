@@ -44,6 +44,7 @@ from ferryway_central.db.models_schedules import (
     Schedule,
     ScheduleItem,
     ScheduleRun,
+    ScheduleScope,
 )
 from ferryway_central.schedule import model as sm
 from ferryway_central.schedule.finish import AfterRunHook, Finisher
@@ -102,7 +103,9 @@ async def stack_deleted(db: AsyncSession, stack_id: UUID, now: datetime | None =
         schedule = await db.get(Schedule, schedule_id)
         if schedule is not None and schedule.deleted_at is None:
             schedule.updated_at = now
-            if not rest and schedule.enabled:
+            scope = await db.get(ScheduleScope, schedule_id)
+            whole_node = scope is not None and scope.node_id is not None
+            if not rest and schedule.enabled and not whole_node:
                 schedule.enabled = False
                 schedule.next_run_at = None
                 await audit.record(

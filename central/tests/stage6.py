@@ -151,10 +151,15 @@ class FakeStorage:
     fail: StorageError | None = None
     free_bytes: int | None = 50 * 1024**3
     ensured: list[UUID] = field(default_factory=list)
+    asked: list[UUID | None] = field(default_factory=list)
+    """The destination each request named (a schedule's), None for the stack's own."""
     runtime: Runtime | None = None
     repos: dict[UUID, UUID] = field(default_factory=dict)
 
-    async def repository_for(self, stack_id: UUID) -> RepositoryRef:
+    async def repository_for(
+        self, stack_id: UUID, destination_id: UUID | None = None
+    ) -> RepositoryRef:
+        self.asked.append(destination_id)
         if self.fail is not None and self.fail.code == "no_destination":
             raise self.fail
         if stack_id not in self.repos:
@@ -164,7 +169,9 @@ class FakeStorage:
             self.repos[stack_id] = repo_id
         return RepositoryRef(self.repos[stack_id], DEST_ID)
 
-    async def ensure_repository(self, repository_id: UUID) -> None:
+    async def ensure_repository(
+        self, repository_id: UUID, destination_id: UUID | None = None
+    ) -> None:
         if self.fail is not None:
             raise self.fail
         self.ensured.append(repository_id)

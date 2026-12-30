@@ -66,9 +66,15 @@ class DestinationStorage:
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
 
-    async def repository_for(self, stack_id: UUID) -> RepositoryRef:
+    async def repository_for(
+        self, stack_id: UUID, destination_id: UUID | None = None
+    ) -> RepositoryRef:
         try:
-            _stack, destination = await repositories.stack_destination(self.runtime, stack_id)
+            if destination_id is not None:
+                await repositories.adopt_destination(self.runtime, stack_id, destination_id)
+            _stack, destination = await repositories.stack_destination(
+                self.runtime, stack_id, destination_id
+            )
             row = await repositories.repository_row(self.runtime, stack_id, destination.id)
         except DestinationError as err:
             raise _storage_error(err) from None
@@ -81,10 +87,12 @@ class DestinationStorage:
             raise StorageError("the stack's repository no longer exists", code="no_destination")
         return row.stack_id
 
-    async def ensure_repository(self, repository_id: UUID) -> None:
+    async def ensure_repository(
+        self, repository_id: UUID, destination_id: UUID | None = None
+    ) -> None:
         stack_id = await self._stack_of(repository_id)
         try:
-            ensured = await repositories.ensure_repository(self.runtime, stack_id)
+            ensured = await repositories.ensure_repository(self.runtime, stack_id, destination_id)
         except DestinationError as err:
             raise _storage_error(err) from None
         if ensured.repository.id != repository_id:

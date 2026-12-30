@@ -1480,7 +1480,7 @@ def test_cancel_during_dispatch_leaves_no_lock(env: Env, node: EnrolledNode) -> 
     real = env.storage.repository_for
     cancelled: list[str] = []
 
-    async def racing(stack_id: UUID) -> Any:
+    async def racing(stack_id: UUID, destination_id: UUID | None = None) -> Any:
         async with runtime.session_factory() as db:
             op_id = await db.scalar(
                 select(Operation.id).where(
@@ -1490,7 +1490,7 @@ def test_cancel_during_dispatch_leaves_no_lock(env: Env, node: EnrolledNode) -> 
         if op_id is not None and not cancelled:
             cancelled.append(str(op_id))
             assert await service.cancel(op_id) == "cancelled"
-        return await real(stack_id)
+        return await real(stack_id, destination_id)
 
     env.storage.repository_for = racing  # type: ignore[method-assign]
     with agent_session(env.agent, node) as (ws, _):

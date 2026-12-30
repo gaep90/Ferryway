@@ -194,6 +194,12 @@ def _unsafe_component_of(comps: list[Component], docker_root: str | None) -> tup
     return None
 
 
+def _destination_of(op: Operation) -> UUID | None:
+    """Where a schedule sends this copy; None: the stack's own destination."""
+    value = (op.params or {}).get("destination_id")
+    return UUID(value) if value else None
+
+
 class BackupService:
     def __init__(self, runtime: Runtime) -> None:
         self.runtime = runtime
@@ -392,11 +398,13 @@ class BackupService:
         parent_id: UUID | None = None,
         restore_id: UUID | None = None,
         migration_id: UUID | None = None,
+        destination_id: UUID | None = None,
     ) -> tuple[UUID, bool]:
         """Queue a backup of the stack; returns (operation id, queued behind other work).
         ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own).
         ``parent_id``: the safety copy of a restore (stage 10), run under its parent's locks;
-        any other backup is refused while a restore of the stack is open."""
+        any other backup is refused while a restore of the stack is open. ``destination_id``: where
+        a schedule sends the copy, instead of the stack's own destination."""
         now = utcnow()
         queue_until = now + (queue_deadline or m.QUEUE_DEADLINE)
         async with self.runtime.session_factory() as db:
@@ -475,7 +483,10 @@ class BackupService:
                 stack_id=stack.id,
                 status=OperationStatus.PENDING.value,
                 requested_by=requested_by,
-                params={"queue_deadline": queue_until.isoformat()},
+                params={
+                    "queue_deadline": queue_until.isoformat(),
+                    **({"destination_id": str(destination_id)} if destination_id else {}),
+                },
                 deadline_at=queue_until,
                 created_at=now,
                 copy_kind=kind.value,
@@ -721,10 +732,10 @@ class BackupService:
                 await self._audit_end(db, op)
                 await db.commit()
                 return True
-            stack_id = op.stack_id
+            stack_id, destination_id = op.stack_id, _destination_of(op)
             assert stack_id is not None
         try:
-            repo = await self.runtime.backup_storage.repository_for(stack_id)
+            repo = await self.runtime.backup_storage.repository_for(stack_id, destination_id)
         except StorageError as err:
             await self._fail_unsent(op_id, err.code, str(err))
             return True
@@ -819,6 +830,7 @@ class BackupService:
             op = await db.get(Operation, op_id)
             assert op is not None and op.stack_id is not None
             node_id, stack_id = op.node_id, op.stack_id
+            destination_id = _destination_of(op)
         try:
             inventory_id = await ops.request_inventory(node_id, SYSTEM)
         except OperationRefusedError as err:
@@ -900,7 +912,7 @@ class BackupService:
             raise PrepareFailedError("the stack has no container", code="stack_missing")
         storage = self.runtime.backup_storage
         try:
-            await storage.ensure_repository(repo.id)
+            await storage.ensure_repository(repo.id, destination_id)
             space = await storage.space(repo.id)
         except StorageError as err:
             raise PrepareFailedError(str(err), code=err.code) from None
@@ -1831,6 +1843,7 @@ class BackupService:
             kind = CopyKind(op.copy_kind or CopyKind.MANUAL.value)
             schedule_id = op.schedule_id
             queued_until = (op.params or {}).get("queue_deadline")
+            destination_id = _destination_of(op)
         unlocked = None if is_retry else await self._unlock(op_id)
         # The retry keeps the original's queue deadline (a round's 60 minutes are counted from
         # the first request, not again from the retry): only the time left is passed.
@@ -1846,6 +1859,7 @@ class BackupService:
                 schedule_id=schedule_id,
                 retry_of=op_id,
                 queue_deadline=wait,
+                destination_id=destination_id,
             )
         except BackupRefusedError as err:
             log.warning("retry after the stale lock not queued: %s", err)
