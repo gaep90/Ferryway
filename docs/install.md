@@ -93,7 +93,7 @@ the repository for the Compose file. Choose the version, with no `latest`, so th
 always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.2.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.0
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```
@@ -393,7 +393,7 @@ change them with `PATCH /api/v1/settings/nodes`, signed in, with the header
 
 ## Upgrades
 
-From 0.1.0 to 0.2.0, and for the versions after them:
+From one version to the next, 0.1.0 included:
 
 1. **Back up first.** Make sure the last catalog copy is recent (**Settings → Catalog copy →
    Copy now**). With PostgreSQL, take a dump of the database.

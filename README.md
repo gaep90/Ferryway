@@ -64,7 +64,7 @@ Old copies go by your rules, and the repositories are verified in a maintenance 
 
 **It tells you**
 
-Alerts in the interface, on Telegram or to a webhook. Heartbeat for an external monitor.
+Alerts in the interface, by email, on Telegram or to a webhook. Heartbeat for an external monitor.
 
 </td>
 <td width="33%" valign="top" align="center">
@@ -133,7 +133,7 @@ Compose plugin. Images are published for amd64 and arm64:
 
 ```sh
 git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.2.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.0
 docker compose -f deploy/central/compose.yaml up -d --no-build
 docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
 ```

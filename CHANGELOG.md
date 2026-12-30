@@ -2,7 +2,7 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
-## Unreleased
+## 0.3.0
 
 - **Automatic restore test:** once a month Ferryway restores the latest copy of the stack tested
   longest ago into temporary volumes, checks it against the list saved with the copy and removes

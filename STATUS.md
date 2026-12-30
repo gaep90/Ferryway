@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-29
 
-## Phase 3 (from 28 Dec), local branch `p3-integration`, not pushed
+## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
 - Block 1, automatic restore test (`docs/dev/phase3-restore-test-design.md`): agent, central, web and
   manual written. Agent proven with real Docker and restic (good copy, single-file bind, no space,
@@ -60,7 +60,7 @@ Last updated: 2026-12-29
 - On the corrected code: central on PostgreSQL with restic 1960 passed, 12 skipped. End-to-end
   passed (30 Dec), no "database is locked"; one migration transaction stayed open for 3.1 s, under
   the 5 s limit, cause not found. Upgrade from 0.2.0 and agent update passed on the same code.
-- Next: the owner's go for the release.
+- Owner's go of 30 Dec: phase 3 is merged into `main` and comes out as 0.3.0.
 
 ## Phase 2 goes to main (28 Dec)
 - Owner's go of 28 Dec: phase 2 is merged into `main` and comes out as 0.2.0, the version of the
