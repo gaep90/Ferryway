@@ -262,7 +262,7 @@ How it is built:
 - **Destinations.** Several can be registered (folder, NFS, SMB, SFTP, FTP/FTPS, S3);
   each stack uses exactly one, and its repository lives at `<root>/repos/<repository-id>` there
   (the id, not the stack name, so the destination learns nothing about stacks). Adding one runs
-  a test that writes, reads and deletes a file first; adding, changing and removing ask for a
+  a test that writes, reads and deletes a file first; removing one asks for a
   fresh 2FA code. Credentials are stored encrypted and passed to rclone only as environment
   variables of its process, never on a command line or in a file.
 - **The route.** The proxy matches `/repo/<destination>/<repository>/…`, asks the application
