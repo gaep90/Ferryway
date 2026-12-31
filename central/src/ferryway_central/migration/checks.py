@@ -97,19 +97,31 @@ def images_to_copy(
     source: dict[str, Any] | None,
     arrival: dict[str, Any] | None,
     own: dict[str, dict[str, str]] | None = None,
+    *,
+    from_registry: bool = False,
 ) -> list[str]:
     """References the pre-copy copies (:data:`COPIED`)."""
-    return sorted(r for r, o in image_outcomes(source, arrival, own).items() if o in COPIED)
+    found = image_outcomes(source, arrival, own, from_registry=from_registry)
+    return sorted(r for r, o in found.items() if o in COPIED)
+
+
+def _digests(image: dict[str, Any], name: str) -> set[str]:
+    return {str(d).rpartition("@")[2] for d in image.get(name) or []}
 
 
 def image_outcomes(
     source: dict[str, Any] | None,
     arrival: dict[str, Any] | None,
     own: dict[str, dict[str, str]] | None = None,
+    *,
+    from_registry: bool = False,
 ) -> dict[str, str]:
     """Outcome of each image reference of the stack (owner questions 28, 29, 33). ``own``: the
     images this migration loaded (``plan.own_images``). A tag that names the old node's image
-    on the new one too, or the copy loaded from it, has nothing left to do: ``present``."""
+    on the new one too, or the copy loaded from it, has nothing left to do: ``present``.
+
+    A migration takes the old node's images with it, whatever the registry has (owner, 31 Dec);
+    ``from_registry``: those the new node can download are downloaded, as chosen."""
     facts = {str(i.get("reference")): i for i in (source or {}).get("images") or []}
     states = {str(i.get("reference")): i for i in (arrival or {}).get("images") or []}
     out: dict[str, str] = {}
@@ -140,6 +152,16 @@ def image_outcomes(
             if there == wanted or copied:
                 out[ref] = "present"
                 continue
+        if fact is not None and not from_registry:
+            # The same image has another id in another image store, but the same digest.
+            theirs = _digests(state, "present_repo_digests")
+            if present and theirs & _digests(fact, "repo_digests"):
+                out[ref] = "present"
+            elif present:
+                out[ref] = "tag_in_use" if used_by else "tag_exists"
+            else:
+                out[ref] = "copy"
+            continue
         if availability == "pullable":
             digests = [str(d) for d in (fact or {}).get("repo_digests") or []]
             registry = str(state.get("registry_digest") or "")
@@ -279,6 +301,8 @@ def build(f: dict[str, Any]) -> list[dict[str, Any]]:
             rows.add("recreate", "portainer_new_stack", YELLOW, what)
     elif route == "portainer_move":
         rows.add("recreate", "portainer_move", GREEN)
+    if route == "portainer" and f.get("route_reason") == "insists_on_download":
+        rows.add("recreate", "pull_policy", YELLOW)
     for what in f.get("lost") or []:
         if what in ("webhook", "updates"):
             rows.add("recreate", "updates_suspended", GREEN, what)
@@ -411,14 +435,15 @@ def _agent_rows(rows: Rows, f: dict[str, Any]) -> None:
         str(i.get("reference")): sorted(str(c) for c in i.get("containers") or [])
         for i in (source or {}).get("images") or []
     }
-    outcomes = image_outcomes(source, arrival, f.get("own_images"))
+    from_registry = (f.get("choices") or {}).get("images_from") == "registry"
+    outcomes = image_outcomes(source, arrival, f.get("own_images"), from_registry=from_registry)
     for ref, outcome in outcomes.items():
         level = {
             "unavailable": RED,
             "digest_unavailable": RED,
             "changed_locally": RED,
             "tag_in_use": RED,
-            "copy": YELLOW,
+            "copy": YELLOW if from_registry else GREEN,
             "tag_moved": YELLOW,
             "tag_exists": YELLOW,
         }.get(outcome, GREEN)

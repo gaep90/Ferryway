@@ -68,8 +68,25 @@ describe("arrival node page", () => {
     await get(w, "target-node-example-b").setValue(true);
     await get(w, "migration-target-submit").trigger("click");
     await flushPromises();
-    expect(api.find("POST", "/migrations")[0]!.body).toEqual({ stack_id: STACK, target_node_id: NODE_B });
+    expect(api.find("POST", "/migrations")[0]!.body).toEqual({ stack_id: STACK, target_node_id: NODE_B, images_from: "old_node" });
     expect(router.currentRoute.value.fullPath).toBe(`/migrations/${MIG}`);
+    w.unmount();
+  });
+
+  it("downloads the images again only when asked to", async () => {
+    const api = mockApi({
+      [`GET /stacks/${STACK}`]: { body: { ...COMPOSE_DETAIL, migration: null } },
+      "GET /migrations/targets": { body: TARGETS },
+      "POST /migrations": { status: 201, body: { migration_id: MIG } },
+      [`GET /migrations/${MIG}`]: { body: migration({ state: "checking", checks: [], checks_pending: true }) },
+    });
+    const { wrapper: w } = await mountAs(MigrationTargetView, ADMIN, `/stacks/${STACK}/migrate`);
+    expect((get(w, "images-from-old_node").element as HTMLInputElement).checked).toBe(true);
+    await get(w, "target-node-example-b").setValue(true);
+    await get(w, "images-from-registry").setValue(true);
+    await get(w, "migration-target-submit").trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/migrations")[0]!.body).toMatchObject({ images_from: "registry" });
     w.unmount();
   });
 

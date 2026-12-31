@@ -562,10 +562,11 @@ class MovingPortainer(CreatingPortainer):
             if self.start == "proxy":
                 return httpx.Response(504, text="<html>gateway timeout</html>")
             raise httpx.ReadTimeout("no answer", request=request)
-        if self.start == "fail":
+        if self.start in ("fail", "denied"):
             if self.new_line:
                 record["Status"] = 4
-            return httpx.Response(500, json={"message": "Unable to start", "details": "x"})
+            details = "Error error from registry: denied" if self.start == "denied" else "x"
+            return httpx.Response(500, json={"message": "Unable to start", "details": details})
         record["Status"] = 1
         self._run(record)
         return httpx.Response(200, json=record)

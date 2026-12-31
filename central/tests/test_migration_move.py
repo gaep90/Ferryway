@@ -13,9 +13,10 @@ import pytest
 from sqlalchemy import select
 
 from ferryway_central.db.models import Stack
-from ferryway_central.migration import move
+from ferryway_central.migration import move, routes
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests.fake_portainer import WEBHOOK, CreatingPortainer, stack_record
+from tests.migration_fixtures import source_check
 from tests.migration_seed import go_on as seeded_go_on
 from tests.migration_seed import lose, seed_running
 from tests.moving_fixtures import STACK, World
@@ -180,13 +181,15 @@ def test_another_portainer_version_gets_a_new_stack(
 
 
 @LINES
-@pytest.mark.parametrize("fault", ["fail", "conflict", "unhealthy"])
+@pytest.mark.parametrize("fault", ["fail", "denied", "conflict", "unhealthy"])
 def test_a_start_that_fails_goes_back(env: Env, version: str, fault: str) -> None:
     with ExitStack() as stack:
         w = World(env, stack, version=version)
         mid = moving(env, w, "updates")
         if fault == "fail":
             w.p.start = "fail"
+        elif fault == "denied":
+            w.p.start = "denied"
         elif fault == "conflict":
             w.p.start = "conflict"
         else:
@@ -194,8 +197,8 @@ def test_a_start_that_fails_goes_back(env: Env, version: str, fault: str) -> Non
         go_on(env, mid)
         body = ends(env, w, mid, "rolled_back", "rollback_failed")
         assert body["state"] == "rolled_back", body
-        wanted = "not_healthy" if fault == "unhealthy" else "recreate_failed"
-        assert body["failure_reason"] == wanted
+        named = {"unhealthy": "not_healthy", "denied": "portainer_no_image"}
+        assert body["failure_reason"] == named.get(fault, "recreate_failed")
         put_back(env, w, mid, 1)
         assert w.p.deleted == []
         assert bool(w.n.b.of_type("stack.stop")) == (fault != "conflict")
@@ -725,4 +728,57 @@ def test_a_restart_while_a_return_takes_the_record_back(
         pump(w.n.agents, lambda: bool(died), 40)
         call(env.client, runtime_of(env.client).migrations.recover)  # type: ignore[union-attr]
         ends(env, w, mid, "returned")
+        put_back(env, w, mid, 1)
+
+
+# --- a stack that insists on downloading its images (first instance, 31 Dec) ----------------------
+
+
+def _with_a_network(op: pb.Operation) -> pb.OperationResult:
+    result = source_check(op)
+    net = result.migration_source_check.networks.add()
+    net.spec.name, net.spec.driver = "example_default", "bridge"
+    return result
+
+
+@LINES
+@pytest.mark.parametrize("registry", [False, True])
+def test_a_forced_download_does_not_reach_the_registry(
+    env: Env, version: str, registry: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``pull_policy: always``: Portainer's start would download images that are there already.
+    The agent creates the containers from the copied images, and Portainer gets its record."""
+    monkeypatch.setattr(routes, "insists", lambda _bundle: True)
+    with ExitStack() as stack:
+        w = World(env, stack, version=version, git=True)
+        w.n.a.answers["migration.source.check"] = _with_a_network
+        w.read_definition()
+        mid = switched(env, w.n, images_from="registry") if registry else switched(env, w.n)
+        body = env.get(mid)
+        assert body["state"] == "pending_confirmation", body
+        assert body["route"] == "portainer_move"
+        assert body["choices"]["images_from"] == ("registry" if registry else "old_node")
+        assert ("portainer@2" in w.log) is registry, w.log
+        assert ("restore.stack.recreate@2" in w.log) is not registry, w.log
+        # The agent does not make the stack's own network: it is prepared before, as Compose would.
+        checks = w.n.b.of_type("migration.check")
+        asked = [n.spec.name for o in checks for n in o.migration_check.networks]
+        assert ("example_default" in asked) is not registry, asked
+        assert w.runs_on == {2} and w.record["EndpointId"] == 2
+        confirmed(env, w.n, mid)
+        put_back(env, w, mid, 2)
+
+
+def test_an_agent_that_cannot_create_it_goes_back(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(routes, "insists", lambda _bundle: True)
+    with ExitStack() as stack:
+        w = World(env, stack)
+        w.read_definition()
+        w.n.b.answers["restore.stack.recreate"] = lambda op: pb.OperationResult(
+            operation_id=op.operation_id, outcome=pb.OPERATION_OUTCOME_FAILED
+        )
+        mid = switched(env, w.n)
+        assert env.get(mid)["state"] == "rolled_back", env.get(mid)
         put_back(env, w, mid, 1)

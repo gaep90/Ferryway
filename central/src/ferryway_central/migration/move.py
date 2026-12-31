@@ -170,6 +170,56 @@ async def problem(
 # --- forward -------------------------------------------------------------------------------------
 
 
+async def _place(
+    svc: "MigrationService", client: PortainerClient, mid: UUID, move: _Move
+) -> str | None:
+    """The record on the new environment, inactive. Returns why not, for the rollback."""
+    mig, _same = await _load(svc, mid)
+    record = await client.raw_stack(move.stack_id)
+    begun = bool(((mig.result or {}).get("move") or {}).get("begun"))
+    places = (move.old, move.new) if begun else (move.old,)
+    if not move.ours(record, *places):
+        # Somebody moved it, or another stack has the number: it is left alone.
+        return "portainer_stack_changed"
+    if not begun and await updates.still_suspended(svc.runtime, StackMigration, mid) is False:
+        return "updates_not_suspended"
+    if any(
+        updates.same_name(s.name, move.project) and s.id != move.stack_id
+        for s in await client.stacks(move.new)
+    ):
+        return "recreate_failed"
+    await _begin(svc, mid, record, move)
+    record = await _associate(svc, client, move, move.new, *places)
+    if record.stack.webhook:
+        return "updates_not_suspended"
+    return None
+
+
+async def hand_over(svc: "MigrationService", mid: UUID) -> bool:
+    """C4 when the agent creates the containers: Portainer gets the record only and starts
+    nothing. It stays inactive until the end, as after a ``start``. False: the step is over for
+    now, undone or waiting for Portainer."""
+    _mig, move = await _load(svc, mid)
+    if move is None:
+        await svc._rollback(mid, "portainer_unavailable")
+        return False
+    why = await guard.old_stack_problem(svc, mid, wait=m.ORIGIN_SILENT)
+    try:
+        if why is None:
+            async with _client(svc, move) as client:
+                why = await _place(svc, client, mid, move)
+    except PortainerError as err:
+        if err.code in NO_ANSWER:
+            await svc._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
+            return False
+        changed = err.code in ("not_found", "stack_changed")
+        why = "portainer_stack_changed" if changed else "recreate_failed"
+    if why is not None:
+        await svc._rollback(mid, why)
+        return False
+    return True
+
+
 async def forward(svc: "MigrationService", mid: UUID) -> bool:
     """C4: ``associate`` with the new environment, then ``start`` there, once."""
     mig, move = await _load(svc, mid)
@@ -183,25 +233,9 @@ async def forward(svc: "MigrationService", mid: UUID) -> bool:
     wait = await _deploy_wait(svc, mig)
     try:
         async with _client(svc, move) as client:
-            record = await client.raw_stack(move.stack_id)
-            begun = bool(((mig.result or {}).get("move") or {}).get("begun"))
-            places = (move.old, move.new) if begun else (move.old,)
-            if not move.ours(record, *places):
-                # Somebody moved it, or another stack has the number: it is left alone.
-                return await svc._rollback(mid, "portainer_stack_changed")
-            if not begun and (
-                await updates.still_suspended(svc.runtime, StackMigration, mid) is False
-            ):
-                return await svc._rollback(mid, "updates_not_suspended")
-            if any(
-                updates.same_name(s.name, move.project) and s.id != move.stack_id
-                for s in await client.stacks(move.new)
-            ):
-                return await svc._rollback(mid, "recreate_failed")
-            await _begin(svc, mid, record, move)
-            record = await _associate(svc, client, move, move.new, *places)
-            if record.stack.webhook:
-                return await svc._rollback(mid, "updates_not_suspended")
+            why = await _place(svc, client, mid, move)
+            if why is not None:
+                return await svc._rollback(mid, why)
             async with svc.runtime.session_factory() as db:
                 row = await db.get(StackMigration, mid, with_for_update=True)
                 assert row is not None
@@ -225,8 +259,8 @@ async def forward(svc: "MigrationService", mid: UUID) -> bool:
         if answer == "not_sent":
             return await svc._wait_portainer(mid, m.PORTAINER_SWITCH_WAIT)
         return await svc._rollback(mid, "recreate_failed")
-    if answer == "failed":
-        await _note(svc, mid, failed=True)
+    if answer in ("failed", "no_image"):
+        await _note(svc, mid, failed=True, no_image=answer == "no_image")
     return await _settle_forward(svc, mid)
 
 
@@ -266,6 +300,9 @@ async def _settle_forward(svc: "MigrationService", mid: UUID) -> bool:
         )
     if outcome != "deployed":
         await svc._patch(mid, portainer_error="deploy")
+        mig, _move = await _load(svc, mid, "any")
+        if ((mig.result or {}).get("move") or {}).get("no_image"):
+            return await svc._rollback(mid, "portainer_no_image")
         return await svc._rollback(mid, "recreate_failed")
     await quiet(svc, mid)
     async with svc.runtime.session_factory() as db:

@@ -9748,15 +9748,16 @@ func (x *MigrationNetworkState) GetAddressesProbeable() bool {
 }
 
 type MigrationImageState struct {
-	state          protoimpl.MessageState     `protogen:"open.v1"`
-	Reference      string                     `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
-	Availability   MigrationImageAvailability `protobuf:"varint,2,opt,name=availability,proto3,enum=ferryway.agent.v1.MigrationImageAvailability" json:"availability,omitempty"`
-	RegistryDigest string                     `protobuf:"bytes,3,opt,name=registry_digest,json=registryDigest,proto3" json:"registry_digest,omitempty"` // PULLABLE: the digest the registry answers
-	Present        bool                       `protobuf:"varint,4,opt,name=present,proto3" json:"present,omitempty"`                                    // the reference exists on this node
-	PresentImageId string                     `protobuf:"bytes,5,opt,name=present_image_id,json=presentImageId,proto3" json:"present_image_id,omitempty"`
-	UsedBy         []string                   `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"` // containers on this node using the reference (tag_in_use)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	state              protoimpl.MessageState     `protogen:"open.v1"`
+	Reference          string                     `protobuf:"bytes,1,opt,name=reference,proto3" json:"reference,omitempty"`
+	Availability       MigrationImageAvailability `protobuf:"varint,2,opt,name=availability,proto3,enum=ferryway.agent.v1.MigrationImageAvailability" json:"availability,omitempty"`
+	RegistryDigest     string                     `protobuf:"bytes,3,opt,name=registry_digest,json=registryDigest,proto3" json:"registry_digest,omitempty"` // PULLABLE: the digest the registry answers
+	Present            bool                       `protobuf:"varint,4,opt,name=present,proto3" json:"present,omitempty"`                                    // the reference exists on this node
+	PresentImageId     string                     `protobuf:"bytes,5,opt,name=present_image_id,json=presentImageId,proto3" json:"present_image_id,omitempty"`
+	UsedBy             []string                   `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                                       // containers on this node using the reference (tag_in_use)
+	PresentRepoDigests []string                   `protobuf:"bytes,7,rep,name=present_repo_digests,json=presentRepoDigests,proto3" json:"present_repo_digests,omitempty"` // tell the same image in another image store
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *MigrationImageState) Reset() {
@@ -9827,6 +9828,13 @@ func (x *MigrationImageState) GetPresentImageId() string {
 func (x *MigrationImageState) GetUsedBy() []string {
 	if x != nil {
 		return x.UsedBy
+	}
+	return nil
+}
+
+func (x *MigrationImageState) GetPresentRepoDigests() []string {
+	if x != nil {
+		return x.PresentRepoDigests
 	}
 	return nil
 }
@@ -11911,14 +11919,15 @@ const file_ferryway_agent_v1_channel_proto_rawDesc = "" +
 	"\roverlaps_with\x18\x04 \x01(\tR\foverlapsWith\x12M\n" +
 	"\rparent_status\x18\x05 \x01(\x0e2(.ferryway.agent.v1.MigrationParentStatusR\fparentStatus\x12\x16\n" +
 	"\x06parent\x18\x06 \x01(\tR\x06parent\x12/\n" +
-	"\x13addresses_probeable\x18\a \x01(\bR\x12addressesProbeable\"\x8c\x02\n" +
+	"\x13addresses_probeable\x18\a \x01(\bR\x12addressesProbeable\"\xbe\x02\n" +
 	"\x13MigrationImageState\x12\x1c\n" +
 	"\treference\x18\x01 \x01(\tR\treference\x12Q\n" +
 	"\favailability\x18\x02 \x01(\x0e2-.ferryway.agent.v1.MigrationImageAvailabilityR\favailability\x12'\n" +
 	"\x0fregistry_digest\x18\x03 \x01(\tR\x0eregistryDigest\x12\x18\n" +
 	"\apresent\x18\x04 \x01(\bR\apresent\x12(\n" +
 	"\x10present_image_id\x18\x05 \x01(\tR\x0epresentImageId\x12\x17\n" +
-	"\aused_by\x18\x06 \x03(\tR\x06usedBy\"h\n" +
+	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x120\n" +
+	"\x14present_repo_digests\x18\a \x03(\tR\x12presentRepoDigests\"h\n" +
 	"\x12MigrationPathState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12>\n" +
 	"\x06status\x18\x02 \x01(\x0e2&.ferryway.agent.v1.MigrationPathStatusR\x06status\"\xa6\x01\n" +

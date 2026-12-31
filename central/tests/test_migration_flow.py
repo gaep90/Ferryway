@@ -189,9 +189,10 @@ class Nodes:
         return [self.a, self.b]
 
 
-def plan(env: Env, n: Nodes) -> str:
+def plan(env: Env, n: Nodes, **more: Any) -> str:
     r = env.client.post(
-        "/api/v1/migrations", json={"stack_id": env.stack_id(), "target_node_id": n.nb.node_id}
+        "/api/v1/migrations",
+        json={"stack_id": env.stack_id(), "target_node_id": n.nb.node_id, **more},
     )
     assert r.status_code == 201, r.text
     mid = str(r.json()["migration_id"])
@@ -208,8 +209,8 @@ def accept_all(env: Env, mid: str) -> dict[str, Any]:
     return out
 
 
-def precopied(env: Env, n: Nodes) -> str:
-    mid = plan(env, n)
+def precopied(env: Env, n: Nodes, **more: Any) -> str:
+    mid = plan(env, n, **more)
     body = accept_all(env, mid)
     assert [c for c in body["checks"] if c["level"] == "red"] == [], body["checks"]
     r = env.client.post(f"/api/v1/migrations/{mid}/precopy")
@@ -219,8 +220,8 @@ def precopied(env: Env, n: Nodes) -> str:
     return mid
 
 
-def switched(env: Env, n: Nodes) -> str:
-    mid = precopied(env, n)
+def switched(env: Env, n: Nodes, **more: Any) -> str:
+    mid = precopied(env, n, **more)
     r = env.client.post(
         f"/api/v1/migrations/{mid}/switch", json={"name": "example"}, headers=env.up()
     )
@@ -301,7 +302,7 @@ def test_switch_confirm_and_cleanup(env: Env) -> None:
         mid = plan(env, n)
         body = env.get(mid)
         ids = {f"{c['check']}.{c['outcome']}": c["level"] for c in body["checks"]}
-        assert ids.get("ports.free") == "green" and ids.get("images.pullable") == "green", ids
+        assert ids.get("ports.free") == "green" and ids.get("images.copy") == "green", ids
         assert "red" not in ids.values(), body["checks"]
         # The pre-copy is refused while a yellow row is not accepted.
         if "yellow" in ids.values():

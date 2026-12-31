@@ -1237,6 +1237,7 @@ message MigrationImageState {
   bool present = 4;                        // the reference exists on this node
   string present_image_id = 5;
   repeated string used_by = 6;             // containers on this node using the reference (tag_in_use)
+  repeated string present_repo_digests = 7; // tell the same image in another image store
 }
 
 enum MigrationPathStatus {

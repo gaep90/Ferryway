@@ -13,7 +13,7 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import { errorKey } from "@/lib/errors";
-import { migrationsApi, TARGET_ROUTES, type MigrationTarget, type MigrationTargets } from "@/lib/migrations";
+import { IMAGES_FROM, type ImagesFrom, migrationsApi, type MigrationTarget, type MigrationTargets, TARGET_ROUTES } from "@/lib/migrations";
 import { hasDatabase } from "@/lib/stacks";
 
 const { t, te } = useI18n();
@@ -23,6 +23,7 @@ const stackId = computed(() => String(route.params.id));
 const stack = ref<StackDetail | null>(null);
 const answer = ref<MigrationTargets | null>(null);
 const chosen = ref("");
+const imagesFrom = ref<ImagesFrom>("old_node");
 const error = ref("");
 const busy = ref(false);
 
@@ -57,7 +58,7 @@ async function submit() {
   busy.value = true;
   error.value = "";
   try {
-    const { migration_id } = await migrationsApi.create(stackId.value, chosen.value);
+    const { migration_id } = await migrationsApi.create(stackId.value, chosen.value, imagesFrom.value);
     await router.push({ name: "migration", params: { id: migration_id } });
   } catch (err) {
     error.value = t(errorKey(err, "migration"));
@@ -125,6 +126,16 @@ async function submit() {
               </span>
               <span v-if="!n.eligible" class="block text-warning-ink" :data-testid="`target-reason-${n.name}`">{{ reasonText(n) }}</span>
               <span v-else-if="knownRoute(n)" class="block text-muted-foreground" :data-testid="`target-route-${n.name}`">{{ t(`migration.target.routes.${n.route}`) }}</span>
+            </span>
+          </label>
+        </fieldset>
+        <fieldset v-if="anyEligible" class="space-y-2 text-sm">
+          <legend class="font-medium">{{ t("migration.target.images.title") }}</legend>
+          <label v-for="from in IMAGES_FROM" :key="from" class="flex min-h-11 cursor-pointer items-start gap-3">
+            <input v-model="imagesFrom" class="mt-1" type="radio" name="images-from" :value="from" :data-testid="`images-from-${from}`" />
+            <span class="min-w-0">
+              {{ t(`migration.target.images.${from}`) }}
+              <span class="block text-muted-foreground">{{ t(`migration.target.images.${from}Hint`) }}</span>
             </span>
           </label>
         </fieldset>

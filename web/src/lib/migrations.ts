@@ -87,6 +87,7 @@ export const CHECK_OUTCOMES: Readonly<Record<string, readonly string[]>> = {
     "portainer_new_stack",
     "agent_route",
     "definition_docker",
+    "pull_policy",
     "definition_drift",
     "portainer_move",
     "updates_suspended",
@@ -154,6 +155,7 @@ export interface MigrationSummary {
 export interface MigrationChoices {
   accepted: string[];
   macvlan_parents: Record<string, string>;
+  images_from?: ImagesFrom;
 }
 
 export interface MigrationDetail extends MigrationSummary {
@@ -246,6 +248,10 @@ export interface MigrationTargets {
 /** Reasons a node cannot receive a stack, and why a stack cannot be migrated. */
 export const TARGET_REASONS = ["not_connected", "portainer_down", "revoked", "agent_too_old", "architecture"] as const;
 export const NOT_MIGRATABLE_REASONS = ["portainer_down", "no_definition", "missing", "migration_open"] as const;
+/** Where the new node gets the stack's images: from the old node, or downloaded again. */
+export const IMAGES_FROM = ["old_node", "registry"] as const;
+export type ImagesFrom = (typeof IMAGES_FROM)[number];
+
 /** Who creates the stack on a node (`targets[].route`), texts `migration.target.routes.<route>`. */
 export const TARGET_ROUTES = ["portainer_move", "portainer", "agent"] as const;
 /** What a Portainer stack has and one created again does not (`params.items` of the rows
@@ -271,6 +277,7 @@ export const FAILURE_REASONS = [
   "address_in_use",
   "address_probe_failed",
   "recreate_failed",
+  "portainer_no_image",
   "portainer_unavailable",
   "portainer_ambiguous",
   "not_healthy",
@@ -477,8 +484,8 @@ export const migrationsApi = {
       ...bg(opts.background),
     }),
   targets: (stackId: string) => request<MigrationTargets>("GET", "/migrations/targets", { query: { stack_id: stackId } }),
-  create: (stackId: string, targetNodeId: string) =>
-    request<{ migration_id: string }>("POST", "/migrations", { body: { stack_id: stackId, target_node_id: targetNodeId } }),
+  create: (stackId: string, targetNodeId: string, imagesFrom: ImagesFrom = "old_node") =>
+    request<{ migration_id: string }>("POST", "/migrations", { body: { stack_id: stackId, target_node_id: targetNodeId, images_from: imagesFrom } }),
   get: (id: string, opts: { background?: boolean } = {}) => request<MigrationDetail>("GET", path(id), bg(opts.background)),
   patch: (id: string, choices: Partial<MigrationChoices>) => request<MigrationDetail>("PATCH", path(id), { body: { choices } }),
   check: (id: string) => request<unknown>("POST", path(id, "check")),
@@ -901,7 +908,8 @@ export function summaryLines(m: MigrationDetail, ctx: SummaryContext, now: numbe
   const ips = m.addresses?.macvlan.length ? m.addresses.macvlan.map((x) => x.ip) : probed.ips;
   if (ips.length) lines.push({ key: "migration.summary.addressProbe", params: { ...p, ips: ips.join(", ") } });
   else if (probed.networks.length) lines.push({ key: "migration.summary.addressProbeNetworks", params: { ...p, networks: probed.networks.join(", ") } });
-  const create = m.route === "portainer_move" ? "createMove" : m.route === "portainer" || m.route === null ? "create" : "createAgent";
+  const byAgent = m.route === "portainer_move" && m.route_reason === "insists_on_download";
+  const create = byAgent ? "createMoveAgent" : m.route === "portainer_move" ? "createMove" : m.route === "portainer" || m.route === null ? "create" : "createAgent";
   lines.push({ key: `migration.summary.${create}`, params: p });
   for (const [network, iface] of Object.entries(m.choices.macvlan_parents ?? {})) {
     lines.push({ key: "migration.summary.createMacvlan", params: { ...p, network, iface } });

@@ -1,6 +1,19 @@
 # Ferryway – status
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
+
+## A migration does not download images (31 Dec), for 0.4.1, not released
+- From the first instance: a switch failed because Portainer's start downloaded a private image
+  again. Owner: a migration is a move, with the same local images and everything the same; other
+  behaviours are options.
+- Written: all images are copied from the old node (the registry is a choice made with the arrival
+  node); with a definition that asks for a download at every start, or one whose further files
+  Ferryway cannot read, Portainer keeps the record and the agent creates the containers; in another
+  Portainer the new stack gets `pull_policy: missing`; Portainer's refusal is named on the page.
+- **Green with a real Portainer 2.45** (`FW_E2E_PART=routes`): `pull_policy: always`, image missing on
+  the new node and its registry stopped. That run found that the stack's own network was not
+  prepared; corrected, with a test.
+- Not tried: Portainer 2.39 with this route, the owner's own stack. Complete suites still to run.
 
 ## Corrections from the first instance (30 Dec), go to main as 0.4.0 (31 Dec)
 The owner's first instance runs 0.3.0 with real stacks. 26 corrections were collected and developed

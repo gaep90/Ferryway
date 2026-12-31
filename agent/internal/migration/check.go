@@ -400,6 +400,7 @@ func (o *Ops) imageState(ctx context.Context, ref string, containers []container
 	im, err := o.API.ImageInspect(ctx, ref)
 	if err == nil {
 		st.Present, st.PresentImageId = true, im.InspectResponse.ID
+		st.PresentRepoDigests = slices.Clone(im.InspectResponse.RepoDigests)
 	}
 	for _, c := range containers {
 		if c.Config != nil && normalizeRef(c.Config.Image) == norm {

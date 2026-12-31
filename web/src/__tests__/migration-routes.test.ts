@@ -78,7 +78,7 @@ describe("choice of the arrival node", () => {
     await get(w, "target-docker").setValue(true);
     await get(w, "migration-target-submit").trigger("click");
     await flushPromises();
-    expect(calls.find("POST", "/migrations")[0]!.body).toEqual({ stack_id: STACK, target_node_id: NODE_C });
+    expect(calls.find("POST", "/migrations")[0]!.body).toEqual({ stack_id: STACK, target_node_id: NODE_C, images_from: "old_node" });
     w.unmount();
   });
 });

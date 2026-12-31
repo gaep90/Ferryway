@@ -28,13 +28,20 @@ work goes on in Ferryway.
    says why (not connected, its Portainer does not answer, agent too old, other architecture).
    Under each node the page says who creates the stack there: Portainer or Ferryway's agent.
    Choosing a node only runs the checks.
+   Here you also choose where the stack's images come from:
+   - **Copy the images from the old node** (the default): the stack starts on the new node with the
+     same images. Nothing is downloaded from the registry, so private images and `pull_policy:
+     always` are no obstacle. An image set by digest cannot be copied under its name: the new node
+     must have it or be able to download it, otherwise the check is red.
+   - **Download the images from the registry**: the new node downloads the ones it can, and the
+     others are copied.
 2. **Checks**: both nodes check, without changing anything, what the migration will need:
    published ports, external networks, macvlan interfaces, images, architecture, disk space,
    names, bind folders. The stack keeps running.
    - A red row blocks the migration until it is solved; **Check again** runs the checks again.
      To use another node instead, cancel the migration and start a new one.
-   - A yellow row needs your confirmation (for example an image that must be copied because the
-     new node cannot download it, or a database stack whose last cold copy is old).
+   - A yellow row needs your confirmation (for example a database stack whose last cold
+     copy is old, or an image name that on the new node belongs to another image).
    - A network made by hand without a subnet gets another one on the new node when its own is taken
      there. The page says which one: accept it, or change what names the old subnet (a firewall
      rule, a proxy) first. A subnet you wrote yourself, or with fixed addresses in it, is never
@@ -56,13 +63,16 @@ work goes on in Ferryway.
    without a database, a copy older than 24 hours is replaced by a new one made while it runs. A
    stack with a database is copied only while stopped: its last backup is used, however old, and
    if there is none a normal backup is made first (the stack stops for the time of the copy).
-   Images built locally are saved in the stack's repository and loaded on the new node. If a
+   The images are saved in the stack's repository and loaded on the new node. If a
    volume or a folder is added to the stack afterwards, a yellow row asks for a new pre-copy.
 4. **Switch** (typed stack name and confirmation code): the stack is stopped on the old node
    and its restart policy is set to "no", so a reboot of that node does not start it again. A
    short final cold copy carries the last changes to the new node, the fixed macvlan addresses
    are checked, the stack is created on the new node (by Portainer or by the agent) and its
-   health is checked. The stack is down from the stop until it is healthy on the new node. If a
+   health is checked. When Portainer moves its own stack and the Compose file asks for a download at
+   every start (`pull_policy`), Portainer keeps the stack but the agent creates the containers, from
+   the copied images. In another Portainer the new stack gets `pull_policy: missing` instead, after
+   a yellow row. The stack is down from the stop until it is healthy on the new node. If a
    device answers on one of the fixed addresses, the switch is undone. Then the stack belongs to
    the new node in Ferryway: schedules, copies and history follow it, in the same repository. The
    page shows the downtime and a reminder for your reverse proxy with the old and new addresses.

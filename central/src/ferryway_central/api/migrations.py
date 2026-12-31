@@ -8,7 +8,7 @@ step-up too after a return. A step-up code is spent, and the action audited, in 
 transaction that accepts the request: a refused request spends nothing.
 """
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -53,6 +53,7 @@ Migrations = Annotated[MigrationService, Depends(migrations)]
 class CreateIn(Input):
     stack_id: UUID
     target_node_id: UUID
+    images_from: Literal["old_node", "registry"] = "old_node"
 
 
 class ChoicesIn(Input):
@@ -197,7 +198,13 @@ async def create_migration(
 ) -> Created:
     await db.commit()
     confirm = _Confirm(request, admin, "migration.plan", None)
-    mid = await service.create(body.stack_id, body.target_node_id, str(admin.id), confirm=confirm)
+    mid = await service.create(
+        body.stack_id,
+        body.target_node_id,
+        str(admin.id),
+        choices={"accepted": [], "macvlan_parents": {}, "images_from": body.images_from},
+        confirm=confirm,
+    )
     return Created(migration_id=mid)
 
 

@@ -825,7 +825,10 @@ class MigrationService(ChildLifecycle):
             version = await bundles.latest(db, mig.stack_id)
             if repo is None or repo.status != RepositoryStatus.READY.value or version is None:
                 return False
-            source = (await self._choose_route(db, mig)).route
+            choice = await self._choose_route(db, mig)
+            source = choice.route
+            if routes.agent_starts(choice.route, choice.reason):
+                source = routes.AGENT_DESCRIPTION
             if source in routes.IN_PORTAINER:
                 return False
             snapshot = await db.scalar(
@@ -897,7 +900,8 @@ class MigrationService(ChildLifecycle):
             }
             # From the Docker description the agent makes containers only: no Compose there to
             # make the project's own networks.
-            all_networks = (await self._choose_route(db, mig)).route == routes.AGENT_DESCRIPTION
+            choice = await self._choose_route(db, mig)
+            all_networks = routes.described(choice.route, choice.reason)
             nets = []
             for n in source.get("networks") or []:
                 spec = n.get("spec") or {}
@@ -966,7 +970,12 @@ class MigrationService(ChildLifecycle):
             and self._in_instance(origin, arrival_in, stack),
             checked_version=inst is not None and version_supported(inst.version or ""),
             name=(mig.expected_key or "").split(":", 1)[-1],
+            from_registry=self._from_registry(mig),
         )
+
+    @staticmethod
+    def _from_registry(mig: StackMigration) -> bool:
+        return (mig.choices or {}).get("images_from") == routes.REGISTRY
 
     async def _route(self, mid: UUID) -> dict[str, Any]:
         """The recreate route (:mod:`~ferryway_central.migration.routes`), what Portainer says
@@ -2036,7 +2045,8 @@ class MigrationService(ChildLifecycle):
                 set(await mc.lacking(db, source_copy, items)) if source_copy is not None else set()
             )
             own_images = arrival.own_images(mig, await arrival.attempts(db, mig))
-            described = mig.recreate_route == routes.AGENT_DESCRIPTION
+            described = routes.described(mig.recreate_route, mig.route_reason)
+            from_registry = self._from_registry(mig)
         if step == "prepare":
             queue = state.get("queue")
             if queue is None:
@@ -2121,7 +2131,12 @@ class MigrationService(ChildLifecycle):
             return False
         if step == "images":
             phase = state.get("img") or "export"
-            refs = ck.images_to_copy(facts.get("source"), facts.get("arrival"), own_images)
+            refs = ck.images_to_copy(
+                facts.get("source"),
+                facts.get("arrival"),
+                own_images,
+                from_registry=from_registry,
+            )
             if phase == "export":
                 if not refs:
                     return await self._go(mid, "images", img="pull")
@@ -2261,7 +2276,12 @@ class MigrationService(ChildLifecycle):
             assert mig is not None
             facts = (mig.preflight or {}).get("facts") or {}
             loaded = arrival.own_images(mig, await arrival.attempts(db, mig))
-            outcomes = ck.image_outcomes(facts.get("source"), facts.get("arrival"), loaded)
+            outcomes = ck.image_outcomes(
+                facts.get("source"),
+                facts.get("arrival"),
+                loaded,
+                from_registry=self._from_registry(mig),
+            )
             accepted = set((mig.choices or {}).get("accepted") or [])
             own = set(mp.ledger_names(mig.arrival_objects, "image"))
             newest: dict[str, BackupCopy] = {}
@@ -2501,6 +2521,8 @@ class MigrationService(ChildLifecycle):
             target, origin = mig.target_node_id, mig.origin_node_id
             final = await db.get(BackupCopy, mig.final_copy_id) if mig.final_copy_id else None
             route = mig.recreate_route or "agent_description"
+            reason = mig.route_reason
+            from_registry = self._from_registry(mig)
             health = max(30, stack.health_timeout_minutes * 60)
             key = mig.expected_key or stack.key
             items = list(mig.items)
@@ -2618,7 +2640,8 @@ class MigrationService(ChildLifecycle):
             await self._new_child(mid, m.TYPE_ADDRESS_PROBE, target, head)
             return False
         if step == "recreate":
-            if route == move.ROUTE:
+            by_agent = routes.agent_starts(route, reason)
+            if route == move.ROUTE and not by_agent:
                 return await move.forward(self, mid)
             sure = await updates.surely_suspended(self.runtime, StackMigration, mid, self._pause)
             if not sure:
@@ -2629,9 +2652,13 @@ class MigrationService(ChildLifecycle):
                 return await self._portainer_create(mid)
             if final is None or not final.meta_snapshot_id:
                 return await self._rollback(mid, "final_copy_meta")
-            problem = await guard.old_stack_problem(self, mid, wait=m.ORIGIN_SILENT)
-            if problem is not None:
-                return await self._rollback(mid, problem)
+            if by_agent:
+                if not await move.hand_over(self, mid):
+                    return False
+            else:
+                problem = await guard.old_stack_problem(self, mid, wait=m.ORIGIN_SILENT)
+                if problem is not None:
+                    return await self._rollback(mid, problem)
             # The rollback treats the arrival as touched unless the recreate's answer shows
             # it created nothing (``_recreate_created``).
             await self._patch(mid, arrival_touched=True)
@@ -2641,8 +2668,8 @@ class MigrationService(ChildLifecycle):
                 target,
                 {
                     "meta_snapshot_id": final.meta_snapshot_id,
-                    "source": route,
-                    "pull": True,
+                    "source": routes.AGENT_DESCRIPTION if by_agent else route,
+                    "pull": from_registry,
                     "health_timeout_s": health,
                 },
             )
@@ -2775,7 +2802,9 @@ class MigrationService(ChildLifecycle):
                 mig = await db.get(StackMigration, mid, with_for_update=True)
                 assert mig is not None
                 mig.final_copy_id = copy_id
-                if mig.recreate_route not in routes.IN_PORTAINER:
+                if mig.recreate_route not in routes.IN_PORTAINER or routes.agent_starts(
+                    mig.recreate_route, mig.route_reason
+                ):
                     mig.phase = "waiting_meta"
                     mig.phase_until = utcnow() + m.FINAL_META_WAIT
                 else:
@@ -3004,6 +3033,7 @@ class MigrationService(ChildLifecycle):
             bundle = await self._version_bundle(db, final.definition_version_id if final else None)
             bundle = bundle or await self._bundle(db, mig.stack_id)
             sent_at = mig.portainer_create_sent_at
+            from_registry = self._from_registry(mig)
             node = await db.get(Node, mig.target_node_id)
             inst_id = node.portainer_instance_id if node else None
         possible, _why, body = rplan.portainer_route(bundle, stack.kind if stack else "compose")
@@ -3058,7 +3088,10 @@ class MigrationService(ChildLifecycle):
                 sent_now = True
                 async with self.runtime.portainer.client(access) as client:
                     created = await client.create_standalone_string_stack(
-                        endpoint, name, body["file"], body["env"]
+                        endpoint,
+                        name,
+                        body["file"] if from_registry else routes.without_downloads(body["file"]),
+                        body["env"],
                     )
         except PortainerError as err:
             del body
@@ -4366,6 +4399,7 @@ class MigrationService(ChildLifecycle):
             choices: dict[str, Any] = {
                 "accepted": [],
                 "macvlan_parents": (mig.choices or {}).get("macvlan_parents") or {},
+                "images_from": (mig.choices or {}).get("images_from") or routes.OLD_NODE,
             }
         return await self.create(
             stack_id, target, user, retry_of=mid, choices=choices, confirm=confirm
@@ -5315,6 +5349,7 @@ class MigrationService(ChildLifecycle):
                     "choices": {
                         "accepted": (mig.choices or {}).get("accepted") or [],
                         "macvlan_parents": (mig.choices or {}).get("macvlan_parents") or {},
+                        "images_from": (mig.choices or {}).get("images_from") or routes.OLD_NODE,
                     },
                     "precopy": {
                         k: v

@@ -97,12 +97,14 @@ def disk(free: int, **facts: Any) -> dict[str, dict[str, Any]]:
         {"kind": "volume", "source": "v", "target": "v", "size": 100 * GIB},
         {"kind": "bind", "source": "/srv/b", "target": "/srv/b", "size": 2 * GIB},
     ]
+    facts.setdefault("choices", {"images_from": "registry"})
     return rows({"source": source, "arrival": arrival, "items": items, **facts})
 
 
 def test_the_disk_check_counts_only_what_is_still_to_write() -> None:
     # Only the image to copy is counted (twice, P6): the other one is pulled.
     assert disk(500 * GIB)["disk.enough"]["params"]["need"] == 112 * GIB
+    assert disk(500 * GIB, choices={})["disk.enough"]["params"]["need"] == 118 * GIB  # both
     written = {("volume", "v"): 90 * GIB, ("bind", "/srv/b"): 7 * GIB}
     # What the pre-copy wrote is there already; a folder that shrank asks for nothing.
     assert disk(500 * GIB, written=written)["disk.enough"]["params"]["need"] == 20 * GIB
@@ -131,12 +133,11 @@ def test_the_ledger_notes_what_was_written() -> None:
 def test_an_image_the_migration_loaded_is_not_another_image() -> None:
     source = {"images": [{"reference": APP, "image_id": ID_1, "matches_containers": True}]}
 
-    def outcome(own: dict[str, Any] | None = None, **state: Any) -> str:
+    def outcome(own: dict[str, Any] | None = None, registry: bool = False, **state: Any) -> str:
         facts = {"images": [{"reference": APP, "availability": "not_pullable", **state}]}
-        found = ck.image_outcomes(source, facts, own)
-        assert (APP in ck.images_to_copy(source, facts, own)) == (
-            found[APP] in ("copy", "tag_moved", "tag_exists")
-        )
+        found = ck.image_outcomes(source, facts, own, from_registry=registry)
+        copied = ck.images_to_copy(source, facts, own, from_registry=registry)
+        assert (APP in copied) == (found[APP] in ("copy", "tag_moved", "tag_exists"))
         return found[APP]
 
     own = {APP: {"image_id": ID_2, "source_image_id": ID_1}}
@@ -155,7 +156,8 @@ def test_an_image_the_migration_loaded_is_not_another_image() -> None:
     # Copied because its tag moved in the registry: not asked again either.
     source["images"][0]["repo_digests"] = [f"x@{ID_1}"]
     moved = {"availability": "pullable", "registry_digest": ID_3}
-    assert outcome(**moved) == "tag_moved"
+    assert outcome(**moved) == "copy"
+    assert outcome(registry=True, **moved) == "tag_moved"
     assert outcome(own, present=True, present_image_id=ID_2, **moved) == "present"
 
 
