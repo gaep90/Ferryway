@@ -18,6 +18,8 @@ Last updated: 2026-12-31
   (`test_repositories_unknown_snapshots_and_passes`): the log shows the maintenance pass ending well
   just after the test's 10 seconds, behind writes that took 2.8 and 3.6 s on a slow disk. It passes on
   its own; test and wait left as they are.
+- Browser test and upgrade from 0.4.0 green (the database does not change; the upgrade test now
+  expects a copy of it only when it does).
 - Not tried: Portainer 2.39 with this route, the owner's own stack.
 - 0.4.1 is prepared, not pushed: it waits for the owner's go.
 
