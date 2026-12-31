@@ -2,6 +2,10 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## Unreleased
+
+- **Fixed:** the icon of "Running" did not turn.
+
 ## 0.4.0
 
 Mostly corrections and simplifications from the first real installation.
