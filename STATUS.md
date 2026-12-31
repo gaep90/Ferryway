@@ -2,10 +2,9 @@
 
 Last updated: 2026-12-30
 
-## Corrections from the first instance (30 Dec, branch `fix-031`, local, not published)
+## Corrections from the first instance (30 Dec), go to main as 0.4.0 (31 Dec)
 The owner's first instance runs 0.3.0 with real stacks. 26 corrections were collected and developed
-together on the owner's go; the list is in the changelog under 0.3.1 (the version number is still
-to be decided). No push, tag or release without the owner's go.
+together on the owner's go; the list is in the changelog under 0.4.0.
 - Written: central, agent, web, manual, database revision 0022.
 - **Nodes outside the network**, green with real Docker (`./dev e2e-remote`): a site and Ferryway on
   one port 443 behind nginx, the site still sees its visitors; the line cut during a copy (the stack
@@ -27,7 +26,7 @@ to be decided). No push, tag or release without the owner's go.
   restic, OIDC, data, agent, real Docker (restore, migration, across versions), upgrade from 0.3.0,
   agent update, nodes outside the network, complete end to end (80 minutes). On SQLite two tests
   that counted the alert types failed in the complete run; corrected and passed on their own.
-- Waiting for the owner: version number and go to publish.
+- Owner's go of 31 Dec: merged into `main`, comes out as 0.4.0.
 
 ## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.

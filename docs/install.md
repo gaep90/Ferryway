@@ -93,7 +93,7 @@ the repository for the Compose file. Choose the version, with no `latest`, so th
 always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.3.1
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.4.0
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```
@@ -199,7 +199,7 @@ use a folder of the host instead, bind it in, as in the example above, before yo
 destination: a path without a volume or a folder behind it is refused, because the copies would go
 away with the container. The app runs as user and group `10001`, so that user
 must be able to write the folder: `chown 10001:10001 /srv/ferryway-backup` on the host. A named
-volume mounted at `/srv/ferryway-backup` needs no `chown` (from 0.3.1): Docker gives a new volume the owner
+volume mounted at `/srv/ferryway-backup` needs no `chown` (from 0.4.0): Docker gives a new volume the owner
 that folder has in the image. NFS, SMB, SFTP, FTP/FTPS and S3 destinations need no mount: the
 central connects to them itself.
 
