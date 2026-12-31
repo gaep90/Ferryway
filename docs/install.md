@@ -88,9 +88,22 @@ to the destination.
 
 ### Published images
 
-Every version is published for amd64 and arm64 on GitHub's registry. You still need a checkout of
-the repository for the Compose file. Choose the version, with no `latest`, so that an upgrade is
-always your decision:
+Every version is published for amd64 and arm64 on GitHub's registry. The simplest way is the
+[`compose.yaml`](../compose.yaml) in the root of the repository: one file, with the images of the last
+version and optional variables listed at the top.
+
+```sh
+curl -fLO https://raw.githubusercontent.com/gaep90/Ferryway/main/compose.yaml
+docker compose up -d
+```
+
+In Portainer, add a stack with **Repository**, address `https://github.com/gaep90/Ferryway`, path
+`compose.yaml`. Leave the automatic updates off, or a new version arrives without your decision: keep
+the reference on a version, or a copy of the file in a repository of your own.
+
+With a checkout of the repository there is also `deploy/central/compose.yaml`, which the rest of this
+guide uses; both name the project `ferryway` and use the same volumes. Choose the version, with no
+`latest`, so that an upgrade is always your decision:
 
 ```sh
 export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.4.0

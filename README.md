@@ -132,11 +132,13 @@ You need a Linux machine of its own for the central, with Docker Engine 28 or la
 Compose plugin. Images are published for amd64 and arm64:
 
 ```sh
-git clone https://github.com/gaep90/Ferryway.git ferryway && cd ferryway
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.4.0
-docker compose -f deploy/central/compose.yaml up -d --no-build
-docker compose -f deploy/central/compose.yaml logs app | grep 'Setup code'
+curl -fLO https://raw.githubusercontent.com/gaep90/Ferryway/main/compose.yaml
+docker compose up -d
+docker compose logs app | grep 'Setup code'
 ```
+
+[`compose.yaml`](compose.yaml) is all it needs, also as a Portainer stack: from this repository, or
+pasted in the editor. Its variables are optional and listed at the top.
 
 1. Put your HTTPS reverse proxy in front of port 8080 and set `FERRYWAY_TRUSTED_PROXIES`.
 2. Open the web interface and follow the wizard with the setup code. **Save the master key.**

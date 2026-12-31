@@ -1,0 +1,148 @@
+# Ferryway, ready to start: published images, one file, nothing to set.
+#
+#   docker compose up -d
+#   docker compose logs app | grep 'Setup code'
+#
+# Also as a Portainer stack, from this repository or pasted in the editor. The variables below are
+# optional; their meaning is in docs/install.md.
+#
+#   FERRYWAY_TRUSTED_PROXIES  address of your HTTPS reverse proxy, in front of the web port
+#   FERRYWAY_COOKIE_SECURE    "false" only to try Ferryway over http, without a reverse proxy
+#   FERRYWAY_WEB_PORT         web interface (8080)
+#   FERRYWAY_AGENT_PORT       port the agents connect to (8443); no proxy may open its TLS
+#   FERRYWAY_AGENT_HOST       address the agents use, proposed by the setup wizard
+#   FERRYWAY_BACKUP_DIR       folder of this host for local copies, owned by user 10001; without it
+#                             a volume
+name: ferryway
+
+services:
+  app:
+    image: ghcr.io/gaep90/ferryway-central:0.4.0
+    restart: unless-stopped
+    stop_grace_period: 30s
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /ferryway:uid=10001,gid=10001,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      FERRYWAY_DATA_DIR: /data
+      FERRYWAY_TRUSTED_PROXIES: ${FERRYWAY_TRUSTED_PROXIES:-127.0.0.1,::1}
+      FERRYWAY_COOKIE_SECURE: ${FERRYWAY_COOKIE_SECURE:-true}
+      FERRYWAY_AGENT_HOST: ${FERRYWAY_AGENT_HOST:-}
+      FERRYWAY_AGENT_PORT: ${FERRYWAY_AGENT_PORT:-8443}
+    volumes:
+      - data:/data # database and master key
+      - rclone-sockets:/run/ferryway/rclone
+      - restic-cache:/cache/restic
+      - ${FERRYWAY_BACKUP_DIR:-backup}:/srv/ferryway-backup
+    ports:
+      - "${FERRYWAY_WEB_PORT:-8080}:8080"
+    networks:
+      internal:
+      agent-endpoint:
+        aliases: [app-agent-endpoint]
+
+  # Receives the agents, which prove who they are with a certificate.
+  caddy:
+    image: caddy:2.11.9
+    restart: unless-stopped
+    labels:
+      io.ferryway.component: central
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      app:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c", "printf '%s' \"$$CADDYFILE\" > /tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile --adapter caddyfile"]
+    environment:
+      FERRYWAY_AGENT_UPSTREAM: app-agent-endpoint:8081
+      # deploy/central/Caddyfile without its comments, so that this file is enough by itself.
+      CADDYFILE: |
+        {
+          admin unix//etc/ferryway/agent-endpoint/caddy-admin.sock
+          persist_config off
+          auto_https off
+          servers {
+            protocols h1 h2
+            strict_sni_host insecure_off
+          }
+        }
+        :8443 {
+          tls /etc/ferryway/agent-endpoint/server.pem /etc/ferryway/agent-endpoint/server.key {
+            client_auth {
+              mode verify_if_given
+              trust_pool file /etc/ferryway/agent-endpoint/ca.pem
+            }
+          }
+          request_header -X-Ferryway-*
+          handle /agent/v1/enroll {
+            reverse_proxy {$$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+              header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+              header_up X-Ferryway-Client-Ip {remote_host}
+            }
+          }
+          @certified expression `{http.request.tls.client.certificate_der_base64} != ""`
+          handle @certified {
+            handle /agent/v1/channel {
+              reverse_proxy {$$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+                header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+                header_up X-Ferryway-Client-Verified 1
+                header_up X-Ferryway-Client-Fingerprint {http.request.tls.client.fingerprint}
+                header_up X-Ferryway-Client-Serial {http.request.tls.client.serial}
+                header_up X-Ferryway-Client-Ip {remote_host}
+              }
+            }
+            @repo path_regexp repo ^/repo/([0-9a-f-]+)/[0-9a-f-]+/
+            handle @repo {
+              route {
+                forward_auth {$$FERRYWAY_AGENT_UPSTREAM:app:8081} {
+                  uri /agent/v1/data-authz
+                  header_up X-Ferryway-Proxy-Auth {file./etc/ferryway/agent-endpoint/proxy.secret}
+                  header_up X-Ferryway-Client-Verified 1
+                  header_up X-Ferryway-Client-Fingerprint {http.request.tls.client.fingerprint}
+                  header_up X-Ferryway-Original-Method {method}
+                  header_up X-Ferryway-Original-Uri {http.request.orig_uri}
+                }
+                uri strip_prefix /repo/{re.repo.1}
+                reverse_proxy unix//run/ferryway/rclone/{re.repo.1}.sock {
+                  flush_interval -1
+                }
+              }
+            }
+            handle {
+              respond 404
+            }
+          }
+          handle {
+            respond 403
+          }
+        }
+    volumes:
+      - type: volume
+        source: data
+        target: /etc/ferryway/agent-endpoint
+        volume:
+          subpath: pki/agent-endpoint
+      - caddy-data:/data
+      - rclone-sockets:/run/ferryway/rclone
+    ports:
+      - "${FERRYWAY_AGENT_PORT:-8443}:8443"
+    networks: [internal, agent-endpoint]
+
+volumes:
+  data:
+  caddy-data:
+  rclone-sockets:
+  restic-cache:
+  backup:
+
+networks:
+  internal:
+  agent-endpoint:
+    internal: true
