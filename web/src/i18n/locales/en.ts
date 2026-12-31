@@ -3817,8 +3817,8 @@ const en = {
       networks: {
         conflict: "Networks that already exist on {to} with different settings: {items}. Remove or rename them on {to}.",
         subnet_overlap: "Networks whose subnet overlaps one of {to}: {items}. Remove the network of {to} or choose another node.",
-        new_subnet: "Networks that will get another subnet on {to}, because theirs is taken there: {items}. Docker had chosen it, and no container of {stack} has a fixed address in it. If a firewall rule or another program names that subnet, change it there too.",
-        other_subnet: "Networks that already exist on {to} with another subnet: {items}. They are used as they are: Docker had chosen the subnet on {from}, and no container of {stack} has a fixed address in it. If a firewall rule or another program names that subnet, change it there too.",
+        new_subnet: "On {to} the internal addresses of these networks are already used by another network: {items}. Docker will assign others by itself, and the containers of {stack} will still find each other by name. You only need to act if a firewall rule or another program contains the old internal addresses.",
+        other_subnet: "These networks already exist on {to}, with different internal addresses: {items}. The stack will use them, and the containers of {stack} will still find each other by name. You only need to act if a firewall rule or another program contains the old internal addresses of {from}.",
         labels_differ: "Networks that exist on {to} with other labels: {items}. They are used as they are.",
         create: "Networks that will be created on {to}: {items}.",
         same: "Networks already on {to} with the same settings: {items}.",

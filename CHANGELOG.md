@@ -5,6 +5,7 @@ All notable changes are listed here. Versions follow major.minor.patch.
 ## Unreleased
 
 - **Fixed:** the icon of "Running" did not turn.
+- Migration: clearer notices about networks that get other internal addresses.
 
 ## 0.4.0
 
