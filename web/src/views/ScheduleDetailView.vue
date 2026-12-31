@@ -68,6 +68,9 @@ function warningText(w: ScheduleWarning): string {
   return known.includes(w.code) ? t(`schedules.warnings.${w.code}`, values) : w.code;
 }
 
+const leftOut = computed(() => (round.value?.excluded ?? []).filter((e) => e.reason === "chosen").map((e) => e.stack_name));
+const waiting = computed(() => (round.value?.excluded ?? []).filter((e) => e.reason === "confirm").map((e) => e.stack_name));
+
 function triggerText(r: ScheduleRun): string {
   if (r.trigger === "scheduled") return t("schedules.trigger.scheduled");
   return r.requested_by_name ? t("schedules.trigger.manualBy", { user: r.requested_by_name }) : t("schedules.trigger.manual");
@@ -151,6 +154,10 @@ async function remove() {
             <UiBadge :tone="round.enabled ? 'success' : 'neutral'">{{ round.enabled ? t("schedules.on") : t("schedules.off") }}</UiBadge>
           </h1>
           <p class="mt-1 text-sm" data-testid="detail-when">{{ whenText }}</p>
+          <p v-if="round.node_name || round.destination_name" class="text-sm" data-testid="detail-scope">
+            <template v-if="round.node_name">{{ t("schedules.scope.wholeNode", { node: round.node_name }) }}. </template>
+            <template v-if="round.destination_name">{{ t("schedules.scope.allTo", { destination: round.destination_name }) }}</template>
+          </p>
           <p class="text-sm text-muted-foreground">
             {{
               t("schedules.detail.ping", {
@@ -177,6 +184,10 @@ async function remove() {
       </div>
       <UiAlert v-if="actionError" variant="error" data-testid="detail-error">{{ actionError }}</UiAlert>
 
+      <UiAlert v-for="name in waiting" :key="name" variant="warning" data-testid="detail-waiting">
+        {{ t("schedules.scope.waiting", { stack: name }) }}
+      </UiAlert>
+
       <UiAlert v-if="round.warnings.length" variant="warning" :title="t('schedules.warnings.title')" data-testid="detail-warnings">
         <ul class="list-disc space-y-1 pl-5">
           <li v-for="(w, i) in round.warnings" :key="i">{{ warningText(w) }}</li>
@@ -195,6 +206,9 @@ async function remove() {
               <span class="text-muted-foreground">{{ t("schedules.editor.node", { node: item.node_name ?? "" }) }}</span>
             </li>
           </ol>
+          <p v-if="leftOut.length" class="text-sm text-muted-foreground" data-testid="detail-excluded">
+            {{ t("schedules.scope.excluded", { stacks: leftOut.join(", ") }) }}
+          </p>
         </section>
         <section aria-labelledby="detail-next" class="space-y-2">
           <h2 id="detail-next" class="text-lg font-semibold">{{ t("schedules.detail.nextRuns") }}</h2>

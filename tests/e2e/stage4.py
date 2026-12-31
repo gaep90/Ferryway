@@ -491,8 +491,7 @@ def test_portainer(
         "api_key": portainer.api_key,
         "pinned_cert_pem": cert["pem"],
     }
-    api.call("POST", "/portainer-instances", body, expect=(401, 403))  # no step-up code
-    instance = api.call("POST", "/portainer-instances", body, {STEP_UP: totp.next_code()})
+    instance = api.call("POST", "/portainer-instances", body)  # adding asks for no code
     assert instance["tls_mode"] == "pinned" and instance["version"] == portainer.version, instance
     assert "api_key" not in instance, sorted(instance)
     tested = api.call("POST", f"/portainer-instances/{instance['id']}/test")

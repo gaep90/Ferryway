@@ -15,7 +15,7 @@ Ferryway is pre-release software: read [Security model](security.md) and
    kind, repositories, changing a stack's destination.
 4. [Stacks and inventory](stacks.md): Compose projects, Portainer stacks and standalone
    containers; volumes, bind folders, exclusions and system folders; definitions.
-5. [Backups and rounds](backups-and-rounds.md): backing up by hand, backup rounds and their
+5. [Backups and schedules](backups-and-schedules.md): backing up by hand, backup schedules and their
    schedules, heartbeat addresses, the Activity page.
 6. [Retention and integrity checks](retention-and-checks.md): which copies are kept, the
    weekly maintenance window, pruning, integrity checks, unknown copies.

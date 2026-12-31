@@ -434,7 +434,7 @@ def test_list_read_close_and_deliveries(
     assert "Resolved" not in text and "reachable again" not in text
     assert client.get(f"/api/v1/alerts/{UUID(int=1)}").status_code == 404
     events = client.get("/api/v1/alerts/events").json()
-    assert len(events) == 25 and events[0] == {
+    assert len(events) == 27 and events[0] == {
         "id": "stack_not_restarted",
         "severity": "critical",
         "kind": "lasting",

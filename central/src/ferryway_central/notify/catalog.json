@@ -33,14 +33,14 @@
         "resolved": "All the copies of {stack} are on its second destination too"
       },
       "round_skipped": {
-        "name": "Round skipped",
-        "title": "Backup rounds skipped: {rounds}",
-        "resolved": "Backup rounds start on time again"
+        "name": "Run skipped",
+        "title": "Scheduled runs skipped: {rounds}",
+        "resolved": "Scheduled backups start on time again"
       },
       "stack_skipped_node_unreachable": {
         "name": "Stacks skipped, node unreachable",
         "title": "Stacks skipped because node {node} was unreachable: {stacks}",
-        "resolved": "Node {node} is reachable for backup rounds again"
+        "resolved": "Node {node} is reachable for scheduled backups again"
       },
       "node_unreachable": {
         "name": "Node unreachable for 10 minutes",
@@ -83,8 +83,8 @@
       },
       "recovery_hold": {
         "name": "Central suspended after a recovery",
-        "title": "This central was rebuilt from a catalog copy on {since}: rounds, backups and clean-up stay suspended until an administrator confirms that the old central is off",
-        "resolved": "An administrator confirmed that the old central is off: rounds, backups and clean-up run again"
+        "title": "This central was rebuilt from a catalog copy on {since}: schedules, backups and clean-up stay suspended until an administrator confirms that the old central is off",
+        "resolved": "An administrator confirmed that the old central is off: schedules, backups and clean-up run again"
       },
       "copy_incomplete": {
         "name": "Incomplete copy",
@@ -105,6 +105,16 @@
         "name": "Repeated failed sign-ins",
         "title": "Repeated failed sign-ins: user {user} is locked for a few minutes",
         "resolved": "User {user} signed in successfully"
+      },
+      "stack_scheduled": {
+        "name": "Stack added to a schedule",
+        "title": "Stack {stack} found on node {node}: added to schedule {schedule}",
+        "resolved": "Stack {stack} found on node {node}: added to schedule {schedule}"
+      },
+      "stack_needs_choice": {
+        "name": "Stack to confirm",
+        "title": "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose",
+        "resolved": "Stack {stack} found on node {node}: it stays out of schedule {schedule} until you choose"
       },
       "agent_outdated": {
         "name": "Agent needs an update",
@@ -132,9 +142,9 @@
         "resolved": "The switch of {stack} to another node failed: the stack runs on {node} again"
       },
       "round_summary": {
-        "name": "End of round summary",
-        "title": "Round {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime.",
-        "resolved": "Round {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime."
+        "name": "End of run summary",
+        "title": "Schedule {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime.",
+        "resolved": "Schedule {round} finished in {duration_s} s. Succeeded ({succeeded}): {stacks_succeeded}. Failed ({failed}): {stacks_failed}. Skipped ({skipped}): {stacks_skipped}. Each stack: duration / downtime."
       }
     },
     "severities": {
@@ -190,13 +200,14 @@
         "stop": "A container could not be stopped. The stack was started again.",
         "copy": "The copy failed. The stack was started again.",
         "repository_unreachable": "The destination stopped answering during the copy. The stack was started again.",
+        "downtime_expected": "The stack would stay stopped longer than its limit, so it was not stopped and there is no new copy. Confirm the stop on the page of the stack, under Backups.",
         "downtime_limit": "The copy reached the downtime limit and was stopped. The stack was started again. Raise the limit for this stack if the copy needs more time.",
         "restart_unhealthy": "The stack did not become healthy after the restart. The copy is valid; check the stack now.",
         "interrupted": "The agent or the node restarted during the operation. A stopped stack was started again.",
         "service_container": "The copy container could not be started on the node.",
         "stack_deleted": "The stack was removed before the backup started. Nothing was stopped.",
         "stack_moved": "The stack is now on another node. Nothing was stopped; start the backup there.",
-        "round_inactive": "The round of this backup is no longer active. Nothing was stopped.",
+        "round_inactive": "The schedule of this backup is no longer active. Nothing was stopped.",
         "recovery_hold": "This backup was queued before the central was rebuilt from a catalog copy. Nothing was stopped; back it up again after an administrator confirms that the old central is off.",
         "node_not_connected": "The node disconnected while the backup was being prepared. Nothing was stopped; check that its agent runs.",
         "timed_out": "The operation did not end in time on the node.",
@@ -235,16 +246,16 @@
         "origin_moved": "The stack is no longer on that node, so the operation was not sent.",
         "outcome_lost": "The node restarted and no longer knows how this operation ended. Check the stack on the node.",
         "parent_not_running": "The restore this operation belongs to had already ended, so it was not sent.",
-        "skipped_stack_missing": "The round skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
-        "skipped_stack_moved": "The round skipped this backup: the stack moved to another node. The next run backs it up there.",
-        "skipped_node_revoked": "The round skipped this backup: the node is revoked or removed.",
-        "skipped_restore_in_progress": "The round skipped this backup: a restore of the stack was in progress. Back it up after the restore.",
-        "skipped_stack_busy": "The round skipped this backup: the previous backup of the stack was still queued or running. Run it now if needed.",
-        "skipped_outcome_unknown": "The round skipped this backup: the outcome of the previous backup of the stack is unknown. Wait for the node to report it, or close it on the Activity page.",
-        "skipped_not_found": "The round skipped this backup: the stack or its node no longer exists.",
-        "skipped_queue_expired": "The round skipped this backup: the node stayed busy with other work for too long. Run it now if needed.",
-        "skipped_central_restarted": "The round skipped this backup: the central restarted before it could start. Run it now if needed.",
-        "skipped_request_failed": "The round skipped this backup: it could not be queued. The central's log has the details."
+        "skipped_stack_missing": "The scheduled run skipped this backup: the stack is missing from its node. Refresh the node's inventory.",
+        "skipped_stack_moved": "The scheduled run skipped this backup: the stack moved to another node. The next run backs it up there.",
+        "skipped_node_revoked": "The scheduled run skipped this backup: the node is revoked or removed.",
+        "skipped_restore_in_progress": "The scheduled run skipped this backup: a restore of the stack was in progress. Back it up after the restore.",
+        "skipped_stack_busy": "The scheduled run skipped this backup: the previous backup of the stack was still queued or running. Run it now if needed.",
+        "skipped_outcome_unknown": "The scheduled run skipped this backup: the outcome of the previous backup of the stack is unknown. Wait for the node to report it, or close it on the Activity page.",
+        "skipped_not_found": "The scheduled run skipped this backup: the stack or its node no longer exists.",
+        "skipped_queue_expired": "The scheduled run skipped this backup: the node stayed busy with other work for too long. Run it now if needed.",
+        "skipped_central_restarted": "The scheduled run skipped this backup: the central restarted before it could start. Run it now if needed.",
+        "skipped_request_failed": "The scheduled run skipped this backup: it could not be queued. The central's log has the details."
       },
       "catalog": {
         "destination_unreachable": "The destination could not be reached or did not accept the write. Check the destination.",
@@ -375,6 +386,11 @@
         "outcome_lost": "The outcome of the update is unknown: the node did not answer any more.",
         "agent_outdated": "This agent cannot update itself yet. Update it by hand once.",
         "not_begun": "The update did not begin. See the operation's log."
+      },
+      "stack_choice": {
+        "portainer": "This is Portainer: it does not answer while it is copied.",
+        "second_destination": "Its second copies are on the destination of this schedule: choose another destination for one of the two.",
+        "proxy": "It answers on ports 80 or 443: sites that pass through it do not answer while it is copied."
       }
     }
   },
@@ -412,14 +428,14 @@
         "resolved": "Tutte le copie di {stack} sono anche sulla seconda destinazione"
       },
       "round_skipped": {
-        "name": "Giro saltato",
-        "title": "Giri di backup saltati: {rounds}",
-        "resolved": "I giri di backup partono di nuovo in orario"
+        "name": "Esecuzione saltata",
+        "title": "Esecuzioni pianificate saltate: {rounds}",
+        "resolved": "I backup pianificati partono di nuovo in orario"
       },
       "stack_skipped_node_unreachable": {
         "name": "Stack saltati, nodo non raggiungibile",
         "title": "Stack saltati perché il nodo {node} non era raggiungibile: {stacks}",
-        "resolved": "Il nodo {node} è di nuovo raggiungibile per i giri di backup"
+        "resolved": "Il nodo {node} è di nuovo raggiungibile per i backup pianificati"
       },
       "node_unreachable": {
         "name": "Nodo non raggiungibile da 10 minuti",
@@ -462,8 +478,8 @@
       },
       "recovery_hold": {
         "name": "Centrale sospeso dopo un recupero",
-        "title": "Questo centrale è stato ricostruito da una copia del catalogo il {since}: giri, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
-        "resolved": "Un amministratore ha confermato che il vecchio centrale è spento: giri, backup e pulizia ripartono"
+        "title": "Questo centrale è stato ricostruito da una copia del catalogo il {since}: pianificazioni, backup e pulizia restano sospesi finché un amministratore non conferma che il vecchio centrale è spento",
+        "resolved": "Un amministratore ha confermato che il vecchio centrale è spento: pianificazioni, backup e pulizia ripartono"
       },
       "copy_incomplete": {
         "name": "Copia incompleta",
@@ -484,6 +500,16 @@
         "name": "Accessi falliti ripetuti",
         "title": "Accessi falliti ripetuti: l'utente {user} è bloccato per qualche minuto",
         "resolved": "L'utente {user} ha eseguito l'accesso correttamente"
+      },
+      "stack_scheduled": {
+        "name": "Stack aggiunto a una pianificazione",
+        "title": "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}",
+        "resolved": "Stack {stack} trovato sul nodo {node}: aggiunto alla pianificazione {schedule}"
+      },
+      "stack_needs_choice": {
+        "name": "Stack da confermare",
+        "title": "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli",
+        "resolved": "Stack {stack} trovato sul nodo {node}: resta fuori dalla pianificazione {schedule} finché non scegli"
       },
       "agent_outdated": {
         "name": "Agente da aggiornare",
@@ -511,9 +537,9 @@
         "resolved": "Il passaggio di {stack} a un altro nodo non è riuscito: lo stack gira di nuovo su {node}"
       },
       "round_summary": {
-        "name": "Riepilogo di fine giro",
-        "title": "Giro {round} finito in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo.",
-        "resolved": "Giro {round} finito in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo."
+        "name": "Riepilogo di fine esecuzione",
+        "title": "Esecuzione di {round} finita in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo.",
+        "resolved": "Esecuzione di {round} finita in {duration_s} s. Riusciti ({succeeded}): {stacks_succeeded}. Falliti ({failed}): {stacks_failed}. Saltati ({skipped}): {stacks_skipped}. Per ogni stack: durata / fermo."
       }
     },
     "severities": {
@@ -569,13 +595,14 @@
         "stop": "Non è stato possibile fermare un container. Lo stack è stato riavviato.",
         "copy": "La copia è fallita. Lo stack è stato riavviato.",
         "repository_unreachable": "La destinazione ha smesso di rispondere durante la copia. Lo stack è stato riavviato.",
+        "downtime_expected": "Lo stack resterebbe fermo più del suo limite, quindi non è stato fermato e non c'è una copia nuova. Conferma il fermo nella pagina dello stack, sezione Backup.",
         "downtime_limit": "La copia ha raggiunto il limite di fermo ed è stata interrotta. Lo stack è stato riavviato. Alza il limite di questo stack se la copia richiede più tempo.",
         "restart_unhealthy": "Dopo il riavvio lo stack non è tornato in salute. La copia è valida; controlla subito lo stack.",
         "interrupted": "L'agente o il nodo si è riavviato durante l'operazione. Se lo stack era fermo, è stato riavviato.",
         "service_container": "Non è stato possibile avviare sul nodo il container della copia.",
         "stack_deleted": "Lo stack è stato rimosso prima che il backup partisse. Non è stato fermato nulla.",
         "stack_moved": "Lo stack ora è su un altro nodo. Non è stato fermato nulla; avvia il backup da lì.",
-        "round_inactive": "Il giro di questo backup non è più attivo. Non è stato fermato nulla.",
+        "round_inactive": "La pianificazione di questo backup non è più attiva. Non è stato fermato nulla.",
         "recovery_hold": "Questo backup era in coda prima che il centrale fosse ricostruito da una copia del catalogo. Non è stato fermato nulla; rifallo dopo che un amministratore ha confermato che il vecchio centrale è spento.",
         "node_not_connected": "Il nodo si è scollegato durante la preparazione del backup. Non è stato fermato nulla; controlla che il suo agente sia avviato.",
         "timed_out": "L'operazione non si è conclusa in tempo sul nodo.",
@@ -614,16 +641,16 @@
         "origin_moved": "Lo stack non è più su quel nodo, quindi l'operazione non è stata inviata.",
         "outcome_lost": "Il nodo si è riavviato e non sa più come è finita questa operazione. Controlla lo stack sul nodo.",
         "parent_not_running": "Il ripristino di cui faceva parte questa operazione era già finito, quindi non è stata inviata.",
-        "skipped_stack_missing": "Il giro ha saltato questo backup: lo stack non è più presente sul suo nodo. Aggiorna l'inventario del nodo.",
-        "skipped_stack_moved": "Il giro ha saltato questo backup: lo stack è passato a un altro nodo. La prossima esecuzione ne fa il backup lì.",
-        "skipped_node_revoked": "Il giro ha saltato questo backup: il nodo è revocato o rimosso.",
-        "skipped_restore_in_progress": "Il giro ha saltato questo backup: era in corso un ripristino dello stack. Fai il backup dopo il ripristino.",
-        "skipped_stack_busy": "Il giro ha saltato questo backup: il backup precedente dello stack era ancora in coda o in corso. Eseguilo adesso se serve.",
-        "skipped_outcome_unknown": "Il giro ha saltato questo backup: l'esito del backup precedente dello stack è sconosciuto. Attendi che il nodo lo comunichi, oppure chiudilo dalla pagina Attività.",
-        "skipped_not_found": "Il giro ha saltato questo backup: lo stack o il suo nodo non esistono più.",
-        "skipped_queue_expired": "Il giro ha saltato questo backup: il nodo è rimasto occupato con altro lavoro troppo a lungo. Eseguilo adesso se serve.",
-        "skipped_central_restarted": "Il giro ha saltato questo backup: il centrale si è riavviato prima che partisse. Eseguilo adesso se serve.",
-        "skipped_request_failed": "Il giro ha saltato questo backup: non è stato possibile metterlo in coda. I dettagli sono nel log del centrale."
+        "skipped_stack_missing": "L'esecuzione pianificata ha saltato questo backup: lo stack non è più presente sul suo nodo. Aggiorna l'inventario del nodo.",
+        "skipped_stack_moved": "L'esecuzione pianificata ha saltato questo backup: lo stack è passato a un altro nodo. La prossima esecuzione ne fa il backup lì.",
+        "skipped_node_revoked": "L'esecuzione pianificata ha saltato questo backup: il nodo è revocato o rimosso.",
+        "skipped_restore_in_progress": "L'esecuzione pianificata ha saltato questo backup: era in corso un ripristino dello stack. Fai il backup dopo il ripristino.",
+        "skipped_stack_busy": "L'esecuzione pianificata ha saltato questo backup: il backup precedente dello stack era ancora in coda o in corso. Eseguilo adesso se serve.",
+        "skipped_outcome_unknown": "L'esecuzione pianificata ha saltato questo backup: l'esito del backup precedente dello stack è sconosciuto. Attendi che il nodo lo comunichi, oppure chiudilo dalla pagina Attività.",
+        "skipped_not_found": "L'esecuzione pianificata ha saltato questo backup: lo stack o il suo nodo non esistono più.",
+        "skipped_queue_expired": "L'esecuzione pianificata ha saltato questo backup: il nodo è rimasto occupato con altro lavoro troppo a lungo. Eseguilo adesso se serve.",
+        "skipped_central_restarted": "L'esecuzione pianificata ha saltato questo backup: il centrale si è riavviato prima che partisse. Eseguilo adesso se serve.",
+        "skipped_request_failed": "L'esecuzione pianificata ha saltato questo backup: non è stato possibile metterlo in coda. I dettagli sono nel log del centrale."
       },
       "catalog": {
         "destination_unreachable": "La destinazione non era raggiungibile o non ha accettato la scrittura. Controlla la destinazione.",
@@ -754,6 +781,11 @@
         "outcome_lost": "Non si sa com'è finito l'aggiornamento: il nodo non ha più risposto.",
         "agent_outdated": "Questo agente non sa ancora aggiornarsi da solo. Aggiornalo a mano una volta.",
         "not_begun": "L'aggiornamento non è cominciato. Guarda il log dell'operazione."
+      },
+      "stack_choice": {
+        "portainer": "È Portainer: mentre si copia, Portainer non risponde.",
+        "second_destination": "La sua seconda copia sta nella destinazione di questa pianificazione: cambia una delle due.",
+        "proxy": "Risponde sulle porte 80 o 443: mentre si copia, i siti che passano da lì non rispondono."
       }
     }
   }

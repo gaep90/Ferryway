@@ -71,10 +71,10 @@ writes it out.
 | Data permission check | Answers the proxy, request by request: may this node read or write this repository path now? | Built |
 | `rclone serve restic` | One process per destination on a unix socket shared only with the proxy, append-only towards nodes, supervised and restarted by the application | Built |
 | Catalog of stacks, definitions, Portainer client | Inventory of every node, stacks and standalone containers, versioned encrypted definitions, Portainer instances and agent installation through Portainer | Built |
-| Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the rounds | Built |
+| Alerts and notifications | Alerts in the web app, Telegram and generic webhook channels (optional HMAC signature), retries, a health endpoint for external monitors (`/api/v1/health`), a heartbeat ping sender for the runs | Built |
 | Restore | Restore plans checked before anything changes, three modes (in place with a safety copy, into new volumes, the whole stack on another node with rollback and a single node running it), stop and start of a stack as agent operations, wizard, progress page and a Restores section on the stack page | Built |
-| Scheduler | Backup rounds: ordered stacks per round, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping; retention by snapshot id after each round, weekly maintenance window with prune and a rotating integrity check, unknown copies; a copy of the catalog after each round (built). Secondary copies (planned) | Built |
-| Overview | One page with the last round, stacks without a recent copy, unreachable nodes, space per destination, open alerts and repository maintenance (`GET /api/v1/overview`) | Built |
+| Scheduler | Backup schedules: a whole node or ordered stacks, one stack at a time per node, a cap on nodes working at once, missed runs recorded and alerted, heartbeat ping; retention by snapshot id after each run, weekly maintenance window with prune and a rotating integrity check, unknown copies; a copy of the catalog after each run (built). Secondary copies (planned) | Built |
+| Overview | One page with the last run, stacks without a recent copy, unreachable nodes, space per destination, open alerts and repository maintenance (`GET /api/v1/overview`) | Built |
 | Database | SQLite by default, PostgreSQL optional; same schema and migrations for both | Built |
 
 Startup order of the application (built): migrate the schema (a copy of the SQLite database is
@@ -129,9 +129,11 @@ nor in `docker logs`, nor in `docker diff` (see
 Vue 3, served by the central, using the same public API as scripts, in English and Italian.
 Built: setup wizard (new installation or restore of an existing one), sign-in with TOTP,
 Overview, Nodes, Stacks and stack pages (components, include/exclude choices, definitions,
-copies, rounds, retention, restores), Rounds, Activity, Restore wizard and progress, Migration
-wizard and progress, Destinations,
-Alerts and channels, Users, Audit log, Settings (Portainer included).
+copies, schedules, retention, restores), Schedules, Activity, Restore wizard and progress,
+Migration wizard and progress, Portainer, Destinations, Alerts and channels, Users and access
+(single sign-on and API tokens included), Data protection (catalog copy, maintenance, restore
+tests), Audit log, Telemetry. Preferences and Security of the signed-in user are in the menu of
+their name.
 
 ## The three flows
 
@@ -194,7 +196,7 @@ sequenceDiagram
   participant UI as Web UI / API
   participant C as Central
   participant A as Agent on node-example
-  Admin->>UI: Add node (with 2FA code)
+  Admin->>UI: Add node
   UI->>C: create enrolment token
   C-->>UI: one-time token (valid 15 min, only its hash stored),<br/>CA fingerprint, docker run command
   Admin->>A: run the command on the node
@@ -257,10 +259,10 @@ There is one restic repository per stack. Repositories stay standard restic repo
 
 How it is built:
 
-- **Destinations.** Several can be registered (folder or NFS mount, SMB, SFTP, FTP/FTPS, S3);
+- **Destinations.** Several can be registered (folder, NFS, SMB, SFTP, FTP/FTPS, S3);
   each stack uses exactly one, and its repository lives at `<root>/repos/<repository-id>` there
   (the id, not the stack name, so the destination learns nothing about stacks). Adding one runs
-  a test that writes, reads and deletes a file first; adding, changing and removing ask for a
+  a test that writes, reads and deletes a file first; removing one asks for a
   fresh 2FA code. Credentials are stored encrypted and passed to rclone only as environment
   variables of its process, never on a command line or in a file.
 - **The route.** The proxy matches `/repo/<destination>/<repository>/…`, asks the application
@@ -343,7 +345,7 @@ sequenceDiagram
   participant S as Service container
   participant P as Proxy + rclone
   participant D as Destination
-  C->>C: round due: re-check schedule, stack, node; lock node and repository
+  C->>C: run due: re-check schedule, stack, node; lock node and repository
   C->>A: Operation(id, backup, deadline, repository password, data permission)
   A-->>C: Accepted
   A->>A: write journal: containers to stop and their state

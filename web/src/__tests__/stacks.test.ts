@@ -58,7 +58,7 @@ describe("stacks page", () => {
 
     const missing = w.get('[data-testid="stack-row-old-example"]');
     expect(missing.get('[data-testid="badge-missing"]').text()).toBe("Scomparso");
-    expect(missing.get('[data-testid="drift"]').text()).toBe("Definizione spostata");
+    expect(missing.get('[data-testid="drift"]').text()).toBe("File Compose non trovato sul nodo");
 
     // A standalone container is a backup unit of its own, labelled "Container".
     const single = w.get('[data-testid="stack-group-node-example-2"] [data-testid="stack-row-tool-example"]');
@@ -103,12 +103,14 @@ describe("stacks page", () => {
       "GET /nodes": { body: [NODE_A] },
       "GET /stacks": { body: [COMPOSE] },
       [`POST /nodes/${NODE_A.id}/inventory`]: { status: 202, body: { operation_id: "op-1" } },
+      [`POST /stacks/${COMPOSE.id}/definition/read`]: { status: 202, body: { operation_id: "op-2" } },
     });
     const { wrapper: w } = await mountAs(ADMIN);
     await w.get('[data-testid="inventory-node-example"]').trigger("click");
     await flushPromises();
     expect(api.find("POST", `/nodes/${NODE_A.id}/inventory`)).toHaveLength(1);
-    expect(w.get('[data-testid="stacks-notice"]').text()).toContain("Inventory requested from node-example");
+    expect(w.get('[data-testid="stacks-notice"]').text()).toContain("A new reading was asked of node-example");
+    expect(api.find("POST", `/stacks/${COMPOSE.id}/definition/read`)).toHaveLength(1); // every stack of the node
     w.unmount();
 
     mockApi({ "GET /nodes": { body: [NODE_A] }, "GET /stacks": { body: [COMPOSE] } });

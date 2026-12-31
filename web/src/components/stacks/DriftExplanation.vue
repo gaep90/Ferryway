@@ -30,6 +30,8 @@ const text = computed(() => {
       return { text: t("stack.drift.newer.text"), todo: t("stack.drift.newer.todo") };
     case "moved":
       return { text: t("stack.drift.moved.text"), todo: t("stack.drift.moved.todo") };
+    case "portainer":
+      return { text: t("stack.drift.portainer.text"), todo: props.portainerHint ? t("stack.drift.portainer.todo") : "" };
     case "unknown":
       return { text: t("stack.drift.unknown.text"), todo: t("stack.drift.unknown.todo") };
     case "not_applicable":
@@ -52,7 +54,7 @@ const flags = computed(() => {
   const list: { key: string; text: string }[] = [];
   if (f.working_dir_mixed) list.push({ key: "working_dir_mixed", text: t("stack.drift.flags.working_dir_mixed") });
   if (f.portainer_unreachable) list.push({ key: "portainer_unreachable", text: t("stack.drift.flags.portainer_unreachable") });
-  if (f.portainer_hint && props.portainerHint) list.push({ key: "portainer_hint", text: t("stack.drift.flags.portainer_hint") });
+  if (f.portainer_hint && props.portainerHint && state.value !== "portainer") list.push({ key: "portainer_hint", text: t("stack.drift.flags.portainer_hint") });
   return list;
 });
 

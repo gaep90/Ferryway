@@ -38,6 +38,7 @@ function stepLabel(name: string): string {
             {{ t("destinations.test.existingData") }}
           </span>
           <span v-else-if="s.message === 'not reported'" class="block text-foreground-soft">{{ t("destinations.space.notReported") }}</span>
+          <span v-else-if="s.message === 'inside the container'" class="block text-foreground-soft">{{ t("destinations.test.insideContainer") }}</span>
           <span v-else-if="s.message" class="block font-mono text-xs break-all text-foreground-soft">{{ s.message }}</span>
         </span>
       </li>

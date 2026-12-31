@@ -49,6 +49,7 @@ from ferryway_central.db.models_restoretest import RestoreTest, RestoreTestOutco
 from ferryway_central.destinations.grants import USABLE
 from ferryway_central.maintenance import settings as ms
 from ferryway_central.moves import service as moves
+from ferryway_central.nodes import address
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.restores.children import FINAL, ChildLifecycle
 from ferryway_central.restores.model import TYPE_TEST
@@ -215,7 +216,8 @@ class RestoreTestService(ChildLifecycle):
         frame.restore_test.CopyFrom(
             pb.RestoreTestParams(
                 repository=pb.RestoreRepository(
-                    url=await settings_store.repository_url(db, repo.destination_id, repo.id),
+                    url="rest:"
+                    + await address.repository_url(db, op.node_id, repo.destination_id, repo.id),
                     password=keys.repository_password(repo.id),
                 ),
                 snapshot_id=str(params["snapshot_id"]),

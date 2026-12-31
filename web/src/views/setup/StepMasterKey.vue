@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Eye, KeyRound, ShieldAlert } from "@lucide/vue";
+import { Download, KeyRound, RefreshCw, ShieldAlert } from "@lucide/vue";
 import { computed, onBeforeUnmount, reactive, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError } from "@/api/client";
@@ -9,6 +9,7 @@ import CopyButton from "@/components/CopyButton.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiButton from "@/components/ui/UiButton.vue";
 import UiInput from "@/components/ui/UiInput.vue";
+import { saveBlob } from "@/lib/download";
 import { keyGroups } from "@/lib/otp";
 import { useSetupError } from "./useSetupError";
 
@@ -36,11 +37,14 @@ function wipe() {
 }
 onBeforeUnmount(wipe);
 
-async function generate() {
+async function generate(replace = false) {
   error.value = "";
   busy.value = true;
   try {
-    const res = await setupApi.createMasterKey(props.setupCode);
+    const res = await setupApi.createMasterKey(props.setupCode, replace);
+    wipe();
+    stored.value = false;
+    resumed.value = false;
     keyText.value = res.master_key;
     confirmGroups.value = res.confirm_groups;
     phase.value = "show";
@@ -53,6 +57,11 @@ async function generate() {
   } finally {
     busy.value = false;
   }
+}
+
+/** The key alone, so that the whole file can be pasted when an installation is restored. */
+function download() {
+  saveBlob(new Blob([`${keyText.value}\n`], { type: "text/plain" }), "ferryway-master-key.txt");
 }
 
 function toConfirm() {
@@ -102,7 +111,7 @@ async function confirm() {
         <li>{{ t("setup.masterKey.point3") }}</li>
       </ul>
       <UiAlert v-if="error" variant="error">{{ error }}</UiAlert>
-      <UiButton :loading="busy" data-testid="mk-generate" @click="generate">
+      <UiButton :loading="busy" data-testid="mk-generate" @click="generate()">
         <KeyRound class="size-4" aria-hidden="true" />
         {{ t("setup.masterKey.generate") }}
       </UiButton>
@@ -120,7 +129,14 @@ async function confirm() {
           <span class="font-mono text-base font-semibold tracking-widest">{{ g }}</span>
         </li>
       </ol>
-      <CopyButton :text="keyText" :label="t('setup.masterKey.copy')" />
+      <div class="flex flex-wrap items-start gap-2">
+        <CopyButton :text="keyText" :label="t('setup.masterKey.copy')" />
+        <UiButton variant="secondary" size="sm" data-testid="mk-download" @click="download">
+          <Download class="size-4" aria-hidden="true" />
+          {{ t("setup.masterKey.download") }}
+        </UiButton>
+      </div>
+      <p class="text-xs text-muted-foreground">{{ t("setup.masterKey.downloadHint") }}</p>
       <label class="flex items-start gap-2 text-sm">
         <input v-model="stored" type="checkbox" class="mt-0.5 size-4 accent-primary" data-testid="mk-ack" />
         <span>{{ t("setup.masterKey.ack") }}</span>
@@ -154,11 +170,12 @@ async function confirm() {
             <ShieldAlert class="size-4" aria-hidden="true" />
             {{ t("setup.masterKey.confirmSubmit") }}
           </UiButton>
-          <UiButton v-if="keyText" variant="secondary" @click="phase = 'show'">
-            <Eye class="size-4" aria-hidden="true" />
-            {{ t("setup.masterKey.backToKey") }}
+          <UiButton variant="secondary" :disabled="busy" data-testid="mk-regenerate" @click="generate(true)">
+            <RefreshCw class="size-4" aria-hidden="true" />
+            {{ t("setup.masterKey.regenerate") }}
           </UiButton>
         </div>
+        <p class="text-xs text-muted-foreground">{{ t("setup.masterKey.regenerateHint") }}</p>
       </form>
     </template>
   </div>

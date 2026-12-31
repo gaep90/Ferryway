@@ -125,6 +125,15 @@ describe("Activity list", () => {
     expect(calls).toHaveLength(2);
     expect(calls[1]!.headers[BACKGROUND_HEADER.toLowerCase()]).toBe("1");
 
+    // Backups started by hand are followed on the stack's page: listed here only when asked for.
+    expect(calls[1]!.query.get("manual")).toBe("false");
+    await w.get('[data-testid="filter-origin"]').setValue("manual");
+    await flushPromises();
+    expect(api.find("GET", "/operations").at(-1)!.query.get("manual")).toBe("true");
+    await w.get('[data-testid="filter-origin"]').setValue("all");
+    await flushPromises();
+    expect(api.find("GET", "/operations").at(-1)!.query.get("manual")).toBeNull();
+
     await w.get('[data-testid="filter-state"]').setValue("unknown");
     await flushPromises();
     const last = api.find("GET", "/operations").at(-1)!;
@@ -143,6 +152,7 @@ describe("Activity list", () => {
     const { wrapper: w } = await mountAs(ActivityView, ADMIN, `/activity?stack_id=${STACK}&stack=app-example`);
     expect(w.get('[data-testid="filter-scope"]').text()).toBe("Stack: app-example");
     expect(api.find("GET", "/operations")[0]!.query.get("stack_id")).toBe(STACK);
+    expect(api.find("GET", "/operations")[0]!.query.get("manual")).toBeNull(); // one stack: everything
 
     await w.get('[data-testid="activity-more"]').trigger("click");
     await flushPromises();

@@ -66,12 +66,12 @@ def smb_form(password: str = PASSWORD) -> dict[str, Any]:
     }
 
 
-def test_add_needs_step_up_and_a_passing_test(env: Env) -> None:
+def test_add_needs_no_code_but_a_passing_test(env: Env) -> None:
     target = env.work / "nas"
     body = local_form(target)
     r = env.client.post("/api/v1/destinations", json=body)
-    assert r.status_code == 403 and r.headers["X-Ferryway-Step-Up"] == "required"
-    out = create_destination(env, body)
+    assert r.status_code == 201, r.text
+    out = r.json()
     assert out["kind"] == "local" and out["status"] == "ok" and out["role"] == "primary"
     result = out["last_test_result"]
     assert result["ok"] is True
@@ -152,10 +152,10 @@ def test_secrets_are_write_only(env: Env) -> None:
     assert r.status_code == 200 and r.json()["ok"] is True
 
 
-def test_patch_and_delete_need_step_up(env: Env) -> None:
+def test_delete_needs_step_up_and_patch_does_not(env: Env) -> None:
     out = create_destination(env, local_form(env.work / "nas"))
     url = f"/api/v1/destinations/{out['id']}"
-    assert env.client.patch(url, json={"name": "x"}).status_code == 403
+    assert env.client.patch(url, json={"name": "nas-example"}).status_code == 200
     assert env.client.request("DELETE", url, json={"name": "nas-example"}).status_code == 403
     r = env.client.request(
         "DELETE", url, json={"name": "wrong"}, headers=step_up(env.c, env.admin.secret)

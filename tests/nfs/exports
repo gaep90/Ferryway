@@ -1,0 +1,6 @@
+/srv/open   *(rw,sync,insecure,no_root_squash,no_subtree_check)
+/srv/secure *(rw,sync,secure,root_squash,no_subtree_check)
+/srv/squash *(rw,sync,insecure,all_squash,anonuid=1024,anongid=100,no_subtree_check)
+/srv/ro     *(ro,sync,insecure,no_subtree_check)
+/srv/other  *(rw,sync,insecure,root_squash,no_subtree_check)
+/srv/denied 192.0.2.7(rw,sync,no_subtree_check)

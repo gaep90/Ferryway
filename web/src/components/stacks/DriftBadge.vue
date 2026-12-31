@@ -17,6 +17,7 @@ const icons = {
   moved: FolderX,
   unknown: CircleHelp,
   pending: CircleDashed,
+  portainer: CircleDashed,
 };
 
 const label = computed(() => {
@@ -27,6 +28,8 @@ const label = computed(() => {
       return t("stacks.drift.newer");
     case "moved":
       return t("stacks.drift.moved");
+    case "portainer":
+      return t("stacks.drift.portainer");
     case "unknown":
       return t("stacks.drift.unknown");
     case "not_applicable":

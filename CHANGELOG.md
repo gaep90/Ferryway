@@ -2,6 +2,40 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## 0.4.0
+
+Mostly corrections and simplifications from the first real installation.
+
+- **Schedules** (they were called "rounds"): a schedule covers a whole node, and then new stacks join
+  it by themselves, or only some stacks. It can set the destination of all its stacks.
+- **NFS destinations**: enter the server and the shared folder. Nothing to mount on the host. Local
+  folders are a type of their own, with `/srv/ferryway-backup` proposed.
+- **Nodes outside the network**: a second, public address for the agents, chosen per node and checked
+  before the installation, with an nginx example for port 443 (`deploy/nginx/agents-443.conf`). An
+  upload limit per node.
+- **Portainer Edge Agent** environments work like the others, and the definitions of Edge Stacks are
+  read from Portainer. Not in asynchronous mode.
+- **Backup now** asks for a destination when the stack has none, and is followed on the page of the
+  stack. **Activity** lists the scheduled backups; the manual ones with a filter.
+- **Time stopped**: calculated from a measure of the node and of the data that changed. Above 30
+  minutes the stack is not stopped until an administrator confirms.
+- **Two-factor code** no longer asked to add or change nodes, destinations, schedules and settings. It
+  still protects deletions, restores, secrets, access and the decisive steps of a migration.
+- **Menu**: preferences and security under your name, Portainer under Infrastructure, users, data
+  protection and telemetry under System.
+- **Portainer**: the address needs no `https://` (HTTPS is tried first, the API key is not sent in the
+  attempt); it is the first choice when adding a node; before installing, Ferryway says what it
+  creates, and at the end how to remove it. Stacks are matched before their definitions are read.
+- **Master key**: download it as a text file, or generate another one before confirming it.
+- The address and port for agents are filled in by the setup wizard.
+- A new repository gets its first full check 14 days after its creation, not at once.
+- **Fixed:** with an IP address as the "address for agents" no agent could enrol; it worked only with a
+  host name. The correction is in `deploy/central/Caddyfile`: update that file too, then recreate the
+  `caddy` container.
+- **Fixed:** the copy buttons did not work over plain HTTP; form errors stayed after the correction;
+  the day mark of the Overview did not follow the last result.
+- A named volume mounted at `/srv/ferryway-backup` works as a local destination without a `chown`.
+
 ## 0.3.0
 
 - **Automatic restore test:** once a month Ferryway restores the latest copy of the stack tested

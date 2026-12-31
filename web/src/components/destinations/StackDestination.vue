@@ -264,11 +264,11 @@ async function createRepository() {
       <ul v-if="keptElsewhere.length" class="space-y-2 text-sm text-muted-foreground" data-testid="stack-destination-kept">
         <li v-for="k in keptElsewhere" :key="k.destination_id" class="flex flex-wrap items-center gap-2">
           <span>
-            <template v-if="k.copies">{{ t("destinations.stack.kept", { name: k.destination_name, n: k.copies }) }}</template>
+            <template v-if="k.copies">{{ t(k.scheduled ? "destinations.stack.scheduled" : "destinations.stack.kept", { name: k.destination_name, n: k.copies }) }}</template>
             <template v-if="k.missing">{{ " " }}{{ t("destinations.stack.keptMissing", { name: k.destination_name, n: k.missing }) }}</template>
           </span>
           <UiButton
-            v-if="admin && !changeOperation && oldTarget?.destination_id !== k.destination_id"
+            v-if="admin && !k.scheduled && !changeOperation && oldTarget?.destination_id !== k.destination_id"
             variant="secondary"
             size="sm"
             data-testid="old-copies-delete"

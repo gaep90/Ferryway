@@ -47,6 +47,7 @@ from ferryway_central.maintenance.locks import BusyError, hold
 from ferryway_central.moves import service as moves
 from ferryway_central.notify.events import EventId
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule.members import scheduled_destinations
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +131,26 @@ async def missing_copies(
         )
     query = query.order_by(BackupCopy.created_at.desc(), BackupCopy.id.desc())
     return list(await db.scalars(query))
+
+
+async def sources(
+    db: AsyncSession, stack_id: UUID, second_id: UUID, *, usable: bool = False
+) -> list[Repository]:
+    """Where the backups of the stack are made: its main destination, and those its schedules
+    send it to. ``usable``: only the repositories that can be read now."""
+    main = await db.get(StackDestination, stack_id)
+    if main is None:
+        return []
+    others = sorted(await scheduled_destinations(db, stack_id) - {main.destination_id, second_id})
+    found = []
+    for destination_id in (main.destination_id, *others):
+        repo = await moves.repository_of(db, stack_id, destination_id)
+        if repo is None or repo.destination_id == second_id:
+            continue
+        if usable and (repo.restic_id is None or repo.status in moves.NOT_SOURCE):
+            continue
+        found.append(repo)
+    return found
 
 
 def second_row(origin: BackupCopy, repository_id: UUID, data: str, meta: str | None) -> BackupCopy:
@@ -264,12 +285,15 @@ class SecondCopyService:
                 )
             ):
                 linked.add(stack.id)
-                main = await db.get(StackDestination, stack.id)
-                source = main and await moves.repository_of(db, stack.id, main.destination_id)
-                if not source:
+                made = await sources(db, stack.id, dest.id)
+                if not made:
                     continue
                 target = await moves.repository_of(db, stack.id, dest.id)
-                missing = await missing_copies(db, source.id, target.id if target else None)
+                missing = [
+                    copy
+                    for source in made
+                    for copy in await missing_copies(db, source.id, target.id if target else None)
+                ]
                 if not missing:
                     await alerts.second_copy_done(db, stack.id)
                     continue
@@ -292,27 +316,27 @@ class SecondCopyService:
         dest = await db.get(Destination, link.destination_id)
         if dest is None or not dest.enabled or await moves.open_change(db, link.stack_id):
             return False
-        source = await self._main(db, link.stack_id)
-        if source is None or source.destination_id == link.destination_id:
-            return False
-        target = await moves.repository_of(db, link.stack_id, link.destination_id)
-        return bool(await missing_copies(db, source.id, target.id if target else None))
+        return await self._source(db, link) is not None
 
     @staticmethod
-    async def _main(db: AsyncSession, stack_id: UUID) -> Repository | None:
-        link = await db.get(StackDestination, stack_id)
-        source = await moves.repository_of(db, stack_id, link.destination_id) if link else None
-        if source is None or source.restic_id is None:
-            return None
-        return source if source.status not in moves.NOT_SOURCE else None
+    async def _source(db: AsyncSession, link: StackSecondDestination) -> Repository | None:
+        """The first repository with copies that the second destination lacks: one operation
+        copies from one repository, the next sweep takes the next."""
+        target = await moves.repository_of(db, link.stack_id, link.destination_id)
+        for source in await sources(db, link.stack_id, link.destination_id, usable=True):
+            if await missing_copies(db, source.id, target.id if target else None):
+                return source
+        return None
 
     async def _start(self, stack_id: UUID, destination_id: UUID, now: datetime) -> UUID | None:
         target = await repositories.repository_row(self.runtime, stack_id, destination_id)
         async with self.runtime.session_factory() as db:
             link = await db.get(StackSecondDestination, stack_id, with_for_update=True)
-            source = await self._main(db, stack_id)
-            if source is None or link is None or link.destination_id != destination_id:
+            if link is None or link.destination_id != destination_id:
                 return None  # changed meanwhile
+            source = await self._source(db, link)
+            if source is None:
+                return None
             op = Operation(
                 type=TYPE_SECOND,
                 node_id=None,

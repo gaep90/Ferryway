@@ -11,7 +11,8 @@ Everyone sees the **Destinations** page; only administrators add or change desti
 
 | Kind | What you enter | Notes |
 | --- | --- | --- |
-| **Local folder or NFS** | Path in the central container | The folder must be bound into the `app` container first ([installation guide](../install.md#local-folders-and-nfs-shares-as-destinations)). For NFS, mount the share on the host and bind the mount point |
+| **Local folder** | Path in the central container | The folder must be bound into the `app` container first ([installation guide](../install.md#local-folders-as-destinations)) |
+| **NFS share** | Server, shared folder as the server names it (`/volume1/backup`); optional user and group ID | Nothing to mount, see [below](#nfs-shares) |
 | **SMB share** | Server, port (default 445), user, optional domain, share, password | |
 | **SFTP** | Server, port (default 22), user, password or private key (PEM or OpenSSH format, without passphrase) | The server's host key must be confirmed (see below) |
 | **FTP / FTPS** | Server, port (default 21, or 990 for implicit FTPS), user, password, encryption | **FTPS, explicit** is the default and the recommended choice. Optional: your own certificate authority, "TLS 1.2 only" |
@@ -25,6 +26,21 @@ Plain transports are possible but marked: **Plain FTP, no encryption** and an S3
 still encrypted by restic, but the credentials are not. Use them only on a network you fully
 trust.
 
+## NFS shares
+
+The central speaks NFS by itself (version 3, or 4 when the server offers only that): the share is
+not mounted on the host, and the container needs no extra privilege. On the NAS:
+
+- allow **read and write** to the IP address of the host the central runs on;
+- the files are written as user and group `10001`. Either map all users to one that can write
+  (on Synology, *Squash: Map all users to admin*), or make `10001` the owner of the folder, or
+  enter the owner's user and group ID in the form;
+- if the connection is still refused, allow connections from non-privileged ports (`insecure` in
+  a Linux `/etc/exports`).
+
+NFS has no password and no encryption: the server trusts the IP address. The backups themselves
+are encrypted by restic. Kerberos is not supported.
+
 ## Add a destination
 
 1. **Destinations → Add destination**, choose the type and fill in the form.
@@ -37,8 +53,7 @@ trust.
    - **Free space**, when the destination reports it.
    - **Existing Ferryway data**: a warning if the folder already holds Ferryway data (another
      installation, or a central being rebuilt). Make sure this is what you want.
-3. Click **Save** and confirm with a fresh code from your authenticator app. Saving is possible
-   only after a passing test.
+3. Click **Save**. Saving is possible only after a passing test.
 
 Credentials are stored encrypted and never shown again. When you edit a destination, leave a
 secret field empty to keep the stored value. If you change the server or its encryption, you must
@@ -69,8 +84,7 @@ before the stack is stopped when the destination has less than 1 GiB free.
 
 Actions: **Test**, **Edit**, **Disable** / **Enable** (enabling runs the test again),
 **Repositories**, **Delete**, and **Remove from catalog**, only while the destination is disabled.
-Changing, disabling, deleting and removing from the catalog ask for a fresh code;
-deleting and removing from the catalog also ask you to type the destination name.
+Deleting and removing from the catalog ask for a fresh code and for the destination name, typed.
 
 A destination can be deleted when no stack uses it and no copy is left on it, also when it once
 held copies that were moved away or removed: its empty repositories are removed from Ferryway
@@ -143,7 +157,9 @@ another. On the stack page, tab **Settings**, section **Second destination**: ch
 **Add**. No stack has one until you choose it.
 
 - The central copies each backup there after the stack is running again, so the stop does not get
-  longer. No new copy starts while a round is running, and one stack is copied at a time.
+  longer. No new copy starts while a scheduled run is in progress, and one stack is copied at a time.
+- When a schedule sends the backups of the stack to a destination of its own, those are copied to the
+  second one too. The two cannot be the same.
 - The copies the stack already has go there too, newest first. Copies made for a migration do not.
 - The stack's retention rules apply there on their own, and a pin holds in both places. A copy that
   retention removed there is not written again.
@@ -190,7 +206,7 @@ the old one (neither option is chosen beforehand):
   **Delete these copies** button (see below).
 
 While a move runs, backups of the stack wait and a restore of the stack cannot start. A move is
-refused while a backup round runs, while a backup of the stack is still queued for its current
+refused while a scheduled run is in progress, while a backup of the stack is still queued for its current
 destination, while a restore uses one of the copies, while another operation holds one of the
 two repositories, and while the central waits for the confirmation after a recovery (see
 [Catalog copy and recovery](recovery.md)). Only the copies on the stack's current destination move; copies kept earlier on

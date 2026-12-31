@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ferryway_central.destinations import authz, kinds, obscure, rclone
+from ferryway_central.destinations import authz, kinds, obscure, probe, rclone
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.restic import ResticProcess
 from tests import fake_tools
@@ -82,6 +82,22 @@ def test_env_names_per_kind() -> None:
     ]
 
 
+def test_nfs_goes_through_the_helper() -> None:
+    s = kinds.validate(
+        "nfs", "ferryway", {"host": "nas.example.test", "export": "/volume1/backup/"}, {}
+    )
+    env = kinds.rclone_env(s)
+    assert env["RCLONE_CONFIG_DEST_TYPE"] == "sftp"
+    assert env["RCLONE_CONFIG_DEST_SSH"] == kinds.NFS_PROGRAM
+    assert env["FERRYWAY_NFS_HOST"] == "nas.example.test"
+    assert env["FERRYWAY_NFS_EXPORT"] == "/volume1/backup"
+    assert "FERRYWAY_NFS_UID" not in env and "FERRYWAY_NFS_GID" not in env
+    assert kinds.remote_root(s) == "DEST:ferryway"
+    owned = {"host": "nas.example.test", "export": "/e", "uid": 0, "gid": 100}
+    env = kinds.rclone_env(kinds.validate("nfs", "ferryway", owned, {}))
+    assert (env["FERRYWAY_NFS_UID"], env["FERRYWAY_NFS_GID"]) == ("0", "100")
+
+
 def test_values_and_obscured_password() -> None:
     s = kinds.validate(
         "smb",
@@ -153,6 +169,9 @@ def test_sftp_key_is_one_line_and_replaces_password() -> None:
         ("local", {"path": "relative/path"}, {}, "path"),
         ("local", {"path": "/srv/../etc"}, {}, "path"),
         ("smb", {"host": "bad host", "user": "u", "share": "s"}, {"password": "p"}, "host"),
+        ("nfs", {"host": "nas.example.test", "export": "backup"}, {}, "export"),
+        ("nfs", {"host": "nas.example.test", "export": "/a/../b"}, {}, "export"),
+        ("nfs", {"host": "nas.example.test", "export": "/a", "uid": -1}, {}, "uid"),
         (
             "smb",
             {"host": "nas.example.test", "user": "u", "share": "a/b"},
@@ -390,3 +409,18 @@ def test_a_cancelled_restic_command_reaps_its_child(tmp_path: Path) -> None:
 
     asyncio.run(go())
     gc.collect()
+
+
+def test_a_folder_without_a_volume_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copies in the container's own filesystem would go away with the next update."""
+    marker = tmp_path / "dockerenv"
+    marker.touch()
+    folder = tmp_path / "srv" / "backup"
+    mounts: set[str] = {"/"}
+    monkeypatch.setattr(probe.os.path, "ismount", lambda p: str(p) in mounts)
+    assert probe.inside_container(folder, marker)
+    assert not probe.inside_container(folder, tmp_path / "no-container")
+    mounts.add(str(tmp_path / "srv"))
+    assert not probe.inside_container(folder, marker)

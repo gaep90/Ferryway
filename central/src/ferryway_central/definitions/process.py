@@ -30,6 +30,7 @@ from ferryway_central.db.engine import read_session
 from ferryway_central.db.models import (
     DefinitionDrift,
     DefinitionSource,
+    Node,
     Operation,
     OperationStatus,
     Stack,
@@ -50,6 +51,8 @@ MAX_FILE = 1024 * 1024
 MAX_FILES_TOTAL = 2 * 1024 * 1024
 MAX_DOCKER = 1024 * 1024
 MAX_WARNINGS = 20
+EDGE_PATH = re.compile(r"/edge_stacks/(\d+)(?:/|$)")
+"""Folder of an Edge Stack inside the container of Portainer's Edge Agent: no file on the node."""
 PORTAINER_PATH = re.compile(r"^/data/compose/\d+$")
 
 
@@ -68,6 +71,8 @@ class _Snapshot:
     stack_kind: str
     portainer_instance_id: UUID | None
     portainer_stack_id: int | None
+    node_instance_id: UUID | None
+    """Portainer instance the node belongs to, whatever made the stack."""
     previous: dict[str, Any] | None
 
 
@@ -154,6 +159,7 @@ async def _snapshot(runtime: Runtime, op_id: UUID, node_id: UUID, stack_key: str
                 log.error(
                     "definition version %s of stack %s cannot be decrypted", last.version, stack.id
                 )
+        node = await db.get(Node, node_id)
         matched = stack.kind == StackKind.PORTAINER.value and stack.portainer_stack_id is not None
         return _Snapshot(
             op_params=params,
@@ -161,6 +167,7 @@ async def _snapshot(runtime: Runtime, op_id: UUID, node_id: UUID, stack_key: str
             stack_kind=stack.kind,
             portainer_instance_id=stack.portainer_instance_id if matched else None,
             portainer_stack_id=stack.portainer_stack_id if matched else None,
+            node_instance_id=node.portainer_instance_id if node is not None else None,
             previous=previous,
         )
 
@@ -216,8 +223,19 @@ async def apply_result(
         flags["warnings"].extend(w for w in extra if w not in flags["warnings"])
     if drift not in {d.value for d in DefinitionDrift}:
         drift = DefinitionDrift.UNKNOWN.value
-    if single or not read_files:
+    if snap.portainer_stack_id is not None:
+        # Matched after this read was sent: Portainer keeps the files, so what the agent looked
+        # for on the node says nothing about them.
+        compose = None
+    if single or not read_files or snap.portainer_stack_id is not None:
         drift = DefinitionDrift.NOT_APPLICABLE.value
+
+    from_edge = False
+    if compose is not None and snap.stack_kind == StackKind.COMPOSE.value:
+        edge = await _edge_stack(runtime, snap, result, compose)
+        if edge is not None:
+            compose, from_edge = edge, True
+            drift = DefinitionDrift.NOT_APPLICABLE.value
 
     portainer: dict[str, Any] | None = None
     portainer_ok = False
@@ -247,7 +265,7 @@ async def apply_result(
     ):
         flags["portainer_hint"] = True
 
-    if portainer_ok:
+    if portainer_ok or from_edge:
         source = DefinitionSource.PORTAINER.value
     elif (
         compose is not None
@@ -258,7 +276,7 @@ async def apply_result(
     else:
         source = DefinitionSource.DOCKER.value
     new_bundle = bundles.make(compose, portainer, docker)
-    return await store.save_definition(
+    status = await store.save_definition(
         runtime,
         op_id=op_id,
         node_id=node_id,
@@ -270,6 +288,51 @@ async def apply_result(
         compose_version=clean_text(result.compose_version, 64),
         signature=snap.op_params.get("signature"),
     )
+    await _read_again_if_matched_meanwhile(runtime, snap)
+    return status
+
+
+async def _edge_stack(
+    runtime: Runtime, snap: _Snapshot, result: pb.DefinitionResult, compose: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The Compose part of an Edge Stack with its file from Portainer; None when the stack is
+    none. While Portainer does not answer, the part of the last version read."""
+    found = EDGE_PATH.search(compose["working_dir"])
+    configs = compose["config_files"]
+    if found is None or len(configs) != 1 or configs[0] not in compose["missing_files"]:
+        return None
+    if snap.node_instance_id is None or runtime.portainer is None:
+        return None
+    try:
+        text = await runtime.portainer.edge_stack_file(
+            snap.node_instance_id, int(found[1]), result.stack_key.partition(":")[2]
+        )
+    except PortainerError as err:
+        log.warning("Edge Stack of %s could not be read: %s", snap.stack_id, err)
+        before = (snap.previous or {}).get("compose")
+        if not isinstance(before, dict) or before.get("working_dir") != compose["working_dir"]:
+            return None
+        return before if before.get("files") else None
+    content = text.encode("utf-8")
+    if len(content) > MAX_FILE:
+        return None
+    return {
+        **compose,
+        "missing_files": [p for p in compose["missing_files"] if p != configs[0]],
+        "files": [*compose["files"], bundles.file_entry(configs[0], "compose", content)],
+    }
+
+
+async def _read_again_if_matched_meanwhile(runtime: Runtime, snap: _Snapshot) -> None:
+    """The matching asks for a new read when it changes, but gets the one that was open: the
+    stack would keep a definition from the wrong source until its containers change."""
+    if runtime.portainer is None:
+        return
+    async with read_session(runtime.session_factory) as db:
+        stack = await db.get(Stack, snap.stack_id)
+        now = stack.portainer_stack_id if stack is not None else snap.portainer_stack_id
+    if now != snap.portainer_stack_id:
+        runtime.portainer.reread_soon([snap.stack_id])
 
 
 def _failure_detail(outcome: int, detail: str) -> str:

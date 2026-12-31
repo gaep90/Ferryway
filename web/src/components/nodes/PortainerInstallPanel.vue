@@ -45,6 +45,7 @@ const slow = computed(() => !connected.value && now.value - started >= SLOW_AFTE
           })
         }}
       </span>
+      <p class="mt-1">{{ t("nodes.portainerInstall.howToRemove") }}</p>
     </UiAlert>
     <UiAlert v-else-if="slow" variant="warning" :title="t('nodes.portainerInstall.slowTitle')">
       <span data-testid="install-slow">{{ t("nodes.portainerInstall.slowText") }}</span>

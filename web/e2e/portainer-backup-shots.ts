@@ -1,4 +1,4 @@
-// Screenshots and checks of the backup of Portainer's configuration (Settings → Portainer): the
+// Screenshots and checks of the backup of Portainer's configuration (the Portainer page): the
 // block, its settings and the guided restore, light and dark, on a desktop and at 320 px, in
 // English and Italian. No central: dist/ is served locally and the API is mocked. Each screen is
 // also checked: no console error, no request without a mock, no missing or English text
@@ -181,7 +181,7 @@ for (const v of VARIANTS) {
     const block = page.getByTestId("backup-portainer-main");
     const guide = page.getByTestId("restore-guide");
 
-    await page.goto(`${base}/settings`);
+    await page.goto(`${base}/portainer`);
     await expect(block.getByTestId("backup-next")).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     await shot("block", "block");

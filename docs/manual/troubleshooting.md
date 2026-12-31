@@ -59,6 +59,7 @@ The reason of a failed backup is on its operation page under **What happened**. 
 | Destination unreachable, disabled or almost full | Nothing was stopped. Check the destination; free some space (at least 1 GiB) |
 | Repository busy | Maintenance was running on the repository; nothing was stopped. Try again later |
 | A bind folder or volume is a system folder or holds Docker's data | Exclude it on the **Components** tab |
+| The stop would be longer than the limit | Nothing was stopped. Open the stack, tab **Backups**, and confirm the time shown |
 | Downtime limit reached | The copy stopped and the stack was started again. Raise the stack's limit (tab **Settings**); the first copy takes longest, because every file is read again while the stack is stopped |
 | The first pass failed | The part of the backup that runs with the stack up failed; nothing was stopped. The operation's log has restic's message |
 | The stack did not become healthy after the restart | The copy is valid; check the stack now |
@@ -66,12 +67,12 @@ The reason of a failed backup is on its operation page under **What happened**. 
 | The node is busy | One long operation runs per node: the backup waits its turn |
 | Incomplete copy | Some files could not be read; the operation page lists them. Check their permissions |
 
-## Rounds
+## Schedules
 
 | Symptom | Likely cause and what to do |
 | --- | --- |
-| A run is **Skipped**, reason "central off" | The central was off at the round time. Rounds are never started late: use **Run now** if needed |
-| A stack is skipped as busy | It is in two rounds at the same time, or its previous backup was still running |
+| A run is **Skipped**, reason "central off" | The central was off at the set time. Schedules are never started late: use **Run now** if needed |
+| A stack is skipped as busy | It is in two schedules at the same time, or its previous backup was still running |
 | A stack is skipped, node unreachable | The node was not connected at its turn |
 | The success heartbeat is not called | A stack failed, was skipped or has an incomplete copy; the run page shows each stack |
 | Heartbeat **Failed** | The monitor's address did not answer with 2xx; the run page shows the error |

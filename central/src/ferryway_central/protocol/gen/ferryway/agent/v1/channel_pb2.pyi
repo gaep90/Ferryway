@@ -108,6 +108,7 @@ class BackupFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     BACKUP_FAILURE_SERVICE_CONTAINER: _ClassVar[BackupFailure]
     BACKUP_FAILURE_PREFLIGHT_FAILED: _ClassVar[BackupFailure]
     BACKUP_FAILURE_HOT_PASS: _ClassVar[BackupFailure]
+    BACKUP_FAILURE_DOWNTIME_EXPECTED: _ClassVar[BackupFailure]
 
 class RestoreFailure(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -386,6 +387,7 @@ BACKUP_FAILURE_INTERRUPTED: BackupFailure
 BACKUP_FAILURE_SERVICE_CONTAINER: BackupFailure
 BACKUP_FAILURE_PREFLIGHT_FAILED: BackupFailure
 BACKUP_FAILURE_HOT_PASS: BackupFailure
+BACKUP_FAILURE_DOWNTIME_EXPECTED: BackupFailure
 RESTORE_FAILURE_UNSPECIFIED: RestoreFailure
 RESTORE_FAILURE_NONE: RestoreFailure
 RESTORE_FAILURE_DOCKER: RestoreFailure
@@ -1193,7 +1195,7 @@ class ServiceHash(_message.Message):
     def __init__(self, service: _Optional[str] = ..., label_hash: _Optional[str] = ..., current_hash: _Optional[str] = ..., deployed_compose_version: _Optional[str] = ..., not_deployed: _Optional[bool] = ...) -> None: ...
 
 class BackupParams(_message.Message):
-    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "containers", "repository_url", "repository_password", "parent_snapshot_id", "downtime_limit_s", "health_timeout_s", "repository_unreachable_grace_s", "hot_limit_s", "full_check")
+    __slots__ = ("stack_key", "stack_id", "volumes", "binds", "containers", "repository_url", "repository_password", "parent_snapshot_id", "downtime_limit_s", "health_timeout_s", "repository_unreachable_grace_s", "hot_limit_s", "full_check", "check_downtime", "limit_upload_kib")
     STACK_KEY_FIELD_NUMBER: _ClassVar[int]
     STACK_ID_FIELD_NUMBER: _ClassVar[int]
     VOLUMES_FIELD_NUMBER: _ClassVar[int]
@@ -1207,6 +1209,8 @@ class BackupParams(_message.Message):
     REPOSITORY_UNREACHABLE_GRACE_S_FIELD_NUMBER: _ClassVar[int]
     HOT_LIMIT_S_FIELD_NUMBER: _ClassVar[int]
     FULL_CHECK_FIELD_NUMBER: _ClassVar[int]
+    CHECK_DOWNTIME_FIELD_NUMBER: _ClassVar[int]
+    LIMIT_UPLOAD_KIB_FIELD_NUMBER: _ClassVar[int]
     stack_key: str
     stack_id: str
     volumes: _containers.RepeatedScalarFieldContainer[str]
@@ -1220,10 +1224,12 @@ class BackupParams(_message.Message):
     repository_unreachable_grace_s: int
     hot_limit_s: int
     full_check: bool
-    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., containers: _Optional[_Iterable[str]] = ..., repository_url: _Optional[str] = ..., repository_password: _Optional[str] = ..., parent_snapshot_id: _Optional[str] = ..., downtime_limit_s: _Optional[int] = ..., health_timeout_s: _Optional[int] = ..., repository_unreachable_grace_s: _Optional[int] = ..., hot_limit_s: _Optional[int] = ..., full_check: _Optional[bool] = ...) -> None: ...
+    check_downtime: bool
+    limit_upload_kib: int
+    def __init__(self, stack_key: _Optional[str] = ..., stack_id: _Optional[str] = ..., volumes: _Optional[_Iterable[str]] = ..., binds: _Optional[_Iterable[str]] = ..., containers: _Optional[_Iterable[str]] = ..., repository_url: _Optional[str] = ..., repository_password: _Optional[str] = ..., parent_snapshot_id: _Optional[str] = ..., downtime_limit_s: _Optional[int] = ..., health_timeout_s: _Optional[int] = ..., repository_unreachable_grace_s: _Optional[int] = ..., hot_limit_s: _Optional[int] = ..., full_check: _Optional[bool] = ..., check_downtime: _Optional[bool] = ..., limit_upload_kib: _Optional[int] = ...) -> None: ...
 
 class BackupResult(_message.Message):
-    __slots__ = ("snapshot_id", "failure", "stack_touched", "stopped_at_unix_ms", "started_at_unix_ms", "healthy_at_unix_ms", "summary", "unreadable", "unreadable_count", "restic_exit_code", "stale_lock_possible", "containers", "complete", "downtime_ms", "steps", "warnings", "hot_snapshot_id", "hot_summary", "full_check_reason")
+    __slots__ = ("snapshot_id", "failure", "stack_touched", "stopped_at_unix_ms", "started_at_unix_ms", "healthy_at_unix_ms", "summary", "unreadable", "unreadable_count", "restic_exit_code", "stale_lock_possible", "containers", "complete", "downtime_ms", "steps", "warnings", "hot_snapshot_id", "hot_summary", "full_check_reason", "expected_downtime_s", "expected_bytes")
     SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
     FAILURE_FIELD_NUMBER: _ClassVar[int]
     STACK_TOUCHED_FIELD_NUMBER: _ClassVar[int]
@@ -1243,6 +1249,8 @@ class BackupResult(_message.Message):
     HOT_SNAPSHOT_ID_FIELD_NUMBER: _ClassVar[int]
     HOT_SUMMARY_FIELD_NUMBER: _ClassVar[int]
     FULL_CHECK_REASON_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_DOWNTIME_S_FIELD_NUMBER: _ClassVar[int]
+    EXPECTED_BYTES_FIELD_NUMBER: _ClassVar[int]
     snapshot_id: str
     failure: BackupFailure
     stack_touched: bool
@@ -1262,7 +1270,9 @@ class BackupResult(_message.Message):
     hot_snapshot_id: str
     hot_summary: BackupResticSummary
     full_check_reason: str
-    def __init__(self, snapshot_id: _Optional[str] = ..., failure: _Optional[_Union[BackupFailure, str]] = ..., stack_touched: _Optional[bool] = ..., stopped_at_unix_ms: _Optional[int] = ..., started_at_unix_ms: _Optional[int] = ..., healthy_at_unix_ms: _Optional[int] = ..., summary: _Optional[_Union[BackupResticSummary, _Mapping]] = ..., unreadable: _Optional[_Iterable[str]] = ..., unreadable_count: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., stale_lock_possible: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[BackupContainerState, _Mapping]]] = ..., complete: _Optional[bool] = ..., downtime_ms: _Optional[int] = ..., steps: _Optional[_Iterable[_Union[BackupStepEvent, _Mapping]]] = ..., warnings: _Optional[_Iterable[str]] = ..., hot_snapshot_id: _Optional[str] = ..., hot_summary: _Optional[_Union[BackupResticSummary, _Mapping]] = ..., full_check_reason: _Optional[str] = ...) -> None: ...
+    expected_downtime_s: int
+    expected_bytes: int
+    def __init__(self, snapshot_id: _Optional[str] = ..., failure: _Optional[_Union[BackupFailure, str]] = ..., stack_touched: _Optional[bool] = ..., stopped_at_unix_ms: _Optional[int] = ..., started_at_unix_ms: _Optional[int] = ..., healthy_at_unix_ms: _Optional[int] = ..., summary: _Optional[_Union[BackupResticSummary, _Mapping]] = ..., unreadable: _Optional[_Iterable[str]] = ..., unreadable_count: _Optional[int] = ..., restic_exit_code: _Optional[int] = ..., stale_lock_possible: _Optional[bool] = ..., containers: _Optional[_Iterable[_Union[BackupContainerState, _Mapping]]] = ..., complete: _Optional[bool] = ..., downtime_ms: _Optional[int] = ..., steps: _Optional[_Iterable[_Union[BackupStepEvent, _Mapping]]] = ..., warnings: _Optional[_Iterable[str]] = ..., hot_snapshot_id: _Optional[str] = ..., hot_summary: _Optional[_Union[BackupResticSummary, _Mapping]] = ..., full_check_reason: _Optional[str] = ..., expected_downtime_s: _Optional[int] = ..., expected_bytes: _Optional[int] = ...) -> None: ...
 
 class BackupResticSummary(_message.Message):
     __slots__ = ("files_new", "files_changed", "files_unmodified", "total_files_processed", "total_bytes_processed", "data_added", "data_added_packed", "total_duration_s", "backup_start", "backup_end")

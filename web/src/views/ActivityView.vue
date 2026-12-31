@@ -26,11 +26,14 @@ const router = useRouter();
 const q = (key: string) => (typeof route.query[key] === "string" ? (route.query[key] as string) : "");
 const state = ref(q("state"));
 const type = ref(q("type"));
+/** Backups started by hand are followed on the stack's page: here only when asked for. */
+const origin = ref(q("origin"));
 const filters = computed<ActivityFilters>(() => ({
   state: state.value || undefined,
   type: type.value || undefined,
   stack_id: q("stack_id") || undefined,
   node_id: q("node_id") || undefined,
+  manual: origin.value === "all" || (!origin.value && q("stack_id")) ? undefined : origin.value === "manual",
 }));
 
 const items = ref<ActivityOperation[]>([]);
@@ -84,8 +87,8 @@ async function loadMore() {
   }
 }
 
-watch([state, type], () => {
-  void router.replace({ query: { ...route.query, state: state.value || undefined, type: type.value || undefined } });
+watch([state, type, origin], () => {
+  void router.replace({ query: { ...route.query, state: state.value || undefined, type: type.value || undefined, origin: origin.value || undefined } });
 });
 watch(
   () => JSON.stringify(filters.value),
@@ -96,10 +99,11 @@ watch(
     void refresh();
   },
 );
-watch(() => [q("state"), q("type")], ([s, k]) => {
+watch(() => [q("state"), q("type"), q("origin")], ([s, k, o]) => {
   // Back and forward in the browser.
   state.value = s ?? "";
   type.value = k ?? "";
+  origin.value = o ?? "";
 });
 
 function clearFilters() {
@@ -114,6 +118,11 @@ const stateOptions = computed(() => [
 const typeOptions = computed(() => [
   { value: "", label: t("activity.filters.any") },
   ...KNOWN_TYPES.map((k) => ({ value: k, label: t(typeKey(k)!) })),
+]);
+const originOptions = computed(() => [
+  { value: "", label: t("activity.filters.originScheduled") },
+  { value: "manual", label: t("activity.filters.originManual") },
+  { value: "all", label: t("activity.filters.originAll") },
 ]);
 const scope = computed(() => {
   if (q("stack_id")) return t("activity.filters.stack", { name: q("stack") || q("stack_id") });
@@ -143,8 +152,9 @@ function requester(op: ActivityOperation): string {
     >
       <UiSelect v-model="state" class="min-w-44" :label="t('activity.filters.state')" :options="stateOptions" data-testid="filter-state" />
       <UiSelect v-model="type" class="min-w-44" :label="t('activity.filters.type')" :options="typeOptions" data-testid="filter-type" />
+      <UiSelect v-if="!q('stack_id')" v-model="origin" class="min-w-44" :label="t('activity.filters.origin')" :options="originOptions" data-testid="filter-origin" />
       <UiBadge v-if="scope" tone="info" data-testid="filter-scope">{{ scope }}</UiBadge>
-      <UiButton v-if="state || type || scope" variant="ghost" size="sm" data-testid="filter-reset" @click="clearFilters">
+      <UiButton v-if="state || type || origin || scope" variant="ghost" size="sm" data-testid="filter-reset" @click="clearFilters">
         <RotateCcw class="size-4" aria-hidden="true" />
         {{ t("activity.filters.reset") }}
       </UiButton>

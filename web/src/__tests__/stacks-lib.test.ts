@@ -76,7 +76,7 @@ describe("stack display rules", () => {
   });
 
   it("offers only supported, up and unlinked environments for an agent installation", () => {
-    expect(ENVIRONMENTS.filter(installableEnvironment).map((e) => e.name)).toEqual(["agent-free"]);
+    expect(ENVIRONMENTS.filter(installableEnvironment).map((e) => e.name)).toEqual(["agent-free", "edge-site"]);
   });
 
   it("checks Portainer addresses and versions", () => {

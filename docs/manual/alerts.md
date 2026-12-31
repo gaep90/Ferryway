@@ -9,7 +9,7 @@ service that accepts a webhook).
 - A **lasting** problem gives one alert, which stays open while the problem lasts and closes by
   itself when it is resolved (a "resolved" message is sent). If the problem happens again while
   the alert is open, the alert counts the occurrences instead of opening a new one.
-- A **notice** (one-shot) is created closed: for example the end-of-round summary.
+- A **notice** (one-shot) is created closed: for example the end-of-run summary.
 
 The **Alerts** page has three tabs: **Open**, **Closed** and **Channels** (administrators). The
 bell on the right of the top bar shows the number of unread alerts. Each alert shows when it opened, when it was last seen,
@@ -32,8 +32,8 @@ the channels tab).
 | **Restore test failed** | Critical | A copy could not be restored, or what came out is not what it lists (the reason is in the message). Closes when the next test of the stack passes |
 | **Backup failed** | High | A backup of a stack failed (the reason is in the message) |
 | **Second copy missing** | High | A copy of a stack has been missing on its second destination for a day (the reason is in the message). Closes when every copy is there |
-| **Round skipped** | High | A round did not run at its time (central off or not working, rounds suspended, internal error) |
-| **Stacks skipped, node unreachable** | High | A round skipped stacks because their node was unreachable |
+| **Run skipped** | High | A schedule did not run at its time (central off or not working, schedules suspended, internal error) |
+| **Stacks skipped, node unreachable** | High | A run skipped stacks because their node was unreachable |
 | **Node unreachable for 10 minutes** | High | A node has not been heard from for 10 minutes |
 | **Operation outcome unknown for over an hour** | High | A node has not reported the outcome of an operation for an hour |
 | **Unknown copy in a repository** | High | A copy the catalog does not know was found in a repository |
@@ -47,11 +47,11 @@ the channels tab).
 | **Repeated failed sign-ins** | Medium | A user was locked after repeated failed sign-ins |
 | **Portainer has a stack on the node it left** | Medium | Portainer lists a stack on a node the stack was moved away from, usually because Portainer was restored from an older copy. Do not start or update it there: it would run twice. Closes when the record is removed. If you close it, it is not raised again for the same record |
 | **Migration waiting for confirmation for 7 days** | Low | A stack was moved to another node over 7 days ago and nobody confirmed or went back. Closes when the migration ends |
-| **End of round summary** | Information (notice) | A round finished: succeeded, failed and skipped stacks, with duration and downtime |
+| **End of run summary** | Information (notice) | A run finished: succeeded, failed and skipped stacks, with duration and downtime |
 
 A central rebuilt from its catalog copy also keeps a high-severity alert open, "Central suspended
 after a recovery", until an administrator confirms that the old central is off (see
-[Catalog copy and recovery](recovery.md#after-the-rebuild-backups-rounds-and-cleanup-stay-suspended)).
+[Catalog copy and recovery](recovery.md#after-the-rebuild-backups-schedules-and-cleanup-stay-suspended)).
 
 The event list of a channel also shows events that this version does not raise yet (destination
 almost full, and events of features of later versions). You can select
@@ -137,6 +137,6 @@ Messages never contain passwords, keys, tokens, stack definitions or environment
 - `200` with `{"status": "setup"}` before the setup wizard is finished;
 - `503` with `{"status": "unavailable"}` otherwise.
 
-It reveals no names, counts or versions. Together with the round heartbeat (see
-[Backups and rounds](backups-and-rounds.md#heartbeat-addresses)) it lets a monitor outside
+It reveals no names, counts or versions. Together with the run heartbeat (see
+[Backups and schedules](backups-and-schedules.md#heartbeat-addresses)) it lets a monitor outside
 Ferryway notice a central that is down.

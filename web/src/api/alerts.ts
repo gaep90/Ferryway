@@ -30,6 +30,8 @@ export type AlertEventId =
   | "migration_waiting"
   | "portainer_backup_failed"
   | "portainer_stack_elsewhere"
+  | "stack_needs_choice"
+  | "stack_scheduled"
   | "round_summary";
 
 export type DeliveryStatus = "pending" | "sent" | "failed" | "cancelled";

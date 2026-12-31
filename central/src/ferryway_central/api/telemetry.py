@@ -11,11 +11,9 @@ from ferryway_central.api.schemas import Input
 from ferryway_central.auth.deps import (
     AdminUser,
     Db,
-    StepUpCode,
     client_ip,
     require_admin,
     require_ready,
-    require_step_up,
 )
 from ferryway_central.deps import get_runtime
 from ferryway_central.runtime import Runtime
@@ -53,19 +51,17 @@ async def read(_admin: AdminUser, db: Db, runtime: RuntimeDep) -> TelemetryOut:
     return await _out(db, runtime)
 
 
-@router.put("/settings/telemetry", dependencies=[Depends(require_admin), Depends(require_step_up)])
+@router.put("/settings/telemetry", dependencies=[Depends(require_admin)])
 async def save(
     body: TelemetryIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     runtime: RuntimeDep,
 ) -> TelemetryOut:
     if body.enabled and service.receiver(runtime) is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "this build has no telemetry receiver")
     if await service.switch(db, body.enabled):
-        await step_up.spend(db)
         await audit.record(
             db,
             action="settings.telemetry",

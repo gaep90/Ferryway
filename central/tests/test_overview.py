@@ -20,7 +20,7 @@ from ferryway_central import overview as ov
 from ferryway_central.config import Settings
 from ferryway_central.db.models import Component, Node, NodeStatus, Stack, StackStatus
 from ferryway_central.db.models_alerts import Alert, AlertStatus
-from ferryway_central.db.models_destinations import Destination
+from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_maintenance import RepositoryCheckState
 from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.db.models_schedules import (
@@ -30,6 +30,7 @@ from ferryway_central.db.models_schedules import (
     ScheduleItem,
     ScheduleRun,
 )
+from ferryway_central.maintenance.overview import overview_counts
 from ferryway_central.schedule.model import STALL
 from tests.helpers import (
     ADMIN_NAME,
@@ -443,6 +444,9 @@ async def test_nodes_destinations_alerts_and_maintenance(world: World) -> None:
                 last_prune_outcome="failed",
             )
         )
+        repository = await db.get(Repository, world.repository_id)
+        assert repository is not None
+        repository.created_at = NOW - timedelta(days=15)
         await db.commit()
         up_id = up.id
     hub = FakeHub()
@@ -472,6 +476,15 @@ async def test_nodes_destinations_alerts_and_maintenance(world: World) -> None:
         "prune_failed": 1,
         "unknown_copies": 0,
     }
+
+
+async def test_a_new_repository_is_not_overdue_for_its_check(world: World) -> None:
+    async with world.sessions() as db:
+        assert (await overview_counts(db))["not_checked_14d"] == 0
+        repository = await db.get(Repository, world.repository_id)
+        assert repository is not None
+        later = repository.created_at + timedelta(days=15)
+        assert (await overview_counts(db, later))["not_checked_14d"] == 1
 
 
 # --- API -------------------------------------------------------------------------------------

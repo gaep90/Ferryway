@@ -28,9 +28,11 @@ export function stackKind(stack: Pick<StackSummary, "kind" | "portainer_stack_id
 }
 
 /** Definition state shown in the list: `pending` until a first read has happened. */
-export type DriftState = DefinitionDrift | "pending";
+/** `portainer`: its files are kept by a Portainer that Ferryway has not matched yet. */
+export type DriftState = DefinitionDrift | "pending" | "portainer";
 
-export function driftState(stack: Pick<StackSummary, "definition_drift">): DriftState {
+export function driftState(stack: Pick<StackSummary, "definition_drift" | "definition_flags">): DriftState {
+  if (stack.definition_drift === "moved" && stack.definition_flags?.portainer_hint) return "portainer";
   return stack.definition_drift ?? "pending";
 }
 
@@ -43,6 +45,7 @@ export const DRIFT_TONE: Record<DriftState, "success" | "warning" | "danger" | "
   moved: "danger",
   unknown: "warning",
   pending: "neutral",
+  portainer: "neutral",
 };
 
 export interface StackWarning {
@@ -200,8 +203,10 @@ export function diffLineKind(line: string): "add" | "del" | "hunk" | "meta" | "c
 
 // Portainer (docs/dev/stage4-design.md, "Portainer").
 
-/** Portainer environment types Ferryway uses: 1 Docker API or socket, 2 Portainer Agent on Docker. */
-export const SUPPORTED_ENVIRONMENT_TYPES: readonly number[] = [1, 2];
+/** Portainer environment types Ferryway uses: 1 Docker API or socket, 2 Portainer Agent on Docker,
+ * 4 Edge Agent on Docker. */
+export const EDGE_ENVIRONMENT = 4;
+export const SUPPORTED_ENVIRONMENT_TYPES: readonly number[] = [1, 2, EDGE_ENVIRONMENT];
 
 export function environmentSupported(env: PortainerEnvironment): boolean {
   if (typeof env.supported === "boolean") return env.supported;
@@ -228,6 +233,11 @@ export type TlsMode = "system" | "pinned" | "ca";
 
 export function urlIsHttp(url: string): boolean {
   return /^http:\/\//i.test(url.trim());
+}
+
+/** True when the address says neither https:// nor http://. */
+export function urlWithoutScheme(url: string): boolean {
+  return url.trim() !== "" && !url.includes("://");
 }
 
 /** An http(s) address with a host; the central checks the exact rule. */

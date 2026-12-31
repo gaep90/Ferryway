@@ -139,7 +139,7 @@ describe("destinations page", () => {
     w.unmount();
   });
 
-  it("adds an SFTP destination: test, confirm the host key, step-up, and forgets the password", async () => {
+  it("adds an SFTP destination: test, confirm the host key, save without a code, and forgets the password", async () => {
     const created = { ...NAS, id: "0190a0b2-0000-7000-8000-0000000000d3", name: "sftp-example", kind: "sftp" as const };
     const api = mockApi({
       "GET /destinations": [{ body: [] }, { body: [created] }],
@@ -179,15 +179,13 @@ describe("destinations page", () => {
     expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
     await w.get('[data-testid="dest-trust-key"]').setValue(true);
     await submit(w, "dest-submit");
-    // Step-up: refused once, then accepted.
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
-    expect(w.text()).toContain("The code was not accepted.");
-    await w.get('[data-testid="totp-input"]').setValue("654321");
+    // Saved at once; the first request is refused, then tried again.
+    expect(w.find('[data-testid="totp-input"]').exists()).toBe(false);
+    expect(w.get('[data-testid="stepup-submit"]').text()).toBe("Try again");
     await submit(w, "stepup-submit");
     const saves = api.find("POST", "/destinations");
     expect(saves).toHaveLength(2);
-    expect(saves[1]!.headers["x-ferryway-totp"]).toBe("654321");
+    expect(saves[1]!.headers["x-ferryway-totp"]).toBeUndefined();
     expect(saves[1]!.body).toEqual({
       name: "sftp-example",
       kind: "sftp",
@@ -201,6 +199,24 @@ describe("destinations page", () => {
     await w.get('[data-testid="destination-add"]').trigger("click");
     await w.get('[data-testid="dest-kind"]').setValue("sftp");
     expect((w.get('[data-testid="dest-password"]').element as HTMLInputElement).value).toBe("");
+    w.unmount();
+  });
+
+  it("adds an NFS share with the server and the shared folder only, and helps when it is refused", async () => {
+    const failed = { ok: false, tested_at: "2026-12-30T10:00:00Z", steps: [{ name: "connect", ok: false, message: "nfs mount: permission denied", duration_ms: 20 }], space: null, host_key: null, host_key_fingerprint: null };
+    const api = mockApi({ "GET /destinations": { body: [] }, "POST /destinations/test": { body: failed } });
+    const { wrapper: w } = await mountAs(ADMIN);
+    await w.get('[data-testid="destination-add"]').trigger("click");
+    await w.get('[data-testid="dest-kind"]').setValue("nfs");
+    expect(w.find('[data-testid="dest-password"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-name"]').setValue("nas-example");
+    await w.get('[data-testid="dest-host"]').setValue("192.0.2.30");
+    await w.get('[data-testid="dest-export"]').setValue("/volume1/backup");
+    expect(w.find('[data-testid="dest-nfs-help"]').exists()).toBe(false);
+    await w.get('[data-testid="dest-test"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/destinations/test")[0]!.body).toMatchObject({ kind: "nfs", params: { host: "192.0.2.30", export: "/volume1/backup" } });
+    expect(w.get('[data-testid="dest-nfs-help"]').text()).toContain("map all users");
     w.unmount();
   });
 
@@ -663,7 +679,7 @@ describe("stack destination change with copies", () => {
   });
 });
 
-describe("destination form after the code dialog", () => {
+describe("destination form after a save", () => {
   const SFTP: Destination = {
     ...NAS,
     name: "sftp-example",
@@ -682,8 +698,6 @@ describe("destination form after the code dialog", () => {
     await w.get(`[data-testid="destination-edit-${NAS.name}"]`).trigger("click");
     await w.get('[data-testid="dest-name"]').setValue("other-example");
     await submit(w, "dest-submit");
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
     expect((w.get('[data-testid="dest-name"]').element as HTMLInputElement).value).toBe("other-example");
     expect(w.find('[data-testid="dest-form-error"]').exists()).toBe(true);
     w.unmount();
@@ -710,8 +724,6 @@ describe("destination form after the code dialog", () => {
     expect(w.get('[data-testid="dest-form-error"]').text()).toContain("Run the test first");
     await w.get('[data-testid="dest-trust-key"]').setValue(true);
     await submit(w, "dest-submit");
-    await w.get('[data-testid="totp-input"]').setValue("123456");
-    await submit(w, "stepup-submit");
     expect(api.find("PATCH", `/destinations/${SFTP.id}`)[0]!.body).toMatchObject({
       params: { host_keys: HOST_KEY },
       secrets: { password: PASSWORD },
@@ -744,6 +756,13 @@ describe("destination helpers", () => {
     });
     expect(missingFields(f)).toEqual(["secretAccessKey"]);
     expect(missingFields(f, { secret_access_key: true })).toEqual([]);
+  });
+
+  it("sends the user of an NFS share only when it was given", () => {
+    const f = { ...emptyForm("nfs"), host: "192.0.2.30", exportPath: "/volume1/backup" };
+    expect(formBody(f).params).toEqual({ host: "192.0.2.30", export: "/volume1/backup" });
+    expect(formBody({ ...f, uid: "0", gid: "100" }).params).toMatchObject({ uid: 0, gid: 100 });
+    expect(missingFields(emptyForm("nfs"))).toEqual(["host", "exportPath"]);
   });
 
   it("formats sizes and flags an almost full destination", () => {

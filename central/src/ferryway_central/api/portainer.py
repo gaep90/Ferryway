@@ -40,8 +40,10 @@ from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.portainer import backup, instances
 from ferryway_central.portainer.client import (
     TYPE_NAMES,
+    CertificateInfo,
     PortainerError,
     certificate_info,
+    find_address,
     presented_certificate,
     version_supported,
 )
@@ -185,12 +187,11 @@ async def _name_free(db: Db, name: str, own: UUID | None) -> None:
         raise PortainerError("another instance has this name", code="name_taken", status=409)
 
 
-@router.post("", status_code=201, dependencies=ADMIN_STEP_UP)
+@router.post("", status_code=201, dependencies=[Depends(require_admin)])
 async def create_instance(
     body: InstanceIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     sync: Sync,
@@ -227,7 +228,6 @@ async def create_instance(
         raise
     await db.flush()
     await backup.ensure_settings(db, row.id)
-    await step_up.spend(db)
     await audit.record(
         db,
         action="portainer.create",
@@ -242,13 +242,12 @@ async def create_instance(
     return InstanceOut.of(row)
 
 
-@router.patch("/{instance_id}", dependencies=ADMIN_STEP_UP)
+@router.patch("/{instance_id}", dependencies=[Depends(require_admin)])
 async def update_instance(
     instance_id: UUID,
     body: InstancePatch,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     sync: Sync,
@@ -302,7 +301,6 @@ async def update_instance(
     row.last_error = None
     if body.api_key is not None:
         crypto.seal(keys.db_secrets, row, "api_key", settings.api_key.encode("utf-8"))
-    await step_up.spend(db)
     await audit.record(
         db,
         action="portainer.update",
@@ -408,19 +406,41 @@ class CertificateOut(BaseModel):
     not_after: datetime
     pem: str
 
+    @classmethod
+    def of(cls, info: CertificateInfo) -> "CertificateOut":
+        return cls(
+            sha256=info.sha256,
+            subject=info.subject,
+            san=info.san,
+            not_after=info.not_after,
+            pem=info.pem,
+        )
+
 
 @router.post("/certificate", dependencies=[Depends(require_admin)])
 async def fetch_certificate(body: CertificateIn) -> CertificateOut:
     """The certificate the address presents (TLS handshake only: no request, no key, nothing
     stored). The administrator compares the fingerprint and sends the PEM back to trust it."""
-    info = await presented_certificate(body.url)
-    return CertificateOut(
-        sha256=info.sha256,
-        subject=info.subject,
-        san=info.san,
-        not_after=info.not_after,
-        pem=info.pem,
-    )
+    return CertificateOut.of(await presented_certificate(body.url))
+
+
+class AddressIn(Input):
+    address: Annotated[str, Field(min_length=1, max_length=512)]
+
+
+class AddressOut(BaseModel):
+    url: str
+    certificate: CertificateOut | None
+    """Set when no public authority vouches for it: the administrator compares and trusts it."""
+
+
+@router.post("/address", dependencies=[Depends(require_admin)])
+async def complete_address(body: AddressIn) -> AddressOut:
+    """The full address for one typed without ``https://``: HTTPS is tried first, then HTTP.
+    No key is sent and nothing is stored."""
+    found = await find_address(body.address)
+    cert = found.certificate
+    return AddressOut(url=found.url, certificate=CertificateOut.of(cert) if cert else None)
 
 
 class EnvironmentOut(BaseModel):

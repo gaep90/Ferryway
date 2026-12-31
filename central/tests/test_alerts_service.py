@@ -119,20 +119,22 @@ async def deliveries(factory: Factory) -> list[AlertDelivery]:
 
 
 def test_events_table() -> None:
-    assert len(EVENTS) == 25
+    assert len(EVENTS) == 27
     counts: dict[Severity, int] = {}
     for event in EVENTS.values():
         counts[event.severity] = counts.get(event.severity, 0) + 1
     assert counts == {
         Severity.CRITICAL: 4,
         Severity.HIGH: 13,
-        Severity.MEDIUM: 5,
+        Severity.MEDIUM: 6,
         Severity.LOW: 2,
-        Severity.INFO: 1,
+        Severity.INFO: 2,
     }
     assert [e.id for e in EVENTS.values() if e.kind == Kind.ONE_SHOT] == [
         EventId.STACK_RUNNING_ON_LEFT_NODE,
         EventId.MIGRATION_ROLLED_BACK,
+        EventId.STACK_NEEDS_CHOICE,
+        EventId.STACK_SCHEDULED,
         EventId.ROUND_SUMMARY,
     ]
     assert EVENTS[EventId.NODE_UNREACHABLE].severity == Severity.HIGH
@@ -280,7 +282,7 @@ async def test_one_shot_summary(session_factory: Factory, notifier: Notifier) ->
         titles = [r.json()["title"] for r in rx.requests]
         # Which stacks succeeded, failed and were skipped (specification, "riepilogo").
         assert (
-            "Round nightly-example finished in 60 s. Succeeded (3): app-example (42 s / 7 s). "
+            "Schedule nightly-example finished in 60 s. Succeeded (3): app-example (42 s / 7 s). "
             "Failed (1): db-example (30 s / 30 s), old-example (5 s / 0 s). "
             "Skipped (0): web-example (0 s / 0 s). Each stack: duration / downtime."
         ) in titles

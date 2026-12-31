@@ -56,6 +56,7 @@ from ferryway_central.db.models_operations import (
     ResourceLock,
 )
 from ferryway_central.db.models_restore import Restore
+from ferryway_central.db.models_schedules import ScheduleScope
 from ferryway_central.deps import get_keys, get_runtime
 from ferryway_central.destinations import grants, kinds, probe, rclone, repositories, store
 from ferryway_central.destinations.errors import DestinationError
@@ -65,6 +66,7 @@ from ferryway_central.moves import service as moves
 from ferryway_central.notify import service as notify
 from ferryway_central.restores.model import TYPE_RESTORE
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import members
 from ferryway_central.seconds import choice as seconds
 from ferryway_central.security.keys import KeySet
 
@@ -200,7 +202,7 @@ async def _out(
 
 
 class FormIn(Input):
-    kind: Literal["local", "smb", "sftp", "ftp", "s3"]
+    kind: Literal["local", "nfs", "smb", "sftp", "ftp", "s3"]
     root: Root = kinds.DEFAULT_ROOT
     params: dict[str, Any]
     secrets: dict[str, Any] = Field(default_factory=dict)
@@ -344,10 +346,12 @@ def _check_reserved(runtime: Runtime, s: kinds.Settings) -> None:
         )
 
 
-LOCATION_PARAMS = ("path", "share", "bucket")
+LOCATION_PARAMS = ("path", "export", "share", "bucket")
 """Parameters that are part of every repository's path: frozen, like the root folder, while
 repositories exist."""
-CONNECTION_PARAMS = ("host", "port", "user", "domain", "endpoint", "region", "provider")
+CONNECTION_PARAMS = (
+    "host", "port", "user", "domain", "endpoint", "region", "provider", "uid", "gid",
+)  # fmt: skip
 """Parameters that may point at another server or login folder: while repositories exist, a
 change is saved only when a repository still opens there with its stored id."""
 SECRET_BOUND_PARAMS = ("host", "port", "endpoint", "tls", "host_keys", "ca_pem")
@@ -418,12 +422,16 @@ async def test_form(body: FormIn, db: Db, runtime: RuntimeDep) -> TestOut:
     return _test_out(await probe.probe(_tools(runtime), s))
 
 
-@router.post("/destinations", status_code=201, dependencies=ADMIN_STEP_UP, response_model=None)
+@router.post(
+    "/destinations",
+    status_code=201,
+    dependencies=[Depends(require_admin)],
+    response_model=None,
+)
 async def create_destination(
     body: DestinationIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -458,7 +466,6 @@ async def create_destination(
         await _refused(db, request, admin, "destination.create", None, err.code)
         raise
     db.add(row)
-    await step_up.spend(db)
     await _audit(
         db,
         request,
@@ -474,13 +481,16 @@ async def create_destination(
     return await _out(db, keys, runtime, row, admin)
 
 
-@router.patch("/destinations/{destination_id}", dependencies=ADMIN_STEP_UP, response_model=None)
+@router.patch(
+    "/destinations/{destination_id}",
+    dependencies=[Depends(require_admin)],
+    response_model=None,
+)
 async def update_destination(
     destination_id: UUID,
     body: DestinationPatch,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -576,7 +586,6 @@ async def update_destination(
         row.last_error = None
     if result is not None:
         _record_test(row, result)
-    await step_up.spend(db)
     changed = sorted(f for f in given if f != "secrets")
     if body.secrets:
         changed.append("credentials")
@@ -685,6 +694,13 @@ async def _no_linked_stack(db: Db, row: Destination) -> None:
         .join(Stack, Stack.id == StackDestination.stack_id)
         .where(StackDestination.destination_id == row.id, Stack.deleted_at.is_(None))
     )
+    if await db.scalar(
+        select(ScheduleScope.schedule_id).where(ScheduleScope.destination_id == row.id).limit(1)
+    ):
+        raise DestinationError(
+            "a schedule writes to this destination; choose another one for it first",
+            code="destination_has_schedules",
+        )
     if stacks or await seconds.stacks_using(db, row.id):
         raise DestinationError(
             "stacks use this destination; choose another one for them first",
@@ -1075,6 +1091,7 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
         )
         into[repo_dest] = into.get(repo_dest, 0) + int(n)
     elsewhere = []
+    scheduled = await members.scheduled_destinations(db, stack_id)
     for other_id in sorted(set(counts) | set(missing) | set(pending), key=str):
         if dest is not None and other_id == dest.id:
             continue
@@ -1089,6 +1106,8 @@ async def _stack_destination_out(db: Db, stack_id: UUID) -> StackDestinationOut:
                 # still there: listed with the others, so that the deletion can be asked again.
                 "copies": counts.get(other_id, 0) + pending.get(other_id, 0),
                 "missing": missing.get(other_id, 0),
+                # A schedule still writes there: in use, not left behind.
+                "scheduled": other_id in scheduled,
             }
         )
     change = await moves.open_change(db, stack_id)

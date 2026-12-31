@@ -526,6 +526,12 @@ message BackupParams {
   // Read every file again while the stack is stopped, not only the ones touched since the
   // parent snapshot.
   bool full_check = 13;
+  // When every file must be read again after the stop, weigh the data and time a read first:
+  // a stack that would stay stopped longer than downtime_limit_s is not stopped
+  // (DOWNTIME_EXPECTED).
+  bool check_downtime = 14;
+  // The most the copy sends, in KiB per second ("restic --limit-upload"). 0 = no limit.
+  uint32 limit_upload_kib = 15;
 }
 
 message BackupResult {
@@ -552,6 +558,9 @@ message BackupResult {
   // Why every file was read again while the stack was stopped: "" (only the touched ones),
   // "first_copy", "option", "hidden_change" or "check_failed".
   string full_check_reason = 19;
+  // DOWNTIME_EXPECTED only: how long the stack would stay stopped, and the bytes to read.
+  uint32 expected_downtime_s = 20;
+  uint64 expected_bytes = 21;
 }
 
 message BackupResticSummary {
@@ -598,6 +607,7 @@ enum BackupFailure {
   BACKUP_FAILURE_SERVICE_CONTAINER = 16;       // the service container could not be created or run
   BACKUP_FAILURE_PREFLIGHT_FAILED = 17;        // other probe failure before the stop
   BACKUP_FAILURE_HOT_PASS = 18;                // the first pass failed; nothing was stopped
+  BACKUP_FAILURE_DOWNTIME_EXPECTED = 19;       // it would pass the downtime limit; nothing was stopped
 }
 
 // A step transition. Steps: prepare, hot, stop, copy, start, health.

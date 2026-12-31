@@ -48,6 +48,7 @@ from ferryway_central.db.models_schedules import (
     ScheduleRun,
     ScheduleRunItem,
     ScheduleRunLane,
+    ScheduleScope,
 )
 from ferryway_central.schedule import model as sm
 
@@ -686,6 +687,8 @@ class RunEngine:
             requested_by = run.requested_by
             kind = CopyKind.SCHEDULED if run.trigger_kind == "scheduled" else CopyKind.MANUAL
             schedule_id = run.schedule_id
+            scope = await db.get(ScheduleScope, schedule_id)
+            destination_id = scope.destination_id if scope else None
             wait = await self.service.queue_wait(db)
             await db.commit()
         # 2. the stage 6 request (its own session and commit)
@@ -701,6 +704,7 @@ class RunEngine:
                 kind=kind,
                 schedule_id=schedule_id,
                 queue_deadline=wait,
+                destination_id=destination_id,
             )
         except BackupRefusedError as err:
             refusal = sm.REFUSAL_REASONS.get(err.code, sm.REQUEST_FAILED)

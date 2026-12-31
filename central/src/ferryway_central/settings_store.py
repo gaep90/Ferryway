@@ -8,7 +8,6 @@ as JSON. A missing row means the default. Never store secrets here (values are n
 import os
 from dataclasses import dataclass
 from typing import Annotated, Any
-from uuid import UUID
 
 from pydantic import Field, TypeAdapter, ValidationError
 from sqlalchemy import delete
@@ -59,6 +58,12 @@ AGENT_HOST = SettingDef[str | None]("agent.host", str | None, None)
 
 AGENT_PORT = SettingDef[int | None]("agent.port", int | None, None)
 """Agent port as reached by agents (may differ from the listening port behind NAT)."""
+
+AGENT_PUBLIC_HOST = SettingDef[str | None]("agent.public_host", str | None, None)
+"""Host name agents outside the network use; None while there is none."""
+
+AGENT_PUBLIC_PORT = SettingDef[int]("agent.public_port", int, 443)
+"""Its port, forwarded to the agent port without ending TLS."""
 
 TIMEZONE = SettingDef[str]("general.timezone", str, "UTC")
 """IANA time zone used for schedules and display defaults."""
@@ -126,15 +131,3 @@ async def set_value[T](session: AsyncSession, definition: SettingDef[T], value: 
 async def reset(session: AsyncSession, definition: SettingDef[Any]) -> None:
     """Remove the stored value so the default applies again."""
     await session.execute(delete(Setting).where(Setting.key == definition.key))
-
-
-async def repository_url(session: AsyncSession, destination_id: UUID, repository_id: UUID) -> str:
-    """The restic address of a repository, as a node reaches it."""
-    host = await get(session, AGENT_HOST)
-    port = await get(session, AGENT_PORT)
-    authority = host or "localhost"
-    if ":" in authority and not authority.startswith("["):
-        authority = f"[{authority}]"
-    if port and port != 443:
-        authority = f"{authority}:{port}"
-    return f"rest:https://{authority}/repo/{destination_id}/{repository_id}/"

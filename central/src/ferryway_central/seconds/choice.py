@@ -14,7 +14,8 @@ from ferryway_central.db.models_seconds import StackSecondDestination
 from ferryway_central.destinations.errors import DestinationError
 from ferryway_central.moves import service as moves
 from ferryway_central.restores.model import TYPE_RESTORE
-from ferryway_central.seconds.service import TYPE_SECOND, missing_copies
+from ferryway_central.schedule.members import scheduled_destinations
+from ferryway_central.seconds.service import TYPE_SECOND, missing_copies, sources
 
 UNFINISHED = tuple(s.value for s in (*OperationStatus.open(), OperationStatus.UNKNOWN))
 
@@ -53,16 +54,18 @@ async def running(db: AsyncSession, stack_id: UUID) -> UUID | None:
 
 
 async def missing_there(db: AsyncSession, stack_id: UUID) -> list[BackupCopy]:
-    """Copies of the main destination that the second one lacks, newest first."""
-    main = await db.get(StackDestination, stack_id)
+    """Copies that the second destination lacks, newest first: of the main one, and of those that
+    schedules send the stack to."""
     second = await db.get(StackSecondDestination, stack_id)
-    if main is None or second is None:
-        return []
-    source = await moves.repository_of(db, stack_id, main.destination_id)
-    if source is None:
+    if second is None:
         return []
     target = await moves.repository_of(db, stack_id, second.destination_id)
-    return await missing_copies(db, source.id, target.id if target else None)
+    found = [
+        copy
+        for source in await sources(db, stack_id, second.destination_id)
+        for copy in await missing_copies(db, source.id, target.id if target else None)
+    ]
+    return sorted(found, key=lambda c: (c.created_at, c.id), reverse=True)
 
 
 async def _not_running(db: AsyncSession, stack_id: UUID) -> None:
@@ -85,6 +88,10 @@ async def choose(db: AsyncSession, stack_id: UUID, destination_id: UUID) -> None
     if main.destination_id == destination_id:
         raise DestinationError(
             "this is the stack's main destination; choose another one", code="same_destination"
+        )
+    if destination_id in await scheduled_destinations(db, stack_id):
+        raise DestinationError(
+            "a schedule already sends the backups of this stack there", code="scheduled_destination"
         )
     if await moves.open_change(db, stack_id) is not None:
         raise DestinationError(
@@ -169,7 +176,7 @@ async def promote(db: AsyncSession, stack_id: UUID, requested_by: str) -> Operat
 
 
 async def same_backup(db: AsyncSession, copy: BackupCopy) -> list[BackupCopy]:
-    """``copy`` and its other live places on the stack's two destinations: a pin holds in both."""
+    """``copy`` and its other live places on the stack's destinations: a pin holds in all."""
     key = copy.origin_copy_id or copy.id
     links = [
         link.destination_id
@@ -179,6 +186,7 @@ async def same_backup(db: AsyncSession, copy: BackupCopy) -> list[BackupCopy]:
         )
         if link is not None
     ]
+    scheduled = await scheduled_destinations(db, copy.stack_id)
     others = await db.scalars(
         select(BackupCopy)
         .join(Repository, Repository.id == BackupCopy.repository_id)
@@ -186,7 +194,7 @@ async def same_backup(db: AsyncSession, copy: BackupCopy) -> list[BackupCopy]:
             (BackupCopy.id == key) | (BackupCopy.origin_copy_id == key),
             BackupCopy.id != copy.id,
             BackupCopy.status.in_(LIVE_COPY_STATES),
-            Repository.destination_id.in_(links),
+            Repository.destination_id.in_({*links, *scheduled}),
         )
         .with_for_update(of=BackupCopy)
     )

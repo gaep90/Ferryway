@@ -38,14 +38,19 @@ services:
       FERRYWAY_DATA_DIR: /data
       # Address or network of your reverse proxy (example value).
       FERRYWAY_TRUSTED_PROXIES: 192.0.2.5
+      # What the setup wizard proposes as the address nodes use to reach this central; without a
+      # host, the address open in the browser.
+      FERRYWAY_AGENT_HOST: ${FERRYWAY_AGENT_HOST:-}
+      FERRYWAY_AGENT_PORT: ${FERRYWAY_AGENT_PORT:-8443}
     volumes:
       - data:/data
       # Unix sockets of the rclone processes (one per destination), shared with caddy.
       - rclone-sockets:/run/ferryway/rclone
       - restic-cache:/cache/restic
-      # A "local" destination (a folder, or an NFS share mounted on this host) must be bound
-      # in; the path inside the container is the one entered in the web interface. Example:
-      # - /srv/ferryway-backup:/srv/ferryway-backup
+      # The folder a "Local folder" destination proposes. To keep the copies in a folder of this
+      # host instead of a volume, write for example /srv/ferryway-backup:/srv/ferryway-backup
+      # (the folder must belong to user 10001).
+      - backup:/srv/ferryway-backup
     ports:
       - "8080:8080"
     networks:
@@ -93,6 +98,7 @@ volumes:
   caddy-data:
   rclone-sockets:
   restic-cache:
+  backup:
 
 networks:
   internal:

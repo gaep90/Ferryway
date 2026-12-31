@@ -41,6 +41,7 @@ import type {
   PortainerRemovedBackups,
   PortainerCertificate,
   PortainerEnrollment,
+  PublicAddressCheck,
   PortainerEnvironment,
   PortainerInstance,
   PortainerInstanceInput,
@@ -69,7 +70,9 @@ export const setupApi = {
     request<SetupAdminResponse>("POST", "/setup/admin", { ...setupOpts(code), body: { username, password } }),
   confirmTotp: (code: string, totp: string) =>
     request<RecoveryCodesResponse>("POST", "/setup/admin/totp", { ...setupOpts(code), body: { code: totp } }),
-  createMasterKey: (code: string) => request<MasterKeyResponse>("POST", "/setup/master-key", setupOpts(code)),
+  /** `replace`: a new key in place of the one that waits for its check. */
+  createMasterKey: (code: string, replace = false) =>
+    request<MasterKeyResponse>("POST", "/setup/master-key", { ...setupOpts(code), body: { replace } }),
   confirmMasterKey: (code: string, groups: Record<string, string>) =>
     request<unknown>("POST", "/setup/master-key/confirm", { ...setupOpts(code), body: { groups } }),
   saveGlobals: (code: string, globals: SetupGlobals) =>
@@ -184,8 +187,13 @@ export const nodesApi = {
     request<NodeSettings>("PATCH", "/settings/nodes", { body, totp }),
   /** One-time registration command (admin, step-up). The answer holds a secret token: callers
    * keep it in component state only and drop it when the dialog closes. */
-  enroll: (name: string, totp: string) =>
-    request<NodeEnrollment>("POST", "/nodes/enrollment", { body: { name }, totp }),
+  enroll: (name: string, remote: boolean, totp: string) =>
+    request<NodeEnrollment>("POST", "/nodes/enrollment", { body: { name, remote }, totp }),
+  /** Saves the address of the nodes outside the network and tells who answers there. */
+  publicAddress: (host: string, port: number) =>
+    request<{ host: string; port: number; check: PublicAddressCheck }>("PUT", "/settings/nodes/public-address", { body: { host, port } }),
+  uploadLimit: (id: string, megabits: number | null) =>
+    request<NodeInfo>("PUT", `/nodes/${encodeURIComponent(id)}/upload-limit`, { body: { megabits } }),
   /** `name` is the node name typed by the user as confirmation. */
   /** Returns the command that removes the agent from the node, when the central sends one. */
   revoke: async (id: string, name: string, totp: string): Promise<string | null> => {
@@ -212,7 +220,7 @@ export const nodesApi = {
   },
   /** Installs the agent through Portainer (admin, step-up). The enrolment token stays on the
    * central: the answer holds no secret. */
-  enrollPortainer: (body: { name: string; instance_id: string; endpoint_id: number }, totp: string) =>
+  enrollPortainer: (body: { name: string; instance_id: string; endpoint_id: number; remote: boolean }, totp: string) =>
     request<PortainerEnrollment>("POST", "/nodes/enrollment/portainer", { body, totp }),
   /** Asks the agent for a fresh inventory (admin). */
   requestInventory: (id: string) =>
@@ -283,6 +291,9 @@ export const portainerApi = {
   remove: (id: string, name: string, totp: string) =>
     request<unknown>("DELETE", instancePath(id), { body: { name }, totp }),
   test: (id: string) => request<PortainerTestResult>("POST", `${instancePath(id)}/test`),
+  /** The full address for one typed without https://: HTTPS first, then HTTP; no key is sent. */
+  address: (address: string) =>
+    request<{ url: string; certificate: PortainerCertificate | null }>("POST", "/portainer-instances/address", { body: { address } }),
   /** The certificate a Portainer address presents; nothing is stored and no key is sent. */
   certificate: (url: string) => request<PortainerCertificate>("POST", "/portainer-instances/certificate", { body: { url } }),
   environments: async (id: string) =>

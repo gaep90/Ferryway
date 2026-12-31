@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { CalendarClock, Play, Plus } from "@lucide/vue";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { type ScheduleDetail, type ScheduleSettings, type ScheduleSummary, schedulesApi } from "@/api/schedules";
 import EmptyState from "@/components/EmptyState.vue";
 import ScheduleEditor from "@/components/schedules/ScheduleEditor.vue";
@@ -17,10 +17,11 @@ import { type PollRun, usePolling } from "@/lib/polling";
 import { browserZone, daysText, formatInZone, runLook, SCHEDULES_POLL_MS, scheduleErrorKey } from "@/lib/schedules";
 import { useAuthStore } from "@/stores/auth";
 
-/** The Rounds page (specification, "Giri"): list, editor, "run now", settings. */
+/** The Rounds page (specification, "Pianificazioni"): list, editor, "run now", settings. */
 const { t } = useI18n();
 const { locale } = useLocale();
 const auth = useAuthStore();
+const route = useRoute();
 const router = useRouter();
 const admin = computed(() => auth.isAdmin);
 
@@ -69,6 +70,12 @@ async function setEnabled(r: ScheduleSummary, value: boolean) {
 }
 
 const editorOpen = ref(false);
+onMounted(() => {
+  // The Overview's invitation opens the editor straight away, once.
+  if (!admin.value || route.query.new !== "1") return;
+  editorOpen.value = true;
+  void router.replace({ query: {} });
+});
 function created(s: ScheduleDetail) {
   void router.push({ name: "schedule", params: { id: s.id } });
 }
@@ -145,7 +152,9 @@ async function runNow() {
               <RouterLink :to="{ name: 'schedule', params: { id: r.id } }" class="font-medium text-primary hover:underline">
                 {{ r.name }}
               </RouterLink>
-              <span class="block text-xs text-muted-foreground">{{ t("schedules.stacksCount", { n: r.item_count }) }}</span>
+              <span class="block text-xs text-muted-foreground">{{
+                r.node_name ? t("schedules.scope.wholeNode", { node: r.node_name }) : t("schedules.stacksCount", { n: r.item_count })
+              }}</span>
             </td>
             <td class="px-4 py-2.5" data-testid="schedule-when">{{ whenText(r) }}</td>
             <td class="px-4 py-2.5" data-testid="schedule-next">

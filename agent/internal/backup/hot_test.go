@@ -131,6 +131,19 @@ func TestTwoPasses(t *testing.T) {
 	h.noSecret()
 }
 
+func TestUploadLimit(t *testing.T) {
+	e := newFakeStack()
+	e.script = restic{}.script
+	h := newHarness(t, e)
+	h.handle("op-1", twoPass(func(p *agentv1.BackupParams) { p.LimitUploadKib = 1220 }))
+	h.result("op-1")
+	for _, s := range []*fakeService{h.service(isHot), h.service(isCold)} {
+		if i := slices.Index(s.spec.Cmd, "--limit-upload"); i < 0 || s.spec.Cmd[i+1] != "1220" {
+			t.Errorf("no limit in %v", s.spec.Cmd)
+		}
+	}
+}
+
 // The hot snapshot is never a parent: a file written through a memory map keeps its
 // date, and restic would skip it (proved with 0.20.0).
 func TestSecondPassReference(t *testing.T) {

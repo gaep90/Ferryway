@@ -348,6 +348,11 @@ def test_backup_end_to_end(env: Env, node: EnrolledNode) -> None:
         params = {"state": "succeeded", "type": "backup"}
         listed = client.get("/api/v1/operations", params=params).json()
         assert [i["id"] for i in listed["items"]] == [op2_id, op_id]
+        # Started by hand on the stack's page: left out, or asked for alone.
+        by_hand = client.get("/api/v1/operations", params={**params, "manual": True}).json()
+        assert [i["id"] for i in by_hand["items"]] == [op2_id, op_id]
+        others = client.get("/api/v1/operations", params={"manual": False}).json()["items"]
+        assert not {op_id, op2_id} & {i["id"] for i in others}
 
     audit = {e.action for e in env.rows(select(AuditEntry))}
     assert {"backup.request", "backup.finish"} <= audit
@@ -1287,31 +1292,54 @@ def test_orphan_scan_goes_on_when_a_copy_is_recorded_meanwhile(
     assert call(env.client, runtime.backups.scan_orphans) == 1
 
 
-def test_roles_and_estimate(env: Env, node: EnrolledNode) -> None:
+def test_roles_and_downtime_question(env: Env, node: EnrolledNode) -> None:
     client, c, admin = env.client, env.c, env.admin
     with agent_session(env.agent, node) as (ws, _):
         setup_node(env, ws)
         stack_id = env.stacks["compose:example"]["id"]
-        body = client.get(f"/api/v1/stacks/{stack_id}/estimate").json()
-        # No speed is made up: nothing was measured on this node yet.
-        assert body["first_copy"] is True
-        assert body["throughput_bytes_per_s"] is None and body["covered_bytes"] is None
-        r = client.put(
-            f"/api/v1/stacks/{stack_id}/backup-settings",
-            json={"max_downtime_minutes": 90, "health_timeout_minutes": 10},
-        )
-        assert r.status_code == 200
+
+        def estimate() -> Any:
+            return client.get(f"/api/v1/stacks/{stack_id}/estimate").json()
+
+        # Nothing measured, nothing said.
+        assert estimate() == {"limit_s": 1800, "question": None}
+        # The node measured: the stack would stay stopped 47 minutes, so it was not stopped.
         op_id = env.start()["operation_id"]
         op = serve_until_backup(ws)
-        assert op.backup.downtime_limit_s == 5400 and op.backup.health_timeout_s == 600
+        assert op.backup.check_downtime is True and op.backup.downtime_limit_s == 1800
         accept(ws, op)
-        send(ws, pb.Frame(operation_result=hot_result(op_id, 6_000_000, 2.0)))
+        refused = backup_result(
+            op_id,
+            outcome=pb.OPERATION_OUTCOME_FAILED,
+            failure=pb.BACKUP_FAILURE_DOWNTIME_EXPECTED,
+            snapshot="",
+            touched=False,
+        )
+        refused.backup.expected_downtime_s = 2820
+        refused.backup.expected_bytes = 282_000_000_000
+        send(ws, pb.Frame(operation_result=refused))
+        env.wait_state(op_id, "failed")
+        assert env.op(op_id)["failure_reason"] == "downtime_expected"
+        assert env.op(op_id)["downtime_ms"] is None
+        assert estimate()["question"] == {
+            "operation_id": op_id,
+            "expected_s": 2820,
+            "expected_bytes": 282_000_000_000,
+            "suggested_minutes": 60,
+        }
+        # The yes is a longer limit, for this stack only.
+        r = client.put(
+            f"/api/v1/stacks/{stack_id}/backup-settings",
+            json={"max_downtime_minutes": 60, "health_timeout_minutes": 10},
+        )
+        assert r.status_code == 200
+        assert estimate() == {"limit_s": 3600, "question": None}
+        op_id = env.start()["operation_id"]
+        op = serve_until_backup(ws)
+        assert op.backup.downtime_limit_s == 3600 and op.backup.health_timeout_s == 600
+        accept(ws, op)
+        send(ws, pb.Frame(operation_result=backup_result(op_id)))
         env.wait_state(op_id, "succeeded")
-        body = client.get(f"/api/v1/stacks/{stack_id}/estimate").json()
-        # Measured with the stack running; the second pass (207 bytes in 2.5 s) says nothing.
-        assert body["first_copy"] is False
-        assert body["throughput_bytes_per_s"] == 3_000_000
-        assert body["covered_bytes"] == 3_000_000 * 5400
 
         r = client.post(
             "/api/v1/users",
@@ -1480,7 +1508,7 @@ def test_cancel_during_dispatch_leaves_no_lock(env: Env, node: EnrolledNode) -> 
     real = env.storage.repository_for
     cancelled: list[str] = []
 
-    async def racing(stack_id: UUID) -> Any:
+    async def racing(stack_id: UUID, destination_id: UUID | None = None) -> Any:
         async with runtime.session_factory() as db:
             op_id = await db.scalar(
                 select(Operation.id).where(
@@ -1490,7 +1518,7 @@ def test_cancel_during_dispatch_leaves_no_lock(env: Env, node: EnrolledNode) -> 
         if op_id is not None and not cancelled:
             cancelled.append(str(op_id))
             assert await service.cancel(op_id) == "cancelled"
-        return await real(stack_id)
+        return await real(stack_id, destination_id)
 
     env.storage.repository_for = racing  # type: ignore[method-assign]
     with agent_session(env.agent, node) as (ws, _):

@@ -58,9 +58,11 @@
     "round_skipped",
     "round_summary",
     "second_copy_failed",
+    "stack_needs_choice",
     "stack_not_restarted",
     "stack_running_on_left_node",
     "stack_running_on_two_nodes",
+    "stack_scheduled",
     "stack_skipped_node_unreachable",
     "unknown_copy"
   ],
@@ -171,6 +173,7 @@
     "destination_disabled",
     "destination_has_copies",
     "destination_has_repositories",
+    "destination_has_schedules",
     "destination_has_stacks",
     "destination_in_use",
     "destination_not_disabled",
@@ -275,6 +278,8 @@
     "not_found",
     "not_portainer",
     "not_revoked",
+    "public_address_in_use",
+    "public_address_missing",
     "unavailable"
   ],
   "api_errors_old_copies": [
@@ -288,6 +293,7 @@
     "no_old_copies",
     "not_found",
     "repository_busy",
+    "scheduled_destination",
     "second_destination"
   ],
   "api_errors_portainer": [
@@ -381,6 +387,9 @@
     "unconfirmed"
   ],
   "api_errors_schedules": [
+    "confirm_stacks",
+    "destination_disabled",
+    "destination_required",
     "duplicate_stack",
     "empty_schedule",
     "finished",
@@ -388,6 +397,7 @@
     "invalid_ping_url",
     "invalid_time",
     "invalid_weekdays",
+    "is_second_destination",
     "name_mismatch",
     "name_taken",
     "not_found",
@@ -396,6 +406,8 @@
     "schedule_deleted",
     "too_many_stacks",
     "unavailable",
+    "unknown_destination",
+    "unknown_node",
     "unknown_stack",
     "unknown_time_zone"
   ],
@@ -409,6 +421,7 @@
     "not_found",
     "restore_in_progress",
     "same_destination",
+    "scheduled_destination",
     "second_copy_running",
     "second_empty"
   ],
@@ -513,6 +526,7 @@
   "destination_kinds": [
     "ftp",
     "local",
+    "nfs",
     "s3",
     "sftp",
     "smb"
@@ -602,6 +616,7 @@
     "destination_changed",
     "destination_full",
     "destination_unreachable",
+    "downtime_expected",
     "downtime_limit",
     "expired",
     "hot_pass",

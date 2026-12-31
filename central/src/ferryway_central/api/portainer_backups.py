@@ -231,13 +231,12 @@ async def get_removed(_user: CurrentUser, db: Db) -> list[RemovedOut]:
     return sorted(out, key=lambda r: (r.instance_name, r.instance_id))
 
 
-@router.put("/backup-settings", dependencies=ADMIN_STEP_UP)
+@router.put("/backup-settings", dependencies=[Depends(require_admin)])
 async def put_settings(
     instance_id: UUID,
     body: SettingsIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     service: Service,
 ) -> SettingsOut:
@@ -246,7 +245,6 @@ async def put_settings(
     await backup.change_settings(
         db, row, enabled=body.enabled, at=body.at, weekdays=body.weekdays, keep=body.keep
     )
-    await step_up.spend(db)
     await audit.record(
         db,
         action="portainer_backup.settings",

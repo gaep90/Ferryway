@@ -61,6 +61,8 @@ class EventId(enum.StrEnum):
     AGENT_OUTDATED = "agent_outdated"
     MIGRATION_WAITING = "migration_waiting"
     MIGRATION_ROLLED_BACK = "migration_rolled_back"
+    STACK_NEEDS_CHOICE = "stack_needs_choice"
+    STACK_SCHEDULED = "stack_scheduled"
     ROUND_SUMMARY = "round_summary"
 
 
@@ -121,6 +123,10 @@ _TABLE = (
     Event(EventId.PORTAINER_STACK_ELSEWHERE, Severity.MEDIUM),
     Event(EventId.AGENT_OUTDATED, Severity.LOW),
     Event(EventId.MIGRATION_WAITING, Severity.LOW),
+    # Not in the specification's table (30 Dec, schedules of a whole node): a new stack of the node
+    # is Portainer or a reverse proxy and waits for a yes, or has joined the schedule.
+    Event(EventId.STACK_NEEDS_CHOICE, Severity.MEDIUM, Kind.ONE_SHOT),
+    Event(EventId.STACK_SCHEDULED, Severity.INFO, Kind.ONE_SHOT),
     Event(EventId.ROUND_SUMMARY, Severity.INFO, Kind.ONE_SHOT),
 )
 

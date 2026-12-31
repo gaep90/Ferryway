@@ -68,6 +68,7 @@ from ferryway_central.maintenance.service import (
 )
 from ferryway_central.moves import service as moves
 from ferryway_central.runtime import Runtime
+from ferryway_central.schedule import members
 from ferryway_central.seconds import choice as seconds
 from ferryway_central.stacks.errors import StackError
 
@@ -665,6 +666,11 @@ async def delete_old_copies(
             raise StackError(
                 "this is the stack's second destination: remove it from the stack first",
                 code="second_destination",
+            )
+        if body.destination_id in await members.scheduled_destinations(db, stack_id):
+            raise StackError(
+                "a schedule sends the stack's copies to this destination: change it first",
+                code="scheduled_destination",
             )
         repo = await moves.repository_of(db, stack_id, body.destination_id)
         rows = (

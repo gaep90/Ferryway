@@ -129,12 +129,6 @@ function onStackUpdated(patch: Partial<StackDetail>) {
 }
 
 // "Raise the limit" from the first-copy warning: open the backup settings.
-async function raiseLimit() {
-  tab.value = "settings";
-  await nextTick();
-  document.querySelector<HTMLInputElement>('[data-testid="backup-downtime"]')?.focus();
-}
-
 const kind = computed(() => (stack.value ? stackKind(stack.value) : "compose"));
 const counts = computed(() => (stack.value ? containerCounts(stack.value, stack.value.components) : null));
 
@@ -235,7 +229,7 @@ async function onRemove(typed: string) {
           <StackComponents v-if="tab === 'components'" :stack="stack" :admin="auth.isAdmin" @updated="onComponentUpdated" />
           <DefinitionPanel v-else-if="tab === 'definition' && auth.isAdmin" :stack="stack" @refresh="refresh" />
           <div v-else-if="tab === 'backups'" class="space-y-5">
-            <StackBackups :stack="stack" :admin="auth.isAdmin" @raise-limit="raiseLimit" />
+            <StackBackups :stack="stack" :admin="auth.isAdmin" @updated="refresh" />
             <StackRestoreTests :stack-id="stack.id" :admin="auth.isAdmin" />
             <StackRestores :stack-id="stack.id" :admin="auth.isAdmin" />
             <StackSchedules :stack-id="stack.id" />

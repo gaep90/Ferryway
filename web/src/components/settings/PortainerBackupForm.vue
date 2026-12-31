@@ -12,7 +12,7 @@ import { COUNT_FIELDS, type CountField, countsForm, parseCounts } from "@/lib/ma
 import { ALL_DAYS, dayName, isTime, WORK_DAYS } from "@/lib/schedules";
 
 /** On/off, time, days and copies to keep of one instance's configuration backup: one form, one
- * save, one step-up code. */
+ * save. */
 const open = defineModel<boolean>("open", { required: true });
 const props = defineProps<{ instance: PortainerInstance; settings: PortainerBackupSettings; zone: string }>();
 const emit = defineEmits<{ saved: [] }>();
@@ -143,6 +143,7 @@ watch(stepUpOpen, (isOpen) => {
   </UiDialog>
   <StepUpDialog
     v-model:open="stepUpOpen"
+    mode="run"
     :summary="t('portainer.backup.form.summary', { name: instance.name })"
     :confirm-label="t('portainer.backup.form.save')"
     :action="save"

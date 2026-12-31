@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -129,3 +130,24 @@ def test_disabled_destination_refused(env: Env) -> None:
     env.call(disable)
     assert storage_error(env, storage.repository_for, stack_id).code == "destination_disabled"
     assert storage_error(env, storage.ensure_repository, ref.id).code == "destination_disabled"
+
+
+def test_a_schedule_writes_to_its_own_destination(env: Env) -> None:
+    """The copy goes where the schedule says; a stack that had no destination takes that one, a
+    stack that had one keeps it."""
+    storage: DestinationStorage = env.runtime.backup_storage
+    node = add_node(env.client, env.agent, env.c, env.admin)
+    own, other = add_stack(env, node.node_id, "own"), add_stack(env, node.node_id, "none")
+    nas = create_destination(env, local_form(env.work / "nas"))
+    usb = create_destination(env, local_form(env.work / "usb", name="usb-example"))
+    link_stack(env, own, nas["id"])
+
+    ref = env.call(storage.repository_for, own, UUID(usb["id"]))
+    assert str(ref.destination_id) == usb["id"]
+    env.call(storage.ensure_repository, ref.id, UUID(usb["id"]))
+    assert (env.work / "usb" / "ferryway" / "repos" / str(ref.id) / "config").is_file()
+    assert str(env.call(storage.repository_for, own).destination_id) == nas["id"]
+
+    assert storage_error(env, storage.repository_for, other).code == "no_destination"
+    env.call(storage.repository_for, other, UUID(usb["id"]))
+    assert str(env.call(storage.repository_for, other).destination_id) == usb["id"]

@@ -38,6 +38,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILES = [ROOT / "deploy/central/compose.yaml", ROOT / "tests/e2e/compose.e2e.yaml"]
+if os.environ.get("FW_FROM_CENTRAL"):  # the upgrade test starts from a published version
+    COMPOSE_FILES.append(ROOT / "tests/e2e/compose.e2e-old.yaml")
 AGENT_HOST = "agent.example.test"
 AGENT_PORT = 8443
 ADMIN_USER = "admin-example"

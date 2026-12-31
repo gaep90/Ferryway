@@ -3,7 +3,7 @@
 // back (`secrets_set` only says which ones are stored).
 import { request } from "./client";
 
-export type DestinationKind = "local" | "smb" | "sftp" | "ftp" | "s3";
+export type DestinationKind = "local" | "nfs" | "smb" | "sftp" | "ftp" | "s3";
 export type FtpTls = "explicit" | "implicit" | "none";
 
 export interface TestStep {
@@ -93,6 +93,8 @@ export interface KeptElsewhere {
   copies: number;
   /** Copies the repository there no longer lists. */
   missing?: number;
+  /** A schedule of the stack still sends copies there. */
+  scheduled?: boolean;
 }
 
 export interface StackDestination {

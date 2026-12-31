@@ -2,21 +2,26 @@
 import { Archive, FolderOpen, History, Play, RotateCcw, TriangleAlert } from "@lucide/vue";
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { backupApi } from "@/api/endpoints";
+import { type Destination, destinationsApi } from "@/api/destinations";
+import { activityApi, backupApi } from "@/api/endpoints";
 import type { BackupCopy, BackupDowntime, BackupEstimate, StackDetail } from "@/api/types";
+import BackupProgress from "@/components/backup/BackupProgress.vue";
 import CopyBrowser from "@/components/backup/CopyBrowser.vue";
+import DestinationForm from "@/components/destinations/DestinationForm.vue";
 import EmptyState from "@/components/EmptyState.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
 import UiButton from "@/components/ui/UiButton.vue";
+import UiSelect from "@/components/ui/UiSelect.vue";
 import { useLocale } from "@/i18n";
-import { BACKUP_POLL_MS, backupErrorKey, shortDuration, stateLook } from "@/lib/activity";
+import { BACKUP_POLL_MS, backupErrorKey, isActive, shortDuration, stateLook } from "@/lib/activity";
+import { destinationErrorKey } from "@/lib/destinations";
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
 import { type PollRun, usePolling } from "@/lib/polling";
 
 /** Backups tab of a stack: "back up now" with the first-copy warning, copies, downtime history. */
 const props = defineProps<{ stack: StackDetail; admin: boolean }>();
-const emit = defineEmits<{ raiseLimit: [] }>();
+const emit = defineEmits<{ updated: [] }>();
 const { t } = useI18n();
 const { locale } = useLocale();
 
@@ -55,17 +60,77 @@ watch(
 // The copy whose content is open below the table (administrators).
 const browsing = ref<BackupCopy | null>(null);
 
+/** The backup followed on this page: the one just started, or one found under way. */
+const following = ref("");
 const starting = ref(false);
-const started = ref<{ id: string; queued: boolean } | null>(null);
 const startError = ref("");
+/** Asked only when the stack has no destination yet. */
+const choosing = ref(false);
+const destinations = ref<Destination[]>([]);
+const chosen = ref("");
+const formOpen = ref(false);
+
+watch(
+  () => props.stack.id,
+  async (id) => {
+    following.value = "";
+    choosing.value = false;
+    const last = await activityApi.list({ stack_id: id, type: "backup" }, null, { background: true }).catch(() => null);
+    const open = last?.items.find((o) => isActive(o.state));
+    if (open && id === props.stack.id && !following.value) following.value = open.id;
+  },
+  { immediate: true },
+);
+
+async function loadDestinations() {
+  destinations.value = (await destinationsApi.list()).filter((d) => d.role === "primary" && d.enabled);
+  if (!destinations.value.some((d) => d.id === chosen.value)) chosen.value = destinations.value.length === 1 ? destinations.value[0]!.id : "";
+}
 
 async function backUpNow() {
   starting.value = true;
-  started.value = null;
   startError.value = "";
   try {
-    const answer = await backupApi.start(props.stack.id);
-    started.value = { id: answer.operation_id, queued: answer.queued };
+    if (!(await destinationsApi.stackDestination(props.stack.id)).destination_id) {
+      if (!choosing.value) {
+        await loadDestinations();
+        choosing.value = true;
+        return;
+      }
+      if (!chosen.value) return;
+      await destinationsApi.setStackDestination(props.stack.id, chosen.value);
+    }
+    choosing.value = false;
+    following.value = (await backupApi.start(props.stack.id)).operation_id;
+  } catch (err) {
+    startError.value = t(choosing.value ? destinationErrorKey(err) : backupErrorKey(err));
+  } finally {
+    starting.value = false;
+  }
+}
+
+async function onDestinationSaved() {
+  const before = new Set(destinations.value.map((d) => d.id));
+  await loadDestinations().catch(() => undefined);
+  chosen.value = destinations.value.find((d) => !before.has(d.id))?.id ?? chosen.value;
+}
+
+const question = computed(() => estimate.value?.question ?? null);
+/** The yes to a longer stop: this stack's limit goes up, then the backup starts again. */
+async function confirmDowntime() {
+  const minutes = question.value?.suggested_minutes;
+  if (!minutes) return;
+  starting.value = true;
+  startError.value = "";
+  try {
+    await backupApi.saveSettings(props.stack.id, {
+      max_downtime_minutes: minutes,
+      health_timeout_minutes: props.stack.health_timeout_minutes ?? 5,
+      full_check: props.stack.full_check ?? false,
+    });
+    estimate.value = null;
+    emit("updated");
+    following.value = (await backupApi.start(props.stack.id)).operation_id;
   } catch (err) {
     startError.value = t(backupErrorKey(err));
   } finally {
@@ -73,20 +138,17 @@ async function backUpNow() {
   }
 }
 
-const showFirstCopy = computed(() => !!estimate.value?.first_copy);
-const coverText = computed(() => {
-  const e = estimate.value;
-  if (!e) return "";
-  if (e.throughput_bytes_per_s === null || e.covered_bytes === null) return t("backup.estimate.notMeasured");
-  return t("backup.estimate.covers", {
-    speed: formatBytes(e.throughput_bytes_per_s, locale.value),
-    limit: shortDuration(e.limit_s),
-    bytes: formatBytes(e.covered_bytes, locale.value),
-  });
-});
-
 const KINDS = ["scheduled", "manual", "pre_restore", "migration", "image"];
-/** The destination column appears once the copies sit on more than one destination. */
+/** The copies of each destination, in the order of their newest one. */
+const groups = computed(() => {
+  const out = new Map<string, BackupCopy[]>();
+  for (const c of copies.value ?? []) {
+    const name = c.destination_name ?? "–";
+    out.set(name, [...(out.get(name) ?? []), c]);
+  }
+  return [...out.entries()].map(([name, list]) => ({ name, copies: list }));
+});
+/** The destination is named once the copies sit on more than one. */
 const manyPlaces = computed(() => new Set((copies.value ?? []).flatMap((c) => [c.destination_id ?? "", ...(c.other_places ?? []).map((p) => p.destination_id ?? "")])).size > 1);
 
 function kindLabel(kind: string): string {
@@ -115,28 +177,44 @@ function outcomeLabel(state: string): string {
         </h3>
         <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ t("backup.now.intro") }}</p>
       </div>
-      <UiAlert v-if="showFirstCopy" variant="warning" :title="t('backup.estimate.firstTitle')" data-testid="backup-first-copy">
-        <p>{{ t("backup.estimate.firstText") }}</p>
-        <p class="mt-1">{{ coverText }}</p>
-        <UiButton class="mt-3" variant="secondary" size="sm" data-testid="backup-raise-limit" @click="emit('raiseLimit')">
-          {{ t("backup.estimate.raise") }}
+      <UiAlert v-if="question" variant="warning" :title="t('backup.estimate.title')" data-testid="backup-downtime-question">
+        <p>
+          {{
+            t("backup.estimate.text", {
+              bytes: question.expected_bytes === null ? "–" : formatBytes(question.expected_bytes, locale),
+              time: shortDuration(question.expected_s),
+              limit: shortDuration(estimate!.limit_s),
+            })
+          }}
+        </p>
+        <UiButton v-if="question.suggested_minutes" class="mt-3" size="sm" :loading="starting" data-testid="backup-confirm-downtime" @click="confirmDowntime">
+          {{ t("backup.estimate.confirm", { time: shortDuration(question.suggested_minutes * 60) }) }}
         </UiButton>
+        <p v-else class="mt-1">{{ t("backup.estimate.tooLong") }}</p>
       </UiAlert>
-      <UiButton :loading="starting" :disabled="stack.status === 'missing'" data-testid="backup-now" @click="backUpNow">
+      <div v-if="choosing" class="max-w-xl space-y-3 rounded-lg border border-border p-4" data-testid="backup-choose-destination">
+        <p class="text-sm">{{ destinations.length ? t("backup.now.chooseText") : t("backup.now.noDestination") }}</p>
+        <UiSelect
+          v-if="destinations.length"
+          v-model="chosen"
+          :label="t('backup.now.chooseLabel')"
+          :options="[
+            ...(destinations.length > 1 ? [{ value: '', label: t('destinations.stack.placeholder') }] : []),
+            ...destinations.map((d) => ({ value: d.id, label: d.name })),
+          ]"
+          data-testid="backup-destination"
+        />
+        <UiButton variant="secondary" size="sm" data-testid="backup-new-destination" @click="formOpen = true">{{ t("destinations.add") }}</UiButton>
+      </div>
+      <UiButton :loading="starting" :disabled="stack.status === 'missing' || (choosing && !chosen)" data-testid="backup-now" @click="backUpNow">
         <Play class="size-4" aria-hidden="true" />
-        {{ t("backup.now.button") }}
+        {{ choosing ? t("backup.now.useAndStart") : t("backup.now.button") }}
       </UiButton>
-      <UiAlert v-if="started" :variant="started.queued ? 'info' : 'success'" data-testid="backup-started">
-        <p>{{ started.queued ? t("backup.now.queued") : t("backup.now.started") }}</p>
-        <RouterLink
-          :to="{ name: 'operation', params: { id: started.id } }"
-          class="mt-1 inline-block text-primary underline"
-          data-testid="backup-started-link"
-          >{{ t("backup.now.open") }}</RouterLink
-        >
-      </UiAlert>
+      <DestinationForm v-model:open="formOpen" :destination="null" @saved="onDestinationSaved" />
       <UiAlert v-if="startError" variant="error" data-testid="backup-start-error">{{ startError }}</UiAlert>
     </section>
+
+    <BackupProgress v-if="following" :operation-id="following" @finished="refresh" />
 
     <RouterLink
       :to="{ name: 'activity', query: { stack_id: stack.id, stack: stack.name } }"
@@ -167,7 +245,6 @@ function outcomeLabel(state: string): string {
             <tr>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.date") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.kind") }}</th>
-              <th v-if="manyPlaces" scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.destination") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.size") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.added") }}</th>
               <th scope="col" class="px-4 py-2.5 font-medium">{{ t("backup.copies.columns.downtime") }}</th>
@@ -175,8 +252,11 @@ function outcomeLabel(state: string): string {
               <th v-if="admin" scope="col" class="px-4 py-2.5 font-medium"><span class="sr-only">{{ t("restore.copyAction") }}</span></th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-border">
-            <tr v-for="c in copies" :key="c.id" :data-testid="`copy-${c.id}`">
+          <tbody v-for="g in groups" :key="g.name" class="divide-y divide-border border-b border-border last:border-b-0">
+            <tr v-if="manyPlaces" class="bg-muted">
+              <th :colspan="admin ? 7 : 6" scope="rowgroup" class="px-4 py-2 font-medium break-all" data-testid="copy-destination">{{ g.name }}</th>
+            </tr>
+            <tr v-for="c in g.copies" :key="c.id" :data-testid="`copy-${c.id}`">
               <td class="px-4 py-2.5 whitespace-nowrap">
                 <RouterLink
                   v-if="c.operation_id"
@@ -186,9 +266,8 @@ function outcomeLabel(state: string): string {
                 >
                 <span v-else>{{ formatDateTime(c.snapshot_time ?? c.created_at, locale) }}</span>
               </td>
-              <td class="px-4 py-2.5">{{ kindLabel(c.kind) }}</td>
-              <td v-if="manyPlaces" class="px-4 py-2.5 break-all" data-testid="copy-destination">
-                {{ c.destination_name ?? "–" }}
+              <td class="px-4 py-2.5">
+                {{ kindLabel(c.kind) }}
                 <span v-if="c.other_places?.length" class="block text-xs text-muted-foreground" data-testid="copy-also-on">{{
                   t("backup.copies.alsoOn", { names: c.other_places.map((p) => p.destination_name ?? "–").join(", ") })
                 }}</span>

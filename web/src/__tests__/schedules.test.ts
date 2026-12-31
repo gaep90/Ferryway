@@ -1,7 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ScheduleDetail, ScheduleRun, ScheduleRunDetail, ScheduleSettings, ScheduleSummary } from "@/api/schedules";
-import type { StackSummary } from "@/api/types";
+import type { Candidate, ScheduleDetail, ScheduleRun, ScheduleRunDetail, ScheduleSettings, ScheduleSummary } from "@/api/schedules";
 import StackSchedules from "@/components/schedules/StackSchedules.vue";
 import { messages } from "@/i18n";
 import { daysText, reasonText, SCHEDULE_REASONS } from "@/lib/schedules";
@@ -18,6 +17,7 @@ const STACK_A = "0190a0b2-0000-7000-8000-00000000a001";
 const STACK_B = "0190a0b2-0000-7000-8000-00000000a002";
 const STACK_C = "0190a0b2-0000-7000-8000-00000000a003";
 const NODE = "0190a0b2-0000-7000-8000-00000000b001";
+const NAS = "0190a0b2-0000-7000-8000-0000000000d1";
 
 const SETTINGS: ScheduleSettings = { max_parallel_nodes: 2, queue_wait_minutes: 60, installation_time_zone: "Europe/Rome" };
 
@@ -50,11 +50,12 @@ const DETAIL: ScheduleDetail = {
   warnings: [{ code: "same_time_overlap", stack_id: STACK_A, stack_name: "app-example", other_schedule_name: "other-example" }],
 };
 
-const STACKS: StackSummary[] = [
-  { id: STACK_A, node_id: NODE, node_name: "node-example", key: "compose:app-example", kind: "compose", name: "app-example", status: "present" },
-  { id: STACK_B, node_id: NODE, node_name: "node-example", key: "compose:db-example", kind: "compose", name: "db-example", status: "present" },
-  { id: STACK_C, node_id: NODE, node_name: "node-other", key: "compose:web-example", kind: "compose", name: "web-example", status: "present" },
+const CANDIDATES: Candidate[] = [
+  { stack_id: STACK_A, stack_name: "app-example", node_id: NODE, node_name: "node-example", destination_id: null, destination_name: null, critical: null },
+  { stack_id: STACK_B, stack_name: "db-example", node_id: NODE, node_name: "node-example", destination_id: NAS, destination_name: "nas-example", critical: null },
+  { stack_id: STACK_C, stack_name: "web-example", node_id: NODE, node_name: "node-example", destination_id: null, destination_name: null, critical: "proxy" },
 ];
+const DESTINATIONS = [{ id: NAS, name: "nas-example", kind: "local", enabled: true }];
 
 function runOf(extra: Partial<ScheduleRun>): ScheduleRun {
   return {
@@ -115,7 +116,7 @@ describe("rounds list", () => {
 
     await w.get(`[data-testid="schedule-run-${SID}"]`).trigger("click");
     await flushPromises();
-    expect(w.text()).toContain("The 2 stacks of this round are backed up now.");
+    expect(w.text()).toContain("The 2 stacks of this schedule are backed up now.");
     await w.get('[data-testid="schedule-run-confirm"]').trigger("click");
     await flushPromises();
     expect(mock.find("POST", `/schedules/${SID}/run`)).toHaveLength(1);
@@ -163,7 +164,8 @@ describe("round editor", () => {
     const mock = mockApi({
       "GET /schedules": { body: [] },
       "GET /schedules/settings": { body: SETTINGS },
-      "GET /stacks": { body: STACKS },
+      "GET /schedules/candidates": { body: CANDIDATES },
+      "GET /destinations": { body: DESTINATIONS },
       "GET /schedules/preview": {
         body: [
           { at: "2027-03-28T01:00:00Z", local: "2027-03-28T03:00:00+02:00", shifted: true, repeated: false },
@@ -194,9 +196,11 @@ describe("round editor", () => {
     expect(preview.query.getAll("weekdays")).toEqual(["0", "1", "2", "3", "4"]);
 
     await w.get('[data-testid="editor-name"] input, input[data-testid="editor-name"]').setValue("nightly-example");
-    for (const id of [STACK_A, STACK_B]) {
-      await w.get('[data-testid="editor-pick"]').setValue(id);
-      await w.get('[data-testid="editor-add"]').trigger("click");
+    await w.get('[data-testid="scope-some"]').setValue(true);
+    await w.get('[data-testid="scope-own"]').setValue(true);
+    expect(w.get('[data-testid="scope-without"]').text()).toContain("app-example"); // said before saving
+    for (const name of ["app-example", "db-example"]) {
+      expect(w.get('[data-testid="editor-order"]').text()).toContain(name);
     }
     await w.get('[data-testid="editor-down-0"]').trigger("click");
     expect(w.get('[data-testid="editor-item-0"]').text()).toContain("db-example");
@@ -214,10 +218,61 @@ describe("round editor", () => {
       time_zone: "Europe/Rome",
       enabled: true,
       stack_ids: [STACK_B, STACK_A],
+      node_id: null,
+      destination_id: null,
+      excluded_stack_ids: [],
+      confirmed_stack_ids: [],
       ping_success_url: "https://monitor.example.test/api/push/abc",
       ping_failure_url: null,
     });
     expect(router.currentRoute.value.fullPath).toBe(`/schedules/${SID}`);
+  });
+
+  it("proposes the whole node, leaves the reverse proxy out until it is ticked", async () => {
+    const mock = mockApi({
+      "GET /schedules": { body: [] },
+      "GET /schedules/settings": { body: SETTINGS },
+      "GET /schedules/candidates": { body: CANDIDATES },
+      "GET /destinations": { body: DESTINATIONS },
+      "GET /schedules/preview": { body: [] },
+      "POST /schedules": { status: 201, body: DETAIL },
+      [`GET /schedules/${SID}`]: { body: DETAIL },
+      [`GET /schedules/${SID}/runs`]: { body: [] },
+    });
+    const { wrapper: w } = await mountApp(SchedulesView, { path: "/schedules" });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    await w.get('[data-testid="schedule-add"]').trigger("click");
+    await flushPromises();
+    expect((w.get('[data-testid="scope-node"]').element as HTMLInputElement).checked).toBe(true);
+    expect((w.get('[data-testid="scope-destination"]').element as HTMLSelectElement).value).toBe(NAS);
+    expect(w.get('[data-testid="scope-excluded"]').text()).toContain("ports 80 or 443");
+    await w.get('[data-testid="scope-include-app-example"]').setValue(false);
+    await w.get('[data-testid="scope-include-web-example"]').setValue(true);
+    await w.get('[data-testid="schedule-editor"]').trigger("submit");
+    await flushPromises();
+    expect(mock.find("POST", "/schedules")[0]!.body).toMatchObject({
+      name: "node-example",
+      stack_ids: [STACK_B, STACK_C],
+      node_id: NODE,
+      destination_id: NAS,
+      excluded_stack_ids: [STACK_A],
+      confirmed_stack_ids: [STACK_B, STACK_C],
+    });
+  });
+
+  it("opens by itself when the overview's invitation leads here, once", async () => {
+    mockApi({
+      "GET /schedules": { body: [] },
+      "GET /schedules/settings": { body: SETTINGS },
+      "GET /schedules/candidates": { body: CANDIDATES },
+      "GET /destinations": { body: DESTINATIONS },
+      "GET /schedules/preview": { body: [] },
+    });
+    const pinia = await mountApp(SchedulesView, { path: "/schedules?new=1", user: ADMIN });
+    await flushPromises();
+    expect((pinia.wrapper.get('[data-testid="scope-node"]').element as HTMLInputElement).checked).toBe(true);
+    expect(pinia.router.currentRoute.value.fullPath).toBe("/schedules");
   });
 
   it("edits a round: a stored ping URL is kept unless removed or replaced; errors show their text", async () => {
@@ -225,7 +280,8 @@ describe("round editor", () => {
       [`GET /schedules/${SID}`]: { body: DETAIL },
       [`GET /schedules/${SID}/runs`]: { body: [] },
       "GET /schedules/settings": { body: SETTINGS },
-      "GET /stacks": { body: STACKS },
+      "GET /schedules/candidates": { body: CANDIDATES },
+      "GET /destinations": { body: DESTINATIONS },
       "GET /schedules/preview": { body: [] },
       [`PATCH /schedules/${SID}`]: [
         { status: 409, body: { detail: "taken", code: "name_taken" } },
@@ -242,7 +298,7 @@ describe("round editor", () => {
     await w.get('input[data-testid="editor-name"], [data-testid="editor-name"] input').setValue("other-name");
     await w.get('[data-testid="schedule-editor"]').trigger("submit");
     await flushPromises();
-    expect(w.get('[data-testid="editor-error"]').text()).toBe("Another round has this name.");
+    expect(w.get('[data-testid="editor-error"]').text()).toBe("Another schedule has this name.");
     expect(mock.find("PATCH", `/schedules/${SID}`)[0]!.body).toEqual({ name: "other-name" });
 
     await w.get('[data-testid="editor-ping-success-remove"]').trigger("click");
@@ -284,7 +340,7 @@ describe("round page and runs", () => {
     useAuthStore().setUser(OBSERVER);
     await flushPromises();
     expect(w.get('[data-testid="detail-warnings"]').text()).toContain(
-      "app-example is also in round other-example, which runs at the same time",
+      "app-example is also in schedule other-example, which runs at the same time",
     );
     expect(w.get('[data-testid="run-skipped-text"]').text()).toMatch(
       /The central was off at 2:30\s?AM; this run was not started and will not be recovered\./,

@@ -58,13 +58,13 @@ describe("application shell", () => {
     const { wrapper: w } = await mountShell(ADMIN);
     expect(w.findAll('[data-testid="top-nav"]')).toHaveLength(1);
     expect(w.find('[data-testid="drawer-nav"]').exists()).toBe(false);
-    expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "restore", "migrations", "nodes", "destinations", "alerts", "users", "audit", "settings"]);
+    expect(navNames(w)).toEqual(["overview", "stacks", "schedules", "activity", "restore", "migrations", "nodes", "portainer", "destinations", "alerts", "users", "protection", "audit", "telemetry"]);
     expect(w.findAll('[data-testid^="navgroup-"]').map((b) => b.text())).toEqual(["Work", "Infrastructure", "System"]);
     // Overview is a plain link; the groups are buttons opening their lists.
     expect(w.get('[data-testid="nav-overview"]').element.closest('[data-testid^="navpanel-"]')).toBeNull();
     expect(w.get('[data-testid="nav-stacks"]').element.closest('[data-testid="navpanel-work"]')).not.toBeNull();
     expect(w.get('[data-testid="nav-stacks"]').text()).toBe("Stacks");
-    expect(w.get('[data-testid="nav-schedules"]').text()).toBe("Rounds");
+    expect(w.get('[data-testid="nav-schedules"]').text()).toBe("Schedules");
     w.unmount();
   });
 
@@ -116,11 +116,13 @@ describe("application shell", () => {
       "restore",
       "migrations",
       "nodes",
+      "portainer",
       "destinations",
       "alerts",
       "users",
+      "protection",
       "audit",
-      "settings",
+      "telemetry",
     ]);
     w.unmount();
   });

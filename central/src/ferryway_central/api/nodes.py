@@ -36,7 +36,7 @@ from ferryway_central.db.models import (
     User,
 )
 from ferryway_central.deps import get_keys, get_runtime
-from ferryway_central.nodes import commands, enrollment, management
+from ferryway_central.nodes import address, commands, enrollment, management
 from ferryway_central.nodes.errors import NodeError
 from ferryway_central.portainer import install
 from ferryway_central.portainer.client import STATUS_UP, PortainerError
@@ -109,6 +109,9 @@ class NodeOut(BaseModel):
     inventory_received_at: datetime | None
     inventory_stale: bool
     """No inventory yet, or the last one is older than 30 minutes."""
+    remote: bool
+    """It uses the public address."""
+    upload_limit_mbit: int | None
     created_at: datetime
     revoked_at: datetime | None
 
@@ -162,6 +165,8 @@ class NodeOut(BaseModel):
             inventory_received_at=inventory_at,
             inventory_stale=node.status == NodeStatus.ACTIVE.value
             and (inventory_at is None or now - inventory_at > INVENTORY_STALE_AFTER),
+            remote=bool(node.remote),
+            upload_limit_mbit=node.upload_limit_mbit,
             created_at=node.created_at,
             revoked_at=node.revoked_at,
         )
@@ -247,6 +252,8 @@ async def list_nodes(_user: CurrentUser, db: Db, runtime: RuntimeDep) -> list[No
 
 class EnrollmentIn(Input):
     name: NodeName
+    remote: bool = False
+    """Outside the network: the agent uses the public address."""
 
 
 class EnrollmentOut(BaseModel):
@@ -260,12 +267,15 @@ class EnrollmentOut(BaseModel):
     agent_url: str
 
 
-@router.post("/enrollment", status_code=status.HTTP_201_CREATED, dependencies=ADMIN_STEP_UP)
+@router.post(
+    "/enrollment",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
+)
 async def create_enrollment(
     body: EnrollmentIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
 ) -> EnrollmentOut:
@@ -273,20 +283,24 @@ async def create_enrollment(
     now = clock.utcnow()
     try:
         ca = await pki.load_ca(db, keys.db_secrets)
-        host = await settings_store.get(db, settings_store.AGENT_HOST)
-        port = await settings_store.get(db, settings_store.AGENT_PORT)
-        if ca is None or host is None or port is None:
+        reach = await address.of_agents(db, remote=body.remote)
+        if reach is None and body.remote:
+            raise NodeError(
+                "set the public address first", status=409, code="public_address_missing"
+            )
+        if ca is None or reach is None:
             raise NodeError(
                 "the agent address or the certificate authority is missing; finish the setup",
                 status=409,
                 code="not_configured",
             )
         image = await settings_store.get(db, settings_store.AGENT_IMAGE)
-        new = await enrollment.create_token(db, name=body.name, created_by=admin.id, now=now)
+        new = await enrollment.create_token(
+            db, name=body.name, created_by=admin.id, now=now, remote=body.remote
+        )
     except NodeError as err:
         await _refused(db, request, admin, "node.enrollment_create", None, err, name=body.name)
         raise
-    await step_up.spend(db)
     await audit.record(
         db,
         action="node.enrollment_create",
@@ -301,7 +315,7 @@ async def create_enrollment(
         },
     )
     await db.commit()
-    url = commands.agent_url(host, port)
+    url = commands.agent_url(*reach)
     fingerprint = ca.fingerprint
     return EnrollmentOut(
         name=body.name,
@@ -337,6 +351,36 @@ async def get_node(node_id: UUID, _user: CurrentUser, db: Db, runtime: RuntimeDe
         excluded_ferryway_containers=inv.excluded_ferryway_containers if inv else 0,
         inventory_warnings=[str(w) for w in content.get("warnings") or []][:50],
     )
+
+
+class UploadLimitIn(Input):
+    megabits: Annotated[int, Field(ge=1, le=100_000)] | None
+    """Megabits per second; null: no limit."""
+
+
+@router.put("/{node_id}/upload-limit", dependencies=[Depends(require_admin)])
+async def set_upload_limit(
+    node_id: UUID,
+    body: UploadLimitIn,
+    request: Request,
+    admin: AdminUser,
+    db: Db,
+    runtime: RuntimeDep,
+) -> NodeOut:
+    """The most the node's backups send, from the next one on."""
+    node = await management.get_live(db, node_id)
+    node.upload_limit_mbit = body.megabits
+    await audit.record(
+        db,
+        action="node.upload_limit",
+        actor=admin.id,
+        actor_name=admin.username,
+        target=f"node:{node_id}",
+        ip=client_ip(request),
+        detail={"name": node.name, "megabits": body.megabits},
+    )
+    await db.commit()
+    return await _out(db, node, runtime)
 
 
 class ConfirmIn(Input):
@@ -553,6 +597,7 @@ class PortainerEnrollmentIn(Input):
     name: NodeName
     instance_id: UUID
     endpoint_id: Annotated[int, Field(ge=1)]
+    remote: bool = False
 
 
 class PendingNode(BaseModel):
@@ -570,13 +615,14 @@ class PortainerEnrollmentOut(BaseModel):
 
 
 @router.post(
-    "/enrollment/portainer", status_code=status.HTTP_201_CREATED, dependencies=ADMIN_STEP_UP
+    "/enrollment/portainer",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
 )
 async def enroll_through_portainer(
     body: PortainerEnrollmentIn,
     request: Request,
     admin: AdminUser,
-    step_up: StepUpCode,
     db: Db,
     keys: Keys,
     runtime: RuntimeDep,
@@ -600,13 +646,13 @@ async def enroll_through_portainer(
                 raise PortainerError("environment not found", code="not_found", status=404)
             if not env.supported:
                 raise PortainerError(
-                    "only Docker environments (socket, API or Portainer Agent) are supported",
+                    "only Docker environments (socket, API, Portainer Agent or Edge Agent) work",
                     code="environment_unsupported",
                     status=422,
                 )
             if env.status != STATUS_UP:
                 raise PortainerError("the environment is down", code="environment_down", status=409)
-            engine = await client.engine_id(env.id)
+            engine = await client.engine_of(env)
         if engine:
             taken = await db.scalar(
                 select(Node.id).where(
@@ -620,9 +666,12 @@ async def enroll_through_portainer(
                     "this environment's Docker engine is already a node", code="engine_in_use"
                 )
         ca = await pki.load_ca(db, keys.db_secrets)
-        host = await settings_store.get(db, settings_store.AGENT_HOST)
-        port = await settings_store.get(db, settings_store.AGENT_PORT)
-        if ca is None or host is None or port is None:
+        reach = await address.of_agents(db, remote=body.remote)
+        if reach is None and body.remote:
+            raise NodeError(
+                "set the public address first", status=409, code="public_address_missing"
+            )
+        if ca is None or reach is None:
             raise NodeError(
                 "the agent address or the certificate authority is missing; finish the setup",
                 status=409,
@@ -630,14 +679,13 @@ async def enroll_through_portainer(
             )
         image = await settings_store.get(db, settings_store.AGENT_IMAGE)
         new = await enrollment.create_token(
-            db, name=body.name, created_by=actor, now=clock.utcnow()
+            db, name=body.name, created_by=actor, now=clock.utcnow(), remote=body.remote
         )
     except (NodeError, PortainerError) as err:
         await _refused(db, request, admin, action, None, err, name=body.name)
         raise
     new.row.portainer_instance_id = body.instance_id
     new.row.portainer_endpoint_id = body.endpoint_id
-    await step_up.spend(db)
     await audit.record(
         db,
         action=action,
@@ -656,7 +704,7 @@ async def enroll_through_portainer(
     token_id, expires_at = new.row.id, new.row.expires_at
     spec = commands.agent_spec(
         image=image,
-        central_url=commands.agent_url(host, port),
+        central_url=commands.agent_url(*reach),
         token=new.token,
         ca_fingerprint=ca.fingerprint,
     )

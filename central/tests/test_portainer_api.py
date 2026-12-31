@@ -14,12 +14,13 @@ from sqlalchemy import select
 
 from ferryway_central.config import Settings
 from ferryway_central.db.models import AuditEntry, Node, PortainerInstance
+from ferryway_central.operations import store
 from ferryway_central.portainer import install
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from tests import inventory_fixtures as fx
 from tests import secrets_fixtures as sx
 from tests.agents import agent_client, enroll, new_csr, send, wait_until
-from tests.fake_portainer import FakePortainer, stack_record
+from tests.fake_portainer import FakePortainer, endpoint, stack_record
 from tests.helpers import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
@@ -34,11 +35,13 @@ from tests.helpers import (
     step_up,
 )
 from tests.stage4 import (
+    accept,
     answer_reads,
     compose_result,
     connected_node,
     container_result,
     expect_operation,
+    finish,
     wait_operation,
 )
 
@@ -94,20 +97,15 @@ def add_instance(client: TestClient, c: Clock, admin: Admin, **extra: Any) -> di
     return data
 
 
-def test_instance_needs_step_up_and_hides_the_key(
+def test_instance_needs_no_code_and_hides_the_key(
     env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer
 ) -> None:
     client, _agent, admin = env
     body = {"name": "portainer-example", "url": URL, "api_key": sx.PORTAINER_KEY}
-    r = client.post("/api/v1/portainer-instances", json=body)
-    assert r.status_code == 403 and r.headers.get("X-Ferryway-Step-Up") == "required"
-    # A wrong key is refused before anything is saved; the code is not spent.
-    headers = step_up(c, admin.secret)
-    r = client.post(
-        "/api/v1/portainer-instances", json={**body, "api_key": "ptr_wrong"}, headers=headers
-    )
+    # A wrong key is refused before anything is saved.
+    r = client.post("/api/v1/portainer-instances", json={**body, "api_key": "ptr_wrong"})
     assert r.status_code == 502 and r.json()["code"] == "key_refused"
-    r = client.post("/api/v1/portainer-instances", json=body, headers=headers)
+    r = client.post("/api/v1/portainer-instances", json=body)
     assert r.status_code == 201, r.text
     inst = r.json()
     assert inst["version"] == "2.45.5" and inst["version_supported"] is True
@@ -125,12 +123,6 @@ def test_instance_needs_step_up_and_hides_the_key(
     )
     assert r.status_code == 422 and r.json()["code"] == "url_invalid"
     r = client.patch(f"/api/v1/portainer-instances/{inst['id']}", json={"name": "renamed"})
-    assert r.status_code == 403
-    r = client.patch(
-        f"/api/v1/portainer-instances/{inst['id']}",
-        json={"name": "renamed"},
-        headers=step_up(c, admin.secret),
-    )
     assert r.status_code == 200 and r.json()["name"] == "renamed"
     # A new address (or HTTP, or another trust) needs the key again: the stored key is sent
     # only to the server it was confirmed for.
@@ -186,7 +178,7 @@ def test_environments_and_engine_id_matching(
         }
         assert envs[2]["engine_id"] == fx.ENGINE_ID and envs[2]["node_name"] == "node-example"
         assert envs[2]["match"] == "matched"
-        assert envs[3]["supported"] is False and envs[3]["engine_id"] is None
+        assert envs[3]["supported"] is True and envs[3]["engine_id"] is None  # an Edge Agent, down
         assert envs[4]["supported"] is False and envs[4]["type_name"] == "edge_kubernetes"
         assert ("GET", "/api/endpoints/4/docker/info") not in fake.requests
         # A second environment on the same engine (K9): no link, duplicate flag.
@@ -356,17 +348,13 @@ def test_install_agent_through_portainer(
     monkeypatch.setattr(install, "install_agent", install_agent)
     fake.engine_ids[2] = "NEW:ENGINE:ID"
     body = {"name": "node-portainer", "instance_id": inst["id"], "endpoint_id": 2}
-    r = client.post("/api/v1/nodes/enrollment/portainer", json=body)
-    assert r.status_code == 403
     r = client.post(
         "/api/v1/nodes/enrollment/portainer",
         json={**body, "endpoint_id": 4},
         headers=step_up(c, admin.secret),
     )
     assert r.status_code == 422 and r.json()["code"] == "environment_unsupported"
-    r = client.post(
-        "/api/v1/nodes/enrollment/portainer", json=body, headers=step_up(c, admin.secret)
-    )
+    r = client.post("/api/v1/nodes/enrollment/portainer", json=body)  # no code needed
     assert r.status_code == 201, r.text
     assert "token" not in r.text.lower()
     assert alone == [True]  # never during a backup of the instance
@@ -507,6 +495,113 @@ def test_registering_the_instance_later_rereads_the_definition(
         wait_until(from_portainer)
         stack = client.get(f"/api/v1/stacks/{stack['id']}").json()
         assert stack["kind"] == "portainer" and "portainer_hint" not in stack["definition_flags"]
+
+
+def test_definition_of_an_edge_stack_comes_from_portainer(
+    env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer
+) -> None:
+    """Its files are in the Edge Agent's container: the node has none to read."""
+    client, agent, admin = env
+    fake.endpoints[1] = endpoint(2, "node-env", 4)
+    fake.edge_stacks = {5: ("Example", sx.COMPOSE)}
+    add_instance(client, c, admin)
+    folder = "/tmp/edge_stacks/5"  # noqa: S108
+    with connected_node(client, agent, c, admin) as (_node, ws):
+        sync(client)
+        inv = fx.default_inventory()
+        inv.stacks[0].key = "compose:edge_example"
+        inv.stacks[0].name = "edge_example"
+        for cont in inv.stacks[0].containers:
+            cont.compose.project = "edge_example"
+            cont.compose.working_dir = folder
+        send(ws, pb.Frame(inventory=inv))
+        missing = compose_result(files=False, missing=True, drift=pb.DEFINITION_DRIFT_MOVED)
+        missing.definition.stack_key = "compose:edge_example"
+        missing.definition.working_dir = folder
+        del missing.definition.config_files[:], missing.definition.missing_files[:]
+        missing.definition.config_files.append(f"{folder}/docker-compose.yml")
+        missing.definition.missing_files.append(f"{folder}/docker-compose.yml")
+        answer_reads(
+            ws, {"compose:edge_example": missing, "container:tool-example": container_result()}
+        )
+        wait_until(
+            lambda: all(s["definition_read_at"] for s in client.get("/api/v1/stacks").json())
+        )
+        stack = {s["key"]: s for s in client.get("/api/v1/stacks").json()}["compose:edge_example"]
+        assert stack["definition_source"] == "portainer"
+        assert stack["definition_drift"] == "not_applicable"
+        assert stack["portainer_stack_id"] is None  # not one of Portainer's own stacks
+    assert ("GET", "/api/edge_stacks/5/file") in fake.requests
+
+
+def _portainer_inventory() -> pb.Inventory:
+    inv = fx.default_inventory()
+    for cont in inv.stacks[0].containers:
+        cont.compose.working_dir = "/data/compose/7"
+    return inv
+
+
+def _moved() -> pb.OperationResult:
+    answer = compose_result(files=False, missing=True, drift=pb.DEFINITION_DRIFT_MOVED)
+    answer.definition.working_dir = "/data/compose/7"
+    return answer
+
+
+def test_stack_matched_while_its_first_read_is_open(
+    env: tuple[TestClient, TestClient, Admin], c: Clock, fake: FakePortainer
+) -> None:
+    """The node's first read may start before its stacks are matched, so the agent looks for the
+    Compose files on the node. Portainer keeps them: they were not moved."""
+    client, agent, admin = env
+    add_instance(client, c, admin)
+    fake.files = {7: sx.COMPOSE}
+    with connected_node(client, agent, c, admin) as (_node, ws):
+        sync(client)
+        send(ws, pb.Frame(inventory=_portainer_inventory()))
+        ops = [expect_operation(ws) for _ in range(2)]
+        reads = {op.read_definition.stack_key: op for op in ops}
+        assert reads["compose:example"].read_definition.read_compose_files is True
+        fake.stacks = [stack_record(7, "example", 2)]
+        sync(client)
+        accept(ws, reads["compose:example"])
+        finish(ws, reads["compose:example"], _moved())
+        wait_operation(client, reads["compose:example"].operation_id)
+        stacks = {s["key"]: s for s in client.get("/api/v1/stacks").json()}
+        stack = client.get(f"/api/v1/stacks/{stacks['compose:example']['id']}").json()
+        assert stack["definition_source"] == "portainer"
+        assert stack["definition_drift"] == "not_applicable"
+        view = client.get(f"/api/v1/stacks/{stack['id']}/definitions/1").json()
+        assert not [p for p in view["parts"] if p["name"].startswith("compose")]
+
+
+def test_stack_matched_while_its_read_is_being_saved_is_read_again(
+    env: tuple[TestClient, TestClient, Admin],
+    c: Clock,
+    fake: FakePortainer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, agent, admin = env
+    add_instance(client, c, admin)
+    fake.files = {7: sx.COMPOSE}
+    save = store.save_definition
+
+    async def matched_first(runtime: Any, **kw: Any) -> str:
+        if not fake.stacks:
+            fake.stacks = [stack_record(7, "example", 2)]
+            await runtime.portainer.sync_all()
+        return await save(runtime, **kw)
+
+    monkeypatch.setattr(store, "save_definition", matched_first)
+    with connected_node(client, agent, c, admin) as (_node, ws):
+        sync(client)
+        send(ws, pb.Frame(inventory=_portainer_inventory()))
+        ops = [expect_operation(ws) for _ in range(2)]
+        read = next(o for o in ops if o.read_definition.stack_key == "compose:example")
+        accept(ws, read)
+        finish(ws, read, _moved())
+        again = expect_operation(ws)
+        assert again.read_definition.stack_key == "compose:example"
+        assert again.read_definition.read_compose_files is False
 
 
 def test_deleting_an_old_node_never_removes_the_agent_of_a_new_one(

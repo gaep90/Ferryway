@@ -15,20 +15,22 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ferryway_central.backup import locks as op_locks
 from ferryway_central.clock import utcnow
 from ferryway_central.db.models import Operation
-from ferryway_central.db.models_destinations import Destination
+from ferryway_central.db.models_destinations import Destination, Repository
 from ferryway_central.db.models_operations import (
     BackupCopy,
     LockMode,
     LockResource,
     ResourceLock,
 )
+from ferryway_central.db.models_schedules import Schedule, ScheduleItem, ScheduleScope
 from ferryway_central.db.models_seconds import StackSecondDestination
 from ferryway_central.destinations.locks import LOCKS
 from ferryway_central.maintenance import forget as forgets
 from ferryway_central.maintenance import restic as mr
 from ferryway_central.moves.service import DestinationChangeService
+from ferryway_central.seconds.choice import missing_there
 from ferryway_central.seconds.service import SecondCopyService, missing_copies, retry_after
-from tests.maintenance_fixtures import Rounds
+from tests.maintenance_fixtures import Rounds, add_copy
 from tests.test_destination_change import (
     Setup,
     backup,
@@ -356,3 +358,50 @@ async def test_a_cancel_that_comes_at_the_end_changes_nothing(
     await svc.wait()
     assert (await op_of(s, op_id)).status == "succeeded"
     assert await lock_rows(s) == 0
+
+
+async def test_copies_a_schedule_sends_elsewhere_reach_the_second_destination(
+    session_factory: async_sessionmaker[AsyncSession], tmp_path: Path
+) -> None:
+    s, svc = await with_second(session_factory, tmp_path)
+    assert await sweep(svc) is not None
+    async with session_factory() as db:
+        third = Destination(name="nas-third", kind="local", params={"path": "/srv/example-third"})
+        db.add(third)
+        await db.flush()
+        repo = Repository(stack_id=s.stack_id, destination_id=third.id, status="ready")
+        repo.path = f"repos/{repo.id}"
+        schedule = Schedule(
+            name="elsewhere",
+            at_time="02:30",
+            weekdays=[0],
+            time_zone="UTC",
+            active_since=utcnow(),
+            created_by="x",
+        )
+        db.add_all([repo, schedule])
+        await db.flush()
+        db.add(ScheduleItem(schedule_id=schedule.id, stack_id=s.stack_id, position=0))
+        db.add(ScheduleScope(schedule_id=schedule.id, destination_id=third.id))
+        await db.commit()
+        third_repo = repo.id
+    s.access.run(third_repo, "init")
+    at = utcnow() - timedelta(hours=30)
+    copy_id, op_id = await add_copy(s.world, at, data_id="e" * 64)
+    tags = [f"fw-stack={s.stack_id}", f"fw-op={op_id}"]
+    data = backup(s.access, third_repo, at, b"data", [*tags, "fw-kind=data"], s.node_id)
+    meta = backup(s.access, third_repo, at, b"meta", [*tags, "fw-kind=meta"], s.node_id)
+    async with session_factory() as db:
+        repo = await db.get(Repository, third_repo)
+        copy = await db.get(BackupCopy, copy_id)
+        assert repo is not None and copy is not None
+        repo.restic_id = s.access.config(third_repo)["id"]
+        copy.repository_id = third_repo
+        copy.data_snapshot_id, copy.meta_snapshot_id = data, meta
+        await db.commit()
+        assert [c.id for c in await missing_there(db, s.stack_id)] == [copy_id]
+    op = await sweep(svc)
+    assert op is not None, "nothing is missing for it"
+    assert (await op_of(s, op)).status == "succeeded"
+    assert {r.origin_copy_id for r in await rows_there(s)} == {*s.copies, copy_id}
+    assert await sweep(svc) is None

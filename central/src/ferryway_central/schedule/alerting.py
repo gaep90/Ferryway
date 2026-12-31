@@ -10,12 +10,12 @@ and the stage 7 ping sender (:func:`ferryway_central.notify.ping.round_ping`) as
 =================================  ==========================================  ========
 Hook                               Stage 7 event (specification row)           Severity
 =================================  ==========================================  ========
-``round_skipped``                  ``round_skipped`` (Giro saltato)            high
+``round_skipped``                  ``round_skipped`` (run skipped)              high
 ``rounds_on_time``                 closes ``round_skipped``                    -
 ``stacks_skipped_node_unreachable``  ``stack_skipped_node_unreachable``         high
 ``node_back_for_rounds``           closes ``stack_skipped_node_unreachable``   -
 ``backup_skipped``                 ``backup_failed`` with ``skipped_<code>``   high
-``round_summary``                  ``round_summary`` (Riepilogo di fine giro)  info
+``round_summary``                  ``round_summary`` (end of run summary)       info
 =================================  ==========================================  ========
 
 The defaults (tests, a runtime built without the application) only log and never call a

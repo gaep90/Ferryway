@@ -3,9 +3,9 @@
 // shows (run as a real agent container in the node engine), the node connected; stage 4: the
 // Stacks page with the fixtures tests/e2e/run.py deployed on that node (a Compose project and a
 // standalone container), include/exclude choices that persist, the definition shown in clear
-// only after the step-up code, the Portainer instance form; stage 8: a round made in the editor;
+// only after the step-up code, the Portainer instance form; stage 8: a schedule made in the editor;
 // the Restore and Activity pages; then every route in English and in Italian (P18, walk.ts),
-// with a local destination and a round run behind the detail pages; the page of a migration in
+// with a local destination and a scheduled run behind the detail pages; the page of a migration in
 // every state of migration-mock.ts, whose detail alone is answered by the browser (this central
 // has one node, so no migration can start here).
 //
@@ -25,7 +25,7 @@ const NODE = "node-example-ui";
 const APP = "fw-e2e-app";
 const SINGLE = "fw-e2e-single";
 const INSTANCE = "portainer-example";
-const ROUND = "fw-e2e-ui-round";
+const SCHEDULE = "fw-e2e-ui-schedule";
 const AGENT_HOST = process.env.FW_AGENT_HOST ?? "agent.example.test";
 const AGENT_PORT = process.env.FW_AGENT_PORT ?? "8443";
 const RUN_AGENT = fileURLToPath(new URL("../../tests/e2e/fwe2e.py", import.meta.url));
@@ -292,7 +292,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
   });
 
   await test.step("users and audit pages", async () => {
-    await nav(page, "Users");
+    await nav(page, "Users and access");
     await expect(page.getByRole("heading", { name: "Users", level: 1 })).toBeVisible();
     await expect(page.getByTestId(`user-row-${ADMIN}`)).toContainText("Administrator");
 
@@ -309,10 +309,8 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await page.getByTestId("node-add").click();
     await page.getByTestId("node-name").fill(NODE);
     await expect(page.getByTestId("method-portainer").locator("input")).toBeDisabled();
-    await expect(page.getByTestId("method-portainer")).toContainText("Register a Portainer instance in Settings first");
+    await expect(page.getByTestId("method-portainer")).toContainText("Connect a Portainer instance first");
     await page.getByTestId("node-add-submit").click();
-
-    await stepUp(page, totp, NODE);
 
     const panel = page.getByTestId("enrollment-panel");
     await expect(panel).toBeVisible();
@@ -397,8 +395,8 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await left("the clear view of the definition");
   });
 
-  await test.step("Portainer instance form (pinned certificate, step-up)", async () => {
-    await nav(page, "Settings");
+  await test.step("Portainer instance form (pinned certificate)", async () => {
+    await nav(page, "Portainer");
     await page.getByTestId("portainer-add").click();
     const form = page.getByTestId("portainer-form");
     await form.getByTestId("portainer-name").fill(INSTANCE);
@@ -413,7 +411,6 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(form.getByTestId("cert-fingerprint")).toHaveText(/^[0-9a-f]{64}$/);
     await form.getByTestId("cert-trust").check();
     await form.getByTestId("portainer-submit").click();
-    await stepUp(page, totp, INSTANCE);
     const row = page.getByTestId(`portainer-${INSTANCE}`);
     await expect(row).toContainText(env("FW_PORTAINER_VERSION"));
     await left("the Portainer instance form");
@@ -424,27 +421,37 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     });
   });
 
-  await test.step("rounds: a round made in the editor; restore and activity pages", async () => {
-    await nav(page, "Rounds");
-    await expect(page.getByRole("heading", { name: "Backup rounds", level: 1 })).toBeVisible();
+  await test.step("schedules: one made in the editor; restore and activity pages", async () => {
+    await nav(page, "Schedules");
+    await expect(page.getByRole("heading", { name: "Schedules", level: 1 })).toBeVisible();
     await page.getByTestId("schedule-add").click();
     const editor = page.getByTestId("schedule-editor");
-    await editor.getByTestId("editor-name").fill(ROUND);
+    await editor.getByTestId("editor-name").fill(SCHEDULE);
     await editor.getByTestId("editor-time").fill("03:30");
     await editor.getByTestId("editor-every-day").click();
+    // A new schedule starts from the whole node: this one takes one stack.
+    await expect(editor.getByTestId("scope-node")).toBeChecked();
+    await editor.getByTestId("scope-some").check();
+    // The list keeps the node's stacks: take them all out, then add the one.
+    const listed = editor.locator('[data-testid^="editor-item-"]');
+    await expect(listed).not.toHaveCount(0);
+    for (let left = await listed.count(); left > 0; left--) {
+      await listed.first().getByRole("button", { name: /^Remove/ }).click();
+      await expect(listed).toHaveCount(left - 1);
+    }
     await editor.getByTestId("editor-pick").selectOption({ label: APP });
     await editor.getByTestId("editor-add").click();
     await expect(editor.getByTestId("editor-item-0")).toContainText(APP);
-    // Disabled: the round must not fire while the test runs.
+    // Disabled: the schedule must not fire while the test runs.
     await editor.getByTestId("editor-enabled").uncheck();
     await editor.getByTestId("editor-save").click();
     await expect(editor).toBeHidden();
-    // A new round opens its page: the stack in order, the next runs listed.
+    // A new schedule opens its page: the stack in order, the next runs listed.
     const detail = page.getByTestId("schedule-detail");
-    await expect(detail.getByRole("heading", { level: 1 })).toContainText(ROUND);
+    await expect(detail.getByRole("heading", { level: 1 })).toContainText(SCHEDULE);
     await expect(detail).toContainText(APP);
-    await nav(page, "Rounds");
-    await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
+    await nav(page, "Schedules");
+    await expect(page.getByTestId("schedules-table")).toContainText(SCHEDULE);
     await nav(page, "Restore");
     await expect(page.getByRole("heading", { name: "Restore", level: 1 })).toBeVisible();
     await nav(page, "Activity");
@@ -452,7 +459,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
   });
 
   // Every route of the router, with data behind the detail pages: a local destination, then
-  // the round run now (an operation, a copy, a round run and its summary alert), and a restore
+  // the schedule run now (an operation, a copy, a scheduled run and its summary alert), and a restore
 // plan made from that copy (never started).
   const paths: string[] = [];
   let restoreId = "";
@@ -461,25 +468,24 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
       page,
       "POST",
       "/destinations",
-      { kind: "local", root: "ferryway", params: { path: "/srv/fw-e2e-backup" }, name: "local-example" },
-      { "X-Ferryway-Totp": await totp.next() },
+      { kind: "local", root: "ferryway", params: { path: "/srv/ferryway-backup" }, name: "local-example" },
     );
     const stacks: { id: string; name: string }[] = await api(page, "GET", "/stacks");
     const app = stacks.find((s) => s.name === APP)!;
     await api(page, "PUT", `/stacks/${app.id}/destination`, { destination_id: dest.id });
-    const rounds: { id: string; name: string }[] = await api(page, "GET", "/schedules");
-    const round = rounds.find((r) => r.name === ROUND)!;
-    const { run_id: runId } = await api(page, "POST", `/schedules/${round.id}/run`);
+    const schedules: { id: string; name: string }[] = await api(page, "GET", "/schedules");
+    const schedule = schedules.find((r) => r.name === SCHEDULE)!;
+    const { run_id: runId } = await api(page, "POST", `/schedules/${schedule.id}/run`);
     // Not asserted here: whatever its outcome, the run and its operation have pages.
     await expect
-      .poll(async () => (await api(page, "GET", `/schedules/${round.id}/runs`))[0]?.finished_at ?? null, {
+      .poll(async () => (await api(page, "GET", `/schedules/${schedule.id}/runs`))[0]?.finished_at ?? null, {
         timeout: 5 * 60_000,
         intervals: [2_000],
       })
       .not.toBeNull();
     const ops = (await api(page, "GET", "/operations?limit=1")).items as { id: string }[];
     expect(ops[0], "an operation for /activity/:id").toBeTruthy();
-    // The round's summary (one-shot: listed with the closed alerts), raised once the run ends.
+    // The run's summary (one-shot: listed with the closed alerts), raised once the run ends.
     let alertId = "";
     await expect
       .poll(
@@ -493,7 +499,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
         { message: "an alert for /alerts/:id", timeout: 60_000, intervals: [1_000] },
       )
       .not.toBe("");
-    // A restore plan (never started) from the round's copy, for /restores/:id; discarded after
+    // A restore plan (never started) from the run's copy, for /restores/:id; discarded after
     // the walks.
     // The copy is "ok" once the central's metadata step after the run is done.
     let copyId = "";
@@ -503,7 +509,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
           const copies: { id: string; status: string }[] = await api(page, "GET", `/stacks/${app.id}/copies`);
           return (copyId = copies.find((c) => c.status === "ok")?.id ?? "");
         },
-        { message: "a copy of the round run for a restore plan", timeout: 2 * 60_000, intervals: [1_000] },
+        { message: "a copy of the run for a restore plan", timeout: 2 * 60_000, intervals: [1_000] },
       )
       .not.toBe("");
     const plan = await api(page, "POST", "/restores", { stack_id: app.id, copy_id: copyId, mode: "in_place" });
@@ -523,11 +529,16 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
       "/destinations",
       "/users",
       "/audit",
-      "/settings",
+      "/account",
+      "/account/security",
+      "/account/overview",
+      "/portainer",
+      "/protection",
+      "/telemetry",
       "/activity",
       "/alerts",
       "/schedules",
-      `/schedules/${round.id}`,
+      `/schedules/${schedule.id}`,
       `/schedule-runs/${runId}`,
       "/restores",
       `/restores/${restoreId}`,
@@ -556,7 +567,7 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
   });
 
   await test.step("Italian interface", async () => {
-    await nav(page, "Settings");
+    await page.goto("/account");
     await page.getByRole("radio", { name: "Italiano" }).check();
     await page.getByTestId("language-save").click();
     await nav(page, "Nodi");
@@ -565,9 +576,9 @@ test("setup, sign-in, users, audit, add a node, stacks, Portainer, Italian", asy
     await expect(row).toContainText("Collegato");
     await expect(page.getByRole("columnheader", { name: "Stato" })).toBeVisible();
     await expect(page.getByTestId("node-add")).toContainText("Aggiungi nodo");
-    await nav(page, "Giri");
-    await expect(page.getByRole("heading", { name: "Giri di backup", level: 1 })).toBeVisible();
-    await expect(page.getByTestId("schedules-table")).toContainText(ROUND);
+    await nav(page, "Pianificazioni");
+    await expect(page.getByRole("heading", { name: "Pianificazioni", level: 1 })).toBeVisible();
+    await expect(page.getByTestId("schedules-table")).toContainText(SCHEDULE);
     await nav(page, "Ripristino");
     await expect(page.getByRole("heading", { name: "Ripristino", level: 1 })).toBeVisible();
     await nav(page, "Migrazione");

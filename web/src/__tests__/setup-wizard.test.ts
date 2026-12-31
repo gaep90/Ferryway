@@ -1,7 +1,10 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveBlob } from "@/lib/download";
 import SetupView from "@/views/SetupView.vue";
 import { mockApi, mountApp } from "./helpers";
+
+vi.mock("@/lib/download", () => ({ saveBlob: vi.fn() }));
 
 // Obviously fake values.
 const SETUP_CODE = "TEST-SETU-PCOD-E000";
@@ -82,6 +85,12 @@ describe("setup wizard", () => {
     expect(groups).toHaveLength(13);
     expect(groups[0]?.text()).toContain("AAAA");
     expect(w.get('[data-testid="mk-to-confirm"]').attributes("disabled")).toBeDefined();
+    // The download is the key alone, as the restore of an installation asks for it.
+    vi.mocked(saveBlob).mockClear();
+    await w.get('[data-testid="mk-download"]').trigger("click");
+    const [blob, name] = vi.mocked(saveBlob).mock.calls[0]!;
+    expect(name).toBe("ferryway-master-key.txt");
+    expect((await blob.text()).trim()).toBe(MASTER_KEY);
     await w.get('[data-testid="mk-ack"]').setValue(true);
     await w.get('[data-testid="mk-to-confirm"]').trigger("click");
     expect(w.find('[data-testid="mk-groups"]').exists()).toBe(false);
@@ -94,6 +103,16 @@ describe("setup wizard", () => {
       expect(label).toContain(`Group ${n}`);
       await field.setValue(shownKey[n - 1]!.toLowerCase());
     }
+    // The key is never shown again: a lost copy means a new key.
+    expect(w.text()).not.toContain("Show the key again");
+    await w.get('[data-testid="mk-regenerate"]').trigger("click");
+    await flushPromises();
+    expect(api.find("POST", "/setup/master-key").map((c) => c.body)).toEqual([{ replace: false }, { replace: true }]);
+    expect((w.get('[data-testid="mk-ack"]').element as HTMLInputElement).checked).toBe(false);
+    await w.get('[data-testid="mk-ack"]').setValue(true);
+    await w.get('[data-testid="mk-to-confirm"]').trigger("click");
+    await type(w, "mk-group-2", "bbbb");
+    await type(w, "mk-group-7", "gggg");
     await submitForm(w);
     expect(api.find("POST", "/setup/master-key/confirm")[0]?.body).toEqual({ groups: { "2": "BBBB", "7": "GGGG" } });
 
@@ -164,7 +183,7 @@ describe("setup wizard", () => {
     const { wrapper: w } = await mountApp(SetupView, { path: "/setup" });
     await type(w, "setup-code", SETUP_CODE);
     await submitForm(w);
-    expect(w.text()).toContain("copy the key from the file master.key");
+    expect(w.text()).toContain("If you did not save it, create a new key.");
     await type(w, "mk-group-3", "CCCC");
     await type(w, "mk-group-9", "IIII");
     await submitForm(w);
@@ -173,6 +192,20 @@ describe("setup wizard", () => {
     await flushPromises();
     expect(api.find("POST", "/setup/master-key")).toHaveLength(1);
     expect(w.get('[data-testid="mk-groups"]').findAll("li")).toHaveLength(13);
+    w.unmount();
+  });
+
+  it.each([
+    [{ agent_host: "agents.example.test", agent_port: 443 }, "agents.example.test", "443"],
+    // jsdom's page is on localhost, which means nothing to other nodes.
+    [{ agent_host: null, agent_port: 8443 }, "", "8443"],
+  ])("proposes the address for the agents: %o", async (proposed, host, port) => {
+    mockApi({ "GET /setup/status": { body: { mode: "setup", step: "globals", ...proposed } } });
+    const { wrapper: w } = await mountApp(SetupView, { path: "/setup" });
+    await type(w, "setup-code", SETUP_CODE);
+    await submitForm(w);
+    expect((w.get('[data-testid="globals-host"]').element as HTMLInputElement).value).toBe(host);
+    expect((w.get('[data-testid="globals-port"]').element as HTMLInputElement).value).toBe(port);
     w.unmount();
   });
 

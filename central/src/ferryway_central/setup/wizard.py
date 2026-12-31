@@ -10,7 +10,8 @@ restart loses is the master key text, which is never shown again. ``admin`` may 
 while its TOTP is not confirmed (it replaces the pending admin). ``master_key`` may be
 repeated from any later step while the master key file does not exist (the user deleted it
 because the key text was lost before it was saved): it generates a new key and goes back to
-``master_key_confirm``; :func:`status_step` then reports ``master_key``.
+``master_key_confirm``; :func:`status_step` then reports ``master_key``. Until the groups are
+confirmed the user may also ask for a new key, which replaces the file.
 
 Until setup finishes the first admin's TOTP secret is encrypted with a temporary *setup key*
 (32 random bytes, file :attr:`Settings.setup_key_file`, mode 0600), so a new master key never
@@ -281,21 +282,24 @@ class MasterKeyCreated:
 
 
 async def generate_master_key(
-    db: AsyncSession, runtime: Runtime, *, ip: str | None
+    db: AsyncSession, runtime: Runtime, *, ip: str | None, replace: bool = False
 ) -> MasterKeyCreated:
     """Step ``master_key``: create the key, write the file, return the text (shown once).
 
     Also allowed after this step while the key file does not exist (see the module docstring).
+    ``replace``: a new key instead of the one waiting for its check; nothing is encrypted with
+    that one yet.
     """
     settings = runtime.settings
-    step = await _expect(db, Step.MASTER_KEY, *_AFTER_KEY)
+    allowed = (Step.MASTER_KEY_CONFIRM,) if replace else (Step.MASTER_KEY, *_AFTER_KEY)
+    step = await _expect(db, *allowed)
     exists = WizardError(
         f"a master key file already exists at {settings.key_file} and its text is never shown "
         "again; if you did not save it, copy the key from that file on the server, or delete "
         "the file and generate a new key",
         code="master_key_exists",
     )
-    if settings.key_file.exists():
+    if settings.key_file.exists() and not replace:
         raise exists
     user = await _admin(db)
     master = keys.generate_master_key()
@@ -306,15 +310,26 @@ async def generate_master_key(
     await _advance(db, Step.MASTER_KEY_CONFIRM)
     detail = {"regenerated": True} if step is not Step.MASTER_KEY else None
     await _audit(db, "setup.master_key", user, ip, detail=detail)
+    # The replaced file is set aside until the new state is saved. A crash in between leaves no
+    # key file or an unshown key: either way the wizard can create a new one.
+    aside = settings.key_file.with_name(settings.key_file.name + ".replaced")
+    if replace and settings.key_file.exists():
+        settings.key_file.replace(aside)
     try:
-        await _write_key_file(settings.key_file, master)
-    except FileExistsError:
-        raise exists from None
-    try:
-        await db.commit()
+        try:
+            await _write_key_file(settings.key_file, master)
+        except FileExistsError:
+            raise exists from None
+        try:
+            await db.commit()
+        except BaseException:
+            settings.key_file.unlink(missing_ok=True)  # never used: the state was not saved
+            raise
     except BaseException:
-        settings.key_file.unlink(missing_ok=True)  # never used: the state was not saved
+        if aside.exists() and not settings.key_file.exists():
+            aside.replace(settings.key_file)
         raise
+    aside.unlink(missing_ok=True)
     runtime.set_keys(keyset)
     log.info("master key generated and written to %s", settings.key_file)
     return MasterKeyCreated(keys.encode_master_key(master), groups)

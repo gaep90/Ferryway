@@ -42,6 +42,7 @@ from typing import Any
 
 import agentupdate
 import backup
+import remote
 import stage4
 import upgrade
 from fwe2e import (
@@ -467,6 +468,8 @@ def main() -> int:
             upgrade.test_upgrade(start(stack), *new)
         elif mode == "agent-update":
             agentupdate.test_agent_update(start(stack), env("FW_AGENT_IMAGE"))
+        elif mode == "remote":
+            remote.test_remote(start(stack))
         else:
             raise SystemExit(f"unknown mode {mode}")
         ok = True

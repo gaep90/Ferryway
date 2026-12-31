@@ -26,7 +26,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from ferryway_central.clock import utcnow
-from ferryway_central.db.models import Entity, _in
+from ferryway_central.db.models import Base, Entity, _in
 
 
 class RunTrigger(enum.StrEnum):
@@ -132,6 +132,40 @@ class ScheduleItem(Entity):
     )
     stack_id: Mapped[UUID] = mapped_column(ForeignKey("stacks.id", ondelete="CASCADE"), index=True)
     position: Mapped[int] = mapped_column(Integer)
+
+
+class ScheduleScope(Base):
+    """What a schedule covers beyond its list of stacks; no row: only the listed stacks, each on
+    its own destination. A table of its own, so that ``schedules`` is not rebuilt on SQLite."""
+
+    __tablename__ = "schedule_scopes"
+
+    schedule_id: Mapped[UUID] = mapped_column(
+        ForeignKey("schedules.id", ondelete="CASCADE"), primary_key=True
+    )
+    node_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("nodes.id", ondelete="SET NULL"), index=True
+    )
+    """The whole node: a stack found there later joins the schedule by itself."""
+    destination_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("destinations.id", ondelete="RESTRICT"), index=True
+    )
+    """Every copy of the schedule goes here; None: the destination of each stack."""
+
+
+class ScheduleExclusion(Base):
+    """A stack left out of a schedule that covers its node; ``reason`` as in
+    ``schedule.members``."""
+
+    __tablename__ = "schedule_exclusions"
+
+    schedule_id: Mapped[UUID] = mapped_column(
+        ForeignKey("schedules.id", ondelete="CASCADE"), primary_key=True
+    )
+    stack_id: Mapped[UUID] = mapped_column(
+        ForeignKey("stacks.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    reason: Mapped[str] = mapped_column(String(16))
 
 
 class ScheduleRun(Entity):

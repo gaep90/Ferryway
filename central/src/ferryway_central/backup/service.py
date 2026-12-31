@@ -85,6 +85,7 @@ from ferryway_central.inventory import system_paths
 from ferryway_central.maintenance import unknown as unknown_snapshots
 from ferryway_central.migration import copies as migration_copies
 from ferryway_central.migration.model import TYPE_COPY, TYPE_IMAGE_EXPORT
+from ferryway_central.nodes import address
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 from ferryway_central.recovery import hold
 from ferryway_central.restic import ResticError
@@ -192,6 +193,12 @@ def _unsafe_component_of(comps: list[Component], docker_root: str | None) -> tup
                 c.key,
             )
     return None
+
+
+def _destination_of(op: Operation) -> UUID | None:
+    """Where a schedule sends this copy; None: the stack's own destination."""
+    value = (op.params or {}).get("destination_id")
+    return UUID(value) if value else None
 
 
 class BackupService:
@@ -392,11 +399,13 @@ class BackupService:
         parent_id: UUID | None = None,
         restore_id: UUID | None = None,
         migration_id: UUID | None = None,
+        destination_id: UUID | None = None,
     ) -> tuple[UUID, bool]:
         """Queue a backup of the stack; returns (operation id, queued behind other work).
         ``queue_deadline``: longest wait in the queue (default 12 h; a round passes its own).
         ``parent_id``: the safety copy of a restore (stage 10), run under its parent's locks;
-        any other backup is refused while a restore of the stack is open."""
+        any other backup is refused while a restore of the stack is open. ``destination_id``: where
+        a schedule sends the copy, instead of the stack's own destination."""
         now = utcnow()
         queue_until = now + (queue_deadline or m.QUEUE_DEADLINE)
         async with self.runtime.session_factory() as db:
@@ -475,7 +484,10 @@ class BackupService:
                 stack_id=stack.id,
                 status=OperationStatus.PENDING.value,
                 requested_by=requested_by,
-                params={"queue_deadline": queue_until.isoformat()},
+                params={
+                    "queue_deadline": queue_until.isoformat(),
+                    **({"destination_id": str(destination_id)} if destination_id else {}),
+                },
                 deadline_at=queue_until,
                 created_at=now,
                 copy_kind=kind.value,
@@ -721,10 +733,10 @@ class BackupService:
                 await self._audit_end(db, op)
                 await db.commit()
                 return True
-            stack_id = op.stack_id
+            stack_id, destination_id = op.stack_id, _destination_of(op)
             assert stack_id is not None
         try:
-            repo = await self.runtime.backup_storage.repository_for(stack_id)
+            repo = await self.runtime.backup_storage.repository_for(stack_id, destination_id)
         except StorageError as err:
             await self._fail_unsent(op_id, err.code, str(err))
             return True
@@ -819,6 +831,7 @@ class BackupService:
             op = await db.get(Operation, op_id)
             assert op is not None and op.stack_id is not None
             node_id, stack_id = op.node_id, op.stack_id
+            destination_id = _destination_of(op)
         try:
             inventory_id = await ops.request_inventory(node_id, SYSTEM)
         except OperationRefusedError as err:
@@ -889,6 +902,8 @@ class BackupService:
                 "parent_snapshot_id": parent or "",
                 "downtime_limit_s": max(60, stack.max_downtime_minutes * 60),
                 "full_check": stack.full_check,
+                # The copies a restore or a migration asks for never wait for an answer.
+                "check_downtime": op.copy_kind in (CopyKind.MANUAL.value, CopyKind.SCHEDULED.value),
                 "health_timeout_s": max(30, stack.health_timeout_minutes * 60),
                 "definition_version_id": str(version.id),
                 "definition_version": version.version,
@@ -900,7 +915,7 @@ class BackupService:
             raise PrepareFailedError("the stack has no container", code="stack_missing")
         storage = self.runtime.backup_storage
         try:
-            await storage.ensure_repository(repo.id)
+            await storage.ensure_repository(repo.id, destination_id)
             space = await storage.space(repo.id)
         except StorageError as err:
             raise PrepareFailedError(str(err), code=err.code) from None
@@ -1006,6 +1021,9 @@ class BackupService:
         if refused is not None:
             await self._fail_unsent(op_id, refused.code, str(refused))
             return
+        async with read_session(self.runtime.session_factory) as db:
+            url = await address.repository_url(db, node_id, repo.destination_id, repo.id)
+            upload = await address.upload_limit_kib(db, node_id)
         frame = pb.Operation(
             operation_id=str(op_id),
             type=m.TYPE_BACKUP,
@@ -1016,12 +1034,14 @@ class BackupService:
                 volumes=plan["volumes"],
                 binds=plan["binds"],
                 containers=plan["containers"],
-                repository_url=await self._repository_url(repo),
+                repository_url=url,
+                limit_upload_kib=upload,
                 repository_password=keys.repository_password(repo.id),
                 parent_snapshot_id=plan["parent_snapshot_id"],
                 downtime_limit_s=int(plan["downtime_limit_s"]),
                 hot_limit_s=int(m.HOT_LIMIT.total_seconds()),
                 full_check=bool(plan["full_check"]),
+                check_downtime=bool(plan["check_downtime"]),
                 health_timeout_s=int(plan["health_timeout_s"]),
             ),
         )
@@ -1132,21 +1152,6 @@ class BackupService:
             definition_only=True,
             sent_at=started,
         )
-
-    async def _repository_url(self, repo: RepositoryRef) -> str:
-        """``https://<agent endpoint>/repo/<destination>/<repository>/``: the same host and
-        port as the agent's central address (stage 6 central contract)."""
-        from ferryway_central import settings_store
-
-        async with self.runtime.session_factory() as db:
-            host = await settings_store.get(db, settings_store.AGENT_HOST)
-            port = await settings_store.get(db, settings_store.AGENT_PORT)
-        authority = host or "localhost"
-        if ":" in authority and not authority.startswith("["):
-            authority = f"[{authority}]"
-        if port and port != 443:
-            authority = f"{authority}:{port}"
-        return f"https://{authority}/repo/{repo.destination_id}/{repo.id}/"
 
     # --- frames from the agent --------------------------------------------------------------
 
@@ -1831,6 +1836,7 @@ class BackupService:
             kind = CopyKind(op.copy_kind or CopyKind.MANUAL.value)
             schedule_id = op.schedule_id
             queued_until = (op.params or {}).get("queue_deadline")
+            destination_id = _destination_of(op)
         unlocked = None if is_retry else await self._unlock(op_id)
         # The retry keeps the original's queue deadline (a round's 60 minutes are counted from
         # the first request, not again from the retry): only the time left is passed.
@@ -1846,6 +1852,7 @@ class BackupService:
                 schedule_id=schedule_id,
                 retry_of=op_id,
                 queue_deadline=wait,
+                destination_id=destination_id,
             )
         except BackupRefusedError as err:
             log.warning("retry after the stale lock not queued: %s", err)

@@ -80,7 +80,7 @@ const BUSY: Overview = {
       history: [
         { at: "2027-01-11T12:00:00Z", outcome: "skipped", round: "main-example", reason: "central_off", operation_id: null },
         { at: "2027-01-12T12:00:00Z", outcome: "failed", round: "main-example", reason: null, operation_id: OP },
-        { at: "2027-01-12T13:00:00Z", outcome: "succeeded", round: null, reason: null, operation_id: OP },
+        { at: "2027-01-12T11:00:00Z", outcome: "succeeded", round: null, reason: null, operation_id: OP },
       ],
     }),
     row({ id: STACK_B, name: "db-example", without_recent_copy: true, last_complete_copy_at: null, last_copy_bytes: null }),
@@ -118,7 +118,7 @@ afterEach(() => {
 });
 
 describe("the rules", () => {
-  it("cuts days in the browser's time zone and keeps the worst outcome", () => {
+  it("cuts days in the browser's time zone and shows the last outcome", () => {
     const days = lastDays(T0, 7);
     expect(days).toHaveLength(7);
     const local = (daysAgo: number, hour: number) => {
@@ -127,10 +127,10 @@ describe("the rules", () => {
     };
     const event = (at: string, outcome: StackRow["history"][number]["outcome"]) => ({ at, outcome, round: null, reason: null, operation_id: null });
     const cells = dayCells(
-      { history: [event(local(2, 0), "succeeded"), event(local(2, 23), "succeeded"), event(local(1, 1), "succeeded"), event(local(1, 2), "skipped"), event(local(0, 1), "skipped"), event(local(0, 2), "incomplete")] },
+      { history: [event(local(3, 2), "succeeded"), event(local(3, 1), "failed"), event(local(2, 0), "succeeded"), event(local(2, 23), "succeeded"), event(local(1, 1), "succeeded"), event(local(1, 2), "skipped"), event(local(0, 1), "skipped"), event(local(0, 2), "incomplete")] },
       days,
     );
-    expect(cells.map((c) => c.state)).toEqual(["none", "none", "none", "none", "ok", "skipped", "failed"]);
+    expect(cells.map((c) => c.state)).toEqual(["none", "none", "none", "ok", "ok", "skipped", "failed"]);
     expect(cells[4]!.copies).toBe(2);
   });
 
@@ -147,11 +147,11 @@ describe("the rules", () => {
 describe("OverviewView", () => {
   it("opens with how many stacks have a recent copy, which do not, and the next round", async () => {
     const { wrapper } = await page(BUSY);
-    expect(wrapper.get("h1").text()).toBe("1 of the 2 stacks in a round has a recent copy");
+    expect(wrapper.get("h1").text()).toBe("1 of the 2 stacks in a schedule has a recent copy");
     const lead = wrapper.get(id("overview-lead")).text();
     expect(lead).toContain("Without a recent copy: db-example.");
-    expect(lead).toContain("Stacks in no enabled round: 1.");
-    expect(lead).toContain("Next round: main-example, tomorrow");
+    expect(lead).toContain("Stacks without an enabled schedule: 1.");
+    expect(lead).toContain("Next run: main-example, tomorrow");
     wrapper.unmount();
   });
 
@@ -171,10 +171,10 @@ describe("OverviewView", () => {
 
   it("has no attention section when nothing is wrong", async () => {
     const { wrapper } = await page(FINE);
-    expect(wrapper.get("h1").text()).toBe("Every stack in a round has a recent copy");
+    expect(wrapper.get("h1").text()).toBe("Every stack in a schedule has a recent copy");
     expect(wrapper.find(id("overview-fix")).exists()).toBe(false);
     expect(wrapper.get(id("overview-maintenance-fine")).text()).toContain("Checks are recent");
-    expect(wrapper.get(id("overview-round-none")).text()).toBe("No round has run yet.");
+    expect(wrapper.get(id("overview-round-none")).text()).toBe("No schedule has run yet.");
     wrapper.unmount();
   });
 
@@ -186,7 +186,7 @@ describe("OverviewView", () => {
     expect(a.text()).toContain("Unhealthy");
     expect(a.get('[role="img"]').attributes("aria-label")).toBe("Last 14 days: 0 with a copy, 1 with a skipped copy, 1 with a failed copy");
     const c = wrapper.get(id(`overview-stack-${STACK_C}`)).text();
-    expect(c).toContain("In no round");
+    expect(c).toContain("Not scheduled");
     expect(c).toContain("Unknown"); // its node is silent: the last health is not today's
     expect(c).not.toContain("Healthy");
     expect(table.text()).toContain("does not answer");
@@ -217,7 +217,7 @@ describe("OverviewView", () => {
     expect(detail.text()).toMatch(/By hand, .*: succeeded/);
     expect(detail.get("a").attributes("href")).toBe(`/activity/${OP}`);
     await wrapper.get(id(`overview-cell-${STACK_A}-2027-01-11`)).trigger("click");
-    expect(wrapper.get(id("overview-cell-detail")).text()).toContain("The central was off at the round time.");
+    expect(wrapper.get(id("overview-cell-detail")).text()).toContain("The central was off at its scheduled time.");
     await wrapper.get(id(`overview-cell-${STACK_A}-2027-01-11`)).trigger("click");
     expect(wrapper.find(id("overview-cell-detail")).exists()).toBe(false);
     wrapper.unmount();
@@ -229,7 +229,7 @@ describe("OverviewView", () => {
     expect(docks.text()).toContain("node-example");
     expect(wrapper.get(id(`overview-box-${STACK_A}`)).text()).toContain("Unhealthy");
     expect(wrapper.get(id(`overview-box-${STACK_B}`)).text()).toContain("No copy yet");
-    expect(wrapper.get(id(`overview-box-${STACK_C}`)).text()).toContain("In no round");
+    expect(wrapper.get(id(`overview-box-${STACK_C}`)).text()).toContain("Not scheduled");
     expect(docks.text()).toContain("does not answer");
     wrapper.unmount();
   });
@@ -254,11 +254,11 @@ describe("OverviewView", () => {
     });
     const round = wrapper.get(id("overview-round")).text();
     expect(round).toContain("not run");
-    expect(round).toContain("The central was off at the round time.");
+    expect(round).toContain("The central was off at its scheduled time.");
     expect(wrapper.find(id("overview-round-counts")).exists()).toBe(false);
     expect(wrapper.get(id("overview-round-status")).text()).toBe("Skipped");
     expect(wrapper.get(id("overview-round-name")).element.tagName).toBe("SPAN");
-    expect(wrapper.get(id("overview-round-deleted")).text()).toBe("Round deleted");
+    expect(wrapper.get(id("overview-round-deleted")).text()).toBe("Schedule deleted");
     expect(wrapper.get(id("overview-round-link")).attributes("href")).toBe(`/schedule-runs/${RUN}`);
     wrapper.unmount();
   });
@@ -304,11 +304,11 @@ describe("OverviewView", () => {
 
   it("renders in Italian", async () => {
     const { wrapper } = await page(BUSY, {}, "it");
-    expect(wrapper.get("h1").text()).toBe("1 stack su 2 nei giri ha una copia recente");
+    expect(wrapper.get("h1").text()).toBe("1 stack pianificato su 2 ha una copia recente");
     const text = wrapper.text();
     expect(text).toContain("Da sistemare");
     expect(text).toContain("node-other non risponde");
-    expect(text).toContain("In nessun giro");
+    expect(text).toContain("Non pianificata");
     expect(wrapper.get(id(`overview-space-${DEST_A}`)).text()).toBe("5 GB usati, 15 GB liberi");
     wrapper.unmount();
   });
@@ -317,7 +317,7 @@ describe("OverviewView", () => {
 describe("OverviewSettingsView", () => {
   async function settings(patch: Parameters<typeof mockApi>[0][string] = { body: undefined, status: 200 }) {
     const api = mockApi({ "GET /overview": { body: BUSY }, "PATCH /auth/me": patch, "GET /auth/me": { body: ADMIN } });
-    const { wrapper } = await mountApp(OverviewSettingsView, { path: "/settings/overview" });
+    const { wrapper } = await mountApp(OverviewSettingsView, { path: "/account/overview" });
     const auth = useAuthStore();
     auth.setUser({ ...ADMIN, overview: initialPrefs() });
     await flushPromises();
@@ -382,6 +382,20 @@ describe("OverviewSettingsView", () => {
     expect(wrapper.text()).toContain("The change was not saved");
     expect(auth.overview.view).toBe("table");
     expect((wrapper.get(id("overview-view-table")).element as HTMLInputElement).checked).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe("a new installation", () => {
+  it("invites to schedule the backups and opens the editor", async () => {
+    mockApi({ "GET /overview": { body: { ...FINE, stacks: [row({ scheduled: false, next_run_at: null, last_complete_copy_at: null })] } } });
+    const { wrapper, router } = await mountApp(OverviewView, { path: "/" });
+    useAuthStore().setUser(ADMIN);
+    await flushPromises();
+    expect(wrapper.find(id("overview-lead")).exists()).toBe(false); // the invitation says it
+    await wrapper.get(id("overview-schedule")).trigger("click");
+    await flushPromises();
+    expect(router.currentRoute.value.fullPath).toBe("/schedules?new=1");
     wrapper.unmount();
   });
 });

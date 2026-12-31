@@ -88,7 +88,7 @@ async function comeBack() {
     const back = await oidcApi.comeBack(answer, state);
     if (back.purpose === "linked" || !back.challenge_id) {
       await auth.fetchMe();
-      await router.replace({ name: "settings", query: { linked: "1" } });
+      await router.replace({ name: "security", query: { linked: "1" } });
       return;
     }
     challenge.value = { challenge_id: back.challenge_id, purpose: back.purpose, otpauth: back.otpauth ?? undefined };

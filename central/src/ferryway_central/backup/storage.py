@@ -46,12 +46,17 @@ MIN_FREE_BYTES = 1024**3
 
 
 class BackupStorage(Protocol):
-    async def repository_for(self, stack_id: UUID) -> RepositoryRef:
-        """The stack's repository; :class:`StorageError` (``no_destination``) when the stack
+    async def repository_for(
+        self, stack_id: UUID, destination_id: UUID | None = None
+    ) -> RepositoryRef:
+        """The stack's repository, on ``destination_id`` when a schedule names one;
+        :class:`StorageError` (``no_destination``) when the stack
         has no destination yet."""
         ...
 
-    async def ensure_repository(self, repository_id: UUID) -> None:
+    async def ensure_repository(
+        self, repository_id: UUID, destination_id: UUID | None = None
+    ) -> None:
         """Open the repository, creating it with ``restic init`` when it does not exist;
         :class:`StorageError` (``destination_unreachable``, ``repository_password``...)."""
         ...
@@ -69,14 +74,18 @@ class BackupStorage(Protocol):
 class UnavailableStorage:
     """Default until stage 5 is merged: no destination can be used."""
 
-    async def repository_for(self, stack_id: UUID) -> RepositoryRef:
+    async def repository_for(
+        self, stack_id: UUID, destination_id: UUID | None = None
+    ) -> RepositoryRef:
         raise StorageError(
             "no destination is available for this stack; add a destination and choose it in "
             "the stack settings",
             code="no_destination",
         )
 
-    async def ensure_repository(self, repository_id: UUID) -> None:
+    async def ensure_repository(
+        self, repository_id: UUID, destination_id: UUID | None = None
+    ) -> None:
         raise StorageError("destinations are not available", code="no_destination")
 
     async def space(self, repository_id: UUID) -> Space:

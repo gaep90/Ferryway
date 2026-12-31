@@ -24,7 +24,7 @@ On every destination, under the Ferryway folder (default `ferryway/`):
 | `catalog/` | The **catalog copy**: one restic repository holding encrypted copies of the central's whole database | Derived from the master key |
 | `portainer/<instance-id>/` | One restic repository per Portainer instance, with the copies of its configuration as Portainer encrypted them | Derived from the master key and the instance id; the file inside has a second password, derived too |
 
-The catalog copy contains nodes, stacks, rounds, destinations (with their credentials,
+The catalog copy contains nodes, stacks, schedules, destinations (with their credentials,
 encrypted), copies, stack definitions (encrypted), users with their password hashes and
 two-factor secrets (encrypted), settings, the audit log and the certificate authority of the
 agents. It does not contain sign-in sessions or one-time enrolment tokens.
@@ -36,7 +36,7 @@ catalog.
 ### When the catalog copy is written
 
 - A few minutes after a configuration change (5 minutes after the last change, at most 30
-  minutes after the first one), and after every backup round. An identical catalog is not
+  minutes after the first one), and after every scheduled run. An identical catalog is not
   written again.
 - To every enabled destination. The last 30 versions are kept on each; older ones are removed.
 - A failed copy is tried again after 15 minutes, and the alert **Catalog copy failed** opens.
@@ -45,7 +45,7 @@ catalog.
   catalog copy is missing". Fix the mount; if the destination was emptied on purpose, use
   **Create a new catalog copy here**.
 
-**Settings → Catalog copy** (administrators) shows the last copy on each destination and why a
+**Data protection → Catalog copy** (administrators) shows the last copy on each destination and why a
 copy failed, writes one at once (**Copy now**), and shows the last comparison between the catalog
 and the destinations (**Compare again**).
 
@@ -70,9 +70,9 @@ of the old one: if both run, both work on the same repositories.
    reachable at the **same address and agent port** the agents used before: the same DNS name
    (point the name at the new machine) or the same IP address. The address and the port come
    back with the catalog, and changing them is not supported in this version.
-2. Make the destination available to the new central as a folder. This version's form opens only
-   a folder mounted in the central's container: for a local or NFS destination, bind it in as in
-   the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
+2. Make the destination available to the new central. An NFS share needs nothing: the form asks
+   for its server and shared folder. For a local destination, bind the folder into the central's
+   container as in the installation guide. For an SMB, SFTP, FTP or S3 destination, mount it on the central's host
    with a tool of your choice and bind the mount point in the same way.
 3. Open the web interface. Enter the setup code printed in the central's log, then choose
    **Restore an existing installation** instead of continuing.
@@ -97,16 +97,16 @@ of the old one: if both run, both work on the same repositories.
 8. **Differences.** At the end Ferryway compares the catalog with what the destinations hold and
    lists the differences: repositories that are missing, that do not open with the master key or
    that the catalog does not know, copies the catalog records but a repository does not have, and
-   copies made after the catalog copy. The report stays available in **Settings → Catalog copy**.
+   copies made after the catalog copy. The report stays available in **Data protection → Catalog copy**.
 
-### After the rebuild: backups, rounds and cleanup stay suspended
+### After the rebuild: backups, schedules and cleanup stay suspended
 
 The rebuilt central starts **suspended**. Until an administrator confirms that the old central
 is off:
 
-- no round runs: each run that comes due is recorded **Skipped** with the reason "suspended
+- no schedule runs: each run that comes due is recorded **Skipped** with the reason "suspended
   until an administrator confirms that the old central is off", and is not started later. The
-  alert **Round skipped** opens and no heartbeat address is called (the old central may still
+  alert **Run skipped** opens and no heartbeat address is called (the old central may still
   call the same monitor);
 - no backup starts, **Back up now** included. The safety copy of a restore is the one
   exception; if it finds a restic lock in the repository it fails instead of removing the lock;
@@ -123,7 +123,7 @@ is off:
 Restores remain possible. Work that came with the catalog is not run, because the old central
 asked for it and may still be running it:
 
-- a backup queued in the catalog (by hand or of a round) is not sent: it ends **Skipped**;
+- a backup queued in the catalog (by hand or of a schedule) is not sent: it ends **Skipped**;
 - a restore open in the catalog ends **Failed** with no further step on the nodes. Its stack may
   be left stopped (also after a write the node had accepted, which then opens **Restore failed
   partway through the write**): the restore page offers **Start the stack as it is**, **Restore
@@ -135,9 +135,9 @@ This keeps two centrals from stopping the same stacks at the same hour or deleti
 other's copies.
 
 Switch the old central off for good first (stop its containers, or keep its machine off), then
-click **The old central is off** and give a fresh code from your authenticator app. Rounds,
+click **The old central is off** and give a fresh code from your authenticator app. Schedules,
 backups, clean-up, checks, the metadata retry, the scan for unknown snapshots and catalog
-copies resume, and moves of copies can be started again; rounds that came due before the
+copies resume, and moves of copies can be started again; schedules that came due before the
 confirmation stay skipped, and work closed when the catalog was restored is not resumed.
 
 The restore is offered only while the new central is in setup mode. If the wizard already
@@ -148,7 +148,7 @@ delete the new key file (`master.key` in the `data` volume) and restart the cent
 
 Try the rebuild once after installing Ferryway, but **never point a test central at the real
 destinations**. A restored central holds the real destinations with their credentials and, once
-the old central is confirmed off, runs rounds and writes its own catalog copies (and removes old
+the old central is confirmed off, runs schedules and writes its own catalog copies (and removes old
 versions) there. A wrong confirmation on a test central would harm the real installation. Instead, copy the
 `catalog/` folder of one destination to a scratch folder on a spare machine that cannot reach the
 real destinations (no NAS mount, no network route to the SFTP or S3 servers), restore from that
@@ -159,7 +159,7 @@ copy, check the result, then stop and delete the test central.
 Ferryway saves the configuration of every Portainer instance: users, access rules, environments,
 stack files with their variables, and API keys. It does not save the containers or their data:
 those are in the copies of the stacks. By default a copy is made every day at 04:00 in the
-installation time zone; **Settings → Portainer** changes the days, the time and how many copies
+installation time zone; **Portainer** changes the days, the time and how many copies
 are kept, and makes one at once (**Back up now**). A run missed while the central was off is made
 at its next start, and a destination that failed is tried again after 15 minutes, then every
 hour. A backup waits while a migration or a restore on another node uses that Portainer.
@@ -270,7 +270,7 @@ restic -r $REPO --password-file repo.pass dump <meta snapshot id> /ferryway/mani
 Without the catalog nothing proves that a snapshot was made by Ferryway: a node writes its own
 backups into the repository, so a node that was taken over could add a snapshot, with any tags
 and any manifest. Do not use `latest`. Pick a data snapshot by its id, by its time (the times
-of your rounds), and check what it holds (step 3) before you put it back.
+of your schedules), and check what it holds (step 3) before you put it back.
 
 ### 2. Open the repository
 

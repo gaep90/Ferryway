@@ -60,6 +60,9 @@ export interface SetupStatus {
   step?: SetupStepName | string | number | null;
   /** Group numbers (1-based) to retype; set only at step master_key_confirm. */
   confirm_groups?: number[] | null;
+  /** Proposed address and port for the agents. */
+  agent_host?: string | null;
+  agent_port?: number | null;
 }
 
 export interface SetupAdminResponse {
@@ -153,7 +156,13 @@ export interface NodeSettings {
   cert_lifetime_seconds: number;
   agent_image: string;
   agent_auto_update: boolean;
+  /** The address of the nodes outside the network; null while there is none. */
+  public_host?: string | null;
+  public_port?: number;
 }
+
+/** Who answers at the public address, seen from the central. */
+export type PublicAddressCheck = "ok" | "name_not_found" | "unreachable" | "other_certificate";
 
 export interface NodeInfo {
   id: string;
@@ -189,6 +198,10 @@ export interface NodeInfo {
   inventory_received_at?: string | null;
   /** No inventory yet, or the last one is older than 30 minutes (computed by the central). */
   inventory_stale?: boolean;
+  /** It uses the public address. */
+  remote?: boolean;
+  /** Megabits per second its backups may send; null: no limit. */
+  upload_limit_mbit?: number | null;
 }
 
 /** GET /nodes/{id}: the node with what its last inventory found outside the stacks. */
@@ -561,6 +574,8 @@ export interface ActivityFilters {
   type?: string;
   stack_id?: string;
   node_id?: string;
+  /** Backups of one stack started by hand: only those, or everything else. */
+  manual?: boolean;
 }
 
 export type ActivityStepState = "pending" | "running" | "done" | "failed" | "skipped";
@@ -687,14 +702,9 @@ export interface BackupDowntime {
 }
 
 export interface BackupEstimate {
-  first_copy: boolean;
-  included_bytes: number | null;
-  /** Measured on the node with the stacks running; null while nothing was measured. */
-  throughput_bytes_per_s: number | null;
   limit_s: number;
-  covered_bytes: number | null;
-  estimate_s: number | null;
-  over_limit: boolean | null;
+  /** The latest backup did not stop the stack: it would have stayed stopped past the limit. */
+  question: { operation_id: string; expected_s: number; expected_bytes: number | null; suggested_minutes: number | null } | null;
 }
 
 export interface BackupSettings {

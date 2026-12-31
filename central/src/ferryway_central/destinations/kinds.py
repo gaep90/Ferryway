@@ -30,6 +30,8 @@ from ferryway_central.destinations.obscure import obscure
 
 PREFIX = "RCLONE_CONFIG_DEST_"
 REMOTE = "DEST"
+NFS_PROGRAM = "/usr/bin/ferryway-nfs"
+"""Speaks NFS for rclone (tools/nfs), which starts it in place of ssh: nothing is mounted."""
 REPOS_DIR = "repos"
 CATALOG_DIR = "catalog"
 DEFAULT_ROOT = "ferryway"
@@ -152,6 +154,23 @@ class LocalParams(_Params):
         return str(p)
 
 
+class NfsParams(_Params):
+    host: Host
+    export: Annotated[str, Field(min_length=1, max_length=1024)]
+    """The shared folder, as the server names it (``/volume1/backup``)."""
+    uid: Annotated[int, Field(ge=0, le=4294967294)] | None = None
+    gid: Annotated[int, Field(ge=0, le=4294967294)] | None = None
+    """The user and group the server sees; the central's own when empty."""
+
+    @field_validator("export")
+    @classmethod
+    def _export(cls, v: str) -> str:
+        _plain(v)
+        if not v.startswith("/") or any(part in (".", "..") for part in v.split("/")):
+            raise ValueError("an absolute path without '.' or '..' is required")
+        return v.rstrip("/") or "/"
+
+
 class SmbParams(_Params):
     host: Host
     port: Port = 445
@@ -267,6 +286,7 @@ class S3Secrets(_Params):
 
 PARAMS: dict[str, type[_Params]] = {
     DestinationKind.LOCAL: LocalParams,
+    DestinationKind.NFS: NfsParams,
     DestinationKind.SMB: SmbParams,
     DestinationKind.SFTP: SftpParams,
     DestinationKind.FTP: FtpParams,
@@ -274,6 +294,7 @@ PARAMS: dict[str, type[_Params]] = {
 }
 SECRETS: dict[str, type[_Params]] = {
     DestinationKind.LOCAL: NoSecrets,
+    DestinationKind.NFS: NoSecrets,
     DestinationKind.SMB: PasswordSecrets,
     DestinationKind.SFTP: SftpSecrets,
     DestinationKind.FTP: PasswordSecrets,
@@ -281,6 +302,7 @@ SECRETS: dict[str, type[_Params]] = {
 }
 REQUIRED_SECRETS: dict[str, tuple[tuple[str, ...], ...]] = {
     DestinationKind.LOCAL: (),
+    DestinationKind.NFS: (),
     DestinationKind.SMB: (("password",),),
     DestinationKind.SFTP: (("password", "private_key"),),  # one of
     DestinationKind.FTP: (("password",),),
@@ -403,7 +425,16 @@ def rclone_env(s: Settings, ca_file: str | None = None) -> dict[str, str]:
     its own CA: pass the path where its PEM was written)."""
     p = s.params
     env: dict[str, str] = {"TYPE": s.kind}
-    if s.kind == DestinationKind.SMB:
+    if s.kind == DestinationKind.NFS:
+        env |= {
+            "TYPE": "sftp",
+            "SSH": NFS_PROGRAM,
+            "SHELL_TYPE": "none",
+            "KNOWN_HOSTS_FILE": "none",
+            "SET_MODTIME": "false",
+            "CHUNK_SIZE": "255k",
+        }
+    elif s.kind == DestinationKind.SMB:
         env |= {"HOST": p["host"], "PORT": str(p["port"]), "USER": p["user"]}
         if p.get("domain"):
             env["DOMAIN"] = p["domain"]
@@ -437,6 +468,9 @@ def rclone_env(s: Settings, ca_file: str | None = None) -> dict[str, str]:
         env["SECRET_ACCESS_KEY"] = s.secrets["secret_access_key"]
         env["FORCE_PATH_STYLE"] = "true" if p.get("force_path_style") else "false"
     out = {PREFIX + k: v for k, v in env.items()}
+    if s.kind == DestinationKind.NFS:
+        out |= {"FERRYWAY_NFS_HOST": p["host"], "FERRYWAY_NFS_EXPORT": p["export"]}
+        out |= {f"FERRYWAY_NFS_{k.upper()}": str(p[k]) for k in ("uid", "gid") if p[k] is not None}
     if ca_file and needs_ca_file(s):
         out["RCLONE_CA_CERT"] = ca_file
     return out
@@ -461,7 +495,8 @@ def secret_values(s: Settings, env: Mapping[str, str] | None = None) -> list[str
 def summary(s: Settings) -> dict[str, Any]:
     """Safe description for the audit log (no secrets, no PEM)."""
     out: dict[str, Any] = {"kind": s.kind, "root": s.root}
-    for key in ("host", "port", "user", "share", "path", "bucket", "endpoint", "provider", "tls"):
+    plain = ("host", "port", "user", "share", "export", "path", "bucket", "endpoint", "provider")
+    for key in (*plain, "tls"):
         if key in s.params and s.params[key] is not None:
             out[key] = s.params[key]
     return out

@@ -7,24 +7,28 @@ import AuditView from "@/views/AuditView.vue";
 import DestinationsView from "@/views/DestinationsView.vue";
 import ForbiddenView from "@/views/ForbiddenView.vue";
 import LoginView from "@/views/LoginView.vue";
-import MigrationsView from "@/views/MigrationsView.vue";
 import MigrationTargetView from "@/views/MigrationTargetView.vue";
 import MigrationView from "@/views/MigrationView.vue";
+import MigrationsView from "@/views/MigrationsView.vue";
 import NodesView from "@/views/NodesView.vue";
 import NotFoundView from "@/views/NotFoundView.vue";
 import OperationView from "@/views/OperationView.vue";
 import OverviewSettingsView from "@/views/OverviewSettingsView.vue";
 import OverviewView from "@/views/OverviewView.vue";
+import PortainerView from "@/views/PortainerView.vue";
+import PreferencesView from "@/views/PreferencesView.vue";
+import ProtectionView from "@/views/ProtectionView.vue";
+import RestoreProgressView from "@/views/RestoreProgressView.vue";
+import RestoreWizardView from "@/views/RestoreWizardView.vue";
+import RestoresView from "@/views/RestoresView.vue";
 import ScheduleDetailView from "@/views/ScheduleDetailView.vue";
 import ScheduleRunView from "@/views/ScheduleRunView.vue";
 import SchedulesView from "@/views/SchedulesView.vue";
-import RestoreProgressView from "@/views/RestoreProgressView.vue";
-import RestoresView from "@/views/RestoresView.vue";
-import RestoreWizardView from "@/views/RestoreWizardView.vue";
-import SettingsView from "@/views/SettingsView.vue";
+import SecurityView from "@/views/SecurityView.vue";
 import SetupView from "@/views/SetupView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
 import StacksView from "@/views/StacksView.vue";
+import TelemetryView from "@/views/TelemetryView.vue";
 import UsersView from "@/views/UsersView.vue";
 
 declare module "vue-router" {
@@ -50,9 +54,15 @@ export const routes: RouteRecordRaw[] = [
   { path: "/destinations", name: "destinations", component: DestinationsView },
   { path: "/users", name: "users", component: UsersView },
   { path: "/audit", name: "audit", component: AuditView, meta: { admin: true } },
-  { path: "/settings", name: "settings", component: SettingsView },
+  { path: "/account", name: "preferences", component: PreferencesView },
+  { path: "/account/security", name: "security", component: SecurityView },
+  { path: "/portainer", name: "portainer", component: PortainerView },
+  { path: "/protection", name: "protection", component: ProtectionView },
+  { path: "/telemetry", name: "telemetry", component: TelemetryView, meta: { admin: true } },
+  // The single settings page until 0.3.0.
+  { path: "/settings", redirect: { name: "preferences" } },
   // The user's own choices for the Overview, every role.
-  { path: "/settings/overview", name: "settings-overview", component: OverviewSettingsView },
+  { path: "/account/overview", name: "settings-overview", component: OverviewSettingsView },
   { path: "/activity", name: "activity", component: ActivityView },
   { path: "/activity/:id", name: "operation", component: OperationView },
   { path: "/alerts", name: "alerts", component: AlertsView },

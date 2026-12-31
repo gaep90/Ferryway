@@ -8,9 +8,11 @@ import BrandIllustration from "@/components/BrandIllustration.vue";
 import CommandBlock from "@/components/CommandBlock.vue";
 import EnrollmentPanel from "@/components/nodes/EnrollmentPanel.vue";
 import NodeInventoryDetails from "@/components/nodes/NodeInventoryDetails.vue";
+import NodeReach from "@/components/nodes/NodeReach.vue";
 import NodeStatusBadge from "@/components/nodes/NodeStatusBadge.vue";
 import PortainerInstallPanel from "@/components/nodes/PortainerInstallPanel.vue";
 import TypedNameDialog from "@/components/nodes/TypedNameDialog.vue";
+import AgentUpdateSettings from "@/components/settings/AgentUpdateSettings.vue";
 import StepUpDialog from "@/components/StepUpDialog.vue";
 import UiAlert from "@/components/ui/UiAlert.vue";
 import UiBadge from "@/components/ui/UiBadge.vue";
@@ -35,7 +37,7 @@ import {
   sameNodeName,
 } from "@/lib/nodes";
 import { type PollRun, usePolling } from "@/lib/polling";
-import { installableEnvironment } from "@/lib/stacks";
+import { EDGE_ENVIRONMENT, installableEnvironment } from "@/lib/stacks";
 import { useAuthStore } from "@/stores/auth";
 
 const { t } = useI18n();
@@ -75,6 +77,7 @@ const stepUp = reactive({
   summary: "",
   confirmLabel: "",
   danger: false,
+  mode: "code" as "code" | "confirm" | "run",
   context: "generic" as ErrorContext,
   action: async (_code: string): Promise<void> => {},
   after: (): void => {},
@@ -91,12 +94,13 @@ function askStepUp(opts: {
   summary: string;
   confirmLabel: string;
   danger?: boolean;
+  mode?: "confirm" | "run";
   context: ErrorContext;
   action: (code: string) => Promise<void>;
   after: () => void;
 }) {
   success.value = "";
-  Object.assign(stepUp, { danger: false, ...opts, open: true });
+  Object.assign(stepUp, { danger: false, mode: "code", ...opts, open: true });
 }
 
 async function onStepUpDone() {
@@ -128,17 +132,26 @@ const addOpen = ref(false);
 const draftName = ref("");
 const draftError = ref("");
 
+/** Outside the central's network; `reachReady` once the address it needs is there. */
+const remote = ref(false);
+const reachReady = ref(true);
+
+/** The name follows the chosen environment until the user writes one. */
+const nameTyped = ref(false);
+
 function openAdd(name = "") {
   draftName.value = name;
+  nameTyped.value = name !== "";
   draftError.value = "";
-  method.value = "command";
+  remote.value = false;
+  method.value = "portainer";
   envError.value = "";
   addOpen.value = true;
   void loadInstances();
 }
 
 // Installation through Portainer: instance → environment (supported type, up, not a node yet).
-const method = ref<"command" | "portainer">("command");
+const method = ref<"command" | "portainer">("portainer");
 const instances = ref<PortainerInstance[]>([]);
 const instanceId = ref("");
 const environments = ref<PortainerEnvironment[]>([]);
@@ -154,7 +167,10 @@ async function loadInstances() {
     // Without instances the Portainer option stays disabled and points to Settings.
     instances.value = [];
   }
-  if (!instances.value.some((i) => i.id === instanceId.value)) instanceId.value = instances.value[0]?.id ?? "";
+  const chosen = instanceId.value;
+  if (!instances.value.some((i) => i.id === chosen)) instanceId.value = instances.value[0]?.id ?? "";
+  if (instances.value.length === 0) method.value = "command";
+  else if (instanceId.value === chosen) void loadEnvironments(chosen); // a new choice loads its own
 }
 
 async function loadEnvironments(id: string) {
@@ -175,8 +191,28 @@ async function loadEnvironments(id: string) {
   }
 }
 
+// An Edge Agent is there because Portainer cannot reach that machine: it is most likely outside.
+watch(endpointId, (id) => {
+  const env = environments.value.find((e) => String(e.id) === id);
+  if (env) remote.value = env.type === EDGE_ENVIRONMENT;
+});
+
 watch([instanceId, method], ([id, how]) => {
   if (how === "portainer") void loadEnvironments(id);
+});
+
+function freeName(wanted: string): string {
+  const base = wanted.trim().slice(0, NODE_NAME_MAX);
+  const taken = (name: string) => nodes.value.some((n) => sameNodeName(n.name, name));
+  let name = base;
+  for (let i = 2; taken(name); i++) name = `${base.slice(0, NODE_NAME_MAX - String(i).length - 1)}-${i}`;
+  return name;
+}
+
+watch([endpointId, method], () => {
+  if (nameTyped.value) return;
+  const environment = environments.value.find((e) => String(e.id) === endpointId.value);
+  draftName.value = method.value === "portainer" && environment ? freeName(environment.name) : "";
 });
 
 const instanceOptions = computed(() => instances.value.map((i) => ({ value: i.id, label: i.name })));
@@ -211,9 +247,10 @@ function requestPortainerInstall(name: string, instance: PortainerInstance, envi
   askStepUp({
     summary: t("nodes.confirm.portainer", { name, environment: environment.name, instance: instance.name }),
     confirmLabel: t("nodes.add.install"),
+    mode: "confirm",
     context: "portainerInstall",
     action: async (code) => {
-      await nodesApi.enrollPortainer({ name, instance_id: instance.id, endpoint_id: environment.id }, code);
+      await nodesApi.enrollPortainer({ name, instance_id: instance.id, endpoint_id: environment.id, remote: remote.value }, code);
       knownIds.value = new Set(nodes.value.map((n) => n.id));
       install.value = { name, instance: instance.name, environment: environment.name };
     },
@@ -244,9 +281,10 @@ function requestEnrollment(name: string) {
   askStepUp({
     summary: t("nodes.confirm.enrol", { name }),
     confirmLabel: t("nodes.add.create"),
+    mode: "run",
     context: "createNode",
     action: async (code) => {
-      const answer = await nodesApi.enroll(name, code);
+      const answer = await nodesApi.enroll(name, remote.value, code);
       // The token itself is not kept: the command already carries it.
       const rest = {
         expires_at: answer.expires_at,
@@ -425,7 +463,8 @@ function onTyped(typedName: string) {
             <th scope="row" class="px-4 py-3 font-medium">
               {{ n.name }}
               <span v-if="n.architecture" class="block text-xs font-normal text-muted-foreground">{{ n.architecture }}</span>
-              <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" />
+              <span v-if="n.remote" class="block text-xs font-normal text-muted-foreground" data-testid="node-remote">{{ t("nodes.reach.far") }}</span>
+              <NodeInventoryDetails v-if="n.status !== 'revoked'" :node-id="n.id" :admin="auth.isAdmin" />
             </th>
             <td class="space-y-1.5 px-4 py-3">
               <NodeStatusBadge :state="nodeState(n)" />
@@ -539,30 +578,12 @@ function onTyped(typedName: string) {
     </div>
     <p v-if="loaded && nodes.length > 0" class="text-xs text-muted-foreground">{{ t("nodes.autoRefresh") }}</p>
 
+    <AgentUpdateSettings v-if="loaded && nodes.length > 0" class="max-w-3xl" :admin="auth.isAdmin" />
+
     <UiDialog v-model:open="addOpen" :title="t('nodes.add.title')" :description="t('nodes.add.intro')">
       <form class="space-y-4" novalidate @submit.prevent="submitAdd">
-        <UiInput
-          v-model="draftName"
-          :label="t('nodes.add.name')"
-          :hint="t('nodes.add.nameHint')"
-          :error="draftError"
-          autocomplete="off"
-          spellcheck="false"
-          :maxlength="NODE_NAME_MAX"
-          data-testid="node-name"
-        />
         <fieldset class="space-y-2">
           <legend class="text-sm font-medium">{{ t("nodes.add.method") }}</legend>
-          <label class="flex items-start gap-2 text-sm">
-            <input v-model="method" type="radio" name="method" value="command" class="mt-0.5 size-4 accent-primary" data-testid="method-command" />
-            <span>
-              <span class="flex items-center gap-1.5 font-medium">
-                <Terminal class="size-4" aria-hidden="true" />
-                {{ t("nodes.add.command") }}
-              </span>
-              <span class="block text-muted-foreground">{{ t("nodes.add.commandHint") }}</span>
-            </span>
-          </label>
           <label
             :class="['flex items-start gap-2 text-sm', instances.length === 0 ? 'text-muted-foreground' : '']"
             data-testid="method-portainer"
@@ -583,10 +604,20 @@ function onTyped(typedName: string) {
               <span class="block" :class="instances.length ? 'text-muted-foreground' : ''">{{ t("nodes.add.portainerHint") }}</span>
               <span v-if="instances.length === 0" class="block" data-testid="portainer-none">
                 {{ t("nodes.add.noInstance") }} ·
-                <RouterLink to="/settings" class="text-primary underline" @click="addOpen = false">{{
+                <RouterLink :to="{ name: 'portainer' }" class="text-primary underline" @click="addOpen = false">{{
                   t("nodes.add.toSettings")
                 }}</RouterLink>
               </span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2 text-sm">
+            <input v-model="method" type="radio" name="method" value="command" class="mt-0.5 size-4 accent-primary" data-testid="method-command" />
+            <span>
+              <span class="flex items-center gap-1.5 font-medium">
+                <Terminal class="size-4" aria-hidden="true" />
+                {{ t("nodes.add.command") }}
+              </span>
+              <span class="block text-muted-foreground">{{ t("nodes.add.commandHint") }}</span>
             </span>
           </label>
         </fieldset>
@@ -607,9 +638,21 @@ function onTyped(typedName: string) {
           />
           <p v-if="envError" role="alert" class="text-sm text-danger">{{ envError }}</p>
         </div>
+        <UiInput
+          v-model="draftName"
+          @input="nameTyped = true"
+          :label="t('nodes.add.name')"
+          :hint="t('nodes.add.nameHint')"
+          :error="draftError"
+          autocomplete="off"
+          spellcheck="false"
+          :maxlength="NODE_NAME_MAX"
+          data-testid="node-name"
+        />
+        <NodeReach v-if="addOpen" v-model="remote" v-model:ready="reachReady" />
         <div class="flex justify-end gap-2">
           <UiButton variant="secondary" @click="addOpen = false">{{ t("common.cancel") }}</UiButton>
-          <UiButton type="submit" data-testid="node-add-submit">{{ t("common.continue") }}</UiButton>
+          <UiButton type="submit" :disabled="!reachReady" data-testid="node-add-submit">{{ t(method === "portainer" ? "common.continue" : "nodes.add.create") }}</UiButton>
         </div>
       </form>
     </UiDialog>
@@ -697,6 +740,7 @@ function onTyped(typedName: string) {
 
     <StepUpDialog
       v-model:open="stepUp.open"
+      :mode="stepUp.mode"
       :summary="stepUp.summary"
       :action="stepUp.action"
       :confirm-label="stepUp.confirmLabel"

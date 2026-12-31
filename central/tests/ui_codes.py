@@ -269,6 +269,7 @@ API_AREAS = {
     "api/recovery.py": "recovery",
     "recovery/": "recovery",
     "api/nodes.py": "nodes",
+    "api/node_settings.py": "nodes",
     "nodes/": "nodes",
     "api/portainer.py": "portainer",
     "api/portainer_backups.py": "portainer",

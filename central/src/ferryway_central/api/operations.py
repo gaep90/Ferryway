@@ -16,7 +16,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ferryway_central import audit
@@ -34,7 +34,13 @@ from ferryway_central.auth.deps import (
 from ferryway_central.backup import model as m
 from ferryway_central.backup.service import BackupRefusedError, BackupService
 from ferryway_central.db.models import Node, Operation, OperationStatus, Stack, User
-from ferryway_central.db.models_operations import BackupCopy, OperationLog, OperationStep
+from ferryway_central.db.models_operations import (
+    BackupCopy,
+    CopyKind,
+    OperationLog,
+    OperationStep,
+)
+from ferryway_central.db.models_schedules import ScheduleRunItem
 from ferryway_central.deps import get_runtime
 from ferryway_central.moves import service as moves
 from ferryway_central.restores.model import TYPE_TEST
@@ -198,6 +204,7 @@ async def list_operations(
     type: Annotated[str | None, Query(max_length=32)] = None,
     stack_id: UUID | None = None,
     node_id: UUID | None = None,
+    manual: bool | None = None,
     cursor: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> OperationPage:
@@ -216,6 +223,19 @@ async def list_operations(
         query = query.where(Operation.stack_id == stack_id)
     if node_id is not None:
         query = query.where(Operation.node_id == node_id)
+    if manual is not None:
+        # A backup of one stack started by hand; the ones of a schedule run by hand stay with it.
+        by_hand = and_(
+            Operation.type == "backup",
+            Operation.copy_kind.is_not_distinct_from(CopyKind.MANUAL.value),
+            ~exists().where(
+                or_(
+                    ScheduleRunItem.operation_id == Operation.id,
+                    ScheduleRunItem.first_operation_id == Operation.id,
+                )
+            ),
+        )
+        query = query.where(by_hand if manual else not_(by_hand))
     if cursor is not None:
         query = query.where(Operation.id < cursor)
     rows = list((await db.execute(query)).all())

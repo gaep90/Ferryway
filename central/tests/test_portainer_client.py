@@ -25,6 +25,7 @@ from ferryway_central.portainer.client import (
     PortainerClient,
     PortainerError,
     check_url,
+    find_address,
     presented_certificate,
     split_image,
     strip_userinfo,
@@ -34,6 +35,7 @@ from tests.fake_portainer import (
     EDGE_KEY_PLANTED,
     GIT_2_39,
     FakePortainer,
+    endpoint,
     stack_record,
 )
 from tests.secrets_fixtures import GIT_SECRET, PORTAINER_KEY
@@ -54,12 +56,34 @@ async def test_environments_read_only_known_fields(version: str) -> None:
     assert [(e.id, e.type, e.supported) for e in envs] == [
         (1, 1, True),
         (2, 2, True),
-        (3, 4, False),
+        (3, 4, True),
         (4, 7, False),
     ]
+    assert envs[2].status == 2, "an Edge Agent without heartbeat is down"
     assert envs[1].agent_version == version
     text = repr(envs)
     assert EDGE_KEY_PLANTED not in text and AZURE_PLANTED not in text
+
+
+async def test_edge_agent_waits_for_its_tunnel_and_async_mode_is_refused() -> None:
+    fake = FakePortainer.with_node()
+    fake.endpoints = [endpoint(3, "edge", 4), endpoint(5, "edge-async", 4)]
+    fake.endpoints[1]["Edge"] = {"AsyncMode": True}
+    fake.engine_ids = {}
+    async with client(fake) as c:
+        edge, asynchronous = await c.environments()
+        assert edge.supported and edge.status == 1 and not asynchronous.supported
+
+        async def tunnel() -> None:
+            await asyncio.sleep(0.2)
+            fake.engine_ids = {3: "EDGE:ENGINE"}
+
+        opening = asyncio.create_task(tunnel())
+        assert await c.engine_of(edge) == "EDGE:ENGINE"
+        await opening
+        fake.engine_ids = {}
+        with pytest.raises(PortainerError):
+            await c.engine_of(edge)
 
 
 async def test_wrong_key_and_unreachable() -> None:
@@ -404,6 +428,46 @@ async def test_presented_certificate(tls: tuple[str, str, TlsServer, Path]) -> N
     assert "localhost" in info.san and "0.0.0.0" in info.san  # noqa: S104
     assert len(info.sha256) == 64
     assert seen.requests == []
+
+
+async def test_find_address_tries_https_first(tls: tuple[str, str, TlsServer, Path]) -> None:
+    pem, _other, seen, _ = tls
+    found = await find_address(f"127.0.0.1:{seen.port}")
+    assert found.url == f"https://127.0.0.1:{seen.port}"
+    # A certificate no public authority signed is shown for the administrator to compare.
+    assert found.certificate is not None and found.certificate.pem.strip() == pem.strip()
+    assert seen.requests == []
+
+
+async def test_find_address_falls_back_to_http_and_sends_no_key() -> None:
+    got: list[bytes] = []
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        data = await reader.read(4096)
+        got.append(data)
+        if data.startswith(b"GET "):
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+            await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    async with server:
+        found = await find_address(f" 127.0.0.1:{port}/ ")
+    assert (found.url, found.certificate) == (f"http://127.0.0.1:{port}", None)
+    assert b"api-key" not in b"".join(got).lower()
+
+    # Nothing listens there any more.
+    with pytest.raises(PortainerError) as err:
+        await find_address(f"127.0.0.1:{port}")
+    assert err.value.code == "unreachable"
+
+
+@pytest.mark.parametrize("address", ["", "user:pw@portainer.example.test", "ftp://x.example.test"])
+async def test_find_address_refuses_what_is_no_address(address: str) -> None:
+    with pytest.raises(PortainerError) as err:
+        await find_address(address)
+    assert err.value.code == "url_invalid"
 
 
 # --- configuration backup ------------------------------------------------------------------------

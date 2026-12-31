@@ -231,6 +231,27 @@ watch(stepUpOpen, (isOpen) => {
         data-testid="dest-path"
       />
 
+      <template v-if="form.kind === 'nfs'">
+        <UiInput v-model="form.host" :label="t('destinations.form.host')" :error="errs.host" spellcheck="false" data-testid="dest-host" />
+        <UiInput
+          v-model="form.exportPath"
+          :label="t('destinations.form.export')"
+          :hint="t('destinations.form.exportHint')"
+          :error="errs.exportPath"
+          mono
+          spellcheck="false"
+          data-testid="dest-export"
+        />
+        <details class="text-sm" :open="Boolean(form.uid || form.gid)">
+          <summary class="cursor-pointer font-medium">{{ t("destinations.form.nfsAdvanced") }}</summary>
+          <div class="mt-2 grid gap-3 sm:grid-cols-2">
+            <UiInput v-model="form.uid" :label="t('destinations.form.uid')" inputmode="numeric" data-testid="dest-uid" />
+            <UiInput v-model="form.gid" :label="t('destinations.form.gid')" inputmode="numeric" data-testid="dest-gid" />
+          </div>
+          <p class="mt-1 text-muted-foreground">{{ t("destinations.form.uidHint") }}</p>
+        </details>
+      </template>
+
       <template v-if="remoteKind">
         <div class="grid gap-3 sm:grid-cols-[1fr_8rem]">
           <UiInput v-model="form.host" :label="t('destinations.form.host')" :error="errs.host" spellcheck="false" data-testid="dest-host" />
@@ -383,6 +404,7 @@ watch(stepUpOpen, (isOpen) => {
         </UiButton>
         <p v-if="testing" role="status" class="text-sm text-muted-foreground">{{ t("destinations.test.running") }}</p>
         <TestSteps v-if="testResult" :result="testResult" />
+        <p v-if="form.kind === 'nfs' && testResult && !testResult.ok" class="text-sm" data-testid="dest-nfs-help">{{ t("destinations.test.nfsHelp") }}</p>
         <div
           v-if="presentedKey"
           class="space-y-2 rounded-lg border border-border p-3 text-sm"
@@ -412,5 +434,5 @@ watch(stepUpOpen, (isOpen) => {
     </form>
   </UiDialog>
 
-  <StepUpDialog v-model:open="stepUpOpen" :summary="summary" :action="save" :confirm-label="t('destinations.form.save')" />
+  <StepUpDialog v-model:open="stepUpOpen" mode="run" :summary="summary" :action="save" :confirm-label="t('destinations.form.save')" />
 </template>

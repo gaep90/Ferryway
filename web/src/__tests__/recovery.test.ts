@@ -1,7 +1,7 @@
 import { flushPromises, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "@/stores/auth";
-import SettingsView from "@/views/SettingsView.vue";
+import ProtectionView from "@/views/ProtectionView.vue";
 import SetupView from "@/views/SetupView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
 
@@ -203,7 +203,7 @@ const COPY_STATE = {
 };
 
 async function mountSettings(user: typeof ADMIN | typeof OBSERVER, locale: "en" | "it" = "en") {
-  const ctx = await mountApp(SettingsView, { path: "/settings", locale });
+  const ctx = await mountApp(ProtectionView, { path: "/protection", locale });
   useAuthStore().setUser(user);
   await flushPromises();
   return ctx;

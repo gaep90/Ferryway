@@ -1,7 +1,6 @@
 """Constants and small helpers shared by the backup modules: types, steps, states, the
 mapping of agent outcomes and failures, the safe result summary."""
 
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -52,8 +51,6 @@ PURGE_EVERY = timedelta(hours=1)
 HOT_LIMIT = timedelta(hours=24)
 """Longest first pass, with the stack running (owner decision of 23 Dec: every backup reads the
 data once before the stop). The downtime limit counts only from the stop."""
-SPEED_SAMPLES = 20
-"""Latest first passes of a node whose speed is averaged."""
 FULL_CHECK_REASONS = frozenset({"first_copy", "option", "hidden_change", "check_failed"})
 """Why the node read every file again while the stack was stopped."""
 MAX_LOG_LINES = 10_000
@@ -139,17 +136,6 @@ def data_added(br: pb.BackupResult) -> int:
     return int(br.summary.data_added + br.hot_summary.data_added)
 
 
-def measured_speed(results: Iterable[dict[str, Any] | None]) -> float | None:
-    """Bytes per second of the first passes in these operation results; None without one."""
-    size = seconds = 0.0
-    for result in results:
-        hot = (result or {}).get("hot") or {}
-        if hot.get("total_bytes_processed") and hot.get("total_duration_s"):
-            size += hot["total_bytes_processed"]
-            seconds += hot["total_duration_s"]
-    return size / seconds if seconds else None
-
-
 def result_summary(outcome: int, detail: str, br: pb.BackupResult | None) -> dict[str, Any]:
     """The safe summary of an agent result stored on the operation and shown by the API:
     names, codes, counts and times only (the agent never sends secrets in a result; text is
@@ -193,6 +179,8 @@ def result_summary(outcome: int, detail: str, br: pb.BackupResult | None) -> dic
                 for c in list(br.containers)[:200]
             ],
             "warnings": [clean_text(w, 64) for w in list(br.warnings)[:50]],
+            "expected_downtime_s": br.expected_downtime_s or None,
+            "expected_bytes": br.expected_bytes or None,
         }
     )
     return out

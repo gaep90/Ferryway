@@ -29,7 +29,7 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ferryway_central import audit, settings_store
+from ferryway_central import audit
 from ferryway_central.backup import locks
 from ferryway_central.backup import model as bm
 from ferryway_central.backup.storage import StorageError
@@ -74,6 +74,7 @@ from ferryway_central.migration import copies as mc
 from ferryway_central.migration import model as m
 from ferryway_central.migration import plan as mp
 from ferryway_central.migration.alerting import MigrationRef
+from ferryway_central.nodes import address
 from ferryway_central.portainer import updates
 from ferryway_central.portainer.client import NO_ANSWER, version_supported
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
@@ -340,17 +341,6 @@ class MigrationService(ChildLifecycle):
         except Exception:
             return False
         return await self._wait_op(op_id, wait) == OperationStatus.SUCCEEDED.value
-
-    async def _repository_url(self, db: AsyncSession, repo: Repository, *, rest: bool) -> str:
-        host = await settings_store.get(db, settings_store.AGENT_HOST)
-        port = await settings_store.get(db, settings_store.AGENT_PORT)
-        authority = host or "localhost"
-        if ":" in authority and not authority.startswith("["):
-            authority = f"[{authority}]"
-        if port and port != 443:
-            authority = f"{authority}:{port}"
-        url = f"https://{authority}/repo/{repo.destination_id}/{repo.id}/"
-        return f"rest:{url}" if rest else url
 
     async def _ref(
         self, db: AsyncSession, mig: StackMigration, node_id: UUID | None
@@ -4417,7 +4407,8 @@ class MigrationService(ChildLifecycle):
         async def repository() -> pb.RestoreRepository:
             assert repo is not None and keys is not None
             return pb.RestoreRepository(
-                url=await self._repository_url(db, repo, rest=True),
+                url="rest:"
+                + await address.repository_url(db, op.node_id, repo.destination_id, repo.id),
                 password=keys.repository_password(repo.id),
             )
 
@@ -4491,13 +4482,16 @@ class MigrationService(ChildLifecycle):
                         volumes=[str(v) for v in params.get("volumes") or []],
                         binds=[str(b) for b in params.get("binds") or []],
                         containers=[str(c) for c in params.get("containers") or []],
-                        repository_url=await self._repository_url(db, repo, rest=False),
+                        repository_url=await address.repository_url(
+                            db, op.node_id, repo.destination_id, repo.id
+                        ),
                         repository_password=keys.repository_password(repo.id),
                         parent_snapshot_id=str(params.get("parent_snapshot_id") or ""),
                         downtime_limit_s=int(params.get("downtime_limit_s") or 0),
                         health_timeout_s=int(params.get("health_timeout_s") or 0),
                         # Why is the central's to say: the node reports "option".
                         full_check=params.get("full_check") not in (None, "first_copy"),
+                        limit_upload_kib=await address.upload_limit_kib(db, op.node_id),
                     ),
                     mode=pb.MIGRATION_COPY_MODE_FINAL
                     if params.get("mode") == "final"

@@ -40,6 +40,10 @@ func HelperMain(args []string, stdin io.Reader, stderr io.Writer, runDir string,
 	if exec == nil {
 		exec = syscall.Exec
 	}
+	if len(args) == 2 && args[0] == measureCommand {
+		_, _ = io.Copy(io.Discard, io.LimitReader(stdin, maxHelperInput))
+		return measureMain(args[1], os.Stdout)
+	}
 	if len(args) < 1 || !filepath.IsAbs(args[0]) {
 		fmt.Fprintln(stderr, "backup-helper: usage: backup-helper <restic path> <restic arguments>")
 		return 2

@@ -6,7 +6,7 @@ import { messages } from "@/i18n";
 import { parseCounts, reasonMessage } from "@/lib/maintenance";
 import { useAuthStore } from "@/stores/auth";
 import DestinationsView from "@/views/DestinationsView.vue";
-import SettingsView from "@/views/SettingsView.vue";
+import ProtectionView from "@/views/ProtectionView.vue";
 import OperationView from "@/views/OperationView.vue";
 import StackDetailView from "@/views/StackDetailView.vue";
 import { ADMIN, mockApi, mountApp, OBSERVER } from "./helpers";
@@ -342,7 +342,7 @@ describe("settings: maintenance", () => {
       "PUT /maintenance/window": { body: { ...STATE, window: { ...STATE.window, weekday: 2, at: "03:15" } } },
       "POST /maintenance/run": { status: 409, body: { detail: "running", code: "pass_running" } },
     });
-    const { wrapper: w } = await mountApp(SettingsView, { path: "/settings" });
+    const { wrapper: w } = await mountApp(ProtectionView, { path: "/protection" });
     useAuthStore().setUser(ADMIN);
     await flushPromises();
     const panel = w.get('[data-testid="maintenance-settings"]');

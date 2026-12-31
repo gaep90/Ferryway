@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -231,7 +232,11 @@ func (e *Executor) backupArgs(r *run, kind string) []string {
 	if r.mig != nil {
 		tags = append(tags, r.mig.extraTags()...)
 	}
-	return []string{"backup", "--json", "--host", node, "--tag", strings.Join(tags, ",")}
+	args := []string{"backup", "--json", "--host", node, "--tag", strings.Join(tags, ",")}
+	if n := r.p.GetLimitUploadKib(); n > 0 {
+		args = append(args, "--limit-upload", strconv.FormatUint(uint64(n), 10))
+	}
+	return args
 }
 
 // pass is how one restic backup ended.

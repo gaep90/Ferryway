@@ -9,7 +9,7 @@ import UiAlert from "@/components/ui/UiAlert.vue";
 import UiSwitch from "@/components/ui/UiSwitch.vue";
 import { errorKey } from "@/lib/errors";
 
-/** Settings → Agent updates (phase 3). Observers read; admins change, with a code. */
+/** Settings → Agent updates (phase 3). Observers read; admins change. */
 defineProps<{ admin: boolean }>();
 const { t } = useI18n();
 
@@ -73,6 +73,7 @@ async function save(code: string) {
     </template>
     <StepUpDialog
       v-model:open="asking"
+      mode="run"
       :summary="t(wanted ? 'nodes.update.settings.summaryOn' : 'nodes.update.settings.summaryOff')"
       :action="save"
       :confirm-label="t('nodes.update.settings.confirm')"

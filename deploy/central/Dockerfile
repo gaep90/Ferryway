@@ -4,6 +4,8 @@
 # Base images match the ./dev toolchain images.
 ARG PYTHON_IMAGE=python:3.13-slim
 ARG NODE_IMAGE=node:24-alpine
+# Same Debian release as PYTHON_IMAGE: the NFS helper uses its C library.
+ARG GO_IMAGE=golang:1.27-trixie
 
 # --- web interface ------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS web
@@ -33,6 +35,26 @@ RUN uv sync --frozen --no-install-project
 COPY central/src ./src
 RUN uv sync --frozen --no-editable
 
+# --- NFS helper (tools/nfs) --------------------------------------------------------------------
+FROM ${GO_IMAGE} AS nfs
+# Only the static library is left, so nothing has to be installed in the final image.
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends libnfs-dev >/dev/null \
+ && rm /usr/lib/*/libnfs.so
+WORKDIR /src/tools/nfs
+COPY tools/nfs/go.mod tools/nfs/go.sum ./
+RUN go mod download
+COPY tools/nfs/ ./
+RUN go vet . && go build -trimpath -ldflags "-s -w" -o /out/ferryway-nfs . \
+ && install -D -m 0644 /usr/share/doc/libnfs-dev/copyright /out/licenses/libnfs/copyright \
+ && cp /usr/share/common-licenses/LGPL-2.1 /out/licenses/libnfs/ \
+ && dpkg-query -W -f '${source:Package} ${Version}\n' libnfs-dev > /out/licenses/libnfs/VERSION \
+ && install -D -m 0644 "$(go env GOROOT)/LICENSE" /out/licenses/go/std/LICENSE \
+ && go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}@{{.Version}} {{.Dir}}{{end}}{{end}}' . \
+      | sort -u | while read -r mod dir; do \
+        install -D -m 0644 "$dir/LICENSE" "/out/licenses/go/$mod/LICENSE" || exit 1; \
+      done
+
 # --- runtime -------------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE}
 # Time zone data for the IANA zones used by schedules (Debian package tzdata, part of the
@@ -43,12 +65,16 @@ RUN test -f /usr/share/zoneinfo/Europe/Rome \
       --shell /usr/sbin/nologin ferryway \
  && install -d -o 10001 -g 10001 -m 0700 /data \
  && install -d -o 10001 -g 10001 -m 0755 /run/ferryway/rclone \
- && install -d -o 10001 -g 10001 -m 0700 /cache/restic
+ && install -d -o 10001 -g 10001 -m 0700 /cache/restic \
+ && install -d -o 10001 -g 10001 -m 0700 /srv/ferryway-backup
 # restic and rclone (versions fixed for phase 1, owner decision of 10 Dec), copied from their
 # official images at the paths used by the stage 5 checks. rclone serves each destination
 # (append-only) and is spawned by restic for the central's own maintenance.
 COPY --from=restic/restic:0.20.0 /usr/bin/restic /usr/bin/restic
 COPY --from=rclone/rclone:1.76.1 /usr/local/bin/rclone /usr/local/bin/rclone
+# NFS destinations: rclone starts it in place of ssh.
+COPY --from=nfs /out/ferryway-nfs /usr/bin/ferryway-nfs
+COPY --from=nfs /out/licenses /usr/share/doc/ferryway/third-party
 COPY --from=build /opt/ferryway/venv /opt/ferryway/venv
 COPY --from=web /src/web/dist /opt/ferryway/web
 # Licences (stage 12 design item 18): Ferryway's, the notices file, the texts of the programs
@@ -83,6 +109,7 @@ USER 10001:10001
 # /run/ferryway/rclone: unix sockets of the rclone processes, shared with the internal proxy.
 # /cache/restic: restic's cache for maintenance. Both are volumes in compose.yaml; the
 # directories exist here so that a new named volume starts with the right owner.
+# /srv/ferryway-backup: the same for a volume used as a local destination (docs/install.md).
 VOLUME /data
 # Only the web interface: 8081 (agent endpoints) must never be published (it is meant for the
 # internal proxy alone, see compose.yaml), so it is not declared here and "docker run -P"

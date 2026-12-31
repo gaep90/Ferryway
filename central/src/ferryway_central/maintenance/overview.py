@@ -23,29 +23,29 @@ async def overview_counts(db: AsyncSession, now: datetime | None = None) -> dict
     - repositories to verify (``check_failed``) and catalog repositories whose last check found
       errors;
     - repositories in use (initialised, destination enabled) not checked for 14 days (never
-      checked included);
+      checked: since they were created);
     - repositories whose last prune failed;
     - unknown snapshots not acknowledged, removed or gone."""
     now = now or utcnow()
     states = {s.target: s for s in await db.scalars(select(RepositoryCheckState))}
     repos = list(
         await db.execute(
-            select(Repository.id, Repository.status)
+            select(Repository.id, Repository.status, Repository.created_at)
             .join(Destination, Destination.id == Repository.destination_id)
             .where(Destination.enabled.is_(True), Repository.restic_id.is_not(None))
         )
     )
-    to_verify = sum(1 for _id, status in repos if status == RepositoryStatus.CHECK_FAILED.value)
+    to_verify = sum(1 for _, status, _at in repos if status == RepositoryStatus.CHECK_FAILED.value)
     to_verify += sum(
         1
         for target, s in states.items()
         if target.startswith("catalog:") and s.last_check_outcome == CheckOutcome.ERRORS.value
     )
     not_checked = 0
-    for repository_id, _status in repos:
+    for repository_id, _status, created_at in repos:
         state = states.get(f"repository:{repository_id}")
-        last = state.last_check_at if state else None
-        if last is None or now - last > NOT_CHECKED_AFTER:
+        last = (state.last_check_at if state else None) or created_at
+        if now - last > NOT_CHECKED_AFTER:
             not_checked += 1
     prune_failed = sum(
         1 for s in states.values() if s.last_prune_outcome == PruneOutcome.FAILED.value
