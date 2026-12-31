@@ -26,7 +26,11 @@ together on the owner's go; the list is in the changelog under 0.4.0.
   restic, OIDC, data, agent, real Docker (restore, migration, across versions), upgrade from 0.3.0,
   agent update, nodes outside the network, complete end to end (80 minutes). On SQLite two tests
   that counted the alert types failed in the complete run; corrected and passed on their own.
-- Owner's go of 31 Dec: merged into `main`, comes out as 0.4.0.
+- Owner's go of 31 Dec: merged into `main`, came out as 0.4.0.
+- **0.4.0 is out (31 Dec):** CI green on 7559afc, tag `v0.4.0`, images for amd64 and arm64. On amd64 the
+  published images were started and an empty 0.3.0 installation was upgraded with the compose file
+  of the first instance; arm64 only built. Next: the owner updates the instance; then nginx on 443,
+  a real NAS, a real edge node.
 
 ## Phase 3 (from 28 Dec), goes to main as 0.3.0 (30 Dec)
 - Owner's go of 28 Dec: phase 3 in a separate branch, offline. `main` stays on 0.2.0.
