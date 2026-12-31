@@ -106,7 +106,7 @@ guide uses; both name the project `ferryway` and use the same volumes. Choose th
 `latest`, so that an upgrade is always your decision:
 
 ```sh
-export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.4.0
+export FERRYWAY_CENTRAL_IMAGE=ghcr.io/gaep90/ferryway-central:0.4.1
 docker compose -f deploy/central/compose.yaml pull
 docker compose -f deploy/central/compose.yaml up -d --no-build
 ```

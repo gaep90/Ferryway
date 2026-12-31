@@ -13,7 +13,13 @@ Last updated: 2026-12-31
 - **Green with a real Portainer 2.45** (`FW_E2E_PART=routes`): `pull_policy: always`, image missing on
   the new node and its registry stopped. That run found that the stack's own network was not
   prepared; corrected, with a test.
-- Not tried: Portainer 2.39 with this route, the owner's own stack. Complete suites still to run.
+- **Complete suites** (31 Dec): web 605, agent, migration with real Docker, central 2018 on PostgreSQL
+  with the real restic, complete end to end: green. On SQLite 2019 passed and one failed
+  (`test_repositories_unknown_snapshots_and_passes`): the log shows the maintenance pass ending well
+  just after the test's 10 seconds, behind writes that took 2.8 and 3.6 s on a slow disk. It passes on
+  its own; test and wait left as they are.
+- Not tried: Portainer 2.39 with this route, the owner's own stack.
+- 0.4.1 is prepared, not pushed: it waits for the owner's go.
 
 ## Corrections from the first instance (30 Dec), go to main as 0.4.0 (31 Dec)
 The owner's first instance runs 0.3.0 with real stacks. 26 corrections were collected and developed
