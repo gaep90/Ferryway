@@ -1,8 +1,8 @@
 # Ferryway – status
 
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 
-## A migration does not download images (31 Dec), for 0.4.1, not released
+## A migration does not download images (31 Dec), out as 0.4.1 (1 Jan)
 - From the first instance: a switch failed because Portainer's start downloaded a private image
   again. Owner: a migration is a move, with the same local images and everything the same; other
   behaviours are options.
@@ -21,7 +21,9 @@ Last updated: 2026-12-31
 - Browser test and upgrade from 0.4.0 green (the database does not change; the upgrade test now
   expects a copy of it only when it does).
 - Not tried: Portainer 2.39 with this route, the owner's own stack.
-- 0.4.1 is prepared, not pushed: it waits for the owner's go.
+- **0.4.1 is out (1 Jan)**, on the owner's go: CI green on 8c0c499, tag `v0.4.1`, images for amd64 and
+  arm64. On amd64 the published central was started with the compose file of the root; arm64 only
+  built. Next: the owner updates the instance and its agents, and migrates again.
 
 ## Corrections from the first instance (30 Dec), go to main as 0.4.0 (31 Dec)
 The owner's first instance runs 0.3.0 with real stacks. 26 corrections were collected and developed
