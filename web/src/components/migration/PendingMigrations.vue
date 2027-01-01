@@ -35,7 +35,7 @@ const state = (m: OverviewMigration) => t(`migration.states.${m.state}`);
       <h3 class="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{{ t(`overview.migrations.${g.key}`) }}</h3>
       <ul class="mt-1 space-y-1.5">
         <li v-for="m in g.items" :key="m.id" class="flex items-start gap-2">
-          <component :is="g.icon" :class="['mt-0.5 size-4 shrink-0', g.tone]" aria-hidden="true" />
+          <component :is="g.icon" :class="['mt-0.5 size-4 shrink-0', g.tone, g.key === 'running' ? 'animate-spin motion-reduce:animate-none' : '']" aria-hidden="true" />
           <span class="min-w-0">
             <RouterLink :to="{ name: 'migration', params: { id: m.id } }" class="font-medium text-primary break-words hover:underline" :data-testid="`overview-migration-${m.id}`">
               {{ m.stack_name }}

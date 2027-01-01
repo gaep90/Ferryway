@@ -2,6 +2,15 @@
 
 All notable changes are listed here. Versions follow major.minor.patch.
 
+## 0.4.1
+
+- **Fixed:** the icon of "Running" did not turn.
+- Migration: clearer notices about networks that get other internal addresses.
+- **Fixed:** a migration downloaded images again on the new node, and failed when the registry denied
+  access. It is a move: all the images are copied from the old node, also with `pull_policy: always`.
+  Downloading them from the registry is now a choice made with the arrival node.
+- When Portainer cannot download an image, the migration page says so.
+
 ## 0.4.0
 
 Mostly corrections and simplifications from the first real installation.

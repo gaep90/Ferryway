@@ -165,6 +165,7 @@ FAILURE_REASONS = frozenset(
         "address_in_use",
         "address_probe_failed",
         "recreate_failed",
+        "portainer_no_image",
         "portainer_unavailable",
         "portainer_ambiguous",
         "portainer_stack_changed",

@@ -17,7 +17,7 @@ name: ferryway
 
 services:
   app:
-    image: ghcr.io/gaep90/ferryway-central:0.4.0
+    image: ghcr.io/gaep90/ferryway-central:0.4.1
     restart: unless-stopped
     stop_grace_period: 30s
     user: "10001:10001"

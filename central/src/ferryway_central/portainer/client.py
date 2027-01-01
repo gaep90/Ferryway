@@ -42,6 +42,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import re
 import ssl
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
@@ -78,6 +79,14 @@ STATUS_DOWN = 2
 STACK_TYPE_COMPOSE = 2
 SUPPORTED_VERSIONS = ("2.39.", "2.45.")
 """Versions checked in stage 4; others work with a warning."""
+
+
+_NO_IMAGE = re.compile(
+    r"error from registry|pull access denied|manifest unknown|manifest for .{1,300} not found"
+    r"|no basic auth credentials|failed to resolve reference|toomanyrequests",
+    re.IGNORECASE,
+)
+"""What Docker says when it cannot download an image, in Portainer's ``details``."""
 
 
 class PortainerError(Exception):
@@ -734,7 +743,8 @@ class PortainerClient:
         body counts as its answer; what a proxy says does not.
 
         ``started``; ``refused`` (4xx: its checks said no, nothing was run); ``failed`` (the
-        ``compose up`` failed, containers may be left); ``not_sent``; ``unclear``."""
+        ``compose up`` failed, containers may be left); ``no_image`` (the same, because an image
+        could not be downloaded); ``not_sent``; ``unclear``. The answer's text goes nowhere."""
         try:
             response = await self._http.request(
                 "POST",
@@ -754,7 +764,9 @@ class PortainerClient:
             return "unclear"
         if not isinstance(data, dict) or not {"message", "details"} <= data.keys():
             return "unclear"
-        return "refused" if 400 <= response.status_code < 500 else "failed"
+        if 400 <= response.status_code < 500:
+            return "refused"
+        return "no_image" if _NO_IMAGE.search(str(data["details"])) else "failed"
 
     async def edge_stack_file(self, stack_id: int, project: str) -> str:
         """The Compose file of the Edge Stack that runs as ``project`` (``edge_<name>``)."""

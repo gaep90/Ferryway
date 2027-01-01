@@ -610,6 +610,10 @@ const badge = computed(() => {
         <summary class="cursor-pointer py-1 font-medium">{{ t("migration.checksOk", { n: greenViews.length }) }}</summary>
         <CheckList :accepted="[]" class="mt-2" :rows="greenViews" readonly :level-labels="levelLabels" testid="migration-checks-green">
           <template #control="{ row }">
+            <LocalImages
+              v-if="rowById.get(row.id)?.check === 'images' && rowById.get(row.id)?.outcome === 'copy'"
+              :items="imageItems(rowById.get(row.id)!)"
+            />
             <template v-if="can?.edit_choices">
               <template v-for="n in chosenNetworks(row.id)" :key="n">
                 <p v-if="alreadyCreated(n)" class="text-xs text-muted-foreground" :data-testid="`macvlan-created-${n}`">{{ t("migration.macvlanCreated", { network: n, to }) }}</p>

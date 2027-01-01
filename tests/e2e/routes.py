@@ -15,7 +15,8 @@ hand. Then:
   F, the record back on its environment, the updates put back and working there.
 - R4: the switch. Same Portainer id, Git link, webhook, access rule and values, identical data.
 - "Back to the old node" with the data written on node G, then once more to the confirmation: a
-  push redeploys on node G only.
+  push redeploys on node G only. The first moves download the image from node G's registry; this
+  one finds it stopped and the image missing, and copies the image from node F.
 - R3: node G to node H (Docker only): the agent recreates it and writes no Compose file. While
   it waits for the confirmation a push, the webhook and the polling do not start the old stack.
 - ``fw-e2e-rapp``, a second Git stack, is restored on node H: the same proof on its old stack,
@@ -61,7 +62,6 @@ from migration import (
     check_again,
     get,
     precopy,
-    retry,
     row,
     rows,
     switch,
@@ -100,6 +100,7 @@ def git_files(revision: str, port: int | None) -> dict[str, str]:
     """Two Compose files: ``app`` appends a line a second, ``side`` comes from the second."""
     ports = f'\n    ports: ["{port}:80"]' if port else ""
     service = f"""    image: {IMAGE}
+    pull_policy: always
     restart: always
     stop_grace_period: 1s
     labels:
@@ -461,6 +462,8 @@ def check_updates_back(lab: Lab, stack: GitStack, mid: str, node: Node, environm
     ctx = lab.ctx
     wait_for("the updates put back", lambda: updates_state(ctx, mid) == "restored", 60, every=1)
     assert not stack.changed(), f"changed in Portainer: {stack.changed()}"
+    # A push made during the pause may be deployed at once by the polling: Status 3 meanwhile.
+    wait_for("the record settled", lambda: stack.record()["Status"] != 3, 60)
     record = stack.record()
     assert (record["EndpointId"], record["Status"]) == (environment, 1), record["Status"]
     asked = len(lab.git.schemes)
@@ -574,7 +577,8 @@ def check_git_move(lab: Lab, stack: GitStack) -> None:
         targets = ctx.api.call("GET", f"/migrations/targets?stack_id={stack_id}")
         way = {t["node_id"]: t["route"] for t in targets["targets"]}
         assert way[g.id] == "portainer_move" and way[lab.h.id] == "agent", way
-        body = {"stack_id": stack_id, "target_node_id": g.id}
+        # First with the images from the registry: Portainer's own start, which downloads them.
+        body = {"stack_id": stack_id, "target_node_id": g.id, "images_from": "registry"}
         mid = str(ctx.api.call("POST", "/migrations", body)["migration_id"])
         m = wait_state(ctx, mid, ("ready",), 300, stop=("failed", "cancelled"))
         assert rows(m).get("recreate.portainer_move") == "green", rows(m)
@@ -616,9 +620,20 @@ def check_git_move(lab: Lab, stack: GitStack) -> None:
         wait_for("node G cleared", lambda: not ids_of(g.engine, stack.name), 120, every=1)
         wait_state(ctx, mid, ("returned",), 60)
         run_inventory(ctx.api, f.id)
-        mid = str(retry(ctx, mid)["id"])
+        # Then as by default: node G has neither the image nor a registry that gives it, and the
+        # definition asks for a download at every start.
+        g.engine.docker("rmi", "-f", IMAGE)
+        g.engine.docker("stop", "fw-e2e-registry")
+        body = {"stack_id": stack_id, "target_node_id": g.id}
+        mid = str(ctx.api.call("POST", "/migrations", body)["migration_id"])
+        m = wait_state(ctx, mid, ("ready",), 300, stop=("failed", "cancelled"))
+        assert m["choices"]["images_from"] == "old_node", m["choices"]
+        assert rows(m).get("images.copy") == "green", rows(m)
         precopy(ctx, mid)
-        switched(lab, stack, watch, mid)
+        m = switched(lab, stack, watch, mid)
+        assert m["route_reason"] == "insists_on_download", m["route_reason"]
+        log("moved with the old node's image, without a registry, in spite of pull_policy: always")
+        g.engine.docker("start", "fw-e2e-registry")
         in_volume(g.engine, f"{stack.name}_gdata", "echo 'kept' > /v/before-confirm.txt")
         confirm(ctx, mid, stack.name)
         assert not ids_of(f.engine, stack.name), "old containers left on node F"

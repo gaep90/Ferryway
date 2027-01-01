@@ -82,6 +82,15 @@ def versions(ctx: Ctx) -> dict[str, str]:
     return {n["name"]: n["agent_version"] for n in ctx.api.call("GET", "/nodes")}
 
 
+def schema(ctx: Ctx) -> str:
+    """The database revision, read in the central's container."""
+    code = (
+        "import sqlite3; db = sqlite3.connect('file:/data/ferryway.sqlite?mode=ro', uri=True); "
+        "print(db.execute('select version_num from alembic_version').fetchone()[0])"
+    )
+    return sh("docker", "exec", ctx.stack.container("app"), "python", "-c", code).stdout.strip()
+
+
 def good_copy(ctx: Ctx) -> dict[str, Any]:
     op = wait_final(ctx, back_up(ctx, KEY))
     assert op["state"] == "succeeded", (op["state"], op["failure_reason"], op["detail"])
@@ -107,7 +116,7 @@ def test_upgrade(ctx: Ctx, new_central: str, new_agent: str) -> None:
     wait_read_done(ctx.api, ctx.stacks[KEY])
     old_copy = good_copy(ctx)
     vol, bind = volume_tree(c.engine, BAPP_VOLUME), folder_tree(c.engine, BAPP_BIND)
-    before, old = recorded(ctx), versions(ctx)
+    before, old, revision = recorded(ctx), versions(ctx), schema(ctx)
     old_image = ctx.api.call("GET", "/settings/nodes")["agent_image"]
     log(f"old version: agents {old}, one copy, proposed agent image {old_image}")
 
@@ -117,8 +126,11 @@ def test_upgrade(ctx: Ctx, new_central: str, new_agent: str) -> None:
     start_central(ctx)
     wait_nodes_connected(ctx, [c, d])
     assert recorded(ctx) == before, (recorded(ctx), before)
-    saved = sh("docker", "exec", stack.container("app"), "ls", "/data/backups").stdout.split()
-    assert any(f.endswith(".sqlite") for f in saved), saved
+    # The database is copied before its schema changes, and only then.
+    changed = schema(ctx) != revision
+    listed = sh("docker", "exec", stack.container("app"), "ls", "/data/backups", check=changed)
+    saved = listed.stdout.split()
+    assert any(f.endswith(".sqlite") for f in saved) == changed, (revision, saved)
     image = ctx.api.call("GET", "/settings/nodes")["agent_image"]
     assert image != old_image, image
     log(f"central upgraded, all recorded data there, database copy {saved}, agent image {image}")

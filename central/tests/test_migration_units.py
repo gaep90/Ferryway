@@ -7,10 +7,13 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from ferryway_central.db.models_operations import BackupCopy
 from ferryway_central.maintenance import plan as plans
 from ferryway_central.migration import checks as ck
 from ferryway_central.migration import plan as mp
+from ferryway_central.migration import routes
 from ferryway_central.migration.specs import with_parent
 from ferryway_central.protocol.gen.ferryway.agent.v1 import channel_pb2 as pb
 
@@ -97,7 +100,8 @@ def test_images_rows() -> None:
         {"reference": "local/rebuilt:1", "availability": "not_pullable"},
         {"reference": "gone:1", "availability": "not_pullable"},
     ]
-    rows = rows_of({"source": SOURCE, "arrival": arrival(images=images)})
+    chosen = {"choices": {"images_from": "registry"}}  # the owner's other choice
+    rows = rows_of({"source": SOURCE, "arrival": arrival(images=images), **chosen})
     assert rows["images.pullable"]["level"] == "green"
     assert rows["images.copy"]["level"] == "yellow"
     assert rows["images.copy"]["params"]["items"] == [
@@ -111,7 +115,7 @@ def test_images_rows() -> None:
     assert rows["images.unavailable"]["params"]["items"] == ["gone:1"]
     # The tag moved in the registry: copied, not pulled (owner question 28).
     moved = [dict(images[0], registry_digest="sha256:bbb")]
-    rows = rows_of({"source": SOURCE, "arrival": arrival(images=moved)})
+    rows = rows_of({"source": SOURCE, "arrival": arrival(images=moved), **chosen})
     assert rows["images.tag_moved"]["level"] == "yellow"
     # A local tag on the arrival node: in use is red, otherwise yellow (owner question 29).
     present = [{"reference": "local/app:dev", "availability": "not_pullable", "present": True}]
@@ -121,7 +125,12 @@ def test_images_rows() -> None:
         rows_of({"source": SOURCE, "arrival": arrival(images=used)})["images.tag_in_use"]["level"]
         == "red"
     )
-    assert ck.images_to_copy(SOURCE, arrival(images=images)) == ["local/app:dev"]
+    facts = arrival(images=images)
+    assert ck.images_to_copy(SOURCE, facts, from_registry=True) == ["local/app:dev"]
+    # By default the downloadable one is copied too, and there is nothing to accept.
+    web = "registry.example.test/team/web:2.1"
+    assert ck.images_to_copy(SOURCE, facts) == ["local/app:dev", web]
+    assert rows_of({"source": SOURCE, "arrival": facts})["images.copy"]["level"] == "green"
 
 
 def test_an_image_pinned_by_digest_is_never_copied() -> None:
@@ -350,7 +359,11 @@ def test_merge_drops_acceptance_of_changed_rows() -> None:
         return {"reference": ref, "availability": "not_pullable"}
 
     first = ck.build(
-        {"source": {"images": [one]}, "arrival": arrival(images=[state(one["reference"])])}
+        {
+            "source": {"images": [one]},
+            "arrival": arrival(images=[state(one["reference"])]),
+            "choices": {"images_from": "registry"},
+        }
     )
     rows, accepted = ck.merge(None, first, ["images.copy"])
     assert accepted == ["images.copy"] and ck.verdict(rows, accepted) is None
@@ -360,6 +373,7 @@ def test_merge_drops_acceptance_of_changed_rows() -> None:
         {
             "source": {"images": [one, two]},
             "arrival": arrival(images=[state(one["reference"]), state(two["reference"])]),
+            "choices": {"images_from": "registry"},
         }
     )
     changed, accepted = ck.merge(same, second, accepted)
@@ -493,3 +507,57 @@ def test_arrival_stop_flag() -> None:
     held = mp.can_flags("rollback_failed", admin=True, held=True)
     assert held["start_origin"] and not held["arrival_stop"]
     assert not mp.can_flags("rolled_back", admin=True, held=False)["arrival_stop"]
+
+
+def test_a_move_takes_the_old_nodes_images() -> None:
+    """Owner, 31 Dec: the same local images, also when the new node could download them."""
+    ref = "registry.example.test/team/web:2.1"
+    source = {
+        "images": [
+            {
+                "reference": ref,
+                "image_id": "sha256:" + "1" * 64,
+                "repo_digests": ["registry.example.test/team/web@sha256:aaa"],
+                "matches_containers": True,
+            }
+        ]
+    }
+
+    def outcome(**state: Any) -> str:
+        facts = {"images": [{"reference": ref, "availability": "pullable", **state}]}
+        return ck.image_outcomes(source, facts)[ref]
+
+    there = {"present": True, "present_image_id": "sha256:" + "2" * 64}
+    same = ["registry.example.test/team/web@sha256:aaa"]
+    other = ["registry.example.test/team/web@sha256:bbb"]
+    assert outcome(registry_digest="sha256:aaa") == "copy"
+    assert outcome(registry_digest="sha256:bbb") == "copy"
+    # Another image store gives the same image another id: its digest tells.
+    assert outcome(**there, present_repo_digests=same, used_by=["x"]) == "present"
+    assert outcome(**there, present_repo_digests=other) == "tag_exists"
+    assert outcome(**there, present_repo_digests=other, used_by=["x"]) == "tag_in_use"
+    facts = {"images": [{"reference": ref, "availability": "pullable"}]}
+    assert ck.image_outcomes(source, facts, from_registry=True)[ref] == "pullable"
+
+
+@pytest.mark.parametrize(
+    ("line", "forced"),
+    [
+        ("pull_policy: always", True),
+        ('"pull_policy": "daily"', True),
+        ("pull_policy: every_12h # often", True),
+        ("pull_policy: build", True),
+        ("pull_policy: ${POLICY:-missing}", True),
+        ("pull_policy: missing", False),
+        ("pull_policy: 'if_not_present'", False),
+        ("pull_policy: never", False),
+        ("# pull_policy: always", False),
+        ("image: example/pull_policy:always", False),
+    ],
+)
+def test_a_definition_that_insists_on_downloading(line: str, forced: bool) -> None:
+    text = f"services:\n  app:\n    image: example/app:1\n    {line}\n"
+    assert routes.insists({"portainer": {"file": text}}) is forced
+    changed = routes.without_downloads(text)
+    assert (changed != text) is forced
+    assert routes.insists({"portainer": {"file": changed}}) is False

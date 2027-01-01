@@ -1971,20 +1971,22 @@ class MigrationNetworkState(_message.Message):
     def __init__(self, name: _Optional[str] = ..., status: _Optional[_Union[MigrationNetworkStatus, str]] = ..., differences: _Optional[_Iterable[str]] = ..., overlaps_with: _Optional[str] = ..., parent_status: _Optional[_Union[MigrationParentStatus, str]] = ..., parent: _Optional[str] = ..., addresses_probeable: _Optional[bool] = ...) -> None: ...
 
 class MigrationImageState(_message.Message):
-    __slots__ = ("reference", "availability", "registry_digest", "present", "present_image_id", "used_by")
+    __slots__ = ("reference", "availability", "registry_digest", "present", "present_image_id", "used_by", "present_repo_digests")
     REFERENCE_FIELD_NUMBER: _ClassVar[int]
     AVAILABILITY_FIELD_NUMBER: _ClassVar[int]
     REGISTRY_DIGEST_FIELD_NUMBER: _ClassVar[int]
     PRESENT_FIELD_NUMBER: _ClassVar[int]
     PRESENT_IMAGE_ID_FIELD_NUMBER: _ClassVar[int]
     USED_BY_FIELD_NUMBER: _ClassVar[int]
+    PRESENT_REPO_DIGESTS_FIELD_NUMBER: _ClassVar[int]
     reference: str
     availability: MigrationImageAvailability
     registry_digest: str
     present: bool
     present_image_id: str
     used_by: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, reference: _Optional[str] = ..., availability: _Optional[_Union[MigrationImageAvailability, str]] = ..., registry_digest: _Optional[str] = ..., present: _Optional[bool] = ..., present_image_id: _Optional[str] = ..., used_by: _Optional[_Iterable[str]] = ...) -> None: ...
+    present_repo_digests: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, reference: _Optional[str] = ..., availability: _Optional[_Union[MigrationImageAvailability, str]] = ..., registry_digest: _Optional[str] = ..., present: _Optional[bool] = ..., present_image_id: _Optional[str] = ..., used_by: _Optional[_Iterable[str]] = ..., present_repo_digests: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class MigrationPathState(_message.Message):
     __slots__ = ("path", "status")
